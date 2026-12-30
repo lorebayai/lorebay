@@ -125,6 +125,10 @@ async fn create_finding_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr
             vec![SpaceGoalFinding::GoalId],
         ),
         (
+            "space_goal_finding_tenant_id_goal_id_idx",
+            vec![SpaceGoalFinding::TenantId, SpaceGoalFinding::GoalId],
+        ),
+        (
             "space_goal_finding_round_id_idx",
             vec![SpaceGoalFinding::RoundId],
         ),

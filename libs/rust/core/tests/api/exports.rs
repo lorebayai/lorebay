@@ -11,22 +11,27 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
-    CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, DisplayNameChange,
-    Export, ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FileStreams,
-    FreshAsk, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, OrgRole,
+    CallerResolver, ConfirmGoalOutcome, CreatedTask, DecisionInput, DeclineReason,
+    DeclineTaskInput, DisplayNameChange, Export, ExportError, ExportRead, ExportScope,
+    ExportScopeKind, ExportState, FileStreams, FreshAsk, Goal, GoalDrop, GoalHealthValue,
+    GoalNotYetAnswer, GoalUpdateVerification, GoalVerdict, KnowledgeChanges, KnowledgeProposal,
+    KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText, NewAgentFileLink,
+    NewFinding, NewGoalBudget, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
+    NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewTask, OrgRole,
     PersonDetails, PersonRequest, PersonRequestContent, PersonRequestFilters,
-    PersonRequestRejection, PersonRequestSource, PersonRequestTarget, RequestAnswer, RequestRead,
-    RequestWords, SpaceRole, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskTitle, TenantKind,
-    VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_person,
-    add_space_member, answer_request, approve_person_request, ask_question, change_knowledge_entry,
-    change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry, decline_task,
-    decode_task_id, delete_knowledge_entry, export_location_owners, export_purge_functions,
-    finish_task, get_export, leave_person, link_agent_file, list_person_requests, plan_task,
-    read_export_content, read_task, reject_person_request, remove_person, remove_person_as,
-    roll_back_knowledge_entry, savable_exports_in, set_goal, submit_person_requests,
-    withdraw_person_request,
+    PersonRequestRejection, PersonRequestSource, PersonRequestTarget, PursuitTarget, RequestAnswer,
+    RequestRead, RequestWords, SpaceRole, SpendInput, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
+    accept_task, add_finding, add_goal_update, add_person, add_round, add_space_member,
+    add_spend_report, answer_request, approve_person_request, ask_question, change_goal_health,
+    change_knowledge_entry, change_lapsed_claims, claim_task, create_export_in,
+    create_knowledge_entry, create_task, decline_task, decode_task_id, delete_knowledge_entry,
+    drop_goal, export_location_owners, export_purge_functions, finish_task, get_export,
+    leave_person, link_agent_file, list_person_requests, not_yet_goal, plan_task, pursue_goal,
+    read_export_content, read_plan_revision, read_task, reject_person_request, release_goal,
+    remove_person, remove_person_as, revise_plan, roll_back_knowledge_entry, savable_exports_in,
+    set_goal, submit_person_requests, withdraw_person_request,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -46,7 +51,7 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::time::{Duration, sleep, timeout};
 use uuid::Uuid;
 use zip::ZipArchive;
@@ -66,6 +71,7 @@ use super::helpers::{
 };
 use super::isolation::other_tenant;
 use super::person_requests::backdate;
+use crate::task_claims::StepClock;
 
 struct FreshResolver;
 
@@ -158,6 +164,723 @@ async fn seed_waiting_file_export(store: &StoreFixture) -> Caller {
         org_role: Some(OrgRole::Admin),
         ..browser(&viewer)
     }
+}
+
+#[tokio::test]
+async fn space_export_keeps_goals() {
+    with_local_blob_stores(async |store| {
+        assert_exported_goals(store, ExportScope::Space(SPACE)).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn namespace_export_keeps_goals() {
+    with_local_blob_stores(async |store| {
+        assert_exported_goals(store, ExportScope::Namespace).await;
+    })
+    .await;
+}
+
+async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
+    store.fixture.space().await;
+    let state = fresh_state(store, Gates::default());
+    let owner = Caller {
+        org_role: Some(OrgRole::Admin),
+        ..browser(&store.fixture.person)
+    };
+    let active = state
+        .run_write(async |write| set_goal(write, &owner, SPACE, goal_input()).await)
+        .await
+        .unwrap();
+    let task = record_goal_evidence(&state, &owner, &store.fixture.agent, &active).await;
+    let released = create_released_goal(&state, &owner, &store.fixture.agent).await;
+    let old = create_dropped_goal(&state, &owner, &store.fixture.agent).await;
+    let standing = create_standing_goal(store, &owner, &store.fixture.agent).await;
+    let export = build_export(store, &state, &owner, scope).await;
+    let content = read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+    let manifest: Value = serde_json::from_reader(zip.by_name("manifest.json").unwrap()).unwrap();
+    let items = manifest["spaces"][0]["goals"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    for (goal, expected_state, work) in [
+        (&active, "active", Some(&task)),
+        (&released, "active", None),
+        (&old, "dropped", None),
+        (&standing, "active", None),
+    ] {
+        let item = items
+            .iter()
+            .find(|item| item["id"] == goal.id.to_string())
+            .unwrap();
+        assert_goal_files(&mut zip, item, goal, expected_state, work);
+    }
+    assert_released_not_yet_request(&mut zip, &manifest, &released, &owner);
+}
+
+fn assert_released_not_yet_request(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    released: &Goal,
+    owner: &Caller,
+) {
+    let requests = manifest["spaces"][0]["requests"].as_array().unwrap();
+    let req = requests
+        .iter()
+        .map(|item| zip_json(zip, item["path"].as_str().unwrap()))
+        .find(|data| {
+            data["kind"] == "achievement"
+                && data["title"]
+                    .as_str()
+                    .is_some_and(|title| title.contains(&released.key))
+        })
+        .unwrap();
+    assert_eq!(req["decision"], "not_yet_goal");
+    assert_eq!(req["resolution_text"], "Waiting on final sign-off");
+    assert_eq!(req["decided_by"], owner.person_id);
+}
+
+async fn create_released_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
+    let mut input = goal_input();
+    input.title = "Released launch plan".into();
+    let released = state
+        .run_write(async |write| set_goal(write, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &released.key,
+    };
+    state
+        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .await
+        .unwrap();
+    let passing = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/runs/released".into()),
+        wording_version: Some(released.terms.checks[0].wording_version),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |write| add_finding(write, agent, target, "C-1", passing).await)
+        .await
+        .unwrap();
+    let answer = GoalNotYetAnswer {
+        from_step_up_page: false,
+        request: None,
+        revision: None,
+        reason: "Waiting on final sign-off".into(),
+        quote: None,
+    };
+    let decided = state
+        .run_write(async |write| not_yet_goal(write, owner, target, answer).await)
+        .await
+        .unwrap();
+    assert!(matches!(decided, ConfirmGoalOutcome::Done(_)));
+    state
+        .run_write(async |write| {
+            release_goal(write, agent, target, "Handing off to another agent").await
+        })
+        .await
+        .unwrap();
+    released
+}
+
+async fn create_standing_goal(store: &StoreFixture, owner: &Caller, agent: &Caller) -> Goal {
+    let clock = Arc::new(StepClock::at(SystemTime::from(
+        DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap(),
+    )));
+    let state = fresh_state(
+        store,
+        Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        },
+    );
+    let mut input = goal_input();
+    input.title = "Standing launch plan".into();
+    input.due.clear();
+    input.period = Some("day".into());
+    input.budget = Some(NewGoalBudget {
+        amount: 100.0,
+        unit: "usd".into(),
+        words: None,
+    });
+    let goal = state
+        .run_write(async |write| set_goal(write, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &goal.key,
+    };
+    state
+        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .await
+        .unwrap();
+    let passing = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        evidence: Some("https://ci.example.com/runs/standing".into()),
+        wording_version: Some(goal.terms.checks[0].wording_version),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |write| add_finding(write, owner, target, "C-1", passing).await)
+        .await
+        .unwrap();
+    let update = NewGoalUpdate {
+        headline: Some("Steady progress".into()),
+        health: Some(GoalHealthValue::OnTrack),
+        ..NewGoalUpdate::default()
+    };
+    state
+        .run_write(async |write| add_goal_update(write, agent, target, update).await)
+        .await
+        .unwrap();
+    record_standing_spend(&state, agent, target, &clock).await;
+    goal
+}
+
+async fn record_standing_spend(
+    state: &LibraryState,
+    agent: &Caller,
+    target: PursuitTarget<'_>,
+    clock: &StepClock,
+) {
+    let split = SpendInput::builder()
+        .amount(Some(20.0))
+        .unit(Some("usd".into()))
+        .basis(Some("estimated".into()))
+        .as_of(Some("2026-12-01T12:00:00Z".into()))
+        .period(Some(1))
+        .period_amount(Some(20.0))
+        .build();
+    state
+        .run_write(async |write| add_spend_report(write, agent, target, split).await)
+        .await
+        .unwrap();
+    clock.advance(36 * 3600 + 1);
+    let mut after = None;
+    loop {
+        after = state
+            .run_write(async |write| change_goal_health(write, after).await)
+            .await
+            .unwrap();
+        if after.is_none() {
+            break;
+        }
+    }
+    let unsplit = SpendInput::builder()
+        .amount(Some(35.0))
+        .unit(Some("usd".into()))
+        .basis(Some("estimated".into()))
+        .as_of(Some("2026-12-03T00:00:01Z".into()))
+        .period(Some(2))
+        .unsplit(Some(35.0))
+        .build();
+    state
+        .run_write(async |write| add_spend_report(write, agent, target, unsplit).await)
+        .await
+        .unwrap();
+}
+
+async fn create_dropped_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
+    let mut input = goal_input();
+    input.title = "Old launch plan".into();
+    let old = state
+        .run_write(async |write| set_goal(write, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &old.key,
+    };
+    let pursued = state
+        .run_write(async |write| pursue_goal(write, agent, target).await)
+        .await
+        .unwrap();
+    let drop = GoalDrop {
+        reason: "The release was canceled".into(),
+        confirm: true,
+        revision: Some(pursued.goal.revision),
+    };
+    state
+        .run_write(async |write| drop_goal(write, owner, SPACE, &old.key, drop).await)
+        .await
+        .unwrap();
+    old
+}
+
+fn assert_goal_files(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    item: &Value,
+    goal: &Goal,
+    expected_state: &str,
+    work: Option<&CreatedTask>,
+) {
+    assert_eq!(item["key"], goal.key);
+    let data: Value =
+        serde_json::from_reader(zip.by_name(item["path"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(data["goal"]["state"], expected_state);
+    assert_eq!(data["goal"]["id"], goal.id.to_string());
+    assert_eq!(
+        data["terms"][0]["checks"][0]["id"],
+        goal.terms.checks[0].id.to_string()
+    );
+    let mut markdown = String::new();
+    zip.by_name(item["markdown_path"].as_str().unwrap())
+        .unwrap()
+        .read_to_string(&mut markdown)
+        .unwrap();
+    assert!(markdown.contains(&goal.title));
+    if goal.standing.is_none() {
+        assert!(markdown.contains("The team can use the release\n\nDeadline: 2099-12-31"));
+    }
+    assert!(markdown.contains("The release is usable"));
+    assert!(markdown.contains("Owner: alice"));
+    assert_eq!(data["people"][0]["name"], "alice");
+    if let Some(task) = work {
+        assert_active_goal_details(&data, &markdown, task);
+    } else if goal.standing.is_some() {
+        assert_standing_goal_details(&data, &markdown);
+    } else if expected_state == "active" {
+        assert_goal_pursuits(&data, &markdown, PursuitExpect::Released);
+        assert_eq!(data["rounds"], json!([]));
+        assert_eq!(data["updates"], json!([]));
+    } else {
+        assert_goal_pursuits(&data, &markdown, PursuitExpect::CodedDrop);
+        assert_goal_periods(&data, &markdown, false);
+        assert_eq!(data["plans"], json!([]));
+        assert!(!markdown.contains("## Plans"));
+        assert_eq!(data["rounds"], json!([]));
+        assert!(!markdown.contains("## Rounds"));
+        assert_eq!(data["spend_reports"], json!([]));
+        assert!(!markdown.contains("## Spending reports"));
+    }
+    assert_eq!(data["verifiers"], json!([]));
+}
+
+fn assert_standing_goal_details(data: &Value, markdown: &str) {
+    assert_eq!(data["periods"][0]["result"], "held");
+    assert!(markdown.contains("Result: Held"));
+    let reports = data["spend_reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0]["period_number"], 1);
+    assert_eq!(reports[0]["period_amount"], 20.0);
+    assert_eq!(reports[0]["unsplit_amount"], Value::Null);
+    assert_eq!(reports[1]["period_number"], 2);
+    assert_eq!(reports[1]["period_amount"], Value::Null);
+    assert_eq!(reports[1]["unsplit_amount"], 35.0);
+    assert!(markdown.contains("Period 1"));
+    assert!(markdown.contains("Period amount: 20 usd"));
+    assert!(markdown.contains("Period 2"));
+    assert!(markdown.contains("Unsplit amount: 35 usd"));
+}
+
+fn assert_active_goal_details(data: &Value, markdown: &str, task: &CreatedTask) {
+    assert_goal_pursuits(data, markdown, PursuitExpect::Active);
+    assert_goal_periods(data, markdown, true);
+    assert_goal_plans(data, markdown);
+    assert_goal_rounds(data, markdown);
+    assert_goal_spend(data, markdown);
+    assert_eq!(
+        data["findings"][0]["evidence_note"],
+        "The rollout is incomplete"
+    );
+    assert_eq!(data["updates"][0]["headline"], "The rollout needs review");
+    assert_eq!(data["updates"][0]["period_id"], data["periods"][0]["id"]);
+    assert_eq!(
+        data["updates"][0]["spend_report_id"],
+        data["spend_reports"][2]["id"]
+    );
+    assert_eq!(data["updates"][0]["agent_name"], "research");
+    assert_eq!(
+        data["updates"][0]["results"][0]["task"],
+        task.task_id.expose().as_str()
+    );
+    assert_eq!(data["updates"][0]["results"][0]["version"], 1);
+    assert!(markdown.contains("The rollout is incomplete"));
+    assert!(markdown.contains("The rollout needs review"));
+    assert!(markdown.contains("Period 1 · Off track · research (for alice)"));
+    assert!(markdown.contains("Verified C-1: Retested the rollout"));
+    assert!(markdown.contains(&format!("Result: {} v1", task.key)));
+}
+
+#[derive(Clone, Copy)]
+enum PursuitExpect {
+    Active,
+    CodedDrop,
+    Released,
+}
+
+fn assert_goal_pursuits(data: &Value, markdown: &str, expect: PursuitExpect) {
+    let pursuits = data["pursuits"].as_array().unwrap();
+    assert_eq!(pursuits.len(), 1);
+    let pursuit = &pursuits[0];
+    assert_eq!(pursuit["agent_name"], "research");
+    assert_eq!(pursuit["sponsor_person_id"], data["people"][0]["id"]);
+    assert!(pursuit["started_at"].is_string());
+    assert!(markdown.contains("## Pursuits"));
+    assert!(markdown.contains("research (for alice)"));
+    match expect {
+        PursuitExpect::Active => {
+            assert_eq!(pursuit["ended_at"], Value::Null);
+            assert_eq!(pursuit["id"], data["rounds"][0]["pursuit_id"]);
+            assert!(markdown.contains("(active)"));
+        }
+        PursuitExpect::Released => {
+            assert!(pursuit["ended_at"].is_string());
+            assert_eq!(pursuit["end_reason"], "Handing off to another agent");
+            assert_eq!(pursuit["end_reason_code"], Value::Null);
+            assert!(pursuit.as_object().unwrap().contains_key("end_reason_code"));
+            assert!(markdown.contains(" to "));
+            assert!(markdown.contains("Reason: Handing off to another agent"));
+        }
+        PursuitExpect::CodedDrop => {
+            let reason = pursuit["end_reason"].as_str().unwrap();
+            assert!(!reason.is_empty());
+            assert_eq!(pursuit["end_reason_code"], "work_end.goal_dropped");
+            assert!(pursuit["end_reason_values"].is_object());
+            assert!(markdown.contains(" to "));
+            assert!(markdown.contains(&format!("Reason: {reason}")));
+        }
+    }
+}
+
+fn assert_goal_periods(data: &Value, markdown: &str, active: bool) {
+    let periods = data["periods"].as_array().unwrap();
+    assert!(!periods.is_empty());
+    let period = &periods[0];
+    assert_eq!(period["number"], 1);
+    assert!(period["starts_at"].is_string());
+    assert!(period["due_at"].is_string());
+    assert!(period["missing_at"].is_string());
+    assert!(period["zone"].is_string());
+    assert!(markdown.contains("## Reporting periods"));
+    assert!(markdown.contains("- Period 1 · "));
+    assert!(markdown.contains("Due "));
+    assert!(markdown.contains("Missing after "));
+    if !active {
+        assert_eq!(period["outcome"], "ended");
+        assert_eq!(period["finish_state"], "dropped");
+        assert_eq!(period["finished_by_person_id"], data["people"][0]["id"]);
+        assert_eq!(period["finish_reason"], "The release was canceled");
+        assert!(markdown.contains("- Period 1 · Ended"));
+        assert!(markdown.contains("The release was canceled"));
+    }
+}
+
+fn assert_goal_plans(data: &Value, markdown: &str) {
+    let plans = data["plans"].as_array().unwrap();
+    assert_eq!(plans.len(), 2);
+    let rev1 = &plans[0];
+    assert_eq!(rev1["number"], 1);
+    assert_eq!(rev1["base"], 0);
+    assert_eq!(rev1["reason"], "Initial rollout plan");
+    assert_eq!(rev1["round_cap"], 4);
+    assert_eq!(rev1["agent_name"], "research");
+    assert_eq!(rev1["milestones"][0]["number"], 1);
+    assert_eq!(rev1["milestones"][0]["name"], "Prepare rollout");
+    assert_eq!(rev1["milestones"][0]["checks"][0]["key"], "C-1");
+    assert_eq!(rev1["items"].as_array().unwrap().len(), 2);
+    assert_eq!(rev1["items"][0]["position"], 0);
+    assert_eq!(rev1["items"][0]["milestone_number"], 1);
+    assert_eq!(rev1["items"][0]["brief"], "Check the first region.");
+    assert_eq!(rev1["items"][0]["checks"][0]["key"], "C-1");
+    assert_eq!(rev1["items"][0]["checks"][0]["verifies"], false);
+    assert_eq!(rev1["items"][1]["position"], 1);
+    assert_eq!(rev1["items"][1]["checks"][0]["verifies"], true);
+    let dropped_key = rev1["items"][1]["key"].as_str().unwrap();
+    let rev2 = &plans[1];
+    assert_eq!(rev2["number"], 2);
+    assert_eq!(rev2["base"], 1);
+    assert_eq!(rev2["reason"], "Drop redundant check");
+    assert_eq!(rev2["items"].as_array().unwrap().len(), 1);
+    assert_eq!(rev2["drops"][0]["key"], dropped_key);
+    assert_eq!(rev2["drops"][0]["outcome"], "canceled");
+    let first = markdown.find("### Plan rev 1 · ").unwrap();
+    let second = markdown.find("### Plan rev 2 · ").unwrap();
+    let body = &markdown[first..second];
+    for line in [
+        "research (for alice) · Base rev 0",
+        "Round cap: 4",
+        "Reason: Initial rollout plan",
+        "M1 · Prepare rollout (Serves: C-1)",
+        "Check the first region.",
+        "Serves: C-1",
+        "Verifies: C-1",
+    ] {
+        assert!(body.contains(line), "plan rev 1 is missing {line:?}");
+    }
+    assert!(markdown[second..].contains(&format!("{dropped_key} · Canceled")));
+}
+
+fn assert_goal_spend(data: &Value, markdown: &str) {
+    let reports = data["spend_reports"].as_array().unwrap();
+    assert_eq!(reports.len(), 3);
+    assert_eq!(reports[0]["amount"], 12.5);
+    assert_eq!(reports[0]["unit"], "USD");
+    assert_eq!(reports[0]["basis"], "metered");
+    assert_eq!(reports[0]["agent_name"], "research");
+    assert_eq!(reports[0]["round_id"], data["rounds"][0]["id"]);
+    assert_eq!(reports[1]["amount"], 20.0);
+    assert_eq!(reports[1]["unit"], "USD");
+    assert_eq!(reports[1]["basis"], "estimated");
+    assert_eq!(reports[1]["round_id"], Value::Null);
+    assert_eq!(reports[2]["amount"], 25.0);
+    assert_eq!(reports[2]["unit"], "USD");
+    assert_eq!(reports[2]["basis"], "metered");
+    assert!(markdown.contains("## Spending reports"));
+    assert!(markdown.contains("12.5 USD (Metered)"));
+    assert!(markdown.contains("Round 1"));
+    assert!(markdown.contains("20 USD (Estimated)"));
+    assert!(markdown.contains("25 USD (Metered)"));
+}
+
+fn assert_goal_rounds(data: &Value, markdown: &str) {
+    let rounds = data["rounds"].as_array().unwrap();
+    assert_eq!(rounds.len(), 2);
+    let round = &rounds[0];
+    assert_eq!(round["number"], 1);
+    assert_eq!(round["headline"], "Checked the rollout");
+    assert_eq!(round["agent_name"], "research");
+    assert_eq!(round["person_id"], data["people"][0]["id"]);
+    assert_eq!(round["plan_read_back"], "Review each region");
+    assert_eq!(
+        data["findings"][1]["evidence_link"],
+        "https://ci.example.com/runs/43"
+    );
+    assert_eq!(data["findings"][1]["round_id"], round["id"]);
+    assert_eq!(
+        round["found"],
+        json!([{
+            "words": "The first region is ready",
+            "evidence_link": "https://ci.example.com/runs/42",
+        }])
+    );
+    assert_eq!(
+        round["decisions"],
+        json!([{
+            "key": "D-1",
+            "choice": "Pause the rollout",
+            "reason": "One region is still pending",
+            "alternatives_ruled_out": "Release to every region",
+            "dead_ends": "Rerunning the same check did not help",
+        }])
+    );
+    assert_eq!(rounds[1]["number"], 2);
+    assert_eq!(rounds[1]["headline"], "Checked the pending region");
+    let first = markdown.find("### Round 1 · Checked the rollout").unwrap();
+    let second = markdown
+        .find("### Round 2 · Checked the pending region")
+        .unwrap();
+    let report = &markdown[first..second];
+    for line in [
+        "research (for alice)",
+        "Plan read-back: Review each region",
+        "- The first region is ready",
+        "Evidence: https://ci.example.com/runs/42",
+        "D-1 · Pause the rollout",
+        "Reason: One region is still pending",
+        "Alternatives ruled out: Release to every region",
+        "Dead ends: Rerunning the same check did not help",
+    ] {
+        assert!(report.contains(line), "round report is missing {line:?}");
+    }
+}
+
+async fn record_goal_evidence(
+    state: &LibraryState,
+    owner: &Caller,
+    agent: &Caller,
+    goal: &Goal,
+) -> CreatedTask {
+    let goal_target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &goal.key,
+    };
+    let finding = NewFinding {
+        verdict: Some(GoalVerdict::Fail),
+        note: Some("The rollout is incomplete".into()),
+        wording_version: Some(goal.terms.checks[0].wording_version),
+        ..NewFinding::default()
+    };
+    state
+        .run_write(async |write| add_finding(write, owner, goal_target, "C-1", finding).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| pursue_goal(write, agent, goal_target).await)
+        .await
+        .unwrap();
+    record_goal_plans(state, agent, goal_target).await;
+    record_goal_rounds(state, agent, goal_target).await;
+    let spend = SpendInput::builder()
+        .amount(Some(20.0))
+        .unit(Some("USD".into()))
+        .basis(Some("estimated".into()))
+        .as_of(Some(Utc::now().to_rfc3339()))
+        .build();
+    state
+        .run_write(async |write| add_spend_report(write, agent, goal_target, spend).await)
+        .await
+        .unwrap();
+    let task = deliver_goal_task(state, agent, goal).await;
+    let update_spend = SpendInput::builder()
+        .amount(Some(25.0))
+        .unit(Some("USD".into()))
+        .basis(Some("metered".into()))
+        .as_of(Some(Utc::now().to_rfc3339()))
+        .build();
+    let update = NewGoalUpdate {
+        headline: Some("The rollout needs review".into()),
+        health: Some(GoalHealthValue::OffTrack),
+        results: vec![NewRoundUsed {
+            task: task.task_id.expose().to_owned(),
+            version: 1,
+        }],
+        verified: vec![GoalUpdateVerification {
+            check: "C-1".into(),
+            text: "Retested the rollout".into(),
+        }],
+        spend: Some(update_spend),
+        ..NewGoalUpdate::default()
+    };
+    state
+        .run_write(async |write| add_goal_update(write, agent, goal_target, update).await)
+        .await
+        .unwrap();
+    task
+}
+
+async fn record_goal_plans(state: &LibraryState, agent: &Caller, target: PursuitTarget<'_>) {
+    let rev1 = NewPlanRevision {
+        base: 0,
+        reason: "Initial rollout plan".into(),
+        round_cap: Some(4),
+        milestones: vec![NewPlanMilestone {
+            key: None,
+            name: "Prepare rollout".into(),
+            serves: vec!["C-1".into()],
+        }],
+        items: vec![
+            NewPlanItem::builder()
+                .title(Some("Check region".into()))
+                .brief(Some("Check the first region.".into()))
+                .milestone(Some("#1".into()))
+                .serves(vec!["C-1".into()])
+                .build(),
+            NewPlanItem::builder()
+                .title(Some("Verify region".into()))
+                .brief(Some("Verify the first region.".into()))
+                .verifies(vec!["C-1".into()])
+                .blocked_by(vec!["#1".into()])
+                .build(),
+        ],
+    };
+    let (goal_id, plan_id) = state
+        .run_write(async |write| revise_plan(write, agent, target, rev1).await)
+        .await
+        .unwrap();
+    let recorded = read_plan_revision(state, agent, &goal_id.to_string(), plan_id)
+        .await
+        .unwrap();
+    let kept = recorded.plan.items[0].key.clone();
+    let rev2 = NewPlanRevision {
+        base: 1,
+        reason: "Drop redundant check".into(),
+        round_cap: Some(4),
+        milestones: vec![NewPlanMilestone {
+            key: Some("M1".into()),
+            name: "Prepare rollout".into(),
+            serves: vec!["C-1".into()],
+        }],
+        items: vec![
+            NewPlanItem::builder()
+                .task(Some(kept))
+                .milestone(Some("M1".into()))
+                .serves(vec!["C-1".into()])
+                .build(),
+        ],
+    };
+    state
+        .run_write(async |write| revise_plan(write, agent, target, rev2).await)
+        .await
+        .unwrap();
+}
+
+async fn record_goal_rounds(state: &LibraryState, agent: &Caller, target: PursuitTarget<'_>) {
+    let spend = SpendInput::builder()
+        .amount(Some(12.5))
+        .unit(Some("USD".into()))
+        .basis(Some("metered".into()))
+        .as_of(Some((Utc::now() - TimeDelta::minutes(5)).to_rfc3339()))
+        .build();
+    let round = NewRound::builder()
+        .headline("Checked the rollout")
+        .plan_read_back(Some("Review each region".into()))
+        .spend(Some(spend))
+        .found(vec![
+            NewRoundFound::builder()
+                .words("The first region is ready")
+                .evidence_link(Some("https://ci.example.com/runs/42".into()))
+                .build(),
+        ])
+        .decisions(vec![
+            DecisionInput::builder()
+                .choice("Pause the rollout")
+                .reason(Some("One region is still pending".into()))
+                .alternatives_ruled_out(Some("Release to every region".into()))
+                .dead_ends(Some("Rerunning the same check did not help".into()))
+                .build(),
+        ])
+        .findings(vec![NewRoundFinding {
+            check: "C-1".into(),
+            finding: NewFinding {
+                verdict: Some(GoalVerdict::Fail),
+                evidence: Some("https://ci.example.com/runs/43".into()),
+                ..NewFinding::default()
+            },
+        }])
+        .build();
+    let next = NewRound::builder()
+        .headline("Checked the pending region")
+        .build();
+    for round in [round, next] {
+        state
+            .run_write(async |write| add_round(write, agent, target, round).await)
+            .await
+            .unwrap();
+    }
+}
+
+async fn deliver_goal_task(state: &LibraryState, agent: &Caller, goal: &Goal) -> CreatedTask {
+    let input = NewTask::builder()
+        .title(TaskTitle::try_from("Prepare the launch".to_owned()).unwrap())
+        .goal(Some(goal.key.clone()))
+        .build();
+    let task = state
+        .run_write(async |write| create_task(write, agent, SPACE, input).await)
+        .await
+        .unwrap();
+    let input = TaskFinishInput::builder()
+        .ending(TaskEnding::Done)
+        .result(Some(
+            TaskResultInput::try_new(
+                TaskResultDraft::builder()
+                    .headline(Some("Launch preparation delivered".to_owned()))
+                    .build(),
+            )
+            .unwrap(),
+        ))
+        .build();
+    state
+        .run_write(async |write| finish_task(write, agent, target(&task), input).await)
+        .await
+        .unwrap();
+    task
 }
 
 #[tokio::test]
@@ -2381,6 +3104,49 @@ fn assert_erased_goal_omitted(
     assert!(!req_md.contains("Erased Goal Title"), "{req_md}");
 }
 
+async fn seed_former_goal(state: &LibraryState, owner: &Caller, agent: &Caller) -> Goal {
+    let mut input = goal_input();
+    input.title = "Former sponsor plan".into();
+    let goal = state
+        .run_write(async |w| set_goal(w, owner, SPACE, input).await)
+        .await
+        .unwrap();
+    let target = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: &goal.key,
+    };
+    state
+        .run_write(async |w| pursue_goal(w, agent, target).await)
+        .await
+        .unwrap();
+    goal
+}
+
+fn assert_former_goal(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    goal: &Goal,
+    ana_old_id: &str,
+) {
+    let item = manifest["spaces"][0]["goals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == goal.id.to_string())
+        .unwrap();
+    let data = zip_json(zip, item["path"].as_str().unwrap());
+    let md = zip_text(zip, item["markdown_path"].as_str().unwrap());
+    assert!(md.contains("Ana Ruiz · former member"), "{md}");
+    let person = data["people"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"].as_str() == Some(ana_old_id))
+        .unwrap();
+    assert_eq!(person["name"], "Ana Ruiz");
+    assert_eq!(person["former"], true);
+}
+
 #[tokio::test]
 async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account() {
     with_local_blob_stores(async |store| {
@@ -2402,6 +3168,7 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         let task_old = new_task(&state, &ana_old_agent, "Old Ana plan").await;
         finish_old_task(&state, &ana_old_agent, &task_old).await;
         let request_id = seed_draft_request(&state, &ana_old).await;
+        let former_goal = seed_former_goal(&state, &owner, &ana_old_agent).await;
         let erased_goal_req_id = seed_erased_goal_offer(store, &state, &owner, &sam_left).await;
         state
             .run_write(async |w| remove_person_as(w, &owner, &ana_old.person_id).await)
@@ -2434,6 +3201,7 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         assert_manifest_and_tasks_former(&mut zip, &manifest, &refs);
         assert_request_and_comments_former(&mut zip, &manifest, &refs);
         assert_restorer_and_mention_former(&mut zip, &manifest, &entry_key, (&mia_id, &nina_id));
+        assert_former_goal(&mut zip, &manifest, &former_goal, &ana_old.person_id);
         assert_erased_goal_omitted(&mut zip, &manifest, &erased_goal_req_id);
     })
     .await;
