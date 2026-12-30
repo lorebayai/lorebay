@@ -435,26 +435,23 @@ fn size_pages(name: ToolName, tool: &mut Tool, pages: PageSizes) {
 }
 
 fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
-    let texts = &settings.core.texts;
+    let core = &settings.core;
+    let texts = &core.texts;
     let mut tools = vec![
         list_spaces(texts),
         get_space(),
         list_members(texts),
-        list_people(settings.core.filter_ids),
+        list_people(core.filter_ids),
         knowledge::ask_approval(texts),
         knowledge::ask_question(texts),
         knowledge::offer_task(texts),
         start_task(texts),
-        create_task(settings.core.tasks.links_per_task, texts),
+        create_task(core.tasks.links_per_task, texts),
         change_task(texts),
         finish_task(texts),
         cancel_task(texts),
-        list_tasks(
-            settings.core.tasks.done_shown_for,
-            settings.core.pages.tool,
-            texts,
-        ),
-        get_task(settings.core.agents.checkpoint_preview),
+        list_tasks(core.tasks.done_shown_for, core.pages.tool, texts),
+        get_task(core.agents.checkpoint_preview),
         get_task_history(),
         get_task_outline(),
         suggest_task(texts),
@@ -466,14 +463,14 @@ fn unsized_tools(settings: &LibrarySettings) -> Vec<(ToolName, Tool)> {
         return_task(texts),
         not_me_task(texts),
         decline_task(texts),
-        upload_agent_file(&settings.core.files, texts),
-        link_file(settings.core.files.link_people, texts),
+        upload_agent_file(&core.files, texts),
+        link_file(core.files.link_people, texts),
         list_files(),
-        get_file(settings.core.files.scanned_text),
+        get_file(core.files.scanned_text),
         get_agent_file_url(),
         knowledge::list_knowledge(texts),
     ];
-    tools.extend(goals::tools(&settings.core.tasks, texts));
+    tools.extend(goals::tools(&core.tasks, texts));
     tools.extend([
         knowledge::get_knowledge(),
         knowledge::propose_knowledge(texts),
