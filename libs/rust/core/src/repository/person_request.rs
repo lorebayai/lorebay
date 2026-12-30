@@ -734,6 +734,18 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         query.all(self.connection).await
     }
+
+    pub async fn for_tasks(&self, tenant: Uuid, tasks: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        if tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::FromTaskId.is_in(tasks.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         let Some(id) = stored_id(id) else {
             return Ok(None);

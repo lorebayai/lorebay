@@ -75,8 +75,8 @@ use crate::repository::{
 };
 use crate::{
     Actor, ActorChannel, AgentFileError, COMMENTS_SURFACE, CommentRecordKind, DeclineReason,
-    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, Refs,
-    ResultDeliverable, Task, TaskFailure, TaskResultVersion, TaskState, TenantError, Write,
+    EXPORT_CREATED, EXPORT_READY, FileStreams, LibraryState, OperationHandle, PersonRequestPerson,
+    Refs, ResultDeliverable, Task, TaskFailure, TaskResultVersion, TaskState, TenantError, Write,
     WriteOperation, display_name_or_derived, lock_tenant_for_write, messages, require_live_tenant,
 };
 
@@ -1748,7 +1748,7 @@ async fn read_knowledge(
     Ok((entries, next))
 }
 
-fn knowledge_export_person(person: &crate::PersonRequestPerson) -> Option<ExportPerson> {
+fn knowledge_export_person(person: &PersonRequestPerson) -> Option<ExportPerson> {
     Some(
         ExportPerson::builder()
             .id(Uuid::parse_str(&person.id).ok()?)

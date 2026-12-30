@@ -1057,7 +1057,6 @@ export function RequestDetail({
           <h2 data-pane-heading tabIndex={-1} className={css.question}>
             {t("web.requests.requestDetail.youAnswered")}
           </h2>
-          {request.movedReason && <Notice>{request.movedReason}</Notice>}
           {outcome.answer && (
             <p className={css.phoneAnsweredChoice} role="status">
               {outcome.answer}

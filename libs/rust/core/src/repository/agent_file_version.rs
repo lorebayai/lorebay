@@ -368,6 +368,34 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         self.file_number_rows(versions, Entity::find()).await
     }
 
+    pub async fn live_numbers_for_files(
+        &self,
+        tenant_id: Uuid,
+        file_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, HashSet<i64>>, DbErr> {
+        let mut live: HashMap<Uuid, HashSet<i64>> = HashMap::new();
+        for chunk in unique_uuids(file_ids).chunks(super::RESULT_BATCH) {
+            let rows = live_versions()
+                .select_only()
+                .columns([Column::FileId, Column::VersionNumber])
+                .filter(Column::TenantId.eq(tenant_id))
+                .filter(Column::FileId.is_in(chunk.iter().copied()))
+                .filter(Column::TombstoneCode.is_null())
+                .filter(
+                    scope_has_tombstone(ScopeKind::Version, Expr::col((Entity, Column::Id))).not(),
+                )
+                .into_tuple::<(Uuid, Option<i64>)>()
+                .all(self.connection)
+                .await?;
+            for (file_id, version_number) in rows {
+                if let Some(number) = version_number {
+                    live.entry(file_id).or_default().insert(number);
+                }
+            }
+        }
+        Ok(live)
+    }
+
     async fn file_number_rows(
         &self,
         versions: &[(Uuid, i64)],

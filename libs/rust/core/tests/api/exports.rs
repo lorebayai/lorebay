@@ -10,19 +10,21 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     AcceptTaskInput, AllowAll, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
-    CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, Export,
-    ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk,
-    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText,
-    NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails, PersonRequest,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, RequestAnswer, RequestRead,
-    RequestWords, SpaceRole, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskTitle, TenantKind,
-    VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_person,
-    add_space_member, answer_request, approve_person_request, ask_question, change_lapsed_claims,
-    claim_task, create_export_in, create_knowledge_entry, decline_task, decode_task_id,
-    delete_knowledge_entry, export_location_owners, export_purge_functions, finish_task,
-    get_export, link_agent_file, plan_task, read_export_content, read_task, reject_person_request,
-    remove_person, savable_exports_in, submit_person_requests,
+    CallerResolver, CreatedTask, DecisionInput, DeclineReason, DeclineTaskInput, DisplayNameChange,
+    Export, ExportError, ExportRead, ExportScope, ExportScopeKind, ExportState, FreshAsk,
+    KnowledgeChanges, KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState,
+    LinkAddress, LinkText, NewAgentFileLink, NewKnowledgeEntry, OrgRole, PersonDetails,
+    PersonRequest, PersonRequestContent, PersonRequestRejection, PersonRequestSource,
+    RequestAnswer, RequestRead, RequestWords, SpaceRole, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
+    accept_task, add_person, add_space_member, answer_request, approve_person_request,
+    ask_question, change_knowledge_entry, change_lapsed_claims, claim_task, create_export_in,
+    create_knowledge_entry, decline_task, decode_task_id, delete_knowledge_entry,
+    export_location_owners, export_purge_functions, finish_task, get_export, leave_person,
+    link_agent_file, plan_task, read_export_content, read_task, reject_person_request,
+    remove_person, remove_person_as, roll_back_knowledge_entry, savable_exports_in,
+    submit_person_requests,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -2008,10 +2010,6 @@ async fn seed_former_restorer_and_mention(
     owner: &Caller,
     entry_key: &str,
 ) -> (String, String) {
-    use lorebay_core::{
-        DisplayNameChange, KnowledgeChanges, KnowledgeTarget, VersionedKnowledgeTarget,
-        change_knowledge_entry, leave_person, roll_back_knowledge_entry,
-    };
     let mia_id = Uuid::now_v7().to_string();
     let mia_details = PersonDetails::new("mia".to_owned(), "Mia Restorer".to_owned()).unwrap();
     state
@@ -2092,7 +2090,6 @@ fn assert_restorer_and_mention_former(
 
 #[tokio::test]
 async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account() {
-    use lorebay_core::{leave_person, remove_person_as};
     with_local_blob_stores(async |store| {
         let f = &store.fixture;
         f.space().await;
