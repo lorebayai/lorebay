@@ -373,7 +373,7 @@
 
 .sheetRow[data-layout="fit"] {
   display: grid;
-  grid-template-columns: minmax(8rem, 1fr) minmax(0, auto) auto auto;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, auto) max-content auto;
   align-items: center;
   gap: var(--space-xs) var(--space-md);
 }
@@ -410,6 +410,7 @@
   grid-column: 3;
   flex: none;
   max-inline-size: none;
+  overflow: visible;
   white-space: nowrap;
   font: var(--type-body-md);
 }
@@ -420,7 +421,7 @@
   flex: none;
 }
 
-@container (inline-size < 46rem) {
+@container (inline-size < 50rem) {
   .sheetRow[data-layout="fit"] {
     grid-template-columns: minmax(6rem, 1fr) minmax(0, auto) auto;
   }
