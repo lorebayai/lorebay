@@ -15,9 +15,6 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
-
-/// Maps a person ID string to `(display_name, former)`.
-pub(super) type PeopleFlags = HashMap<String, (String, bool)>;
 use crate::entity::space_person;
 use crate::members::{depart_memberships, may_add_people_to};
 use crate::operation::object_refs;
@@ -40,6 +37,9 @@ use super::space_role_cap::{SpaceRoleCap, record_space_role_cap};
 use super::spaces::{SpaceError, read_directory_space};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
+
+/// Maps a person ID string to `(display_name, former)`.
+pub(super) type PeopleFlags = HashMap<String, (String, bool)>;
 
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]

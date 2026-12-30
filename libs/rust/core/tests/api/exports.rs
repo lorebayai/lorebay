@@ -2003,6 +2003,93 @@ async fn finish_old_task(state: &LibraryState, agent: &Caller, task: &CreatedTas
         .unwrap();
 }
 
+async fn seed_former_restorer_and_mention(
+    state: &LibraryState,
+    owner: &Caller,
+    entry_key: &str,
+) -> (String, String) {
+    use lorebay_core::{
+        DisplayNameChange, KnowledgeChanges, KnowledgeTarget, VersionedKnowledgeTarget,
+        change_knowledge_entry, leave_person, roll_back_knowledge_entry,
+    };
+    let mia_id = Uuid::now_v7().to_string();
+    let mia_details = PersonDetails::new("mia".to_owned(), "Mia Restorer".to_owned()).unwrap();
+    state
+        .run_write(async |w| {
+            add_person(w, &owner.tenant_id, TenantKind::Org, &mia_id, mia_details).await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, owner, SPACE, "mia", SpaceRole::Owner)
+        .await
+        .unwrap();
+    let mut mia = owner.clone();
+    mia.person_id = mia_id.clone();
+    mia.org_role = Some(OrgRole::Member);
+    let nina = add_named_member(state, owner, "Nina Mention", "nina").await;
+    let v1 = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(entry_key.into())).unwrap(),
+        1,
+    )
+    .unwrap();
+    let change = KnowledgeChanges::new(
+        None,
+        DisplayNameChange::Keep,
+        Some("Updated".into()),
+        None,
+        None,
+    )
+    .unwrap();
+    state
+        .run_write(async |w| change_knowledge_entry(w, owner, SPACE, v1, change).await)
+        .await
+        .unwrap();
+    let v2 = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(entry_key.into())).unwrap(),
+        2,
+    )
+    .unwrap();
+    state
+        .run_write(async |w| roll_back_knowledge_entry(w, &mia, SPACE, v2, 1).await)
+        .await
+        .unwrap();
+    add_entry_comment(state, owner, entry_key, "@nina please check").await;
+    state
+        .run_write(async |w| leave_person(w, &owner.tenant_id, &mia_id).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| leave_person(w, &owner.tenant_id, &nina.person_id).await)
+        .await
+        .unwrap();
+    (mia_id, nina.person_id)
+}
+
+fn assert_restorer_and_mention_former(
+    zip: &mut ZipArchive<Cursor<Vec<u8>>>,
+    manifest: &Value,
+    entry_key: &str,
+    (mia_id, nina_id): (&str, &str),
+) {
+    let mia = find_export_person(&manifest["people"], mia_id);
+    assert_eq!(mia["name"], "Mia Restorer");
+    assert_eq!(mia["former"], true);
+    let nina = find_export_person(&manifest["people"], nina_id);
+    assert_eq!(nina["name"], "Nina Mention");
+    assert_eq!(nina["former"], true);
+    let entry = manifest["spaces"][0]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["key"].as_str() == Some(entry_key))
+        .unwrap();
+    let md = zip_text(zip, entry["path"].as_str().unwrap());
+    assert!(
+        md.contains("restored by Mia Restorer · former member from v1"),
+        "{md}"
+    );
+}
+
 #[tokio::test]
 async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account() {
     use lorebay_core::{leave_person, remove_person_as};
@@ -2015,6 +2102,7 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         let ana_old = add_named_member(&state, &owner, "Ana Ruiz", "ana-old").await;
         let sam_left = add_named_member(&state, &owner, "Sam Patel", "sam-left").await;
         let entry_key = create_release_entry(&state, &owner).await;
+        let (mia_id, nina_id) = seed_former_restorer_and_mention(&state, &owner, &entry_key).await;
         let comments = vec![
             add_entry_comment(&state, &ana_old, &entry_key, "Old Ana note").await,
             add_entry_comment(&state, &sam_left, &entry_key, "Sam note").await,
@@ -2054,6 +2142,7 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         };
         assert_manifest_and_tasks_former(&mut zip, &manifest, &refs);
         assert_request_and_comments_former(&mut zip, &manifest, &refs);
+        assert_restorer_and_mention_former(&mut zip, &manifest, &entry_key, (&mia_id, &nina_id));
     })
     .await;
 }

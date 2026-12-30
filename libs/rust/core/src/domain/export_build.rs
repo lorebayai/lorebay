@@ -1337,18 +1337,10 @@ impl ExportWriter<'_> {
                 .flat_map(|record| &record.comments)
                 .flat_map(|comment| comment.contents())
                 .collect::<Vec<_>>();
-            for person in comments
-                .iter()
-                .flat_map(|record| &record.comments)
-                .flat_map(|comment| comment.people())
-            {
-                self.people.entry(person.id).or_insert_with(|| {
-                    ExportPerson::builder()
-                        .id(person.id)
-                        .name(person.name.clone())
-                        .former(person.former)
-                        .build()
-                });
+            for person in comments.iter().flat_map(|record| &record.people) {
+                self.people
+                    .entry(person.id)
+                    .or_insert_with(|| person.clone());
             }
             self.index(archive.context, &contents).await?;
             for record in comments {
@@ -1756,6 +1748,16 @@ async fn read_knowledge(
     Ok((entries, next))
 }
 
+fn knowledge_export_person(person: &crate::PersonRequestPerson) -> Option<ExportPerson> {
+    Some(
+        ExportPerson::builder()
+            .id(Uuid::parse_str(&person.id).ok()?)
+            .name(person.name.clone())
+            .former(person.former)
+            .build(),
+    )
+}
+
 fn knowledge_entry(
     row: &knowledge::Model,
     version: &knowledge_version::Model,
@@ -1780,15 +1782,10 @@ fn knowledge_entry(
             agent: writer.agent.as_ref().map(|agent| agent.name.clone()),
         })
     });
-    item.approver = provenance.approved_by.as_ref().and_then(|person| {
-        Some(
-            ExportPerson::builder()
-                .id(Uuid::parse_str(&person.id).ok()?)
-                .name(person.name.clone())
-                .former(person.former)
-                .build(),
-        )
-    });
+    item.approver = provenance
+        .approved_by
+        .as_ref()
+        .and_then(knowledge_export_person);
     let version_at = ApiTime::from_millis(provenance.at)
         .unwrap_or_else(|| ApiTime(version.created_at.with_timezone(&Utc)));
     item.version_at = Some(version_at);
@@ -1806,6 +1803,12 @@ fn knowledge_entry(
         key: item.key.clone(),
         version_ids: Vec::new(),
     });
+    let people = provenance
+        .put_back
+        .as_ref()
+        .and_then(|put_back| knowledge_export_person(&put_back.by))
+        .into_iter()
+        .collect();
     Entry::Text(Box::new(TextEntry {
         scopes: vec![
             (ScopeKind::Record, row.id).into(),
@@ -1816,7 +1819,7 @@ fn knowledge_entry(
         data: data.into_bytes(),
         markdown: None,
         comment_target,
-        people: Vec::new(),
+        people,
     }))
 }
 

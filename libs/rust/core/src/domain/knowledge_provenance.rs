@@ -10,7 +10,8 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_names::{
-    agent_names, agent_names_for_caller, qualified_agent_name, qualifies_for_caller,
+    agent_names, agent_names_for_caller, former_person_name, qualified_agent_name,
+    qualifies_for_caller,
 };
 use super::decision_channel::DecisionChannel;
 use super::export_build::load_export_people;
@@ -505,17 +506,18 @@ impl Lookups {
             return Ok(None);
         }
         let by = self.person(own.applied_by)?;
+        let shown_by = former_person_name(&by.name, by.former);
         let (change, version, line) = if let Some(version) = own.takes_back {
             (
                 KnowledgePutBackChange::TakenBack,
                 version,
-                taken_back_line(version, &by.name),
+                taken_back_line(version, &shown_by),
             )
         } else if let Some(version) = own.restored_from {
             (
                 KnowledgePutBackChange::Restored,
                 version,
-                restored_line(version, &by.name),
+                restored_line(version, &shown_by),
             )
         } else {
             return Ok(None);

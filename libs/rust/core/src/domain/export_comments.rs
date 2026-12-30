@@ -67,12 +67,6 @@ pub(super) struct ExportedComment {
 }
 
 impl ExportedComment {
-    pub(super) fn people(&self) -> impl Iterator<Item = &PersonRef> {
-        [Some(&self.author), self.removed_by.as_ref()]
-            .into_iter()
-            .flatten()
-    }
-
     pub(super) fn contents(&self) -> impl Iterator<Item = ExportContent> {
         let record = ExportContent::builder()
             .scope_kind(ScopeKind::Record)

@@ -745,6 +745,8 @@ pub(super) async fn summaries(
     .await
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct SummaryLookups {
     parents: HashMap<Uuid, ParentTask>,
     goals: HashMap<Uuid, TaskGoal>,
@@ -826,20 +828,20 @@ async fn hydrate_summaries(
     .await?;
     let episodes = task_episodes(handle.transaction(), &records).await?;
     let blocked = blocked_flags((state, Some(caller)), handle.transaction(), &records).await?;
-    let mut lookups = SummaryLookups {
-        parents,
-        goals,
-        open_results,
-        latest_results,
-        last_accepted,
-        latest_verdicts,
-        waiting_holding,
-        names,
-        former,
-        episodes,
-        blocked,
-        empty: HoldEpisodes::default(),
-    };
+    let mut lookups = SummaryLookups::builder()
+        .parents(parents)
+        .goals(goals)
+        .open_results(open_results)
+        .latest_results(latest_results)
+        .last_accepted(last_accepted)
+        .latest_verdicts(latest_verdicts)
+        .waiting_holding(waiting_holding)
+        .names(names)
+        .former(former)
+        .episodes(episodes)
+        .blocked(blocked)
+        .empty(HoldEpisodes::default())
+        .build();
     let mut tasks = records
         .into_iter()
         .map(|record| lookups.build_one(record, (now, timers, state.settings())))

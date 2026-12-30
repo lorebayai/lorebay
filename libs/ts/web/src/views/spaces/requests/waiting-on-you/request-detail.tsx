@@ -967,6 +967,7 @@ export function RequestDetail({
           >
             <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
           </h2>
+          {request.movedReason && <Notice>{request.movedReason}</Notice>}
           {!phone && (
             <details className={css.detailsDisclosure}>
               <summary className={css.detailsSummary}>
@@ -1047,6 +1048,7 @@ export function RequestDetail({
           >
             <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
           </h2>
+          {request.movedReason && <Notice>{request.movedReason}</Notice>}
         </>
       )}
       {isQuestionCard && phone && isTrueAnswer && outcome && (
@@ -1055,6 +1057,7 @@ export function RequestDetail({
           <h2 data-pane-heading tabIndex={-1} className={css.question}>
             {t("web.requests.requestDetail.youAnswered")}
           </h2>
+          {request.movedReason && <Notice>{request.movedReason}</Notice>}
           {outcome.answer && (
             <p className={css.phoneAnsweredChoice} role="status">
               {outcome.answer}
@@ -1116,7 +1119,6 @@ export function RequestDetail({
         </div>
       )}
       {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
-      {request.movedReason && <Notice>{request.movedReason}</Notice>}
       {request.takenBackDecisions?.map(({ id, words }) => (
         <Notice key={id}>{words}</Notice>
       ))}
