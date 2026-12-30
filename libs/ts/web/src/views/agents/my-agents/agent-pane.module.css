@@ -13,10 +13,9 @@
 .head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  align-items: center;
   gap: var(--space-xs);
-  padding: 14px var(--space-md);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding: 20px var(--space-lg) 0;
 }
 
 .title {
@@ -24,8 +23,17 @@
   min-inline-size: 0;
   margin: 0;
   padding: 0;
-  font: var(--type-headline-md);
+  font: var(--confirm-dialog-title-typography);
   overflow-wrap: anywhere;
+}
+
+.srOnly {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .identity {
@@ -53,7 +61,7 @@
 
 .desktopBody {
   min-block-size: 0;
-  padding: var(--space-md);
+  padding: var(--space-sm) var(--space-lg) var(--space-lg);
   overflow: auto;
   overscroll-behavior: contain;
   overflow-wrap: anywhere;
@@ -82,14 +90,30 @@
   background: var(--color-surface);
 }
 
-.phonePane .head {
-  align-items: center;
-  padding-inline: max(var(--space-md), env(safe-area-inset-left))
-    max(var(--space-md), env(safe-area-inset-right));
+.phonePane.phonePane[data-presentation="sheet"] {
+  --dialog-section-left: max(20px, env(safe-area-inset-left));
+  --dialog-section-right: max(20px, env(safe-area-inset-right));
 }
 
-.phonePane .head .title {
-  font: var(--type-headline-sm);
+.phonePane.phonePane[data-presentation="sheet"] .head {
+  align-items: center;
+  padding: var(--space-xs) max(20px, env(safe-area-inset-right)) 0
+    max(20px, env(safe-area-inset-left));
+}
+
+.phonePane.phonePane[data-presentation="sheet"] .title {
+  font: var(--type-headline-md);
+  font-family: var(--font-instrument-sans);
+}
+
+.phonePane.phonePane[data-presentation="dialog"] .phoneBody {
+  padding-block-start: 17px;
+}
+
+.phonePane.phonePane[data-presentation="sheet"] .phoneBody {
+  padding-inline: max(20px, env(safe-area-inset-left))
+    max(20px, env(safe-area-inset-right));
+  padding-block-start: var(--space-sm);
 }
 
 .title:focus {

@@ -371,10 +371,7 @@ fn target_sentence(target: &super::NewGoalTarget) -> String {
     } else {
         "at least"
     };
-    format!(
-        "{} {direction} {} {}",
-        target.name, target.target, target.unit
-    )
+    lorebay_types::target_sentence(&target.name, direction, target.target, &target.unit)
 }
 
 fn validate_due(value: &str, today: NaiveDate) -> Result<(), GoalError> {

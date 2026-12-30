@@ -13,8 +13,10 @@ import { isReleased } from "../../capabilities";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { liveSlug } from "../../live/scope";
 import { call, WebApiError } from "../../server/caller";
+import { refusesSignIn } from "../../server/session";
 import { browserRead } from "./browser-read";
 import { readFileVersion } from "./file-version";
+import { emptyResponse } from "./response";
 
 const query = z.object({
   namespace: liveSlug,
@@ -125,5 +127,20 @@ export async function readFileView(input: z.output<typeof query>) {
 }
 
 export function GET(request: Request): Promise<Response> {
-  return browserRead(request, query, readFileView);
+  return browserRead(request, query, async (input) => {
+    try {
+      return await readFileView(input);
+    } catch (error) {
+      if (error instanceof WebApiError && error.kind === "problem") {
+        if (
+          refusesSignIn(error) ||
+          error.code === "session.second_step_required"
+        )
+          return emptyResponse(401);
+        if (error.status === 402 || error.status === 403)
+          return emptyResponse(403);
+      }
+      throw error;
+    }
+  });
 }

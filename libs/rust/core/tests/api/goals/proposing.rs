@@ -1,16 +1,53 @@
 use crate::catch_up::shared_channel_state;
 use crate::request_reads::RequestReadExt;
+use chrono::{DateTime, Utc};
+use futures_util::future::BoxFuture;
+use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    ActorChannel, Caller, Goal, GoalApproval, GoalDecline, GoalError, GoalState, LibraryState,
-    ProposedGoal, TaskFlagKind, TaskState, approve_goal, decline_goal, deliver_ordinary_arrivals,
-    get_goal, list_arrivals, propose_goal, pursue_goal, read_person_request, read_task,
+    ActorChannel, AgentVendorMark, Caller, CallerResolver, Goal, GoalApproval, GoalDecline,
+    GoalError, GoalState, LibraryState, ProposedGoal, TaskFlagKind, TaskState, approve_goal,
+    decline_goal, deliver_ordinary_arrivals, get_goal, list_arrivals, propose_goal, pursue_goal,
+    read_agent_waiting, read_person_request, read_task,
 };
+use sea_orm::DatabaseTransaction;
 use serde_json::json;
+use std::collections::HashMap;
+use std::sync::Arc;
+use uuid::Uuid;
 
 use super::confirming::RelayTeam;
 use super::pursuit::at;
 use super::{databases, member};
-use crate::helpers::{Fixture, SPACE, page, title};
+use crate::helpers::{Fixture, Gates, PERSON_ID, SPACE, page, title};
+
+/// Marks every agent with a tool named as the fixture's agent is.
+struct ToolNamedAsAgent;
+
+impl CallerResolver for ToolNamedAsAgent {
+    fn resolve<'a>(
+        &'a self,
+        _: &'a HeaderMap,
+        _: &'a Extensions,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn agent_vendor_marks_in_transaction<'a>(
+        &'a self,
+        _: &'a DatabaseTransaction,
+        _: Uuid,
+        agents: &'a [Uuid],
+        _: DateTime<Utc>,
+    ) -> BoxFuture<'a, anyhow::Result<HashMap<Uuid, AgentVendorMark>>> {
+        let mark = AgentVendorMark::builder()
+            .vendor_name("research")
+            .vendor_code(None)
+            .strength(None)
+            .sponsor_id(PERSON_ID.parse::<Uuid>().unwrap())
+            .build();
+        Box::pin(async move { Ok(agents.iter().map(|&id| (id, mark.clone())).collect()) })
+    }
+}
 
 fn input() -> ProposedGoal {
     serde_json::from_value(json!({"title":"Launch plan","outcome":{"parts":[{"quoted":"Ship the release"},{"inferred":" for the team"}]},"checks":[{"wording":{"parts":[{"inferred":"The release is usable"}]}}],"due":"2099-12-31"})).unwrap()
@@ -105,6 +142,42 @@ async fn agent_proposes_goal_and_owner_approves_it() {
             .await
             .unwrap_err();
         assert!(refused.to_string().contains("already approved"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn waiting_line_says_who_decides_proposed_goal() {
+    databases(async |f| {
+        f.space().await;
+        let listener = f.agent_named(&f.person, "Listener").await;
+        let goal = propose(&f.state, &f.agent).await;
+        let waiting = read_agent_waiting(&f.state, &listener, false)
+            .await
+            .unwrap();
+        let line = format!(
+            "{} decides the proposed goal G-1 Launch plan · asked by research",
+            goal.owner.name
+        );
+        assert!(waiting.text.contains(&line), "{}", waiting.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn proposal_credit_names_agent_once_when_its_tool_has_its_name() {
+    databases(async |f| {
+        f.space().await;
+        let state = f.state_with(Gates {
+            caller: Some(Arc::new(ToolNamedAsAgent)),
+            ..Gates::default()
+        });
+        let goal = propose(&state, &f.agent).await;
+        assert!(
+            goal.health.reason.ends_with("'s research"),
+            "{}",
+            goal.health.reason
+        );
     })
     .await;
 }

@@ -11,6 +11,20 @@
   background: var(--color-surface-raised);
 }
 
+.paneCard[data-compact] {
+  max-block-size: none;
+}
+
+.paneCard[data-compact] .paneBody {
+  display: block;
+  overflow: visible;
+  padding: var(--space-md) var(--space-lg);
+}
+
+.paneCard[data-compact] .paneBody > * {
+  inline-size: auto;
+}
+
 .paneCard[data-has-top-bar] {
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
@@ -57,6 +71,10 @@
 @media (width <= 640px) {
   .paneCard {
     --sheet-pad: var(--focused-page-sheet-phone-padding);
+  }
+
+  .paneCard[data-compact] .paneBody {
+    padding-inline: var(--space-md);
   }
 }
 
@@ -207,7 +225,7 @@
   block-size: auto;
   min-block-size: var(--request-pane-action-phone-height);
   padding-block: var(--space-xs);
-  font: var(--type-label-lg, var(--type-label-md));
+  font: var(--type-label-md);
   text-align: center;
   white-space: normal;
 }

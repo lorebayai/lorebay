@@ -45,8 +45,8 @@ The Postgres scenarios use Docker.
 
 ## Configuration
 
-The server's [`capacity` keys](../server/README.md#configuration) set the pool's
-size and wait, the write time and SQLite's check interval.
+The server's [`capacity` keys](../../../docs/configuration.md#everyday-settings)
+set the pool's size and wait, the write time and SQLite's check interval.
 `DatabaseOptions::from_url` keeps their defaults.
 
 Enable the `sqlite` and/or `postgres` Cargo features for the database
