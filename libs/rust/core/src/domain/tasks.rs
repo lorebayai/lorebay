@@ -1679,7 +1679,7 @@ async fn delete_task_source(
 ) -> Result<DeletedTaskSource, TaskError> {
     let task_id = deletion.id;
     PinRepository(tx)
-        .delete_for_outer(deletion.space_id, task_id)
+        .delete_for_outer((deletion.tenant_id, deletion.space_id), task_id)
         .await?;
     let files_repo = AgentFileRepository::builder().connection(tx).build();
     files_repo.lock_for_task(task_id).await?;

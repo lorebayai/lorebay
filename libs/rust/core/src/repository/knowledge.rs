@@ -118,6 +118,18 @@ pub(crate) struct PublishedFolderEntryRow {
 }
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
+    pub(crate) async fn in_space_by_id(
+        &self,
+        (tenant, space): (Uuid, Uuid),
+        id: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn by_ids(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::Id.is_in(ids.iter().copied()))

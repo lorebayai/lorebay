@@ -139,6 +139,7 @@ use crate::{
     knowledge::move_entry,
     knowledge::read,
     knowledge::change,
+    knowledge::attach,
     knowledge::remove,
     knowledge::history,
     knowledge::erase,

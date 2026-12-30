@@ -11,7 +11,7 @@ use sea_orm::{
     DatabaseTransaction, DbBackend, DbErr, DeriveActiveEnum, EntityTrait, EnumIter,
     IntoActiveModel, QueryFilter, RuntimeErr,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tracing::error;
 use typed_builder::TypedBuilder;
@@ -108,9 +108,10 @@ pub struct RecordedOutcome {
 }
 
 /// What became of a caller's write key.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum KeyFate {
-    Accepted(Option<Uuid>),
+    /// The write committed; holds every erasure it must have journaled.
+    Accepted(Vec<Uuid>),
     NotReceived,
     Refused,
 }
@@ -120,6 +121,39 @@ pub enum KeyFate {
 pub enum Claim {
     Fresh(FreshRun),
     Recorded(RecordedOutcome),
+}
+
+/// A recorded outcome and any additional erasures that must be journaled before replay.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RecordedRun {
+    pub outcome: RecordedOutcome,
+    pub additional_erasures: Vec<Uuid>,
+}
+
+impl RecordedRun {
+    /// Every erasure a replay must journal, the outcome's own first.
+    pub fn erasure_ids(&self) -> impl Iterator<Item = Uuid> {
+        self.outcome
+            .erasure_entry_id
+            .into_iter()
+            .chain(self.additional_erasures.iter().copied())
+    }
+}
+
+pub enum RunClaim {
+    Fresh(FreshRun),
+    Recorded(RecordedRun),
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum StoredResultIds {
+    Ids(Vec<Uuid>),
+    WithErasures {
+        ids: Vec<Uuid>,
+        additional_erasures: Vec<Uuid>,
+    },
 }
 
 /// A claim whose outcome belongs in the same transaction as the write.
@@ -212,13 +246,37 @@ impl FreshRun {
         transaction: &DatabaseTransaction,
         outcome: &RecordedOutcome,
     ) -> Result<(), IdempotencyError> {
+        self.record_with_erasures(transaction, outcome, Vec::new())
+            .await
+    }
+
+    /// Records erasures alongside result IDs without changing the outcome API or legacy rows.
+    pub async fn record_with_erasures(
+        self,
+        transaction: &DatabaseTransaction,
+        outcome: &RecordedOutcome,
+        mut erasure_ids: Vec<Uuid>,
+    ) -> Result<(), IdempotencyError> {
+        let first_erasure = outcome
+            .erasure_entry_id
+            .or_else(|| erasure_ids.first().copied());
+        erasure_ids.retain(|id| Some(*id) != first_erasure);
+        let result_ids = if erasure_ids.is_empty() {
+            ids_json(&outcome.result_ids)?
+        } else {
+            serde_json::to_value(StoredResultIds::WithErasures {
+                ids: outcome.result_ids.clone(),
+                additional_erasures: erasure_ids,
+            })
+            .map_err(|error| DbErr::Json(error.to_string()))?
+        };
         let status =
             i16::try_from(outcome.status).map_err(|error| DbErr::Type(error.to_string()))?;
         ActiveModel {
             id: Set(self.run_id),
             status: Set(Some(status)),
-            result_ids: Set(Some(ids_json(&outcome.result_ids)?)),
-            erasure_entry_id: Set(outcome.erasure_entry_id),
+            result_ids: Set(Some(result_ids)),
+            erasure_entry_id: Set(first_erasure),
             ..Default::default()
         }
         .update(transaction)
@@ -285,11 +343,22 @@ pub async fn claim_write(
     transaction: &DatabaseTransaction,
     write: &KeyedWrite,
 ) -> Result<Claim, IdempotencyError> {
+    Ok(match claim_write_run(transaction, write).await? {
+        RunClaim::Fresh(run) => Claim::Fresh(run),
+        RunClaim::Recorded(run) => Claim::Recorded(run.outcome),
+    })
+}
+
+/// Claims a write and includes the full erasure list when the key has a receipt.
+pub async fn claim_write_run(
+    transaction: &DatabaseTransaction,
+    write: &KeyedWrite,
+) -> Result<RunClaim, IdempotencyError> {
     let run = new_run(write, Mode::Single)?;
     let Some(first) = insert_or_find(transaction, &run, write).await? else {
-        return Ok(Claim::Fresh(FreshRun { run_id: run.id }));
+        return Ok(RunClaim::Fresh(FreshRun { run_id: run.id }));
     };
-    replayed_outcome(first, &run).map(Claim::Recorded)
+    replayed_outcome(first, &run).map(RunClaim::Recorded)
 }
 
 /// Finds the outcome a key already holds and refuses the key as `claim_write` does,
@@ -298,6 +367,16 @@ pub async fn find_outcome(
     connection: &impl ConnectionTrait,
     write: &KeyedWrite,
 ) -> Result<Option<RecordedOutcome>, IdempotencyError> {
+    Ok(find_write_run(connection, write)
+        .await?
+        .map(|run| run.outcome))
+}
+
+/// Reads the full receipt without claiming a key.
+pub async fn find_write_run(
+    connection: &impl ConnectionTrait,
+    write: &KeyedWrite,
+) -> Result<Option<RecordedRun>, IdempotencyError> {
     let run = new_run(write, Mode::Single)?;
     Entity::find()
         .filter(run_key(write.caller, write.key))
@@ -347,7 +426,10 @@ pub async fn close_key(
     match first.status {
         None => Err(IdempotencyError::InProgress),
         Some(status) if status >= CLIENT_ERROR_STATUS => Ok(KeyFate::Refused),
-        Some(_) => Ok(KeyFate::Accepted(first.erasure_entry_id)),
+        Some(_) => {
+            let run = recorded_outcome(first.status, first.result_ids, first.erasure_entry_id)?;
+            Ok(KeyFate::Accepted(run.erasure_ids().collect()))
+        }
     }
 }
 
@@ -441,7 +523,7 @@ fn check_unresolved_single(
     }
     Ok(Some((
         tenant,
-        recorded_outcome(first.status, first.result_ids, first.erasure_entry_id)?,
+        recorded_outcome(first.status, first.result_ids, first.erasure_entry_id)?.outcome,
     )))
 }
 
@@ -571,7 +653,7 @@ pub(super) fn check_identity(
     Ok(())
 }
 
-fn replayed_outcome(first: Model, run: &Model) -> Result<RecordedOutcome, IdempotencyError> {
+fn replayed_outcome(first: Model, run: &Model) -> Result<RecordedRun, IdempotencyError> {
     check_lifetime(&first, run.received_at)?;
     if first.mode == Mode::Closed.to_value() {
         if first.tenant_id != run.tenant_id {
@@ -705,20 +787,31 @@ pub(super) fn ids_json(ids: &[Uuid]) -> Result<serde_json::Value, DbErr> {
     serde_json::to_value(ids).map_err(|error| DbErr::Json(error.to_string()))
 }
 
-pub(super) fn recorded_outcome(
+fn recorded_outcome(
     status: Option<i16>,
     result_ids: Option<serde_json::Value>,
     erasure_entry_id: Option<Uuid>,
-) -> Result<RecordedOutcome, DbErr> {
+) -> Result<RecordedRun, DbErr> {
     let (Some(status), Some(result_ids)) = (status, result_ids) else {
         return Err(DbErr::Custom(
             "a committed idempotency run has no outcome".into(),
         ));
     };
-    Ok(RecordedOutcome {
-        status: u16::try_from(status).map_err(|error| DbErr::Type(error.to_string()))?,
-        result_ids: serde_json::from_value(result_ids)
-            .map_err(|error| DbErr::Json(error.to_string()))?,
-        erasure_entry_id,
+    let stored =
+        serde_json::from_value(result_ids).map_err(|error| DbErr::Json(error.to_string()))?;
+    let (result_ids, additional_erasures) = match stored {
+        StoredResultIds::Ids(ids) => (ids, Vec::new()),
+        StoredResultIds::WithErasures {
+            ids,
+            additional_erasures,
+        } => (ids, additional_erasures),
+    };
+    Ok(RecordedRun {
+        outcome: RecordedOutcome {
+            status: u16::try_from(status).map_err(|error| DbErr::Type(error.to_string()))?,
+            result_ids,
+            erasure_entry_id,
+        },
+        additional_erasures,
     })
 }

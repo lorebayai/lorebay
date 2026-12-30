@@ -13,7 +13,8 @@ use crate::domain::space_access::AuthorizedSpace;
 use crate::entity::space_pin;
 use crate::operation::{object_ref, object_refs};
 use crate::repository::{
-    GoalRepository, MemberRepository, PinLockRepository, PinRepository, TaskRepository,
+    GoalRepository, KnowledgeRepository, MemberRepository, PinLockRepository, PinRepository,
+    TaskRepository,
 };
 use crate::{
     CallTarget, Caller, SpaceAccessError, SpaceEntry, Write, WriteOperation, lock_tenant_for_write,
@@ -94,7 +95,7 @@ async fn save_pin(
         target_id: Set(target.id),
         outer_id: Set(target.outer),
         version_id: Set(target.version),
-        place: Set(repo.max_place(space_id).await?.unwrap_or(0) + 1),
+        place: Set(repo.max_place((tenant_id, space_id)).await?.unwrap_or(0) + 1),
         pinned_by: Set(person_id),
         pinned_at: Set(now),
         created_at: Set(now),
@@ -239,6 +240,18 @@ async fn current_pin(
                 .map_or_else(
                     || name.clone(),
                     |goal| format!("{}/{name}", format_key(KeyKind::Goal, goal.number)),
+                ),
+            Some("knowledge") => KnowledgeRepository::builder()
+                .connection(tx)
+                .build()
+                .in_space_by_id(
+                    (resolver.space.space.tenant_id, resolver.space.space.id),
+                    target.outer,
+                )
+                .await?
+                .map_or_else(
+                    || name.clone(),
+                    |entry| format!("{}/{name}", format_key(KeyKind::Knowledge, entry.number)),
                 ),
             _ => {
                 let task = TaskRepository::builder()

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use lorebay_types::{Reference, is_id_shaped};
-use sea_orm::sea_query::SelectStatement;
+use sea_orm::sea_query::{ExprTrait, SelectStatement, SimpleExpr};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, JoinType, QueryFilter,
     QuerySelect, QueryTrait, RelationTrait,
@@ -21,7 +21,7 @@ use crate::entity::{
     space_tenant,
 };
 use crate::events::{FactsReader, moment_facts, target_scope_kind, tombstone_read_error};
-use crate::repository::PersonRepository;
+use crate::repository::{PersonRepository, published_attachment_condition};
 use crate::{
     CallContext, CallTarget, Caller, CallerError, LibraryState, SHORT_LINKS_SURFACE, Tenant,
     TenantError, TenantKind, namespace_name, person_by_id, person_by_username, resolve_tenant,
@@ -196,6 +196,19 @@ pub fn active_member_space_subquery(tenant_id: Uuid, person_id: Uuid) -> SelectS
         .filter(member::Column::AgentId.is_null())
         .filter(member::Column::State.eq("active"))
         .filter(member::Column::SpaceId.in_subquery(tenant_spaces))
+        .into_query()
+}
+
+/// Selects file targets whose proposal currently keeps them out of the shared audit log.
+pub fn private_audit_file_target(tenant_id: Uuid, target_id: SimpleExpr) -> SelectStatement {
+    use space_agent_file::Column as File;
+    space_agent_file::Entity::find()
+        .select_only()
+        .column(File::Id)
+        .filter(File::TenantId.eq(tenant_id))
+        .filter(File::Id.into_expr().eq(target_id))
+        .filter(File::ProposalId.is_not_null())
+        .filter(File::KnowledgeName.is_null())
         .into_query()
 }
 
@@ -587,6 +600,7 @@ type AuditFileRow = (
     Uuid,
     Option<Uuid>,
     Option<Uuid>,
+    Option<Uuid>,
     Option<String>,
     Option<String>,
     Option<String>,
@@ -612,6 +626,7 @@ async fn read_file_names(
             space_agent_file::Column::SpaceId,
             space_agent_file::Column::TaskId,
             space_agent_file::Column::GoalId,
+            space_agent_file::Column::KnowledgeId,
             space_agent_file::Column::FileName,
             space_agent_file::Column::LinkTitle,
             space_agent_file::Column::LinkAddress,
@@ -621,6 +636,7 @@ async fn read_file_names(
         ])
         .join(JoinType::InnerJoin, space_agent_file::Relation::Space.def())
         .filter(space::Column::TenantId.eq(tenant_id))
+        .filter(published_attachment_condition())
         .filter(space_agent_file::Column::Id.is_in(ids.iter().copied()))
         .into_tuple()
         .all(connection)
@@ -630,6 +646,7 @@ async fn read_file_names(
         space_id,
         task_id,
         goal_id,
+        knowledge_id,
         file_name,
         link_title,
         link_address,
@@ -638,7 +655,7 @@ async fn read_file_names(
         link_token,
     ) in rows
     {
-        parents.insert(id, (space_id, task_id.or(goal_id)));
+        parents.insert(id, (space_id, task_id.or(goal_id).or(knowledge_id)));
         targets.insert(
             id,
             AuditTargetName {

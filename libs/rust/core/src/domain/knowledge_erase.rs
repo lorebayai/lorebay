@@ -355,7 +355,8 @@ pub(super) async fn erase_entry(
     .await?;
     let rows = KnowledgeErasure::read(write.transaction(), &entry).await?;
     super::pins::remove_entry_pins(write.transaction(), &entry).await?;
-    rows.remove(write.transaction()).await?;
+    rows.remove(write.transaction(), write.entitlements())
+        .await?;
     let entry_id = rows.record(write, &entry).await?;
     write.record_metadata(
         WriteOperation::EraseKnowledge,
