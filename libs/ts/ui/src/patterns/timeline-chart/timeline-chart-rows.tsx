@@ -324,16 +324,20 @@ export function TimelineRows({
                       {isRecurring ? null : item.beside}
                     </div>
                   </div>
-                  <div className={styles.rowsTrack} data-row-track="" dir="ltr">
+                  <div
+                    className={styles.rowsTrack}
+                    data-row-track=""
+                    data-recurring={isRecurring || undefined}
+                    dir="ltr"
+                  >
                     {isSpan &&
                       (isSpanBar ? (
                         <span
                           className={styles.rowsBar}
                           data-shape=""
                           data-danger={danger || undefined}
-                          role={item.finished ? undefined : "img"}
-                          aria-label={item.finished ? undefined : barLabel}
-                          aria-hidden={item.finished || undefined}
+                          role="img"
+                          aria-label={barLabel}
                           style={segment(startX, dueX)}
                         />
                       ) : (

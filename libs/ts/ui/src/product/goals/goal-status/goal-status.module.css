@@ -16,7 +16,7 @@
 }
 
 .rowHeading {
-  min-inline-size: 0;
+  min-inline-size: 5rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -60,12 +60,16 @@
   flex-wrap: nowrap;
   align-items: center;
   justify-self: end;
-  gap: var(--space-xs);
+  gap: var(--space-2xs);
   min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .rowState {
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -99,12 +103,19 @@
 
 .rowStatus .progress {
   grid-column: auto;
-  gap: var(--space-xs);
+  flex: 0 1 auto;
+  gap: var(--space-2xs);
   min-inline-size: 0;
 }
 
+.rowStatus .pips {
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
 .rowStatus .fraction {
-  min-inline-size: 3.5em;
+  min-inline-size: 0;
+  white-space: nowrap;
 }
 
 .fraction {

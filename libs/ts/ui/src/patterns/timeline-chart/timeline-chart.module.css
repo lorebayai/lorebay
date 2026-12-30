@@ -681,7 +681,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .rowsRow.rowLink:hover {
-    --row-bg: var(--color-surface-sunken);
+    --row-bg: var(--color-surface-hover);
   }
 }
 
@@ -736,6 +736,11 @@
   overflow: clip;
   block-size: 56px;
   margin-inline-end: var(--space-md);
+}
+
+.rowsTrack[data-recurring] {
+  block-size: auto;
+  min-block-size: 56px;
 }
 
 .rowsTrack[data-meta-placement="above"] {
@@ -860,12 +865,13 @@
 
 .rowsPeriods {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-sm);
-  block-size: 100%;
+  gap: var(--space-2xs) var(--space-sm);
+  block-size: auto;
+  min-block-size: 56px;
+  padding-block: var(--space-xs);
   padding-inline-start: var(--space-3xs);
-  overflow: hidden;
 }
 
 .rowsPeriods .rowWord,
@@ -911,9 +917,11 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   color: var(--color-on-surface);
   font: var(--type-body-md);
-  white-space: nowrap;
+  overflow-wrap: break-word;
 }
 
 .rowWord[data-tone="danger"],
@@ -1007,15 +1015,15 @@
 
 .datesTop {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-3xs) var(--space-sm);
   min-inline-size: 0;
 }
 
 .datesTitle {
-  flex: 1 1 6rem;
-  min-inline-size: 6rem;
+  flex: 1 1 5rem;
+  min-inline-size: 4.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1038,9 +1046,12 @@
 
 .datesWordGroup {
   display: inline-flex;
-  flex: none;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .datesBlockedIcon {

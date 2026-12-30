@@ -325,6 +325,7 @@
 }
 
 .segments[data-size="bar"] {
+  container-type: inline-size;
   display: flex;
   flex: 1 1 auto;
   inline-size: 100%;
@@ -338,7 +339,8 @@
 }
 
 .segments[data-size="bar"][data-dense="compact"],
-.segments[data-size="bar"][data-dense="tight"] {
+.segments[data-size="bar"][data-dense="tight"],
+.segments[data-size="bar"][data-dense="ultra"] {
   gap: var(--space-border);
 }
 
@@ -351,8 +353,29 @@
   box-shadow: none;
 }
 
-.segments[data-size="bar"][data-dense="tight"] .segment {
+.segments[data-size="bar"][data-dense="tight"] .segment,
+.segments[data-size="bar"][data-dense="ultra"] .segment {
   border-radius: var(--radius-sm);
+}
+
+@container (inline-size <= 84px) {
+  .segments[data-size="bar"][data-dense="ultra"] {
+    gap: 0;
+  }
+
+  .segments[data-size="bar"][data-dense="ultra"] .segment {
+    border-radius: 0;
+  }
+
+  .segments[data-size="bar"][data-dense="ultra"] .segment:first-of-type {
+    border-start-start-radius: var(--radius-sm);
+    border-end-start-radius: var(--radius-sm);
+  }
+
+  .segments[data-size="bar"][data-dense="ultra"] .segment:last-of-type {
+    border-start-end-radius: var(--radius-sm);
+    border-end-end-radius: var(--radius-sm);
+  }
 }
 
 .segments[data-size="bar"] .segment[data-state="passed"] {
