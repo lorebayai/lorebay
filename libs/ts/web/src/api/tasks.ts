@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { vendor } from "./decision-review";
 import type { Endpoint } from "./endpoint";
-import { fileAdderSchema, fileStateSchema } from "./files";
+import { fileAdderSchema, fileStateSchema, linkReportsSchema } from "./files";
 import type { RequestWriteResult } from "./inbox-decisions";
 import {
   decisionChannel,
@@ -304,6 +304,7 @@ const resultLink = z.object({
   audience: z.unknown().optional(),
   recorded_for_person_id: z.string(),
   recorded_for_name: z.string(),
+  reports: linkReportsSchema,
 });
 
 const resultDeliverableFile = z.object({

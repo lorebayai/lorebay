@@ -91,6 +91,14 @@ export function useFileOperations() {
     },
     [recordReport],
   );
+  const clearUnknownReport = useCallback(
+    (key: string) => {
+      const receipt = reportClaims.current.get(key);
+      if (receipt?.phase === "answered" && receipt.outcome.kind === "unknown")
+        recordReport(key, undefined);
+    },
+    [recordReport],
+  );
   const [retiredOffers, setRetiredOffers] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -250,6 +258,7 @@ export function useFileOperations() {
     operation,
     admitRepeatOffer,
     observeReport,
+    clearUnknownReport,
     reportOperation,
     sendComment,
     commentOutcomes,

@@ -42,7 +42,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { LinkGlyph } from "@lorebay/ui/link-card";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, OutcomeRefresh } from "@lorebay/ui/outcome-line";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
   PinMenuItems,
@@ -136,6 +136,7 @@ export interface LinkCardViewProps extends SceneNavigation {
     reported: boolean,
     subject: FileActionSubject,
   ) => FileActionResult | Promise<FileActionResult>;
+  onCheckReport?: () => boolean | Promise<boolean>;
   onNavigate?: (href: string) => void;
   onRetry: () => void;
 }
@@ -147,7 +148,8 @@ export function LinkCardView(props: LinkCardViewProps) {
   const reported = record.reporters.some(({ id }) => id === viewerId);
   const inheritedOperations = useContext(FileOperations);
   const operations = useFileOperations();
-  const { observeReport, reportOperation } = inheritedOperations ?? operations;
+  const { observeReport, clearUnknownReport, reportOperation } =
+    inheritedOperations ?? operations;
   const reportKey = viewStateKey(
     "report-link",
     namespaceId,
@@ -183,6 +185,15 @@ export function LinkCardView(props: LinkCardViewProps) {
       key={sceneScopeKey(scope, record.id) + ":" + String(record.version)}
       {...scope}
       submission={reportOperation(reportKey, reported)}
+      onRefreshReport={
+        props.onCheckReport
+          ? () => {
+              void Promise.resolve(props.onCheckReport?.()).then((checked) => {
+                if (checked) clearUnknownReport(reportKey);
+              });
+            }
+          : undefined
+      }
     />
   );
 }
@@ -193,6 +204,7 @@ function LinkCard({
   webBase,
   navigation,
   submission,
+  onRefreshReport,
   record,
   phone,
   panel,
@@ -212,6 +224,7 @@ function LinkCard({
 }: LinkCardViewProps & {
   webBase: string;
   submission: ReturnType<ReturnType<typeof useFileOperations>["operation"]>;
+  onRefreshReport?: () => void;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -685,7 +698,13 @@ function LinkCard({
                         })
                       : ""}
                 </VisuallyHidden>
-                <OutcomeLine outcome={submission.outcome} />
+                {onRefreshReport ? (
+                  <OutcomeRefresh.Provider value={onRefreshReport}>
+                    <OutcomeLine outcome={submission.outcome} />
+                  </OutcomeRefresh.Provider>
+                ) : (
+                  <OutcomeLine outcome={submission.outcome} />
+                )}
                 {record.reporters.length > 0 && (
                   <div className={css.linkReports}>
                     <div className={css.reportFaces}>

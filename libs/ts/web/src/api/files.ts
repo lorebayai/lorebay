@@ -72,12 +72,17 @@ const linkAudienceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
-const linkReportSchema = z.object({
+export const linkReportSchema = z.object({
   person_id: z.string(),
   name: z.string(),
   former: z.boolean().optional(),
   reported_at: z.string(),
 });
+
+export const linkReportsSchema = z
+  .array(linkReportSchema)
+  .readonly()
+  .default([]);
 
 const linkRecordSchema = z.object({
   address: z.string(),
@@ -92,7 +97,7 @@ const linkRecordSchema = z.object({
   recorded_for_person_id: z.string(),
   recorded_for_name: z.string(),
   recorded_for_former: z.boolean().optional(),
-  reports: z.array(linkReportSchema).readonly().optional(),
+  reports: linkReportsSchema,
 });
 
 export const fileStateSchema = z.enum([
@@ -429,6 +434,7 @@ export const restoreFileVersion = endpoint({
 
 const linkReportAnswer = z.object({
   outcome: z.literal("done"),
+  id: z.string(),
   link: linkRecordSchema,
 });
 

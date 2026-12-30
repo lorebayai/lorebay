@@ -14,6 +14,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -314,11 +315,21 @@ export function FileClient({
     ...(!cleared && compare && { compare }),
   }).toString();
   const [missing, setMissing] = useState<{ value: string; pair: boolean }>();
-  const detail = useFreshRead(
+  const readSeq = useRef(0);
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const refreshInPlace = () => {
+    setRefreshRevision((revision) => revision + 1);
+  };
+  const readResult = useFreshRead(
     active ? JSON.stringify([url.href, readRevision]) : undefined,
-    readAt,
-    (signal) => readFileDetail(url, signal),
+    JSON.stringify([readAt, refreshRevision]),
+    async (signal) => ({
+      data: await readFileDetail(url, signal),
+      seq: ++readSeq.current,
+    }),
   );
+  const detail = readResult ? readResult.data : readResult;
+  const detailSeq = readResult?.seq ?? 0;
   const missingPair =
     detail && "missingPair" in detail ? detail.missingPair : undefined;
   const ignoredPair =
@@ -413,6 +424,8 @@ export function FileClient({
       review={detail.review}
       offline={offline}
       reread={retry}
+      refreshInPlace={refreshInPlace}
+      detailSeq={detailSeq}
       missing={
         missing ?? (asked ? { value: asked, pair: !!missingPair } : undefined)
       }
@@ -444,6 +457,8 @@ function FileDetailView({
   review,
   offline,
   reread,
+  refreshInPlace,
+  detailSeq,
 }: {
   scene: FileScene;
   webBase: string;
@@ -466,6 +481,8 @@ function FileDetailView({
     : never;
   offline: boolean;
   reread: () => void;
+  refreshInPlace: () => void;
+  detailSeq: number;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -536,9 +553,13 @@ function FileDetailView({
 
   const [dialog, setDialog] = useState<FileDialog>();
   const [sentReports, setSentReports] = useState<{
-    file: FileDetail;
+    afterSeq: number;
     reports: readonly LinkReport[];
   }>();
+  const detailSeqRef = useRef(detailSeq);
+  useLayoutEffect(() => {
+    detailSeqRef.current = detailSeq;
+  }, [detailSeq]);
   const dialogId = useRef<string | undefined>(undefined);
   function changeDialog(next?: FileDialog, invalidate?: boolean) {
     dialogId.current = next?.offerId;
@@ -668,7 +689,7 @@ function FileDetailView({
     : 0;
 
   const linkReports =
-    sentReports?.file === file
+    sentReports && detailSeq === sentReports.afterSeq
       ? sentReports.reports
       : (file.link?.reports ?? []);
   const reportDates: string[] = [];
@@ -982,7 +1003,11 @@ function FileDetailView({
             idempotencyKey: newIdempotencyKey(),
           }).catch(() => undefined);
           if (result?.ok) {
-            setSentReports({ file, reports: result.value.link.reports ?? [] });
+            setSentReports({
+              afterSeq: detailSeqRef.current,
+              reports: result.value.link.reports,
+            });
+            refreshInPlace();
             return;
           }
           if (
@@ -991,7 +1016,7 @@ function FileDetailView({
             result.code === "idempotency.in_progress"
           )
             return {
-              kind: "refused",
+              kind: "unknown",
               message: t("web.files.fileView.restoreUnanswered"),
             };
           return {
@@ -1000,6 +1025,26 @@ function FileDetailView({
               refusalText(t, result) ??
               t("web.files.fileClient.unavailableAction"),
           };
+        }}
+        onCheckReportLink={async () => {
+          const url = new URL(
+            `${webBase.replace(/\/+$/u, "")}/web/file-detail`,
+          );
+          url.search = new URLSearchParams({
+            namespace: namespaceId,
+            space: scene.spaceId,
+            file: file.id,
+          }).toString();
+          const fresh = await readFileDetail(url).catch(() => undefined);
+          if (!fresh) return false;
+          if (fresh.kind === "open") {
+            setSentReports({
+              afterSeq: detailSeqRef.current,
+              reports: fresh.file.link?.reports ?? [],
+            });
+          }
+          refreshInPlace();
+          return true;
         }}
       />
       {recordPin.toaster}
