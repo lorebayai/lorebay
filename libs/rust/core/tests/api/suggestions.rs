@@ -24,8 +24,8 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use super::helpers::{
-    Fixture, Gates, SPACE, TestCallerResolver, append, finish_registration, new_task, register,
-    target, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, SPACE, TestCallerResolver, append, finish_registration, new_task,
+    next_pid, register, target, with_postgres, with_sqlite,
 };
 use super::request_reads::RequestReadExt;
 use super::task_claims::StepClock;
