@@ -176,13 +176,6 @@ export function PhoneTaskNotices({
     !unavailable &&
     (view.availability === "offline" || view.availability === "read-only");
   const showFrameOffline = !unavailable && view.availability !== "offline";
-  const showReturnContext =
-    !unavailable &&
-    !view.historyRequest &&
-    (scene.status === "working" ||
-      scene.status === "waiting" ||
-      scene.status === "returned") &&
-    Boolean(view.returnReason || view.returnTag);
   return (
     <div className={css.phoneNotices}>
       {!unavailable && hasStandingVerdict && <HeaderTaskStatus view={view} />}
@@ -204,13 +197,7 @@ export function PhoneTaskNotices({
           }}
         />
       )}
-      {showReturnContext && (
-        <p className={css.returnContext} data-return-context="">
-          {view.returnTag && <strong>{view.returnTag}</strong>}
-          {view.returnTag && view.returnReason && " · "}
-          {view.returnReason && <q>{view.returnReason}</q>}
-        </p>
-      )}
+      {!unavailable && <ReturnContext view={view} />}
       {showVersionError && versionPage?.error && (
         <OutcomeLine
           outcome={{ kind: "failed", message: versionPage.error }}
@@ -227,6 +214,29 @@ export function PhoneTaskNotices({
       )}
       {showFrameOffline && <FrameOfflineNotice />}
     </div>
+  );
+}
+
+function ReturnContext({ view }: { view: TaskView }) {
+  const { status, verdictTag } = view.scene;
+  if (
+    view.historyRequest ||
+    (status !== "working" && status !== "waiting" && status !== "returned")
+  )
+    return null;
+  const reason =
+    view.returnReason ??
+    (status === "returned" ? view.verdictReason : undefined);
+  const tag =
+    view.returnTag ?? (status === "returned" ? verdictTag : undefined);
+  return (
+    (reason || tag) && (
+      <p className={css.returnContext} data-return-context="">
+        {tag && <strong>{tag}</strong>}
+        {tag && reason && " · "}
+        {reason && <q>{reason}</q>}
+      </p>
+    )
   );
 }
 
@@ -300,12 +310,6 @@ function HeaderStatus({ view }: { view: TaskView }) {
     scene.kind === "delivered" &&
     !view.historyRequest &&
     (!hasResultBody || !askQuotesHeadline || inlineDecision);
-  const showReturnContext =
-    !view.historyRequest &&
-    (scene.status === "working" ||
-      scene.status === "waiting" ||
-      scene.status === "returned") &&
-    Boolean(view.returnReason || view.returnTag);
   return (
     <>
       <HeaderTaskStatus view={view} />
@@ -334,20 +338,15 @@ function HeaderStatus({ view }: { view: TaskView }) {
             // The standing verdict line above already names the reviewer and the verdict.
             message:
               view.verdictConflict.kind === "already_decided" &&
-              verdict &&
+              scene.statusBy &&
+              scene.verdictChannel !== undefined &&
               scene.verdictState
                 ? t("web.tasks.taskReview.nothingRecorded")
                 : view.verdictConflict.message,
           }}
         />
       )}
-      {showReturnContext && (
-        <p className={css.returnContext} data-return-context="">
-          {view.returnTag && <strong>{view.returnTag}</strong>}
-          {view.returnTag && view.returnReason && " · "}
-          {view.returnReason && <q>{view.returnReason}</q>}
-        </p>
-      )}
+      <ReturnContext view={view} />
     </>
   );
 }

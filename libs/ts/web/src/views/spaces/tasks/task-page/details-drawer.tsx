@@ -213,6 +213,7 @@ export function DetailsDrawer({
         <PhoneSheetContent
           variant="question"
           size="tall"
+          presentation="record"
           title={t("web.tasks.taskPage.detailsTab")}
           context={view.scene.title}
           initialFocus={focusStandingNotMe ? () => notMeRef.current : undefined}

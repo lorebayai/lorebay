@@ -172,6 +172,7 @@
 }
 
 .earlier button[data-variant="row"] {
+  inline-size: 100%;
   padding-inline: 0;
 }
 
