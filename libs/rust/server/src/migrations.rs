@@ -51,7 +51,6 @@ pub const OSS_TABLES: &[&str] = &[
     "idempotency_item",
     "idempotency_run",
     "indexed_change",
-    "job_cursor",
     "job_lease",
     "last_look",
     "live_outbox",
