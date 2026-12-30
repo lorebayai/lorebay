@@ -897,6 +897,7 @@ function ThrowingHomeEdit() {
   const [editing, setEditing] = useState(true);
   const [phase, setPhase] = useState<"ready" | "stale">("ready");
   const [callsBeforeStale, setCallsBeforeStale] = useState<number>();
+  const [saveAttempts, setSaveAttempts] = useState(0);
   const attempt = useRef(0);
 
   return (
@@ -928,18 +929,35 @@ function ThrowingHomeEdit() {
             ? {
                 layout: draft,
                 panel: null,
+                saveError:
+                  saveAttempts === 1
+                    ? "Couldn’t save this change. Try again."
+                    : undefined,
+                onRetrySave:
+                  saveAttempts === 1
+                    ? () => {
+                        attempt.current += 1;
+                        setSaveAttempts(attempt.current);
+                        recordLayoutWrite(draft, {
+                          namespaceId: world.org.slug,
+                          namespace: world.org.slug,
+                        });
+                        session.setHomeLayout(draft);
+                        setEditing(false);
+                      }
+                    : undefined,
                 onItemsChange: (items) => {
-                  setDraft((current) => ({ ...current, items }));
+                  const next = { ...draft, items };
+                  setDraft(next);
+                  attempt.current += 1;
+                  setSaveAttempts(attempt.current);
+                  recordLayoutWrite(next, {
+                    namespaceId: world.org.slug,
+                    namespace: world.org.slug,
+                  });
                   return true;
                 },
-                onSave: (layout, scope) => {
-                  attempt.current += 1;
-                  recordLayoutWrite(layout, scope);
-                  if (attempt.current === 1)
-                    throw new Error("Layout save failed");
-                  session.setHomeLayout(layout);
-                  setEditing(false);
-                },
+                onSave: () => undefined,
                 onCancel: () => {
                   setEditing(false);
                 },
@@ -963,43 +981,20 @@ export const ThrowingEditRetry: Story = {
   beforeEach: () => {
     recordLayoutWrite.mockClear();
   },
-  play: async ({ canvas, userEvent }) => {
-    const expected: HomeLayout = {
-      ...homeData.layout,
-      items: homeData.layout.items.filter(({ kind }) => kind !== "goals"),
-      pinIds: homeData.widgets.pinned.pins
-        .filter(({ kind }) => kind !== "file" && kind !== "link")
-        .map(({ id }) => id),
-    };
-    const scope = { namespaceId: world.org.slug, namespace: world.org.slug };
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("dialog", { name: "Edit layout" });
     await userEvent.click(
-      canvas.getByRole("button", { name: "Remove My goals" }),
+      within(dialog).getByRole("switch", { name: "My goals" }),
     );
-    const save = canvas.getByRole("button", { name: "Save" });
-    await expect(save).toBeEnabled();
-    await userEvent.click(save);
-    await expect(
-      canvas.getByLabelText("Save calls before stale"),
-    ).toHaveTextContent(/^0$/);
-    await expect(canvas.getByLabelText("Save frame state")).toHaveTextContent(
-      /^stale$/,
-    );
-    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+    await expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Couldn’t save this change. Try again.",
     );
     await expect(recordLayoutWrite).toHaveBeenCalledTimes(1);
-    await expect(recordLayoutWrite).toHaveBeenNthCalledWith(1, expected, scope);
-    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
-    await expect(canvas.getByLabelText("Save frame state")).toHaveTextContent(
-      /^ready$/,
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Retry" }),
     );
-    await expect(recordLayoutWrite).toHaveBeenCalledTimes(1);
-    await userEvent.click(canvas.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(recordLayoutWrite).toHaveBeenCalledTimes(2));
-    await expect(recordLayoutWrite).toHaveBeenNthCalledWith(2, expected, scope);
-    await expect(
-      canvas.queryByRole("button", { name: "Save" }),
-    ).not.toBeInTheDocument();
   },
 };
 

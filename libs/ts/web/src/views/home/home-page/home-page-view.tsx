@@ -838,6 +838,10 @@ function HomePageContent({
   const [localRead, setLocalRead] = useState(initialFocus);
   const selectedRead =
     (focused === undefined ? localRead : focused) ?? undefined;
+  const selectedReadRef = useRef(selectedRead);
+  useLayoutEffect(() => {
+    selectedReadRef.current = selectedRead;
+  }, [selectedRead]);
   function setRead(next: View | undefined) {
     if (focused === undefined) setLocalRead(next);
     onFocusedChange?.(next ?? null);
@@ -1244,6 +1248,7 @@ function HomePageContent({
         ))
     )
       return;
+    const originatingId = request.id;
     const target = { ...request, target: { ...request.target } };
     const scope = actionScope();
     return Promise.resolve(callback(target, label, held, optionId, scope)).then(
@@ -1251,8 +1256,17 @@ function HomePageContent({
         if (outcome === false) {
           throw new SaveRefused(t("web.home.view.saveError"));
         }
-        setSheetRequest(undefined);
-        setRead(undefined);
+        setSheetRequest((current) =>
+          current?.id === originatingId ? undefined : current,
+        );
+        const currentRead = selectedReadRef.current;
+        if (
+          currentRead &&
+          "request" in currentRead &&
+          currentRead.request.id === originatingId
+        ) {
+          setRead(undefined);
+        }
         requestAnimationFrame(() => {
           const region = receiptFocus.current;
           const receipt =
@@ -1326,9 +1340,18 @@ function HomePageContent({
   }
 
   function openRequest(request: Request) {
-    if (!canDecide || !allowedSpace(request.target.spaceId)) return;
+    if (!canDecide) return;
+    if (request.target.spaceId === "") {
+      if (inboxHref) navigate(inboxHref);
+      return;
+    }
+    if (!allowedSpace(request.target.spaceId)) return;
     rememberFocus();
-    if (request.options && queue.onAnswer) {
+    if (
+      request.options &&
+      request.answerVersion !== undefined &&
+      queue.onAnswer
+    ) {
       if (phone) {
         setRead(undefined);
         setSheetRequest(request);
@@ -2291,19 +2314,24 @@ function HomePageContent({
 
   const modal = Boolean(review || read || activeQuestion);
   const knowledgeReview = review && knowledgeReviews?.[review.id];
-  const saveNotice = (outerLayoutChanged || outerSaveError || actionError) && (
-    <Notice tone="danger" role="alert">
-      <span>
-        {outerLayoutChanged
-          ? t("web.home.edit.layoutChanged")
-          : (outerSaveError ?? actionError)}
-      </span>
-      {!outerLayoutChanged && outerSaveError && outerOnRetrySave && (
-        <Button variant="ghost" size="sm" onClick={outerOnRetrySave}>
-          {t("web.home.view.retrySave")}
-        </Button>
+  const saveNotice = (outerSaveError || actionError || outerLayoutChanged) && (
+    <>
+      {(outerSaveError || actionError) && (
+        <Notice tone="danger" role="alert">
+          <span>{outerSaveError ?? actionError}</span>
+          {outerSaveError && outerOnRetrySave && (
+            <Button variant="ghost" size="sm" onClick={outerOnRetrySave}>
+              {t("web.home.view.retrySave")}
+            </Button>
+          )}
+        </Notice>
       )}
-    </Notice>
+      {outerLayoutChanged && (
+        <Notice tone="danger" role="alert">
+          <span>{t("web.home.edit.layoutChanged")}</span>
+        </Notice>
+      )}
+    </>
   );
   const renderLayoutList = (isPhone: boolean) => {
     if (!editing) return null;
@@ -2401,9 +2429,7 @@ function HomePageContent({
       };
     });
     const atLimit = (editing.itemCount ?? draftItems.length) >= homeWidgetLimit;
-    const editorError = editing.layoutChanged
-      ? t("web.home.edit.layoutChanged")
-      : (editing.saveError ?? actionError);
+    const primaryError = editing.saveError ?? actionError;
     return (
       <LayoutList
         open
@@ -2423,15 +2449,28 @@ function HomePageContent({
         }
         entries={[...onEntries, ...offEntries]}
         error={
-          editorError ? (
-            <Notice tone="danger" role="alert">
-              <span>{editorError}</span>
-              {editing.saveError && editing.onRetrySave && (
-                <Button variant="ghost" size="sm" onClick={editing.onRetrySave}>
-                  {t("web.home.view.retrySave")}
-                </Button>
+          primaryError || editing.layoutChanged ? (
+            <>
+              {primaryError && (
+                <Notice tone="danger" role="alert">
+                  <span>{primaryError}</span>
+                  {editing.saveError && editing.onRetrySave && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={editing.onRetrySave}
+                    >
+                      {t("web.home.view.retrySave")}
+                    </Button>
+                  )}
+                </Notice>
               )}
-            </Notice>
+              {editing.layoutChanged && (
+                <Notice tone="danger" role="alert">
+                  <span>{t("web.home.edit.layoutChanged")}</span>
+                </Notice>
+              )}
+            </>
           ) : undefined
         }
         limitReached={
@@ -2796,6 +2835,7 @@ function HomePageContent({
                       const hasWaitingCard = shownItems[0]?.kind === "waiting";
                       return (
                         <>
+                          {phone && !hasWaitingCard && failedAgentsNotice}
                           {arrangement(
                             phone,
                             shownItems,
@@ -2810,7 +2850,6 @@ function HomePageContent({
                               </>
                             ) : undefined,
                           )}
-                          {phone && !hasWaitingCard && failedAgentsNotice}
                         </>
                       );
                     })()}
@@ -2847,9 +2886,12 @@ function HomePageContent({
                     subtitle:
                       receiptFor(first)?.text ??
                       t("web.home.view.waitingHeading"),
-                    openLabel: first.options
-                      ? t("web.home.widgets.answer")
-                      : t("web.home.widgets.review"),
+                    openLabel:
+                      first.options && first.answerVersion !== undefined
+                        ? t("web.home.widgets.answer")
+                        : first.options
+                          ? t("web.home.widgets.open")
+                          : t("web.home.widgets.review"),
                     openDirect: () => {
                       openRequest(first);
                     },

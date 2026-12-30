@@ -250,6 +250,12 @@ export function HomeClient({
     Map<string, { widget: HomeWidgetAnswer; index: number }>
   >(new Map());
   const inFlightSave = useRef(false);
+  const inFlightDraft = useRef<{
+    widgets: readonly HomeWidgetAnswer[];
+    pins?: readonly string[];
+    template?: string;
+    replaced?: boolean;
+  } | null>(null);
   const latestBaseRef = useRef(layout);
   const pendingSave = useRef<{
     widgets: readonly HomeWidgetAnswer[];
@@ -482,6 +488,7 @@ export function HomeClient({
       while (pendingSave.current) {
         const next = pendingSave.current;
         pendingSave.current = null;
+        inFlightDraft.current = next;
         let result: HomeWriteResult;
         try {
           result = await save(
@@ -492,10 +499,12 @@ export function HomeClient({
           );
         } catch {
           pendingSave.current ??= next;
+          inFlightDraft.current = null;
           setHasPendingRetry(true);
           setSaveError(t("web.shell.home.saveError"));
           break;
         }
+        inFlightDraft.current = null;
         const answer = "home" in result ? result.home.layout : null;
         if (result.ok && answer) {
           latestBaseRef.current = answer;
@@ -575,6 +584,7 @@ export function HomeClient({
       }
     } finally {
       inFlightSave.current = false;
+      inFlightDraft.current = null;
     }
   }
 
@@ -829,13 +839,13 @@ export function HomeClient({
       savedPreferences={savedPreferences(saved.widgets)}
       edit={edit}
       onStartEdit={(panel) => {
-        const pending = pendingSave.current;
-        if (pending) {
+        const latestPending = pendingSave.current ?? inFlightDraft.current;
+        if (latestPending) {
           setEditing({
             base: latestBaseRef.current,
-            template: pending.template ?? latestBaseRef.current.template,
-            draft: [...pending.widgets],
-            replaced: Boolean(pending.replaced),
+            template: latestPending.template ?? latestBaseRef.current.template,
+            draft: [...latestPending.widgets],
+            replaced: Boolean(latestPending.replaced),
             panel,
             layoutChanged,
           });
@@ -937,8 +947,13 @@ export function HomeClient({
                       undo: true,
                       idempotencyKey: newIdempotencyKey(),
                     });
-                    if (undone.ok) retry();
-                    return undone.ok;
+                    if (!undone.ok) {
+                      throw new SaveRefused(
+                        undone.detail ?? t("web.shell.home.saveError"),
+                      );
+                    }
+                    retry();
+                    return true;
                   },
                 }
               : { id: request.id, text: label },
