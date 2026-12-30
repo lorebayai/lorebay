@@ -166,6 +166,7 @@ typography:
   display-lg: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 600, lineHeight: 1.1, letterSpacing: "-0.02em", fontVariation: "'WONK' 0"}
   home-sentence: {fontFamily: Fraunces, fontSize: 40px, fontWeight: 570, lineHeight: 1.14, letterSpacing: "-0.034em", fontVariation: "'SOFT' 30, 'WONK' 1"}
   headline-lg: {fontFamily: Fraunces, fontSize: 30px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
+  page-title: {fontFamily: Fraunces, fontSize: 28px, fontWeight: 600, lineHeight: 1.15, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
   headline-md: {fontFamily: Fraunces, fontSize: 22px, fontWeight: 600, lineHeight: 1.25, fontVariation: "'WONK' 0"}
   task-phone-question: {fontFamily: Fraunces, fontSize: 24px, fontWeight: 600, lineHeight: 1.22, letterSpacing: "-0.008em", fontVariation: "'WONK' 0"}
   task-phone-status: {fontFamily: Fraunces, fontSize: 26px, fontWeight: 600, lineHeight: 1.2, letterSpacing: "-0.015em", fontVariation: "'WONK' 0"}
@@ -400,7 +401,9 @@ page's question, never a row of numbers.
   bottom, as wide as the screen (20px edge); question has title, one sentence naming losses, main
   button on top (48px), Cancel below, quiet line to second sheet (~20 words, no rows); lists use flat
   one-line rows (mark/face, name, one short word, `…`, no second line, no button; wait past a day at
-  end), waiting first, main action full width above bar, rest in ⋯; white cards only for settings
+  end; Goals lists and timelines use a two-line row with the check bar below), waiting first, main
+  action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
+  only for settings
   groups and what waits; Home/Overview cards become lines (icon, name, one short fact, arrow);
   approvals keep full text, reason/details one tap away; Inbox "New for you" shows two rows then
   "N more"; bottom sheets have a handle, "Done" (immediate) or "Cancel" (question), no ×; filters
@@ -982,7 +985,8 @@ here.
   sheet requires the full visible target, use `touch` for 44px or
   `page-action` for the responsive 40px and 48px size. Use the page-action
   size for More beside the named settings row action.
-- **Segmented control.** Page views are in the Display menu. Use a segmented
+- **Segmented control.** Page views are in the Display menu (on phones, the Goals
+  timeline keeps a full-width "List / Timeline" switch at the top). Use a segmented
   control for the Members "People N / Agents N" switch and for Reading and
   motion choices in Settings (intrinsic widths, `touch` size on phones).
 - **Outside the app (AuthPanel and FocusedPage).** Pages outside the app
@@ -1475,9 +1479,12 @@ here.
   reference labels. A compact card can use Meter with the same table and a
   pace or limit tick.
 - **TimelineChart.** Show spans on aligned lanes with a labeled Today line
-  and weekly dates. Timeline bars show only time (no check state inside);
-  overdue spans extend to Today with a dashed outline and elapsed time in
-  words; repeating items show their period marks in an Ongoing group.
+  and weekly dates (`lanes`, `agenda`), or flat rows with a month header,
+  Today line, plain time bars (red when off track or late, dashed extension to
+  Today when late, period squares for repeating items, empty track for undated
+  items) and a stacked date-first phone list (`rows`, `dates`). Time tracks
+  keep `dir="ltr"` oldest left to newest right in every direction. Timeline
+  bars show only time (no check state inside).
 - **MapGraph.** Optional live-view representation inside Display. Connect the
   root, checks and tasks in three levels of cards, with a table twin.
 - **AgeHistogram.** Show elapsed waits in four buckets: today, 1–3 d, 4–7 d
@@ -1528,7 +1535,10 @@ here.
   facts.
 - **CheckPips.** One part per check (green passed, half green agent says it
   passes, red failed, gray open), with screen-reader text naming the counts.
-  Repeating goals show their last eight periods instead.
+  Repeating goals show their last eight periods instead. `CheckPipsBar` draws a
+  still full-width segmented bar (200px wide in desktop goal rows via
+  `check-pips-row-width`, full width on phone rows, 72px wide in desktop
+  timeline rows) with its own `role="img"` count label and no label when empty.
 - **CheckRow.** Show the check wording and dated provenance on the
   disclosure (the check key lives in Details). A target check's wording carries
   its target and baseline, and its provenance opens with a Target tag. A
@@ -1817,8 +1827,12 @@ here.
   sheet from the bottom, as wide as the screen (20px edge), main button on top.
 - **CommandPalette.** Search is not a dialog in this rule: it is the one
   window of 640px over the page and scrim, opening and closing instantly with
-  recent visits before typing. On phones, search fills the screen with Cancel
-  beside the field.
+  "Opened lately" before typing (no heading when empty), and "Best match" then
+  "Also found" when matches arrive (preserving kind groups, folder paths,
+  archive tags, and per-kind "More" links). Keys show only when the query is
+  key-shaped. On phones, search fills the screen with a back arrow header and
+  no keyboard footer.
+  Nothing found shows no seal: "Nothing found for “<query>”" and "Try another word."
 - **ConfirmDialog.** 460px (560px when reading more), one title (≤8 words),
   one sentence (≤20 words), at most three rows (access loss, lost work,
   costs, and server lines for removals or role changes always visible, never
@@ -1919,8 +1933,10 @@ here.
 - **Page states.** Empty, not found, no access, removed and failed pages
   stand centered with seal, title, one sentence and one button — 112px seal
   inside the app frame, 184px outside (including expired or invalid links).
-  "Not found" and "no access" share one message so nobody learns whether the
-  object exists.
+  "Not found" and "no access" share one message ("We can't open this page") so
+  nobody learns whether the object exists. "Removed" and "Opens only in your
+  agent" show only to people who may read the space. "This is for another
+  account" shows only for a browser-known wrong-account return.
 - **Empty lists and list errors.** Center the 112px seal, title, one sentence
   and one button on both desktop and phone; omit the page title when nothing is
   in it. Never place a seal beside data. When search or filters hide rows, keep
@@ -2033,29 +2049,21 @@ here.
   scrolls by itself; on a phone, keep three tabs and "More" with no sideways
   tab scrolling.
 - **Link notice.** An address this server's web doesn't show keeps the
-  record header: title, then the kind's icon and one phrase for the kind
-  and its space (keys and exact version numbers live in Details). A pending
-  request carries the chip of the person it waits on beside the title, and
-  none once it's resolved or when it waits on no one. A namespace's address,
-  and a start page that is the notice, show the namespace's name over its
-  server's host, with no icon. When the object was removed, the link names an
-  earlier version, or the server says what happened, a neutral banner above
-  the header states it: a short statement, then who did it and when, or that
-  it is an earlier version. A CapabilityLine says "This isn’t on the web yet.",
-  and a block headed "Ask your agent:" holds one sentence to copy, "Show me
-  what’s at" and the address. When the clipboard refuses it, select it and
-  show the copy keys under it until it's copied. Someone who isn't in the
-  space reads "You’re not in this space yet." in place of both. An address
-  with no object is titled "This page isn’t on the web yet", which is the
-  whole message. A Settings page under another title, such as its name in the
-  menu, says "This page isn’t on the web yet." below it. A notice never shows
-  a command. Its one button is primary: "Open" and the space's name, or "Open
-  Inbox" outside a space, and none where that would open the same notice. On a
-  phone it spans the width. Outside the app frame, use the 412px frame with
-  no card; show the 184px seal centered only when the notice has no object
-  data (never beside a record's title or facts). The start page has no page
-  to go back to, so it opens the namespace by name, or offers Sign in when
-  there is none.
+  record title, kind icon and space (keys behind Details on phones), the
+  pending request's waiting person chip when unresolved, and the namespace host
+  where applicable. No tool name is named: the sentence reads "This <kind>
+  opens in your agent. Copy the prompt and paste it in its chat." (phone:
+  "Copy the prompt and paste it in its chat."), with the readable prompt
+  "Show me what's at <address>" and primary "Copy prompt" (selecting the text
+  on clipboard refusal). Someone who isn't in the space reads "You’re not in
+  this space yet." in place of both. An address with no object is titled
+  "This page isn’t on the web yet". A Settings page under another title says
+  "This page isn’t on the web yet." below it. A quiet second action links to
+  "Open <Space>" or "Open Inbox" when it doesn't point back to the same notice.
+  Outside the app frame, use the 412px frame with no card; show the 184px seal
+  centered only when the notice has no object data (never beside a record's
+  title or facts). The start page has no page to go back to, so it opens the
+  namespace by name, or offers Sign in when there is none.
 
 ```yaml
 components:
@@ -2772,7 +2780,7 @@ components:
   badge: {backgroundColor: "{colors.accent}", textColor: "{colors.on-accent}", typography: "{typography.label-sm}", rounded: "{rounded.full}", height: "{spacing.icon-md}"}
   badge-count: {typography: "{typography.label-badge}", padding: 6px}
   badge-sm: {height: 18px, padding: 5px, size: 0.6875rem}
-  badge-rail: {height: 17px, padding: 5px}
+  badge-rail: {height: 18px, padding: 5px}
   badge-phone: {height: "{spacing.icon-sm}", size: 0.625rem}
   badge-change: {backgroundColor: "{colors.primary}", size: "{spacing.xs}", height: 3px, width: 7px}
   badge-total: {textColor: "{colors.on-surface-muted}", typography: "{typography.mono-sm}"}
@@ -2974,6 +2982,7 @@ components:
   span-strip-failure: {size: "{rounded.md}"}
   span-strip-mark: {height: 14px, rounded: 3px}
   check-pips-compact: {width: 64px, height: 6px}
+  check-pips-row: {width: 200px}
   check-pips-short: {width: 20px, height: "{spacing.xs}"}
   check-pips-segment: {height: "{spacing.xs}", width: 3px, rounded: 3px}
   proposal-card-insertion: {rounded: 3px}
@@ -3045,6 +3054,9 @@ components:
   timeline-chart-dot: {size: 10px}
   timeline-chart-date: {typography: "{typography.mono-md}", size: 14px}
   timeline-chart-date-gap: {size: 3px}
+  timeline-chart-bar: {height: 18px}
+  timeline-chart-mini-bar: {width: 72px}
+  timeline-chart-rows-label: {width: 348px}
   dot-strip-word: {size: 15px}
   dot-strip-pitch: {width: 26px}
   dot-strip-compact: {width: 19px}
@@ -3084,16 +3096,16 @@ components:
   nav-item-current: {backgroundColor: "{colors.surface-hover}", textColor: "{colors.on-surface}"}
   top-bar: {backgroundColor: "{colors.surface}", height: 56px}
   app-shell: {rounded: 14px}
-  app-shell-rail: {width: 4.75rem}
-  app-shell-rail-item: {width: 4.25rem}
-  app-shell-rail-icon: {width: 42px, height: 34px}
-  app-shell-sidebar: {width: 232px}
+  app-shell-rail: {width: 4.5rem}
+  app-shell-rail-item: {width: 4rem}
+  app-shell-rail-icon: {width: 52px, height: 32px}
+  app-shell-sidebar: {width: 208px}
   app-shell-sidebar-narrow: {width: 200px}
   app-shell-phone: {rounded: 22px}
   app-shell-phone-header: {height: 60px}
   app-shell-phone-title: {size: 1.5rem}
-  app-shell-nav: {typography: "{typography.label-sm}", size: 0.6875rem}
-  app-shell-switcher-tile: {size: 28px, rounded: 8px}
+  app-shell-nav: {typography: "{typography.label-sm}", size: 0.75rem}
+  app-shell-switcher-tile: {size: 24px, rounded: 8px}
   app-shell-switcher-menu: {width: 236px}
   app-shell-switcher-row: {height: 38px}
   app-shell-sheet-tile: {size: 30px, rounded: 8px}
@@ -3351,9 +3363,10 @@ components:
   code-block-story-clock: {size: 14px}
   code-inline: {backgroundColor: "{colors.surface-sunken}", textColor: "{colors.on-surface}", typography: "{typography.mono-md}", rounded: "{rounded.sm}", padding: "{spacing.3xs}"}
   kbd: {backgroundColor: "{colors.surface}", textColor: "{colors.on-surface-muted}", typography: "{typography.mono-xs}", rounded: "{rounded.sm}", size: "{spacing.icon-md}", padding: 5px}
-  command-palette-top: {size: 84px}
-  command-palette-bar: {size: 52px}
+  command-palette-top: {size: 96px}
+  command-palette-bar: {size: 60px}
   command-palette-list: {size: 320px}
+  command-palette-width: {width: 640px}
   command-palette-row: {rounded: 8px}
   command-palette-selected: {backgroundColor: "{colors.button-hover}"}
   command-palette-search-icon: {size: 18px}

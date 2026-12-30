@@ -1,10 +1,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   focusedCrewSpace,
   focusedHarbor,
+  focusedBatchWithRefusal,
   focusedKnowledgeBatch,
+  focusedLongKnowledgeBatch,
+  lastKnowledgeChange,
+  lateKnowledgeChange,
   focusedLongApproval,
   focusedOpsSpace,
   focusedQuill,
@@ -20,10 +24,13 @@ import {
   focusedStandaloneQuestion,
   focusedTaskApproval,
   focusedTaskQuestion,
+  focusedTwoChangeBatch,
   focusedWithdrawnNotice,
 } from "../../../../sample/focused-request";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { SampleAppFrame } from "../../../../sample/frame-search";
 import { reviewRequests } from "../../../../sample/review-evidence";
+import { requiredFixture } from "../../../../sample/required-fixture";
 import {
   reviseInStory,
   useStoryRevision,
@@ -74,6 +81,7 @@ function InteractiveFocusedRequest({
   allowedVerbs?: readonly string[];
   /** What the request reads once the story's play revises it. */
   revision?: Request;
+  inspectRevision?: boolean;
 }) {
   const revised = useStoryRevision();
   const [open, setOpen] = useState(true);
@@ -186,6 +194,26 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+function FramedRequest(
+  props: ComponentProps<typeof InteractiveFocusedRequest>,
+) {
+  return (
+    <SampleAppFrame
+      {...sharedFrame}
+      area="spaces"
+      spaceId={props.request.target.spaceId}
+      origin={{ phone: props.phone }}
+      onNavigate={() => {}}
+      onSignOut={() => {}}
+      onCreateSpace={() => {}}
+      singleKeyShortcuts
+      scrollPhoneWorkspace
+    >
+      <InteractiveFocusedRequest {...props} />
+    </SampleAppFrame>
+  );
+}
 
 export const QuestionPage: Story = {
   tags: ["rtl"],
@@ -830,35 +858,37 @@ export const KnowledgeRevisedWhileOpen: Story = {
 
 export const KnowledgeBatchRevisedWhileDeclining: Story = {
   name: "Standalone request page · Knowledge batch revised while declining",
+  render: (args) => <FramedRequest {...args} />,
   args: {
     ...ApprovalPage.args,
-    request: focusedKnowledgeBatch,
+    request: focusedLongKnowledgeBatch,
+    inspectRevision: false,
     knowledgeReview: {
       approve: () => () => undefined,
       decline: () => () => undefined,
     },
     revision: {
-      ...focusedKnowledgeBatch,
+      ...focusedLongKnowledgeBatch,
       review: {
         kind: "knowledge",
-        proposals: reviewRequests.severalChanges.review.proposals.map(
-          (proposal, index) =>
-            index === 0
-              ? {
-                  ...proposal,
-                  revised_at: new Date().toISOString(),
-                  change: {
-                    ...proposal.change,
-                    hash: "revised",
-                    difference: ["{+Refunds start the week after.+}"],
-                  },
-                }
-              : proposal,
+        proposals: focusedLongKnowledgeBatch.review.proposals.map((proposal) =>
+          proposal.id === lateKnowledgeChange.id ||
+          proposal.id === lastKnowledgeChange.id
+            ? {
+                ...proposal,
+                revised_at: new Date().toISOString(),
+                change: {
+                  ...proposal.change,
+                  hash: "revised",
+                  difference: ["{+Refunds start the week after.+}"],
+                },
+              }
+            : proposal,
         ),
       },
     },
   },
-  async play({ canvasElement }) {
+  async play({ args, canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const batchTrigger = canvasElement.ownerDocument.querySelector<HTMLElement>(
       "[data-decline-remaining]",
@@ -866,17 +896,42 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
     if (!batchTrigger) throw new Error("No batch Decline button found");
     await userEvent.click(batchTrigger);
     const dialog = within(await page.findByRole("dialog"));
+    const backdrop = canvasElement.ownerDocument.querySelector(
+      '[data-slot="dialog-backdrop"]',
+    );
+    if (!backdrop) throw new Error("No batch Decline backdrop found");
+    await expect(backdrop.getBoundingClientRect().width).toBeCloseTo(
+      canvasElement.ownerDocument.documentElement.clientWidth,
+      0,
+    );
     await userEvent.type(await dialog.findByRole("textbox"), "Already covered");
     reviseInStory();
     const show = await dialog.findByRole("button", {
       name: "Show the new version",
     });
     await expect(
-      dialog.getByRole("button", { name: "Decline 2 changes" }),
+      dialog.getByText(lateKnowledgeChange.title, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(lastKnowledgeChange.title, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Decline 10 changes" }),
     ).toBeDisabled();
     await expect(dialog.getByRole("textbox")).toHaveValue("Already covered");
+    if (args.inspectRevision) return;
     await userEvent.click(show);
-    await expect(await page.findByText(/the week after/)).toBeInTheDocument();
+    const change = await page.findByRole("button", {
+      name: lateKnowledgeChange.title,
+    });
+    await waitFor(async () => {
+      await expect(change).toHaveFocus();
+      const { top, bottom } = change.getBoundingClientRect();
+      await expect(Math.ceil(top)).toBeGreaterThanOrEqual(0);
+      await expect(Math.floor(bottom)).toBeLessThanOrEqual(
+        canvasElement.ownerDocument.documentElement.clientHeight,
+      );
+    });
     await expect(
       canvasElement.ownerDocument.querySelector("[data-decline-remaining]"),
     ).toBeEnabled();
@@ -927,4 +982,101 @@ export const ApprovalArabicPhone: Story = {
     },
   },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const batchChoices = focusedBatchWithRefusal.review.proposals;
+
+async function submitBatchDecline(canvas: HTMLElement, count: number) {
+  const trigger = canvas.querySelector<HTMLElement>("[data-decline-remaining]");
+  if (!trigger) throw new Error("No batch Decline button found");
+  await userEvent.click(trigger);
+  const page = within(canvas.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole("button", {
+      name: `Decline ${String(count)} changes`,
+    }),
+  );
+}
+
+export const KnowledgeBatchDeclineStopped: Story = {
+  name: "Batch decline stops partway through",
+  render: (args) => <FramedRequest {...args} />,
+  args: {
+    ...ApprovalPage.args,
+    request: focusedBatchWithRefusal,
+    knowledgeReview: {
+      approve: () => undefined,
+      decline: (id) => () => {
+        if (id === batchChoices[0]?.id) return Promise.resolve(true);
+        reviseInStory();
+        return Promise.resolve(false);
+      },
+    },
+    revision: {
+      ...focusedBatchWithRefusal,
+      review: {
+        kind: "knowledge",
+        proposals: batchChoices.map((proposal, index) =>
+          index === 0
+            ? { ...proposal, state: "declined" }
+            : index === 1
+              ? { ...proposal, state: "approved" }
+              : proposal,
+        ),
+      },
+    },
+  },
+  async play({ canvas, canvasElement }) {
+    await submitBatchDecline(canvasElement, 4);
+    const notice = await canvas.findByText(/Already approved:/);
+    const approved = requiredFixture(batchChoices[1], "approved change");
+    const waiting = batchChoices
+      .slice(2)
+      .map(({ title }) => `\u2068${title}\u2069`)
+      .join(" and ");
+    await expect(notice).toHaveTextContent("1 change was declined.");
+    await expect(notice).toHaveTextContent(
+      `Already approved: \u2068${approved.title}\u2069.`,
+    );
+    await expect(notice).toHaveTextContent(`Still waiting: ${waiting}.`);
+  },
+};
+
+export const KnowledgeBatchDeclineThenApproved: Story = {
+  name: "Batch decline stops at an already approved change",
+  render: (args) => <FramedRequest {...args} />,
+  args: {
+    ...ApprovalPage.args,
+    request: focusedTwoChangeBatch,
+    knowledgeReview: {
+      approve: () => undefined,
+      decline: (id) => () => Promise.resolve(id === batchChoices[0]?.id),
+    },
+    revision: {
+      ...focusedTwoChangeBatch,
+      review: {
+        kind: "knowledge",
+        proposals: focusedTwoChangeBatch.review.proposals.map(
+          (proposal, index) => ({
+            ...proposal,
+            state: index === 0 ? "declined" : "approved",
+          }),
+        ),
+      },
+    },
+  },
+  async play({ canvas, canvasElement }) {
+    await submitBatchDecline(canvasElement, 2);
+    const approved = requiredFixture(batchChoices[1], "approved change");
+    const pending = await canvas.findByText(/Still waiting:/);
+    await expect(pending).toHaveTextContent(approved.title);
+    await expect(
+      canvas.queryByText(/Decline unconfirmed/),
+    ).not.toBeInTheDocument();
+    reviseInStory();
+    const stopped = await canvas.findByText(/Already approved:/);
+    await expect(stopped).toHaveTextContent("1 change was declined.");
+    await expect(stopped).toHaveTextContent(approved.title);
+    await expect(stopped).not.toHaveTextContent("Still waiting:");
+  },
 };

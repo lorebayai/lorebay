@@ -543,9 +543,10 @@ export function InboxRecord({
     detailRequest.changes && !detailRequest.review && !detailRequest.reviewError
       ? refusal
       : undefined;
-  const dismissBinding = inlineAllowed("Dismissed")
-    ? callbacks?.inline?.Dismissed
-    : undefined;
+  const dismissBinding =
+    current.kind === "Question" && inlineAllowed("Dismissed")
+      ? callbacks?.inline?.Dismissed
+      : undefined;
   const actionsLocked = Boolean(
     suspended ||
     heldNote?.kind === "unknown" ||
@@ -600,7 +601,7 @@ export function InboxRecord({
         }
         management={
           !actionsLocked &&
-          (managed || inlineAllowed("Dismissed")) && (
+          (managed || dismissBinding) && (
             <RequestManagementMenu
               {...management}
               onDismiss={dismissBinding ? dismissQuestion : undefined}

@@ -145,6 +145,7 @@ export function RequestDetail({
   phoneMoreTarget,
   inSplit = false,
   restLabel,
+  pageHeading,
   closed,
 }: {
   request: Request;
@@ -210,6 +211,7 @@ export function RequestDetail({
   inSplit?: boolean;
   /** Label for ReadFirstButton while text remains unread (e.g. "Read the rest" on a full page). */
   restLabel?: string;
+  pageHeading?: boolean;
   /** Set once an open question stops accepting answers while on screen. */
   closed?: ClosedQuestion;
 }) {
@@ -221,6 +223,7 @@ export function RequestDetail({
   const cardHeadRef = useRef<HTMLDivElement>(null);
   const t = useTranslations();
   const { request, revised } = useHeldRequest(latestRequest);
+  const Heading = pageHeading ? "h1" : "h2";
   const ownAnswer = {
     id: "own",
     label: t("web.requests.inlineDecision.writeOwnAnswer"),
@@ -454,7 +457,9 @@ export function RequestDetail({
       return;
     }
     const update = () => {
-      const h2 = head.querySelector<HTMLElement>("h2[data-pane-heading]");
+      const h2 = head.querySelector<HTMLElement>(
+        ":is(h1, h2)[data-pane-heading]",
+      );
       if (!h2) return;
       const bodyTop = body.getBoundingClientRect().top;
       const h2Bottom = h2.getBoundingClientRect().bottom;
@@ -794,6 +799,11 @@ export function RequestDetail({
         key={keptAs}
         keptAs={keptAs}
         proposals={request.review.proposals}
+        latest={
+          latestRequest.review?.kind === "knowledge"
+            ? latestRequest.review.proposals
+            : []
+        }
         knowledge={canAct ? knowledgeReview : undefined}
         settled={settled}
         revised={revised}
@@ -1083,6 +1093,7 @@ export function RequestDetail({
               askerSubline={askerSubline}
               question={request.question}
               wrapValues={wrapValues}
+              pageHeading={pageHeading}
               showPhoneMenu={phone && !closed && !receipt && !outcome}
               effectiveManagement={effectiveManagement}
               phoneMoreTarget={phoneMoreTarget}
@@ -1166,7 +1177,7 @@ export function RequestDetail({
             navigation={navigation}
           />
           <ProvenanceLine segments={provenance} />
-          <h2
+          <Heading
             data-pane-heading
             tabIndex={-1}
             className={
@@ -1175,15 +1186,15 @@ export function RequestDetail({
             dir="auto"
           >
             <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
-          </h2>
+          </Heading>
         </>
       )}
       {isQuestionCard && !closed && phone && isTrueAnswer && outcome && (
         <div className={css.phoneAnsweredCenter} data-phone-answered-center="">
           <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
-          <h2 data-pane-heading tabIndex={-1} className={css.question}>
+          <Heading data-pane-heading tabIndex={-1} className={css.question}>
             {t("web.requests.requestDetail.youAnswered")}
-          </h2>
+          </Heading>
           {outcome.answer && (
             <p className={css.phoneAnsweredChoice} role="status">
               {outcome.answer}
@@ -1255,7 +1266,7 @@ export function RequestDetail({
           {outcome?.knowledgeDecisions ? (
             <>
               {why}
-              <strong>{outcome.message}</strong>
+              {outcome.message && <strong>{outcome.message}</strong>}
               <ul className={css.knowledgeDecisions} role="list">
                 {outcome.knowledgeDecisions.map(
                   ({ id, words, actor, reason, difference }) => {
@@ -1323,6 +1334,7 @@ export function RequestDetail({
           ) : request.review || request.reviewError ? (
             <SelectedReview
               request={request}
+              headingLevel={pageHeading ? 2 : 3}
               navigation={navigation}
               spaceName={space?.label}
               phone={phone}

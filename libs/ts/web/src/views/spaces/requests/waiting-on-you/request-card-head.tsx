@@ -20,6 +20,7 @@ export function RequestCardHead({
   askerSubline,
   question,
   wrapValues,
+  pageHeading,
   showPhoneMenu,
   effectiveManagement,
   phoneMoreTarget,
@@ -30,10 +31,12 @@ export function RequestCardHead({
   askerSubline?: string;
   question: string;
   wrapValues: boolean;
+  pageHeading?: boolean;
   showPhoneMenu: boolean;
   effectiveManagement?: ReactNode;
   phoneMoreTarget?: HTMLElement | null;
 }) {
+  const Heading = pageHeading ? "h1" : "h2";
   return (
     <>
       <div className={css.askerHead}>
@@ -79,14 +82,14 @@ export function RequestCardHead({
           phoneMoreTarget &&
           createPortal(effectiveManagement, phoneMoreTarget)}
       </div>
-      <h2
+      <Heading
         data-pane-heading
         tabIndex={-1}
         className={question.length > 80 ? css.longWords : css.question}
         dir="auto"
       >
         <bdi>{isolateValues(question, "", wrapValues)}</bdi>
-      </h2>
+      </Heading>
     </>
   );
 }

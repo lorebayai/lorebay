@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { world } from "@lorebay/ui/story-data";
 import { expect, within } from "storybook/test";
 import { trackClipboardRefusal } from "../../sample/story-clipboard";
 import { sampleBases, waysInAddresses } from "../../sample/ways-in";
@@ -134,16 +135,20 @@ function shareCopyRefused(state: "moved" | "removed" | "version"): Story {
     beforeEach,
     play: async ({ canvasElement, userEvent }) => {
       const page = within(canvasElement.ownerDocument.body);
-      await userEvent.click(
-        await page.findByRole("button", {
-          name: removed
-            ? "More for Knowledge"
-            : "More for \u2068Refund policy\u2069",
-        }),
-      );
-      await userEvent.click(
-        await page.findByRole("menuitem", { name: "Copy link" }),
-      );
+      if (removed) {
+        await userEvent.click(
+          await page.findByRole("button", { name: "Copy link" }),
+        );
+      } else {
+        await userEvent.click(
+          await page.findByRole("button", {
+            name: "More for \u2068Refund policy\u2069",
+          }),
+        );
+        await userEvent.click(
+          await page.findByRole("menuitem", { name: "Copy link" }),
+        );
+      }
       const dialog = within(
         await page.findByRole("dialog", { name: "Copy this text" }),
       );
@@ -174,9 +179,11 @@ export const DecisionOtherAccount: Story = {
   name: "Decision link as another account",
   render: () => (
     <AddressStateView
-      state="unknown"
+      state="other-account"
       outside="decision"
-      note="You signed in as someone else, so nothing was recorded."
+      email={world.me.email}
+      changeAccountHref={sampleBases.web}
+      homeHref={sampleBases.web}
     />
   ),
 };
@@ -191,9 +198,12 @@ export const DecisionOtherAccountSent: Story = {
   name: "Decision link as another account after send",
   render: () => (
     <AddressStateView
-      state="unknown"
+      state="other-account"
       outside="decision"
+      email={world.me.email}
       note="You signed in as someone else. Check this request for your approval."
+      changeAccountHref={sampleBases.web}
+      homeHref={sampleBases.web}
     />
   ),
 };

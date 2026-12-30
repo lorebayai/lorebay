@@ -164,3 +164,7 @@ actions until Sam decides again.
 Harbor's requests can share one grouped row, as other requests
 do. Opening one puts Back to grouped requests above its decision block,
 and deciding returns to the group.
+
+## The request address no longer applies
+
+An address for a stale request opens the Inbox with a notice above the list. The reader picks a request to open its pane.

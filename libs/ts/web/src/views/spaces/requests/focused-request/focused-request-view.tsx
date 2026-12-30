@@ -299,6 +299,7 @@ export function FocusedRequestView({
     <RequestDetail
       key={detailRequest.id}
       request={detailRequest}
+      pageHeading={variant === "page"}
       shortcuts={shortcutsEnabled ?? singleKeys}
       answerScope={answerScope}
       actor={actor}

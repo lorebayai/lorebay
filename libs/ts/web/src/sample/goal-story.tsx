@@ -1921,7 +1921,7 @@ function GoalRecordStory({
                   >
                     <GoalStatus
                       goal={{
-                        name: `${goal.key} ${goal.name}`,
+                        name: goal.name,
                         due: goal.due,
                         state: goal.state,
                         checks: {

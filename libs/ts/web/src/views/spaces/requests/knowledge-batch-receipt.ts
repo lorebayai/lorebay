@@ -58,23 +58,57 @@ export function proposalDifference(
     : undefined;
 }
 
+type KnowledgeBatchRow = {
+  kind: string;
+  target: { kind: string } | null;
+  proposals: readonly unknown[];
+  words: InboxRequest["words"];
+};
+
+function batchProposals(row: KnowledgeBatchRow) {
+  if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
+  return inboxKnowledgeProposals.safeParse(row.proposals).data;
+}
+
+function proposalOutcomes(
+  t: Translate,
+  words: KnowledgeBatchRow["words"],
+  proposals: NonNullable<ReturnType<typeof batchProposals>>,
+) {
+  return proposals.map((proposal) => {
+    const difference = proposalDifference(words, proposal.id);
+    return {
+      id: proposal.id,
+      words: t("web.requests.resolved.knowledgeChangeOutcome", {
+        title: `\u2068${proposal.erased ? erasedProposalName(t, proposal.erased) : proposal.proposed_title}\u2069`,
+        status: proposal.taken_back_by ? "takenBack" : proposal.status,
+        name: proposal.taken_back_by
+          ? `\u2068${proposal.taken_back_by}\u2069`
+          : "",
+      }),
+      actor: proposal.decided_by,
+      reason: proposal.reject_reason,
+      ...(difference ? { difference } : {}),
+    };
+  });
+}
+
+export function withdrawnBatchDecisions(t: Translate, row: KnowledgeBatchRow) {
+  const proposals = batchProposals(row);
+  return proposals && proposalOutcomes(t, row.words, proposals);
+}
+
 export function knowledgeBatchOutcome(
   t: Translate,
-  row: {
-    kind: string;
-    target: { kind: string } | null;
-    proposals: readonly unknown[];
-    words: InboxRequest["words"];
-  },
+  row: KnowledgeBatchRow,
   resolution: Pick<
     NonNullable<InboxRequest["resolution"]>,
     "bound" | "decision" | "not_me" | "outcome_names_take_back"
   >,
 ) {
-  if (row.proposals.length < 2 || !isKnowledgeProposal(row)) return;
-  const proposals = inboxKnowledgeProposals.safeParse(row.proposals);
-  if (!proposals.success) return;
-  const standing = proposals.data.filter(({ taken_back_by }) => !taken_back_by);
+  const proposals = batchProposals(row);
+  if (!proposals) return;
+  const standing = proposals.filter(({ taken_back_by }) => !taken_back_by);
   const approved = standing.filter(({ status }) => status === "approved");
   const rejected = standing.filter(({ status }) => status === "rejected");
   const dismissed = standing.filter(({ status }) => status === "dismissed");
@@ -89,8 +123,8 @@ export function knowledgeBatchOutcome(
           : undefined;
   const [last, previous] =
     typeof bound.proposal === "string"
-      ? [proposals.data.find(({ id }) => id === bound.proposal)]
-      : proposals.data
+      ? [proposals.find(({ id }) => id === bound.proposal)]
+      : proposals
           .filter(({ status }) => status === closingStatus)
           .toSorted(
             (first, second) =>
@@ -113,7 +147,7 @@ export function knowledgeBatchOutcome(
       declined: rejected.length + dismissed.length,
       withdrawn: standing.filter(({ status }) => status === "withdrawn").length,
       stale: standing.filter(({ status }) => status === "stale").length,
-      takenBack: proposals.data.length - standing.length,
+      takenBack: proposals.length - standing.length,
     }),
     closing: t("web.requests.resolved.closingKnowledgeDecision", {
       decision,
@@ -126,21 +160,6 @@ export function knowledgeBatchOutcome(
           : "none",
       name: takenBackBy ? `\u2068${takenBackBy}\u2069` : "",
     }),
-    decisions: proposals.data.map((proposal) => {
-      const difference = proposalDifference(row.words, proposal.id);
-      return {
-        id: proposal.id,
-        words: t("web.requests.resolved.knowledgeChangeOutcome", {
-          title: `\u2068${proposal.erased ? erasedProposalName(t, proposal.erased) : proposal.proposed_title}\u2069`,
-          status: proposal.taken_back_by ? "takenBack" : proposal.status,
-          name: proposal.taken_back_by
-            ? `\u2068${proposal.taken_back_by}\u2069`
-            : "",
-        }),
-        actor: proposal.decided_by,
-        reason: proposal.reject_reason,
-        ...(difference ? { difference } : {}),
-      };
-    }),
+    decisions: proposalOutcomes(t, row.words, proposals),
   };
 }
