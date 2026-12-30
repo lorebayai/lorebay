@@ -32,8 +32,8 @@ use super::task_state::TaskState;
 use super::turned_down::TurnedDown;
 use crate::domain::stored::{require_stored_id, stored_micros, valid_wire_time, wire_time};
 use crate::entity::{
-    space_agent_file, space_agent_file_version, space_task, space_task_result as result,
-    space_task_result_deliverable as line,
+    space_agent_file, space_agent_file_report, space_agent_file_version, space_task,
+    space_task_result as result, space_task_result_deliverable as line,
 };
 use crate::events::tombstone_read_error;
 use crate::operation::OperationAccess;
@@ -1114,7 +1114,7 @@ fn ranked_file_after(
     let priority = priority
         .parse::<i32>()
         .ok()
-        .filter(|value| *value == 0 || *value == 1)
+        .filter(|value| (0..=2).contains(value))
         .ok_or(AgentFileError::InvalidCursor)?;
     let completed_at = completed_at
         .parse::<i64>()
@@ -1403,6 +1403,18 @@ async fn collect_ranked_bucket(
     Ok(out)
 }
 
+fn reported_file_condition(tenant: Uuid, space: Uuid) -> Condition {
+    let reported = Query::select()
+        .column(space_agent_file_report::Column::FileId)
+        .from(space_agent_file_report::Entity)
+        .and_where(Expr::col(space_agent_file_report::Column::TenantId).eq(tenant))
+        .and_where(Expr::col(space_agent_file_report::Column::SpaceId).eq(space))
+        .to_owned();
+    Condition::all().add(
+        Expr::col((space_agent_file::Entity, space_agent_file::Column::Id)).in_subquery(reported),
+    )
+}
+
 async fn collect_waiting_bucket(
     context: BucketContext<'_>,
     filters: BucketFilters<'_>,
@@ -1411,13 +1423,31 @@ async fn collect_waiting_bucket(
     let Some(pending_tasks) = pending_tasks else {
         return Ok(Vec::new());
     };
+    if after.is_some_and(|(priority, _, _)| priority < 2) {
+        return Ok(Vec::new());
+    }
+    let cursor = after
+        .filter(|(priority, _, _)| *priority == 2)
+        .map(|(_, at, id)| (at, id));
+    let predicate = waiting_deliverable_exists(filters.0.0, pending_tasks);
+    collect_ranked_bucket(context, filters, (Some(predicate), cursor, need)).await
+}
+
+async fn collect_reported_bucket(
+    context: BucketContext<'_>,
+    filters: BucketFilters<'_>,
+    (pending_tasks, after, need): WaitingCursor<'_>,
+) -> Result<Vec<space_agent_file::Model>, AgentFileError> {
     if after.is_some_and(|(priority, _, _)| priority == 0) {
         return Ok(Vec::new());
     }
     let cursor = after
         .filter(|(priority, _, _)| *priority == 1)
         .map(|(_, at, id)| (at, id));
-    let predicate = waiting_deliverable_exists(filters.0.0, pending_tasks);
+    let mut predicate = reported_file_condition(filters.0.0, filters.0.1);
+    if let Some(tasks) = pending_tasks {
+        predicate = predicate.add(waiting_deliverable_exists(filters.0.0, tasks).not());
+    }
     collect_ranked_bucket(context, filters, (Some(predicate), cursor, need)).await
 }
 
@@ -1426,8 +1456,13 @@ async fn collect_recent_bucket(
     filters: BucketFilters<'_>,
     (pending_tasks, after, need): BucketCursor<'_>,
 ) -> Result<Vec<space_agent_file::Model>, AgentFileError> {
-    let predicate = pending_tasks.map(|tasks| waiting_deliverable_exists(filters.0.0, tasks).not());
-    collect_ranked_bucket(context, filters, (predicate, after, need)).await
+    let mut predicate = reported_file_condition(filters.0.0, filters.0.1).not();
+    if let Some(tasks) = pending_tasks {
+        predicate = Condition::all()
+            .add(predicate)
+            .add(waiting_deliverable_exists(filters.0.0, tasks).not());
+    }
+    collect_ranked_bucket(context, filters, (Some(predicate), after, need)).await
 }
 
 async fn load_submitted_versions(
@@ -1511,41 +1546,65 @@ async fn build_ranked_items(
         .collect()
 }
 
+struct RankedPage {
+    files: Vec<space_agent_file::Model>,
+    waiting: WaitingVersions,
+    more: bool,
+    last_priority: Option<i32>,
+}
+
 async fn collect_ranked_page(
     (state, tx, caller): BucketContext<'_>,
     (scope, task_filter, file_filter): BucketFilters<'_>,
     (pending_tasks, after, page_size): WaitingCursor<'_>,
-) -> Result<(Vec<space_agent_file::Model>, WaitingVersions, bool), AgentFileError> {
+) -> Result<RankedPage, AgentFileError> {
     let need = page_size + 1;
-    let mut files = collect_waiting_bucket(
-        (state, tx, caller),
-        (scope, task_filter, file_filter),
-        (pending_tasks, after, need),
-    )
-    .await?;
+    let ctx = (state, tx, caller);
+    let filters = (scope, task_filter, file_filter);
+    let mut files = collect_waiting_bucket(ctx, filters, (pending_tasks, after, need)).await?;
     let waiting_ids: HashSet<Uuid> = files.iter().map(|file| file.id).collect();
+    let mut reported_ids: HashSet<Uuid> = HashSet::new();
+    if files.len() < need {
+        let left = need - files.len();
+        let reported = collect_reported_bucket(ctx, filters, (pending_tasks, after, left)).await?;
+        reported_ids.extend(reported.iter().map(|file| file.id));
+        files.extend(reported);
+    }
     if files.len() < need {
         let recent_after = after
             .filter(|(priority, _, _)| *priority == 0)
             .map(|(_, at, id)| (at, id));
-        let recent = collect_recent_bucket(
-            (state, tx, caller),
-            (scope, task_filter, file_filter),
-            (pending_tasks, recent_after, need - files.len()),
-        )
-        .await?;
+        let left = need - files.len();
+        let recent =
+            collect_recent_bucket(ctx, filters, (pending_tasks, recent_after, left)).await?;
         files.extend(recent);
     }
     let more = files.len() > page_size;
     files.truncate(page_size);
+    let last_priority = files.last().map(|file| {
+        if waiting_ids.contains(&file.id) {
+            2
+        } else if reported_ids.contains(&file.id) {
+            1
+        } else {
+            0
+        }
+    });
     let page_waiting_ids: Vec<Uuid> = files
         .iter()
         .filter(|file| waiting_ids.contains(&file.id))
         .map(|file| file.id)
         .collect();
     let waiting = waiting_versions_for_page(tx, scope.0, pending_tasks, &page_waiting_ids).await?;
-    Ok((files, waiting, more))
+    Ok(RankedPage {
+        files,
+        waiting,
+        more,
+        last_priority,
+    })
 }
+
+const RANKED_FILE_CURSOR_VERSION: u16 = 2;
 
 async fn list_ranked_file_page(
     state: &LibraryState,
@@ -1562,7 +1621,7 @@ async fn list_ranked_file_page(
     let bind_scope = serde_json::to_string(&(scope, &resolved)).map_err(anyhow::Error::from)?;
     let binding = cursor_binding(
         format!("space-files-ranked:{}", sha256_hex(&bind_scope)),
-        1,
+        RANKED_FILE_CURSOR_VERSION,
         caller,
     );
     let after = ranked_file_after(&binding, options.cursor.as_deref())?;
@@ -1573,17 +1632,26 @@ async fn list_ranked_file_page(
         });
     };
     let pending_tasks = pending_review_tasks_subquery(tx, caller, scope, task_filter).await?;
-    let (files, waiting, more) = collect_ranked_page(
+    let RankedPage {
+        files,
+        waiting,
+        more,
+        last_priority,
+    } = collect_ranked_page(
         (state, tx, caller),
         (scope, task_filter, file_filter.as_deref()),
         (pending_tasks.as_ref(), after, options.page_size as usize),
     )
     .await?;
-    let next_cursor = files.last().filter(|_| more).map(|file| {
-        let (at, id) = file_sort_key(file);
-        let key = format!("{}:{at}", i32::from(waiting.contains_key(&file.id)));
-        encode_keyset(&binding, SortKey::Text(key), id)
-    });
+    let next_cursor = files
+        .last()
+        .filter(|_| more)
+        .zip(last_priority)
+        .map(|(file, priority)| {
+            let (at, id) = file_sort_key(file);
+            let key = format!("{priority}:{at}");
+            encode_keyset(&binding, SortKey::Text(key), id)
+        });
     let items = build_ranked_items(
         tx,
         (state.settings(), caller, &identity),
@@ -2021,5 +2089,29 @@ impl FileVisibility {
                 .version(file.id)
                 .is_some_and(|version| version.completed_at.is_some()))
             && self.tombstone(file).is_none()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ranked_file_after_rejects_stale_v1_cursor() {
+        let v1 = CursorBinding::builder()
+            .list("space-files-ranked:abc")
+            .caller("person:00000000-0000-0000-0000-000000000001")
+            .version(1u16)
+            .build();
+        let current = CursorBinding::builder()
+            .list("space-files-ranked:abc")
+            .caller("person:00000000-0000-0000-0000-000000000001")
+            .version(RANKED_FILE_CURSOR_VERSION)
+            .build();
+        let cursor = encode_keyset(&v1, SortKey::Text("1:1000".to_owned()), Uuid::nil());
+        assert!(matches!(
+            ranked_file_after(&current, Some(&cursor)),
+            Err(AgentFileError::InvalidCursor)
+        ));
     }
 }

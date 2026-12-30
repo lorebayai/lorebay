@@ -944,6 +944,7 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
             REQUEST_ALREADY_DECIDED
         }
         PersonRequestError::AlreadyStale(_) => REQUEST_ALREADY_STALE,
+        PersonRequestError::GoalStateInvalid(_) => GOAL_STATE_INVALID,
         PersonRequestError::HeldChanged(_) => REQUEST_HELD_CHANGED,
         PersonRequestError::Withdrawn(_) => REQUEST_ALREADY_WITHDRAWN,
         PersonRequestError::NotDecider(_) => REQUEST_NOT_DECIDER,
@@ -1052,9 +1053,9 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
         PersonRequestError::InvalidDuplicateOf => ("duplicate_of", "invalid"),
         PersonRequestError::TooManyCharacters { field, .. } => (*field, "too_long"),
         PersonRequestError::Validation {
-            field: "Idempotency-Key",
+            field: field @ ("Idempotency-Key" | "preview"),
             ..
-        } => ("Idempotency-Key", "required"),
+        } => (*field, "required"),
         PersonRequestError::Validation { field, .. } => (*field, "invalid"),
         PersonRequestError::AmbiguousKey => ("request", "ambiguous"),
         PersonRequestError::InvalidProposal => ("proposal", "invalid"),
@@ -1176,6 +1177,13 @@ impl From<lorebay_core::GoalError> for ApiProblem {
         }
     }
 }
+const GOAL_STATE_INVALID: ErrorCode = ErrorCode {
+    code: "goal.state_invalid",
+    status: 409,
+    title: "Goal state invalid",
+    exit_code: 1,
+};
+
 const GOAL_UNIT_MISMATCH: ErrorCode = ErrorCode {
     code: "goal.unit_mismatch",
     status: 409,

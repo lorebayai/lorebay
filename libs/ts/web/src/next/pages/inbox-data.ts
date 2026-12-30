@@ -707,6 +707,9 @@ function servedResultReview(
         role: item.role ?? ("supporting" as const),
         hidden: [],
         ...(shortLink ? { short_link: shortLink } : {}),
+        ...(file.cantOpenNotice
+          ? { cant_open_notice: file.cantOpenNotice }
+          : {}),
         ...(file.tombstone ? { tombstone: file.tombstone } : {}),
         ...("tombstone_code" in item && item.tombstone_code
           ? { tombstone_code: item.tombstone_code }

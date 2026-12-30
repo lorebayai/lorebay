@@ -197,7 +197,7 @@ async fn lock_revision(
     GoalError,
 > {
     let id = observed.goal_id.ok_or(GoalError::NotFound)?.to_string();
-    let (authorized, goal) = super::confirm::lock_goal_in(
+    let (authorized, locked) = super::confirm::lock_goal_in(
         write,
         caller,
         super::PursuitTarget {
@@ -207,6 +207,7 @@ async fn lock_revision(
         WriteOperation::RevisePersonRequest,
     )
     .await?;
+    let goal = locked.goal;
     let request = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()

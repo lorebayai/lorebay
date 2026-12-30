@@ -137,7 +137,14 @@ async fn save_reach_membership(
             Ok(false)
         }
         existing => {
-            save_person_member(write, existing, (space.tenant_id, space.id, person), roles).await?;
+            save_person_member(
+                write,
+                existing,
+                (space.tenant_id, space.id, person),
+                roles,
+                false,
+            )
+            .await?;
             Ok(true)
         }
     }

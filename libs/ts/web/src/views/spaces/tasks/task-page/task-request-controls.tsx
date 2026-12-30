@@ -95,18 +95,12 @@ export function TaskApprovalEvidence({
           preview={preview}
         />
       )}
+      {gate && <p className={css.policy}>{gate}</p>}
       {meanwhile && (
         <p className={css.meanwhile}>
           {t.rich("web.tasks.taskPage.meanwhileColon", {
             meanwhile,
             bdi: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </p>
-      )}
-      {gate && (
-        <p className={css.policy}>
-          {t.rich("web.tasks.taskPage.askBeforeQuote", {
-            q: () => <q>{gate}</q>,
           })}
         </p>
       )}

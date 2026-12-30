@@ -93,7 +93,8 @@ fn normal_call(
     }
     let person_value = (matches!(tool.name.as_ref(), "ask_question" | "ask_approval")
         && caller.is_agent()
-        && !request.contains_key("to"))
+        && !request.contains_key("to")
+        && !(tool.name.as_ref() == "ask_approval" && request.contains_key("gate")))
     .then(|| Value::String(caller.person_id().to_owned()));
     if let Some(person) = person_value.as_ref() {
         request.insert("to", person);

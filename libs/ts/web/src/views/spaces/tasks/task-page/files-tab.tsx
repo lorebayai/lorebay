@@ -159,17 +159,24 @@ function Group({
                 id={file.id}
                 title={file.title}
                 description={
-                  file.kind === "link" ? (
-                    <span className={css.linkLine}>
-                      {file.host && <HostText host={file.host} />}
-                      {file.host &&
-                        fileLine(t, locale, file, groupVersion) &&
-                        " · "}
-                      {fileLine(t, locale, file, groupVersion)}
-                    </span>
-                  ) : (
-                    fileLine(t, locale, file, groupVersion)
-                  )
+                  <>
+                    {file.kind === "link" ? (
+                      <span className={css.linkLine}>
+                        {file.host && <HostText host={file.host} />}
+                        {file.host &&
+                          fileLine(t, locale, file, groupVersion) &&
+                          " · "}
+                        {fileLine(t, locale, file, groupVersion)}
+                      </span>
+                    ) : (
+                      fileLine(t, locale, file, groupVersion)
+                    )}
+                    {file.cantOpenNotice && (
+                      <span className={css.cantOpenDetail}>
+                        {file.cantOpenNotice}
+                      </span>
+                    )}
+                  </>
                 }
                 cover={{
                   kind: file.kind,
@@ -179,15 +186,19 @@ function Group({
                   monogram: file.sourceMark,
                 }}
                 mark={
-                  warning ??
-                  (sameAsScene || !file.mark
-                    ? undefined
-                    : fileMarkLabel(t, file.mark))
+                  file.cantOpenNotice
+                    ? t("web.tasks.taskPage.cantOpenLabel")
+                    : (warning ??
+                      (sameAsScene || !file.mark
+                        ? undefined
+                        : fileMarkLabel(t, file.mark)))
                 }
                 markTone={
-                  warning || sameAsScene ? undefined : fileMarkTone(file.mark)
+                  file.cantOpenNotice || warning || sameAsScene
+                    ? undefined
+                    : fileMarkTone(file.mark)
                 }
-                warning={Boolean(warning)}
+                warning={Boolean(file.cantOpenNotice || warning)}
                 phone={phone}
                 action={fileAction(t, file)}
                 secondaryLink={

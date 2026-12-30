@@ -1,5 +1,9 @@
 # The refusals lorebay-core words for requests.
 
+core-feed-approval-decided = [qaa] { $verdict } “{ $prompt }”
+core-feed-approval-decided-words = [qaa] { $verdict } “{ $prompt }” · { $words }
+core-feed-approval-decided-plain-words = [qaa] { $verdict } a request · { $words }
+
 work-end-space-archived = [qaa] { $space } was archived
 work-end-target-gone = [qaa] The member is no longer in this space.
 work-end-agent-gone = [qaa] The agent no longer exists.
@@ -60,6 +64,15 @@ request-passed-member-left = [qaa] they left the space
 request-passed-person-removed = [qaa] they were removed from the org
 request-passed-person-left = [qaa] they left the org
 
+core-validation-failed-gate-needs-goal = [qaa] Name the goal when naming a gate.
+core-validation-failed-gate-task-goal = [qaa] The task belongs to another goal.
+core-validation-failed-gate-decider = [qaa] This gate waits on its designated person; omit to or name that person.
+core-validation-failed-goal-approval-no-gate = [qaa] { $goal } has no such gate. Its gates: { $gates }.
+goal-state-invalid-gate-approval = [qaa] { $goal } is not active, so it takes no Approval asks.
+request-approval-gate = [qaa] { $goal } · Ask before: '{ $wording }'
+request-approval-gate-unlisted = [qaa] { $goal } · Ask before: not listed
+request-stale-goal-gate-changed = [qaa] The gate's wording or person changed
+request-stale-goal-gate-removed = [qaa] The gate was removed
 core-validation-failed-hand-off-no-deciders = [qaa] Nobody else may decide this request.
 core-validation-failed-hand-off-deciders = [qaa] Choose someone who may decide this request: { $people }.
 core-validation-failed-hand-off-deciders-more = [qaa] Choose someone who may decide this request: { $people }, and { $count } more.
