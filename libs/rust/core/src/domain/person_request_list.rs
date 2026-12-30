@@ -1311,13 +1311,18 @@ struct EraseTargets {
 
 impl EraseTargets {
     fn title(&self, request_id: Uuid, version: Option<i64>) -> String {
-        self.live
+        self.approved
             .get(&request_id)
-            .map(|entry| EraseReceipt::from_entry(entry).with_version(version))
-            .as_ref()
             .or_else(|| self.proposals.get(&request_id))
-            .or_else(|| self.approved.get(&request_id))
-            .map_or_else(erase_entry_prompt, EraseReceipt::title)
+            .map(EraseReceipt::title)
+            .or_else(|| {
+                self.live.get(&request_id).map(|entry| {
+                    EraseReceipt::from_entry(entry)
+                        .with_version(version)
+                        .title()
+                })
+            })
+            .unwrap_or_else(erase_entry_prompt)
     }
 }
 

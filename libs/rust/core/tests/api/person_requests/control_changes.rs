@@ -635,6 +635,85 @@ async fn proposal_erase_approval_names_entry_and_gates_reads() {
 }
 
 #[tokio::test]
+async fn approved_version_erase_keeps_recorded_receipt_title() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let owner = browser(&fixture.person);
+        let entry = create_entry(
+            &fixture.state,
+            &fixture.person,
+            "Dairy/milk",
+            "Summary",
+            "# milk",
+        )
+        .await
+        .unwrap();
+        update_entry(fixture, &owner, &entry.id, "# Milk").await;
+        let id = ask(
+            fixture,
+            &fixture.agent,
+            "erase_knowledge",
+            json!({"entry": entry.id, "version": 2, "name": "Milk"}),
+        )
+        .await
+        .unwrap()
+        .request
+        .details
+        .id;
+        let request_id: Uuid = id.parse().unwrap();
+        let expected = format!("Erase v2 of Milk ({}, in Dairy) for good", entry.key);
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+        move_entry_to(fixture, &owner, &entry.id, "Pantry/Oat milk").await;
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+        index_feed(fixture, 2, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Approved", &expected).await;
+    })
+    .await;
+}
+
+async fn move_entry_to(fixture: &Fixture, owner: &Caller, entry_id: &str, to: &str) {
+    let target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap(),
+        1,
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::move_knowledge_entry(write, owner, SPACE, target, to.to_owned()).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn update_entry(fixture: &Fixture, owner: &Caller, entry_id: &str, body: &str) {
+    let target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap(),
+        1,
+    )
+    .unwrap();
+    let changes = lorebay_core::KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        None,
+        Some(body.to_owned()),
+        None,
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(write, owner, SPACE, target, changes).await
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn pending_erase_approval_omits_short_link_on_removed_entry() {
     with_local_blob_stores(async |store| {
         let fixture = &store.fixture;
