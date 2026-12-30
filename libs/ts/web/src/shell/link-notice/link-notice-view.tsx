@@ -30,7 +30,13 @@ import {
   Sparkles,
   Target,
 } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useAppFrameCompact } from "../app-frame";
 import { copyText } from "../copy-text";
 import { AgentNoticeShellContext, SettingsHeading } from "../frame-context";
@@ -212,7 +218,7 @@ export function LinkNoticeView({
   const waitsOn = record?.kind === "request" ? record.waitsOn : undefined;
   const showsAgentPrompt = !membershipRequired && Boolean(object);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (frame !== "shell" || !showsAgentPrompt || settings) return;
     setAgentNoticeShell?.(true);
     return () => {

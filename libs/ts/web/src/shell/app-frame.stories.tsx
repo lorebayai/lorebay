@@ -25,6 +25,7 @@ import { brokenStoryLogo, orgLogos, world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, useSyncExternalStore } from "react";
 import { expect, waitFor, within } from "storybook/test";
+import { BookOpen, ListChecks, Target } from "lucide-react";
 import { routePath, type RouteId } from "../routes";
 import {
   arrangeFrame,
@@ -467,7 +468,13 @@ export const HelpAndShortcutsOnAPhone: Story = {
 
 const recentStoryItems = sharedFrame.searchGroups
   .filter(({ id }) => id === "tasks" || id === "goals")
-  .flatMap(({ items }) => items.slice(0, 2));
+  .flatMap((group) =>
+    group.items.slice(0, 2).map((item) => ({
+      ...item,
+      description: undefined,
+      icon: group.id === "goals" ? Target : ListChecks,
+    })),
+  );
 
 export const SearchRecentVisits: Story = {
   name: "Search, recent visits",
@@ -495,9 +502,16 @@ export const SearchRanked: Story = {
               id: "tasks",
               label: "Tasks",
               items: [
-                { ...firstTask, trailing: undefined },
+                {
+                  ...firstTask,
+                  description: undefined,
+                  trailing: undefined,
+                  icon: ListChecks,
+                },
                 ...otherTasks.map((item, index) => ({
                   ...item,
+                  description: undefined,
+                  icon: index === 0 ? BookOpen : ListChecks,
                   trailing:
                     index === 0 ? world.worstCase.org.name : "Ops & support",
                 })),
@@ -512,6 +526,8 @@ export const SearchRanked: Story = {
               label: "Goals",
               items: goals.map((item) => ({
                 ...item,
+                description: undefined,
+                icon: Target,
                 trailing: "Customer research",
               })),
             },

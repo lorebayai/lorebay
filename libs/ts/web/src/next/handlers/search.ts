@@ -136,17 +136,28 @@ async function findKnowledgeInFolder(
   const found = new Map<string, KnowledgeMeta>();
   let cursor: string | undefined;
   for (let page = 0; page < 3 && found.size < wantedIds.size; page += 1) {
-    const res = await call(
-      listKnowledge,
-      {
-        namespace,
-        space: spaceId,
-        prefix: folder || undefined,
-        limit: 100,
-        cursor,
-      },
-      { signal },
-    );
+    let res;
+    try {
+      res = await call(
+        listKnowledge,
+        {
+          namespace,
+          space: spaceId,
+          prefix: folder || undefined,
+          limit: 100,
+          cursor,
+        },
+        { signal },
+      );
+    } catch (error) {
+      if (
+        error instanceof WebApiError &&
+        (error.status === 400 || error.status === 422)
+      ) {
+        return found;
+      }
+      throw error;
+    }
     for (const item of res.items) {
       if (item.id && wantedIds.has(item.id)) {
         found.set(item.id, {

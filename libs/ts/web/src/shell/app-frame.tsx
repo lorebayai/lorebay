@@ -1063,7 +1063,11 @@ export function AppFrame({
     current:
       id === "search"
         ? searchOpen
-        : !searchOpen && !meOpen && !phoneMeOpen && id === area,
+        : !agentNoticeShell &&
+          !searchOpen &&
+          !meOpen &&
+          !phoneMeOpen &&
+          id === area,
     count: id === "inbox" ? inboxCount : undefined,
     changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
     description:
@@ -1176,7 +1180,8 @@ export function AppFrame({
       )
       .map((item) => ({
         ...(item.id === "spaces" ? phoneSpaceTab(item) : item),
-        current: !meOpen && !phoneMeOpen && item.id === area,
+        current:
+          !agentNoticeShell && !meOpen && !phoneMeOpen && item.id === area,
       })),
     ...(showMe ? [meTab] : []),
     ...routeItems("rail").map((item) => ({
@@ -1541,6 +1546,9 @@ export function AppFrame({
     const origin = searchOrigin.current;
     searchOrigin.current = null;
     requestAnimationFrame(() => {
+      const active = document.activeElement;
+      // Do not steal focus back when dismissal came from tapping another shell control.
+      if (active && active !== document.body) return;
       const target = [
         origin,
         phoneSearchTrigger.current,
@@ -1721,6 +1729,7 @@ export function AppFrame({
         phonePage={
           phonePage ?? ((meOpen || phoneMeOpen) && showMe ? "full" : undefined)
         }
+        phoneSearchOpen={searchOpen}
         phoneTabs={phoneTabs}
         areasLabel={t("web.shell.frame.areas")}
         phoneTabsLabel={t("web.shell.frame.phoneNavigation")}
