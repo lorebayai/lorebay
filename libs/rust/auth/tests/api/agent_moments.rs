@@ -218,6 +218,7 @@ async fn joined_agent(harness: &AuthHarness) -> Result<(AuthState, Value, Value,
 
 async fn pursued_goal(auth: &AuthState, owner: &Caller, agent: &Caller) -> Result<()> {
     let goal = NewGoal {
+        offer_to: None,
         title: "Launch plan".into(),
         outcome: "The team can use the release".into(),
         constraints: None,

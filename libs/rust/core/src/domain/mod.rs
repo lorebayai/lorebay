@@ -1,3 +1,6 @@
+pub use suggestions::*;
+mod suggestion_anchors;
+mod suggestions;
 pub use catch_up::*;
 pub(crate) mod agent_approval_departure;
 mod catch_up;
