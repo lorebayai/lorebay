@@ -2160,6 +2160,20 @@ export function InboxClient({
       case "answer_goal":
         fields = { answer };
         break;
+      case "not_yet_goal": {
+        const revision =
+          focusedRequest?.row.id === subject.id &&
+          focusedRequest.target?.kind === "goal"
+            ? focusedRequest.target.revision
+            : undefined;
+        const requestVersion =
+          focusedRequest?.row.id === subject.id
+            ? focusedRequest.row.target?.version
+            : undefined;
+        if (revision === undefined || requestVersion === undefined) return;
+        fields = { reason: raw, revision, requestVersion };
+        break;
+      }
       case "return_task":
         fields = {
           reason: raw,

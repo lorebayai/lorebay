@@ -1,6 +1,8 @@
 use typed_builder::TypedBuilder;
 use url::Url;
 
+pub use lorebay_types::{tool_base_name, tool_beside};
+
 /// Pinned vendor table keyed by vendor `code`.
 pub const VENDORS: &[VendorSpec] = &[
     VendorSpec {
@@ -152,25 +154,6 @@ pub fn derive_vendor_mark(
         .build()
 }
 
-/// A tool's name without one bracketed part at its end: Claude Code adds its connection's name there.
-pub fn tool_base_name(name: &str) -> &str {
-    let name = name.trim();
-    name.strip_suffix(')')
-        .and_then(|rest| rest.rsplit_once(" ("))
-        .map(|(base, part)| (base.trim_end(), part))
-        // A name that is nothing but brackets would be cut down to another such name.
-        .filter(|(base, part)| {
-            !part.contains(['(', ')']) && !(base.starts_with('(') && base.ends_with(')'))
-        })
-        .map_or(name, |(base, _)| base)
-}
-
-/// The tool to name beside an agent: none when the agent is already named after it.
-pub fn tool_beside<'a>(agent: &str, vendor: &'a str) -> Option<&'a str> {
-    (!vendor.trim().is_empty() && agent != vendor && agent != tool_base_name(vendor))
-        .then_some(vendor)
-}
-
 fn matches_origin(uri: &str, origins: &[&str]) -> bool {
     let Ok(parsed) = Url::parse(uri) else {
         return false;
@@ -181,7 +164,7 @@ fn matches_origin(uri: &str, origins: &[&str]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::tool_base_name;
+    use super::{tool_base_name, tool_beside};
 
     #[test]
     fn tool_base_name_ignores_one_bracketed_part_at_end() {
@@ -196,6 +179,19 @@ mod tests {
             ("(beta) Tool (x)", "(beta) Tool"),
         ] {
             assert_eq!(tool_base_name(name), base, "{name}");
+        }
+    }
+
+    #[test]
+    fn tool_beside_is_none_when_agent_is_named_after_its_tool() {
+        for (agent, vendor, beside) in [
+            ("Claude Code", "Claude Code (lorebay-acme)", None),
+            ("Dana's Claude Code", "Claude Code", None),
+            ("Dana's Claude Code", "Claude Code (lorebay-acme)", None),
+            ("Dana's research", "Codex", Some("Codex")),
+            ("Not Codex", "Codex", Some("Codex")),
+        ] {
+            assert_eq!(tool_beside(agent, vendor), beside, "{agent}, {vendor}");
         }
     }
 }

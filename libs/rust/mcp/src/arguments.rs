@@ -223,6 +223,12 @@ impl Arguments {
         Ok(id)
     }
 
+    pub fn goal_id(&self) -> Result<String, ToolError> {
+        let id = self.string("goal_id")?;
+        refuse_goal_key(&id)?;
+        Ok(id_only(id))
+    }
+
     pub fn page(&self) -> Result<PageOptions, ToolError> {
         self.page_with_default(self.pages.list)
     }
@@ -1335,6 +1341,9 @@ fn object_matches(value: &Value, schema: &Value) -> bool {
 }
 
 fn integer_error(name: &str, value: &Value, schema: &Value, nullable: bool) -> Option<String> {
+    if !schema_types(schema).0.contains(&"integer") {
+        return None;
+    }
     let minimum = schema["minimum"].as_i64();
     let maximum = schema["maximum"].as_i64();
     if minimum.is_none() && maximum.is_none() {
@@ -1538,6 +1547,7 @@ pub(crate) fn parse_goal_id(value: &Value, allow_unfiled: bool) -> Result<String
     if allow_unfiled && raw == "unfiled" {
         return Ok(raw.to_owned());
     }
+    refuse_goal_key(raw)?;
     if canonical_uuid(raw).is_none() {
         return Err(ToolError::validation_field(
             "goal_id",
@@ -1546,6 +1556,25 @@ pub(crate) fn parse_goal_id(value: &Value, allow_unfiled: bool) -> Result<String
         ));
     }
     Ok(raw.to_owned())
+}
+
+/// A goal's key would otherwise read as a goal that doesn't exist.
+fn refuse_goal_key(value: &str) -> Result<(), ToolError> {
+    let is_key = value.strip_prefix("G-").is_some_and(|number| {
+        number
+            .parse::<u64>()
+            .is_ok_and(|parsed| parsed > 0 && parsed.to_string() == number)
+    });
+    if !is_key {
+        return Ok(());
+    }
+    Err(ToolError::validation_field(
+        "goal_id",
+        "invalid",
+        &format!(
+            "`goal_id` was given \"{value}\", a goal's key. Pass the goal's ID, which list_goals gives."
+        ),
+    ))
 }
 
 fn optional_field(object: &JsonObject, key: &str) -> Option<String> {

@@ -28,8 +28,8 @@ Stories in Storybook
 All sits under the phone header, with Display in a sheet opened from `⋯`
 (holding filters, order, show switches, Unread only, and Mark all as read).
 Every group uses the same single-line phone row (32px tile with tool mark,
-1-line title, wait once over a day, chevron). Each row opens its record full
-screen.
+1-line title, a decided goal request's outcome, wait once over a day, chevron).
+Each row opens its record full screen.
 
 Stories in Storybook
 

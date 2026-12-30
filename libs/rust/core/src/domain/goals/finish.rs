@@ -10,7 +10,10 @@ use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::json;
 use uuid::Uuid;
 
-use super::change::{draft, goal_key, lock_owned_goal, next_version, require_state};
+use super::change::{
+    draft, goal_key, lock_owned_goal, next_version, require_revision as require_goal_revision,
+    require_state,
+};
 use super::confirmation::{self, Touched};
 use super::health;
 use super::pursuit::{
@@ -101,6 +104,7 @@ pub async fn drop_goal(
         lock_owned_goal(write, caller, space, goal, WriteOperation::DropGoal).await?;
     let row = &locked.goal;
     require_state(write, row).await?;
+    require_goal_revision(row, input.revision)?;
     super::input::clean_line(
         &mut input.reason,
         "reason",

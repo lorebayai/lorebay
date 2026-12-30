@@ -222,6 +222,22 @@ pub(super) fn goal_key(row: &space_goal::Model) -> String {
     format_key(KeyKind::Goal, row.number)
 }
 
+pub(super) fn require_revision(
+    row: &space_goal::Model,
+    given: Option<i64>,
+) -> Result<(), GoalError> {
+    if let Some(given) = given
+        && given != row.revision
+    {
+        return Err(GoalError::RevisionChanged {
+            goal: goal_key(row),
+            current: row.revision,
+            given,
+        });
+    }
+    Ok(())
+}
+
 pub(super) async fn require_state(
     write: &Write<'_>,
     row: &space_goal::Model,
