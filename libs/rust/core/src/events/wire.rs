@@ -58,6 +58,17 @@ enum Source<'a> {
     Transition(&'a BTreeMap<Uuid, FactName>),
 }
 
+/// Records the first delivery of a member's suggestion.
+pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
+    name: "suggestion.picked_up",
+    version: 1,
+};
+/// Records a member sending a suggestion to a task's agent.
+pub const SUGGESTION_SENT: EventKind = EventKind {
+    name: "suggestion.sent",
+    version: 1,
+};
+
 /// Records goal.terms_changed.
 pub const GOAL_TERMS_CHANGED: EventKind = EventKind {
     name: "goal.terms_changed",
@@ -156,6 +167,16 @@ pub const GOAL_APPROVED: EventKind = EventKind {
 /// The owner declined a proposed goal.
 pub const GOAL_DECLINED: EventKind = EventKind {
     name: "goal.declined",
+    version: 1,
+};
+/// A declined ownership offer tells its offerer and the goal's current owner.
+pub const GOAL_OFFER_DECLINED: EventKind = EventKind {
+    name: "goal.offer_declined",
+    version: 1,
+};
+/// A goal is offered without transferring ownership until acceptance.
+pub const GOAL_OFFERED: EventKind = EventKind {
+    name: "goal.offered",
     version: 1,
 };
 /// A goal passed to its next eligible owner.
@@ -641,6 +662,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_CHANGE_DECLINED,
     GOAL_APPROVED,
     GOAL_DECLINED,
+    GOAL_OFFER_DECLINED,
+    GOAL_OFFERED,
     GOAL_OWNER_CHANGED,
     GOAL_READY_TO_CONFIRM,
     KNOWLEDGE_DISMISSED,
@@ -708,6 +731,8 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_REVISED,
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
+    SUGGESTION_PICKED_UP,
+    SUGGESTION_SENT,
     SPACE_ARCHIVED,
     SPACE_DELETED,
     SPACE_HOLD_CHANGED,
@@ -763,6 +788,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
+        WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
+        WriteOperation::SuggestTask => "SuggestTask",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -780,6 +807,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
         WriteOperation::AnswerGoal => "AnswerGoal",
+        WriteOperation::AcceptGoal => "AcceptGoal",
+        WriteOperation::OfferGoal => "OfferGoal",
         WriteOperation::BlockGoal => "BlockGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
@@ -941,6 +970,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
         WriteOperation::RecordKnowledgeReads => None,
+        WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
+        WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
@@ -953,6 +984,8 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AcceptGoal => None,
+        WriteOperation::OfferGoal => Some(GOAL_OFFERED),
         WriteOperation::AnswerGoal => Some(EventKind {
             name: "goal.unblocked",
             version: 1,
@@ -1228,6 +1261,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
         | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -1350,6 +1385,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
         | WriteOperation::RecordKnowledgeReads
+        | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::SuggestTask
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -1448,6 +1485,7 @@ async fn complete(
         | FILE_REPORTED
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
+        | GOAL_OFFER_DECLINED
         | GOAL_READY_TO_CONFIRM
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED

@@ -114,7 +114,7 @@ export const getGoal = {
       .enum(["proposed", "active", "achieved", "dropped", "declined"])
       .optional(),
     owner: z.object({ id: z.uuidv7(), name: z.string() }).optional(),
-    terms: goalTerms.optional(),
+    terms: goalTerms.extend({ made: z.object({ at: time }) }).optional(),
     proposed: z.object({ version: z.number().int().positive() }).nullish(),
   }),
   surface: "web_api",

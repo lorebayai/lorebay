@@ -73,6 +73,7 @@ import {
   receiptVerbKey,
 } from "./decision-view";
 import type {
+  ClosedQuestion,
   Decide,
   HeldPick,
   Outcome,
@@ -144,6 +145,7 @@ export function RequestDetail({
   hasNextWaiting,
   phoneMoreTarget,
   inSplit = false,
+  closed,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -206,6 +208,8 @@ export function RequestDetail({
   phoneMoreTarget?: HTMLElement | null;
   /** Set when shown beside the Inbox list so the group already indicates blocking. */
   inSplit?: boolean;
+  /** Set once an open question stops accepting answers while on screen. */
+  closed?: ClosedQuestion;
 }) {
   const [phoneDetailsOpen, setPhoneDetailsOpen] = useState(false);
   const t = useTranslations();
@@ -252,7 +256,7 @@ export function RequestDetail({
     noReasons,
   );
   // A withdrawn or stale request has a notice in place of an outcome.
-  useForgetOnLeave((outcome || notice) && !held ? [keptAs] : []);
+  useForgetOnLeave((outcome || notice || closed) && !held ? [keptAs] : []);
   const drop = (key: string) => (c: typeof ownReasons) =>
     Object.fromEntries(Object.entries(c).filter(([k]) => k !== key));
   const reasons: DeclineReasons = declineReasons ?? {
@@ -340,10 +344,11 @@ export function RequestDetail({
     (waiting || Boolean(held)) &&
     (Boolean(held) || isDecisionAllowed("Answered"));
   const keepingDraft =
-    hasDraft ||
-    keptAnswer ||
-    reasons.entries.some((entry) => entry.value.text.trim()) ||
-    (approval && Boolean(declineDraft.text));
+    !closed &&
+    (hasDraft ||
+      keptAnswer ||
+      reasons.entries.some((entry) => entry.value.text.trim()) ||
+      (approval && Boolean(declineDraft.text)));
   useDraftMoveHold(keepingDraft);
   const blocked =
     waiting && !actionOverride && confirmBlocked(request, navigation, base);
@@ -358,7 +363,8 @@ export function RequestDetail({
       )
     : undefined;
   const isQuestionCard =
-    request.kind === "Question" && !stepUp && !currentReceipt;
+    Boolean(closed) ||
+    (request.kind === "Question" && !stepUp && !currentReceipt);
   const isTrueAnswer = Boolean(outcome && outcome.verb === "Answered");
   const advance = onNextWaiting;
   const nextLabel =
@@ -515,7 +521,7 @@ export function RequestDetail({
       )}
     </div>
   ) : undefined;
-  if (request.ownAgentApproval)
+  if (request.ownAgentApproval && !closed)
     return (
       <OwnAgentApprovalView
         approval={request.ownAgentApproval}
@@ -866,17 +872,36 @@ export function RequestDetail({
         </span>
       </>
     ) : undefined;
+  const noAccess = closed?.reason === "no-access";
+  const hasDraftWords = draft.trim() ? "yes" : "no";
+  const closedLine = closed
+    ? closed.reason === "withdrawn"
+      ? t.rich("web.requests.requestDetail.closedWithdrawn", {
+          named: closed.asker ? "yes" : "no",
+          asker: closed.asker ?? "",
+          hasDraft: hasDraftWords,
+          who: (chunks) => <bdi>{chunks}</bdi>,
+        })
+      : closed.reason === "stale"
+        ? t("web.requests.requestDetail.closedStale")
+        : t(
+            closed.reason === "decided"
+              ? "web.requests.requestDetail.closedDecided"
+              : "web.requests.requestDetail.closedNoAccess",
+            { hasDraft: hasDraftWords },
+          )
+    : undefined;
   const askerSubline = space
-    ? request.blocking && !inSplit && !receipt && !outcome
+    ? request.blocking && !inSplit && !receipt && !outcome && !closed
       ? t("web.requests.requestDetail.blocksSuffix", { space: space.label })
       : space.label
     : undefined;
   return (
     <RequestPane
-      topBar={topBar}
+      topBar={closed ? undefined : topBar}
       unified={isQuestionCard && !phone}
       footer={
-        recovery ? (
+        closed ? undefined : recovery ? (
           <>
             {recovered}
             {footer}
@@ -886,6 +911,7 @@ export function RequestDetail({
         )
       }
       flow={
+        !closed &&
         !outcome &&
         !held &&
         !currentReceipt &&
@@ -894,120 +920,148 @@ export function RequestDetail({
         (request.options?.length ?? 0) >= 3
       }
     >
-      {back}
+      {!closed && back}
       {isQuestionCard &&
+      !closed &&
       phone &&
       isTrueAnswer &&
       outcome ? null : isQuestionCard ? (
         <div
           className={css.questionCenter}
           data-question-center=""
+          data-closed-card={closed ? "" : undefined}
           data-phone={phone || undefined}
         >
-          <div className={css.askerHead}>
-            <span className={css.askerMark} aria-hidden="true">
-              {actor.type === "person" ? (
-                <Avatar size="lg" className={css.askerTile}>
-                  <AvatarFallback>{personInitials(actor.name)}</AvatarFallback>
-                </Avatar>
-              ) : (
-                <Tile
-                  size="lg"
-                  tone={tones[actor.tint ?? 1]}
-                  letter={
-                    actor.initial ?? Array.from(shortAsker.trim())[0] ?? ""
-                  }
-                  className={css.askerTile}
-                />
-              )}
-              {actor.type !== "person" && actor.harness && (
-                <ToolBadge
-                  vendor={actor.harness}
-                  className={css.askerToolBadge}
-                  glyphClassName={css.askerToolGlyph}
-                />
-              )}
-            </span>
-            <div className={css.askerCopy}>
-              <strong className={css.askerName}>
-                {t(
-                  outcome
-                    ? "web.requests.requestDetail.asked"
-                    : "web.requests.requestDetail.asks",
-                  { name: shortAsker },
-                )}
-              </strong>
-              {askerSubline && (
-                <span className={css.askerSpace}>
-                  <bdi>{askerSubline}</bdi>
-                </span>
-              )}
-            </div>
-            {phone &&
-              !receipt &&
-              !outcome &&
-              effectiveManagement &&
-              !phoneMoreTarget && (
-                <span className={css.phoneCardMenu}>{effectiveManagement}</span>
-              )}
-            {phone &&
-              !receipt &&
-              !outcome &&
-              effectiveManagement &&
-              phoneMoreTarget &&
-              createPortal(effectiveManagement, phoneMoreTarget)}
-          </div>
-          <h2
-            data-pane-heading
-            tabIndex={-1}
-            className={
-              request.question.length > 80 ? css.longWords : css.question
-            }
-            dir="auto"
-          >
-            <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
-          </h2>
-          {!phone && (
-            <details className={css.detailsDisclosure}>
-              <summary className={css.detailsSummary}>
-                <span>{t("web.requests.requestDetail.seeDetails")}</span>
-                <Icon icon={ChevronDown} size="sm" />
-              </summary>
-              {secondaryDetails}
-            </details>
-          )}
-          {inlineDesktopQuestionActions && (
-            <div className={css.inlineQuestionActions}>
-              {error && (
-                <Notice tone="danger" role="alert">
-                  {error}
-                </Notice>
-              )}
-              {blocked && (
-                <CapabilityLine cause="unsupported" className={css.blocked}>
-                  {t(
-                    isReleased("goal_check_forms", navigation.released) &&
-                      routeIsVisible(navigation, "goal")
-                      ? "web.requests.stepUp.claimedRecordPass"
-                      : "web.requests.stepUp.claimedNotHere",
+          {!noAccess && (
+            <>
+              <div className={css.askerHead}>
+                <span className={css.askerMark} aria-hidden="true">
+                  {actor.type === "person" ? (
+                    <Avatar size="lg" className={css.askerTile}>
+                      <AvatarFallback>
+                        {personInitials(actor.name)}
+                      </AvatarFallback>
+                    </Avatar>
+                  ) : (
+                    <Tile
+                      size="lg"
+                      tone={tones[actor.tint ?? 1]}
+                      letter={
+                        actor.initial ?? Array.from(shortAsker.trim())[0] ?? ""
+                      }
+                      className={css.askerTile}
+                    />
                   )}
-                </CapabilityLine>
-              )}
-              {shownActions}
-              {afterActions}
-            </div>
-          )}
-          {phone && (
-            <PhoneSheet
-              open={phoneDetailsOpen}
-              onOpenChange={setPhoneDetailsOpen}
-            >
-              <PhoneSheetContent
-                title={t("web.requests.requestDetail.seeDetails")}
+                  {actor.type !== "person" && actor.harness && (
+                    <ToolBadge
+                      vendor={actor.harness}
+                      className={css.askerToolBadge}
+                      glyphClassName={css.askerToolGlyph}
+                    />
+                  )}
+                </span>
+                <div className={css.askerCopy}>
+                  <strong className={css.askerName}>
+                    {t(
+                      outcome || closed
+                        ? "web.requests.requestDetail.asked"
+                        : "web.requests.requestDetail.asks",
+                      { name: shortAsker },
+                    )}
+                  </strong>
+                  {askerSubline && (
+                    <span className={css.askerSpace}>
+                      <bdi>{askerSubline}</bdi>
+                    </span>
+                  )}
+                </div>
+                {phone &&
+                  !closed &&
+                  !receipt &&
+                  !outcome &&
+                  effectiveManagement &&
+                  !phoneMoreTarget && (
+                    <span className={css.phoneCardMenu}>
+                      {effectiveManagement}
+                    </span>
+                  )}
+                {phone &&
+                  !closed &&
+                  !receipt &&
+                  !outcome &&
+                  effectiveManagement &&
+                  phoneMoreTarget &&
+                  createPortal(effectiveManagement, phoneMoreTarget)}
+              </div>
+              <h2
+                data-pane-heading
+                tabIndex={-1}
+                className={
+                  request.question.length > 80 ? css.longWords : css.question
+                }
+                dir="auto"
               >
-                {secondaryDetails}
-              </PhoneSheetContent>
-            </PhoneSheet>
+                <bdi>{isolateValues(request.question, "", wrapValues)}</bdi>
+              </h2>
+            </>
+          )}
+          {closed ? (
+            <>
+              <p
+                className={css.closedLine}
+                role="status"
+                data-pane-heading={noAccess ? "" : undefined}
+                tabIndex={noAccess ? -1 : undefined}
+              >
+                {closedLine}
+              </p>
+              <UnsentWords words={draft} phone={phone} />
+            </>
+          ) : (
+            <>
+              {!phone && (
+                <details className={css.detailsDisclosure}>
+                  <summary className={css.detailsSummary}>
+                    <span>{t("web.requests.requestDetail.seeDetails")}</span>
+                    <Icon icon={ChevronDown} size="sm" />
+                  </summary>
+                  {secondaryDetails}
+                </details>
+              )}
+              {inlineDesktopQuestionActions && (
+                <div className={css.inlineQuestionActions}>
+                  {error && (
+                    <Notice tone="danger" role="alert">
+                      {error}
+                    </Notice>
+                  )}
+                  {blocked && (
+                    <CapabilityLine cause="unsupported" className={css.blocked}>
+                      {t(
+                        isReleased("goal_check_forms", navigation.released) &&
+                          routeIsVisible(navigation, "goal")
+                          ? "web.requests.stepUp.claimedRecordPass"
+                          : "web.requests.stepUp.claimedNotHere",
+                      )}
+                    </CapabilityLine>
+                  )}
+                  {shownActions}
+                  {afterActions}
+                </div>
+              )}
+              {phone && (
+                <PhoneSheet
+                  open={phoneDetailsOpen}
+                  onOpenChange={setPhoneDetailsOpen}
+                >
+                  <PhoneSheetContent
+                    title={t("web.requests.requestDetail.seeDetails")}
+                  >
+                    {secondaryDetails}
+                  </PhoneSheetContent>
+                </PhoneSheet>
+              )}
+            </>
           )}
         </div>
       ) : (
@@ -1049,7 +1103,7 @@ export function RequestDetail({
           </h2>
         </>
       )}
-      {isQuestionCard && phone && isTrueAnswer && outcome && (
+      {isQuestionCard && !closed && phone && isTrueAnswer && outcome && (
         <div className={css.phoneAnsweredCenter} data-phone-answered-center="">
           <Icon icon={CircleCheck} className={css.phoneAnsweredIcon} />
           <h2 data-pane-heading tabIndex={-1} className={css.question}>
@@ -1115,248 +1169,264 @@ export function RequestDetail({
           </PhoneSheet>
         </div>
       )}
-      {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
-      {request.takenBackDecisions?.map(({ id, words }) => (
-        <Notice key={id}>{words}</Notice>
-      ))}
-      {outcome?.knowledgeDecisions ? (
+      {!closed && (
         <>
-          {why}
-          <strong>{outcome.message}</strong>
-          <ul className={css.knowledgeDecisions} role="list">
-            {outcome.knowledgeDecisions.map(
-              ({ id, words, actor, reason, difference }) => {
-                const handled = request.removedKnowledge?.some(
-                  (item) => item.id === id,
-                );
-                const { spacing, body } =
-                  !handled && difference
-                    ? textChange(difference)
-                    : { spacing: [], body: undefined };
-                const notes =
-                  !handled && difference
-                    ? difference
-                        .filter((line) => !markedRevision(line).marked)
-                        .map((line) => {
-                          const text = markedRevision(line).after;
-                          return text.startsWith("Summary: ")
-                            ? text.slice("Summary: ".length)
-                            : text;
-                        })
-                    : [];
-                return (
-                  <li key={id} dir="auto">
-                    <span>
-                      <DotValues leads values={[words, actor, reason]} />
-                    </span>
-                    {notes.map((line, index) => (
-                      <p key={index} className={css.subdued} dir="auto">
-                        {line}
-                      </p>
-                    ))}
-                    {body && (
-                      <DiffView
-                        path=""
-                        title=""
-                        entries={request.knowledgeEntries}
-                        changes={[{ byline: null, body }]}
-                        surface="embedded"
-                        context="folded"
-                        header="legend"
-                        headingLevel={2}
-                      />
-                    )}
-                    {spacing.map((line, index) => (
-                      <p key={index} className={css.subdued} dir="auto">
-                        {line}
-                      </p>
-                    ))}
-                  </li>
-                );
-              },
-            )}
-          </ul>
-          {!request.review &&
-            !request.reviewError &&
-            !!request.removedKnowledge?.length && (
-              <RemovedKnowledgeEvidence
-                request={request}
-                navigation={navigation}
-                spaceName={space?.label}
-                showHeading
-              />
-            )}
-        </>
-      ) : request.review || request.reviewError ? (
-        <SelectedReview
-          request={request}
-          navigation={navigation}
-          spaceName={space?.label}
-          phone={phone}
-          knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
-          knowledgeSuspended={actionsSuspended}
-          revised={revised}
-          declineDrafts={declineDrafts}
-          headShown
-          sheet={{ why }}
-        />
-      ) : request.removedKnowledge?.length ? (
-        <RemovedKnowledgeEvidence
-          request={request}
-          navigation={navigation}
-          spaceName={space?.label}
-          why={why}
-          showHeading={!request.target.objectKey}
-        />
-      ) : changes ? (
-        <>
-          {why}
-          <div ref={evidence}>
-            <KnowledgeReview
-              changes={changes}
-              entries={request.knowledgeEntries}
-              targetTitle={request.target.title}
-              asker={request.askerLabel ?? actor.name}
+          {request.heldSpaceDetail && (
+            <Notice>{request.heldSpaceDetail}</Notice>
+          )}
+          {request.takenBackDecisions?.map(({ id, words }) => (
+            <Notice key={id}>{words}</Notice>
+          ))}
+          {outcome?.knowledgeDecisions ? (
+            <>
+              {why}
+              <strong>{outcome.message}</strong>
+              <ul className={css.knowledgeDecisions} role="list">
+                {outcome.knowledgeDecisions.map(
+                  ({ id, words, actor, reason, difference }) => {
+                    const handled = request.removedKnowledge?.some(
+                      (item) => item.id === id,
+                    );
+                    const { spacing, body } =
+                      !handled && difference
+                        ? textChange(difference)
+                        : { spacing: [], body: undefined };
+                    const notes =
+                      !handled && difference
+                        ? difference
+                            .filter((line) => !markedRevision(line).marked)
+                            .map((line) => {
+                              const text = markedRevision(line).after;
+                              return text.startsWith("Summary: ")
+                                ? text.slice("Summary: ".length)
+                                : text;
+                            })
+                        : [];
+                    return (
+                      <li key={id} dir="auto">
+                        <span>
+                          <DotValues leads values={[words, actor, reason]} />
+                        </span>
+                        {notes.map((line, index) => (
+                          <p key={index} className={css.subdued} dir="auto">
+                            {line}
+                          </p>
+                        ))}
+                        {body && (
+                          <DiffView
+                            path=""
+                            title=""
+                            entries={request.knowledgeEntries}
+                            changes={[{ byline: null, body }]}
+                            surface="embedded"
+                            context="folded"
+                            header="legend"
+                            headingLevel={2}
+                          />
+                        )}
+                        {spacing.map((line, index) => (
+                          <p key={index} className={css.subdued} dir="auto">
+                            {line}
+                          </p>
+                        ))}
+                      </li>
+                    );
+                  },
+                )}
+              </ul>
+              {!request.review &&
+                !request.reviewError &&
+                !!request.removedKnowledge?.length && (
+                  <RemovedKnowledgeEvidence
+                    request={request}
+                    navigation={navigation}
+                    spaceName={space?.label}
+                    showHeading
+                  />
+                )}
+            </>
+          ) : request.review || request.reviewError ? (
+            <SelectedReview
+              request={request}
+              navigation={navigation}
+              spaceName={space?.label}
               phone={phone}
-              openChange={openChange}
-              setOpenChange={setOpenChange}
-              viewed={viewed}
-              view={(id) => {
-                onView([id]);
-              }}
-              settled={settled}
-              textKeys={changeKeys}
-              approve={changesDecisions?.approve ?? (() => undefined)}
-              decline={changesDecisions?.decline ?? (() => undefined)}
-              declining={declining}
-              setDeclining={setDeclining}
-              locked={!canAct || stepUp || !changesDecisions}
+              knowledge={
+                waiting && !actionOverride ? knowledgeReview : undefined
+              }
+              knowledgeSuspended={actionsSuspended}
+              revised={revised}
+              declineDrafts={declineDrafts}
+              headShown
+              sheet={{ why }}
             />
-          </div>
-        </>
-      ) : (
-        <DecisionEvidence
-          request={request}
-          navigation={navigation}
-          sheet={{ why: isQuestionCard ? undefined : why }}
-        />
-      )}
-      {goneReasons.map(({ proposalId, title, value }) => (
-        <UnsentWords
-          key={proposalId}
-          title={title}
-          words={value.text}
-          phone={phone}
-          onDismiss={() => {
-            reasons.clear(proposalId);
-          }}
-        />
-      ))}
-      {request.approval && (
-        <>
-          {request.approval.values.length > 0 && (
-            <ApprovalFacts
-              values={request.approval.values}
-              compactCounts={request.target.section === "knowledge"}
+          ) : request.removedKnowledge?.length ? (
+            <RemovedKnowledgeEvidence
+              request={request}
+              navigation={navigation}
+              spaceName={space?.label}
+              why={why}
+              showHeading={!request.target.objectKey}
+            />
+          ) : changes ? (
+            <>
+              {why}
+              <div ref={evidence}>
+                <KnowledgeReview
+                  changes={changes}
+                  entries={request.knowledgeEntries}
+                  targetTitle={request.target.title}
+                  asker={request.askerLabel ?? actor.name}
+                  phone={phone}
+                  openChange={openChange}
+                  setOpenChange={setOpenChange}
+                  viewed={viewed}
+                  view={(id) => {
+                    onView([id]);
+                  }}
+                  settled={settled}
+                  textKeys={changeKeys}
+                  approve={changesDecisions?.approve ?? (() => undefined)}
+                  decline={changesDecisions?.decline ?? (() => undefined)}
+                  declining={declining}
+                  setDeclining={setDeclining}
+                  locked={!canAct || stepUp || !changesDecisions}
+                />
+              </div>
+            </>
+          ) : (
+            <DecisionEvidence
+              request={request}
+              navigation={navigation}
+              sheet={{ why: isQuestionCard ? undefined : why }}
             />
           )}
-          {request.approval.gate && (
+          {goneReasons.map(({ proposalId, title, value }) => (
+            <UnsentWords
+              key={proposalId}
+              title={title}
+              words={value.text}
+              phone={phone}
+              onDismiss={() => {
+                reasons.clear(proposalId);
+              }}
+            />
+          ))}
+          {request.approval && (
+            <>
+              {request.approval.values.length > 0 && (
+                <ApprovalFacts
+                  values={request.approval.values}
+                  compactCounts={request.target.section === "knowledge"}
+                />
+              )}
+              {request.approval.gate && (
+                <p className={css.subdued} dir="auto">
+                  {isolateValues(request.approval.gate, "", true)}
+                </p>
+              )}
+              {!!request.approval.preview?.length && (
+                <ul>
+                  {request.approval.preview.map((line, index) => (
+                    <li key={index}>
+                      <bdi>{isolateValues(line, "", true)}</bdi>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+          {receipt?.trail && (
+            <ol
+              className={css.answerTrail}
+              aria-label={t("web.requests.requestDetail.answerReceipt")}
+            >
+              <li>
+                <strong>{t("web.requests.requestDetail.answered")}</strong>
+                <span>{receipt.trail.answered}</span>
+              </li>
+              {receipt.trail.pickedUp && (
+                <li>
+                  <strong>{t("web.requests.requestDetail.pickedUp")}</strong>
+                  <span>
+                    {t.rich("web.requests.requestDetail.pickedUpDetail", {
+                      asker: request.askerLabel ?? request.asker,
+                      when: receipt.trail.pickedUp,
+                      who: (chunks) => <bdi>{chunks}</bdi>,
+                    })}
+                  </span>
+                </li>
+              )}
+              {receipt.trail.addressed && (
+                <li>
+                  {trailHref ? (
+                    <Link
+                      href={trailHref}
+                      onClick={(event) => {
+                        followRouteLink(
+                          event,
+                          trailHref,
+                          navigation.onNavigate,
+                        );
+                      }}
+                    >
+                      {t("web.requests.requestDetail.addressedLink")}
+                    </Link>
+                  ) : (
+                    <strong>{t("web.requests.requestDetail.addressed")}</strong>
+                  )}
+                  <span>{receipt.trail.addressed}</span>
+                </li>
+              )}
+            </ol>
+          )}
+          {!receipt && !outcome && !currentReceipt && readOnlyHint && (
+            <p className={css.subdued}>{readOnlyHint}</p>
+          )}
+          {!isQuestionCard && !receipt && request.ifNoAnswer && (
             <p className={css.subdued} dir="auto">
-              {isolateValues(request.approval.gate, "", true)}
+              {request.ifNoAnswerBy
+                ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
+                    when: request.ifNoAnswerBy,
+                    v: () => (
+                      <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>
+                    ),
+                  })
+                : t.rich("web.requests.requestDetail.ifNoAnswer", {
+                    v: () => (
+                      <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>
+                    ),
+                  })}
             </p>
           )}
-          {!!request.approval.preview?.length && (
-            <ul>
-              {request.approval.preview.map((line, index) => (
-                <li key={index}>
-                  <bdi>{isolateValues(line, "", true)}</bdi>
-                </li>
-              ))}
-            </ul>
+          {!isQuestionCard && !receipt && request.meanwhile && (
+            <p className={css.subdued} dir="auto">
+              {t.rich("web.requests.requestDetail.meanwhile", {
+                quote: (chunks) => <bdi>{chunks}</bdi>,
+                v: () => <bdi>{isolateValues(request.meanwhile ?? "")}</bdi>,
+              })}
+            </p>
           )}
+          {waiting && request.alreadyHolds && (
+            <Notice>{isolateValues(request.alreadyHolds)}</Notice>
+          )}
+          {!changes &&
+            waiting &&
+            canAct &&
+            !stepUp &&
+            request.kind !== "Question" &&
+            !request.reviewError &&
+            (request.kind !== "Review" || Boolean(request.review)) &&
+            hasDecisionActions({
+              t,
+              request,
+              navigation,
+              isDecisionAllowed,
+              presentation: proposal ? "proposal" : undefined,
+              base,
+            }) && <TextEnd textKey={readKey} />}
         </>
       )}
-      {receipt?.trail && (
-        <ol
-          className={css.answerTrail}
-          aria-label={t("web.requests.requestDetail.answerReceipt")}
-        >
-          <li>
-            <strong>{t("web.requests.requestDetail.answered")}</strong>
-            <span>{receipt.trail.answered}</span>
-          </li>
-          {receipt.trail.pickedUp && (
-            <li>
-              <strong>{t("web.requests.requestDetail.pickedUp")}</strong>
-              <span>
-                {t.rich("web.requests.requestDetail.pickedUpDetail", {
-                  asker: request.askerLabel ?? request.asker,
-                  when: receipt.trail.pickedUp,
-                  who: (chunks) => <bdi>{chunks}</bdi>,
-                })}
-              </span>
-            </li>
-          )}
-          {receipt.trail.addressed && (
-            <li>
-              {trailHref ? (
-                <Link
-                  href={trailHref}
-                  onClick={(event) => {
-                    followRouteLink(event, trailHref, navigation.onNavigate);
-                  }}
-                >
-                  {t("web.requests.requestDetail.addressedLink")}
-                </Link>
-              ) : (
-                <strong>{t("web.requests.requestDetail.addressed")}</strong>
-              )}
-              <span>{receipt.trail.addressed}</span>
-            </li>
-          )}
-        </ol>
-      )}
-      {!receipt && !outcome && !currentReceipt && readOnlyHint && (
-        <p className={css.subdued}>{readOnlyHint}</p>
-      )}
-      {!isQuestionCard && !receipt && request.ifNoAnswer && (
-        <p className={css.subdued} dir="auto">
-          {request.ifNoAnswerBy
-            ? t.rich("web.requests.requestDetail.ifNoAnswerBy", {
-                when: request.ifNoAnswerBy,
-                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
-              })
-            : t.rich("web.requests.requestDetail.ifNoAnswer", {
-                v: () => <bdi>{isolateValues(request.ifNoAnswer ?? "")}</bdi>,
-              })}
-        </p>
-      )}
-      {!isQuestionCard && !receipt && request.meanwhile && (
-        <p className={css.subdued} dir="auto">
-          {t.rich("web.requests.requestDetail.meanwhile", {
-            quote: (chunks) => <bdi>{chunks}</bdi>,
-            v: () => <bdi>{isolateValues(request.meanwhile ?? "")}</bdi>,
-          })}
-        </p>
-      )}
-      {waiting && request.alreadyHolds && (
-        <Notice>{isolateValues(request.alreadyHolds)}</Notice>
-      )}
-      {!changes &&
-        waiting &&
-        canAct &&
-        !stepUp &&
-        request.kind !== "Question" &&
-        !request.reviewError &&
-        (request.kind !== "Review" || Boolean(request.review)) &&
-        hasDecisionActions({
-          t,
-          request,
-          navigation,
-          isDecisionAllowed,
-          presentation: proposal ? "proposal" : undefined,
-          base,
-        }) && <TextEnd textKey={readKey} />}
     </RequestPane>
   );
 }

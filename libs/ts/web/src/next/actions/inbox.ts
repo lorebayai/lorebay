@@ -27,7 +27,7 @@ import {
   type RelayedDecisionItem,
 } from "../../api/requests";
 import { readKnowledge, withdrawKnowledgeProposal } from "../../api/knowledge";
-import { getKnowledge, getTask } from "../../api/objects";
+import { getGoal, getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
@@ -366,7 +366,13 @@ async function updateDestination(
   update: z.output<typeof getInboxUpdate.answer>,
   namespaceSlug: string,
 ) {
-  if (!["comment", "knowledge"].includes(update.kind) || !update.space) return;
+  const reportedLink =
+    update.kind === "task" && update.records[0]?.kind === "file";
+  if (
+    (!["comment", "knowledge"].includes(update.kind) && !reportedLink) ||
+    !update.space
+  )
+    return;
   const pageScope = { namespace: namespaceSlug, space: update.space.slug };
   const record =
     update.records.find(({ kind }) => kind === "request") ?? update.records[0];
@@ -461,6 +467,71 @@ async function approvedKnowledgeText(
   }
 }
 
+// What a relayed approval approved, which later changes don't move.
+async function approvedGoalTerms(
+  scope: InboxScope,
+  { not_me: target, space }: z.output<typeof getInboxUpdate.answer>,
+) {
+  if (
+    !space ||
+    target?.state !== "available" ||
+    target.operation !== "not_me_request"
+  )
+    return;
+  try {
+    const row = await readFocusedRequest(
+      scope.namespaceId,
+      { id: target.request.id, space },
+      false,
+    );
+    const resolution = row.state === "resolved" ? row.resolution : null;
+    const { target: subject, words } = row;
+    if (
+      !resolution?.not_me ||
+      !sameTarget(resolution.not_me, target) ||
+      !["approve_goal", "approve_request"].includes(resolution.decision) ||
+      subject?.kind !== "goal" ||
+      !words ||
+      !("proposals" in words)
+    )
+      return;
+    const [proposal] = words.proposals;
+    // A change carries its changed lines or its drop; only a new goal has no base.
+    if (proposal && "base_version" in proposal && proposal.base_version)
+      return {
+        kind: "goal-changes" as const,
+        lines: proposal.difference,
+      };
+    // Not me keeps an edit made while active, so a later approval may be of a newer version.
+    const goal = await call(getGoal, {
+      namespace: scope.namespaceId,
+      space: space.id,
+      goal: subject.id,
+      v: 1,
+    });
+    if (
+      goal.id === subject.id &&
+      goal.space.id === space.id &&
+      goal.terms?.version === 1 &&
+      goal.terms.made.at === resolution.resolved_at &&
+      resolution.by
+    )
+      return {
+        kind: "goal-terms" as const,
+        terms: goal.terms,
+        // Ownership can pass on without a new version; only the owner then could approve.
+        owner: resolution.by,
+      };
+  } catch (error) {
+    // 409: the request was withdrawn or went stale.
+    if (!(
+      error instanceof WebApiError &&
+      [402, 403, 404, 409, 410].includes(error.status)
+    ))
+      throw error;
+  }
+}
+
 const takeBackSchema = z.strictObject({
   space: z.uuidv7(),
   request: z.uuidv7(),
@@ -517,10 +588,11 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
                 throw error;
               },
             );
-      const [destination, approvedText] = navigation
+      const [destination, approvedText, approvedGoal] = navigation
         ? await Promise.all([
             updateDestination(scope, update, access.namespace.slug),
             approvedKnowledgeText(scope, update),
+            approvedGoalTerms(scope, update),
           ])
         : [];
       return {
@@ -529,6 +601,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
         navigation,
         destination,
         approvedText,
+        approvedGoal,
       };
     }
     if ("relayed" in input) {
@@ -668,6 +741,13 @@ async function prepareGoal(
   const { request, revision, goal } = intent;
   const row = await readFocusedRequest(scope.namespaceId, request);
   if (row.state === "resolved") await alreadyDecided(row, reader);
+  if (row.state === "withdrawn")
+    throw localError(
+      409,
+      "request.already_withdrawn",
+      "This request is no longer open.",
+      "web.catchUp.inbox.requestClosed",
+    );
   if (
     !row.target ||
     row.target.id !== goal ||
@@ -723,6 +803,13 @@ async function prepareDecision(
   if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespaceId, request);
   if (row.state === "resolved") await alreadyDecided(row, reader);
+  if (row.state === "withdrawn")
+    throw localError(
+      409,
+      "request.already_withdrawn",
+      "This request is no longer open.",
+      "web.catchUp.inbox.requestClosed",
+    );
   const taskDecision =
     operation === "accept_task" ||
     operation === "return_task" ||
@@ -749,7 +836,21 @@ async function prepareDecision(
   );
   if (knowledgeDecision) {
     if (authorized && requiresInboxHandoff(authorized)) changed();
-  } else if (!authorized || requiresInboxHandoff(authorized)) changed();
+  } else if (!authorized || requiresInboxHandoff(authorized)) {
+    if (
+      row.state === "open" &&
+      row.kind === "question" &&
+      operation === "answer_request" &&
+      !authorized
+    )
+      throw localError(
+        403,
+        "request.not_decider",
+        "You can’t answer this request.",
+        "web.catchUp.inbox.focusUnavailable",
+      );
+    changed();
+  }
   if (
     undo &&
     (operation !== "answer_request" ||
@@ -997,7 +1098,7 @@ async function prepareDecision(
         targetWrites.decline_goal,
         targetWrites.decline_goal.input.parse({
           ...goal,
-          version: bound.version,
+          ...("version" in bound ? { version: bound.version } : {}),
           reason: reason || undefined,
         }),
       );
@@ -1245,9 +1346,21 @@ async function currentWriteScope(
 ) {
   const access = await authorize(scope);
   if (!space) return access;
-  if (!access.namespace.permissions.includes("read_content")) changed();
+  if (!access.namespace.permissions.includes("read_content"))
+    throw localError(
+      403,
+      "access.denied",
+      "This Inbox is unavailable.",
+      "web.catchUp.inbox.inboxUnavailable",
+    );
   const navigation = await targetNavigation(scope, access, space);
-  if (!routeIsVisible(navigation, "inbox")) changed();
+  if (!routeIsVisible(navigation, "inbox"))
+    throw localError(
+      403,
+      "access.denied",
+      "This Inbox is unavailable.",
+      "web.catchUp.inbox.inboxUnavailable",
+    );
   return access;
 }
 

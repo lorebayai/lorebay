@@ -161,25 +161,33 @@ test("web/spaces/tasks: Keep approval decline reasons on the task and request af
   await failed.goto(request.url());
   const words = "Wait for the facilitator’s edits.";
   const drawer = request.getByRole("dialog");
-  const fields = await Promise.all([
+  const [taskReason, requestReason] = await Promise.all([
     writeDecline(owner.page, words),
     writeDecline(drawer, words),
   ]);
   await failDecline(failed, "We also need a larger print size.");
 
   cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
-  for (const field of fields) await expectReadOnlyDraft(field, words);
-  for (const surface of [owner.page, drawer])
-    await expect(
-      surface.getByRole("button", { name: "Decline approval", exact: true }),
-    ).toBeDisabled();
-  await expect(
-    failed.getByText("We also need a larger print size.", { exact: true }),
-  ).toBeVisible();
   await expect(
     failed.getByRole("button", { name: "Try again", exact: true }),
   ).toHaveCount(0);
+  const keptReason = failed.getByText("We also need a larger print size.", {
+    exact: true,
+  });
+  await expect(keptReason).toHaveCount(1);
+  await expect(keptReason).toBeVisible();
   await expect(failed.getByText(/Reconnect and try again/u)).toHaveCount(0);
+
+  await owner.page.bringToFront();
+  await expectReadOnlyDraft(taskReason, words);
+  await expect(
+    owner.page.getByRole("button", { name: "Decline approval", exact: true }),
+  ).toBeDisabled();
+  await request.bringToFront();
+  await expectReadOnlyDraft(requestReason, words);
+  await expect(
+    drawer.getByRole("button", { name: "Decline approval", exact: true }),
+  ).toBeDisabled();
 });
 
 test("web/spaces/knowledge: Keep a decline reason when archive withdraws the change", async ({

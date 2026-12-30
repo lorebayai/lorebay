@@ -14,6 +14,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -24,6 +25,7 @@ import {
   type FileComparison,
   type FileDetail,
   type FileVersion,
+  type LinkReport,
   type SpaceFileSummary,
 } from "../../api/files";
 import type { RecordPinState } from "../../server/record-pin-read";
@@ -44,6 +46,8 @@ import {
 } from "../../views/spaces/files/file-view/file-view";
 import { DeletedFileComparison } from "../../views/spaces/files/file-view/file-comparison";
 import type { LinkCardRecord } from "../../views/spaces/files/link-card/link-card-view";
+import { canActInSpace } from "./task-projection";
+import { previewsAsImage } from "../../views/spaces/tasks/task-page/files-model";
 import {
   fileBasename,
   fileKindLabel,
@@ -59,7 +63,11 @@ import {
 import { useSpacePanelKept } from "../layouts/space-panel";
 import FileLoading from "./file-loading";
 import FilePanelLoading from "./file-panel-loading";
-import { restoreFileVersionAction } from "../actions/file";
+import {
+  reportLinkAction,
+  restoreFileVersionAction,
+  withdrawLinkReportAction,
+} from "../actions/file";
 import {
   connectionMissingKey,
   isBrowserOffline,
@@ -158,6 +166,11 @@ function versionCopy(
   href: string,
   timeZone: string,
   readAt: number,
+  previewSrc?: string,
+  review?: {
+    verdict?: FileCopy["verdict"];
+    result?: number;
+  },
 ): FileCopy {
   const { number } = version;
   const address = fileVersionHref(href, number);
@@ -192,9 +205,12 @@ function versionCopy(
             harness: author.vendor?.name,
           },
     state: version.state,
+    verdict: review?.verdict,
+    result: review?.result,
     restoredFrom: version.restored_from_version,
     scanned: version.scanned,
     href: address,
+    preview: previewSrc ? { kind: "image", src: previewSrc } : undefined,
   };
 }
 
@@ -299,11 +315,44 @@ export function FileClient({
     ...(!cleared && compare && { compare }),
   }).toString();
   const [missing, setMissing] = useState<{ value: string; pair: boolean }>();
-  const detail = useFreshRead(
-    active ? JSON.stringify([url.href, readRevision]) : undefined,
+  const readSeq = useRef(0);
+  const attemptSeq = useRef(0);
+  const markReportAttempt = () => {
+    attemptSeq.current += 1;
+  };
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const refreshScope = JSON.stringify([
+    url.href,
+    readRevision,
     readAt,
-    (signal) => readFileDetail(url, signal),
+    refreshRevision,
+  ]);
+  const keepOnTransient = useRef<string | undefined>(undefined);
+  const refreshInPlace = (reportCheck = false) => {
+    const next = refreshRevision + 1;
+    keepOnTransient.current = reportCheck
+      ? JSON.stringify([url.href, readRevision, readAt, next])
+      : undefined;
+    setRefreshRevision(next);
+  };
+  const readResult = useFreshRead(
+    active ? JSON.stringify([url.href, readRevision]) : undefined,
+    JSON.stringify([readAt, refreshRevision]),
+    async (signal) => {
+      const startedForAttempt = attemptSeq.current;
+      const data = await readFileDetail(url, signal);
+      return {
+        data,
+        seq: signal.aborted ? readSeq.current : ++readSeq.current,
+        reportRead: startedForAttempt,
+      };
+    },
+    (error) =>
+      keepOnTransient.current === refreshScope && isTransientReadError(error),
   );
+  const detail = readResult ? readResult.data : readResult;
+  const detailSeq = readResult?.seq ?? 0;
+  const reportRead = readResult?.reportRead ?? 0;
   const missingPair =
     detail && "missingPair" in detail ? detail.missingPair : undefined;
   const ignoredPair =
@@ -395,8 +444,13 @@ export function FileClient({
       siblings={detail.siblings}
       comparison={detail.comparison}
       restorable={detail.restorable}
+      review={detail.review}
       offline={offline}
       reread={retry}
+      refreshInPlace={refreshInPlace}
+      detailSeq={detailSeq}
+      reportRead={reportRead}
+      markReportAttempt={markReportAttempt}
       missing={
         missing ?? (asked ? { value: asked, pair: !!missingPair } : undefined)
       }
@@ -404,9 +458,27 @@ export function FileClient({
   );
 }
 
+class FileReadError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super("Couldn’t read this file.");
+    this.status = status;
+  }
+}
+
+function isTransientReadError(error: unknown) {
+  return (
+    !(error instanceof FileReadError) ||
+    error.status === 408 ||
+    error.status === 429 ||
+    error.status >= 500
+  );
+}
+
 async function readFileDetail(url: URL, signal?: AbortSignal) {
   const response = await fetch(url, { signal, cache: "no-store" });
-  if (!response.ok) throw new Error("Couldn’t read this file.");
+  if (!response.ok) throw new FileReadError(response.status);
   return (await response.json()) as Awaited<ReturnType<typeof readFileView>>;
 }
 
@@ -425,8 +497,13 @@ function FileDetailView({
   missing,
   comparison,
   restorable,
+  review,
   offline,
   reread,
+  refreshInPlace,
+  detailSeq,
+  reportRead,
+  markReportAttempt,
 }: {
   scene: FileScene;
   webBase: string;
@@ -442,8 +519,17 @@ function FileDetailView({
   missing?: { value: string; pair: boolean };
   comparison?: FileComparison;
   restorable: boolean;
+  review?: Awaited<ReturnType<typeof readFileView>> extends infer T
+    ? T extends { kind: "open"; review: infer R }
+      ? R
+      : undefined
+    : never;
   offline: boolean;
   reread: () => void;
+  refreshInPlace: (reportCheck?: boolean) => void;
+  detailSeq: number;
+  reportRead: number;
+  markReportAttempt: () => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -476,7 +562,7 @@ function FileDetailView({
     siblings && siblings.some(({ id }) => id === file.id) ? siblings : [file];
 
   const filesHref = spaceFilesHref(webBase, scene);
-  const allFilesHref = filesHref ? `${filesHref}?view=all` : undefined;
+  const allFilesHref = filesHref;
   const tasksHref = sceneRouteHref(webBase, scene, "tasks");
   const recordHref = spaceFileHref(webBase, scene, file.id) ?? "";
   const taskHref = file.task
@@ -489,8 +575,38 @@ function FileDetailView({
     selected && "author" in selected && selected.author.kind === "agent"
       ? selected.author.for
       : undefined;
+  const reviewVerdict: FileCopy["verdict"] =
+    review?.state === "done"
+      ? review.waiting
+        ? "to review"
+        : review.review === "accepted"
+          ? "accepted"
+          : review.review === "declined"
+            ? "declined"
+            : review.review === "changes_requested"
+              ? "returned"
+              : undefined
+      : undefined;
+  const canReview = Boolean(
+    review?.state === "done" &&
+    review.waiting &&
+    review.waitsOnId === reader &&
+    !offline &&
+    canActInSpace(space) &&
+    taskHref,
+  );
+  const showImagePreview =
+    !file.link && file.kind === "image" && previewsAsImage(file.name);
 
   const [dialog, setDialog] = useState<FileDialog>();
+  const [sentReports, setSentReports] = useState<{
+    afterSeq: number;
+    reports: readonly LinkReport[];
+  }>();
+  const detailSeqRef = useRef(detailSeq);
+  useLayoutEffect(() => {
+    detailSeqRef.current = detailSeq;
+  }, [detailSeq]);
   const dialogId = useRef<string | undefined>(undefined);
   function changeDialog(next?: FileDialog, invalidate?: boolean) {
     dialogId.current = next?.offerId;
@@ -528,6 +644,7 @@ function FileDetailView({
             href: taskHref,
             sponsor: sponsor?.name,
             sponsorFormer: sponsor?.former,
+            reviewHref: canReview ? taskHref : undefined,
           }
         : undefined,
     description: file.summary,
@@ -574,7 +691,21 @@ function FileDetailView({
           },
         ]
       : file.versions.map((version) =>
-          versionCopy(t, reader, locale, version, recordHref, timeZone, readAt),
+          versionCopy(
+            t,
+            reader,
+            locale,
+            version,
+            recordHref,
+            timeZone,
+            readAt,
+            showImagePreview && !("tombstone" in version)
+              ? spaceFileDownloadHref(webBase, scene, file.id, version.number)
+              : undefined,
+            review && version.number === review.deliverableVersion
+              ? { verdict: reviewVerdict, result: review.resultVersion }
+              : undefined,
+          ),
         ),
   };
 
@@ -604,6 +735,15 @@ function FileDetailView({
     ? Math.floor((readAt - Date.parse(file.link.status_at)) / 86_400_000)
     : 0;
 
+  const linkReports =
+    sentReports && detailSeq === sentReports.afterSeq
+      ? sentReports.reports
+      : (file.link?.reports ?? []);
+  const reportDates: string[] = [];
+  for (const entry of linkReports) {
+    const day = formats(locale, timeZone).date(entry.reported_at, readAt);
+    if (day && !reportDates.includes(day)) reportDates.push(day);
+  }
   const linkCard: LinkCardRecord | undefined = file.link
     ? {
         id: file.id,
@@ -642,12 +782,21 @@ function FileDetailView({
             ? t("web.files.fileClient.daysAgo", { count: linkStatusDays })
             : undefined,
         access: linkAudienceText(t, format, file.link.audience),
+        accessKind: file.link.audience?.kind,
         task:
           file.task && taskHref
             ? { title: file.task.title, key: file.task.key, href: taskHref }
             : { title: "", key: "", href: "" },
         sampleCopy: [],
-        reporters: [],
+        reporters: linkReports.map(({ person_id, name, former }) => ({
+          id: person_id,
+          name,
+          former,
+        })),
+        reportedOn:
+          reportDates.length > 0
+            ? format.list(reportDates, "comma")
+            : undefined,
       }
     : undefined;
 
@@ -707,9 +856,9 @@ function FileDetailView({
           compare: currentPair,
         }}
         files={fileRecords}
-        permissions={{ restore: mayRestore }}
+        permissions={{ restore: mayRestore, review: canReview }}
         link={linkCard}
-        mayReportLink={false}
+        mayReportLink={Boolean(file.link) && !space.closed}
         showVersions={!file.link}
         canCompare={isComparableText(file.kind)}
         namespaceId={namespaceId}
@@ -879,7 +1028,57 @@ function FileDetailView({
                 : undefined,
           };
         }}
-        onReportLink={() => refusedAction(t)}
+        onReportLink={async (reported, subject) => {
+          if (
+            !file.link ||
+            space.closed ||
+            offline ||
+            isBrowserOffline() ||
+            subject.recordId !== file.id ||
+            subject.namespaceId !== namespaceId ||
+            subject.spaceId !== scene.spaceId ||
+            subject.viewerId !== reader ||
+            subject.version !== 1
+          )
+            return refusedAction(t);
+          const send = reported ? reportLinkAction : withdrawLinkReportAction;
+          const result = await send({
+            namespace: namespaceId,
+            space: scene.spaceId,
+            file: file.id,
+            viewer: reader,
+            idempotencyKey: newIdempotencyKey(),
+          }).catch(() => undefined);
+          if (result?.ok) {
+            setSentReports({
+              afterSeq: detailSeqRef.current,
+              reports: result.value.link.reports,
+            });
+            refreshInPlace();
+            return;
+          }
+          if (
+            !result ||
+            result.code === "unavailable" ||
+            result.code === "idempotency.in_progress"
+          ) {
+            markReportAttempt();
+            return {
+              kind: "unknown",
+              message: t("web.files.fileView.restoreUnanswered"),
+            };
+          }
+          return {
+            kind: "refused",
+            message:
+              refusalText(t, result) ??
+              t("web.files.fileClient.unavailableAction"),
+          };
+        }}
+        reportRead={reportRead}
+        onCheckReportLink={() => {
+          refreshInPlace(true);
+        }}
       />
       {recordPin.toaster}
     </>

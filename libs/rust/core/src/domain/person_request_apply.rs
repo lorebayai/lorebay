@@ -1406,7 +1406,7 @@ async fn apply_delete(
     person_request: &str,
 ) -> Result<entry::Model, PersonRequestError> {
     if entry.deleted_at.is_some() {
-        return Ok(entry);
+        return Err(PersonRequestError::ProposalStale);
     }
     let entry =
         super::knowledge::append_removal(transaction, caller, entry, (Some(person_request), None))

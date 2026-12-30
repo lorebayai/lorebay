@@ -1750,11 +1750,12 @@ impl Records {
             .and_then(|id| self.goals.get(&id))
             .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
             .map(|goal| goal.title.as_str());
+        let goal_label = goal_title.or(prompt).unwrap_or("a goal");
+        if request.kind == "ownership" {
+            return format!("Offered ownership of {goal_label}{suffix}");
+        }
         if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
-            return format!(
-                "Proposed {}{suffix}",
-                goal_title.or(prompt).unwrap_or("a goal")
-            );
+            return format!("Proposed {goal_label}{suffix}");
         }
         match request_wire_kind(request) {
             "result" => format!("Asked for review of v{}{suffix}", request.target_version),

@@ -311,6 +311,7 @@ pub async fn delete_knowledge_entry(
         },
     )
     .await?;
+    let entry = require_live_entry(write, caller, entry).await?;
     if role == SpaceRole::Contributor {
         return submit_in_space(
             write,
@@ -1455,10 +1456,13 @@ pub(super) async fn knowledge_write_entry(
     target: &KnowledgeTarget,
     lock: SpaceWriteLock,
 ) -> Result<(String, SpaceRole, entry::Model), KnowledgeError> {
-    knowledge_write_space_with_lock(write, caller, space, lock, async |transaction, id, _| {
-        locked_entry(transaction, id, target).await
-    })
-    .await
+    let (space_id, role, entry) =
+        knowledge_write_space_with_lock(write, caller, space, lock, async |transaction, id, _| {
+            locked_entry(transaction, id, target).await
+        })
+        .await?;
+    let entry = require_live_entry(write, caller, entry).await?;
+    Ok((space_id, role, entry))
 }
 
 pub(super) async fn knowledge_write_space_with_lock<T>(
@@ -1627,8 +1631,35 @@ pub(super) async fn locked_entry(
         .build()
         .target(space, target, true)
         .await?
-        .filter(|entry| entry.deleted_at.is_none() && entry.latest_version.is_some())
+        .filter(|entry| entry.latest_version.is_some())
         .ok_or(KnowledgeError::NotFound)
+}
+
+pub(super) async fn entry_removed_error(
+    state: &LibraryState,
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    entry: entry::Model,
+) -> KnowledgeError {
+    if caller.is_agent() {
+        return KnowledgeError::NotFound;
+    }
+    match policy_readable_entries(state, transaction, Some(caller), vec![entry]).await {
+        Ok(visible) if !visible.is_empty() => KnowledgeError::EntryRemoved,
+        Ok(_) => KnowledgeError::NotFound,
+        Err(error) => KnowledgeError::Internal(error),
+    }
+}
+
+pub(super) async fn require_live_entry(
+    write: &Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+) -> Result<entry::Model, KnowledgeError> {
+    if entry.deleted_at.is_some() {
+        return Err(entry_removed_error(write.state(), write.transaction(), caller, entry).await);
+    }
+    Ok(entry)
 }
 
 pub(super) async fn latest(

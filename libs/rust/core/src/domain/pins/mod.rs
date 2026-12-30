@@ -98,6 +98,8 @@ pub enum PinError {
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{}", self.message().english())]
+    EntryRemoved,
+    #[error("{}", self.message().english())]
     InOpenProposal { name: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
@@ -127,6 +129,7 @@ impl PinError {
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::EntryRemoved => message!(messages, "knowledge-entry-removed"),
             Self::InOpenProposal { name } => message!(
                 messages,
                 "pin-in-open-proposal",
