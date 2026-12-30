@@ -264,6 +264,7 @@ impl Changes {
         chapters: &[Chapter],
         objects: &mut Objects,
         headings: &mut BTreeMap<i64, GoalOutlineChapter>,
+        since: i64,
     ) {
         let boundary = self.boundaries.first().copied();
         objects.retain(|key, content| {
@@ -271,6 +272,10 @@ impl Changes {
                 || boundary.is_some_and(|n| key.0 >= n)
                 || match content {
                     Content::Event(record) => self.events.contains(&(record.kind.clone(), key.3)),
+                    Content::Task(task) => task
+                        .claim
+                        .as_ref()
+                        .is_some_and(|claim| claim.lapsed && claim.lapses_at >= since),
                     _ => false,
                 }
         });
@@ -334,7 +339,7 @@ pub(super) async fn select(
         .refresh_related(read, &sources, tasks, base.issued_at)
         .await?;
     super::work::tasks(read, chapters, objects, tasks, Some(&summary_tasks)).await?;
-    changes.filter(chapters, objects, headings);
+    changes.filter(chapters, objects, headings, base.issued_at);
     Ok(())
 }
 

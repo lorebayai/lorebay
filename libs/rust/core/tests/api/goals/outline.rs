@@ -13,12 +13,12 @@ use lorebay_core::{
     NewPlanRevision, NewRoundFinding, NewRoundUsed, NewTask, NotePassageInput, OpenNoteInput,
     PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
     RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason,
-    TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskState, TaskTitle, VersionedKnowledgeTarget, accept_goal, answer_goal,
-    answer_request, ask_question, block_goal, cancel_task, change_goal, change_knowledge_entry,
-    change_task, claim_task, decline_goal, finish_task, get_goal_outline as outline,
-    not_me_request, offer_goal, plan_task, put_agent_file_part, read_person_request,
-    renew_task_claim, reopen_goal, report_agent_file, start_agent_file_store,
+    TaskChanges, TaskEnding, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, TaskTitle, VersionedKnowledgeTarget, accept_goal,
+    answer_goal, answer_request, ask_question, block_goal, cancel_task, change_goal,
+    change_knowledge_entry, change_task, claim_task, decline_goal, finish_task,
+    get_goal_outline as outline, not_me_request, offer_goal, plan_task, put_agent_file_part,
+    read_person_request, renew_task_claim, reopen_goal, report_agent_file, start_agent_file_store,
     submit_person_request,
 };
 use serde_json::json;
@@ -1095,6 +1095,63 @@ async fn outline_changes_refresh_task_requests_when_task_is_renamed() {
                         && r.details.target.as_ref().is_some_and(|t| t.title == "Renamed task")
             )
         }));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_changes_refresh_claim_when_lease_lapses_without_event() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let empty = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let task = goal_parent(&t.state, &t.quill, "Working task").await;
+        let summary = |page: &lorebay_core::GoalOutline| {
+            page.objects.iter().find_map(|o| match &o.content {
+                Content::Task(s) if s.task_id.expose() == task.task_id.expose() => Some(s.clone()),
+                _ => None,
+            })
+        };
+        t.clock.advance(1);
+        let before = wait_for_outline("working task indexed before claim lapses", async || {
+            let page = outline(
+                &t.state,
+                &t.sam,
+                at("G-1"),
+                Input::builder()
+                    .since(Some(Text(empty.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            summary(&page).is_some().then_some(page)
+        })
+        .await;
+        assert!(!summary(&before).unwrap().claim.as_ref().unwrap().lapsed);
+        t.clock
+            .advance(t.state.settings().core.tasks.claim_lease.as_secs());
+        let delta = outline(
+            &t.state,
+            &t.sam,
+            at("G-1"),
+            Input::builder().since(Some(Text(before.revision))).build(),
+        )
+        .await
+        .unwrap();
+        let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let fresh = summary(&full).unwrap();
+        assert!(fresh.claim.as_ref().unwrap().lapsed);
+        assert!(
+            fresh
+                .flags
+                .iter()
+                .any(|f| f.kind == TaskFlagKind::ClaimLapsed)
+        );
+        assert_eq!(json!(summary(&delta)), json!(Some(fresh)));
     })
     .await;
 }
