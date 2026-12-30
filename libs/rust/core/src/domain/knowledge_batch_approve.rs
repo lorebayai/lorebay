@@ -203,7 +203,14 @@ async fn lock_batch_for_approval(
     ),
     PersonRequestError,
 > {
-    let plan = build_batch_plan(pre_children);
+    let held_void_decision = RequestHoldRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active(pre_parent.id)
+        .await?
+        .filter(|hold| hold.kind == "not_me")
+        .and_then(|hold| hold.decision_id);
+    let plan = build_batch_plan(pre_children, held_void_decision);
     let space_id = authorized.space.id.to_string();
     if plan.has_open_delete {
         lock_delete_proposal_pins(write.transaction(), caller, &space_id).await?;
@@ -232,11 +239,19 @@ async fn lock_batch_for_approval(
     Ok((space, parent, children))
 }
 
-fn build_batch_plan(children: &[(proposal::Model, Option<entry::Model>)]) -> BatchPlan {
+fn build_batch_plan(
+    children: &[(proposal::Model, Option<entry::Model>)],
+    held_void_decision: Option<Uuid>,
+) -> BatchPlan {
     let planned_proposal_ids: BTreeSet<Uuid> = children.iter().map(|(child, _)| child.id).collect();
     let open_delete_entries: BTreeSet<Uuid> = children
         .iter()
-        .filter(|(child, _)| child.status == "pending" && child.action == "delete")
+        .filter(|(child, _)| {
+            child.action == "delete"
+                && (child.status == "pending"
+                    || held_void_decision
+                        .is_some_and(|decision| child.decision_id == Some(decision)))
+        })
         .map(|(child, _)| child.knowledge_id)
         .collect();
     let all_target_entries: BTreeSet<Uuid> = children

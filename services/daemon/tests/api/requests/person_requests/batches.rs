@@ -1,18 +1,21 @@
+use chrono::{Duration, Utc};
 use reqwest::{Method, StatusCode};
+use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::{ConnectionTrait, ExprTrait};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, call,
     create_password_session_ok, create_space, knowledge_key, list_page, login,
-    namespace_space_path, request,
+    namespace_space_path, request, web_page,
 };
 use crate::idempotency;
 use crate::knowledge::helpers::seed;
 use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::helpers::{
-    body, by_key, change_entry, creation, knowledge_path, read, setup, setup_team, submit,
+    body, by_key, change_entry, creation, entry, knowledge_path, read, setup, setup_team, submit,
     submit_path, with_task,
 };
 use super::step_ups::web_post_with;
@@ -1492,4 +1495,98 @@ async fn approve_all_requires_browser_click_after_not_me() {
     assert_eq!(approved["approved"], json!([p_id]));
     assert_eq!(approved["request"]["status"], "resolved");
     server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_all_reopens_declined_delete_under_due_not_me_hold() {
+    let (server, sam, juno, harbor, task) = setup_team().await;
+    let target = seed(&server, &sam, "Retire guide").await;
+    let pending = submit(
+        &server,
+        &harbor,
+        with_task(
+            json!({
+                "action": "delete",
+                "target_key": target["key"],
+                "version": 1,
+                "rationale": "Remove obsolete guide"
+            }),
+            &task,
+        ),
+    )
+    .await;
+    let req_id = pending["id"].as_str().unwrap();
+    let req_key = pending["key"].as_str().unwrap();
+    let proposal = &pending["proposals"][0];
+    let p_id = proposal["id"].as_str().unwrap();
+
+    let sam_web = create_password_session_ok(&server, DEVICE_A).await;
+    web_page(&server, &sam_web, &by_key(req_key), &[]).await;
+
+    call(
+        &server,
+        &juno,
+        "decline_knowledge",
+        json!({
+            "space_id": server.space_id(),
+            "proposal_id": p_id,
+            "hash": proposal["hash"],
+            "quote": "Keep this guide for now."
+        }),
+    )
+    .await;
+    let declined = web_page(&server, &sam_web, &by_key(req_key), &[]).await;
+    let decision = declined["resolution"]["not_me"]["decision"].clone();
+    body(
+        web_post_with(
+            &server,
+            &sam_web,
+            &format!("{}/not-me", by_key(req_key)),
+            ("127.0.0.1", None, None),
+            json!({"decision": decision, "hold": true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    backdate_request_hold(&server, req_id).await;
+
+    let approved = body(
+        web_post_with(
+            &server,
+            &sam_web,
+            &approve_proposal_path(p_id),
+            ("127.0.0.1", None, None),
+            json!({"all": true}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(approved["approved"], json!([p_id]));
+    assert_eq!(approved["request"]["status"], "resolved");
+    assert_eq!(
+        entry(&server, &sam, target["key"].as_str().unwrap()).await["state"],
+        "removed"
+    );
+    server.stop().await;
+}
+
+async fn backdate_request_hold(server: &Server, request_id: &str) {
+    let database = server.directory.open_database().await;
+    let expired = (Utc::now() - Duration::seconds(15)).fixed_offset();
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("space_request_hold"))
+                .value(Alias::new("deadline_at"), expired)
+                .and_where(
+                    Expr::col(Alias::new("request_id")).eq(Uuid::parse_str(request_id).unwrap()),
+                )
+                .and_where(Expr::col(Alias::new("state")).eq("held"))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
 }
