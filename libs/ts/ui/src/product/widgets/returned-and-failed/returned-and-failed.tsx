@@ -300,7 +300,7 @@ function goalBar(t: Translate, record: ReturnedAndFailedRecord): BarListRow {
     value: record.current,
     previousValue: record.previous,
     sublabel: counts ? `· ${counts}` : undefined,
-    detail: reasons ? { text: `· ${reasons}` } : undefined,
+    detail: reasons ? { text: `· ${reasons}`, content: reasons } : undefined,
   };
 }
 
