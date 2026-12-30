@@ -471,6 +471,11 @@ impl Records {
             .chain(rows.clone().filter_map(|row| row.actor_person_id))
             .chain(agents.values().map(|member| member.account_id))
             .chain(findings.values().map(|finding| finding.person_id))
+            .chain(rows.clone().filter_map(|row| value_id(row, "owner")))
+            .chain(
+                rows.clone()
+                    .filter_map(|row| value_id(row, "previous_owner")),
+            )
             .collect::<BTreeSet<_>>();
         Ok(Self {
             people: by_id!(load!(tx, tenant, people, person, Id)),
@@ -695,6 +700,8 @@ impl Records {
             }
             "goal_update" => return self.goal_update_words(row),
             "spend_passed_budget" => message!(messages, "goal-spend-passed-budget").english(),
+            "goal_set" => message!(messages, "core-feed-goal-set").english(),
+            "goal_passed_on" => return self.goal_passed_words(row, key),
             "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
             "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
             "goal_reopened" => message!(messages, "core-feed-goal-reopened").english(),
@@ -721,6 +728,22 @@ impl Records {
             .english(),
             _ => return None,
         })
+    }
+
+    fn goal_passed_words(&self, row: &change::Model, key: String) -> Option<String> {
+        let owner = self.person(value_id(row, "owner")?)?;
+        let previous = self.person(value_id(row, "previous_owner")?)?;
+        Some(
+            message!(
+                messages,
+                "core-feed-goal-passed-on",
+                goal = MessageValue::Text(key),
+                owner = MessageValue::Text(former_person_name(&owner.name, owner.former)),
+                previous = MessageValue::Text(former_person_name(&previous.name, previous.former)),
+                cause = MessageValue::Text(row.values.get("cause")?.as_str()?.to_owned())
+            )
+            .english(),
+        )
     }
 
     fn goal_update_words(&self, row: &change::Model) -> Option<String> {

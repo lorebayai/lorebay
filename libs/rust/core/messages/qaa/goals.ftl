@@ -6,6 +6,15 @@ goal-mode-one-line = [qaa] Send a nonblank goal mode on one line.
 goal-dead-ends-part = [qaa] Choose a part from 1 to { $parts }.
 
 core-feed-removed = [qaa] Removed
+core-feed-goal-set = [qaa] Set this goal
+core-feed-goal-passed-on = [qaa] { $goal } passed to { $owner } · { $cause ->
+    [accepted] handed over by { $previous }
+    [member_left] { $previous } left the space
+    [member_removed] { $previous } was removed from the space
+    [person_left] { $previous } left the organization
+    [person_removed] { $previous } was removed from the organization
+   *[role_changed] { $previous } became a Viewer
+}
 core-feed-goal-achieved = [qaa] Achieved
 core-feed-goal-dropped = [qaa] Dropped
 core-feed-goal-reopened = [qaa] Reopened

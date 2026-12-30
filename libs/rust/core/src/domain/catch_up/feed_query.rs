@@ -539,9 +539,15 @@ fn space_cards(
 ) -> Select<card::Entity> {
     let mut cards = live_cards(tenant).filter(D::SpaceId.eq(space.identity.id));
     if let Some(goal) = space.goal {
-        cards = cards
-            .filter(D::AnchorKind.eq("goal"))
-            .filter(D::AnchorId.eq(goal));
+        cards = cards.filter(
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(D::AnchorKind.eq("goal"))
+                        .add(D::AnchorId.eq(goal)),
+                )
+                .add(D::AnchorKind.eq("space")),
+        );
     }
     if let Some(ids) = requested {
         cards = cards.filter(

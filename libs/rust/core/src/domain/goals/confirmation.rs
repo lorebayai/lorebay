@@ -1373,6 +1373,11 @@ pub(super) async fn save(
     };
     let (refs, mut metadata) = event_parts(row, before);
     if kind == REQUEST_RESOLVED
+        && let Some(resolution) = &row.resolution_decision
+    {
+        metadata.insert("resolution".into(), json!(resolution));
+    }
+    if kind == REQUEST_RESOLVED
         && row.decided_channel.as_deref() == Some("relay")
         && let Some(decider) = row.decided_by
     {
