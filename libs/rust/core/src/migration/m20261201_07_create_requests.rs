@@ -867,6 +867,7 @@ fn knowledge_approval_outcome() -> TableCreateStatement {
         .col(integer(O::Position))
         .col(uuid(O::ProposalId))
         .col(text_null(O::RefusalCode))
+        .col(text_null(O::RefusalMessage))
         .col(timestamp_with_time_zone(O::CreatedAt))
         .check((
             "space_knowledge_approval_outcome_position_check",
@@ -877,6 +878,18 @@ fn knowledge_approval_outcome() -> TableCreateStatement {
             Expr::col(O::RefusalCode)
                 .is_null()
                 .or(length(O::RefusalCode).between(1, INDEXED_LINE_CEILING)),
+        ))
+        .check((
+            "space_knowledge_approval_outcome_refusal_message_check",
+            Expr::col(O::RefusalMessage)
+                .is_null()
+                .or(length(O::RefusalMessage).between(1, TEXT_CEILING)),
+        ))
+        .check((
+            "space_knowledge_approval_outcome_refusal_pair_check",
+            Expr::col(O::RefusalCode)
+                .is_null()
+                .eq(Expr::col(O::RefusalMessage).is_null()),
         ))
         .foreign_key(&mut composite_fk(
             "space_knowledge_approval_outcome_tenant_id_space_id_fkey",

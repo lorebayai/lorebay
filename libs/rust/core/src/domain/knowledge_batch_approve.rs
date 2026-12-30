@@ -132,10 +132,12 @@ struct BatchPlan {
     has_open_delete: bool,
 }
 
+type RecordedOutcomeRow = (Uuid, Option<(&'static str, String)>);
+
 struct BatchEvaluation {
     approved: Vec<String>,
     left_out: Vec<KnowledgeBatchLeftOut>,
-    outcomes: Vec<(Uuid, Option<&'static str>)>,
+    outcomes: Vec<RecordedOutcomeRow>,
     first_refusal: Option<PersonRequestError>,
     last_decision: Option<(Uuid, DateTimeWithTimeZone)>,
 }
@@ -531,7 +533,7 @@ struct BatchEvaluationState {
     touched_entries: HashSet<Uuid>,
     approved: Vec<String>,
     left_out: Vec<KnowledgeBatchLeftOut>,
-    outcomes: Vec<(Uuid, Option<&'static str>)>,
+    outcomes: Vec<RecordedOutcomeRow>,
     first_refusal: Option<PersonRequestError>,
     last_decision: Option<(Uuid, DateTimeWithTimeZone)>,
 }
@@ -539,12 +541,13 @@ struct BatchEvaluationState {
 impl BatchEvaluationState {
     fn record_refusal(&mut self, proposal_id: Uuid, error: PersonRequestError) {
         let code = public_approval_refusal_code(&error);
+        let message = error.message().english();
         self.left_out.push(KnowledgeBatchLeftOut {
             proposal_id: proposal_id.to_string(),
             code: code.to_owned(),
-            message: error.message().english(),
+            message: message.clone(),
         });
-        self.outcomes.push((proposal_id, Some(code)));
+        self.outcomes.push((proposal_id, Some((code, message))));
         if self.first_refusal.is_none() {
             self.first_refusal = Some(error);
         }
@@ -760,13 +763,13 @@ fn record_batch_close_effects(
 async fn persist_approval_outcomes(
     tx: &DatabaseTransaction,
     (tenant_id, space_id, run_id): (Uuid, Uuid, Uuid),
-    outcomes: &[(Uuid, Option<&'static str>)],
+    outcomes: &[RecordedOutcomeRow],
     created_at: DateTimeWithTimeZone,
 ) -> Result<(), PersonRequestError> {
     let models = outcomes
         .iter()
         .enumerate()
-        .map(|(index, (proposal_id, code))| {
+        .map(|(index, (proposal_id, refusal))| {
             outcome::Model {
                 id: primary_key(),
                 tenant_id,
@@ -774,7 +777,8 @@ async fn persist_approval_outcomes(
                 run_id,
                 position: i32::try_from(index).unwrap_or(i32::MAX),
                 proposal_id: *proposal_id,
-                refusal_code: code.map(str::to_owned),
+                refusal_code: refusal.as_ref().map(|(code, _)| (*code).to_owned()),
+                refusal_message: refusal.as_ref().map(|(_, message)| message.clone()),
                 created_at,
             }
             .into_active_model()
@@ -801,21 +805,19 @@ async fn assemble_batch_replay(
         .build()
         .outcomes_for_run(authorized.space.tenant_id, authorized.space.id, run_id)
         .await?;
-    if rows.is_empty() {
-        return Err(PersonRequestError::NotFound);
-    }
-    let proposal_ids: Vec<Uuid> = rows.iter().map(|row| row.proposal_id).collect();
+    let first_proposal_id = rows
+        .first()
+        .map(|row| row.proposal_id)
+        .ok_or(PersonRequestError::NotFound)?;
     let proposals = KnowledgeProposalRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&proposal_ids)
+        .by_ids(&[first_proposal_id])
         .await?;
     let request_id = proposals
         .first()
         .map(|proposal| proposal.request_id)
         .ok_or(PersonRequestError::NotFound)?;
-    let proposals_by_id: HashMap<Uuid, proposal::Model> =
-        proposals.into_iter().map(|row| (row.id, row)).collect();
     let request = person_request_result(
         &caller.tenant_id,
         Some(caller),
@@ -827,16 +829,17 @@ async fn assemble_batch_replay(
     let mut approved = Vec::new();
     let mut left_out = Vec::new();
     for row in rows {
-        match row.refusal_code {
-            None => approved.push(row.proposal_id.to_string()),
-            Some(code) => {
-                let proposal = proposals_by_id.get(&row.proposal_id);
-                let message = replay_left_out_message(&code, proposal);
+        match (row.refusal_code, row.refusal_message) {
+            (None, _) => approved.push(row.proposal_id.to_string()),
+            (Some(code), Some(message)) => {
                 left_out.push(KnowledgeBatchLeftOut {
                     proposal_id: row.proposal_id.to_string(),
                     code,
                     message,
                 });
+            }
+            (Some(_), None) => {
+                return Err(anyhow::anyhow!("Left-out outcome is missing message").into());
             }
         }
     }
@@ -852,19 +855,4 @@ async fn assemble_batch_replay(
         request: Box::new(request),
         run_id,
     })
-}
-
-fn replay_left_out_message(code: &str, proposal: Option<&proposal::Model>) -> String {
-    match code {
-        "knowledge.step_up_required" => PersonRequestError::StepUpRequired.message().english(),
-        "knowledge.proposal_stale" => PersonRequestError::ProposalStale.message().english(),
-        "knowledge.proposal_out_of_date" => PersonRequestError::Outdated {
-            written_for: proposal.and_then(|item| item.base_version),
-        }
-        .message()
-        .english(),
-        "knowledge.proposal_changed" => message!(messages, "knowledge-proposal-changed").english(),
-        "knowledge.path_taken" => PersonRequestError::NameTaken.message().english(),
-        _ => PersonRequestError::NotFound.message().english(),
-    }
 }

@@ -1359,3 +1359,44 @@ async fn approve_all_refuses_contributor_on_own_party_batch() {
     .await;
     server.stop().await;
 }
+
+#[tokio::test]
+async fn approve_all_replay_keeps_path_taken_left_out_message() {
+    let (server, owner) = setup().await;
+    let moved = seed(&server, &owner, "Guide/Source").await;
+    let agent = authorize_for(&server, &owner, "Batch writer").await;
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &submit_path(),
+        json!({
+            "proposals": [
+                {"action": "change", "target_key": moved["key"], "version": 1, "path": "Guide/Target", "rationale": "Move"},
+                {"action": "create", "path": "Guide/Target", "summary": "Summary", "content": "Content", "rationale": "Create"}
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let batch = response.json::<Value>().await.unwrap();
+    let req_key = batch["requests"][0]["key"].as_str().unwrap();
+    let proposals = batch["requests"][0]["proposals"].as_array().unwrap();
+    let p_move_id = proposals[0]["id"].as_str().unwrap();
+    let p_create_id = proposals[1]["id"].as_str().unwrap();
+
+    read(&server, &owner, req_key).await;
+    let result = replay_approve_all(&server, &owner, p_move_id).await;
+    assert_eq!(result["outcome"], "partly_done");
+    assert_eq!(result["approved"], json!([p_create_id]));
+    assert_eq!(result["left_out"][0]["proposal_id"], p_move_id);
+    assert_eq!(result["left_out"][0]["code"], "knowledge.path_taken");
+    assert!(
+        result["left_out"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("waiting for review"),
+        "{result}"
+    );
+    server.stop().await;
+}

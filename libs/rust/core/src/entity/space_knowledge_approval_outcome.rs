@@ -14,6 +14,8 @@ pub struct Model {
     pub proposal_id: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub refusal_code: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub refusal_message: Option<String>,
     pub created_at: DateTimeWithTimeZone,
 }
 

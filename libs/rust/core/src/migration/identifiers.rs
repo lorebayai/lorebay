@@ -535,6 +535,7 @@ pub(super) enum SpaceKnowledgeApprovalOutcome {
     Position,
     ProposalId,
     RefusalCode,
+    RefusalMessage,
     RunId,
     SpaceId,
     Table,
