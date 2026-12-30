@@ -173,7 +173,10 @@ Append a checkpoint with a required one-line headline and optional body, steps, 
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `steps` | `object \| null` | No |  |
 | `steps.done` | `integer` | Yes | min 0, max 9223372036854775807. |
 | `steps.of` | `integer` | Yes | min 1, max 9223372036854775807. |
@@ -220,7 +223,10 @@ Post a goal update as its pursuing agent. Links delivered results, reports healt
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `stopped` | `string` | No | min len 1, max len 2000. |
 | `verified` | `array` | No |  |
 | `verified[].check` | `string` | Yes |  |
@@ -258,7 +264,10 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `used` | `array` | No |  |
 | `used[].task_id` | `string` | Yes |  |
 | `used[].version` | `integer` | Yes | min 1. |
@@ -267,7 +276,7 @@ Record one round of pursuit on a goal you pursue, by goal_id, with a headline sa
 
 **Annotations:** Write
 
-Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Reports replace your earlier cumulative figure in that unit, without converting units. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Record your cumulative spend on a goal you pursue or hold work under. Give amount, unit, basis and as_of. Standing goals also need period and exactly one of period_amount or unsplit. Reports replace your earlier cumulative figure in that unit, without converting units. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -276,7 +285,10 @@ Record your cumulative spend on a goal you pursue or hold work under. Give amoun
 | `basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
 | `goal_id` | `string` | Yes |  |
 | `idempotency_key` | `string (uuid)` | No |  |
+| `period` | `integer` | No | min 1. |
+| `period_amount` | `number` | No | min 0. |
 | `unit` | `string` | No | max len 32. |
+| `unsplit` | `number` | No | min 0. |
 
 ## `address_suggestion`
 
@@ -671,7 +683,10 @@ End a held Working or Waiting task as done or failed using task_id (titles are c
 | `spend.amount` | `number` | No | min 0. |
 | `spend.as_of` | `string` | No |  |
 | `spend.basis` | `string` | No | Values: `metered`, `estimated`, `subscription_share`. |
+| `spend.period` | `integer` | No | min 1. |
+| `spend.period_amount` | `number` | No | min 0. |
 | `spend.unit` | `string` | No | max len 32. |
+| `spend.unsplit` | `number` | No | min 0. |
 | `state` | `string` | Yes | Values: `done`, `failed`. |
 | `task_id` | `string` | Yes |  |
 | `tried` | `string` | No | min len 1, max len 20000. |

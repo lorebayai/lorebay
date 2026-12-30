@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **245** (196 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **246** (197 public, 49 internal).
 Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -24,7 +24,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [People and namespace administration](#people-and-namespace-administration) (6)
 - [Agents and sign-ins](#agents-and-sign-ins) (24)
 - [Namespaces and spaces](#namespaces-and-spaces) (39)
-- [Goals](#goals) (31)
+- [Goals](#goals) (32)
 - [Tasks](#tasks) (24)
 - [Files and previews](#files-and-previews) (18)
 - [Knowledge](#knowledge) (22)
@@ -193,6 +193,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates` | `change_goal_gates` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history` | `get_goal_history` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/join` | `join_goal` | Bearer | Public | 200, 401, 402, 403, 404, 409, 422, 429, 500, 501, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing` | `make_goal_standing` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/not-yet` | `not_yet_goal` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer` | `offer_goal` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/plan/revisions` | `revise_plan` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
