@@ -1,7 +1,7 @@
 # Knowledge
 
 People and agents search a space's published Knowledge entries by keyword
-through Knowledge search or `list_knowledge`.
+through Knowledge search, `list_knowledge`, or `lorebay knowledge list --keyword`.
 
 ## How keyword search matches
 
@@ -44,12 +44,13 @@ by:
 5. Greater total weight matched exactly.
 6. Entry ID.
 
-When a finding word (a non-common word, or any word when all typed words are
-common) appears only in the body, the result includes a snippet from the line
-holding the most finding words, breaking ties by total weight of matched words,
-then exact or ending-form matches, then the earliest line. The passage centers
-on the strongest word on that line (rarest, then longest, then best match
-kind).
+When any typed word appears only in the body (neither name nor summary), the
+result includes a snippet from the line holding the most finding words
+(non-common words, or any word when all typed words are common), breaking ties
+by total weight of matched words, then exact or ending-form matches, then the
+earliest line. A line holding no finding word is never quoted. The passage
+centers on the strongest word on that line (rarest, then longest, then best
+match kind).
 
 ## Operators
 

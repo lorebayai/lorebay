@@ -236,15 +236,16 @@ impl KnowledgeSearch {
     }
 
     /// Computes common words and integer weights over the readable entries searched.
-    pub(super) fn rarity(
+    pub(super) fn rarity<'a>(
         &self,
-        entries: &[Vec<TermMark>],
+        entries: impl IntoIterator<Item = &'a [TermMark]>,
         percent: usize,
         min_entries: usize,
     ) -> Rarity {
-        let count = entries.len();
+        let mut count = 0_usize;
         let mut df = vec![0_usize; self.terms.len()];
         for entry in entries {
+            count += 1;
             for mark in entry {
                 df[mark.term] += 1;
             }
@@ -260,11 +261,9 @@ impl KnowledgeSearch {
         let weights = df
             .into_iter()
             .map(|seen| {
-                if seen == 0 {
-                    0
-                } else {
-                    i64::from(((count + 1) / seen).ilog2() + 1)
-                }
+                (count + 1)
+                    .checked_div(seen)
+                    .map_or(0, |ratio| i64::from(ratio.ilog2() + 1))
             })
             .collect();
         Rarity { finding, weights }
@@ -295,7 +294,7 @@ impl KnowledgeSearch {
         Some(pack_sort_key(all_plain, (matched, strong, near, plain)))
     }
 
-    /// Picks the best line holding a finding word and its strongest anchor word.
+    /// Picks the best line holding a finding word when any typed word matches only the body.
     pub(super) fn passage<'a>(
         &'a self,
         rarity: &Rarity,
@@ -306,11 +305,8 @@ impl KnowledgeSearch {
         let body_only: Vec<bool> = self
             .terms
             .iter()
-            .enumerate()
-            .map(|(index, term)| {
-                rarity.finding[index]
-                    && term.best_in(name_folded).is_none()
-                    && term.best_in(summary_folded).is_none()
+            .map(|term| {
+                term.best_in(name_folded).is_none() && term.best_in(summary_folded).is_none()
             })
             .collect();
         if !body_only.iter().any(|&flag| flag) {
@@ -320,12 +316,11 @@ impl KnowledgeSearch {
         let mut best: Option<((usize, i64, usize), &'a str, &'a SearchTerm)> = None;
         for line in content.lines() {
             let folded = fold_letters(line);
-            let Some((rank, anchor, line_triggers)) = self.score_line(rarity, &body_only, &folded)
-            else {
-                continue;
-            };
+            let (line_triggers, candidate) = self.score_line(rarity, &body_only, &folded);
             triggered |= line_triggers;
-            if best.as_ref().is_none_or(|(prev, _, _)| rank > *prev) {
+            if let Some((rank, anchor)) = candidate
+                && best.as_ref().is_none_or(|(prev, _, _)| rank > *prev)
+            {
                 best = Some((rank, line, anchor));
             }
         }
@@ -340,7 +335,7 @@ impl KnowledgeSearch {
         rarity: &Rarity,
         body_only: &[bool],
         folded: &str,
-    ) -> Option<((usize, i64, usize), &SearchTerm, bool)> {
+    ) -> (bool, Option<((usize, i64, usize), &SearchTerm)>) {
         let (mut finding_count, mut weight_sum, mut strong_count) = (0_usize, 0_i64, 0_usize);
         let mut line_triggers = false;
         let mut anchor: Option<((i64, usize, MatchKind), &SearchTerm)> = None;
@@ -362,16 +357,11 @@ impl KnowledgeSearch {
                 anchor = Some((anchor_rank, term));
             }
         }
-        if finding_count == 0 {
-            return None;
-        }
-        anchor.map(|(_, term)| {
-            (
-                (finding_count, weight_sum, strong_count),
-                term,
-                line_triggers,
-            )
-        })
+        let candidate = (finding_count > 0)
+            .then_some(anchor)
+            .flatten()
+            .map(|(_, term)| ((finding_count, weight_sum, strong_count), term));
+        (line_triggers, candidate)
     }
 }
 
@@ -571,7 +561,7 @@ fn is_word_char(character: char) -> bool {
     character.is_alphanumeric() || is_combining_mark(character)
 }
 
-fn is_boundary_char(character: char) -> bool {
+fn is_non_cjk_word_char(character: char) -> bool {
     is_word_char(character) && !is_cjk(character)
 }
 
@@ -582,8 +572,10 @@ fn is_apostrophe(character: char) -> bool {
 fn is_boundary(mut chars: impl Iterator<Item = char>) -> bool {
     match chars.next() {
         None => true,
-        Some(ch) if is_boundary_char(ch) => false,
-        Some(ch) if is_apostrophe(ch) => chars.next().is_none_or(|next| !is_boundary_char(next)),
+        Some(ch) if is_non_cjk_word_char(ch) => false,
+        Some(ch) if is_apostrophe(ch) => {
+            chars.next().is_none_or(|next| !is_non_cjk_word_char(next))
+        }
         Some(_) => true,
     }
 }
@@ -713,7 +705,7 @@ mod tests {
             emp.marks("a", "employee\nother", 0),
             emp.marks("b", "notes\nemployee and employer", 0),
         ];
-        let emp_rarity = emp.rarity(&emp_entries, 50, 10);
+        let emp_rarity = emp.rarity(emp_entries.iter().map(Vec::as_slice), 50, 10);
         let single_near = emp.sort_key(&emp_rarity, &emp_entries[0]).unwrap();
         let both_body = emp.sort_key(&emp_rarity, &emp_entries[1]).unwrap();
         assert!(both_body < single_near);
@@ -724,7 +716,7 @@ mod tests {
             rare.marks("c", "the lights", 0),
             rare.marks("d", "boiler", 0),
         ];
-        let rare_rarity = rare.rarity(&rare_entries, 50, 10);
+        let rare_rarity = rare.rarity(rare_entries.iter().map(Vec::as_slice), 50, 10);
         let common_hit = rare.sort_key(&rare_rarity, &rare_entries[0]).unwrap();
         let rare_hit = rare.sort_key(&rare_rarity, &rare_entries[3]).unwrap();
         assert!(rare_hit < common_hit);
@@ -733,9 +725,20 @@ mod tests {
             kind.marks("internal", "other", 0),
             kind.marks("other", "notes\nbox", 0),
         ];
-        let kind_rarity = kind.rarity(&kind_entries, 50, 10);
+        let kind_rarity = kind.rarity(kind_entries.iter().map(Vec::as_slice), 50, 10);
         let start_near = kind.sort_key(&kind_rarity, &kind_entries[0]).unwrap();
         let form_body = kind.sort_key(&kind_rarity, &kind_entries[1]).unwrap();
         assert!(form_body < start_near);
+        let common_rarity = rare.rarity(rare_entries.iter().map(Vec::as_slice), 50, 4);
+        let quoted = rare.passage(
+            &common_rarity,
+            "boiler",
+            "yearly service",
+            "The check.\nBoiler serviced in May.",
+        );
+        assert_eq!(
+            quoted.map(|(line, _)| line),
+            Some("Boiler serviced in May.")
+        );
     }
 }

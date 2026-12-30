@@ -75,7 +75,7 @@ pub struct KnowledgeListItem {
     pub short_link: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
-    /// Where a keyword's finding word matched the body, when the name and summary don't hold it.
+    /// Where a keyword matched the body, when the name and summary don't hold every matched word.
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snippet: Option<String>,
@@ -269,10 +269,9 @@ async fn search_rows(
         .await?;
     let readable = readable_ids((state, caller), handle, space, &scanned).await?;
     scanned.retain(|(id, _)| readable.contains(id));
-    let marks: Vec<_> = scanned.iter().map(|(_, entry)| entry.clone()).collect();
     let core = &state.settings().core;
     let rarity = search.rarity(
-        &marks,
+        scanned.iter().map(|(_, entry)| entry.as_slice()),
         core.knowledge_common_word_percent.get(),
         core.knowledge_common_word_entries.get(),
     );

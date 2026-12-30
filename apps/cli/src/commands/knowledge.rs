@@ -436,25 +436,14 @@ async fn list(
     let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
     let mut command = "knowledge list".to_owned();
     let mut query = Vec::new();
-    let mut columns = vec!["Path", "Name", "Key", "Summary", "Short link"];
-    let mut fields = vec!["path", "name", "key", "summary", "short_link"];
-    let target = if let Some(words) = keyword {
+    if let Some(words) = keyword {
         command.push_str(&format!(" --keyword={}", output::shell_word(&words)));
         query.push(("keyword", words));
-        columns.push("Snippet");
-        fields.push("snippet");
-        match space.session.sign_in.namespace_id() {
-            Some(namespace) => output::shell_word(&format!("{namespace}/{}", space.reference())),
-            None => space.argument(),
-        }
-    } else {
-        if let Some(folder) = folder {
-            command.push_str(&format!(" {}", output::shell_word(&folder)));
-            query.push(("prefix", folder));
-        }
-        space.argument()
-    };
-    command.push_str(&format!(" --space {target}"));
+    } else if let Some(folder) = folder {
+        command.push_str(&format!(" {}", output::shell_word(&folder)));
+        query.push(("prefix", folder));
+    }
+    command.push_str(&format!(" --space {}", space.argument()));
     list_page(
         &space.session,
         page,
@@ -462,8 +451,8 @@ async fn list(
             .path(space.path(&[KNOWLEDGE_GROUP])?)
             .command(command)
             .query(query)
-            .columns(columns)
-            .fields(fields)
+            .columns(vec!["Path", "Name", "Key", "Summary", "Short link"])
+            .fields(vec!["path", "name", "key", "summary", "short_link"])
             .build(),
     )
     .await
