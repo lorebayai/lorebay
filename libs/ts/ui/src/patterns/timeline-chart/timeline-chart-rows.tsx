@@ -171,10 +171,12 @@ function fitRowMeta(track: HTMLDivElement) {
       `${String(Number(startAttr ?? 0) * 100)}%`,
     );
   } else {
-    meta.style.setProperty(
-      "--timeline-x",
-      `${String(Math.min(1, Math.max(0, Number(startAttr ?? 0))) * 100)}%`,
+    const targetLeft = startPx - trackRect.left;
+    const clampedLeft = Math.max(
+      0,
+      Math.min(Math.max(0, trackRect.width - metaWidth), targetLeft),
     );
+    meta.style.setProperty("--timeline-x", `${String(clampedLeft)}px`);
   }
 }
 

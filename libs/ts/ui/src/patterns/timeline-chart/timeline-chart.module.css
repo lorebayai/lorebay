@@ -727,7 +727,7 @@
 }
 
 .rowsTrack[data-meta-placement="above"] {
-  block-size: 72px;
+  block-size: 76px;
 }
 
 .rowsBar,
@@ -744,7 +744,7 @@
 .rowsTrack[data-meta-placement="above"] .rowsBar,
 .rowsTrack[data-meta-placement="above"] .rowsOverrun,
 .rowsTrack[data-meta-placement="above"] .rowsMarker {
-  inset-block-start: calc(50% + 10px);
+  inset-block-start: calc(100% - 16px);
 }
 
 .rowsBar {
@@ -805,8 +805,8 @@
 }
 
 .rowsMeta[data-placement="above"] {
-  inset-block-start: 8px;
-  left: clamp(0%, var(--timeline-x), 100%);
+  inset-block-start: 6px;
+  left: var(--timeline-x);
   max-inline-size: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
