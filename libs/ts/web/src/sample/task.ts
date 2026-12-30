@@ -88,7 +88,12 @@ const returning = {
 };
 
 function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
-  const { target, payee, amount, approvalPeriod } = request;
+  const { target } = request;
+  const term = (name: string) =>
+    request.approval?.values.find((row) => row.name === name)?.value;
+  const payee = request.payee ?? term("Payee");
+  const amount = request.amount ?? term("Amount");
+  const approvalPeriod = request.approvalPeriod ?? term("Period");
   const goal = target.objectKey;
   if (!payee || !amount || !approvalPeriod || !goal)
     throw new Error("Missing terms for task approval fixture");

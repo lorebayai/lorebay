@@ -239,6 +239,10 @@ pub struct ApprovalWords {
     #[builder(default = false)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub server_worded: bool,
+    /// Lorebay or its host performs an action itself when this approval is granted.
+    #[builder(default = false)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub server_acted: bool,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -3262,6 +3266,7 @@ impl RequestProjection<'_> {
             meanwhile: None,
             leave_handoffs: None,
             server_worded: false,
+            server_acted: true,
         }))
     }
 
@@ -3837,6 +3842,7 @@ fn request_words(
             meanwhile: row.meanwhile.clone(),
             leave_handoffs: super::control_members::leave_handoffs(row),
             server_worded: false,
+            server_acted: row.host_kind.is_some() || row.operation.is_some(),
         }),
         "result" => RequestWords::Result(ResultWords {
             version: row.target_version,
