@@ -33,6 +33,11 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: OrgAction,
     },
+    /// Erase one free-text field and its stored copies.
+    Record {
+        #[command(subcommand)]
+        action: RecordAction,
+    },
     /// Inspect or hold a restored database.
     Restore {
         #[command(subcommand)]
@@ -167,6 +172,28 @@ pub enum MessageAction {
         /// Confirm the displayed recipient count; the same subject and text resume their fixed audience.
         #[arg(long)]
         confirm: Option<u64>,
+    },
+}
+
+/// Operator actions on stored content.
+#[derive(Clone, Debug, Subcommand)]
+pub enum RecordAction {
+    /// Preview or irreversibly erase a task, checkpoint or result field.
+    Erase {
+        /// Task public ID, record UUID, or task or suggestion short link.
+        record: String,
+        /// Free-text field, including a numbered child field such as decisions.1.choice.
+        #[arg(long)]
+        field: String,
+        /// Operator name recorded on the act; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the text is being erased; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+        /// Confirm the record ID printed by the preview.
+        #[arg(long)]
+        confirm: Option<String>,
     },
 }
 

@@ -222,8 +222,15 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
             .select_only()
             .column(C::ExportId)
             .filter(C::TenantId.eq(tenant))
-            .filter(C::ScopeKind.eq(tombstone.scope.kind.as_str()))
-            .filter(C::ScopeId.eq(tombstone.scope.id))
+            .filter(
+                C::ScopeKind
+                    .eq(tombstone.scope.kind.as_str())
+                    .and(C::ScopeId.eq(tombstone.scope.id))
+                    .or(C::ScopeKind
+                        .eq(ScopeKind::Record.as_str())
+                        .and(C::ScopeId.eq(tombstone.covers_record_id))
+                        .and(Expr::col((Entity, Column::StartedAt)).lte(tombstone.created_at))),
+            )
             .filter(excludes_tombstone(Expr::val(tombstone.id)))
             .into_query();
         Entity::find()
@@ -404,7 +411,7 @@ fn export_col(column: Column) -> Expr {
     Expr::col((Entity, column))
 }
 
-pub(crate) fn contents_match(export_id: Expr, tombstone: &TombstoneCols) -> Expr {
+pub(crate) fn contents_match(export_id: Expr, started_at: Expr, tombstone: &TombstoneCols) -> Expr {
     use contents::{Column as C, Entity as Contents};
     Expr::exists(
         Query::select()
@@ -412,8 +419,18 @@ pub(crate) fn contents_match(export_id: Expr, tombstone: &TombstoneCols) -> Expr
             .from(Contents)
             .and_where(Expr::col((Contents, C::TenantId)).eq(tombstone.tenant_id.clone()))
             .and_where(Expr::col((Contents, C::ExportId)).eq(export_id))
-            .and_where(Expr::col((Contents, C::ScopeKind)).eq(tombstone.scope_kind.clone()))
-            .and_where(Expr::col((Contents, C::ScopeId)).eq(tombstone.scope_id.clone()))
+            .and_where(
+                Expr::col((Contents, C::ScopeKind))
+                    .eq(tombstone.scope_kind.clone())
+                    .and(Expr::col((Contents, C::ScopeId)).eq(tombstone.scope_id.clone()))
+                    .or(Expr::col((Contents, C::ScopeKind))
+                        .eq(ScopeKind::Record.as_str())
+                        .and(
+                            Expr::col((Contents, C::ScopeId))
+                                .eq(tombstone.covers_record_id.clone()),
+                        )
+                        .and(tombstone.created_at.clone().gte(started_at))),
+            )
             .and_where(excludes_tombstone(tombstone.id.clone()))
             .to_owned(),
     )
@@ -456,7 +473,12 @@ fn export_is_voided() -> Expr {
             export_col(Column::TenantId),
             export_col(Column::RevocationSince),
             |tombstone| {
-                contents_match(export_col(Column::Id), &tombstone).and(
+                contents_match(
+                    export_col(Column::Id),
+                    export_col(Column::StartedAt),
+                    &tombstone,
+                )
+                .and(
                     export_col(Column::CaughtUpAt)
                         .is_null()
                         .or(passed(&tombstone).not()),

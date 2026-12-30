@@ -71,6 +71,7 @@ const AGENT_HASH: &str = "agent-refresh-hash-must-not-export";
 const SESSION_HASH: &str = "session-refresh-hash-must-not-export";
 
 mod message;
+mod record;
 
 #[tokio::test]
 async fn operator_export_refuses_invalid_proofs_ineligible_and_held_database() -> Result<()> {
@@ -649,6 +650,7 @@ async fn journal_and_drop_account_erasure(
     let events = EventLog::new(Vec::new(), EventWake::default());
     let registry = ErasureRegistry::new(account_purge_functions(events), Vec::new())?;
     let erasure = Erasure {
+        covers_record: None,
         scope: Scope::builder()
             .kind(ScopeKind::Account)
             .id(account)

@@ -80,6 +80,9 @@ pub struct Erasure {
     pub tenant_id: Option<Uuid>,
     /// The containing space, when the erased scope belongs to one.
     pub space_id: Option<Uuid>,
+    /// Record whose contents this removal invalidates in earlier exports.
+    #[builder(default = None)]
+    pub covers_record: Option<Uuid>,
     pub cause: ErasureCause,
     pub class: PurgeClass,
 }

@@ -256,6 +256,7 @@ pub(super) async fn mark(
     )
     .unwrap();
     let erasure = Erasure {
+        covers_record: None,
         scope,
         tenant_id: event.tenant_id,
         space_id: event.refs.space_id,

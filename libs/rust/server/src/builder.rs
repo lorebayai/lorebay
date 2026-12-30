@@ -95,8 +95,8 @@ use crate::restore::{self, RestoreBlock};
 use crate::router::Routers;
 use crate::{
     AccountAction, ActAction, AllowlistAction, AppState, HostExtension, HostRoute, MessageAction,
-    MigrationRefusal, OrgAction, OrgDirectory, OssMigrator, ServerCommand, ServerConfig,
-    ServerError, ServerListeners, catalogs, default_org_directory,
+    MigrationRefusal, OrgAction, OrgDirectory, OssMigrator, RecordAction, ServerCommand,
+    ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, server_setting};
 use crate::{messages, server_admins};
@@ -606,6 +606,58 @@ impl ServerBuilder {
         }))
     }
 
+    async fn run_record_erase(
+        &mut self,
+        database: &Database,
+        cmd: operator::RecordEraseCommand,
+    ) -> Result<String> {
+        let limits = self
+            .parts
+            .get::<OperatorLimits>()
+            .context("missing OperatorLimits")?;
+        operator::validate_record_args(limits, &cmd)?;
+        let bases = self.prepare_operator_parts(database).await?;
+        let library = self
+            .parts
+            .get::<LibraryState>()
+            .context("missing LibraryState")?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing Catalogs")?;
+        let blobs = self
+            .parts
+            .get::<Arc<dyn BlobStore>>()
+            .context("missing BlobStore")?;
+        let storage = self
+            .parts
+            .get::<lorebay_storage::Settings>()
+            .context("missing storage Settings")?;
+        operator::erase_record(
+            operator::RecordEraseDeps {
+                database,
+                library: &library,
+                clock: clock.as_ref(),
+                notifier: notifier.as_ref(),
+                web_base: &bases.web,
+                catalogs: catalogs.as_ref(),
+                blobs: blobs.as_ref(),
+                storage: &storage,
+                help_email: self.config.help_email.as_deref(),
+            },
+            cmd,
+        )
+        .await
+    }
+
     async fn run_message(
         &mut self,
         database: &Database,
@@ -659,6 +711,7 @@ impl ServerBuilder {
             ServerCommand::Account { .. }
             | ServerCommand::Act { .. }
             | ServerCommand::Message { .. }
+            | ServerCommand::Record { .. }
             | ServerCommand::Org { .. } => {
                 self.operator_command(database, command, prechecked).await
             }
@@ -727,6 +780,28 @@ impl ServerBuilder {
                     .await
             }
             ServerCommand::Act { action } => self.act_command(database, action, prechecked).await,
+            ServerCommand::Record {
+                action:
+                    RecordAction::Erase {
+                        record,
+                        field,
+                        by,
+                        reason,
+                        confirm,
+                    },
+            } => {
+                self.run_record_erase(
+                    database,
+                    operator::RecordEraseCommand {
+                        record,
+                        field,
+                        by,
+                        reason,
+                        confirm,
+                    },
+                )
+                .await
+            }
             ServerCommand::Message { .. } => self.run_message(database, prechecked).await,
             _ => Err(anyhow!("unexpected operator command")),
         }
@@ -1222,6 +1297,7 @@ impl ServerBuilder {
                 file_purge_functions(entitlements.clone(), events),
                 record_deletion_purge_functions(entitlements),
                 lorebay_core::knowledge_erasure_purge_functions(core.texts.rules as u64),
+                lorebay_core::record_field_erasure_purge_functions(),
                 lorebay_core::trim_purge_functions(),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),

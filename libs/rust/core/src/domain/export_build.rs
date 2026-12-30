@@ -739,7 +739,7 @@ async fn revoke_blocked(
         row.tenant_id,
         row.revocation_since,
         None,
-        |tombstone| contents_match(Expr::val(row.id), &tombstone),
+        |tombstone| contents_match(Expr::val(row.id), Expr::val(row.started_at), &tombstone),
     )
     .await?;
     if let Some(tombstone) = tombstone {

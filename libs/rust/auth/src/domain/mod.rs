@@ -32,6 +32,7 @@ pub(crate) mod oauth_token;
 pub(crate) mod operator;
 pub(crate) mod operator_message;
 pub(crate) mod operator_org;
+pub(crate) mod operator_record;
 pub(crate) mod password;
 pub(crate) mod password_change;
 pub(crate) mod password_setup;

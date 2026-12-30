@@ -371,6 +371,7 @@ pub(super) async fn record_tombstone<C: ConnectionTrait>(
         id: Set(stamp.id),
         entry_id: Set(entry_id),
         tenant_id: Set(erasure.tenant_id),
+        covers_record_id: Set(erasure.covers_record),
         scope_kind: Set(erasure.scope.kind.as_str().to_owned()),
         scope_id: Set(erasure.scope.id),
         cause: Set(erasure.cause.as_str().to_owned()),
@@ -488,6 +489,7 @@ pub struct StoredTombstone {
     pub id: Uuid,
     pub created_at: DateTimeWithTimeZone,
     pub tenant_id: Option<Uuid>,
+    pub covers_record_id: Option<Uuid>,
     pub scope: Scope,
     pub cause: ErasureCause,
     pub class: PurgeClass,
@@ -564,6 +566,7 @@ impl TryFrom<tombstones::Model> for StoredTombstone {
             id: row.id,
             created_at: row.created_at,
             tenant_id: row.tenant_id,
+            covers_record_id: row.covers_record_id,
             scope: Scope {
                 kind: scope_kind(&row.scope_kind)?,
                 id: row.scope_id,
@@ -613,10 +616,14 @@ async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone,
         .map_err(database_error)?;
     }
     // A fresh snapshot after the shared lock sees every issued cutoff.
-    let clock = if postgres {
+    let clock: Expr = if postgres {
         Func::cust(Alias::new("clock_timestamp")).into()
     } else {
-        Expr::current_timestamp()
+        // Match export start precision when ordering a field removal against an export.
+        Func::cust(Alias::new("strftime"))
+            .arg("%Y-%m-%dT%H:%M:%f+00:00")
+            .arg("now")
+            .into()
     };
     let row = tx
         .query_one(
@@ -736,6 +743,7 @@ pub async fn next_tombstone_before(
 pub struct TombstoneCols {
     pub id: Expr,
     pub tenant_id: Expr,
+    pub covers_record_id: Expr,
     pub scope_kind: Expr,
     pub scope_id: Expr,
     pub created_at: Expr,
@@ -746,6 +754,7 @@ fn tombstone_cols() -> TombstoneCols {
     TombstoneCols {
         id: Expr::col((Entity, T::Id)),
         tenant_id: Expr::col((Entity, T::TenantId)),
+        covers_record_id: Expr::col((Entity, T::CoversRecordId)),
         scope_kind: Expr::col((Entity, T::ScopeKind)),
         scope_id: Expr::col((Entity, T::ScopeId)),
         created_at: Expr::col((Entity, T::CreatedAt)),

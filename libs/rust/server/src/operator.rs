@@ -38,7 +38,9 @@ use uuid::Uuid;
 use crate::messages;
 
 mod message;
+mod record;
 pub(crate) use message::*;
+pub(crate) use record::*;
 
 /// Callback returning a Host's own export records for one account.
 /// Runs inside the export's read snapshot: do database-only work, and never include secrets,
@@ -464,6 +466,10 @@ pub(crate) async fn list_acts(
                 act.proof_one.as_deref().unwrap_or("-"),
                 act.proof_two.as_deref().unwrap_or("-"),
             );
+            if let (Some(kind), Some(id), Some(field)) = (act.target_kind, act.target_id, act.field)
+            {
+                line.push_str(&format!(" target={kind}:{id} field={field}"));
+            }
             if let Some(hash) = act.message_hash {
                 line.push_str(&message_audience(act.id, &hash, &recipients));
             }

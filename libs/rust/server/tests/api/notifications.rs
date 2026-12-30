@@ -376,7 +376,7 @@ async fn namespace_id(internal: SocketAddr, token: &str, slug: &str) -> Result<S
 }
 
 /// Has the person's own agent join a new space; returns its token and the space's ID.
-async fn agent_in_space(
+pub(super) async fn agent_in_space(
     (public, internal): (SocketAddr, SocketAddr),
     person: &str,
     name: &str,
@@ -393,7 +393,12 @@ async fn agent_in_space(
     Ok((agent, space.to_owned()))
 }
 
-async fn tool(public: SocketAddr, agent: &str, name: &str, arguments: Value) -> Result<Value> {
+pub(super) async fn tool(
+    public: SocketAddr,
+    agent: &str,
+    name: &str,
+    arguments: Value,
+) -> Result<Value> {
     let response = mcp_tool_call(public, agent, name, arguments).await;
     let result = mounted_body(&response, 200)["result"].clone();
     ensure!(result["isError"] != true, "{result}");
@@ -828,7 +833,7 @@ pub(super) fn qeq<V: Into<SimpleExpr>>(
         .to_owned()
 }
 
-fn capture_auth(builder: ServerBuilder) -> (ServerBuilder, Receiver<AuthState>) {
+pub(super) fn capture_auth(builder: ServerBuilder) -> (ServerBuilder, Receiver<AuthState>) {
     let (send, recv) = channel();
     let cap = Arc::new(Mutex::new(Some(send)));
     let b = builder.initialize(move |app: &AppState| {

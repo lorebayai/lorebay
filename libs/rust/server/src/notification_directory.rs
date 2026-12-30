@@ -25,12 +25,12 @@ use lorebay_core::{
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{AccountLanguage, Catalogs, Value};
 use lorebay_notifications::{
-    ACCOUNT_EXPORTED_TYPE_KEY, AccountEmailRead, AccountEmailState, AccountStop,
-    CommentNoticeFacts, CurrentNotification, DECISIONS_ANSWERED_TYPE_KEY,
-    DECISIONS_RECORDED_TYPE_KEY, DecisionFacts, EXPORT_READY_TYPE_KEY, EmailLookup,
-    GoalNoticeFacts, IdenticalAsk, NotificationCandidate, NotificationFacts, NotificationReadKind,
-    NotificationReader, NotificationSource, RELAY_COPY_TYPE_KEY, REQUESTS_ANSWERED_TYPE_KEY,
-    RecipientDirectory, RequestFacts, personal_org, qualified_agent,
+    ACCOUNT_CONTENT_ERASED_TYPE_KEY, ACCOUNT_EXPORTED_TYPE_KEY, AccountEmailRead,
+    AccountEmailState, AccountStop, CommentNoticeFacts, CurrentNotification,
+    DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY, DecisionFacts, EXPORT_READY_TYPE_KEY,
+    EmailLookup, GoalNoticeFacts, IdenticalAsk, NotificationCandidate, NotificationFacts,
+    NotificationReadKind, NotificationReader, NotificationSource, RELAY_COPY_TYPE_KEY,
+    REQUESTS_ANSWERED_TYPE_KEY, RecipientDirectory, RequestFacts, personal_org, qualified_agent,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
@@ -89,9 +89,12 @@ impl ServerNotificationDirectory {
             .iter()
             .cloned()
             .partition(|c| c.type_key == EXPORT_READY_TYPE_KEY);
-        let (operator_exports, other): (Vec<_>, Vec<_>) = other
-            .into_iter()
-            .partition(|c| c.type_key == ACCOUNT_EXPORTED_TYPE_KEY);
+        let (operator_exports, other): (Vec<_>, Vec<_>) = other.into_iter().partition(|c| {
+            matches!(
+                c.type_key.as_str(),
+                ACCOUNT_EXPORTED_TYPE_KEY | ACCOUNT_CONTENT_ERASED_TYPE_KEY
+            )
+        });
         let (comments, other): (Vec<_>, Vec<_>) = other
             .into_iter()
             .partition(|c| c.type_key == COMMENT_TYPE_KEY);

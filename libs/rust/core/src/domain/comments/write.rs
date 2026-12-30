@@ -474,6 +474,7 @@ async fn remove_text(
         removed_at_millis,
     };
     let erasure = Erasure {
+        covers_record: None,
         scope: Scope {
             kind: ScopeKind::Record,
             id: row.id,

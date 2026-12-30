@@ -1,4 +1,5 @@
 mod knowledge;
+mod record_field;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use opentelemetry::metrics::MeterProvider;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, ExprTrait, Query, SelectStatement};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait, TryGetable};
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use uuid::Uuid;
 
 use super::Harness;
@@ -118,10 +119,12 @@ impl Snaps {
             .database(rt.clone());
         let cfg = b.leases(ls).roles(roles).build();
         let run = JobRunner::start(cfg, vec![job]).await.unwrap();
-        for _ in 0..500 {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
             if rows(rt, "purge_rows", Some("done_at")).await == 0 {
                 break;
             }
+            assert!(Instant::now() < deadline, "purge did not finish");
             sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(rows(rt, "purge_rows", Some("done_at")).await, 0);

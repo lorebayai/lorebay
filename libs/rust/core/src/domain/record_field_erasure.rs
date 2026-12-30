@@ -1,0 +1,285 @@
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, Utc};
+use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureParts, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
+    PurgeStep, Scope, ScopeKind, StorageError, erase, unjournaled_entries_for_tenant,
+};
+use sea_orm::sea_query::LockType;
+use sea_orm::{ConnectionTrait, DatabaseTransaction, EntityTrait};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::operator_record::OperatorRecord;
+use super::record_field_catalogue::{FieldRows, SelectedField, apply_rows, select_field};
+use super::record_field_copies::{copy_rows, rewrite_names};
+use crate::entity::space_task;
+use crate::operation::object_refs;
+use crate::repository::{MemberRepository, SpaceRepository, TaskRepository};
+use crate::{
+    RECORD_FIELD_ERASED, TARGET_PUBLIC_ID, TenantError, Write, WriteOperation,
+    lock_tenant_for_write, require_live_tenant,
+};
+
+const PART: &str = "core.record_field_erasure";
+
+/// The field's writer and the space's Owners, used by auth to address private notices.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ErasedRecordField {
+    pub people: Vec<Uuid>,
+    pub writer_agent: Option<Uuid>,
+}
+
+/// Validates a catalogued field for a preview, with no writes or mail requirements.
+pub async fn preview_record_field(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    field: &str,
+) -> Result<()> {
+    select_field(tx, record, field).await?;
+    Ok(())
+}
+
+/// Act IDs whose erasures of this field still need a journal append.
+pub async fn pending_record_field_acts(
+    db: &impl ConnectionTrait,
+    record: &OperatorRecord,
+    field: &str,
+) -> Result<Vec<Uuid>> {
+    let entries = unjournaled_entries_for_tenant(db, record.tenant_id, ScopeKind::Record).await?;
+    let parts: Vec<RecordFieldPart> = entries
+        .into_iter()
+        .filter_map(|(_, mut parts)| parts.remove(PART))
+        .map(serde_json::from_value)
+        .collect::<Result<_, _>>()?;
+    Ok(parts
+        .into_iter()
+        .filter(|part| part.id == record.db_id && part.field == field)
+        .map(|part| part.act)
+        .collect())
+}
+
+/// Replaces a field and all its stored copies under its task lock, bypassing space holds and archive.
+pub async fn erase_record_field(
+    write: &mut Write<'_>,
+    record: &OperatorRecord,
+    field: &str,
+    (act, erased_at): (Uuid, i64),
+) -> Result<ErasedRecordField> {
+    write.begin_server_operation_as(WriteOperation::EraseRecordField)?;
+    let tx = write.transaction();
+    let task = lock_record(tx, record).await?;
+    write.mark_space_open(record.space_id)?;
+    let SelectedField {
+        rows,
+        writer_person,
+        writer_agent,
+    } = select_field(tx, record, field).await?;
+    let mut copies = copy_rows(tx, record, &rows).await?;
+    copies.insert(0, rows);
+    let part = RecordFieldPart {
+        tenant: record.tenant_id,
+        space: record.space_id,
+        kind: record.kind.clone(),
+        id: record.db_id,
+        outermost: record.outermost_id,
+        field: field.into(),
+        rows: copies,
+        erased_at_millis: erased_at,
+        act,
+    };
+    apply_field_erasure(tx, &part).await?;
+    let mut people: Vec<Uuid> = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .active_in_space(&record.tenant_id.to_string(), &record.space_id.to_string())
+        .await?
+        .into_iter()
+        .filter(|member| member.role == "owner")
+        .map(|member| member.account_id)
+        .collect();
+    if writer_agent.is_none() {
+        people.extend(writer_person);
+    }
+    record_tombstone(write, &part).await?;
+    let metadata = BTreeMap::from([
+        ("operator_act".into(), json!(act)),
+        ("field".into(), json!(field)),
+        (
+            TARGET_PUBLIC_ID.into(),
+            json!(crate::encode_task_id(task.random_id)),
+        ),
+    ]);
+    write.record_kind_metadata(
+        WriteOperation::EraseRecordField,
+        RECORD_FIELD_ERASED,
+        &record.tenant_id.to_string(),
+        (
+            vec![object_refs("task", task.id, Some(task.space_id))],
+            metadata,
+        ),
+    );
+    Ok(ErasedRecordField {
+        people,
+        writer_agent,
+    })
+}
+
+/// The purge is deliberately a no-op; only journal replay may rewrite a later-restored backup.
+pub fn record_field_erasure_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
+    vec![Arc::new(RecordFieldErasurePurge)]
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RecordFieldPart {
+    tenant: Uuid,
+    space: Uuid,
+    kind: String,
+    id: Uuid,
+    outermost: Uuid,
+    field: String,
+    rows: Vec<FieldRows>,
+    erased_at_millis: i64,
+    act: Uuid,
+}
+
+async fn lock_record(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+) -> Result<space_task::Model> {
+    lock_tenant_for_write(tx, &record.tenant_id.to_string()).await?;
+    SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_id(&record.space_id.to_string())
+        .await?
+        .context("record not found")?;
+    SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .live_by_id(&record.space_id.to_string())
+        .await?
+        .context("record not found")?;
+    let task = TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_by_id_with(&record.outermost_id.to_string(), LockType::NoKeyUpdate)
+        .await?
+        .context("record not found")?;
+    ensure!(
+        task.tenant_id == record.tenant_id && task.space_id == record.space_id,
+        "record not found"
+    );
+    Ok(task)
+}
+
+async fn record_tombstone(write: &mut Write<'_>, part: &RecordFieldPart) -> Result<()> {
+    let journal = write.personal_context_erasure()?;
+    let erasure = Erasure::builder()
+        .scope(Scope {
+            kind: ScopeKind::Record,
+            id: part.act,
+        })
+        .tenant_id(Some(part.tenant))
+        .space_id(Some(part.space))
+        .covers_record(Some(part.outermost))
+        .cause(ErasureCause::Removal)
+        .class(PurgeClass::Hour)
+        .build();
+    let parts = ErasureParts::from([(PART.into(), serde_json::to_value(part)?)]);
+    let erasure = erase(write.transaction(), journal.registry(), &[erasure], &parts).await?;
+    write.record_erasure(erasure);
+    Ok(())
+}
+
+async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -> Result<()> {
+    match require_live_tenant(tx, &part.tenant.to_string()).await {
+        Ok(()) => {}
+        Err(TenantError::NotFound) => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
+    if SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .live_by_id(&part.space.to_string())
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    if space_task::Entity::find_by_id(part.outermost)
+        .one(tx)
+        .await?
+        .is_none()
+    {
+        return Ok(());
+    }
+    let date = DateTime::<Utc>::from_timestamp_millis(part.erased_at_millis)
+        .context("invalid erasure date")?;
+    let text = format!(
+        "Erased by the server's operator · {}",
+        date.format("%b %-d")
+    );
+    for rows in &part.rows {
+        apply_rows(tx, part.tenant, rows, &text).await?;
+    }
+    if part.kind == "task" && part.field == "title" {
+        rewrite_names(tx, part.tenant, part.outermost, &text).await?;
+    }
+    Ok(())
+}
+
+struct RecordFieldErasurePurge;
+
+impl PurgeFunction for RecordFieldErasurePurge {
+    fn name(&self) -> &'static str {
+        PART
+    }
+    fn scope_kind(&self) -> ScopeKind {
+        ScopeKind::Record
+    }
+    fn cause(&self) -> ErasureCause {
+        ErasureCause::Removal
+    }
+    fn split<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _scope: &'a Scope,
+        _after: Option<&'a str>,
+        _limit: u64,
+    ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>> {
+        async { Ok(Vec::new()) }.boxed()
+    }
+    fn purge<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _request: &'a PurgeRequest<'a>,
+    ) -> BoxFuture<'a, Result<PurgeStep, StorageError>> {
+        async {
+            Ok(PurgeStep {
+                done: true,
+                last_key: None,
+            })
+        }
+        .boxed()
+    }
+    fn replay<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        part: &'a Value,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        async move {
+            let part = serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
+            apply_field_erasure(tx, &part).await?;
+            Ok(())
+        }
+        .boxed()
+    }
+}

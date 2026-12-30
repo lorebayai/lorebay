@@ -95,3 +95,7 @@ server-org-owner-subject = Ownership of { $org }
 server-org-owner-target-body = The server's operator will add you to { $org } as an admin after { $wait }. Reason: { $reason }. Reply to this email if you object.
 server-org-owner-admin-body = The server's operator will give { $org } a new admin after { $wait }. Reason: { $reason }. Signing in or using your session stops this act. Reply to this email if you object.
 server-org-owner-done-body = The server's operator gave { $org } a new admin. Reason: { $reason }.
+
+server-operator-content-erased = The server's operator erased text that you wrote or that belonged to a space you own. Reason: { $reason }
+server-operator-home = Open the server's home
+server-operator-content-erased-subject = Text erased by the server's operator

@@ -160,7 +160,7 @@ async fn catch_up(write: &mut Write<'_>, row: &export::Model) -> Result<()> {
             row.tenant_id,
             row.revocation_since,
             Some(cursor),
-            |tombstone| contents_match(Expr::val(row.id), &tombstone),
+            |tombstone| contents_match(Expr::val(row.id), Expr::val(row.started_at), &tombstone),
         )
         .await?
     {

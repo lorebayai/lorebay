@@ -2397,6 +2397,7 @@ async fn stage_erasure(
         tx,
         &export_registry(),
         &[Erasure {
+            covers_record: None,
             scope: Scope { kind, id },
             tenant_id: Some(tenant_id),
             space_id,
@@ -2994,6 +2995,7 @@ async fn seed_erased_goal_offer(
         &tx,
         &export_registry(),
         &[Erasure {
+            covers_record: None,
             scope: Scope {
                 kind: ScopeKind::Record,
                 id: goal.id,

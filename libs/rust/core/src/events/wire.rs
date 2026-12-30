@@ -618,6 +618,17 @@ pub const ACCOUNT_EXPORTED: EventKind = EventKind {
     version: 1,
 };
 
+/// The operator replaced a record field and its stored copies.
+pub const RECORD_FIELD_ERASED: EventKind = EventKind {
+    name: "record.field_erased",
+    version: 1,
+};
+/// Private operator notice to an affected account.
+pub const ACCOUNT_CONTENT_ERASED: EventKind = EventKind {
+    name: "account.content_erased",
+    version: 1,
+};
+
 /// A kind and its schema version, defined beside the write operations that record it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -654,6 +665,8 @@ pub const KNOWLEDGE_TAKEN_BACK: EventKind = EventKind {
 };
 
 const CORE_KINDS: &[EventKind] = &[
+    RECORD_FIELD_ERASED,
+    ACCOUNT_CONTENT_ERASED,
     GOAL_TERMS_CHANGED,
     GOAL_DROPPED,
     GOAL_ACHIEVED,
@@ -926,6 +939,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DisconnectSignIn => "DisconnectSignIn",
         WriteOperation::EditComment => "EditComment",
         WriteOperation::EraseKnowledge => "EraseKnowledge",
+        WriteOperation::EraseRecordField => "EraseRecordField",
         WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
@@ -1108,6 +1122,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DisconnectSignIn => None,
         WriteOperation::EditComment => Some(COMMENT_EDITED),
         WriteOperation::EraseKnowledge => Some(KNOWLEDGE_ERASED),
+        WriteOperation::EraseRecordField => Some(RECORD_FIELD_ERASED),
         WriteOperation::RemoveComment => Some(COMMENT_REMOVED),
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
@@ -1391,6 +1406,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
         | WriteOperation::EditComment
+        | WriteOperation::EraseRecordField
         | WriteOperation::EraseKnowledge
         | WriteOperation::RemoveComment
         | WriteOperation::EndAbandonedStores

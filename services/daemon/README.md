@@ -19,6 +19,7 @@ lorebayd restore status --config /path/to/lorebayd.json
 lorebayd restore release "$HOLD_ID" --config /path/to/lorebayd.json
 lorebayd account export --help # see docs/operator.md for export, close, org owner, finish, cancel, list
 lorebayd message send --help # preview, send or resume a message to every verified account
+lorebayd record erase --help # preview or erase one task, checkpoint or result field
 ```
 `serve` is default (`cargo run -p lorebay-daemon --` from source); flags are
 optional. Startup runs OSS (`lorebay_migration`) and Host (`lorebayd_migration`)

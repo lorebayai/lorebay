@@ -250,6 +250,7 @@ fn script_for(
 
 fn private_erasure(scope: Scope, tenant_id: Uuid, space_id: Uuid, class: PurgeClass) -> Erasure {
     Erasure {
+        covers_record: None,
         scope,
         tenant_id: Some(tenant_id),
         space_id: Some(space_id),
@@ -260,6 +261,7 @@ fn private_erasure(scope: Scope, tenant_id: Uuid, space_id: Uuid, class: PurgeCl
 
 fn erasure(scope: Scope) -> Erasure {
     Erasure {
+        covers_record: None,
         scope,
         tenant_id: None,
         space_id: None,

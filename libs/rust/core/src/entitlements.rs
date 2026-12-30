@@ -557,6 +557,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RestoreSpaceLayout
         | WriteOperation::HideSetupCard
         | WriteOperation::DismissSetupCard
+        | WriteOperation::EraseRecordField
         | WriteOperation::EraseKnowledge
         | WriteOperation::RemoveComment
         | WriteOperation::DeleteComment

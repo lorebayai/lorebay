@@ -304,6 +304,9 @@ async fn insert_owner_act(
 ) -> Result<operator_act::Model> {
     Ok(acts
         .insert(operator_act::ActiveModel {
+            field: Set(None),
+            target_id: Set(None),
+            target_kind: Set(None),
             id: Set(Uuid::now_v7()),
             command: Set(OperatorCommand::OrgOwner.to_value()),
             tenant_id: Set(Some(input.tenant_id)),

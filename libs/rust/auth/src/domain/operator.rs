@@ -49,6 +49,9 @@ pub struct OperatorAct {
     pub proof_one: Option<String>,
     pub proof_two: Option<String>,
     pub message_hash: Option<String>,
+    pub target_kind: Option<String>,
+    pub target_id: Option<Uuid>,
+    pub field: Option<String>,
     pub by_name: String,
     pub reason: String,
     pub state: String,
@@ -286,6 +289,9 @@ pub async fn record_export(
             .connection(&tx)
             .build()
             .insert(operator_act::ActiveModel {
+                field: Set(None),
+                target_id: Set(None),
+                target_kind: Set(None),
                 id: Set(id),
                 command: Set(OperatorCommand::AccountExport.to_value()),
                 account_id: Set(Some(account.id)),
@@ -529,6 +535,9 @@ async fn insert_waiting_close(
     now: DateTime<FixedOffset>,
 ) -> Result<operator_act::Model, DbErr> {
     acts.insert(operator_act::ActiveModel {
+        field: Set(None),
+        target_id: Set(None),
+        target_kind: Set(None),
         id: Set(Uuid::now_v7()),
         command: Set(OperatorCommand::AccountClose.to_value()),
         account_id: Set(Some(account_id)),
@@ -742,6 +751,9 @@ pub(super) fn map_act(row: operator_act::Model) -> OperatorAct {
         proof_one: row.proof_one,
         proof_two: row.proof_two,
         message_hash: row.message_hash,
+        target_kind: row.target_kind,
+        target_id: row.target_id,
+        field: row.field,
         by_name: row.by_name,
         reason: row.reason,
         state: row.state,
