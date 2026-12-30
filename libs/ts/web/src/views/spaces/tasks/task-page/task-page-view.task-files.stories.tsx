@@ -3,7 +3,7 @@ import {
   intersectSampleRouteScope,
   SampleRouteScope,
 } from "../../../../sample/sample-destination";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { useContext, useState, type ReactNode } from "react";
 import { world } from "@lorebay/ui/story-data";
 import { requiredFixture } from "../../../../sample/required-fixture";
@@ -108,6 +108,23 @@ async function openFilesTab({ canvasElement }: { canvasElement: HTMLElement }) {
   if (tab) await userEvent.click(tab);
 }
 
+async function showUnknownRow({
+  canvasElement,
+}: {
+  canvasElement: HTMLElement;
+}) {
+  const page = within(canvasElement.ownerDocument.body);
+  const details = page.queryByRole("button", { name: "See details" });
+  if (details) await userEvent.click(details);
+  await userEvent.click(await page.findByRole("button", { name: /^Files\b/u }));
+  await waitFor(async () => {
+    await expect(
+      page.getByText("Not clear yet whether this was added."),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  });
+}
+
 export const AddFileButtonState: Story = {
   name: "Add a file",
   args: { state: "working", adding: taskUploadAddOnly },
@@ -194,14 +211,14 @@ export const AddFileFailedPhone: Story = {
 export const AddFileReportUnknown: Story = {
   name: "Add a file · Unknown outcome",
   args: { state: "working", adding: taskUploadReportUnknown },
-  play: openFilesTab,
+  play: showUnknownRow,
 };
 
 export const AddFileReportUnknownPhone: Story = {
   name: "Add a file · Unknown outcome on a phone",
   args: { state: "working", phone: true, adding: taskUploadReportUnknown },
   globals: { viewport: { value: "phone", isRotated: false } },
-  play: openFilesTab,
+  play: showUnknownRow,
 };
 
 export const AddFileDoneTask: Story = {
