@@ -2260,6 +2260,19 @@ Takes no command-specific flags or arguments.
 
 Operator commands for one account
 
+#### `lorebayd account close`
+
+Start a waiting close for one account and mail its verified address
+
+Usage: `lorebayd account close [OPTIONS] --by <BY> --reason <REASON> --proof <PROOFS> <ACCOUNT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ACCOUNT>` | Yes | Account UUID or verified email address |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the account is being closed; never include an address or anyone's content |
+| `--proof <PROOFS>` | Yes | Give twice: one known before the request and learned without the mailbox or account; no address or content |
+
 #### `lorebayd account export`
 
 Write one account's allowlisted records to a new owner-only JSON file
@@ -2276,7 +2289,31 @@ Usage: `lorebayd account export [OPTIONS] --to <TO> --by <BY> --reason <REASON> 
 
 ### `lorebayd act`
 
-Inspect recorded operator acts
+List, finish and cancel recorded operator acts
+
+#### `lorebayd act cancel`
+
+Cancel a waiting operator act
+
+Usage: `lorebayd act cancel [OPTIONS] --by <BY> --reason <REASON> <ACT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ACT>` | Yes | Operator act UUID |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the act is being cancelled; never include an address or anyone's content |
+
+#### `lorebayd act finish`
+
+Finish a waiting account close act and start account deletion
+
+Usage: `lorebayd act finish [OPTIONS] --by <BY> --reason <REASON> <ACT>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<ACT>` | Yes | Operator act UUID |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the act is being finished; never include an address or anyone's content |
 
 #### `lorebayd act list`
 

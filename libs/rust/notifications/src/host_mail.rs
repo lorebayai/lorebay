@@ -23,6 +23,9 @@ pub struct HostMail {
     /// Overrides the body heading; otherwise it uses the subject.
     #[builder(default = None)]
     pub title: Option<Message>,
+    /// Optional `Reply-To` address; rejects blank values, CR, LF and NUL as `Unrenderable`.
+    #[builder(default = None)]
+    pub reply_to: Option<String>,
 }
 
 /// What a Host's email says under its body.
@@ -65,6 +68,19 @@ pub fn render_host_mail(
     if !valid_email_url_base(web_base) {
         return Err(HostMailError::Unrenderable);
     }
+    let reply_to = match mail.reply_to.as_deref() {
+        None => None,
+        Some(value) if value.contains(['\r', '\n', '\0']) => {
+            return Err(HostMailError::Unrenderable);
+        }
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err(HostMailError::Unrenderable);
+            }
+            Some(trimmed.to_owned())
+        }
+    };
     let mut text = mail.text.clone();
     retain_local_action(&mut text, web_base);
     let footer = match &mail.footer {
@@ -80,6 +96,7 @@ pub fn render_host_mail(
         to: mail.to.clone(),
         subject: &text.subject,
         unsubscribe: None,
+        reply_to,
     };
     let context = EmailContext {
         home: Some(web_base.clone()),

@@ -1,9 +1,17 @@
 import { readFirstKey } from "@lorebay/ui/read-first";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 import type { Request } from "./request";
+import { goalChangeKey } from "./step-up/model";
 
 export function requestReadKey(request: Request): string {
   const id = request.recordId ?? request.id;
+  if (request.review?.kind === "goal")
+    return readFirstKey(
+      "request",
+      request.target.spaceId,
+      id,
+      goalChangeKey(request.review.change),
+    );
   const content =
     request.review?.kind === "knowledge"
       ? request.review.proposals

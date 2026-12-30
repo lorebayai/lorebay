@@ -279,10 +279,18 @@
 
 .indexAttribution[data-error] {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-3xs);
   color: var(--color-danger);
   white-space: normal;
+  overflow: visible;
+  overflow-wrap: anywhere;
+}
+
+.indexAttribution[data-error] .detailText {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
   overflow-wrap: anywhere;
 }
 
@@ -292,19 +300,24 @@
   block-size: var(--space-icon-sm);
 }
 
-.indexEntry[data-variant="compact"][data-unread] .indexItem {
+.indexEntry[data-variant="compact"]:is([data-unread], [data-reserve-dot])
+  .indexItem {
   grid-template-columns:
     var(--queue-row-dot-size) var(--queue-row-tile-size) minmax(0, 1fr)
     auto;
   gap: var(--space-xs);
 }
 
-.unreadDot {
+.unreadDot,
+.dotSpacer {
   inline-size: var(--queue-row-dot-size);
   block-size: var(--queue-row-dot-size);
   border-radius: var(--radius-full);
-  background: var(--color-primary);
   flex: none;
+}
+
+.unreadDot {
+  background: var(--color-primary);
 }
 
 .indexEntry[data-variant="compact"] .indexItem[aria-pressed="true"] {
@@ -329,6 +342,19 @@
   line-height: 1.35;
 }
 
+.indexEntry[data-variant="compact"][data-read] .indexWords,
+.indexEntry[data-variant="compact"][data-read] .shortenedWords {
+  font-weight: 400;
+}
+
+.waitingDot {
+  inline-size: var(--queue-row-dot-size);
+  block-size: var(--queue-row-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  flex: none;
+}
+
 .indexAttribution,
 .indexAge,
 .compactKind {
@@ -338,8 +364,29 @@
 }
 
 .indexAttribution {
+  display: flex;
+  align-items: baseline;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.detailText {
+  min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.quietSuffix {
+  flex: none;
+  white-space: nowrap;
+}
+
+.phoneOutcome {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
   white-space: nowrap;
 }
 

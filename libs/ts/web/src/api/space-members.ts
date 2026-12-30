@@ -2,6 +2,9 @@ import { z } from "zod";
 
 import { vendor } from "./decision-review";
 import { endpoint } from "./endpoint";
+import { listSpaceRequestRows } from "./requests";
+
+const openRequestRow = listSpaceRequestRows.answer.shape.items.element;
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const memberScope = scope.extend({ member: z.string() });
@@ -121,6 +124,8 @@ export const spaceRequestSummary = z.object({
   key: z.string().nullable(),
   kind: z.string(),
   status: z.string(),
+  state: z.string().optional(),
+  blocking: z.boolean().optional(),
   asked_at: timestamp,
   asker: spaceRequestAsker.optional(),
   requester_agent_id: z.string().nullable(),
@@ -145,7 +150,9 @@ export const spaceRequestSummary = z.object({
     .optional(),
 });
 
-export type SpaceRequestSummary = z.output<typeof spaceRequestSummary>;
+export type SpaceRequestSummary = z.output<typeof spaceRequestSummary> & {
+  record?: z.output<typeof openRequestRow>;
+};
 
 export const listSpaceRequests = endpoint({
   method: "GET",
@@ -156,7 +163,11 @@ export const listSpaceRequests = endpoint({
     cursor: z.string().optional(),
   }),
   answer: z.object({
-    items: z.array(spaceRequestSummary),
+    items: z.array(
+      spaceRequestSummary.and(
+        openRequestRow.transform((record) => ({ record })).or(z.object({})),
+      ),
+    ),
     next_cursor: z.string().nullable(),
   }),
   surface: "web_api",

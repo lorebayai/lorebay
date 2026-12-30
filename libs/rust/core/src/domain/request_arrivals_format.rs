@@ -159,6 +159,7 @@ pub(super) fn format_handoff(
     let label = request_name(request);
     let waits_on = person_if_private(shared, assignment.to_person_id, lookups.names)?;
     let from = person_if_private(shared, assignment.from_person_id, lookups.names)?;
+    let by = person_if_private(shared, assignment.by_person_id, lookups.names)?;
     let words = if shared {
         let status = crate::PersonRequestStatus::try_from(request.status.as_str())?;
         address.as_deref().map_or_else(
@@ -176,7 +177,8 @@ pub(super) fn format_handoff(
             label.as_deref().unwrap_or("The request"),
             from.as_ref(),
             waits_on.as_ref(),
-            &assignment.cause,
+            by.as_ref(),
+            (&assignment.cause, assignment.reason.as_deref()),
         )
     };
     Ok(Some(
@@ -1070,14 +1072,8 @@ pub(super) fn format_unreadable_request(row: &agent_arrival::Model, count: u64) 
         .build()
 }
 
-pub(super) fn passing_words(
-    key: &str,
-    from: Option<&PersonRequestPerson>,
-    to: Option<&PersonRequestPerson>,
-    cause: &str,
-) -> String {
-    let previous = from.map_or("the previous waiter", |person| person.name.as_str());
-    let reason = match cause {
+pub(super) fn cause_sentence(cause: &str) -> &str {
+    match cause {
         "role_changed" => "their space role changed",
         "goal_accepted" => "they no longer own the goal",
         "member_removed" => "they were removed from the space",
@@ -1085,7 +1081,27 @@ pub(super) fn passing_words(
         "person_removed" => "they were removed from the org",
         "person_left" => "they left the org",
         _ => cause,
-    };
+    }
+}
+
+pub(super) fn passing_words(
+    key: &str,
+    from: Option<&PersonRequestPerson>,
+    to: Option<&PersonRequestPerson>,
+    by: Option<&PersonRequestPerson>,
+    (cause, stored_reason): (&str, Option<&str>),
+) -> String {
+    if cause == "handed_off"
+        && let Some(person) = to
+    {
+        let actor = by
+            .or(from)
+            .map_or("the previous waiter", |person| person.name.as_str());
+        let why = stored_reason.unwrap_or(cause);
+        return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
+    }
+    let previous = from.map_or("the previous waiter", |person| person.name.as_str());
+    let reason = cause_sentence(cause);
     if let Some(person) = to {
         format!(
             "{key} passed to {} from {previous}: {reason}. It now waits on {}.",

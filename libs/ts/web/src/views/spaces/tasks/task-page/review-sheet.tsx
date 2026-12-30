@@ -5,6 +5,12 @@ import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import {
   Disclosure,
   DisclosurePanel,
   DisclosureTrigger,
@@ -78,6 +84,7 @@ export interface ReviewStale {
 export interface ReviewSheetBodyProps {
   version: number;
   agent: string;
+  agentGone?: boolean;
   hearsNextChat?: boolean;
   draft: ReviewDraft;
   onDraftChange: (draft: ReviewDraft) => void;
@@ -146,6 +153,7 @@ export function ReviewSheetBody({
   version,
   agent,
   hearsNextChat,
+  agentGone,
   draft,
   onDraftChange,
   mayAccept,
@@ -184,6 +192,7 @@ export function ReviewSheetBody({
   const [testedOpen, setTestedOpen] = useState(checksOpen);
   const duplicateId = useId();
   const blockedId = useId();
+  const changesEffectId = useId();
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
   const latestAction = useRef<HTMLButtonElement>(null);
@@ -238,11 +247,19 @@ export function ReviewSheetBody({
     ((picked === "accepted" && mayAccept && !acceptBlocked) ||
       (picked === "changes" && mayRequestChanges && Boolean(changeWords)) ||
       canDecline);
+  const changesEffect = t(
+    agentGone
+      ? "web.tasks.reviewSheet.agentGone"
+      : hearsNextChat
+        ? "web.tasks.reviewSheet.hearsNextChat"
+        : "web.tasks.reviewSheet.hearsNextCall",
+    { agent },
+  );
   const submitLabel =
     picked === "accepted"
-      ? acceptWords(t, version, true)
+      ? acceptWords(t, version, !agentGone)
       : picked === "changes"
-        ? t("web.tasks.taskReview.sendChanges", { agent })
+        ? t("web.tasks.taskReview.requestChanges")
         : picked === "declined"
           ? t("web.tasks.taskReview.declineAction")
           : undefined;
@@ -370,10 +387,15 @@ export function ReviewSheetBody({
   );
 
   const smallPhoneChanges = phone && focusedChanges && picked === "changes";
+  const simpleChanges =
+    focusedChanges && picked === "changes" && (phone || agentGone);
   const footer =
     smallPhoneChanges || (phone && !picked && !accepted) ? null : (
       <div className={css.footer} data-phone={phone || undefined}>
-        <div className={css.footerActions}>
+        <div
+          className={css.footerActions}
+          data-changes={focusedChanges || undefined}
+        >
           {!phone && (
             <Button
               type="button"
@@ -493,8 +515,13 @@ export function ReviewSheetBody({
           className={css.choices}
           onSubmit={submit}
         >
-          {smallPhoneChanges ? (
+          {simpleChanges ? (
             <div className={css.phoneChangesForm}>
+              {agentGone && (
+                <p className={css.authority} id={changesEffectId}>
+                  {changesEffect}
+                </p>
+              )}
               <Textarea
                 className={css.phoneChangesTextarea}
                 dir="auto"
@@ -503,6 +530,7 @@ export function ReviewSheetBody({
                 disabled={pending}
                 readOnly={locked}
                 aria-label={t("web.tasks.taskReview.whatShouldChange")}
+                aria-describedby={agentGone ? changesEffectId : undefined}
                 placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                 value={changeValue.text}
                 onChange={(event) => {
@@ -515,29 +543,32 @@ export function ReviewSheetBody({
                   });
                 }}
               />
-              <div className={css.phoneChangesButtons}>
-                <Button
-                  type="submit"
-                  form={formId}
-                  variant="primary"
-                  size="touch"
-                  loading={pending}
-                  disabled={!canSubmit}
-                  aria-describedby={blockedReason ? blockedId : undefined}
-                >
-                  {t("web.tasks.taskReview.sendChanges", { agent })}
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="touch"
-                  disabled={pending}
-                  onClick={onCancel}
-                >
-                  {t("web.tasks.taskPage.cancelAction")}
-                </Button>
-              </div>
-              {blockedReason &&
+              {smallPhoneChanges && (
+                <div className={css.phoneChangesButtons}>
+                  <Button
+                    type="submit"
+                    form={formId}
+                    variant="primary"
+                    size="touch"
+                    loading={pending}
+                    disabled={!canSubmit}
+                    aria-describedby={blockedReason ? blockedId : undefined}
+                  >
+                    {submitLabel}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="touch"
+                    disabled={pending}
+                    onClick={onCancel}
+                  >
+                    {t("web.tasks.taskPage.cancelAction")}
+                  </Button>
+                </div>
+              )}
+              {smallPhoneChanges &&
+                blockedReason &&
                 (readOnly ? (
                   <p id={blockedId} className={css.blockedReason}>
                     {blockedReason}
@@ -556,18 +587,13 @@ export function ReviewSheetBody({
                 </DisclosureTrigger>
                 <DisclosurePanel>
                   <div className={css.phoneChangesMoreBody}>
-                    <p className={css.authority}>
-                      {t(
-                        hearsNextChat
-                          ? "web.tasks.reviewSheet.hearsNextChat"
-                          : "web.tasks.reviewSheet.hearsNextCall",
-                        { agent },
-                      )}
-                    </p>
+                    {!agentGone && (
+                      <p className={css.authority}>{changesEffect}</p>
+                    )}
                     <ReasonField
                       label={t("web.tasks.taskReview.whatShouldChange")}
                       variant="optional"
-                      size="phone"
+                      size={phone ? "phone" : "default"}
                       options={changeTags(t)}
                       written={false}
                       disabled={pending}
@@ -581,7 +607,7 @@ export function ReviewSheetBody({
                       <Button
                         type="button"
                         variant="ghost"
-                        size="touch"
+                        size={phone ? "touch" : "sm"}
                         disabled={pending}
                         onClick={() => {
                           onDraftChange({ ...draft, picked: "declined" });
@@ -596,14 +622,7 @@ export function ReviewSheetBody({
             </div>
           ) : focusedChanges && picked === "changes" ? (
             <div className={css.reasonFields}>
-              <p className={css.authority}>
-                {t(
-                  hearsNextChat
-                    ? "web.tasks.reviewSheet.hearsNextChat"
-                    : "web.tasks.reviewSheet.hearsNextCall",
-                  { agent },
-                )}
-              </p>
+              <p className={css.authority}>{changesEffect}</p>
               <ReasonField
                 label={t("web.tasks.taskReview.whatShouldChange")}
                 variant="required"
@@ -649,13 +668,15 @@ export function ReviewSheetBody({
                   value="accepted"
                   icon={Check}
                   disabled={pending || locked}
-                  label={acceptWords(t, version, true)}
+                  label={acceptWords(t, version, !agentGone)}
                   description={
                     <>
-                      {t.rich("web.tasks.taskReview.closesAndTells", {
-                        agent,
-                        bdi: (chunks) => <bdi>{chunks}</bdi>,
-                      })}
+                      {agentGone
+                        ? t("web.tasks.reviewSheet.closes")
+                        : t.rich("web.tasks.taskReview.closesAndTells", {
+                            agent,
+                            bdi: (chunks) => <bdi>{chunks}</bdi>,
+                          })}
                       {hiddenText > 0 && (
                         <span className={css.hiddenText}>
                           <Icon icon={EyeOff} />
@@ -674,12 +695,7 @@ export function ReviewSheetBody({
                   icon={Pencil}
                   disabled={pending || locked}
                   label={t("web.tasks.taskReview.requestChanges")}
-                  description={t(
-                    hearsNextChat
-                      ? "web.tasks.reviewSheet.hearsNextChat"
-                      : "web.tasks.reviewSheet.hearsNextCall",
-                    { agent },
-                  )}
+                  description={changesEffect}
                   detail={
                     picked === "changes" ? (
                       <ReasonField
@@ -998,6 +1014,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       version={version}
       agent={view.scene.agent}
       hearsNextChat={view.hearsNextChat}
+      agentGone={view.scene.agentGone}
       draft={draft}
       onDraftChange={(next) => {
         setChanges(next.changes);
@@ -1055,7 +1072,9 @@ export function ReviewSheet({ view }: { view: TaskView }) {
     ? t("web.tasks.taskReview.statusAccepted")
     : draft.picked === "changes" && view.verdictDialog === "changes"
       ? t("web.tasks.taskReview.requestChanges")
-      : t("web.tasks.taskReview.reviewVersion", { version });
+      : view.scene.agentGone
+        ? t("web.tasks.taskReview.reviewAct")
+        : t("web.tasks.taskReview.reviewVersion", { version });
   if (view.phone)
     return (
       <PhoneSheet
@@ -1071,13 +1090,36 @@ export function ReviewSheet({ view }: { view: TaskView }) {
           context={
             isSmallPhoneChanges
               ? undefined
-              : `${view.scene.key} · ${view.scene.title}`
+              : view.scene.agentGone
+                ? view.scene.title
+                : `${view.scene.key} · ${view.scene.title}`
           }
           title={sheetTitle}
         >
           <div className={css.sheetBody}>{body}</div>
         </PhoneSheetContent>
       </PhoneSheet>
+    );
+  if (view.verdictDialog === "changes")
+    return (
+      <div className={css.changesOverlay}>
+        <Dialog
+          open={anchor !== null}
+          presentation="dialog"
+          onOpenChange={(next) => {
+            if (!next) view.closeVerdictDialog();
+          }}
+        >
+          <DialogBackdrop />
+          <DialogContent
+            className={css.changesDialog}
+            finalFocus={anchor ?? undefined}
+          >
+            <DialogTitle className={css.title}>{sheetTitle}</DialogTitle>
+            {body}
+          </DialogContent>
+        </Dialog>
+      </div>
     );
   return (
     <Popover

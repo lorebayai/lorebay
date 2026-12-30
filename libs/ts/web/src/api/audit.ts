@@ -17,6 +17,11 @@ const auditActor = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("agent"), agent, sponsor: person }),
   z.object({ kind: z.literal("token"), person, token: named }),
   z.object({ kind: z.literal("lorebay") }),
+  z.object({
+    kind: z.literal("operator"),
+    name: z.string(),
+    reason: z.string(),
+  }),
 ]);
 
 const auditTarget = z.object({

@@ -2164,9 +2164,9 @@ fn repeat_roles(
         DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask,
         DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge,
         DismissSetupCard, EditComment, EndAbandonedStores, EraseKnowledge, FinishTask,
-        HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
-        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
-        NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
+        HandOffRequest, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner,
+        LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn,
+        MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
         ProposePersonalContext, PursueGoal, RecordKnowledgeReads, RecordRequestPickup,
         RecordSpaceContextDelivery, RecordStepUpOpener, RecordSuggestionPickup, RefuseAgentFile,
         RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment,
@@ -2345,6 +2345,7 @@ fn repeat_roles(
         | JoinSpace
         | MarkUnusedAgentSignIn
         | PassPersonRequest
+        | HandOffRequest
         | RecordSuggestionPickup
         | RecordRequestPickup
         | MarkRequestOpened

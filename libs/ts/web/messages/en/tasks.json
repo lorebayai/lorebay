@@ -1,7 +1,9 @@
 {
   "reviewSheet": {
     "hearsNextChat": "⁨{agent}⁩ gets your words the next time you open a chat with it.",
-    "hearsNextCall": "⁨{agent}⁩ gets your words at its next call."
+    "hearsNextCall": "⁨{agent}⁩ gets your words at its next call.",
+    "agentGone": "⁨{agent}⁩ is disconnected. Another agent takes the next attempt.",
+    "closes": "Closes this review."
   },
   "cancelTask": {
     "confirm": "Cancel task",
@@ -513,6 +515,8 @@
     "returnTag": "{tag, select, has_errors {Has errors} incomplete {Incomplete} other {Needs evidence}}",
     "declineReason": "{reason, select, duplicate {Duplicate} not_needed {Not needed} other {Wrong approach}}",
     "returnedPrompt": "{hasTag, select, yes {{hasReason, select, yes {Take the next attempt on {target}. Tag: {tag}. Reason: {reason}.} other {Take the next attempt on {target}. Tag: {tag}.}}} other {{hasReason, select, yes {Take the next attempt on {target}. Reason: {reason}.} other {Take the next attempt on {target}.}}}}",
+    "returnedPromptTarget": "task {task} in space {space}",
+    "returnedPromptForSponsor": "While {sponsor} can write in this space, only their agents can claim the next attempt. Continue only if they sponsor you. {prompt}",
     "returnedVerb": "returned",
     "continueAct": "Continue",
     "continueWithAgent": "Continue with ⁨{agent}⁩",
@@ -539,8 +543,10 @@
     "noReviewerReason": "No one else can review here yet",
     "ageAgo": "{age} ago",
     "standingNameDate": "⁨{name}⁩, {date}",
-    "standingVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work · {date}} other {accepted v{version, number} by <who></who> · {date}}}} changes_requested {<who></who>, {date}} declined {<who></who> · {declineCode, select, not_needed {declined: not needed} wrong_approach {declined: wrong approach} duplicate {{hasDuplicateKey, select, yes {declined: duplicate of {duplicateKey}} other {declined: duplicate}}} other {declined}} · {date}} other {<who></who>, {date}}}",
-    "priorVerdictLine": "{state, select, accepted {{ownParty, select, yes {accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work} other {accepted v{version, number} by <who></who>}}} changes_requested {<who></who> returned v{version, number}} declined {{declineCode, select, not_needed {declined: not needed} wrong_approach {declined: wrong approach} duplicate {{hasDuplicateKey, select, yes {declined: duplicate of {duplicateKey}} other {declined: duplicate}}} other {declined}}} other {<who></who> reviewed v{version, number}}}",
+    "standingVerdictLine": "{state, select, accepted {{ownParty, select, yes {Accepted v{version, number} by <who></who> · ⁨{name}⁩’s own agent’s work · {date}} other {Accepted v{version, number} by <who></who> · {date}}}} changes_requested {<who></who>, {date}} declined {<who></who> · {declineCode, select, not_needed {declined: not needed} wrong_approach {declined: wrong approach} duplicate {{hasDuplicateKey, select, yes {declined: duplicate of {duplicateKey}} other {declined: duplicate}}} other {declined}} · {date}} other {<who></who>, {date}}}",
+    "answeredLine": "{state, select, accepted {{ownParty, select, yes {<who></who> accepted their own agent’s work} other {<who></who> accepted this}}} changes_requested {<who></who> asked for changes} declined {<who></who> declined this} other {<who></who> answered}}",
+    "priorVerdictMeta": "{state, select, accepted {Accepted} changes_requested {Returned} declined {Declined} other {Reviewed}} · Version {version, number} · {when}",
+    "priorVerdictLine": "{state, select, taken_back {<who></who> took it back} accepted {{ownParty, select, yes {<who></who> accepted their own agent’s work} other {<who></who> accepted it}}} changes_requested {<who></who> returned it} declined {<who></who> declined it} other {<who></who> reviewed it}}",
     "acceptResult": "Accept result",
     "acceptResultEllipsis": "Accept result…",
     "acceptVersion": "Looks good",
@@ -591,12 +597,10 @@
     "reviewLatestVersion": "Review latest version",
     "reviewVersion": "Review version {version, number}",
     "saveCheckRetry": "Couldn’t save check. Try again.",
-    "sendChanges": "Send to {agent}",
     "sheetTitle": "Review result",
     "showEarlierVerdicts": "Show earlier verdicts",
     "spaceAcceptanceAuthority": "An owner or admin of this space may accept it.",
     "staleVersionMessage": "Nothing was recorded. {hasLatest, select, yes {The result is at version {latest, number}.} other {A newer result version is available.}} The answer was for version {from, number}.",
-    "takenBackMeta": "⁨{who}⁩, Version {version, number} · {when}{hasChannel, select, yes { · {channel}} other {}}",
     "testedLabel": "Tested",
     "testedMetaFallback": "{state, select, failed {failure reported by ⁨{first}⁩} passed {⁨{first}⁩ checked this} other {⁨{first}⁩ says it passes}}",
     "testedNoneStated": "Tested · None stated",

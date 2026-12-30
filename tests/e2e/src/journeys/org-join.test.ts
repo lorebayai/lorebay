@@ -119,7 +119,7 @@ async function checkOfflineAndConnectOffer(page: Page) {
     .click();
   await expect(
     page.getByRole("heading", {
-      name: "Set up with your agent",
+      name: "Add an agent",
       exact: true,
     }),
   ).toBeVisible();

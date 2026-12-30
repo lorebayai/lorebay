@@ -23,10 +23,21 @@
   gap: var(--space-2xs);
 }
 
-.ruleText {
-  --markdown-view-typography: var(--type-body-lg);
+.quietBand > p:has(> strong),
+.stackedChange > p:has(> strong) {
+  font: var(--type-label-button-touch);
+  font-weight: 600;
+}
 
-  font: var(--type-body-lg);
+.quietBand > p > strong,
+.stackedChange > p > strong {
+  font-weight: 600;
+}
+
+.ruleText {
+  --markdown-view-typography: 400 17px / 1.5 var(--font-instrument-sans);
+
+  font: var(--markdown-view-typography);
 }
 
 .ruleText.ruleText
@@ -35,12 +46,18 @@
     [data-variant="reading"],
     [data-variant="review"]
   ) {
-  font: var(--type-body-lg);
+  font: var(--markdown-view-typography);
 }
 
 /* A review's text takes the reading line height with the reading size. */
 .ruleText.ruleText [data-variant="review"] {
   --prose-line: var(--markdown-view-line-height);
+}
+
+@media (width <= 640px) {
+  .ruleText {
+    --markdown-view-typography: 400 18px / 1.5 var(--font-instrument-sans);
+  }
 }
 
 /* Struck and underlined text says which side is which without a key. */
@@ -56,9 +73,16 @@
 
 .quietBand {
   display: grid;
-  gap: var(--space-xs);
+  gap: var(--space-2xs);
   min-inline-size: 0;
-  padding: var(--space-md) var(--space-lg);
+  padding: 14px 18px;
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
+  overflow-wrap: anywhere;
+}
+
+.quietBand a,
+.stackedChange a {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

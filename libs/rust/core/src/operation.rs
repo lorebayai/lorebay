@@ -377,6 +377,16 @@ pub trait CallerResolver: Send + Sync {
         Box::pin(async { Ok(Vec::new()) })
     }
 
+    /// Reads whether this agent has a live connection in the tenant, without recording activity.
+    fn agent_has_live_sign_in<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _tenant_id: Uuid,
+        _agent_id: Uuid,
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// Lists the sponsor's non-disconnected agents in this tenant, A-Z by name key then ID.
     /// When `sponsor.0` is given, only agents bound to that account are returned.
     fn sponsored_agents<'a>(
@@ -953,6 +963,17 @@ impl LibraryState {
     ) -> InterfaceResult<Vec<(Uuid, String)>> {
         self.caller
             .connected_agents_for_sponsor(transaction, tenant_id, sponsor_person_id, now)
+            .await
+    }
+
+    pub(crate) async fn agent_has_live_sign_in(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> InterfaceResult<bool> {
+        self.caller
+            .agent_has_live_sign_in(transaction, tenant_id, agent_id)
             .await
     }
 
@@ -3866,6 +3887,7 @@ pub enum WriteOperation {
     EndAbandonedStores,
     EraseKnowledge,
     FinishTask,
+    HandOffRequest,
     HideHomeSuggestion,
     HideSetupCard,
     JoinGoal,

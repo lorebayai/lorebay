@@ -7,6 +7,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
+import { ForgetRecentVisit, RecentVisit } from "../../shell/recent-visits";
 import {
   cloneElement,
   startTransition,
@@ -2468,6 +2469,13 @@ function KnowledgeWorkspace({
     );
     return (
       <>
+        {review.focusedRequestId && (
+          <RecentVisit
+            kind="request"
+            id={review.focusedRequestId}
+            spaceId={scene.spaceId}
+          />
+        )}
         {reviewView}
         {notMeDialog}
       </>
@@ -2571,6 +2579,24 @@ function KnowledgeWorkspace({
           object={{ kind: "knowledge", id: currentEntry.id }}
           request={review?.focusedRequestId}
         />
+      )}
+      {currentEntry?.removed && <ForgetRecentVisit id={currentEntry.id} />}
+      {review?.focusedRequestId ? (
+        <RecentVisit
+          kind="request"
+          id={review.focusedRequestId}
+          spaceId={scene.spaceId}
+        />
+      ) : (
+        currentEntry &&
+        !currentEntry.removed && (
+          <RecentVisit
+            kind="knowledge"
+            id={currentEntry.id}
+            spaceId={scene.spaceId}
+            folder={(currentEntry.canonicalPath ?? resolved.path).join("/")}
+          />
+        )
       )}
       {focusedWaiting && (
         <OpenedSignal namespace={scene.namespaceId} request={focusedWaiting} />
@@ -2801,6 +2827,7 @@ function KnowledgeWorkspace({
                 webBase={webBase}
                 entry={resolved.entry}
                 versions={resolved.versions}
+                currentVersion={resolved.currentVersion}
                 selected={resolved.selected}
                 phone={phone}
                 canRestore={canWrite}

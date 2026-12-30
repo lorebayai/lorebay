@@ -41,6 +41,10 @@ server-account-export-subject = The server's operator exported a copy of your Lo
 server-account-export-body = The operator gave this reason for the export: { $reason }
 server-account-export-action = Open Lorebay
 
+server-account-close-subject = The server's operator started closing your Lorebay account
+server-account-close-body = The operator gave this reason: { $reason }. Your account will close after { $wait } unless you reply to this email or sign in before then.
+server-account-close-action = Open Lorebay
+
 # Changed goals and work outside goals in a summary email.
 server-digest-goals-more = +{ $count } more in { $space }
 server-digest-goals-outside = { $space }: { $done ->

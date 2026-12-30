@@ -398,6 +398,12 @@ async fn refused_decisions(
         ("ApproveRequest", "approve", approval, json!({})),
         ("DeclineRequest", "decline", approval, json!({})),
         (
+            "HandOffRequest",
+            "hand-off",
+            question,
+            json!({"to": target.person_id, "reason": "Someone else"}),
+        ),
+        (
             "NotMeRequest",
             "not-me",
             person_request,
@@ -915,6 +921,7 @@ macro_rules! __archived_write_cases {
             EditComment => Refused(Case("archived_EditComment")),
             EndAbandonedStores => Allowed(Library("agent_file_stores archive scenario")),
             FinishTask => Refused(Case("archived_finish_task")),
+            HandOffRequest => Refused(Case("archived_HandOffRequest")); held,
             JoinOrg => Unscoped("org joins name no space"),
             JoinSpace => Refused(Library("named_agents archive scenario")); held,
             JoinSpaceAsOwner => Refused(Case("archived_JoinSpaceAsOwner")),

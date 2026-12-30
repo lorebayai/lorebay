@@ -81,9 +81,25 @@ Story: Tested open · an item open.
 
 ## Request changes
 
-`Ask for changes` opens the sheet focused on the reason field with the tags Incomplete, Needs evidence and Has errors, the required words field, the hint `Harbor gets your words at its next call.` and a quiet `Decline` line; `Send to Harbor` stays disabled until the words are written, with `Write what should change.` below it.
+`Ask for changes` opens a centered 560px sheet with the reason field, the tags Incomplete, Needs evidence and Has errors, the hint `Harbor gets your words at its next call.` and a quiet `Decline` line. The equal-width `Cancel` and `Ask for changes` actions span the foot. The main action needs a written reason.
 
 Story: Request changes.
+
+## Request changes, agent gone
+
+The sheet says `Harbor is disconnected. Another agent takes the next attempt.` in plain text above the reason. The closed `More` row holds tags and `Decline`. The review's acceptance choice says `Closes this review.`
+
+## Request changes, agent gone on a phone
+
+The same sentence stays visible above the reason in a bottom sheet with a handle. Full-width 48px actions stack with `Ask for changes` above `Cancel`.
+
+## Compact verdict, agent gone
+
+The result page shows the disconnected-agent sentence above the verdict actions in its compact review bar.
+
+## Compact verdict, agent gone on a phone
+
+The same line stays above the stacked verdict actions on the result page.
 
 ## Decline
 
@@ -102,6 +118,14 @@ Story: Task page, delivered with no review.
 Elena’s reason appears in status. Miles can copy the next-attempt prompt from a card headed `Next attempt`, never `Waiting on you`. The task menu (`More`) gives Review, `Accept result…` (for a reader who may accept) and `Decline…` allowed for the current version on page, panel, and phone. Each action opens the review sheet with that verdict chosen.
 
 Story: Task page, returned.
+
+## Task page, returned, agent gone
+
+The reviewer's reason and Returned status stay in view. `Needs a look` shows the disconnected-agent sentence and offers `Copy prompt` to members who can write. The prompt identifies the task and carries the reviewer's reason. If the original sponsor can still write, the prompt identifies whose agent can claim. Review and More retain the verdicts this reader may record.
+
+## Task page, returned, agent gone on a phone
+
+The reason and `Needs a look` sit above `Copy prompt` and `Open result`. Members with read access see the reason and the disconnected-agent sentence. More gives eligible reviewers their verdict actions.
 
 ## Task page, failed
 
@@ -223,6 +247,8 @@ Story: Review as a Viewer.
 The version switcher lists saved versions newest first with each attempt’s review state and date. Switching between saved versions updates the selected attempt, maker, time, deliverables, Details, Tested outcomes, standing review state, and earlier verdicts together, and lets two agents on separate attempts be compared cleanly. On an earlier version the notice names the latest version and offers `Back to version N`.
 
 Story: Compare attempts.
+
+The line under the task title names who answered and ends with Not me when the reader can take that verdict back. Details preserves the version, date, reason and relay information. An earlier verdict shows outcome, version and date on the first line, followed by who answered or took it back. Open the row to read the reply and provenance.
 
 ## A new attempt in progress
 

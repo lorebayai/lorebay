@@ -227,7 +227,7 @@ export class TaskPage {
     await sheet
       .getByRole("textbox", { name: "What should change?", exact: true })
       .fill(reason);
-    await sheet.getByRole("button", { name: /^Send to /u }).click();
+    await sheet.getByRole("button", { name: "Ask for changes" }).click();
     await expect(sheet).toBeHidden();
   }
 
