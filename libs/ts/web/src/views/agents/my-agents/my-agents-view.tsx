@@ -15,7 +15,6 @@ import {
 } from "@lorebay/ui/connected-tools";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
-import { DialogTitle } from "@lorebay/ui/dialog";
 import { Delayed } from "@lorebay/ui/delayed";
 import {
   DisplayMenu,
@@ -281,6 +280,21 @@ function RosterRow({
         ? t("web.agents.myAgents.lastRead", { line: record.line })
         : t("web.agents.myAgents.nothingReadYet")
       : (record.task?.title ?? record.line);
+  const statusLabel = record.statusLabel ?? record.status;
+  const connectionNote =
+    record.connection !== "live" ||
+    record.connectionLabel === "Unused" ||
+    record.connectionLabel === "Waiting for OK"
+      ? record.connectionLabel
+      : undefined;
+  const statusNode = blocked ? (
+    <AgentStatus label={blocked} tone={statusTones[record.status]} />
+  ) : connectionNote ? (
+    <span className={styles.statusWithConnection}>
+      <AgentStatus label={statusLabel} tone={statusTones[record.status]} />
+      <span className={styles.connectionNote}>{connectionNote}</span>
+    </span>
+  ) : undefined;
   return (
     <AgentRow
       variant="roster"
@@ -288,12 +302,10 @@ function RosterRow({
       agent={record}
       vendor={record.vendor}
       status={{
-        label: record.statusLabel ?? record.status,
+        label: statusLabel,
         tone: statusTones[record.status],
       }}
-      linkedStatus={
-        !phone && blocked ? <AgentStatus label={blocked} /> : undefined
-      }
+      linkedStatus={statusNode}
       line={line}
       facts={phone ? undefined : rowFacts(record, shownFacts)}
       phone={phone}
@@ -452,21 +464,13 @@ function AgentSetup({
 function AgentRequest({
   request,
   record,
-  phone,
   navigation,
 }: {
   request: Request;
   record: AgentRecord;
-  phone: boolean;
   navigation: RouteNavigation;
 }) {
   const t = useTranslations();
-  if (!phone)
-    return (
-      <p className={styles.inlineQuestion} dir="auto">
-        {request.question}
-      </p>
-    );
   const shown = shownTarget(request.target);
   const space = record.spaces.find(({ id }) => id === request.target.spaceId);
   return (
@@ -496,9 +500,6 @@ function AgentRequest({
           )}
         </p>
       )}
-      <DialogTitle className={styles.question} render={<h2 />}>
-        “<bdi>{request.question}</bdi>”
-      </DialogTitle>
       {request.meanwhile && (
         <p className={styles.meanwhile}>
           {t.rich("web.agents.myAgents.meanwhileQuote", {
@@ -663,9 +664,8 @@ function WaitingAttentionCard({
           <AgentFace agent={record} size="quiet" />
           <div>
             <b id={headingId}>
-              {t.rich("web.agents.myAgents.agentAsksAge", {
+              {t.rich("web.agents.myAgents.agentAsks", {
                 name: record.name,
-                age: request.age,
                 v: (chunks) => <bdi>{chunks}</bdi>,
               })}
             </b>
@@ -706,6 +706,7 @@ function WaitingAttentionCard({
                     "Answered",
                     recommended.label,
                     true,
+                    { pickedOptionId: recommended.id },
                   );
                 }}
               >
@@ -1177,55 +1178,23 @@ export function MyAgentsView({
         setDetailFocus(trigger ? { trigger, fallbackId: openerId } : undefined);
         onSelection({ kind: "agent", id: record.id });
       };
-      const disconnectAction = actionsFor?.(record.id)?.disconnect;
-      const row = (
-        <RosterRow
-          record={record}
-          navigation={navigation}
-          phone={phone}
-          shownFacts={displayChoice.facts}
-          selected={shown?.id === record.id}
-          openerId={openerId}
-          onOpen={
-            canOpenAgent
-              ? () => {
-                  openDetails();
-                }
-              : undefined
-          }
-        />
-      );
       return (
         <li key={`agent:${record.id}`} data-roster-row="">
-          {disconnectAction && !phone ? (
-            <div className={styles.rowShell}>
-              {row}
-              <Menu presentation="popover">
-                <MenuTrigger
-                  render={
-                    <IconButton
-                      className={styles.rowMenu}
-                      icon={Ellipsis}
-                      label={t("web.agents.myAgents.moreActionsFor", {
-                        name: `\u2068${record.name}\u2069`,
-                      })}
-                      disabled={offline}
-                    />
+          <RosterRow
+            record={record}
+            navigation={navigation}
+            phone={phone}
+            shownFacts={displayChoice.facts}
+            selected={shown?.id === record.id}
+            openerId={openerId}
+            onOpen={
+              canOpenAgent
+                ? () => {
+                    openDetails();
                   }
-                />
-                <MenuContent align="end">
-                  <MenuItem disabled={offline} onSelect={disconnectAction}>
-                    {t.rich("web.agents.myAgents.disconnectAction", {
-                      name: record.name,
-                      v: (chunks) => <bdi>{chunks}</bdi>,
-                    })}
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
-            </div>
-          ) : (
-            row
-          )}
+                : undefined
+            }
+          />
           {record.refusal && (
             <div className={styles.refusalLine}>
               <p>{record.refusal}</p>
@@ -1299,9 +1268,13 @@ export function MyAgentsView({
         }
       : undefined;
 
-  const hasOverflowMenu = Boolean(
-    onDisconnectAll || (phone && (join || showRosterControls)),
+  const hasDisplayChoices = Boolean(
+    displayProps.sorts || displayProps.facts?.length,
   );
+  const showPhoneDisplay = phone && !noAgents && hasDisplayChoices;
+  const showPhoneAdd = phone && Boolean(join);
+  const showDisconnectAll = Boolean(onDisconnectAll && total > 0);
+  const hasOverflowMenu = showPhoneDisplay || showPhoneAdd || showDisconnectAll;
   const viewerOnly =
     Boolean(viewerNote) ||
     (spaces.length > 0 &&
@@ -1310,16 +1283,6 @@ export function MyAgentsView({
           ? space.roleCode === "viewer"
           : space.role.toLowerCase() === "viewer",
       ));
-  const setupConnectHref = allowedRouteHref(
-    webBase,
-    navigation,
-    empty?.connectHref,
-    "connector",
-  );
-  const setupGoalHref = allowedRouteHref(webBase, navigation, empty?.goalHref, [
-    "goals",
-    "goal",
-  ]);
   const homeHref =
     backHref ??
     allowedRouteHref(
@@ -1354,7 +1317,9 @@ export function MyAgentsView({
         )}
         <h1 tabIndex={-1}>{t("web.agents.myAgents.title")}</h1>
         <div className={styles.headerActions}>
-          {!phone && !noAgents && <DisplayMenu {...displayProps} />}
+          {!phone && !noAgents && hasDisplayChoices && (
+            <DisplayMenu {...displayProps} />
+          )}
           {!phone && !noAgents && join && (
             <Button
               ref={addAgentTrigger}
@@ -1395,7 +1360,7 @@ export function MyAgentsView({
                 }
               />
               <MenuContent align="end">
-                {phone && !noAgents && (
+                {showPhoneDisplay && (
                   <MenuItem
                     onSelect={() => {
                       setDisplayOpen(true);
@@ -1404,7 +1369,7 @@ export function MyAgentsView({
                     {t("web.agents.myAgents.display")}
                   </MenuItem>
                 )}
-                {phone && join && (
+                {showPhoneAdd && (
                   <MenuItem
                     disabled={offline}
                     onSelect={() => {
@@ -1414,12 +1379,14 @@ export function MyAgentsView({
                     {t("web.agents.myAgents.addAgent")}
                   </MenuItem>
                 )}
-                {onDisconnectAll && total > 0 && (
+                {showDisconnectAll && onDisconnectAll && (
                   <MenuItem disabled={offline} onSelect={onDisconnectAll}>
-                    {t.rich("web.agents.myAgents.disconnectAllIn", {
-                      namespace,
-                      v: (chunks) => <bdi>{chunks}</bdi>,
-                    })}
+                    <span className={styles.menuLabel}>
+                      {t.rich("web.agents.myAgents.disconnectAllIn", {
+                        namespace,
+                        v: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
+                    </span>
                   </MenuItem>
                 )}
               </MenuContent>
@@ -1427,7 +1394,7 @@ export function MyAgentsView({
           )}
         </div>
       </header>
-      {phone && <DisplayMenu {...displayProps} />}
+      {phone && hasDisplayChoices && <DisplayMenu {...displayProps} />}
       {offline ? (
         <div className={styles.notice}>
           <OfflineNotice onRetry={onRefresh} />
@@ -1498,8 +1465,6 @@ export function MyAgentsView({
                   "namespace",
                 ),
                 onCreateSpace: empty.onCreateSpace,
-                connectHref: setupConnectHref,
-                goalHref: setupGoalHref,
               }
             }
             join={join}
@@ -1550,6 +1515,7 @@ export function MyAgentsView({
                           : undefined
                       }
                       cardClassName={styles.attentionCard}
+                      mainClassName={styles.attentionMain}
                       headingClassName={styles.attentionHeading}
                       reasonClassName={styles.failedReason}
                       actionsClassName={styles.attentionActions}
@@ -1578,19 +1544,49 @@ export function MyAgentsView({
                 )}
               </div>
             )}
-            {phone && waitingItems.length > 0 && waitingItems[0]?.request && (
-              <WaitingAttentionCard
-                record={waitingItems[0]}
-                phone
-                held={decisions?.[waitingItems[0].request.id]}
-                offline={offline}
-                canAnswer={canAnswer?.(waitingItems[0].request.id)}
-                onDecision={onDecision}
-                onMore={() => {
-                  const req = waitingItems[0]?.request;
-                  if (req) onSelection({ kind: "request", id: req.id });
-                }}
-              />
+            {phone && waitingItems.length > 0 && (
+              <div className={styles.attentionList}>
+                {(attentionExpanded
+                  ? waitingItems
+                  : waitingItems.slice(0, 1)
+                ).map((item) =>
+                  item.request ? (
+                    <WaitingAttentionCard
+                      key={`waiting:${item.request.id}`}
+                      record={item}
+                      phone
+                      held={decisions?.[item.request.id]}
+                      offline={offline}
+                      canAnswer={canAnswer?.(item.request.id)}
+                      onDecision={onDecision}
+                      onMore={() => {
+                        if (item.request) {
+                          onSelection({
+                            kind: "request",
+                            id: item.request.id,
+                          });
+                        }
+                      }}
+                    />
+                  ) : null,
+                )}
+                {!attentionExpanded && waitingItems.length > 1 && (
+                  <button
+                    type="button"
+                    className={styles.overflowRow}
+                    onClick={() => {
+                      setAttentionExpanded(true);
+                    }}
+                  >
+                    <span>
+                      {t("web.agents.myAgents.moreWaitingOnYou", {
+                        count: waitingItems.length - 1,
+                      })}
+                    </span>
+                    <Icon icon={ChevronRight} className={styles.overflowIcon} />
+                  </button>
+                )}
+              </div>
             )}
             {phone && failedItems.length > 0 && (
               <Card className={styles.failedSummaryCard}>
@@ -1769,7 +1765,6 @@ export function MyAgentsView({
           <AgentRequest
             request={answer.request}
             record={answer}
-            phone={phone}
             navigation={navigation}
           />
           {decisionFor(answer)}

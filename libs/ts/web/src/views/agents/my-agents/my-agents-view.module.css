@@ -111,6 +111,21 @@
   }
 }
 
+.statusWithConnection {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.connectionNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.menuLabel {
+  min-inline-size: 0;
+}
+
 .attentionHeading b i[data-dot="failed"],
 .failedSummaryLabel i[data-dot="failed"] {
   flex: none;
@@ -120,7 +135,7 @@
   background: var(--color-danger);
 }
 
-.attentionHeading span {
+.attentionHeading > div > span {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
@@ -272,19 +287,6 @@
 
 .list > li + li {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
-}
-
-.rowShell {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  min-inline-size: 0;
-}
-
-.rowMenu.rowMenu {
-  --icon-button-size: var(--space-target-touch);
-
-  color: var(--color-on-surface-muted);
 }
 
 .refusalLine {

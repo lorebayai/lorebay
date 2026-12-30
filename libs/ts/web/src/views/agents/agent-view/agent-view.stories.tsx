@@ -363,7 +363,9 @@ function agentRosterLink(withRoster: boolean): NonNullable<Story["play"]> {
       ).not.toBeInTheDocument();
       return;
     }
-    const link = canvas.getByRole("link", { name: /^My agents$/u });
+    const link = canvas.getByRole("link", {
+      name: /^(Back to )?My agents$/u,
+    });
     await expect(link).toHaveAttribute(
       "href",
       mountedAgentBase +

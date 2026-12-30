@@ -84,11 +84,22 @@
 .phoneFooterAction {
   display: grid;
   inline-size: 100%;
+  padding: var(--space-xs) var(--space-gutter-phone);
 }
 
 .phoneFooterAction > * {
   inline-size: 100%;
   min-block-size: var(--space-target-touch);
+}
+
+.sidePanel {
+  --side-panel-width: var(--side-panel-member-width);
+}
+
+.panelTitleText {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
 }
 
 .panelMeta {

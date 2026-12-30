@@ -105,7 +105,7 @@ function MenuButton({
   size?: "md" | "page-action" | "touch";
 }) {
   return (
-    <Menu>
+    <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
         render={
           prompt ? (
@@ -275,6 +275,8 @@ export function AgentView({
     <AgentRecordContent
       record={record}
       phone={phone}
+      inPanel={Boolean(roster) || panel}
+      retryLabel={t("web.agentPages.agent.copyPromptShort")}
       navigation={navigation}
       agentViewLines={agentViewLines}
     />
@@ -331,7 +333,10 @@ export function AgentView({
   const paneTitle = identity && (
     <span className={css.panelIdentity}>
       <AgentFace agent={identity} size="quiet" />
-      <span className={css.name}>{identity.name}</span>
+      <span className={css.panelTitleText}>
+        <span className={css.name}>{identity.name}</span>
+        {statusBadge}
+      </span>
     </span>
   );
   const pane = {
@@ -340,21 +345,7 @@ export function AgentView({
     onOpenChange: (open: boolean) => {
       if (!open) roster?.onClose();
     },
-    footer: phone ? (
-      action
-    ) : (
-      <>
-        {record?.onDisconnect && (
-          <Button variant="ghost" onClick={record.onDisconnect}>
-            {t.rich("web.agentPages.agent.disconnectAction", {
-              name: identity?.name ?? "",
-              v: (chunks) => <bdi>{chunks}</bdi>,
-            })}
-          </Button>
-        )}
-        {action}
-      </>
-    ),
+    footer: action,
   };
 
   return (
@@ -369,6 +360,7 @@ export function AgentView({
           {record && (
             <SidePanel
               {...pane}
+              className={css.sidePanel}
               variant="record"
               closeLabel={t("web.agentPages.agent.closeAgent")}
               recordHeader={{ title: paneTitle, actions: optionButton }}
@@ -380,6 +372,7 @@ export function AgentView({
       ) : roster ? (
         <SidePanel
           {...pane}
+          className={css.sidePanel}
           variant="record"
           list={rosterContent}
           recordHeader={{ title: paneTitle, actions: optionButton }}

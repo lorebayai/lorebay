@@ -30,7 +30,14 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@lorebay/ui/popover";
-import { ChevronRight, Copy, Ellipsis, Hand, Info } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Ellipsis,
+  Hand,
+  Info,
+} from "lucide-react";
 import type { Decide, Outcome } from "../../spaces/requests/request";
 import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-decision";
 import { AgentMark } from "@lorebay/ui/agent-mark";
@@ -41,13 +48,12 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { SettingsRow } from "@lorebay/ui/settings-row";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { TrackRecord } from "@lorebay/ui/track-record";
 import { TrayHeader } from "@lorebay/ui/tray";
 import { useContext, useState, type ReactNode } from "react";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
-import { ActionDialog } from "../../../shell/dialog-parts";
 import { reportedToolNameDetail } from "../../../shell/oauth-tool-words";
 import {
   allowedRouteHref,
@@ -84,7 +90,9 @@ function signInDetail(
   if (!label) return detail;
   return (
     <>
-      {detail} · <span className={styles.signInLabel}>{label}</span>
+      {detail}
+      <br />
+      <span className={styles.signInLabel}>{label}</span>
       <br />
       {t("web.agents.myAgents.reconnectLine")}
     </>
@@ -257,49 +265,35 @@ function AgentToolName({ tool, harness }: { tool: string; harness?: string }) {
 function AgentMembership({
   name,
   role,
-  mark,
   action,
   href,
-  fact,
   onNavigate,
 }: {
   name: string;
   role: string;
-  mark?: ReactNode;
   action?: ReactNode;
   href?: string;
-  fact?: boolean;
   onNavigate?: RouteNavigation["onNavigate"];
 }) {
-  if (fact)
-    return (
-      <span className={styles.factRow}>
-        <span>
-          {href ? (
-            <Link
-              href={href}
-              onClick={(event) => {
-                followRouteLink(event, href, onNavigate);
-              }}
-            >
-              {name}
-            </Link>
-          ) : (
-            name
-          )}
-          <small> · {role}</small>
-        </span>
-        {action}
-      </span>
-    );
   return (
-    <SettingsRow
-      variant="membership"
-      label={name}
-      leading={mark}
-      value={role}
-      action={action}
-    />
+    <span className={styles.factRow}>
+      <span>
+        {href ? (
+          <Link
+            href={href}
+            onClick={(event) => {
+              followRouteLink(event, href, onNavigate);
+            }}
+          >
+            {name}
+          </Link>
+        ) : (
+          name
+        )}
+        <small> · {role}</small>
+      </span>
+      {action}
+    </span>
   );
 }
 
@@ -326,25 +320,15 @@ function AgentSignInRecord({
   name,
   harness,
   summary,
-  detail,
-  labelExtra,
-  hintExtra,
   action,
-  iconAction,
-  fact,
 }: {
   name: string;
   harness?: string;
   summary: ReactNode;
-  detail?: ReactNode;
-  labelExtra?: ReactNode;
-  hintExtra?: ReactNode;
   action?: ReactNode;
-  iconAction?: boolean;
-  fact?: boolean;
 }) {
   const tool = <AgentToolName tool={name} harness={harness} />;
-  return fact ? (
+  return (
     <span className={styles.factRow}>
       <span>
         {tool}
@@ -352,34 +336,21 @@ function AgentSignInRecord({
       </span>
       {action}
     </span>
-  ) : (
-    <SettingsRow
-      className={[styles.signIn, iconAction && styles.signInIconAction]
-        .filter(Boolean)
-        .join(" ")}
-      variant="stacked"
-      label={tool}
-      value={
-        <span className={styles.signInMeta}>
-          <span>{summary}</span>
-          {labelExtra}
-          {hintExtra}
-        </span>
-      }
-      hint={detail}
-      action={action}
-    />
   );
 }
 
 function AgentRecordCards({
   record,
   phone,
+  inPanel,
+  retryLabel,
   navigation,
   agentViewLines,
 }: {
   record: AgentViewRecord;
   phone: boolean;
+  inPanel?: boolean;
+  retryLabel?: string;
   navigation: RouteNavigation;
   agentViewLines?: ReactNode;
 }) {
@@ -807,7 +778,7 @@ function AgentRecordCards({
   );
 
   return (
-    <div className={styles.stack}>
+    <div className={styles.stack} data-in-panel={inPanel || undefined}>
       {record.blocked && (
         <Card>
           <p>
@@ -939,9 +910,13 @@ function AgentRecordCards({
             </p>
           )}
           <p className={styles.mainMeta}>
-            <FailedTaskLink task={failedTask} navigation={navigation} />
+            <FailedTaskLink
+              task={failedTask}
+              navigation={navigation}
+              variant="inline"
+            />
           </p>
-          {!phone && record.onRetry && (
+          {!phone && record.onRetry && retryLabel && (
             <div className={styles.mainCardActions}>
               <Button
                 variant="secondary"
@@ -949,7 +924,7 @@ function AgentRecordCards({
                 leadingIcon={Copy}
                 onClick={record.onRetry}
               >
-                {t("web.agents.myAgents.copyRetryPrompt")}
+                {retryLabel}
               </Button>
             </div>
           )}
@@ -957,9 +932,14 @@ function AgentRecordCards({
       ) : (
         <Card className={styles.mainCard}>
           <p className={styles.mainLabel}>
-            {phone ? (
+            {blocked ? (
               <AgentStatus
-                label={blocked ?? record.workWord}
+                label={blocked}
+                tone={statusTones[identity.status]}
+              />
+            ) : phone ? (
+              <AgentStatus
+                label={record.workWord}
                 tone={statusTones[identity.status]}
               />
             ) : (
@@ -982,7 +962,7 @@ function AgentRecordCards({
       )}
       {phone ? (
         <Card className={styles.linesCard}>
-          {record.onStop && !failedTask && (
+          {record.onStop && !failedTask && identity.status !== "Idle" && (
             <div className={styles.lineRow}>
               <button
                 type="button"
@@ -1028,23 +1008,21 @@ function AgentRecordCards({
                     v: (chunks) => <bdi>{chunks}</bdi>,
                   })}
                 </span>
-                <Icon icon={ChevronRight} className={styles.lineChevron} />
+                <Icon icon={ChevronDown} className={styles.lineChevron} />
               </button>
             </div>
           )}
         </Card>
       )}
       {phone && phoneDetailsOpen && (
-        <ActionDialog
-          title={t("web.agents.myAgents.spacesSignInsDetails")}
-          backLabel={identity.name}
-          phone
-          onClose={() => {
-            setPhoneDetailsOpen(false);
-          }}
-        >
-          <Card className={styles.linesCard}>{disclosureSections}</Card>
-        </ActionDialog>
+        <PhoneSheet open={phoneDetailsOpen} onOpenChange={setPhoneDetailsOpen}>
+          <PhoneSheetContent
+            variant="question"
+            title={t("web.agents.myAgents.spacesSignInsDetails")}
+          >
+            <div className={styles.phoneSheetBody}>{disclosureSections}</div>
+          </PhoneSheetContent>
+        </PhoneSheet>
       )}
     </div>
   );
@@ -1216,7 +1194,6 @@ function AgentRecordFacts({
             <AgentMembership
               name={space.name}
               role={space.role}
-              fact
               href={allowedRouteHref(base, navigation, space.href, "space", {
                 spaceId: space.id,
               })}
@@ -1265,7 +1242,6 @@ function AgentRecordFacts({
               : t("web.agents.myAgents.signInNumber", { number: index + 1 }),
         value: (
           <AgentSignInRecord
-            fact
             name={item.tool}
             harness={record.harness}
             summary={

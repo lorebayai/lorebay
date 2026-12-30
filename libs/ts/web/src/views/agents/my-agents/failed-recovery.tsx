@@ -3,13 +3,10 @@
 import { useTranslations } from "#translator";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
-import { ManualCopy } from "@lorebay/ui/manual-copy";
 import type { Translate } from "@lorebay/ui/messages";
-import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Copy } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-import { copyText } from "../../../shell/copy-text";
 import { ActionDialog } from "../../../shell/dialog-parts";
 import type { RouteNavigation } from "../../../shell/route-navigation";
 import { AgentPromptCopy } from "../join-prompt/join-view";
@@ -17,9 +14,7 @@ import { FailedTaskLink } from "./agent-status-task";
 import type { AgentRecord, AgentStatusTask } from "./model";
 
 type CopyState =
-  | { kind: "pending" | "copied" | "failed" }
-  | { kind: "manual"; prompt: string }
-  | { kind: "sheet"; prompt: string };
+  { kind: "pending" | "failed" } | { kind: "sheet"; prompt: string };
 
 export function pasteIntoTitle(t: Translate, tool?: string) {
   const cleaned = tool?.trim();
@@ -36,6 +31,7 @@ export function FailedTaskCard({
   offline,
   readPrompt,
   cardClassName,
+  mainClassName,
   headingClassName,
   reasonClassName,
   actionsClassName,
@@ -51,6 +47,7 @@ export function FailedTaskCard({
   offline: boolean;
   readPrompt?: (task: string) => Promise<string>;
   cardClassName?: string;
+  mainClassName?: string;
   headingClassName?: string;
   reasonClassName?: string;
   actionsClassName?: string;
@@ -67,24 +64,27 @@ export function FailedTaskCard({
       setState({ kind: "failed" });
     }
   };
-  const title = task.title ?? task.key;
+  const heading = t("web.agents.myAgents.failedTaskHeading", {
+    task: task.title ?? task.key,
+  });
   const meta = t("web.agents.myAgents.failedTaskMeta", {
     agent: record.name,
     hasAge: task.failedAt ? "yes" : "no",
     age: task.failedAt ?? "",
   });
   return (
-    <section
-      className={cardClassName}
-      aria-label={t("web.agents.myAgents.failedTaskHeading", { task: title })}
-    >
-      <div>
+    <section className={cardClassName} aria-label={heading}>
+      <div className={mainClassName}>
         <div className={headingClassName}>
           <AgentFace agent={record} size="quiet" />
           <div>
             <b>
               <i data-dot="failed" aria-hidden="true" />
-              <FailedTaskLink task={task} navigation={navigation} />
+              <FailedTaskLink
+                task={{ ...task, title: heading }}
+                navigation={navigation}
+                variant="inline"
+              />
             </b>
             <span>{meta}</span>
           </div>
@@ -133,84 +133,5 @@ export function FailedTaskCard({
         </ActionDialog>
       )}
     </section>
-  );
-}
-
-export function FailedRecovery({
-  task,
-  navigation,
-  phone,
-  offline,
-  readPrompt,
-}: {
-  task: AgentStatusTask & { title?: string; reason?: string };
-  navigation: RouteNavigation;
-  phone: boolean;
-  offline: boolean;
-  readPrompt?: (task: string) => Promise<string>;
-}) {
-  const t = useTranslations();
-  const [state, setState] = useState<CopyState>();
-  const copied = state?.kind === "copied";
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => {
-      setState(undefined);
-    }, 2000);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [copied]);
-
-  const copy = async () => {
-    if (!readPrompt) return;
-    setState({ kind: "pending" });
-    let prompt: string;
-    try {
-      prompt = await readPrompt(task.id);
-    } catch {
-      setState({ kind: "failed" });
-      return;
-    }
-    try {
-      await copyText(prompt);
-      setState({ kind: "copied" });
-    } catch {
-      setState({ kind: "manual", prompt });
-    }
-  };
-  return (
-    <>
-      <div>
-        <FailedTaskLink task={task} navigation={navigation} />
-        {task.reason && <p dir="auto">{task.reason}</p>}
-      </div>
-      {readPrompt && (
-        <Button
-          variant="ghost"
-          size={phone ? "touch" : "lg"}
-          leadingIcon={Copy}
-          disabled={offline}
-          loading={state?.kind === "pending"}
-          successful={copied}
-          successLabel={t("web.agentPages.agent.retryPromptCopied")}
-          onClick={() => void copy()}
-        >
-          {t("web.agents.myAgents.copyRetryPrompt")}
-        </Button>
-      )}
-      {state?.kind === "failed" && (
-        <p role="alert">{t("web.agentPages.agent.promptLoadFailed")}</p>
-      )}
-      <VisuallyHidden role="status">
-        {copied && t("web.agentPages.agent.retryPromptCopied")}
-      </VisuallyHidden>
-      {state?.kind === "manual" && (
-        <ManualCopy
-          value={state.prompt}
-          label={t("web.agents.myAgents.retryPromptToCopy")}
-        />
-      )}
-    </>
   );
 }

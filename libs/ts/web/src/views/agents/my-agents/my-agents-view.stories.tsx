@@ -43,16 +43,28 @@ const disconnectBelowRosterThreshold: StoryPlay = async ({
 }) => {
   const page = within(canvasElement.ownerDocument.body);
   const roster = within(canvas.getByRole("region", { name: "My agents" }));
-  const agentRows = () => roster.queryAllByRole("listitem");
+  const agentRows = () =>
+    roster
+      .queryAllByRole("listitem")
+      .filter((item) => item.hasAttribute("data-roster-row"));
   await expect(agentRows()).toHaveLength(6);
 
-  const filterBtn = canvas.queryByRole("button", { name: /^Filter/u });
+  const filterBtn = canvas.queryByRole("button", { name: /^Filters?$/u });
   if (filterBtn) {
+    const staged = filterBtn.textContent.trim() === "Filters";
     await userEvent.click(filterBtn);
-    await userEvent.click(
-      await page.findByRole("menuitemcheckbox", { name: /^Idle/u }),
-    );
-    await userEvent.keyboard("{Escape}");
+    if (staged) {
+      const sheet = within(await page.findByRole("dialog"));
+      await userEvent.click(
+        await sheet.findByRole("checkbox", { name: /^Idle/u }),
+      );
+      await userEvent.click(sheet.getByRole("button", { name: /^Show /u }));
+    } else {
+      await userEvent.click(
+        await page.findByRole("menuitemcheckbox", { name: /^Idle/u }),
+      );
+      await userEvent.keyboard("{Escape}");
+    }
     await expect(agentRows()).toHaveLength(2);
   }
   const search = canvas.queryByRole("button", { name: "Search agents" });
@@ -82,7 +94,9 @@ const disconnectBelowRosterThreshold: StoryPlay = async ({
   await expect(
     canvas.queryByRole("button", { name: "Search agents" }),
   ).toBeNull();
-  await expect(canvas.queryByRole("button", { name: /^Filters\b/ })).toBeNull();
+  await expect(
+    canvas.queryByRole("button", { name: /^Filters?\b/u }),
+  ).toBeNull();
 };
 
 function FreshAgentStory(props: ComponentProps<typeof PeopleAgentsStory>) {
@@ -119,7 +133,7 @@ export const FailedAndBlocked: Story = {
   name: "Failed and blocked agents",
   play: async ({ canvas }) => {
     await expect(
-      canvas.getByRole("link", { name: failedAgentTask.title }),
+      canvas.getByRole("link", { name: `${failedAgentTask.title} failed` }),
     ).toHaveAttribute("href", failedAgentTask.href);
     await expect(canvas.getByText(failedAgentTask.reason)).toBeVisible();
     await expect(
@@ -140,7 +154,9 @@ export const FailedAndBlockedPhone: Story = {
     await userEvent.click(summary);
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("link", { name: failedAgentTask.title }),
+      await page.findByRole("link", {
+        name: `${failedAgentTask.title} failed`,
+      }),
     ).toHaveAttribute("href", failedAgentTask.href);
     await expect(page.getByText(failedAgentTask.reason)).toBeVisible();
     await expect(
@@ -578,11 +594,12 @@ export const HeldAnswerDeparture: Story = {
     await expect(
       canvas.getByLabelText("Accepted answer count"),
     ).toHaveTextContent(/^0$/u);
+    const dialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("button", { name: /Lead with what’s new/u }),
+      await dialog.findByRole("button", { name: /Lead with what’s new/u }),
     );
     await expect(
-      await page.findByRole("button", { name: "Undo" }),
+      await dialog.findByRole("button", { name: "Undo" }),
     ).toBeVisible();
     await expect(
       canvas.getByLabelText("Accepted answer binding"),
@@ -599,8 +616,9 @@ export const HeldAnswerDeparture: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Return to My agents" }),
     );
+    const reopenedDialog = within(await page.findByRole("dialog"));
     await expect(
-      await page.findByRole("button", { name: "Undo" }),
+      await reopenedDialog.findByRole("button", { name: "Undo" }),
     ).toBeVisible();
     await expect(deadline).toHaveTextContent(originalDeadline);
     await userEvent.click(
@@ -633,12 +651,13 @@ export const UndoFreshAnswer: Story = {
   name: "Undo a fresh answer",
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(await page.findByRole("dialog"));
     await userEvent.click(
-      await page.findByRole("button", { name: /Lead with what’s new/u }),
+      await dialog.findByRole("button", { name: /Lead with what’s new/u }),
     );
-    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
+    await userEvent.click(await dialog.findByRole("button", { name: "Undo" }));
     await expect(
-      await page.findByRole("button", { name: /Lead with what’s new/u }),
+      await dialog.findByRole("button", { name: /Lead with what’s new/u }),
     ).toBeVisible();
   },
 };
@@ -668,9 +687,10 @@ export const HeldFixtureCanUndo: Story = {
   name: "Undo the held fixture",
   play: async ({ canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
+    const dialog = within(await page.findByRole("dialog"));
+    await userEvent.click(await dialog.findByRole("button", { name: "Undo" }));
     await expect(
-      await page.findByRole("button", { name: /Lead with what’s new/u }),
+      await dialog.findByRole("button", { name: /Lead with what’s new/u }),
     ).toBeVisible();
   },
 };
