@@ -731,7 +731,7 @@ export const RelayedUpdateRead: Story = {
     await filter("Security");
     menu = await openDisplay();
     await userEvent.click(
-      menu.getByRole("button", { name: "Mark all as read" }),
+      menu.getByRole("menuitem", { name: "Mark all as read" }),
     );
     await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
       /^rowanfield · security$/,
@@ -741,7 +741,7 @@ export const RelayedUpdateRead: Story = {
     await filter("Requests");
     menu = await openDisplay();
     await userEvent.click(
-      menu.getByRole("button", { name: "Mark all as read" }),
+      menu.getByRole("menuitem", { name: "Mark all as read" }),
     );
     await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
       /^rowanfield · R-29$/,
