@@ -86,6 +86,24 @@
   color: var(--color-on-surface);
   text-decoration: none;
   cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out),
+    transform var(--duration-button-press) var(--easing-out);
+}
+.phoneBack:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+@media (hover: hover) and (pointer: fine) {
+  .phoneBack:hover {
+    background: var(--color-surface-hover);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .phoneBack:active {
+    transform: scale(var(--scale-button-press));
+  }
 }
 .noPreviewLine {
   display: flex;

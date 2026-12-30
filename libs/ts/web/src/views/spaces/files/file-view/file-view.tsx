@@ -2120,7 +2120,7 @@ function FileRecordView({
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger render={moreTrigger} />
       <MenuContent aria-label={t("web.files.fileView.fileActions")}>
-        {restFileActions.map(({ label, run, disabled }) => (
+        {fileActions.map(({ label, run, disabled }) => (
           <MenuItem key={label} disabled={disabled} onSelect={run}>
             {label}
           </MenuItem>
@@ -2200,8 +2200,8 @@ function FileRecordView({
               className={css.countButton}
               leadingIcon={MessageSquare}
               aria-label={
-                commentsCount
-                  ? commentLauncher(t, commentRecord)
+                commentsCount > 0
+                  ? `${t("web.files.fileView.comments")} ${String(commentsCount)}`
                   : t("web.files.fileView.comments")
               }
               onClick={() => {
@@ -2217,7 +2217,7 @@ function FileRecordView({
               variant="ghost"
               className={css.countButton}
               leadingIcon={History}
-              aria-label={t("web.files.fileView.versionsLabel")}
+              aria-label={`${t("web.files.fileView.versionsLabel")} ${String(file.versions.length)}`}
               onClick={() => {
                 openSection("versions");
               }}
