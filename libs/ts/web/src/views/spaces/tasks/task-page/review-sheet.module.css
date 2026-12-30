@@ -7,8 +7,8 @@
 }
 
 .changesDialog {
-  inline-size: min(var(--sheet-read-width), calc(100vw - 2 * var(--space-md)));
-  padding: var(--space-lg);
+  --dialog-width: var(--sheet-read-width);
+  --dialog-padding: var(--space-lg);
 }
 
 .sheet[data-variant="question"] {

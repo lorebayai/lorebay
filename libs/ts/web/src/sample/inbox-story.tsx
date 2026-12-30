@@ -94,6 +94,7 @@ import {
   type RequestAssignment,
 } from "./request-assignment";
 import { rosterFixtures } from "./space-members";
+import { reviewRequests } from "./review-evidence";
 import { PersonalNamespaceStory } from "./personal-first-space-story";
 import {
   accessLost,
@@ -458,20 +459,19 @@ export function InboxStory({
     stateRequests(baseState, state === "worst-case", true).map((request) => {
       if (request.id !== preset.target) return request;
       const selected = { ...request, ...replacement };
-      const review = selected.review;
-      if (demo?.agentGone && review?.kind === "result")
-        return {
-          ...selected,
-          review: {
-            ...review,
-            task: {
-              ...review.task,
-              agent_active: false,
-              sponsor_can_rework: false,
-            },
+      if (!demo?.agentGone) return selected;
+      const review = reviewRequests.noChecks.review;
+      return {
+        ...selected,
+        review: {
+          ...review,
+          task: {
+            ...review.task,
+            agent_active: false,
+            sponsor_can_rework: false,
           },
-        };
-      return selected;
+        },
+      };
     }),
   );
   const [confirming, setConfirming] = useState(!!confirmation);

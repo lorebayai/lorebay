@@ -1202,7 +1202,10 @@ function baseTaskSample(
     ).find((edge) => edge === state && !reconnected) ?? "ready";
   return {
     layout:
-      state === "panel" || state === "panel-working" || fileState === "panel"
+      state === "panel" ||
+      state === "panel-working" ||
+      state.startsWith("compact-verdict") ||
+      fileState === "panel"
         ? "panel"
         : "page",
     scene,
