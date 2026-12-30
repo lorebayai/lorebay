@@ -94,7 +94,7 @@ export function linkRecord(reported: boolean): LinkCardRecord {
           { id: "dana", name: "Dana Brooks" },
         ]
       : [],
-    reportedOn: reported ? "Nov 23 and 24" : undefined,
+    reportedOn: reported ? "Nov 23, Nov 24" : undefined,
   };
 }
 
