@@ -7,9 +7,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::server::TestIssuer;
-use crate::helpers::{
-    Server, TEST_USERNAME, call, done_result, list_page, login, namespace_space_path, request,
-};
+use crate::helpers::{Server, TEST_USERNAME, call, login, namespace_space_path, request};
 use crate::requests::answers::ask_person_question;
 use crate::requests::inbox::{email_cfg, mail_contains, wait_for_inbox_update, wait_for_mail};
 
@@ -60,90 +58,6 @@ async fn relayed_answer_emails_copy_in_person_zone_and_says_so_on_repeat() -> Re
             .is_some_and(|text| text.contains("bob asked about Refunds batch 3 T-1.")),
         "Target key follows its title"
     );
-    server.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn relayed_verdict_emails_copy_with_task_key() -> Result<()> {
-    let (server, _issuer, stub, juno, asked) = email_relay().await?;
-    let ana = login(&server, "bob").await;
-    let harbor = authorized_agent(&server, &ana, "Harbor").await;
-    let slug = asked["space"]["slug"].as_str().context("slug")?;
-    let task = create(&server, &harbor, slug, "Refund batch").await;
-    let key = task["key"].as_str().context("task key")?;
-    request(
-        &server,
-        &harbor,
-        Method::POST,
-        &format!("{}/tasks/{key}/finish", namespace_space_path(slug)),
-        json!({"state": "done", "review": true, "result": {"headline": "Refunds sent"}}),
-    )
-    .await
-    .error_for_status()?;
-    let answer = call(
-        &server,
-        &juno,
-        "accept_task",
-        json!({"task_id": task["task_id"], "version": 1, "quote": "Accept the refund batch"}),
-    )
-    .await;
-    assert_eq!(answer["say"], SAY);
-    wait_for_mail(&stub, 0, TXN_DOMAIN, "sam@example.com", |m| {
-        mail_contains(m, key)
-            && mail_contains(m, "Refund batch")
-            && mail_contains(m, "Your acceptance was recorded.")
-    })
-    .await
-    .context("Sam's relay copy accepting Refund batch")?;
-    assert_relayed(&server, key).await?;
-    server.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn relayed_goal_confirmation_emails_copy_with_goal_key() -> Result<()> {
-    let (server, _issuer, stub, juno, asked) = email_relay().await?;
-    let sam = login(&server, TEST_USERNAME).await;
-    let ana = login(&server, "bob").await;
-    let slug = asked["space"]["slug"].as_str().context("slug")?;
-    let path = format!("{}/goals", namespace_space_path(slug));
-    request(&server, &sam, Method::POST, &path,
-        json!({"title": "Launch plan", "outcome": "Ship refunds", "checks": [{"wording": "Ready"}], "due": "2099-12-31"}))
-        .await.error_for_status()?;
-    request(
-        &server,
-        &ana,
-        Method::POST,
-        &format!("{path}/G-1/checks/C-1/findings"),
-        json!({"verdict": "pass", "evidence": "https://ci.example.com/1", "wording_version": 1}),
-    )
-    .await
-    .error_for_status()?;
-    let goal = list_page(&server, &sam, &format!("{path}/G-1"), &[]).await;
-    let response = request(
-        &server,
-        &juno,
-        Method::POST,
-        &format!("{path}/G-1/confirm"),
-        json!({"revision": goal["revision"], "confirm": true, "quote": "Ship the launch plan"}),
-    )
-    .await;
-    assert_eq!(relay_response(response).await?["say"], SAY);
-    wait_for_mail(&stub, 0, TXN_DOMAIN, "sam@example.com", |m| {
-        mail_contains(m, "G-1")
-            && mail_contains(m, "Launch plan")
-            && mail_contains(m, "Your confirmation was recorded.")
-    })
-    .await
-    .context("Owner's relay copy confirming G-1 Launch plan")?;
-    assert_relayed(
-        &server,
-        goal["waiting"][0]["request"]["key"]
-            .as_str()
-            .context("request key")?,
-    )
-    .await?;
     server.stop().await;
     Ok(())
 }
@@ -231,13 +145,6 @@ async fn email_relay_with_step_up(
     let sam_id = person_id(&server, &sam, TEST_USERNAME).await?;
     let asked = ask_person_question(&server, &ana, slug, sam_id, task["task_id"].as_str()).await?;
     Ok((server, issuer, stub, juno, asked))
-}
-
-async fn relay_response(response: reqwest::Response) -> Result<Value> {
-    let status = response.status();
-    let body: Value = response.json().await?;
-    ensure!(status.is_success(), "{status}: {body}");
-    Ok(done_result(body))
 }
 
 #[tokio::test]

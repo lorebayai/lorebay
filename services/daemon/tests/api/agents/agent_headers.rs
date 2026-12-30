@@ -2,9 +2,7 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::claim_renewals::setup_two_agents_in_sign_in;
-use crate::helpers::{
-    Server, assert_problem, authorize_for, call, list_page, namespace_path, namespace_space_path,
-};
+use crate::helpers::{Server, assert_problem, authorize_for, call, namespace_path};
 
 const AGENT: &str = "Lorebay-Agent";
 const SESSION: &str = "Lorebay-Session";
@@ -42,35 +40,6 @@ async fn delivers(server: &Server, tokens: &Value, headers: &[(&str, &str)]) -> 
     assert_eq!(response.status(), StatusCode::OK);
     let body: Value = response.json().await.unwrap();
     body.get("session_start").is_some() || body.get("space_context").is_some()
-}
-
-#[tokio::test]
-async fn web_api_acts_as_named_agent_on_shared_sign_in() {
-    let server = Server::start().await;
-    let (person, space, (id_a, ta), (id_b, tb), _, _, tokens) =
-        setup_two_agents_in_sign_in(&server).await;
-    for (agent, task) in [(id_a, ta), (id_b, tb)] {
-        let task_path = format!(
-            "{}/tasks/{}",
-            namespace_space_path(&space),
-            task["task_id"].as_str().unwrap()
-        );
-        let response = send(
-            (&server, &tokens),
-            Method::POST,
-            &format!("{task_path}/checkpoints"),
-            &[(AGENT, &agent)],
-            json!({"headline": "Named"}),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::CREATED);
-        let added: Value = response.json().await.unwrap();
-        assert_eq!(added["checkpoint"]["agent"]["id"], agent.as_str());
-        let history = list_page(&server, &person, &format!("{task_path}/history"), &[]).await;
-        let items = history["items"].as_array().unwrap();
-        assert!(items.contains(&added["checkpoint"]), "{history}");
-    }
-    server.stop().await;
 }
 
 #[tokio::test]

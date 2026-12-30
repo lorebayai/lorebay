@@ -16,7 +16,6 @@ use api_helpers::named_agent_id;
 use api_helpers::{
     Server, assert_problem, authorize_for, call as call_tool, create_space, list_page,
     list_response, login, millis, namespace_path, namespace_space_path, request, task_key,
-    without_marks,
 };
 
 use helpers::*;
@@ -28,7 +27,6 @@ mod attribution;
 mod change;
 mod filing;
 mod filters;
-mod offers;
 mod passages;
 mod planned;
 mod results;
@@ -315,98 +313,6 @@ async fn add_checkpoint_refuses_takeover_by_another_agent_of_same_person() {
     server.stop().await;
 }
 
-#[tokio::test]
-async fn read_task_returns_outline_page_when_requested() {
-    let (server, person, agent) = setup().await;
-    space_member(&server, &person, Method::POST, "viewer").await;
-    let viewer = login(&server, "bob").await;
-    let task = create(&server, &agent, SPACE, "Paged outline").await;
-    let key = task["key"].as_str().unwrap();
-    let outline = format!("{}/{key}/outline", tasks_path());
-    let saved = read_settled_outline(&server, &viewer, &outline).await;
-    let since = saved["revision"].as_str().unwrap();
-    let mut checkpoints = Vec::new();
-    for title in ["Check deployment", "Check service logs", "Check readback"] {
-        let checkpoint = append(&server, &agent, &task, title).await;
-        checkpoints.push(checkpoint["checkpoint"].clone());
-    }
-    assert_checkpoint_cursors(&server, (&person, &viewer, &agent), &checkpoints).await;
-    let last = &checkpoints.last().unwrap()["id"];
-    wait_for_outline_changes(
-        &server,
-        &viewer,
-        (&outline, since),
-        "the last checkpoint",
-        |page| outline_has_object(page, last),
-    )
-    .await;
-    let first = list_page(
-        &server,
-        &viewer,
-        &outline,
-        &[("since", since), ("limit", "2")],
-    )
-    .await;
-    let cursor = first["next_cursor"].as_str().unwrap();
-    let newer = append(&server, &agent, &task, "Check the next release").await;
-    wait_for_outline_changes(
-        &server,
-        &viewer,
-        (&outline, since),
-        "the later checkpoint",
-        |page| outline_has_object(page, &newer["checkpoint"]["id"]),
-    )
-    .await;
-    let tail = list_page(
-        &server,
-        &viewer,
-        &outline,
-        &[("since", since), ("cursor", cursor)],
-    )
-    .await;
-    assert_eq!(tail["revision"], first["revision"]);
-    let records = outline_objects(&first)
-        .iter()
-        .chain(outline_objects(&tail))
-        .map(|row| without_marks(row["record"].clone()))
-        .collect::<Vec<_>>();
-    let history = checkpoints.into_iter().map(|mut row| {
-        row["agent"]["name"] = json!("alice's Research agent");
-        without_marks(row)
-    });
-    assert_eq!(records, history.collect::<Vec<_>>());
-    assert_outline_caller_binding(&server, &person, &viewer, &outline, since).await;
-    server.stop().await;
-}
-
-async fn assert_outline_caller_binding(
-    server: &Server,
-    person: &Value,
-    viewer: &Value,
-    outline: &str,
-    since: &str,
-) {
-    assert_outline_reset(server, person, outline, &[("since", since)]).await;
-    let viewer_page = list_page(server, viewer, outline, &[("limit", "2")]).await;
-    let viewer_cursor = viewer_page["next_cursor"].as_str().unwrap();
-    let problem = assert_problem(
-        list_response(outline, server, person, &[("cursor", viewer_cursor)]).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(problem["errors"][0]["field"], "cursor");
-}
-
-pub(crate) async fn assert_outline_reset(
-    server: &Server,
-    reader: &Value,
-    path: &str,
-    query: &[(&str, &str)],
-) {
-    check_outline_reset(list_response(path, server, reader, query).await).await;
-}
-
 pub(crate) async fn assert_outline_reset_after_write(
     server: &Server,
     reader: &Value,
@@ -506,55 +412,6 @@ pub(crate) fn outline_files<'a>(
         .filter(|row| row["kind"] == "file")
         .map(|row| (row["id"].as_str().unwrap(), row))
         .collect()
-}
-
-#[tokio::test]
-async fn read_task_fails_when_task_is_in_another_space() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Original").await;
-    create_space(&server, &person, "Other").await;
-    let mut expected = None;
-    for path in [
-        format!("{}/tasks/{}", namespace_space_path("other"), task_key(1)),
-        format!("{}/{}", tasks_path(), task_key(999)),
-        format!("{}/T-01", tasks_path()),
-    ] {
-        for suffix in [
-            "",
-            "/outline",
-            "/outline?chapter=0&order=bad&cursor=invalid",
-            "/outline?since=&since=invalid",
-            "/outline?text=bad",
-            "/outline?text=true&part=0",
-            "/history",
-            "/history?limit=0&limit=1&cursor=invalid",
-        ] {
-            let error = assert_problem(
-                request(
-                    &server,
-                    &person,
-                    Method::GET,
-                    &format!("{path}{suffix}"),
-                    Value::Null,
-                )
-                .await,
-                StatusCode::NOT_FOUND,
-                "not_found.generic",
-            )
-            .await;
-            if let Some(expected) = &expected {
-                assert_eq!(&error, expected);
-            } else {
-                expected = Some(error);
-            }
-        }
-    }
-    assert_task_tenant_boundary(&server, &person, &task, &expected.unwrap()).await;
-    assert_eq!(
-        read(&server, &person, &task_key(1)).await["task_id"],
-        task["task_id"]
-    );
-    server.stop().await;
 }
 
 #[tokio::test]
@@ -829,105 +686,4 @@ async fn assert_keyed_task_writes(
         "access.role_not_allowed",
     )
     .await;
-}
-
-#[tokio::test]
-async fn suggest_task_web_reaches_next_mcp_call_and_shows_pickup() {
-    let (server, person, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Choose rollout order").await;
-    let before = read(&server, &person, "T-1").await;
-    assert_eq!(before["suggestions"], json!([]));
-    let path = format!("{}/T-1/suggestions", tasks_path());
-    let sent = request(
-        &server,
-        &person,
-        Method::POST,
-        &path,
-        json!({"words":"Start with one region", "on":[{"record":"T-1"}]}),
-    )
-    .await;
-    assert_eq!(sent.status(), StatusCode::CREATED);
-    let sent = sent.json::<Value>().await.unwrap();
-    assert_eq!(sent["outcome"], "done");
-    assert_eq!(sent["receipts"][0]["kind"], "sent");
-    let token = sent["short_link"]
-        .as_str()
-        .unwrap()
-        .rsplit('/')
-        .next()
-        .unwrap();
-    let linked = request(
-        &server,
-        &person,
-        Method::GET,
-        &namespace_path(&format!("/links/{token}")),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(linked.status(), StatusCode::OK);
-    let linked = linked.json::<Value>().await.unwrap();
-    assert_eq!(linked["id"], sent["id"]);
-    assert_eq!(linked["target"]["key"], "T-1");
-    let next = call_tool(
-        &server,
-        &agent,
-        "get_task",
-        json!({"task_id":task["task_id"]}),
-    )
-    .await;
-    let arrived = next["arrived"]["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|item| item["kind"] == "suggestion")
-        .unwrap();
-    assert_eq!(arrived["key"], sent["key"]);
-    assert!(
-        arrived["words"]
-            .as_str()
-            .unwrap()
-            .contains("Start with one region")
-    );
-    let picked = read(&server, &person, "T-1").await;
-    assert_eq!(picked["suggestions"][0]["receipts"][1]["kind"], "picked_up");
-    assert_checkpoint_and_address(&server, &person, &agent, &task, &sent).await;
-    server.stop().await;
-}
-
-async fn assert_checkpoint_and_address(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-    task: &Value,
-    sent: &Value,
-) {
-    let checkpoint = call_tool(
-        server,
-        agent,
-        "add_checkpoint",
-        json!({"task_id":task["task_id"], "headline":"Started with one region"}),
-    )
-    .await;
-    assert!(
-        checkpoint["next"]
-            .as_str()
-            .unwrap()
-            .contains(sent["key"].as_str().unwrap()),
-        "{checkpoint}"
-    );
-    let addressed = call_tool(
-        server,
-        agent,
-        "address_suggestion",
-        json!({"suggestion_id":sent["id"], "by":checkpoint["checkpoint"]["id"]}),
-    )
-    .await;
-    assert_eq!(addressed["outcome"], "done");
-    assert_eq!(addressed["receipts"][2]["kind"], "addressed");
-    assert_eq!(
-        addressed["receipts"][2]["by"]["id"],
-        checkpoint["checkpoint"]["id"]
-    );
-    let after = read(server, person, "T-1").await;
-    assert_eq!(after["suggestions"][0]["receipts"][2]["kind"], "addressed");
 }

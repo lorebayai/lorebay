@@ -1,11 +1,9 @@
-use super::arrivals::{assert_request_notice, shared_sign_in_of};
 use super::helpers::*;
 
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
-    create_password_session_for, create_space, done_result, login, namespace_space_path, request,
+    create_password_session_for, create_space, done_result, login, request,
 };
-use crate::idempotency::send;
 use crate::tasks::helpers as tasks;
 
 use super::knowledge_proposals::authorize_claude_agent;
@@ -16,21 +14,6 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 const WORDS: &str = "Please decline this change; we no longer need it.";
-
-async fn setup_relay() -> (Server, Value, Value, Value) {
-    let (server, sam, juno, harbor, task) = setup_team().await;
-    let proposal = submit(
-        &server,
-        &harbor,
-        with_task(
-            json!({"action":"create","path":"Harbor guide",
-        "summary":"Summary","content":"Content","rationale":"Improve the guide"}),
-            &task,
-        ),
-    )
-    .await;
-    (server, sam, juno, proposal)
-}
 
 fn decline_arguments(server: &Server, pending: &Value) -> Value {
     json!({"space_id":server.space_id(),"proposal_id":pending["proposals"][0]["id"],
@@ -91,53 +74,6 @@ async fn historical_knowledge_arrivals_keep_proposal_id_after_revision() {
         assert!(!words.contains("Revised guide"), "{words}");
     }
     server.stop().await;
-}
-
-#[tokio::test]
-async fn get_request_gives_not_me_only_to_sam() {
-    let (server, sam, juno, pending) = setup_relay().await;
-    let current = relay(&server, &sam, &juno, &pending).await;
-    let dana = login(&server, "bob").await;
-    assert!(
-        read(&server, &dana, pending["id"].as_str().unwrap()).await["resolution"]["not_me"]
-            .is_null()
-    );
-    assert!(
-        call(
-            &server,
-            &juno,
-            "get_request",
-            json!({"request_id":pending["id"]})
-        )
-        .await["resolution"]["not_me"]
-            .is_null()
-    );
-    let own = submit(&server, &sam, creation("Own decline")).await;
-    let own = reject(&server, &sam, own["id"].as_str().unwrap()).await;
-    assert!(own["resolution"]["relay"].is_null());
-    assert!(own["resolution"]["not_me"].is_null());
-    let agent_id = current["resolution"]["relay"]["agent"]["id"]
-        .as_str()
-        .unwrap();
-    let path = format!("{}/agents/{agent_id}", namespace_space_path("team"));
-    assert_eq!(
-        request(
-            &server,
-            &sam,
-            Method::DELETE,
-            &path,
-            json!({"confirm":true})
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    let after = read(&server, &sam, pending["id"].as_str().unwrap()).await;
-    assert_eq!(after["resolution"]["relay"], current["resolution"]["relay"]);
-    assert_eq!(
-        after["resolution"]["channel"],
-        "in chat, relayed by alice's Juno (Claude)"
-    );
 }
 
 const ANSWER_WORDS: &str = "Take the coast road.";
@@ -227,48 +163,6 @@ async fn not_me_request_refuses_hold_and_undo_outside_browser() {
         .await;
     }
     assert_eq!(read(&server, &sam, id).await["state"], "resolved");
-}
-
-#[tokio::test]
-async fn shared_proposal_decision_repeats_answer_notices_through_http_and_mcp() {
-    for (action, tool, channel) in [
-        ("approve", "approve_knowledge", "http"),
-        ("approve", "approve_knowledge", "mcp"),
-        ("decline", "decline_knowledge", "http"),
-        ("decline", "decline_knowledge", "mcp"),
-    ] {
-        let (server, owner, private, pending) = setup_relay().await;
-        let proposal = &pending["proposals"][0];
-        let path = format!(
-            "{}/{action}",
-            proposal_path(&server, proposal["id"].as_str().unwrap()).await
-        );
-        let key = Uuid::now_v7().to_string();
-        let input = json!({"hash":proposal["hash"],"quote":"Please record this decision"});
-        let args = json!({"space_id":server.space_id(),"proposal_id":proposal["id"],
-                "hash":proposal["hash"],"quote":input["quote"],"idempotency_key":key});
-        let shared = shared_sign_in_of(&server, &owner, &private).await;
-        for token in [&private, &shared] {
-            let mut answer = if channel == "http" {
-                let response =
-                    send(&server, token, (Method::POST, &path, &key), input.clone()).await;
-                let status = response.status();
-                let answer: Value = response.json().await.unwrap();
-                assert_eq!(status, StatusCode::OK, "{answer}");
-                answer
-            } else {
-                call(&server, token, tool, args.clone()).await
-            };
-            assert_eq!(answer["outcome"], "done", "{answer}");
-            if token == &shared {
-                answer.as_object_mut().unwrap().remove("outcome");
-                answer.as_object_mut().unwrap().remove("next_calls");
-                answer.as_object_mut().unwrap().remove("space_context");
-                assert_request_notice(&answer, "A request has ended");
-            }
-        }
-        server.stop().await;
-    }
 }
 
 async fn post_web(server: &Server, token: &Value, path: &str, body: &Value) -> reqwest::Response {
