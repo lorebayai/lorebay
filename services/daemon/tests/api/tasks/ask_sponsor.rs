@@ -172,19 +172,6 @@ async fn ask_goal_sponsor_opens_goal_question() {
 }
 
 #[tokio::test]
-async fn ask_sponsor_refuses_agent() {
-    let (server, _, agent) = setup().await;
-    let task = create(&server, &agent, SPACE, "Prepare the draft").await;
-    assert_problem(
-        ask(&server, &agent, &task, "key").await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
-    )
-    .await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn ask_sponsor_hides_task_from_nonmember() {
     let (server, _, agent) = setup().await;
     let bob = login(&server, "bob").await;

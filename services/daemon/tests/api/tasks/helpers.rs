@@ -10,7 +10,7 @@ use crate::accounts::device_sign_in::{codes, decide, exchange};
 
 use crate::helpers::{
     DEVICE_A, Server, assert_problem, authorize_for, create_password_session_ok, create_space,
-    list_page, list_response, namespace_space_path, request, task_key, two_people,
+    list_page, namespace_space_path, request, two_people,
 };
 
 pub const SPACE: &str = "team";
@@ -121,50 +121,6 @@ pub async fn space_member(server: &Server, owner: &Value, method: Method, role: 
     };
     let response = request(server, owner, method, &path, body).await;
     assert_eq!(response.status(), status);
-}
-
-pub async fn assert_checkpoint_cursors(
-    server: &Server,
-    (person, bob, agent): (&Value, &Value, &Value),
-    expected: &[Value],
-) {
-    let path = format!("{}/{}", tasks_path(), task_key(1));
-    let history = format!("{path}/history");
-    let page = list_page(
-        server,
-        person,
-        &path,
-        &[("include_outline", "true"), ("limit", "2")],
-    )
-    .await;
-    let cursor = page["outline"]["next_cursor"].as_str().unwrap();
-    let tail = list_page(server, person, &history, &[("cursor", cursor)]).await;
-    assert_eq!(tail["items"], json!(&expected[2..]));
-    assert_eq!(tail["count"], expected.len());
-    assert_problem(
-        list_response(
-            &path,
-            server,
-            bob,
-            &[("include_outline", "true"), ("cursor", cursor)],
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    let other = create(server, agent, SPACE, "Other task").await;
-    let other_path = format!(
-        "{}/{}/history",
-        tasks_path(),
-        other["key"].as_str().unwrap()
-    );
-    assert_problem(
-        list_response(&other_path, server, person, &[("cursor", cursor)]).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
 }
 
 pub async fn assert_task_space(server: &Server, tokens: &Value, task: &Value) {

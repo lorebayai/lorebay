@@ -267,6 +267,7 @@ pub(super) fn checks(
                 decider: None,
                 state: String::new(),
                 state_line: String::new(),
+                state_finding: None,
                 reset: None,
                 findings: Vec::new(),
             };
@@ -315,6 +316,8 @@ pub(super) fn terms(
             let person_id =
                 serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
             Ok(GoalGate {
+                approvals: Vec::new(),
+                approvals_more: 0,
                 id,
                 wording: text(&gate["wording"], names)?,
                 person: person(names, person_id)?,

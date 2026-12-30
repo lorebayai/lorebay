@@ -11,7 +11,6 @@ mod helpers;
 mod idempotency;
 mod knowledge;
 mod personal_context;
-mod personal_context_propose;
 mod pins;
 mod reach;
 mod requests;

@@ -214,7 +214,7 @@ async fn read_record(
 ) -> Result<GoalRead, GoalError> {
     let tx = handle.transaction();
     let words = request_words((state, tx), caller).await?;
-    let goal = if row.state == "proposed"
+    let mut goal = if row.state == "proposed"
         && let Some(version) = version
     {
         let requests: Vec<_> = super::proposal::requests(tx, &[row.id])
@@ -247,6 +247,7 @@ async fn read_record(
         )
         .await?
     };
+    super::gates::read_approvals((tx, state), &row, (&mut goal, words.as_ref())).await?;
     let no_agent = no_agent(tx, caller, authorized, &goal).await?;
     let work = goal_work(
         handle,
@@ -424,6 +425,7 @@ async fn render_with_words(
     let (checks, identities, board, mut names) = goal_board(context, (&row, space, &terms)).await?;
     let (confirmation, mut waiting) =
         read_confirmation((tx, caller), (&row, &mut names), (words, Some(&space.slug))).await?;
+    waiting.extend(super::gates::waiting((tx, state), &row).await?);
     let owner = words::person(&names, row.owner_person_id)?;
     let proposed = proposal_view((tx, state, caller), &row, owner.clone(), &mut waiting).await?;
     let finished = words::finished(&row, &names)?;
