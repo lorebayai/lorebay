@@ -67,7 +67,7 @@ async fn requests_waiting_sends_question_and_skips_it_when_resolved_at_send() ->
                 }),
             ),
         ];
-        let (emails, rows) = mail(db, asks.to_vec(), AT.parse()?).await?;
+        let (emails, rows) = mail(db, asks.to_vec(), AT.parse()?, 200).await?;
 
         let skipped = row_for(&rows, &resolved)?;
         assert_eq!(
@@ -123,7 +123,7 @@ async fn requests_reminder_sends_once_and_skips_when_resolved() -> Result<()> {
             .iter()
             .map(|(event, current, _)| (event.clone(), current.clone()))
             .collect();
-        let (emails, rows) = mail(db, asks, due).await?;
+        let (emails, rows) = mail(db, asks, due, 200).await?;
 
         assert_eq!(rows.len(), 4, "each reminder owes one intent");
         assert!(
@@ -346,6 +346,7 @@ async fn mail(
     db: &TestDatabase,
     asks: Vec<(Event, CurrentNotification)>,
     now: DateTime<Utc>,
+    cut_title: usize,
 ) -> Result<(Vec<RenderedEmail>, Vec<DeliveryIntent>)> {
     let directory = directory(&asks);
     seed_directory(db, Some(TENANT), &directory).await?;
@@ -353,7 +354,8 @@ async fn mail(
     let events: Vec<_> = asks.into_iter().map(|(event, _)| event).collect();
     queue_mail(db, types(), &directory, &clock, &events).await?;
     let notifier = Arc::new(CapturingNotifier::default());
-    let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+    let mut settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+    settings.emails.cut_title = cut_title;
     let jobs = run_worker(db, TypeRegistry::new(types())?, settings).await?;
     let rows = until(async || {
         let rows = list_deliveries(db.database.connection(), LARK_ACCOUNT).await?;
@@ -397,7 +399,7 @@ async fn requests_answered_renders_inbox_email_and_omits_words_when_absent() -> 
                 .decision(Some(Box::new(decision.clone())))
                 .build(),
         );
-        let (emails, _) = mail(db, vec![(event, current)], AT.parse()?).await?;
+        let (emails, _) = mail(db, vec![(event, current)], AT.parse()?, 200).await?;
         assert_eq!(emails.len(), 1);
         assert_eq!(
             emails[0].subject,
@@ -494,4 +496,80 @@ fn resolved_event(
         after: Some(after.into()),
     });
     Ok(event)
+}
+
+#[tokio::test]
+async fn email_cuts_title_and_inbox_keeps_it_whole() -> Result<()> {
+    with_database(async |db| {
+        let registry = TypeRegistry::new(core_types())?;
+        let notice = registry.get("requests.waiting").context("waiting type")?;
+        let event = request_event("request.created", json!({"kind":"question"}))?;
+        let fields = notice.handler.fields(&event).context("fields")?;
+        let title = "Launch milestones for the first customer group and their teams";
+        let request = RequestFacts {
+            target_title: Some(title.to_owned()),
+            ..question("Can this go out today?")?
+        };
+        let mut context = render_context()?;
+        context.names = names();
+        context.request = Some(Box::new(request.clone()));
+        let inbox = notice.handler.render(&fields, &context).context("inbox")?;
+        assert!(inbox.subject.english().contains(title));
+        let (sent, _) = mail(db, vec![(event, ready(request))], AT.parse()?, 50).await?;
+        let email = sent.first().context("sent email")?;
+        let kept: String = title.chars().take(50).collect();
+        let cut = format!("{}…", kept.trim_end());
+        assert!(email.subject.contains(&cut), "{}", email.subject);
+        assert!(!email.subject.contains(title));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn answered_email_cuts_host_title_and_inbox_keeps_it_whole() -> Result<()> {
+    with_database(async |db| {
+        let title = "Launch milestones for the first customer group and their teams";
+        let decision = DecisionFacts {
+            target_key: None,
+            target_title: Some(title.to_owned()),
+            words: None,
+            ..sample_decision_facts()?
+        };
+        let event = resolved_event(
+            "AnswerRequest",
+            "question",
+            Some(LARK),
+            Some(Uuid::now_v7()),
+            "resolved",
+        )?;
+        let registry = TypeRegistry::new(core_types())?;
+        let notice = registry
+            .get(REQUESTS_ANSWERED_TYPE_KEY)
+            .context("answered type")?;
+        let fields = notice.handler.fields(&event).context("fields")?;
+        let mut context = render_context()?;
+        context.names = names();
+        context.decision = Some(Box::new(decision.clone()));
+        let inbox = notice.handler.render(&fields, &context).context("inbox")?;
+        assert!(inbox.subject.english().contains(title));
+        let current = CurrentNotification::Ready(
+            NotificationFacts::builder()
+                .names(names())
+                .decision(Some(Box::new(decision)))
+                .build(),
+        );
+        let (sent, _) = mail(db, vec![(event, current)], AT.parse()?, 50).await?;
+        let email = sent.first().context("sent email")?;
+        let kept: String = title.chars().take(50).collect();
+        assert!(
+            email.subject.contains(&format!("{}…", kept.trim_end())),
+            "{}",
+            email.subject
+        );
+        assert!(!email.subject.contains(title));
+        assert!(email.text.contains(title));
+        Ok(())
+    })
+    .await
 }

@@ -178,7 +178,7 @@ pub struct GoalText {
 pub struct GoalBudget {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// The human-readable statement accompanying this record.
     pub words: GoalText,
@@ -190,7 +190,7 @@ pub struct GoalBudget {
 pub struct GoalTarget {
     /// The current display name, or the name of the measured quantity.
     pub name: String,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// Whether a measurement passes at or above, or at or below, the target.
     pub direction: GoalDirection,
@@ -248,7 +248,7 @@ pub struct GoalRelayed {
 pub struct GoalTerms {
     /// The terms version, numbered from one.
     pub version: i64,
-    /// The outcome the person wants to achieve, at most 2,000 characters.
+    /// The outcome the person wants to achieve, at most 2,000 characters by default; a server may set another.
     pub outcome: GoalText,
     /// Limits on how to pursue the outcome, or null when omitted.
     #[schema(required = true)]
@@ -376,10 +376,10 @@ pub struct NewFinding {
     /// A measurement, on a target check.
     #[builder(default = None)]
     pub reading: Option<NewGoalReading>,
-    /// An `http` or `https` link of at most 2,048 bytes.
+    /// An `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     #[builder(default = None)]
     pub evidence: Option<String>,
-    /// At most 2,000 characters, from a person only.
+    /// From a person only; at most 2,000 characters by default, and a server may set another.
     #[builder(default = None)]
     pub note: Option<String>,
     /// The terms version the author read; required from a person.
@@ -395,7 +395,7 @@ pub struct NewGoalReading {
     /// A finite number.
     #[builder(default = None)]
     pub value: Option<f64>,
-    /// The check's unit, at most 32 characters; nothing is converted.
+    /// The check's unit, at most 32 characters by default; a server may set another; nothing is converted.
     #[builder(default = None)]
     pub unit: Option<String>,
 }
@@ -430,7 +430,7 @@ pub struct NewRound {
     #[builder(default = None)]
     #[serde(default)]
     pub spend: Option<SpendInput>,
-    /// One line on what this round did, at most 200 characters.
+    /// One line on what this round did, at most 200 characters by default; a server may set another.
     pub headline: String,
     /// Optional one-line read-back of the goal's plan after a handover.
     #[builder(default = None)]
@@ -460,7 +460,7 @@ pub struct NewRound {
 pub struct NewRoundFound {
     /// What was found.
     pub words: String,
-    /// Optional `http` or `https` link of at most 2,048 bytes.
+    /// Optional `http` or `https` link of at most 2,048 bytes by default; a server may set another.
     #[builder(default = None)]
     #[serde(default)]
     pub evidence_link: Option<String>,
@@ -550,7 +550,7 @@ pub struct NewPlanItem {
     #[builder(default = None)]
     #[serde(default)]
     pub title: Option<String>,
-    /// One-line brief, at most 4,000 characters.
+    /// One-line brief, at most 4,000 characters by default; a server may set another.
     #[builder(default = None)]
     #[serde(default)]
     pub brief: Option<String>,
@@ -765,7 +765,7 @@ pub struct GoalFindingSource {
 pub struct GoalReading {
     /// The finite measured number in the accompanying unit.
     pub value: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// Whether this reading meets the check's target.
     pub meets_target: bool,
@@ -993,7 +993,7 @@ pub struct GoalSpend {
 pub struct GoalAmount {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
 }
 
@@ -1003,7 +1003,7 @@ pub struct GoalAmount {
 pub struct GoalSpendWords {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// The human-readable statement accompanying this record.
     pub words: String,
@@ -1019,7 +1019,7 @@ pub struct GoalSpendFigure {
     pub by: PersonRef,
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// The basis on which this figure was reported.
     pub basis: String,
@@ -1047,7 +1047,7 @@ pub struct GoalStoppedSpend {
 pub struct GoalLastSpend {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// When this spending figure applies, in RFC 3339 UTC.
     pub as_of: ApiTime,
@@ -1169,7 +1169,7 @@ pub struct Goal {
     pub short_link: String,
     /// The containing space, with its current slug.
     pub space: GoalSpace,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
     /// The lifecycle or evidence state of this record.
     pub state: GoalState,
@@ -1235,7 +1235,7 @@ pub struct GoalSummary {
     pub short_link: String,
     /// The containing space, with its current slug.
     pub space: GoalSpace,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
     /// The lifecycle or evidence state of this record.
     pub state: GoalState,
@@ -1317,7 +1317,7 @@ pub struct GoalWorkQuestion {
     pub id: Uuid,
     /// The request's R key.
     pub key: String,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
     /// The request's short link; null where short links aren't released.
     pub short_link: Option<String>,
@@ -1334,7 +1334,7 @@ pub struct GoalWorkResult {
     /// The task's short link.
     #[schema(required = true)]
     pub short_link: Option<String>,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
     /// The result's review state.
     pub review: String,
@@ -1388,9 +1388,9 @@ pub struct NewGoal {
     /// A repeating day, week, two_weeks or month; the deadline must then be empty.
     #[builder(default = None)]
     pub period: Option<String>,
-    /// The person's title, at most 200 characters.
+    /// The person's title, at most 200 characters by default; a server may set another.
     pub title: String,
-    /// The outcome the person wants to achieve, at most 2,000 characters.
+    /// The outcome the person wants to achieve, at most 2,000 characters by default; a server may set another.
     pub outcome: String,
     /// Limits on how to pursue the outcome, or null when omitted.
     #[schema(required = true)]
@@ -1440,7 +1440,7 @@ pub struct NewGoalCheck {
 pub struct NewGoalTarget {
     /// The current display name, or the name of the measured quantity.
     pub name: String,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// Whether a measurement passes at or above, or at or below, the target.
     pub direction: GoalDirection,
@@ -1460,7 +1460,7 @@ pub struct NewGoalTarget {
 pub struct NewGoalBudget {
     /// A finite numeric amount in the accompanying unit.
     pub amount: f64,
-    /// The unit in which this amount or measurement is expressed, at most 32 characters.
+    /// The unit in which this amount or measurement is expressed, at most 32 characters by default; a server may set another.
     pub unit: String,
     /// The human-readable statement accompanying this record.
     #[schema(required = true)]
@@ -1934,7 +1934,7 @@ pub struct GoalGateEdit {
 #[derive(Clone, Debug, Default, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalDrop {
-    /// A one-line reason of at most 2,000 characters.
+    /// A one-line reason of at most 2,000 characters by default; a server may set another.
     pub reason: String,
     /// True confirms the preview and applies the drop.
     pub confirm: bool,

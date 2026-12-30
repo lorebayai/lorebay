@@ -182,6 +182,7 @@ impl DeliveryWorker {
         facts: NotificationFacts,
     ) -> RenderContext {
         RenderContext {
+            cut_title: Some(self.settings.emails.cut_title),
             zone,
             web_base: Some(base.clone()),
             released: self.settings.released.clone(),

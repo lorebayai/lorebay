@@ -3,6 +3,7 @@ use super::space_hold::HoldEpisodes;
 use super::task_leases::{TaskFlag, task_episodes};
 use super::task_links::blocked_flags;
 use super::task_marks::{add_agent_marks, summary_slots};
+use crate::{TaskFilterError, TaskKeyword};
 use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
@@ -170,8 +171,7 @@ pub async fn list_task_groups(
     options: PageOptions,
     query: TaskGroupQuery,
 ) -> Result<TaskGroups, TaskError> {
-    query.filters.validate()?;
-    options.validate(state.settings().core.pages.largest)?;
+    validate_task_list_query(state, &query.filters, &options)?;
     state
         .run_read(
             caller,
@@ -191,8 +191,7 @@ pub async fn list_web_task_groups(
     options: PageOptions,
     query: WebTaskGroupQuery,
 ) -> Result<WebTaskGroups, TaskError> {
-    query.filters.validate()?;
-    options.validate(state.settings().core.pages.largest)?;
+    validate_task_list_query(state, &query.filters, &options)?;
     state
         .run_read(
             caller,
@@ -203,6 +202,18 @@ pub async fn list_web_task_groups(
             },
         )
         .await
+}
+
+fn validate_task_list_query(
+    state: &LibraryState,
+    filters: &TaskFilters,
+    options: &PageOptions,
+) -> Result<(), TaskError> {
+    TaskKeyword::check_length(filters.keyword.as_ref(), state.settings().core.texts.search)
+        .map_err(TaskFilterError::KeywordTooLong)?;
+    filters.validate()?;
+    options.validate(state.settings().core.pages.largest)?;
+    Ok(())
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
