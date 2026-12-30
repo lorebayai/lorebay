@@ -69,11 +69,13 @@ use super::helpers::{
     new_task, org_member, page, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
 };
 use super::isolation::other_tenant;
+use super::knowledge::erase_proposal::erase_text;
 use super::person_requests::backdate;
 use super::person_requests::relays::{
-    decision, relay_approval, relay_state, take_back_approval, void,
+    decision, decline, relay_approval, relay_state, take_back_approval, void,
 };
 use super::person_requests::verdict_relays::{relay_return, void_decision};
+use super::person_requests::writes::{member, person};
 use crate::task_claims::StepClock;
 
 struct FreshResolver;
@@ -1701,6 +1703,61 @@ async fn approved_proposal_erase_id(
         .await
         .unwrap();
     (id, pending.details.id)
+}
+
+#[tokio::test]
+async fn space_export_omits_voider_of_erased_proposal() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let (state, agent) = relay_state(&store.fixture, Gates::default());
+        let owner = browser(&store.fixture.person);
+        let bob = person(&store.fixture, "bob").await.unwrap();
+        member(&store.fixture, "bob", SpaceRole::Owner)
+            .await
+            .unwrap();
+        let relayer = Caller {
+            agent_sign_in_id: agent.agent_sign_in_id.clone(),
+            channel: agent.channel,
+            ..store.fixture.agent_named(&bob, "Bob relay").await
+        };
+        let pending = propose_knowledge_batch(&state, &agent).await;
+        let id = &pending.details.id;
+        decline(&state, &relayer, SPACE, id).await;
+        let declined = decision(&store.fixture, id).await;
+        void(&state, &bob, id, declined).await;
+        state
+            .run_write(async |write| {
+                withdraw_person_request(write, &agent, PersonRequestTarget::Id(id), None).await
+            })
+            .await
+            .unwrap();
+        let child = &pending.details.proposals[0];
+        erase_text(&state, &owner, (&child.id, &child.proposed_title))
+            .await
+            .unwrap();
+        let state = fresh_state(store, Gates::default());
+        let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
+        let content =
+            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+                .await
+                .unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+        let data = zip_json(&mut zip, &format!("requests/{id}.json"));
+        let manifest = zip_json(&mut zip, "manifest.json");
+        assert_eq!(data["proposals"].as_array().unwrap().len(), 1);
+        assert_eq!(data["proposals"][0]["id"], pending.details.proposals[1].id);
+        for people in [&data["people"], &manifest["people"]] {
+            assert!(
+                people
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|p| p["id"] != bob.person_id),
+                "{people}"
+            );
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

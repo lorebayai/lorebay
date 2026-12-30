@@ -2511,10 +2511,9 @@ impl ExportRequestHistory {
         .collect()
     }
 
-    fn voiders(&self, request: Option<Uuid>) -> impl Iterator<Item = Uuid> + '_ {
+    fn voiders(&self) -> impl Iterator<Item = Uuid> + '_ {
         self.relays
             .values()
-            .filter(move |relay| request.is_none() || relay.request_id == request)
             .filter_map(|relay| relay_voider(relay, &self.holds, &self.picks))
     }
 }
@@ -2625,7 +2624,7 @@ impl RequestNames {
             .iter()
             .flat_map(|row| once(row.requested_by).chain(row.decided_by))
             .chain(proposals.values().flatten().filter_map(|p| p.decided_by))
-            .chain(history.voiders(None))
+            .chain(history.voiders())
             .chain(expired_voids(&history.holds, &history.picks).map(|(_, by)| by))
             .collect();
         let people = load_export_people(handle.transaction(), &tenant, ids).await?;
@@ -2722,10 +2721,13 @@ fn request_entry(
         (proposals, names, &taken_back),
         (reason.as_deref(), verdict_reason),
     )?;
+    let decisions = taken_back
+        .iter()
+        .chain(proposals.iter().flat_map(|p| &p.taken_back_decisions));
     let person_ids = once(row.requested_by)
         .chain(row.decided_by)
         .chain(proposals.iter().filter_map(|p| p.decided_by))
-        .chain(history.voiders(Some(row.id)));
+        .chain(decisions.filter_map(|item| Uuid::parse_str(&item.decision.voided_by.id).ok()));
     let people = build_export_people(person_ids, &names.people);
     let mut data = request_data(&row, (&key, &title), values, task_key, reason.as_deref());
     data["people"] = json!(people);
