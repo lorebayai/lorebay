@@ -19,6 +19,7 @@ use super::agent_file_reports::LinkReports;
 use super::agent_file_stores::cleanup_file_versions;
 use super::agent_files::{agent_file_refs, file_person_names};
 use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_waiting::waiting_words_input;
 use super::comments::lock_task_pins_and_comments;
 use super::goals::{GoalQuery, SpendSource, list_goals, record_task_spend};
 use super::id::{decode_task_id, encode_task_id, primary_key, random_task_id};
@@ -86,8 +87,8 @@ use crate::repository::{
 };
 use crate::{
     AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings, LibraryState,
-    OperationHandle, PersonRequestStatus, RequestRead, ServerWordsInput, TargetKind, TaskSettings,
-    TextSanitizer, Write, WriteOperation, fold_letters, messages,
+    OperationHandle, PersonRequestStatus, RequestAudience, RequestRead, ServerWordsInput,
+    TargetKind, TaskSettings, TextSanitizer, Write, WriteOperation, fold_letters, messages,
 };
 
 pub(super) const LIST_TASKS: &str = "list_tasks";
@@ -486,6 +487,7 @@ pub enum TaskOffering {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct TaskRead {
+    pub suggestions: Vec<RequestRead<super::Suggestion>>,
     pub waiting_requests: Vec<RequestRead<TaskWaitingRequest>>,
     pub offer: Option<RequestRead<TaskOffer>>,
     #[builder(default = None)]
@@ -1657,7 +1659,8 @@ async fn delete_task_source(
     let files = files_repo
         .delete_task_agent_files(&task_id.to_string())
         .await?;
-    let result_requests = delete_task_records(tx, deletion.tenant_id, task_id).await?;
+    let result_requests =
+        delete_task_records(tx, deletion.tenant_id, deletion.space_id, task_id).await?;
     cleanup_file_versions(
         tx,
         entitlements,
@@ -1676,8 +1679,19 @@ async fn delete_task_source(
 async fn delete_task_records(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
+    space_id: Uuid,
     task_id: Uuid,
 ) -> Result<Vec<Uuid>, TaskError> {
+    crate::repository::MemberSuggestionAnchorRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_task(tenant_id, space_id, task_id)
+        .await?;
+    crate::repository::MemberSuggestionRepository::builder()
+        .connection(transaction)
+        .build()
+        .delete_for_task(tenant_id, space_id, task_id)
+        .await?;
     CommentRepository::builder()
         .connection(transaction)
         .build()
@@ -2716,6 +2730,7 @@ async fn read_full_task(
     let silent_flag =
         waiting_silent_flag(tx, &caller.tenant_id, &task, (now, timers.stalled_after)).await?;
     let result = boxed(|| load_single_task_result(tx, (caller, state.settings()), &task)).await?;
+    let suggestions = super::suggestions::suggestions_for_task(state, tx, caller, &task).await?;
     let task_id = task.id;
     let filing = (task.space_id, task_id, task.goal_id);
     let episodes = task_episodes(tx, from_ref(&task))
@@ -2744,6 +2759,7 @@ async fn read_full_task(
     boxed(|| populate_full_task_review(((state, caller), task_id), handle, &mut task, review))
         .await?;
     let mut read = task_record(task, &names, space, checkpoints, files)?;
+    read.suggestions = suggestions.into_iter().map(RequestRead::Full).collect();
     read.offer = build_task_offer(latest_offer, &names)?.map(RequestRead::Full);
     read.offering = task_offering(caller, &read, goal_rows.first(), (claim, now));
     complete_read((state, caller, marks), tx, &mut read, (holding, &names)).await?;
@@ -2852,6 +2868,35 @@ async fn complete_read(
             )),
             _ => None,
         });
+    }
+    if !read.suggestions.is_empty()
+        && state.request_audience(tx, caller).await.map_err(|error| {
+            error
+                .downcast::<CallerError>()
+                .map_or_else(TaskError::Internal, TaskError::Caller)
+        })? == RequestAudience::SharedChannel
+    {
+        let words = waiting_words_input(state.settings(), tx, caller, "")
+            .await
+            .map_err(anyhow::Error::from)?;
+        let address = format!(
+            "{}/tasks/{}",
+            super::space_address(&words.host, &words.namespace, &read.space.slug),
+            read.task.key
+        );
+        let task_open = matches!(read.task.state, TaskState::Working | TaskState::Waiting);
+        for suggestion in &mut read.suggestions {
+            let waiting = task_open
+                && matches!(
+                    suggestion,
+                    RequestRead::Full(item)
+                        if !item.receipts.iter().any(|receipt| receipt.kind == "picked_up")
+                );
+            *suggestion = RequestRead::Waiting {
+                say: super::agent_waiting::generic_suggestion_notice(&address, waiting),
+                address: address.clone(),
+            };
+        }
     }
     if marks == ToolMarks::Fill {
         let slots = read_slots(read);
@@ -3155,6 +3200,7 @@ fn task_record(
 ) -> Result<TaskRead, TaskError> {
     name_task_state_changer(&mut task, names)?;
     Ok(TaskRead {
+        suggestions: Vec::new(),
         waiting_requests: Vec::new(),
         offer: None,
         offering: None,

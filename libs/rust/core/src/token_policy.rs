@@ -220,6 +220,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::PursueGoal
         | WriteOperation::RecordRequestPickup
         | WriteOperation::RecordKnowledgeReads
+        | WriteOperation::RecordSuggestionPickup
         | WriteOperation::RejectPersonRequest
         | WriteOperation::ReleaseGoal
         | WriteOperation::RemovePin
@@ -236,6 +237,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::SetGoal
         | WriteOperation::StartTask
         | WriteOperation::SubmitPersonRequest
+        | WriteOperation::SuggestTask
         | WriteOperation::UpToDateKnowledge
         | WriteOperation::VerifyTask
         | WriteOperation::WithdrawPersonRequest

@@ -13,6 +13,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
     match operation {
         WriteOperation::AskApproval
         | WriteOperation::AskQuestion
+        | WriteOperation::SuggestTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddFinding
         | WriteOperation::AddRound
@@ -45,6 +46,7 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::AskSponsor
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest
+        | WriteOperation::RecordSuggestionPickup
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery

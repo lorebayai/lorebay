@@ -3,6 +3,7 @@ use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::{replace, take};
+use std::num::NonZeroU32;
 use std::pin::Pin;
 use std::result::Result;
 use std::slice::from_ref;
@@ -733,6 +734,7 @@ enum ReadFailure<E> {
 pub struct AgentWriteReservation {
     store: Arc<dyn RateLimitStore>,
     reservation: Option<RateLimitReservation>,
+    additional: Vec<RateLimitReservation>,
 }
 
 impl AgentWriteReservation {
@@ -740,11 +742,13 @@ impl AgentWriteReservation {
         Self {
             store,
             reservation: Some(reservation),
+            additional: Vec::new(),
         }
     }
 
     fn commit(mut self) {
         self.reservation = None;
+        self.additional.clear();
     }
 }
 
@@ -759,13 +763,21 @@ impl fmt::Debug for AgentWriteReservation {
 
 impl Drop for AgentWriteReservation {
     fn drop(&mut self) {
-        let Some(reservation) = self.reservation.take() else {
+        let reservations: Vec<_> = self
+            .reservation
+            .take()
+            .into_iter()
+            .chain(self.additional.drain(..))
+            .collect();
+        if reservations.is_empty() {
             return;
-        };
+        }
         let store = self.store.clone();
         let mut release = Box::pin(async move {
-            if let Err(cause) = store.release_reservation(reservation).await {
-                tracing::error!(%cause, "could not release agent write reservation");
+            for reservation in reservations {
+                if let Err(cause) = store.release_reservation(reservation).await {
+                    tracing::error!(%cause, "could not release write reservation");
+                }
             }
         });
         // Memory stores release immediately; an asynchronous store must outlive the request.
@@ -2531,8 +2543,62 @@ impl<'a> Write<'a> {
         self.rate_limit_reservation = hit.reservation.map(|reservation| AgentWriteReservation {
             store: self.state.rate_limits.clone(),
             reservation: Some(reservation),
+            additional: Vec::new(),
         });
         Ok(Ok(()))
+    }
+
+    pub(crate) async fn charge_suggestion(
+        &mut self,
+        caller: &Caller,
+        space: Uuid,
+    ) -> Result<(), crate::SuggestionError> {
+        let author = format!("{}:{space}:{}", caller.tenant_id, caller.person_id());
+        let key = self.state.hash_key.limiter_key("suggestion", &author);
+        let count = self.state.settings.core.tasks.suggestions_per_hour;
+        let attempts = NonZeroU32::new(count)
+            .ok_or_else(|| anyhow::anyhow!("Suggestion limit must be positive"))?;
+        let limit = AttemptLimit::builder().attempts(attempts).build();
+        let window = Duration::from_secs(3600);
+        let hit = match self.state.rate_limits.hit_in_transaction(
+            self.transaction,
+            key.as_str(),
+            window,
+            &limit,
+        ) {
+            Some(hit) => hit.await?,
+            None => TransactionHit::builder()
+                .decision(
+                    self.state
+                        .rate_limits
+                        .hit(key.as_str(), window, &limit)
+                        .await?,
+                )
+                .build(),
+        };
+        if let Decision::Limited { retry_after } = hit.decision {
+            if let Some(reservation) = hit.reservation {
+                self.state
+                    .rate_limits
+                    .release_reservation(reservation)
+                    .await?;
+            }
+            return Err(crate::SuggestionError::TooMany {
+                limit: count,
+                retry_at: ApiTime(DateTime::<Utc>::from(self.state.clock.now() + retry_after)),
+            });
+        }
+        if let Some(reservation) = hit.reservation {
+            if let Some(existing) = &mut self.rate_limit_reservation {
+                existing.additional.push(reservation);
+            } else {
+                self.rate_limit_reservation = Some(AgentWriteReservation::new(
+                    self.state.rate_limits.clone(),
+                    reservation,
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn commit_agent_write_charge(
@@ -3853,6 +3919,7 @@ pub enum WriteOperation {
     RecordRequestPickup,
     RecordSpaceContextDelivery,
     RecordStepUpOpener,
+    RecordSuggestionPickup,
     RefuseAgentFile,
     RegisterAgentFile,
     RejectPersonRequest,
@@ -3883,6 +3950,7 @@ pub enum WriteOperation {
     SetPersonalContext,
     StartTask,
     SubmitPersonRequest,
+    SuggestTask,
     UpToDateKnowledge,
     VerifyTask,
     WithdrawPersonRequest,

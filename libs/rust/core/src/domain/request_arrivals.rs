@@ -10,14 +10,14 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::domain::stored::{require_stored_id, stored_time};
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     agent_arrival, agent_arrival_ack::Model as AckModel, space_agent_approval, space_agent_file,
     space_goal, space_goal_plan, space_goal_pursuit, space_knowledge_proposal,
-    space_person_request, space_request_assignment, space_request_hold, space_request_relay,
-    space_task, space_task_result, space_task_verdict,
+    space_member_suggestion, space_person_request, space_request_assignment, space_request_hold,
+    space_request_relay, space_task, space_task_result, space_task_verdict,
 };
-use crate::operation::{ArrivalRoute, OperationHandle};
+use crate::operation::{ArrivalRoute, OperationHandle, object_refs};
 use crate::repository::{
     AckSessionKey, AgentApprovalRepository, AgentArrivalRepository, AgentFileReportRepository,
     AgentFileRepository, GoalCheckRepository, GoalFindingRepository, GoalPlanRepository,
@@ -772,7 +772,10 @@ struct ArrivalContext {
     readable_waiting_spaces: HashSet<Uuid>,
 }
 
+#[derive(Default)]
 struct LoadedLookups {
+    suggestions: HashMap<Uuid, space_member_suggestion::Model>,
+    suggestion_reads: HashMap<Uuid, super::Suggestion>,
     names: HashMap<String, String>,
     space_slugs: HashMap<Uuid, String>,
     tasks: HashMap<Uuid, space_task::Model>,
@@ -866,7 +869,7 @@ async fn read_arrivals_on(
     delivery: ArrivalDelivery,
     (agent_id, person_id): (Uuid, Uuid),
 ) -> Result<(Vec<ArrivalItem>, AckModel, i64), PersonRequestError> {
-    write.begin_server_operation()?;
+    write.begin_side_write(caller, crate::WriteOperation::RecordSuggestionPickup)?;
     super::space_access::check_active_person(write.handle(), caller).await?;
     allow_arrivals_call(state, write.transaction(), caller).await?;
     open_session_cursor(write, caller).await?;
@@ -889,10 +892,13 @@ async fn read_arrivals_on(
             .await?,
     );
     let named_seq = omit_start_named(&mut rows, ack.start_named.as_ref(), delivery)?;
-    let rendered = render_rows(state, write.handle(), caller, (agent_id, person_id), rows).await?;
+    let rendered = render_rows(state, write, caller, (agent_id, person_id), rows).await?;
     if matches!(delivery, ArrivalDelivery::Ordinary)
         && let Some(seq) = rendered.max_seq.max(named_seq)
     {
+        let repo = AgentArrivalRepository::builder()
+            .connection(write.transaction())
+            .build();
         ack = repo.advance_ack(ack, seq, now).await?;
         repo.acknowledge_ids(key, &rendered.acknowledge_ids).await?;
     }
@@ -1037,7 +1043,7 @@ async fn allow_arrivals_call(
 
 async fn render_rows(
     state: &LibraryState,
-    handle: OperationHandle<'_>,
+    write: &mut Write<'_>,
     caller: &Caller,
     (agent_id, person_id): (Uuid, Uuid),
     rows: Vec<agent_arrival::Model>,
@@ -1049,6 +1055,7 @@ async fn render_rows(
             acknowledge_ids: Vec::new(),
         });
     }
+    let handle = write.handle();
     let context = load_context(state, handle, caller, (agent_id, person_id), &rows).await?;
     let mut lookups = load_lookups(state, handle, caller, &context, &rows).await?;
     lookups.readable_links = readable_links(state, handle, caller, (&rows, &lookups.tasks)).await?;
@@ -1070,6 +1077,7 @@ async fn render_rows(
     )
     .await?;
     let zone = state.reader_zone(handle.transaction(), caller).await?;
+    load_suggestion_reads((state, caller), write, (&context, &mut lookups), &filtered).await?;
     assemble_items(state.settings(), &context, &lookups, filtered, zone)
 }
 
@@ -1294,10 +1302,7 @@ async fn load_lookups(
     let duplicates = load_duplicate_entries(state, tx, caller, &proposals).await?;
     let expired_picks = apply_due_holds(tx, (&mut requests, &mut proposals), context.now).await?;
     let relays = load_relays(tx, tenant, rows, &requests, &proposals).await?;
-    let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
-    let agents = agent_names(tx, &unique_uuids(&relay_spaces)).await?;
-    let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
-    let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
+    let (agents, plan_agents) = load_arrival_agents(tx, caller, &relays, &plans).await?;
     let pending_approvals = load_pending_approvals(tx, context.person_id, rows, &requests).await?;
     let space_slugs =
         load_space_slugs((tx, &caller.tenant_id), context, rows, (&requests, &tasks)).await?;
@@ -1310,12 +1315,12 @@ async fn load_lookups(
     )
     .await?;
     Ok(LoadedLookups {
+        suggestions: load_suggestion_rows(tx, rows).await?,
         names,
         space_slugs,
         tasks,
         files,
         active_reports,
-        readable_files: HashSet::new(),
         goals,
         plans,
         pursuits,
@@ -1332,9 +1337,21 @@ async fn load_lookups(
         plan_agents,
         expired_picks,
         pending_approvals,
-        projected_requests: HashMap::new(),
-        readable_links: HashSet::new(),
+        ..Default::default()
     })
+}
+
+async fn load_arrival_agents(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    relays: &HashMap<Uuid, space_request_relay::Model>,
+    plans: &HashMap<Uuid, space_goal_plan::Model>,
+) -> Result<(HashMap<Uuid, String>, HashMap<Uuid, String>), PersonRequestError> {
+    let relay_spaces: Vec<_> = relays.values().map(|relay| relay.space_id).collect();
+    let agents = agent_names(tx, &unique_uuids(&relay_spaces)).await?;
+    let plan_spaces: Vec<_> = plans.values().map(|plan| plan.space_id).collect();
+    let plan_agents = agent_names_for_caller(tx, &unique_uuids(&plan_spaces), caller).await?;
+    Ok((agents, plan_agents))
 }
 
 async fn load_duplicate_entries(
@@ -1984,6 +2001,7 @@ fn row_reaches_caller(
         return false;
     }
     match row.kind.as_str() {
+        "suggestion" => suggestion_reaches_caller(context, lookups, row),
         "handoff" => handoff_reaches_caller(lookups, row),
         "not_me" if row.request_id.is_none() => task_reaches_agent(lookups, row),
         "answer" | "not_me" | "withdrawal" => answer_reaches_caller(lookups, row),
@@ -2152,6 +2170,7 @@ fn arrival_lookups<'a>(
 ) -> ArrivalLookups<'a> {
     ArrivalLookups {
         settings,
+        suggestions: &lookups.suggestion_reads,
         names: &lookups.names,
         space_slugs: &lookups.space_slugs,
         tasks: &lookups.tasks,
@@ -2252,6 +2271,9 @@ fn render_agent_row(
     lookups: &ArrivalLookups<'_>,
 ) -> Result<Option<ArrivalItem>, PersonRequestError> {
     match row.kind.as_str() {
+        "suggestion" => Ok(super::request_arrivals_format::format_suggestion(
+            row, lookups,
+        )),
         "handoff" => format_handoff(row, lookups),
         "answer" => Ok(format_answer(row, lookups)),
         "withdrawal" => Ok(format_withdrawal(row, lookups)),
@@ -2427,4 +2449,100 @@ pub(crate) fn arrival_active_model(
         acknowledged: Set(false),
         created_at: Set(item.created_at),
     }
+}
+
+async fn load_suggestion_reads(
+    (state, caller): (&LibraryState, &Caller),
+    write: &mut Write<'_>,
+    (context, lookups): (&ArrivalContext, &mut LoadedLookups),
+    rows: &[agent_arrival::Model],
+) -> Result<(), PersonRequestError> {
+    if context.audience == RequestAudience::SharedChannel {
+        return Ok(());
+    }
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "suggestion")
+        .filter_map(|row| row.source_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let delivered: Vec<_> = ids
+        .iter()
+        .filter_map(|id| lookups.suggestions.get(id).cloned())
+        .collect();
+    let task_ids: BTreeSet<_> = delivered.iter().map(|row| row.task_id).collect();
+    let tasks: Vec<_> = task_ids
+        .iter()
+        .filter_map(|id| lookups.tasks.get(id))
+        .collect();
+    let reads = super::suggestions::hydrate_suggestions(
+        state,
+        write.transaction(),
+        caller,
+        &tasks,
+        delivered,
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    lookups.suggestion_reads.extend(
+        reads
+            .into_iter()
+            .filter_map(|read| stored_id(&read.id).map(|id| (id, read))),
+    );
+    let now = stored_time(write.now_millis()?)?;
+    let picked = crate::repository::MemberSuggestionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .pick_up(&ids, now, require_stored_id(caller.agent()?)?)
+        .await?;
+    for row in picked {
+        write.record(
+            crate::WriteOperation::RecordSuggestionPickup,
+            &caller.tenant_id,
+            vec![object_refs("suggestion", row.id, Some(row.space_id))],
+        );
+    }
+    Ok(())
+}
+
+async fn load_suggestion_rows(
+    tx: &DatabaseTransaction,
+    rows: &[agent_arrival::Model],
+) -> Result<HashMap<Uuid, space_member_suggestion::Model>, DbErr> {
+    let suggestion_ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.kind == "suggestion")
+        .filter_map(|row| row.source_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let suggestions = crate::repository::MemberSuggestionRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&suggestion_ids)
+        .await?
+        .into_iter()
+        .map(|row| (row.id, row))
+        .collect();
+    Ok(suggestions)
+}
+
+fn suggestion_reaches_caller(
+    context: &ArrivalContext,
+    lookups: &LoadedLookups,
+    row: &agent_arrival::Model,
+) -> bool {
+    row.source_id
+        .and_then(|id| lookups.suggestions.get(&id))
+        .is_some_and(|suggestion| {
+            suggestion.picked_up_at.is_some()
+                || row
+                    .task_id
+                    .and_then(|id| lookups.tasks.get(&id))
+                    .is_some_and(|task| {
+                        matches!(task.state.as_str(), "working" | "waiting")
+                            && task.holder == Some(context.agent_id)
+                    })
+        })
 }

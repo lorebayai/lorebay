@@ -17,6 +17,7 @@ pub(crate) enum KeyKind {
     Goal,
     Knowledge,
     Request,
+    Suggestion,
     Task,
     VerifiedItem,
 }
@@ -44,6 +45,7 @@ impl KeyKind {
             Self::Goal => "G",
             Self::Knowledge => "K",
             Self::Request => "R",
+            Self::Suggestion => "S",
             Self::Task => "T",
             Self::VerifiedItem => "V",
         }
