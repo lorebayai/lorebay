@@ -7,14 +7,15 @@ use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
     ActorChannel, AgentFileName, AgentFileSummary, AllowAll, Allowance, AskQuestion, CallContext,
     CallTarget, Caller, CallerPolicy, CancelTaskInput, CreatedTask, FileAt, GoalAccept, GoalAnswer,
-    GoalBlock, GoalDecline, GoalError, GoalHealthValue, GoalOffer, GoalOutlineContent as Content,
-    GoalOutlineInput as Input, LibraryState, NewAgentFile, NewAgentFileStore, NewPlanItem,
-    NewPlanRevision, NewRoundFinding, NewRoundUsed, NotePassageInput, OpenNoteInput,
-    PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection, StorePart, StoreReport,
-    TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding, TaskFinishInput, TaskGoalChange,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskState, TaskTitle, accept_goal, answer_goal,
-    answer_request, ask_question, block_goal, cancel_task, change_task, claim_task, decline_goal,
-    finish_task, get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
+    GoalBlock, GoalChanges, GoalDecline, GoalError, GoalHealthValue, GoalOffer,
+    GoalOutlineContent as Content, GoalOutlineInput as Input, LibraryState, NewAgentFile,
+    NewAgentFileStore, NewPlanItem, NewPlanRevision, NewRoundFinding, NewRoundUsed,
+    NotePassageInput, OpenNoteInput, PersonRequestStatus, PersonRequestTarget, RequestAnswer,
+    ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges,
+    TaskEnding, TaskFinishInput, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskState, TaskTitle, accept_goal, answer_goal, answer_request, ask_question, block_goal,
+    cancel_task, change_goal, change_task, claim_task, decline_goal, finish_task,
+    get_goal_outline as outline, not_me_request, offer_goal, put_agent_file_part,
     read_person_request, reopen_goal, report_agent_file, start_agent_file_store,
 };
 use serde_json::json;
@@ -842,6 +843,62 @@ async fn outline_hides_result_files_and_resets_since_when_file_read_is_refused()
         .await
         .unwrap_err();
         assert!(matches!(reset, GoalError::Validation { field, .. } if field == "since"));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_changes_refresh_task_goal_titles_when_goal_is_renamed() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let task = goal_parent(&t.state, &t.quill, "Launch task").await;
+        let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let changes = GoalChanges {
+            version: 1,
+            title: Some("Renamed goal".into()),
+            ..GoalChanges::default()
+        };
+        t.state
+            .run_write(async |w| change_goal(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        let delta = wait_for_outline("goal terms in outline", async || {
+            let page = outline(
+                &t.state,
+                &t.sam,
+                at("G-1"),
+                Input::builder()
+                    .since(Some(Text(before.revision.clone())))
+                    .build(),
+            )
+            .await
+            .unwrap();
+            page.objects
+                .iter()
+                .any(|o| {
+                    matches!(&o.content,
+                Content::Event(e) if e.kind == "terms_version")
+                })
+                .then_some(page)
+        })
+        .await;
+        let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build())
+            .await
+            .unwrap();
+        let summary = |page: &lorebay_core::GoalOutline| {
+            page.objects.iter().find_map(|o| match &o.content {
+                Content::Task(s) if s.task_id.expose() == task.task_id.expose() => {
+                    Some(serde_json::to_value(s).unwrap())
+                }
+                _ => None,
+            })
+        };
+        let expected = summary(&full).unwrap();
+        assert_eq!(expected["goal"]["title"], "Renamed goal");
+        assert_eq!(summary(&delta), Some(expected));
     })
     .await;
 }

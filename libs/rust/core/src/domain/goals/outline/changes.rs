@@ -99,6 +99,10 @@ impl Changes {
             .is_some_and(|r| r.kind == "goal" && r.id == goal)
         {
             goal_event(event, &mut self.ids)?;
+            if event.kind == "goal.terms_changed" {
+                self.tasks.extend(sources.tasks.keys());
+                self.ids.extend(sources.tasks.values());
+            }
             if event.kind == "round.added" {
                 let round = metadata_id(event, "round_id");
                 self.rounds_at.extend(
