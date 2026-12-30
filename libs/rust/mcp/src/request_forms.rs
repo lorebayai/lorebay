@@ -81,7 +81,21 @@ pub(super) async fn offer(
         return Ok(result.into());
     };
     match read_form_offer(state, caller, tool, id).await? {
-        offer @ FormOffer::Form { .. } => form(offer, None),
+        offer @ FormOffer::Form { .. } => {
+            let notice = result
+                .structured_content
+                .as_ref()
+                .and_then(|body| body.get("removed"))
+                .and_then(Value::as_array)
+                .map(|removed| {
+                    removed
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
+            form(offer, notice)
+        }
         _ => Ok(result.into()),
     }
 }

@@ -120,8 +120,21 @@ async fn form_answer_retry_records_in_form_and_returns_full_text() {
 #[tokio::test]
 async fn form_answer_preserves_sanitization_warnings() {
     let (server, _, agent) = tasks::setup().await;
-    let mut body = form_request("ask_question", json!({"question":"Which route?"}));
+    let mut body = form_request(
+        "ask_question",
+        json!({"question":"Which route? password=secret12", "why":"Road repairs.<!--hidden-->",
+            "options":[{"label":"East<!--hidden-->"},{"label":"West"}]}),
+    );
     let offered = form_invoke(&server, &agent, &body).await;
+    let prompt = offered["inputRequests"]["answer"]["params"]["message"]
+        .as_str()
+        .unwrap();
+    for warning in [
+        "1 secret removed from R-1's question; rotate it.",
+        "Hidden text removed from R-1's question: 2 HTML comments.",
+    ] {
+        assert!(prompt.contains(warning), "{prompt}");
+    }
     form_response(
         &mut body,
         &offered,
