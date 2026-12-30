@@ -41,7 +41,7 @@ async fn outline_uses_expired_answer_and_not_me_state_before_settlement() {
             let web = Caller { channel: Some(ActorChannel::Web), ..t.sam.clone() };
             let question = serde_json::from_value(json!({
                 "to": web.person_id(), "question": "Which region?", "task_id": task.task_id.expose(),
-                "options": [{"label": "Europe"}, {"label": "Asia"}]
+                "wait": true, "options": [{"label": "Europe"}, {"label": "Asia"}]
             })).unwrap();
             let request = t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap().request;
             let words = serde_json::to_value(request.details.words.as_ref().unwrap()).unwrap();
@@ -68,6 +68,11 @@ async fn outline_uses_expired_answer_and_not_me_state_before_settlement() {
             if let Some(outcome) = outcome {
                 assert_eq!(outcome.decided_at, Some(deadline.timestamp_millis()));
             }
+            let summary = page.objects.iter().find_map(|o| match &o.content {
+                Content::Task(summary) if summary.task_id.expose() == task.task_id.expose() => Some(summary),
+                _ => None,
+            }).unwrap();
+            assert_eq!(summary.state, if reopen { TaskState::Waiting } else { TaskState::Working });
         }).await;
     }
 }

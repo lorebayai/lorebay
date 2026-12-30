@@ -2031,7 +2031,7 @@ fn group_expression() -> SimpleExpr {
 
 impl<C: ConnectionTrait> TaskRepository<'_, C> {
     pub async fn under_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
-        Entity::find()
+        self.query()
             .filter(Column::GoalId.eq(goal))
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)

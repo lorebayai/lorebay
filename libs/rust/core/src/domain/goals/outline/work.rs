@@ -24,7 +24,7 @@ use crate::domain::task_verified::derive_state;
 use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
     GoalUpdateResultRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
-    TaskVerdictRepository,
+    TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
     CallTarget, NewRoundUsed, PersonRequest, RequestAsker, RequestAudience, TaskResult,
@@ -38,8 +38,15 @@ pub(super) async fn records(
     mut header: Option<&mut GoalOutlineHeader>,
 ) -> Result<Vec<space_task::Model>, GoalError> {
     let c = &read.cursor;
+    let tx = c.handle.transaction();
+    let db_now = live_database_now(tx).await?;
+    let timers = &c.state.settings().core.tasks;
+    let snapshot =
+        TaskSnapshot::for_goals(tx, (read.goal.tenant_id, &[read.goal.id]), db_now, timers.claim_lease)
+            .await?;
     let rows = TaskRepository::builder()
-        .connection(c.handle.transaction())
+        .connection(tx)
+        .snapshot(Some(snapshot))
         .build()
         .under_goal(read.goal.id)
         .await?;
