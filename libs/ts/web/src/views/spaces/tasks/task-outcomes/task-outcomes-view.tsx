@@ -9,6 +9,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { Row, RowGroup, type Tone } from "@lorebay/ui/space-list";
 import { Tag } from "@lorebay/ui/tag";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import type { ReactNode } from "react";
 
 import {
@@ -139,9 +140,9 @@ export function TaskOutcomesView({
                     }
                     title={
                       <span className={css.rowTitle}>
-                        <span className={css.key}>
-                          <LtrValue>{item.task.key}</LtrValue>
-                        </span>
+                        <VisuallyHidden>
+                          <LtrValue>{item.task.key}</LtrValue>{" "}
+                        </VisuallyHidden>
                         <bdi>{item.task.title}</bdi>
                         {item.agent && (
                           <span className={css.agent}>

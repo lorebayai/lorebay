@@ -2,22 +2,34 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import { FilterBar } from "@lorebay/ui/filter-bar";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectList,
-  SelectTrigger,
-  SelectValue,
-} from "@lorebay/ui/select";
-import { ChoiceChip } from "@lorebay/ui/toggle-chips";
-import { CircleX } from "lucide-react";
-import { useState } from "react";
-import type { InboxFilterChoices, InboxViewProps } from "./inbox-model";
+import { DisplayMenu } from "@lorebay/ui/display-menu";
+import { CircleX, MoreHorizontal } from "lucide-react";
+import type { InboxViewProps } from "./inbox-model";
 import css from "./inbox-view.module.css";
 
-export function InboxControls({ view }: { view: InboxViewProps }) {
+export type InboxDisplayChoice = {
+  space: boolean;
+  kind: boolean;
+  age: boolean;
+};
+
+export const defaultInboxDisplay: InboxDisplayChoice = {
+  space: false,
+  kind: false,
+  age: false,
+};
+
+export function InboxControls({
+  view,
+  display = defaultInboxDisplay,
+  onDisplayChange,
+  onMarkAllRead,
+}: {
+  view: InboxViewProps;
+  display?: InboxDisplayChoice;
+  onDisplayChange?: (next: InboxDisplayChoice) => void;
+  onMarkAllRead?: () => void;
+}) {
   const t = useTranslations();
   const {
     phone,
@@ -31,31 +43,13 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
     onRetry,
   } = view;
   const all = tab === "all";
-  // On desktop, keep the cleared field so its trigger can take focus.
-  const [opened, setOpened] = useState(filters);
-  if (!phone) {
-    const selectedFields = Object.fromEntries(
-      Object.entries(filters).filter(([, values]) => values.length > 0),
-    );
-    if (Object.keys(selectedFields).some((id) => !opened[id]?.length)) {
-      setOpened({ ...opened, ...selectedFields });
-    }
-  }
-  const fields = filterChoices.map((field) => ({ ...field, single: true }));
-  const hasOptions = ({ id, options }: InboxFilterChoices) =>
-    options.length > 0 && !(failedSpaceFilter && id === "space");
-  const visibleFields = phone
-    ? fields.filter(hasOptions)
-    : fields.filter(
-        (field) =>
-          field.id !== "unread" &&
-          (filters[field.id]?.length ||
-            opened[field.id]?.length ||
-            hasOptions(field)),
-      );
-  const selectionOnlyFields = phone
-    ? fields.filter((field) => !hasOptions(field) && filters[field.id]?.length)
-    : [];
+  const hasFilter = Object.values(filters).some((values) => values.length > 0);
+  const displayChanged =
+    display.space ||
+    display.kind ||
+    display.age ||
+    hasFilter ||
+    order !== "default";
   const retry = failedSpaceFilter && (
     <Button
       className={css.filterRetry}
@@ -68,100 +62,116 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
       {t("web.catchUp.inbox.spaceRetry")}
     </Button>
   );
-  const tools = (
-    <>
-      <Select
-        value={order}
-        onValueChange={(value) => {
-          if (
-            value === "default" ||
-            value === "oldest" ||
-            value === "space" ||
-            value === "kind"
-          )
-            onOrderChange(value);
-        }}
-      >
-        <SelectTrigger
-          aria-label={t("web.catchUp.inbox.orderAria")}
-          className={css.order}
-        >
-          <SelectValue>
-            {order === "oldest"
-              ? t("web.catchUp.inbox.orderOldest")
-              : order === "space"
-                ? t("web.catchUp.inbox.orderSpace")
-                : order === "kind"
-                  ? t("web.catchUp.inbox.orderKind")
-                  : all
-                    ? t("web.catchUp.inbox.orderNewest")
-                    : t("web.catchUp.inbox.orderPriority")}
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent>
-          <SelectList>
-            <SelectItem value="default">
-              {all
-                ? t("web.catchUp.inbox.orderNewest")
-                : t("web.catchUp.inbox.orderPriority")}
-            </SelectItem>
-            <SelectItem value="oldest">
-              {t("web.catchUp.inbox.orderOldest")}
-            </SelectItem>
-            {!all && (
-              <SelectItem value="space">
-                {t("web.catchUp.inbox.orderSpace")}
-              </SelectItem>
-            )}
-            {!all && (
-              <SelectItem value="kind">
-                {t("web.catchUp.inbox.orderKind")}
-              </SelectItem>
-            )}
-          </SelectList>
-        </SelectContent>
-      </Select>
-      {all && !phone && (
-        <ChoiceChip
-          className={css.unread}
-          pressed={!!filters.unread?.length}
-          onPressedChange={(pressed) => {
-            onFiltersChange({ ...filters, unread: pressed ? ["yes"] : [] });
-          }}
-        >
-          {t("web.catchUp.inbox.unread")}
-        </ChoiceChip>
-      )}
-    </>
-  );
+  const menuFilters = filterChoices
+    .filter(
+      (field) =>
+        field.id !== "unread" &&
+        field.options.length > 0 &&
+        !(failedSpaceFilter && field.id === "space"),
+    )
+    .map((field) => ({
+      id: field.id,
+      label: field.label,
+      value: filters[field.id]?.[0],
+      options: field.options,
+      onChange: (value: string | undefined) => {
+        onFiltersChange({
+          ...filters,
+          [field.id]: value ? [value] : [],
+        });
+      },
+    }));
+  const sortOptions = all
+    ? [
+        { value: "default", label: t("web.catchUp.inbox.orderNewest") },
+        { value: "oldest", label: t("web.catchUp.inbox.orderOldest") },
+      ]
+    : [
+        { value: "default", label: t("web.catchUp.inbox.orderPriority") },
+        { value: "oldest", label: t("web.catchUp.inbox.orderOldest") },
+        { value: "space", label: t("web.catchUp.inbox.orderSpace") },
+        { value: "kind", label: t("web.catchUp.inbox.orderKind") },
+      ];
+  const shows = onDisplayChange
+    ? [
+        {
+          id: "space",
+          label: t("web.catchUp.inbox.showSpace"),
+          checked: display.space,
+          onChange: (checked: boolean) => {
+            onDisplayChange({ ...display, space: checked });
+          },
+        },
+        {
+          id: "kind",
+          label: t("web.catchUp.inbox.showKind"),
+          checked: display.kind,
+          onChange: (checked: boolean) => {
+            onDisplayChange({ ...display, kind: checked });
+          },
+        },
+        {
+          id: "age",
+          label: t("web.catchUp.inbox.showAge"),
+          checked: display.age,
+          onChange: (checked: boolean) => {
+            onDisplayChange({ ...display, age: checked });
+          },
+        },
+      ]
+    : [];
+
   return (
     <div
       className={css.controls}
       data-phone={phone || undefined}
       data-filter-error={failedSpaceFilter || undefined}
     >
-      {!phone && retry}
-      {(visibleFields.length > 0 || selectionOnlyFields.length > 0) &&
-        (phone ? (
-          <FilterBar
-            variant="staged"
-            className={css.phoneFilter}
-            fields={visibleFields}
-            selectionOnlyFields={selectionOnlyFields}
-            value={filters}
-            onValueChange={onFiltersChange}
-          />
-        ) : (
-          <FilterBar
-            fields={visibleFields}
-            value={filters}
-            onValueChange={onFiltersChange}
-          >
-            {tools}
-          </FilterBar>
-        ))}
-      {phone && retry}
-      {(phone || visibleFields.length === 0) && tools}
+      {retry}
+      <DisplayMenu
+        presentation={phone ? "sheet" : "popover"}
+        iconOnly={phone}
+        triggerIcon={phone ? MoreHorizontal : undefined}
+        filters={menuFilters}
+        sort={{
+          value: order,
+          options: sortOptions,
+          onChange: (value) => {
+            if (
+              value === "default" ||
+              value === "oldest" ||
+              value === "space" ||
+              value === "kind"
+            )
+              onOrderChange(value);
+          },
+        }}
+        shows={shows}
+        unreadOnly={
+          all
+            ? {
+                checked: Boolean(filters.unread?.length),
+                onChange: (checked) => {
+                  onFiltersChange({
+                    ...filters,
+                    unread: checked ? ["yes"] : [],
+                  });
+                },
+              }
+            : undefined
+        }
+        onMarkAllRead={all ? onMarkAllRead : undefined}
+        changed={displayChanged}
+        onReset={() => {
+          if (view.onReset) {
+            view.onReset();
+          } else {
+            onFiltersChange({});
+            onOrderChange("default");
+          }
+          onDisplayChange?.(defaultInboxDisplay);
+        }}
+      />
     </div>
   );
 }

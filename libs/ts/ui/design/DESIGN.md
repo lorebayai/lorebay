@@ -320,8 +320,8 @@ page's question, never a row of numbers.
   and phone fields). Widths: 640px one thing (goal, or task below 1000px), settings and Search (not
   a dialog); task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
   1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records;
-  1080px Home and Overview; full width Tasks, Goals, Files and Knowledge (reading prose ≤680px);
-  400px side panel always over the page. List
+  1080px Home and Overview; up to 1120px centered for Tasks and Goals lists; full width Files and
+  Knowledge (reading prose ≤680px); 400px side panel always over the page. List
   rows: 44px on desktop; 56px for goals, spaces, rows with a button and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
@@ -586,7 +586,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Task page from 1000px (740px + 64px + 304px) | 1108px |
   | List of people, agents, spaces or records | 880px |
   | Home and Space Overview | 1080px |
-  | Tasks, Goals, Files and Knowledge (prose ≤680px) | Full width |
+  | Tasks and Goals lists | Up to 1120px centered |
+  | Files and Knowledge (prose ≤680px) | Full width |
   | Side panel (over the page) | 400px |
   | Pages outside the app (no card) | 412px |
   | Search (not a dialog) | 640px |
@@ -1360,8 +1361,11 @@ here.
   above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
   rows with a 36 px thumbnail, one-line title, combined status marks, and a
   Display button opening a bottom sheet.
-- **Goal history list.** One chapter per row, dates and author beside headline,
-  older chapters folded into named months.
+- **Goal history list.** Centered 640px column (widened to 960px from 1000px)
+  with a back link to the goal. One-line closed chapter rows show a check mark
+  (or red X and "Failed" when the chapter had an unreplaced failure), headline
+  and date; author, summary, cover thumbnail and key events sit inside the
+  expanded body. Older chapters fold into named months.
 - **StatFigure.** A teal rule leads into a proportional `number-xl` with
   a label below. A comparison in words sits at the end of the row or moves
   below when space runs out. Paired numbers share a comparison below them
@@ -1549,22 +1553,38 @@ here.
   proposals without decisions. On a phone or in a relay, use a sentence with
   the deadline and added check. For a reworded check, mark inserted and removed
   words and tell the decider which finding clears.
-- **Goal live view.** A solid road runs through the completed chapter
-  stations to Now. The dashed road continues through Next to the pier. A
-  station has a one-line icon in a quiet round, a headline and its dates.
-  Failed checks use the check's own mark. Now gives the chapter headline
-  and working, waiting and failed rows. Short windows show two rows, with
-  waiting and failed first, and a count opens Work. Next names the steps
-  that fit and a count opens Plan. The finish keeps its due date and
-  check marks. The pier is the view's one illustration.
-  A task uses the same road, with a checkpoint at each station and Latest
-  files at the end. Show up to three file covers, dash drafts and group
-  supporting files under their count. Pending proposals belong on the
-  shelf. Done ends the road with two bars, Failed breaks the bars and
-  Canceled strikes them. Earlier checkpoints share a named station when
-  they cannot fit, with one accessible strip tick per checkpoint. Now
-  keeps the last-change time and up to three child strips sit beneath
-  the road. The phone Outline leads with the reader's requests.
+- **Goal live view.** The Outline view is the default for both tasks and
+  goals and uses one shared component: centered 640px column under 1000px, or
+  740px main column with a 64px gap and a sticky 304px side column at 1000px
+  and wider (closed checks, files, plan and earlier-period lines move into the
+  side column with no duplication). Under the title, show the 24px agent square
+  with its 14px corner tool mark and "<agent> wrote <age>" (or "Quiet for
+  <age>"), then "Next: <step>", the active step as an open raised sheet (22px
+  serif headline, "<done> of <total>", 6px bar, newest file with "Open"), and
+  done steps newest first as one-line collapsible rows (green check or red X
+  with "Failed"). Expanding any step reveals its decisions, checks, files and
+  actions inline. On a phone, show a compact back arrow, 22px title and `⋯`
+  menu (holding Files, Map, Open tasks, History and link actions), no per-row
+  `⋯` menus, flat 56px done rows and an 8px progress bar; a quiet run centers
+  a 44px agent square with a 16px corner tool mark, "Quiet for <age>", the last
+  checkpoint quote, and stacked 48px primary CTA ("Copy a prompt for <agent>"
+  for the sponsor, "Ask <sponsor>" for teammates, none for viewers) with "See
+  the steps". Urgent waiting requests sit above the steps.
+  The Canvas map view remains selectable from the view switch (and phone `⋯`
+  menu). A solid road runs through the completed chapter stations to Now. The
+  dashed road continues through Next to the pier. A station has a one-line icon
+  in a quiet round, a headline and its dates. Failed checks use the check's own
+  mark. Now gives the chapter headline and working, waiting and failed rows.
+  Short windows show two rows, with waiting and failed first, and a count
+  opens Work. Next names the steps that fit and a count opens Plan. The finish
+  keeps its due date and check marks. The pier is the view's one illustration.
+  A task uses the same road, with a checkpoint at each station and Latest files
+  at the end. Show up to three file covers, dash drafts and group supporting
+  files under their count. Pending proposals belong on the shelf. Done ends the
+  road with two bars, Failed breaks the bars and Canceled strikes them. Earlier
+  checkpoints share a named station when they cannot fit, with one accessible
+  strip tick per checkpoint. Now keeps the last-change time and up to three
+  child strips sit beneath the road.
 - **Goal road levels.** Overview fits the whole road, alternates its
   captions and folds the oldest stations into a count that opens
   Earlier chapters in Outline. Chapters is the default and gives one
@@ -1602,18 +1622,19 @@ here.
   phones. Update the working clock once a minute and keep the other time
   labels fixed.
 - **ChapterSpine.** Track chapters in reading order and align the across
-  cells with the lanes. Identify the live chapter with Now
-  and a dashed continuation. Show the latest phase first in narrow layouts,
-  with its details and live clock, followed by compact summaries of prior
-  phases. Use a sentence trail in notifications. State the final outcome in
-  words and gather long earlier histories under a disclosure.
+  cells with the lanes. Identify the live chapter with Now and a dashed
+  continuation. In the down variant, show quiet one-line closed rows newest
+  first, marking failed phases with "Failed" in danger color. Use a sentence
+  trail in notifications. State the final outcome in words and gather long
+  earlier histories under a disclosure.
 - **UpdateCard.** On goal pages and in widgets, show the derived goal state
   first. When the reported state differs, attribute it to the agent beside
-  the derived state and keep any explanation below the full quotation. Show
-  the next due date. An overdue update keeps the derived state and names
-  who owed it and when. A goal awaiting its first update shows a dashed slot
-  with the assignee and due date. History puts the next due date above dated
-  reports, newest first, or follows the latest update with earlier reports.
+  the derived state and keep any explanation below the full quotation. Pair
+  agent authors with their tool mark. Show the next due date. An overdue
+  update keeps the derived state and names who owed it and when. A goal
+  awaiting its first update shows a dashed slot with the assignee and due date.
+  History puts the next due date above dated reports, newest first, or follows
+  the latest update with earlier reports.
 - **Navigation.** Current AppShell sidebar and SettingsNav items use a raised
   sheet with `on-surface` text and muted icon. Member views use the "People N /
   Agents N" segmented switch. Inside a space on a phone, show Overview, Goals,
@@ -1646,11 +1667,16 @@ here.
   actions with a confirmation and Undo in the same bar. On a phone,
   selection mode replaces the header and tabs with Cancel, the count and
   Select all at the top, and labeled actions at the bottom.
-- **GroupedList.** Omit empty groups. Closed groups show their count (such as
-  "Planned 3"). One list holds one kind of thing; what waits stands above as
-  its own group. Rows are one line, same height (44px; 56px for goals, spaces,
-  rows with a button and phone rows), ending in `…`, with wait time at the end
-  once over a day.
+- **GroupedList.** Omit empty groups (except when a `sheet` group carries a
+  continuation or retry footer). The `sheet` variant keeps urgent open groups
+  under fixed 36px `surface-sunken` bands (no 3-row overflow hiding), puts the
+  orange attention pill only on "Waiting on you", keeps `footer` controls
+  outside row counts, and renders closed groups ("Planned 3", "Done 12") as
+  flat disclosure rows. One list holds one kind of thing; what waits stands
+  above as its own group. `GroupedListRow` renders one line, same height
+  (44px desktop; 56px phone), mark 18px, title keeping at least 45% before
+  optional facts drop, ending in `…`, with wait time at the end once over a
+  day.
 - **SortableList.** Reorder with pointer, touch or keyboard (Space to pick up
   or drop, Up/Down to move, Escape to cancel). Home and Overview "Edit
   layout" holds one list: toggle cards on or off and drag to reorder (all
@@ -2007,6 +2033,21 @@ components:
   kind-mark: {size: 28px}
   kind-mark-badge: {size: 18px}
   kind-mark-icon: {size: 10px}
+  display-menu-popover: {width: 310px}
+  queue-row-compact: {height: 56px, padding: 8px}
+  queue-row-tile: {size: 32px}
+  queue-row-badge: {size: 16px}
+  queue-row-dot: {size: 7px}
+  request-pane-column: {width: 520px}
+  request-pane-top: {padding: 36px}
+  request-pane-foot: {height: 24rem}
+  request-pane-question: {size: 26px}
+  request-pane-question-long: {size: 22px}
+  request-pane-badge: {size: 18px}
+  request-pane-badge-glyph: {size: 12px}
+  answer-options-gap: {size: 10px}
+  answer-options-badge: {size: 12px}
+  answer-options-badge-glyph: {size: 8px}
   request-pane-phone: {width: 390px}
   request-pane-action-phone: {height: 48px}
   queue-row-undo: {width: 48px}
@@ -2494,6 +2535,9 @@ components:
   scan-notice-story-run-border: {size: 1.5px}
   file-thumbnail: {width: 4, height: 3}
   file-thumbnail-draft: {width: 1.5px}
+  file-upload-row: {height: 56px}
+  file-upload-glyph: {size: 36px}
+  file-upload-bar: {height: 3px}
   file-tile-row: {height: 52px}
   file-tile-pin: {size: 14px}
   file-tile-supporting-fade: {size: 200ms}
@@ -3309,7 +3353,7 @@ components:
   settings-layout-page-wide: {width: 880px}
   page-column-record: {width: 1120px}
   page-column-task: {width: 640px}
-  page-column-task-result: {width: 680px}
+  page-column-task-result: {width: 640px}
   page-column-task-wide: {width: 1108px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
@@ -3342,6 +3386,7 @@ components:
   provider-mark-member-story: {width: 320px}
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
+  confirm-dialog-reading: {width: 560px}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}

@@ -1172,6 +1172,116 @@ function canceledReasonRows(
   return rows;
 }
 
+export function failedActivityCount(
+  t: Translate,
+  content?: FailedContent,
+  headingLevel: 2 | 3 = 2,
+): number {
+  return content ? failedReasonRows(t, content, headingLevel).length : 0;
+}
+
+/** Failure details rendered inside the single closed Activity fold on desktop. */
+export function FailedActivityDetails({
+  view,
+  content,
+}: {
+  view: TaskView;
+  content?: FailedContent;
+}) {
+  const t = useTranslations();
+  if (!content) return null;
+  const rows = failedReasonRows(t, content, underTitle(view));
+  if (!rows.length) return null;
+  return <ReasonRows rows={rows} />;
+}
+
+function nowBodyFlags(view: TaskView, content?: NowContent) {
+  if (!content) return null;
+  const { scene } = view;
+  const canCopy =
+    Boolean(view.quietPrompt) && (!view.phone || Boolean(scene.ask));
+  const askQuiet =
+    Boolean(content.quietPrompt) &&
+    view.canAct &&
+    !view.isSponsor &&
+    Boolean(view.onAskSponsor);
+  const historyChapter = outlineChapter(view);
+  const hasOutline =
+    historyChapter !== undefined || Boolean(content.chapters?.length);
+  const liveHref =
+    view.layout === "page" && !view.embedded
+      ? sceneRouteHref(view.webBase ?? "", view, "task_live", view.taskKey)
+      : undefined;
+  const asked = content.waitingFor && scene.ask;
+  const sentence = Boolean(asked || content.headline);
+  const canSuggest =
+    view.canAct &&
+    (Boolean(view.onSuggest) || Boolean(content.suggestions?.length));
+  const drafts = content.drafts ?? [];
+  const hasFigure = Boolean(
+    content.emails || content.steps || content.looking?.length,
+  );
+  const hasResultSoFar = Boolean(
+    content.result || content.notices?.length || drafts.length > 0,
+  );
+  const hasAny =
+    sentence ||
+    hasFigure ||
+    hasOutline ||
+    Boolean(liveHref) ||
+    canCopy ||
+    Boolean(view.quietSponsor) ||
+    askQuiet ||
+    canSuggest ||
+    hasResultSoFar;
+  return {
+    hasAny,
+    sentence,
+    hasFigure,
+    hasOutline,
+    liveHref: Boolean(liveHref),
+    canCopy,
+    quietSponsor: Boolean(view.quietSponsor),
+    askQuiet,
+    canSuggest,
+    draftsCount: drafts.length,
+    hasResultSoFar,
+    suggestionsCount: content.suggestions?.length ?? 0,
+  };
+}
+
+export function hasNowBody(view: TaskView, content?: NowContent): boolean {
+  return Boolean(nowBodyFlags(view, content)?.hasAny);
+}
+
+/** Counts visible items rendered inside Activity when there are no checkpoints yet. */
+export function nowActivityCount(view: TaskView, content?: NowContent): number {
+  const flags = nowBodyFlags(view, content);
+  if (!flags?.hasAny) return 0;
+  return (
+    Number(flags.sentence) +
+    Number(flags.hasFigure) +
+    Number(flags.hasOutline || flags.liveHref) +
+    Number(flags.canCopy || flags.quietSponsor || flags.askQuiet) +
+    (flags.suggestionsCount > 0
+      ? flags.suggestionsCount
+      : Number(flags.canSuggest)) +
+    (flags.draftsCount > 0 ? flags.draftsCount : Number(flags.hasResultSoFar))
+  );
+}
+
+/** Working status, live view action, suggestion box, and drafts tucked into Activity while a question waits. */
+export function NowActivityDetails({
+  view,
+  content,
+}: {
+  view: TaskView;
+  content?: NowContent;
+}) {
+  if (!hasNowBody(view, content)) return null;
+  return <NowView view={view} content={content} />;
+}
+
 export function FailedView({
   view,
   content,
@@ -1184,12 +1294,10 @@ export function FailedView({
   retry?: ReactNode;
 }) {
   const t = useTranslations();
-  const [shown, setShown] = useState(false);
   const [manual, setManual] = useState<string>();
   const [manualAttempt, setManualAttempt] = useState(0);
   if (!content && !phoneFull) return null;
   const failure = content?.expired ? undefined : content?.failure;
-  const rows = content ? failedReasonRows(t, content, underTitle(view)) : [];
   const prompt =
     view.decisionAsk?.kind === "prompt" ? view.decisionAsk.prompt : undefined;
   const reporter = content ? failureReporter(view.scene, content) : undefined;
@@ -1240,7 +1348,7 @@ export function FailedView({
       />
     );
   }
-  if (!content || (!failure && rows.length === 0)) return null;
+  if (!content || !failure) return null;
   const showFailedCard = !view.phone && Boolean(failure) && Boolean(prompt);
   const hint =
     prompt?.hint ||
@@ -1255,12 +1363,10 @@ export function FailedView({
         <section className={css.failedCard} data-failed-card="">
           {reporter && (
             <div className={css.failedCardHead}>
-              <Mark name={reporter} size="sm" />
+              <Mark name={reporter} harness={reporterHarness} size="lg" />
               <span>
-                {t.rich("web.tasks.taskPage.agentReportsFailed", {
-                  agent: () => (
-                    <Name name={reporter} harness={reporterHarness} />
-                  ),
+                {t.rich("web.tasks.taskPage.agentSays", {
+                  agent: () => <Name name={reporter} />,
                 })}
               </span>
             </div>
@@ -1281,34 +1387,16 @@ export function FailedView({
                 setManual(result === "failed" ? prompt.text : undefined);
                 if (result === "failed") {
                   setManualAttempt((attempt) => attempt + 1);
-                  setShown(true);
                 }
               }}
             />
-            <Button
-              size="lg"
-              variant="secondary"
-              aria-expanded={shown}
-              onClick={() => {
-                setShown(!shown);
-              }}
-            >
-              {t(
-                shown
-                  ? "web.tasks.taskPage.hidePrompt"
-                  : "web.tasks.taskPage.showPrompt",
-              )}
-            </Button>
           </div>
-          {manual === prompt.text ? (
+          {manual === prompt.text && (
             <ManualCopy
               key={manualAttempt}
-              hidden={!shown}
               label={t("web.tasks.taskPage.taskPromptCopyFallback")}
               value={prompt.text}
             />
-          ) : (
-            shown && <p className={css.failedCardPrompt}>{prompt.text}</p>
           )}
         </section>
       ) : (
@@ -1320,14 +1408,6 @@ export function FailedView({
             failure
           />
         )
-      )}
-      {rows.length > 0 && (
-        <TaskFold
-          label={t("web.tasks.taskPage.whatHappenedTab")}
-          count={rows.length}
-        >
-          <ReasonRows rows={rows} />
-        </TaskFold>
       )}
     </div>
   );

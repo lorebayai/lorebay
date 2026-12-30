@@ -23,6 +23,60 @@
   min-width: 0;
 }
 
+.activityList.newForYou .day {
+  position: static;
+  padding: var(--space-xs) 0;
+  border-block-end: 0;
+}
+
+.activityList.newForYou .activityRow {
+  position: relative;
+  grid-template-columns: var(--queue-row-tile-size) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "actor sentence time"
+    "actor context context";
+  padding-inline: var(--space-sm);
+}
+
+.activityList.newForYou .activityDot {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: calc(-1 * var(--queue-row-dot-size) - 6px);
+  translate: 0 -50%;
+}
+
+.activityList.newForYou .activityRow:has(+ .activityRow)::after {
+  inset-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + var(--space-xs)
+  );
+}
+
+.activityList.newForYou .showAll {
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + var(--space-xs)
+  );
+}
+
+[data-phone] .activityList.newForYou .activityRow {
+  grid-template-columns: var(--queue-row-tile-size) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "actor sentence time"
+    "actor context context";
+  padding-inline: 0;
+}
+
+[data-phone] .activityList.newForYou .activityDot {
+  inset-inline-start: calc(-1 * var(--queue-row-dot-size) - 4px);
+}
+
+[data-phone] .activityList.newForYou .activityRow:has(+ .activityRow)::after {
+  inset-inline-start: 0;
+}
+
+[data-phone] .activityList.newForYou .showAll {
+  padding-inline-start: calc(var(--queue-row-tile-size) + var(--space-xs));
+}
+
 .day {
   display: flex;
   align-items: baseline;
@@ -44,15 +98,25 @@
 }
 
 .showAll {
-  display: grid;
-  justify-items: center;
-  padding-block: var(--space-sm);
+  display: flex;
+  justify-content: flex-start;
+  padding-block: var(--space-2xs);
+  padding-inline-start: calc(
+    var(--queue-row-dot-size) + var(--space-xs) + var(--queue-row-tile-size) +
+      var(--space-sm)
+  );
 }
 
-@media (width <= 640px) {
-  .showAll {
-    justify-items: stretch;
-  }
+.showAll[data-phone] {
+  padding-inline-start: calc(
+    var(--queue-row-tile-size) + var(--space-sm) + 4px
+  );
+}
+
+.showAllButton {
+  color: var(--color-on-surface-muted);
+  font-weight: 500;
+  padding-inline: 0;
 }
 
 .activityRows {
@@ -65,11 +129,34 @@
   position: relative;
   display: grid;
   align-items: center;
-  column-gap: var(--space-sm);
+  column-gap: var(--space-xs);
   padding-inline: var(--space-sm);
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  border-block-end: 0;
+  border-radius: var(--radius-lg);
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.activityRow:has(+ .activityRow)::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(
+    var(--queue-row-dot-size) + var(--space-xs) + var(--queue-row-tile-size) +
+      var(--space-sm) + var(--space-xs)
+  );
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  pointer-events: none;
+}
+
+.activityRow[data-selected]::after,
+.activityRow:has(+ .activityRow[data-selected])::after {
+  content: none;
+}
+
+.activityRow[data-phone]:has(+ .activityRow)::after {
+  inset-inline-start: 0;
 }
 
 .activityRow:hover {
@@ -80,6 +167,10 @@
   background: var(--color-primary-subtle);
 }
 
+.activityRow[data-selected] .compactTile {
+  --tile-fill: var(--color-surface-raised);
+}
+
 .activityRow[data-unread] .activitySentence {
   color: var(--color-on-surface);
   font-weight: 600;
@@ -87,13 +178,21 @@
 
 .activityDot {
   grid-area: dot;
-  width: 6px;
-  height: 6px;
+  inline-size: var(--queue-row-dot-size);
+  block-size: var(--queue-row-dot-size);
   border-radius: var(--radius-full);
 }
 
 .activityRow[data-unread] .activityDot {
   background: var(--color-primary);
+}
+
+.waitingDotOnly {
+  inline-size: var(--queue-row-dot-size);
+  block-size: var(--queue-row-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  flex: none;
 }
 
 .indexItem:hover,
@@ -162,11 +261,25 @@
   content: "";
 }
 
-.activityWhen {
+.activityEnd {
   grid-area: time;
   justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.activityWhen,
+.activityKindTag {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.activityKindTag {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
 }
 
 .activityTrigger {
@@ -196,22 +309,85 @@
   pointer-events: auto;
 }
 
-.activityRow:has(.activityRead):is(:hover, :focus-within) .activityWhen {
+.activityRow:has(.activityRead):is(:hover, :focus-within)
+  :is(.activityWhen, .activityEnd) {
   opacity: 0;
 }
 
 .activityList .activityRow {
-  grid-template-columns: 6px 28px minmax(0, 1fr) auto;
+  grid-template-columns:
+    var(--queue-row-dot-size) var(--queue-row-tile-size) minmax(0, 1fr)
+    auto;
   grid-template-areas:
     "dot actor sentence time"
     "dot actor context context";
   grid-template-rows: auto auto;
   align-content: center;
   align-items: center;
-  column-gap: var(--space-sm);
-  row-gap: 2px;
-  min-block-size: max(60px, 2.5rem);
-  block-size: max(60px, 2.5rem);
+  column-gap: var(--space-xs);
+  row-gap: 0;
+  min-block-size: var(--queue-row-compact-height);
+  padding-block: var(--queue-row-compact-padding);
+}
+
+.compactMark,
+.cardMark {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+
+.compactMark {
+  inline-size: var(--queue-row-tile-size);
+  block-size: var(--queue-row-tile-size);
+}
+
+.compactTile {
+  inline-size: var(--queue-row-tile-size);
+  block-size: var(--queue-row-tile-size);
+}
+
+.cardMark {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+}
+
+.cardTile {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+}
+
+.compactToolBadge,
+.cardToolBadge {
+  position: absolute;
+  inset-block-end: -3px;
+  inset-inline-end: -4px;
+  display: grid;
+  place-items: center;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+}
+
+.compactToolBadge {
+  inline-size: var(--queue-row-badge-size);
+  block-size: var(--queue-row-badge-size);
+}
+
+.cardToolBadge {
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.compactToolGlyph {
+  inline-size: 11px;
+  block-size: 11px;
+}
+
+.cardToolGlyph {
+  inline-size: 12px;
+  block-size: 12px;
 }
 
 .activityList .activityRow[data-task-request] {
@@ -271,27 +447,48 @@
   background: var(--color-surface-hover);
 }
 
+.activityChevron {
+  color: var(--color-on-surface-subtle);
+  flex: none;
+}
+
 [data-phone] .activityList .activityRow {
+  grid-template-columns:
+    var(--queue-row-dot-size) var(--queue-row-tile-size) minmax(0, 1fr)
+    auto;
+  grid-template-areas:
+    "dot actor sentence time"
+    "dot actor context context";
+  grid-template-rows: auto auto;
   block-size: auto;
-  min-block-size: max(60px, 2.5rem);
-  padding-block: var(--space-sm);
+  min-block-size: var(--queue-row-compact-height);
+  padding: var(--queue-row-compact-padding) var(--space-xs);
 }
 
 [data-phone]
   .activityList
   .activityRow
-  > :is(.activityDot, .activityMark, .activitySentence, .activityWhen) {
-  align-self: start;
+  > :is(.activityDot, .activityMark, .activitySentence, .activityEnd) {
+  grid-row: 1;
+  align-self: center;
 }
 
-[data-phone] .activityList .activityDot {
-  margin-block-start: calc((1lh - 6px) / 2);
+[data-phone] .activityList .activityRow:has(.activityContext) > .activityMark,
+[data-phone] .activityList .activityRow:has(.activityContext) > .activityDot {
+  grid-row: 1 / -1;
+}
+
+[data-phone] .activityList .activityRow .activitySentence {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .activityList .activityRow[data-task-request] .activitySpace,
 [data-phone] .activityList .activityRow[data-task-title] .activitySpace {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .activityKind,
@@ -382,15 +579,14 @@
 
 [data-phone] .activityRow {
   block-size: auto;
-  padding-block: var(--space-xs);
-  padding-inline: var(--space-2xs);
+  padding-block: var(--queue-row-compact-padding);
+  padding-inline: var(--space-xs);
 }
 
 [data-phone] .activityRow .activitySentence {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 [data-phone] .activityRow .activityContext {

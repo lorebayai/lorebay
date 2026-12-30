@@ -129,6 +129,7 @@ const AGENT_WRITES: &[&str] = &[
     "answer_request",
     "decline_request",
     "verify_task",
+    "suggest_task",
     "add_checkpoint",
     "ask_approval",
     "ask_question",
@@ -519,6 +520,7 @@ pub(super) fn person_body(operation: &str, fixture: &TwoTenants, target: &Target
         "AddMember" => json!({"person":fixture.bob.username,"role":"viewer"}),
         "ChangeMember" => json!({"role":"contributor"}),
         "RemoveAgent" => json!({"confirm":true}),
+        "SuggestTask" => json!({"words":"Consider a smaller change"}),
         "AskSponsor" => json!({"words":"Is work continuing?"}),
         "CancelTask" => json!({"confirm":true,"reason":"Changed direction"}),
         "SubmitPersonRequest" => {
@@ -803,6 +805,7 @@ macro_rules! __archived_write_cases {
         $crate::__archived_write_cases! {
             AcceptTask => Refused(Case("archived_accept_task")),
             AddAccountEvent => Unscoped("operates outside a single space"),
+            SuggestTask => Refused(Case("archived_suggest_task")); held,
             AddCheckpoint => Refused(Case("archived_add_checkpoint")),
             AddComment => Refused(Case("archived_AddComment")),
             AddExportContents => Allowed(Library("create_export_saves_space_zip_for_owner")),
@@ -928,6 +931,7 @@ macro_rules! __archived_write_cases {
             OkAgent => Refused(Case("archived_OkAgent")),
             PassPersonRequest => Refused(Library("tenants archive scenario")),
             ProposePersonalContext => Refused(Case("archived_propose_personal_context")),
+            RecordSuggestionPickup => Allowed(Library("suggestions::suggest_task_delivers_in_order_and_records_pickup")),
             RecordRequestPickup => Refused(Library("tenants archive scenario")),
             RecordKnowledgeReads => Refused(Library("knowledge_health archive scenario")),
             MarkRequestOpened => Refused(Library("tenants archive scenario")),

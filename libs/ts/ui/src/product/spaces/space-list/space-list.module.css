@@ -378,6 +378,13 @@
   background: var(--color-surface-raised);
   border-radius: 50%;
 }
+
+.agentTile[data-tile-size="sm"] .tileHarness {
+  inset-block-end: -3px;
+  inset-inline-end: -4px;
+  transform: scale(0.75);
+  transform-origin: center;
+}
 .stack,
 .field,
 .panel {

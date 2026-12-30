@@ -3,11 +3,11 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { TaskFold } from "../tasks-list/task-fold";
-import { DetailsTab } from "./details-tab";
+import { DetailsTab, EarlierVerdictsFold } from "./details-tab";
 import { History } from "./history/history";
-import { PriorVerdict } from "./prior-verdict";
+import { AsksCount } from "./result-page";
 import { Facts } from "./task-facts";
 import { TaskFilesTab } from "./task-files-tab";
 import type { TaskView } from "./use-task";
@@ -18,9 +18,13 @@ import css from "./page.module.css";
 export function TaskFolds({
   view,
   includeDetails = true,
+  activityExtra,
+  activityExtraCount = 0,
 }: {
   view: TaskView;
   includeDetails?: boolean;
+  activityExtra?: ReactNode;
+  activityExtraCount?: number;
 }) {
   const t = useTranslations();
   const [filesOpen, setFilesOpen] = useState(false);
@@ -53,7 +57,6 @@ export function TaskFolds({
   const hasFiles = view.files.length > 0;
   const canAddOnly = !hasFiles && Boolean(view.adding?.onChoose);
   const showFiles = hasFiles || (view.adding?.rows.length ?? 0) > 0;
-  const hasEarlierVerdicts = view.earlierVerdicts.length > 0;
   const hasEarlierVersions = choices.length > 1;
   const subtaskCount = view.content.subtasks?.items.length ?? 0;
   const hasMoreSubtasks = Boolean(view.content.subtasks?.more);
@@ -150,86 +153,86 @@ export function TaskFolds({
           </TaskFold>
         </div>
       )}
-      {hasEarlierVerdicts && (
-        <TaskFold
-          label={t("web.tasks.taskReview.earlierVerdicts")}
-          count={view.earlierVerdicts.length}
-        >
-          <div className={css.foldBody}>
-            {view.earlierVerdicts.map((record) => (
-              <PriorVerdict
-                key={
-                  record.id ?? `${String(record.version)}-${record.at ?? ""}`
-                }
-                record={record}
-                buttonSize={view.buttonSize}
-                onNotMe={view.takeBackVerdict(record.id)}
-                notMePending={view.pendingTakeBackVerdictId === record.id}
-              />
-            ))}
-          </div>
-        </TaskFold>
-      )}
-      {historyCount > 0 && history && latestChapterNumber !== undefined && (
+      <EarlierVerdictsFold view={view} />
+      {(Boolean(activityExtra) ||
+        (historyCount > 0 && history && latestChapterNumber !== undefined)) && (
         <div ref={activityRef}>
           <TaskFold
             label={t("web.tasks.taskPage.activityLabel")}
-            count={historyCount}
+            count={
+              historyCount > 0
+                ? historyCount
+                : activityExtraCount > 0
+                  ? activityExtraCount
+                  : undefined
+            }
             open={historyOpen}
             onOpenChange={setHistoryOpen}
           >
             <div className={css.foldBody}>
-              {view.scene.headline && (
-                <p className={css.headline}>
-                  <q dir="auto">{view.scene.headline}</q>
-                </p>
+              {activityExtra && (
+                <div className={css.activitySection}>{activityExtra}</div>
               )}
-              <History
-                view={
-                  view.historyPage
-                    ? {
-                        ...view,
-                        historyPage: {
-                          ...view.historyPage,
-                          onMore: () => {
-                            if (
-                              effectiveActivityChapter !== undefined &&
-                              effectiveActivityChapter === latestChapterNumber
-                            ) {
-                              setActivityChapter(effectiveActivityChapter);
-                              setBoundaryWait({
-                                last: effectiveActivityChapter,
-                                length: history.length,
-                              });
+              {historyCount > 0 &&
+                history &&
+                latestChapterNumber !== undefined && (
+                  <>
+                    {!activityExtra && view.scene.headline && (
+                      <p className={css.headline}>
+                        <q dir="auto">{view.scene.headline}</q>
+                      </p>
+                    )}
+                    <History
+                      view={
+                        view.historyPage
+                          ? {
+                              ...view,
+                              historyPage: {
+                                ...view.historyPage,
+                                onMore: () => {
+                                  if (
+                                    effectiveActivityChapter !== undefined &&
+                                    effectiveActivityChapter ===
+                                      latestChapterNumber
+                                  ) {
+                                    setActivityChapter(
+                                      effectiveActivityChapter,
+                                    );
+                                    setBoundaryWait({
+                                      last: effectiveActivityChapter,
+                                      length: history.length,
+                                    });
+                                  }
+                                  view.historyPage?.onMore();
+                                },
+                              },
                             }
-                            view.historyPage?.onMore();
-                          },
-                        },
+                          : view
                       }
-                    : view
-                }
-                chapters={history}
-                request={
-                  effectiveActivityChapter === undefined
-                    ? undefined
-                    : {
-                        chapter: effectiveActivityChapter,
-                        token: 0,
+                      chapters={history}
+                      request={
+                        effectiveActivityChapter === undefined
+                          ? undefined
+                          : {
+                              chapter: effectiveActivityChapter,
+                              token: 0,
+                            }
                       }
-                }
-                onSelectChapter={(chapter) => {
-                  setBoundaryWait(undefined);
-                  setActivityChapter(chapter);
-                }}
-                onClose={() => {
-                  setHistoryOpen(false);
-                  requestAnimationFrame(() => {
-                    activityRef.current
-                      ?.querySelector<HTMLButtonElement>("button")
-                      ?.focus();
-                  });
-                }}
-              />
+                      onSelectChapter={(chapter) => {
+                        setBoundaryWait(undefined);
+                        setActivityChapter(chapter);
+                      }}
+                      onClose={() => {
+                        setHistoryOpen(false);
+                        requestAnimationFrame(() => {
+                          activityRef.current
+                            ?.querySelector<HTMLButtonElement>("button")
+                            ?.focus();
+                        });
+                      }}
+                    />
+                  </>
+                )}
             </div>
           </TaskFold>
         </div>
@@ -247,6 +250,13 @@ export function TaskFolds({
                   {view.notMeError}
                 </Notice>
               )}
+              {(view.scene.kind === "result" ||
+                view.scene.kind === "delivered") &&
+                Boolean(view.reading?.places.length) && (
+                  <div className={css.detailsAsks}>
+                    <AsksCount view={view} />
+                  </div>
+                )}
               <Facts view={view} />
               <TaskStateDetails view={view} />
               <DetailsTab view={view} />

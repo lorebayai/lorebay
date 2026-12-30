@@ -93,6 +93,7 @@ use crate::{
     space_members::remove,
     tasks::list,
     tasks::list_namespace,
+    tasks::suggest,
     tasks::create,
     tasks::read,
     tasks::read_by_id,

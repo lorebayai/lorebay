@@ -84,7 +84,7 @@ fn short_link() -> TableCreateStatement {
         .col(text(ShortLink::Kind))
         .check((
             "short_link_kind_check",
-            Expr::col(ShortLink::Kind).is_in(["c", "f", "g", "k", "r", "s", "t", "u"]),
+            Expr::col(ShortLink::Kind).is_in(["c", "f", "g", "k", "n", "r", "s", "t", "u"]),
         ))
         .to_owned()
 }
@@ -116,6 +116,7 @@ fn space() -> TableCreateStatement {
         .col(big_integer(Space::NextKnowledgeNumber).default(1))
         .col(big_integer(Space::NextAgentFileNumber).default(1))
         .col(big_integer(Space::NextPersonRequestNumber).default(1))
+        .col(big_integer(Space::NextSuggestionNumber).default(1))
         .col(timestamp_with_time_zone(Space::CreatedAt))
         .col(timestamp_with_time_zone(Space::UpdatedAt))
         .col(text(Space::State).default("active"))

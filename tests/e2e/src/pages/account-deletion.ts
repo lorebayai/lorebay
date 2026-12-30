@@ -8,16 +8,24 @@ export class AccountDeletionPage {
     await this.page.goto(link);
     await expect(
       this.page.getByRole("heading", {
-        name: "Delete your account",
+        name: "Delete your account?",
         exact: true,
       }),
     ).toBeVisible();
   }
 
+  async expectSummary(): Promise<void> {
+    await expect(
+      this.page.getByText(
+        /Access ends now\. Personal data is deleted later, for good\./u,
+      ),
+    ).toBeVisible();
+  }
+
   async confirm(value: string): Promise<void> {
-    await this.page.getByLabel(/^Type your (email|username)/u).fill(value);
+    await this.page.getByLabel(/^Your (email|username)/u).fill(value);
     await this.page
-      .getByRole("button", { name: "Delete my account", exact: true })
+      .getByRole("button", { name: "Delete account", exact: true })
       .click();
   }
 
