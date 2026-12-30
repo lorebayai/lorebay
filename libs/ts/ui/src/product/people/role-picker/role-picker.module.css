@@ -372,24 +372,71 @@
   color: var(--color-on-surface-muted);
 }
 
-.inviteRole.inviteRole,
+.inviteRole,
 .inviteFact {
-  display: flex;
-  justify-content: space-between;
-  inline-size: 100%;
-  gap: var(--space-xs);
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) var(--space-md);
+  align-items: center;
+  gap: 0 var(--space-xs);
+  min-block-size: var(--space-2xl);
 }
 
-.inviteRole > :first-child,
-.inviteRole > :first-child > :first-child {
-  flex: 1;
+.inviteRole {
+  inline-size: 100%;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  touch-action: manipulation;
+  cursor: pointer;
 }
 
-.inviteRoleLabel {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-xs);
-  inline-size: 100%;
+.inviteRole:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .inviteRole:hover {
+    background: var(--color-surface-hover);
+    box-shadow:
+      calc(-1 * var(--space-2xs)) 0 0 var(--color-surface-hover),
+      var(--space-2xs) 0 0 var(--color-surface-hover);
+  }
+}
+
+.inviteRole:active {
+  opacity: 0.6;
+}
+
+.inviteFact {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.inviteLabel {
+  font: var(--type-label-md);
+}
+
+.inviteValue {
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  overflow-wrap: anywhere;
+}
+
+.invite[data-variant="phone"] :is(.inviteRole, .inviteFact) {
+  grid-template-columns: minmax(0, 1fr) var(--space-md);
+  align-content: center;
+  min-block-size: var(--settings-phone-row-height);
+}
+
+.invite[data-variant="phone"] .inviteValue {
+  grid-column: 1;
+}
+
+.invite[data-variant="phone"] .inviteRole svg {
+  grid-area: 1 / 2 / span 2;
 }
 
 .invalidAddress.invalidAddress {

@@ -78,6 +78,10 @@
   color: var(--color-on-surface-muted);
 }
 
+.status {
+  min-inline-size: 0;
+}
+
 .message,
 .hint {
   margin: 0;
@@ -100,15 +104,19 @@
   overflow-wrap: anywhere;
 }
 
+.message[data-mark="free"] {
+  color: var(--color-on-surface-muted);
+}
+
 .message[data-mark="taken"] {
   color: var(--color-danger);
 }
 
 .statusMark {
   flex: none;
-  inline-size: var(--space-2xs);
-  block-size: var(--space-2xs);
-  margin-block-start: var(--space-2xs);
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  margin-block-start: calc((1.125rem - var(--space-xs)) / 2);
   border-radius: var(--radius-full);
   background: var(--color-success);
 }
@@ -125,11 +133,12 @@
   color: var(--color-on-surface-muted);
 }
 
-.field:is([data-state="free"], [data-state="saved"]) .messageIcon {
+:is(.field, .status):is([data-state="free"], [data-state="saved"])
+  .messageIcon {
   color: var(--color-primary);
 }
 
-.field[data-state="checking"] .message {
+:is(.field, .status)[data-state="checking"] .message {
   color: var(--color-on-surface-muted);
 }
 
@@ -183,7 +192,7 @@
   font-size: var(--slug-field-touch-size);
 }
 
-.field[data-variant="split"] .suggestion {
+:is(.field, .status)[data-variant="split"] .suggestion {
   min-block-size: var(--space-row-table);
   padding-inline: var(--space-xs);
 }
@@ -207,7 +216,7 @@
 
 @media (pointer: coarse) {
   .box,
-  .field[data-variant="split"] .suggestion {
+  :is(.field, .status)[data-variant="split"] .suggestion {
     min-block-size: var(--space-target-touch);
   }
 

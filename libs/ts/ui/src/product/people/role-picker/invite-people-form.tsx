@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { ChevronDown } from "lucide-react";
+import { Icon } from "../../../icon";
 import { useId, type ReactNode } from "react";
 import { Button } from "../../../primitives/button";
 import { Field, FieldLabel } from "../../../primitives/field";
@@ -215,50 +216,51 @@ export function InvitePeopleForm({
             />
           </TokenInput>
         </Field>
-        <Menu presentation={variant === "phone" ? "sheet" : "popover"}>
-          <MenuTrigger
-            render={
-              <Button
-                variant="ghost"
-                trailingIcon={ChevronDown}
-                className={styles.inviteRole}
-              />
-            }
-          >
-            <span className={styles.inviteRoleLabel}>
-              <span>{t("ui.people.invitePeopleForm.role")}</span>{" "}
-              <span>{roleLabel(roles, role)}</span>
-            </span>
-          </MenuTrigger>
-          <MenuContent
-            aria-label={t("ui.people.invitePeopleForm.role")}
-            align="end"
-          >
-            <MenuRadioGroup
-              value={role}
-              onValueChange={(id) => {
-                if (id) onRoleChange(id);
-              }}
+        <div>
+          <Menu presentation={variant === "phone" ? "sheet" : "popover"}>
+            <MenuTrigger
+              render={<button type="button" className={styles.inviteRole} />}
             >
-              {roles.map((option) => (
-                <MenuRadioItem
-                  key={option.id}
-                  value={option.id}
-                  label={option.label}
-                >
-                  <RoleDetails option={option} />
-                  <MenuItemIndicator />
-                </MenuRadioItem>
-              ))}
-            </MenuRadioGroup>
-          </MenuContent>
-        </Menu>
-        {startingSpace && (
-          <div className={styles.inviteFact}>
-            {t("ui.people.invitePeopleForm.startsIn")}{" "}
-            <bdi>{startingSpace}</bdi>
-          </div>
-        )}
+              <span className={styles.inviteLabel}>
+                {t("ui.people.invitePeopleForm.role")}
+              </span>{" "}
+              <span className={styles.inviteValue}>
+                {roleLabel(roles, role)}
+              </span>
+              <Icon icon={ChevronDown} />
+            </MenuTrigger>
+            <MenuContent
+              aria-label={t("ui.people.invitePeopleForm.role")}
+              align="end"
+            >
+              <MenuRadioGroup
+                value={role}
+                onValueChange={(id) => {
+                  if (id) onRoleChange(id);
+                }}
+              >
+                {roles.map((option) => (
+                  <MenuRadioItem
+                    key={option.id}
+                    value={option.id}
+                    label={option.label}
+                  >
+                    <RoleDetails option={option} />
+                    <MenuItemIndicator />
+                  </MenuRadioItem>
+                ))}
+              </MenuRadioGroup>
+            </MenuContent>
+          </Menu>
+          {startingSpace && (
+            <div className={styles.inviteFact}>
+              <span className={styles.inviteLabel}>
+                {t("ui.people.invitePeopleForm.startsIn")}
+              </span>{" "}
+              <bdi className={styles.inviteValue}>{startingSpace}</bdi>
+            </div>
+          )}
+        </div>
       </div>
       <div className={styles.inviteActions}>
         {footerNotice != null && (

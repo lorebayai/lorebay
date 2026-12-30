@@ -87,6 +87,11 @@ export function SpaceMemberRow({
     work !== undefined && work !== null && work !== false && work !== "";
   const hasEnd =
     end !== undefined && end !== null && end !== false && end !== "";
+  const hasAccessory =
+    accessory !== undefined &&
+    accessory !== null &&
+    accessory !== false &&
+    accessory !== "";
   const endContent =
     hasEnd && tone && typeof end === "string" ? (
       <Dot word={end} tone={tone} />
@@ -152,7 +157,7 @@ export function SpaceMemberRow({
       data-phone={phone || undefined}
       data-selected={selected || undefined}
       data-has-work={hasWork || undefined}
-      data-accessory={accessory != null || undefined}
+      data-accessory={hasAccessory || undefined}
     >
       {href ? (
         <a

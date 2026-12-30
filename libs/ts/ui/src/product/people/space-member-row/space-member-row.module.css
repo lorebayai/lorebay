@@ -61,7 +61,7 @@ span.button {
 }
 
 .column {
-  flex: 0 1 16%;
+  flex: 0.9 1 0;
   min-inline-size: 0;
   overflow: hidden;
   color: var(--color-on-surface-muted);
@@ -97,7 +97,7 @@ span.button {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .button:hover {
+  :is(a, button).button:hover {
     background: var(--color-surface-hover);
   }
 }

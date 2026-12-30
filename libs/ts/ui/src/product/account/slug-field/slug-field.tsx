@@ -477,7 +477,15 @@ export function SlugField({
     renderLayout({
       inputId,
       field,
-      status: statusOutsideField ? statusLine : null,
+      status: statusOutsideField ? (
+        <div
+          className={styles.status}
+          data-variant={variant}
+          data-state={status}
+        >
+          {statusLine}
+        </div>
+      ) : null,
       availableSlug: status === "free" ? slug : undefined,
       save: saveButton,
     })
