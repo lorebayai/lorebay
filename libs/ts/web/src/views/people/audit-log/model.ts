@@ -211,9 +211,7 @@ export function auditActorSentenceName(
   switch (actor.kind) {
     case "person":
     case "token":
-      return actor.person.name
-        ? isolate(t, actor.person.name)
-        : t("web.audit.identity.formerMember");
+      return personName(t, actor.person);
     case "agent":
       return isolate(t, actor.agent.name);
     case "lorebay":

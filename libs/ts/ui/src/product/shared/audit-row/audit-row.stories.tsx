@@ -106,9 +106,9 @@ function Rows({
           sentence={
             <>
               <strong>
-                <bdi>{dana.name}</bdi>, by token <bdi>weekly-report</bdi>,
-              </strong>{" "}
-              planned a task
+                <bdi>{dana.name}</bdi>
+              </strong>
+              , by token <bdi>weekly-report</bdi>, planned a task
             </>
           }
           time="8:15 AM"

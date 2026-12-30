@@ -34,18 +34,32 @@
   inline-size: min(var(--popover-width), calc(100vw - var(--space-lg)));
 }
 
-.popoverFilters,
-.sheetFilters {
+.popoverFilters {
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
 }
 
-.filterField,
+.sheetFilters {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.filterField {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
 .sheetField {
   display: grid;
   gap: var(--space-3xs);
   min-inline-size: 0;
+  padding-block: var(--space-xs);
+}
+
+.sheetField + .sheetField {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
 .filterLabel {
@@ -53,17 +67,27 @@
   font: var(--type-label-sm);
 }
 
+.sheetField .filterLabel {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
 .filterField > button,
-.sheetField > button,
-.popoverRange,
-.sheetRange {
+.popoverRange {
   inline-size: 100%;
   justify-content: space-between;
 }
 
 .sheetField > button,
 .sheetRange {
+  inline-size: 100%;
+  justify-content: space-between;
   min-block-size: var(--space-target-touch);
+  padding-inline: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--color-on-surface-muted);
 }
 
 .popoverRange > span,
@@ -77,10 +101,26 @@
   justify-content: end;
 }
 
+.sheetDone.sheetDone {
+  flex: none;
+  color: var(--color-primary);
+}
+
 .sheetBody {
   display: grid;
-  gap: var(--space-sm);
   min-inline-size: 0;
+}
+
+.sheetResetRow {
+  display: flex;
+  justify-content: center;
+  inline-size: 100%;
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.sheetResetButton {
+  justify-content: center;
 }
 
 .export {
@@ -112,9 +152,9 @@
 
 .dayHeading {
   margin: 0;
-  color: var(--color-on-surface-muted);
+  color: var(--color-on-surface);
   font: var(--type-label-md);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .target {
@@ -199,7 +239,7 @@
   margin: 0;
   color: var(--color-on-surface);
   font: var(--type-headline-md);
-  letter-spacing: var(--type-headline-md-tracking);
+  font-variation-settings: var(--type-headline-md-variation);
 }
 
 .entrySentence {
@@ -211,44 +251,6 @@
 
 .entrySentence :is(strong, b) {
   font-weight: 500;
-}
-
-.entryCard {
-  display: grid;
-  margin: 0;
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-raised);
-  overflow: clip;
-}
-
-.entryDetailRow {
-  display: grid;
-  grid-template-columns:
-    minmax(var(--audit-row-detail-label-width), auto)
-    minmax(0, 1fr);
-  align-items: baseline;
-  gap: var(--space-xs) var(--space-md);
-  min-block-size: var(--audit-row-phone-height);
-  padding: var(--space-sm) var(--space-md);
-}
-
-.entryDetailRow + .entryDetailRow {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
-}
-
-.entryDetailLabel {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-sm);
-}
-
-.entryDetailValue {
-  margin: 0;
-  min-inline-size: 0;
-  color: var(--color-on-surface);
-  font: var(--type-body-md);
-  font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
 }
 
 @container settings-page (width < 30rem) {
@@ -265,7 +267,8 @@
 
 @media (pointer: coarse) {
   .filterTrigger,
-  .exportButton {
+  .exportButton,
+  .sheetDone {
     min-block-size: var(--space-target-touch);
   }
 }

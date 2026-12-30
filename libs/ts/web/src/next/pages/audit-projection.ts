@@ -86,7 +86,7 @@ function projectTarget(
   },
 ): AuditTarget | undefined {
   if (item.kind === "audit_log.exported") return undefined;
-  const { target, space } = item;
+  const { target } = item;
   if (!target) return undefined;
 
   const nav: RouteNavigation = {
@@ -128,11 +128,7 @@ function projectTarget(
 
   const key = target.key || undefined;
   const name = target.name || undefined;
-  const label =
-    name ??
-    (target.kind === "account" ? target.id : undefined) ??
-    space?.name ??
-    undefined;
+  const label = name ?? (target.kind === "account" ? target.id : undefined);
   if (!label && !key && !href) return undefined;
 
   return {

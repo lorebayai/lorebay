@@ -132,8 +132,8 @@ button.trigger:active {
 
 .harnessBadge {
   position: absolute;
-  inset-block-end: -2px;
-  inset-inline-end: -2px;
+  inset-block-end: calc(-1 * var(--space-2xs));
+  inset-inline-end: calc(-1 * var(--space-2xs));
   display: grid;
   place-items: center;
   inline-size: var(--audit-row-badge-size);
@@ -211,12 +211,12 @@ button.trigger:active {
 .details {
   display: grid;
   gap: var(--space-2xs);
-  margin: 0;
-  padding: var(--space-sm) var(--space-md);
-  padding-inline-start: calc(
+  margin: 0 var(--space-md) var(--space-sm);
+  margin-inline-start: calc(
     var(--space-md) + var(--space-control-md) + var(--space-sm)
   );
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
   font: var(--type-body-sm);
 }
@@ -297,7 +297,7 @@ button.trigger:active {
   }
 
   .details {
-    padding-inline-start: var(--space-md);
+    margin-inline-start: var(--space-md);
   }
 
   .detailRow {

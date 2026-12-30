@@ -51,7 +51,10 @@ const events = [
     kind: "member.joined",
     actor: { kind: "agent", agent: { ...quill, sponsor: priya } },
     action: "Joined a space",
-    target: { kind: "object", id: crew.id, name: crew.name, label: crew.name },
+    target: {
+      kind: "agent",
+      agent: { id: quill.id, name: quill.name, harness: quill.harness },
+    },
     space: { id: crew.id, slug: crew.id, name: crew.name },
   },
   {
@@ -149,7 +152,10 @@ const recentAgentEvents: AuditEvent[] = [
     kind: "member.joined",
     actor: { kind: "agent", agent: { ...quill, sponsor: priya } },
     action: "Joined a space",
-    target: { kind: "object", id: ops.id, name: ops.name, label: ops.name },
+    target: {
+      kind: "agent",
+      agent: { id: quill.id, name: quill.name, harness: quill.harness },
+    },
     space: { id: ops.id, slug: ops.id, name: ops.name },
   },
   {

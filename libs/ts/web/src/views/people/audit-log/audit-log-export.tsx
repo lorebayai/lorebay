@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
-import { Lock } from "lucide-react";
+import { Download, Lock } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
 import { peopleText } from "../members/model";
 import type { AuditFilters } from "./model";
@@ -15,8 +15,9 @@ type ExportOutcome = WriteOutcome & { refusal?: AuditExportRefusal };
 export interface AuditLogExportProps {
   filters: AuditFilters;
   /** Resolves once the file is saved or the server refuses, and rejects when it can't finish. */
-  onExport: (filters: AuditFilters) => Promise<AuditExportRefusal | undefined>;
+  onExport?: (filters: AuditFilters) => Promise<AuditExportRefusal | undefined>;
   initialOutcome?: WriteOutcome;
+  state?: ReturnType<typeof useAuditExport>;
 }
 
 export function useAuditExport({
@@ -74,10 +75,12 @@ export function AuditLogExport({
   filters,
   onExport,
   initialOutcome,
+  state: suppliedState,
 }: AuditLogExportProps): ReactNode {
   const t = useTranslations();
   const button = useRef<HTMLButtonElement>(null);
-  const state = useAuditExport({ filters, onExport, initialOutcome });
+  const localState = useAuditExport({ filters, onExport, initialOutcome });
+  const state = suppliedState ?? localState;
 
   return (
     <div className={styles.export}>
@@ -95,11 +98,12 @@ export function AuditLogExport({
         className={styles.exportButton}
         type="button"
         variant="secondary"
+        size="sm"
         loading={state.pending}
         disabled={state.refused}
         focusableWhenDisabled
         aria-describedby={state.refused ? state.outcomeId : undefined}
-        leadingIcon={state.refused ? Lock : undefined}
+        leadingIcon={state.refused ? Lock : Download}
         onClick={() => {
           void state.run();
         }}

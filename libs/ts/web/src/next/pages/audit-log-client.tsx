@@ -47,17 +47,16 @@ function saveCsvBlob(blob: Blob) {
 }
 
 type CursorPageState = {
-  ssrKey: string;
-  items: readonly AuditEvent[];
+  paginationKey: string;
+  extraItems: readonly AuditEvent[];
   cursor: string | null;
-  hidden?: AuditHidden;
   loadState: LoadMoreState;
+  loadedMore: boolean;
 };
 
 type JsonAuditResponse = {
   items: AuditEvent[];
   next_cursor: string | null;
-  hidden?: AuditHidden;
 };
 
 function mergeUnique(
@@ -116,26 +115,37 @@ export function AuditLogClient({
   const [shown, changeQuery] = useAddressQuery(query, auditSearch);
   const today = readDay ?? format.isoDay(new Date());
   const filters = useMemo(() => auditFilters(shown, today), [shown, today]);
+  const committedFilters = useMemo(
+    () => auditFilters(query, today),
+    [query, today],
+  );
   const ready =
     availability === undefined ||
     availability === "ready" ||
     availability === "stale";
   const releasedSet = new Set(released);
   const permissionsSet = new Set(permissions);
-  const ssrKey = `${auditSearch(shown).toString()}|${events.map((e) => e.event_id).join(",")}|${nextCursor ?? ""}`;
+  const queryKey = auditSearch(query).toString();
+  const shownKey = auditSearch(shown).toString();
+  const paginationKey = `${queryKey}|${events.map((e) => e.event_id).join(",")}|${nextCursor ?? ""}`;
   const initialPage: CursorPageState = {
-    ssrKey,
-    items: events,
+    paginationKey,
+    extraItems: [],
     cursor: nextCursor,
-    hidden,
     loadState: nextCursor ? "more" : "end",
+    loadedMore: false,
   };
   const [pageState, setPageState] = useState<CursorPageState>(initialPage);
-  const activePage = pageState.ssrKey === ssrKey ? pageState : initialPage;
+  const activePage =
+    pageState.paginationKey === paginationKey ? pageState : initialPage;
+  const activeItems = useMemo(
+    () => mergeUnique(events, activePage.extraItems),
+    [events, activePage.extraItems],
+  );
   const generationRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  if (pageState.ssrKey !== ssrKey) {
+  if (pageState.paginationKey !== paginationKey) {
     setPageState(initialPage);
   }
 
@@ -147,7 +157,12 @@ export function AuditLogClient({
   }
 
   async function handleLoadMore() {
-    if (!activePage.cursor || activePage.loadState === "loading") return;
+    if (
+      shownKey !== queryKey ||
+      !activePage.cursor ||
+      activePage.loadState === "loading"
+    )
+      return;
     const cursor = activePage.cursor;
     const generation = generationRef.current + 1;
     generationRef.current = generation;
@@ -156,11 +171,22 @@ export function AuditLogClient({
     abortRef.current = controller;
 
     setPageState((prior) => ({
-      ...(prior.ssrKey === ssrKey ? prior : initialPage),
+      ...(prior.paginationKey === paginationKey ? prior : initialPage),
       loadState: "loading",
     }));
 
-    const params = auditSearch(shown);
+    const params = auditSearch(query);
+    if (
+      committedFilters.range &&
+      committedFilters.range.preset !== "all-time"
+    ) {
+      // Pin resolved calendar days so cursor fetches stay valid across local midnight.
+      params.delete("range");
+      if (committedFilters.range.from) {
+        params.set("from", committedFilters.range.from);
+      }
+      params.set("to", committedFilters.range.to);
+    }
     params.set("namespace", namespace.id);
     params.set("cursor", cursor);
     const endpoint = new URL(
@@ -179,31 +205,34 @@ export function AuditLogClient({
       if (response.status === 401) {
         router.refresh();
         setPageState((prior) => ({
-          ...(prior.ssrKey === ssrKey ? prior : initialPage),
+          ...(prior.paginationKey === paginationKey ? prior : initialPage),
           loadState: "failed",
         }));
         return;
       }
-      if (!response.ok)
+      if (!response.ok) {
         throw new Error(`Audit load failed (${String(response.status)})`);
+      }
       const body = (await response.json()) as JsonAuditResponse;
       if (generation !== generationRef.current) return;
       const next = body.next_cursor ?? null;
       setPageState((prior) => {
-        const base = prior.ssrKey === ssrKey ? prior : initialPage;
+        const base =
+          prior.paginationKey === paginationKey ? prior : initialPage;
         return {
-          ssrKey,
-          items: mergeUnique(base.items, body.items),
+          paginationKey,
+          extraItems: mergeUnique(base.extraItems, body.items),
           cursor: next,
-          hidden: body.hidden ?? base.hidden,
           loadState: next ? "more" : "end",
+          loadedMore: true,
         };
       });
     } catch {
-      if (generation !== generationRef.current || controller.signal.aborted)
+      if (generation !== generationRef.current || controller.signal.aborted) {
         return;
+      }
       setPageState((prior) => ({
-        ...(prior.ssrKey === ssrKey ? prior : initialPage),
+        ...(prior.paginationKey === paginationKey ? prior : initialPage),
         loadState: "failed",
       }));
     }
@@ -228,8 +257,9 @@ export function AuditLogClient({
         ? { refusal: body.detail }
         : { organization: namespace.name };
     }
-    if (!response.ok)
+    if (!response.ok) {
       throw new Error(`Audit export failed (${String(response.status)})`);
+    }
 
     // Await the entire CSV stream before writing so a dropped connection leaves no partial file.
     const blob = await response.blob();
@@ -255,6 +285,9 @@ export function AuditLogClient({
     );
   }
 
+  const showLoadMoreEnd =
+    activePage.loadedMore && activePage.loadState === "end";
+
   return (
     <AuditLogView
       namespace={namespace}
@@ -266,15 +299,19 @@ export function AuditLogClient({
       webBase={webBase}
       onNavigate={navigate}
       phone={phone}
-      events={activePage.items}
-      hidden={activePage.hidden}
+      events={activeItems}
+      hidden={hidden}
       filters={filters}
       onFiltersChange={handleFiltersChange}
       who={who}
       what={auditKinds(t)}
       today={today}
       hasMore={Boolean(activePage.cursor)}
-      loadMoreState={activePage.loadState}
+      loadMoreState={
+        activePage.loadState === "end" && !showLoadMoreEnd
+          ? undefined
+          : activePage.loadState
+      }
       onLoadMore={() => {
         void handleLoadMore();
       }}

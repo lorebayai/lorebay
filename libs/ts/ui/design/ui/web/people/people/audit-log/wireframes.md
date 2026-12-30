@@ -54,8 +54,9 @@ on a phone · Export CSV on a phone · Back to settings from the audit log on a 
 
 Tapping any phone row opens an in-place `One entry` screen with `← One entry`
 returning to the list and restoring focus to that row. It shows the complete
-sentence with the actor mark above a raised settings card holding Target (with
-key and allowed link), Space, Sponsor (when present), and When last.
+sentence above a raised stacked settings card holding Target (with key and
+allowed link), Space (linked when allowed), Sponsor (when present), and When
+last.
 
 Storybook: One entry on a phone.
 

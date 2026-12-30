@@ -141,7 +141,7 @@ async function handleJson(
       return [] as Person[];
     }),
     readSpaces
-      ? readAllSpaces(found.slug).catch((error: unknown) => {
+      ? readAllSpaces(found.id).catch((error: unknown) => {
           if (sessionRefusalAddress(host.bases, error, "/")) throw error;
           return [];
         })

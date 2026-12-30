@@ -9,8 +9,13 @@ import {
   type AuditDetail,
 } from "@lorebay/ui/audit-row";
 import { Button } from "@lorebay/ui/button";
-import { DateRangePicker, type DateRangeValue } from "@lorebay/ui/date-picker";
+import {
+  DateRangePicker,
+  rangeLabel,
+  type DateRangeValue,
+} from "@lorebay/ui/date-picker";
 import { Delayed } from "@lorebay/ui/delayed";
+import { DrawerClose } from "@lorebay/ui/drawer";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -19,16 +24,15 @@ import { LoadMore, type LoadMoreState } from "@lorebay/ui/load-more";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import {
-  PhoneSheet,
-  PhoneSheetAction,
-  PhoneSheetContent,
-} from "@lorebay/ui/phone-sheet";
+import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { Popover, PopoverContent, PopoverTrigger } from "@lorebay/ui/popover";
+import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
+import { SettingsTray } from "@lorebay/ui/tray";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft, Download, Ellipsis, ListFilter, Lock } from "lucide-react";
+import { ArrowLeft, Ellipsis, ListFilter, Lock } from "lucide-react";
 import { useContext, useId, useRef, useState, type ReactNode } from "react";
+import { routePath } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
@@ -44,7 +48,11 @@ import {
   type PeopleNamespace,
   type PeopleNavigation,
 } from "../members/model";
-import { useAuditExport, type AuditLogExportProps } from "./audit-log-export";
+import {
+  AuditLogExport,
+  useAuditExport,
+  type AuditLogExportProps,
+} from "./audit-log-export";
 import { auditSentenceKey } from "./audit-words";
 import {
   auditActor,
@@ -109,16 +117,27 @@ function filterChoices(
   ];
 }
 
-function targetDetailText(
+function targetDetailContent(
   t: Translate,
   target: AuditTarget,
-): string | undefined {
-  if (target.kind === "person") return personName(t, target.person);
-  if (target.kind === "agent") return peopleText(t, target.agent.name);
+): ReactNode | undefined {
+  if (target.kind === "person")
+    return <bdi>{personName(t, target.person)}</bdi>;
+  if (target.kind === "agent") {
+    return <bdi>{peopleText(t, target.agent.name)}</bdi>;
+  }
   const key = target.key?.trim();
   const name = (target.name ?? target.label)?.trim();
-  if (key && name) return `${key} ${name}`;
-  return key || name || undefined;
+  if (key && name) {
+    return (
+      <>
+        <bdi>{key}</bdi> <bdi>{name}</bdi>
+      </>
+    );
+  }
+  if (key) return <bdi>{key}</bdi>;
+  if (name) return <bdi>{name}</bdi>;
+  return undefined;
 }
 
 function actorSponsor(event: AuditEvent) {
@@ -139,9 +158,10 @@ function renderTargetDetail({
   navigation: RouteNavigation;
 }): ReactNode | undefined {
   const href = allowedRouteHref(base, navigation, target.href);
-  const text = targetDetailText(t, target) ?? href;
-  if (!text) return undefined;
-  if (!href) return <bdi>{text}</bdi>;
+  const content =
+    targetDetailContent(t, target) ?? (href ? <bdi>{href}</bdi> : undefined);
+  if (!content) return undefined;
+  if (!href) return content;
   return (
     <Link
       className={styles.target}
@@ -151,7 +171,7 @@ function renderTargetDetail({
         followPeopleLink(event, href, navigation.onNavigate);
       }}
     >
-      <bdi>{text}</bdi>
+      {content}
     </Link>
   );
 }
@@ -178,10 +198,12 @@ function EventsLoading() {
 
 function filterSummary(
   t: Translate,
+  locale: string,
   filters: AuditFilters,
   whoChoices: readonly AuditFilterChoice[],
   whatChoices: readonly AuditFilterChoice[],
   rangeChanged: boolean,
+  today: string,
 ): string | undefined {
   const parts: string[] = [];
   if (filters.person) {
@@ -200,9 +222,25 @@ function filterSummary(
     )?.label;
     parts.push(label ? peopleText(t, label) : filters.kind);
   }
-  if (rangeChanged) parts.push(t("web.audit.auditLogView.when"));
+  if (rangeChanged && filters.range) {
+    parts.push(rangeLabel(t, locale, filters.range, today));
+  }
   if (parts.length === 0) return undefined;
   return parts.join(", ");
+}
+
+function sentenceTargetName(
+  t: Translate,
+  event: AuditEvent,
+  namespaceName: string,
+): string | undefined {
+  if (event.kind === "member.joined" || event.kind === "member.left") {
+    return event.space?.name ? peopleText(t, event.space.name) : undefined;
+  }
+  if (event.kind === "agent.joined") {
+    return namespaceName ? peopleText(t, namespaceName) : undefined;
+  }
+  return event.target ? auditTargetSentenceName(t, event.target) : undefined;
 }
 
 export function AuditLogView({
@@ -235,7 +273,6 @@ export function AuditLogView({
   const dateLabel = useId();
   const filterButton = useRef<HTMLButtonElement>(null);
   const moreButton = useRef<HTMLButtonElement>(null);
-  const exportButton = useRef<HTMLButtonElement>(null);
   const listRoot = useRef<HTMLDivElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(initialFiltersOpen);
   const [selectedEntryId, setSelectedEntryId] = useState<string | undefined>(
@@ -259,10 +296,12 @@ export function AuditLogView({
   );
   const summary = filterSummary(
     t,
+    format.locale,
     filters,
     whoOptions,
     whatOptions,
     rangeChanged,
+    today,
   );
   const narrowed = Boolean(summary);
   const ready = availability === "ready" || availability === "stale";
@@ -279,6 +318,16 @@ export function AuditLogView({
   function focusFilterControl() {
     if (phone) moreButton.current?.focus();
     else filterButton.current?.focus();
+  }
+
+  function spaceHref(event: AuditEvent): string | undefined {
+    const slug = event.space?.slug;
+    if (!slug) return undefined;
+    return allowedRouteHref(
+      navBase,
+      fullNavigation,
+      routePath("space", { namespace: namespace.slug, space: slug }),
+    );
   }
 
   function renderActorClause(event: AuditEvent) {
@@ -303,9 +352,7 @@ export function AuditLogView({
   }
 
   function renderSentence(event: AuditEvent) {
-    const targetName = event.target
-      ? auditTargetSentenceName(t, event.target)
-      : undefined;
+    const targetName = sentenceTargetName(t, event, namespace.name);
     const actorClause = renderActorClause(event);
     const actorText = auditActorSentenceName(t, event.actor);
 
@@ -439,19 +486,21 @@ export function AuditLogView({
             }}
           />
         </div>
-        <div className={styles.filterResetRow}>
-          <Button
-            type="button"
-            variant="ghost"
-            size={inSheet ? "touch" : "sm"}
-            disabled={!narrowed}
-            onClick={() => {
-              onFiltersChange({});
-            }}
-          >
-            {t("web.audit.auditLogView.reset")}
-          </Button>
-        </div>
+        {!inSheet && (
+          <div className={styles.filterResetRow}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!narrowed}
+              onClick={() => {
+                onFiltersChange({});
+              }}
+            >
+              {t("web.audit.auditLogView.reset")}
+            </Button>
+          </div>
+        )}
       </div>
     );
   }
@@ -555,49 +604,26 @@ export function AuditLogView({
           {renderFilterFields(false)}
         </PopoverContent>
       </Popover>
-      {showExport && (
-        <div className={styles.export}>
-          <OutcomeLine
-            id={exportState.outcomeId}
-            className={styles.exportOutcome}
-            outcome={exportState.outcome}
-            onRetry={() => {
-              exportButton.current?.focus();
-              void exportState.run();
-            }}
-          />
-          <Button
-            ref={exportButton}
-            className={styles.exportButton}
-            type="button"
-            variant="secondary"
-            size="sm"
-            loading={exportState.pending}
-            disabled={exportState.refused}
-            focusableWhenDisabled
-            aria-describedby={
-              exportState.refused ? exportState.outcomeId : undefined
-            }
-            leadingIcon={exportState.refused ? Lock : Download}
-            onClick={() => {
-              void exportState.run();
-            }}
-          >
-            {t("web.audit.auditLogExport.export")}
-          </Button>
-        </div>
-      )}
+      {showExport && <AuditLogExport filters={filters} state={exportState} />}
     </div>
   );
 
   if (phone && selectedEntry) {
-    const details = buildDetails(selectedEntry);
+    const targetHref = selectedEntry.target
+      ? allowedRouteHref(navBase, fullNavigation, selectedEntry.target.href)
+      : undefined;
+    const targetContent = selectedEntry.target
+      ? (targetDetailContent(t, selectedEntry.target) ??
+        (targetHref ? <bdi>{targetHref}</bdi> : undefined))
+      : undefined;
+    const linkedSpace = spaceHref(selectedEntry);
+    const sponsor = actorSponsor(selectedEntry);
     const entryBody = (
       <section
         className={styles.entryScreen}
         aria-label={t("web.audit.auditLogView.oneEntry")}
       >
-        <header className={styles.entryHeader}>
+        <header className={styles.entryHeader} data-phone-header="">
           <IconButton
             icon={ArrowLeft}
             label={t("web.audit.auditLogView.back")}
@@ -610,14 +636,52 @@ export function AuditLogView({
         <p className={styles.entrySentence} dir="auto">
           {renderSentence(selectedEntry)}
         </p>
-        <dl className={styles.entryCard}>
-          {details.map((detail, index) => (
-            <div className={styles.entryDetailRow} key={index}>
-              <dt className={styles.entryDetailLabel}>{detail.label}</dt>
-              <dd className={styles.entryDetailValue}>{detail.value}</dd>
-            </div>
-          ))}
-        </dl>
+        <SettingsTray>
+          <SettingsRows>
+            {targetContent && (
+              <SettingsRow
+                variant="stacked"
+                label={t("web.audit.auditLogView.target")}
+                value={targetContent}
+                href={targetHref}
+                onActivate={
+                  targetHref && navigation.onNavigate
+                    ? () => {
+                        navigation.onNavigate?.(targetHref);
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {selectedEntry.space?.name && (
+              <SettingsRow
+                variant="stacked"
+                label={t("web.audit.auditLogView.space")}
+                value={<bdi>{peopleText(t, selectedEntry.space.name)}</bdi>}
+                href={linkedSpace}
+                onActivate={
+                  linkedSpace && navigation.onNavigate
+                    ? () => {
+                        navigation.onNavigate?.(linkedSpace);
+                      }
+                    : undefined
+                }
+              />
+            )}
+            {sponsor && (
+              <SettingsRow
+                variant="stacked"
+                label={t("web.audit.auditLogView.sponsor")}
+                value={<bdi>{personName(t, sponsor)}</bdi>}
+              />
+            )}
+            <SettingsRow
+              variant="stacked"
+              label={t("web.audit.auditLogView.when")}
+              value={auditDate(t, selectedEntry.occurred_at, today, format)}
+            />
+          </SettingsRows>
+        </SettingsTray>
       </section>
     );
     return renderFrame
@@ -630,7 +694,7 @@ export function AuditLogView({
   const after =
     visible.length > 0 ? (
       <>
-        {effectiveLoadMore && effectiveLoadMore !== "end" && onLoadMore && (
+        {effectiveLoadMore && onLoadMore && (
           <LoadMore
             state={effectiveLoadMore}
             onLoad={onLoadMore}
@@ -702,14 +766,37 @@ export function AuditLogView({
       {phone && (
         <PhoneSheet open={filtersOpen} onOpenChange={setFiltersOpen}>
           <PhoneSheetContent
+            variant="question"
+            initialFocus="content"
             title={filterLabel}
-            finalFocus={() => moreButton.current}
-          >
-            <div className={styles.sheetBody}>
-              {renderFilterFields(true)}
-              <PhoneSheetAction variant="primary">
+            titleAction={
+              <DrawerClose
+                className={styles.sheetDone}
+                render={<Button variant="ghost" size="sm" />}
+              >
                 {t("web.audit.auditLogView.done")}
-              </PhoneSheetAction>
+              </DrawerClose>
+            }
+            finalFocus={() => moreButton.current}
+            detail={
+              <div className={styles.sheetBody} data-drawer-no-drag="">
+                {renderFilterFields(true)}
+              </div>
+            }
+          >
+            <div className={styles.sheetResetRow}>
+              <Button
+                type="button"
+                variant="ghost"
+                size="touch"
+                className={styles.sheetResetButton}
+                disabled={!narrowed}
+                onClick={() => {
+                  onFiltersChange({});
+                }}
+              >
+                {t("web.audit.auditLogView.reset")}
+              </Button>
             </div>
           </PhoneSheetContent>
         </PhoneSheet>
