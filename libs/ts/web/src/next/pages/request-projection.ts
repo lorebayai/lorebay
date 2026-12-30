@@ -564,17 +564,18 @@ export function projectFocusedRequest(
       : bareName
         ? agentName(t, bareName, req.asker?.sponsor, ctx.reader)
         : requesterName;
+  const harness =
+    req.asker?.kind === "agent" ? req.asker.vendor?.name : undefined;
   const actor: KindActor = req.requester_agent_id
     ? {
         name: requesterName,
         type: "agent",
         tint: 1,
         initial: Array.from(bareName ?? requesterName)[0],
+        ...(harness ? { harness } : {}),
       }
     : { name: requesterName, type: "person" };
 
-  const harness =
-    req.asker?.kind === "agent" ? req.asker.vendor?.name : undefined;
   const provenance: ProvenanceSegment[] = req.requester_agent_id
     ? [
         {
@@ -654,6 +655,15 @@ export function projectFocusedRequest(
     kind === "Approval" && words && "values" in words
       ? { values: words.values }
       : undefined;
+  const serverWorded =
+    words && "values" in words
+      ? Boolean(words.server_worded) || undefined
+      : undefined;
+  const serverActed =
+    words && "values" in words
+      ? Boolean(words.server_acted) || undefined
+      : undefined;
+  const agentJoin = isAgentJoinRequest(req) || undefined;
 
   const decisionVersions: {
     answer?: number;
@@ -809,6 +819,9 @@ export function projectFocusedRequest(
     due: due !== undefined && Number.isFinite(due) ? due : undefined,
     person: !req.requester_agent_id,
     approval,
+    serverWorded,
+    serverActed,
+    agentJoin,
     targetRequestId: key,
     review,
     reviewError,

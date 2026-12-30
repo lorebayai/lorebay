@@ -50,6 +50,10 @@ request-held-changed-pick = [qaa] Nothing was changed. Another answer is held on
 request-held-changed-not-me = [qaa] Nothing was changed. A Not me decision is already held on { $request }.
 request-held-changed-none = [qaa] Nothing was changed. The answer this was made against is no longer held on { $request }.
 
+core-validation-failed-hand-off-no-deciders = [qaa] Nobody else may decide this request.
+core-validation-failed-hand-off-deciders = [qaa] Choose someone who may decide this request: { $people }.
+core-validation-failed-hand-off-deciders-more = [qaa] Choose someone who may decide this request: { $people }, and { $count } more.
+
 request-decision-noun = [qaa] { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer

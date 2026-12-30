@@ -7,6 +7,8 @@ The tool's own form is
 Its states, in [the wireframes](wireframes.md):
 
 - [A gate approval on the step-up page](wireframes.md#a-gate-approval-on-the-step-up-page)
+- [Request result changes, agent gone](wireframes.md#request-result-changes-agent-gone)
+- [Request result changes, agent gone on a phone](wireframes.md#request-result-changes-agent-gone-on-a-phone)
 - [Your agent's request declined](wireframes.md#your-agents-request-declined)
 - [Your agent's request withdrawn](wireframes.md#your-agents-request-withdrawn)
 - [Your agent's request already decided](wireframes.md#your-agents-request-already-decided)

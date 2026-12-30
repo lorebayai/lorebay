@@ -124,6 +124,8 @@ const words = z.intersection(
       values: z.array(z.object({ name: z.string(), value: z.string() })),
       gate: z.string().optional(),
       preview: maybePreview.optional(),
+      server_worded: z.boolean().optional(),
+      server_acted: z.boolean().optional(),
     }),
     z.object({
       erased_at: time.optional(),
@@ -725,6 +727,7 @@ export function approvedRemovals(row: {
 export const requestDetail = z.object({
   id: z.string(),
   key: z.string().nullable(),
+  short_link: z.string().nullable().optional(),
   status: z.enum([
     "approved",
     "dismissed",

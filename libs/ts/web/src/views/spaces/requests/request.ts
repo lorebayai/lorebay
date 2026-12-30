@@ -124,6 +124,9 @@ export type Request = {
     gate?: string;
     preview?: readonly string[];
   };
+  serverWorded?: boolean;
+  serverActed?: boolean;
+  agentJoin?: boolean;
   why?: string;
   ifNoAnswer?: string;
   ifNoAnswerBy?: string;

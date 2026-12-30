@@ -523,6 +523,11 @@ export function requestView(
             ),
           }
         : undefined,
+    serverWorded:
+      "action" in words ? Boolean(words.server_worded) || undefined : undefined,
+    serverActed:
+      "action" in words ? Boolean(words.server_acted) || undefined : undefined,
+    agentJoin: isAgentJoin(row) || undefined,
     submittedVersion:
       "headline" in words
         ? words.version
@@ -740,12 +745,6 @@ export function waitingProposals<
   });
 }
 
-export function openProposalCount(
-  row: Pick<InboxRequest, "state" | "proposals">,
-): number {
-  return waitingProposals(row).length;
-}
-
 export function requestRowActivity(
   row: InboxRequest,
   request: Request,
@@ -762,19 +761,6 @@ export function requestRowActivity(
       ? agentName(t, row.asker.name, row.asker.sponsor, reader)
       : request.asker;
   item.spaceName = row.space?.name;
-  if (row.task?.title) {
-    const openCount = openProposalCount(row);
-    item.taskRequest = {
-      title: row.task.title,
-      asker,
-      words:
-        row.kind === "proposal" && !row.target && openCount > 0
-          ? t("web.catchUp.inbox.knowledgeChangeCount", {
-              count: openCount,
-            })
-          : request.question,
-    };
-  }
   if (row.state === "withdrawn" || row.state === "stale") {
     const at = row.decided_at ?? row.asked_at;
     const text = outcome?.answer || outcome?.message || "";
@@ -819,6 +805,10 @@ export function requestRowActivity(
     ...item,
     actor: row.resolution.by?.name,
     actorIsYou: undefined,
+    takenBack:
+      target?.state === "voided" ||
+      row.resolution.outcome_names_take_back ||
+      undefined,
     noteKind: undefined,
     note: goalProvenance ? "" : (attribution ?? row.resolution.by?.name ?? ""),
     state: goalProvenance ? [item.state, " · ", goalProvenance] : item.state,
