@@ -3865,7 +3865,7 @@ function ReviewFormsLoseAccessStory({
 }) {
   const sample = taskSample("review-sheet", phone, false, false, []);
   const [tab, setTab] = useState<TaskPageViewProps["tab"]>("result");
-  const [dialog, setDialog] = useState<TaskPageViewProps["dialog"]>("changes");
+  const [dialog, setDialog] = useState<TaskPageViewProps["dialog"]>("accepted");
   const [lost, setLost] = useState(false);
   useImperativeHandle(
     loseAccess,
@@ -3908,7 +3908,10 @@ function playReviewFormsLoseAccess(phone: boolean): NonNullable<Story["play"]> {
     );
     const page = within(canvasElement.ownerDocument.body);
     const sheet = within(
-      await page.findByRole("dialog", { name: "Ask for changes" }),
+      await page.findByRole("dialog", { name: /^Review version /u }),
+    );
+    await userEvent.click(
+      sheet.getByRole("radio", { name: "Ask for changes" }),
     );
     const changeBox = await sheet.findByRole("textbox", {
       name: "What should change?",
