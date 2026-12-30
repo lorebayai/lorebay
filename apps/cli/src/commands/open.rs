@@ -8,28 +8,90 @@ use crate::links::{self, Address, Given, Link, ShortLink};
 use crate::output::Outcome;
 
 use super::records::{
-    CHECK_FILES, GOAL_HISTORY, LINK_WITH_SPACE, Target, address_parts, canonical_address,
-    compare_query, knowledge_versions, link_space, positive, read_short, refuse_versions,
-    request_key, revision, target, version_query,
+    CHECK_FILES, GOAL_HISTORY, LINK_WITH_SPACE, TASK_ID_ALPHABET, Target, address_parts,
+    canonical_address, compare_query, knowledge_versions, link_space, positive, read_short,
+    refuse_versions, request_key, revision, target, version_query,
 };
 use super::{agent_files, goals, knowledge, person_requests, spaces, tasks, unsupported};
 
 type VersionSelection = (Option<i64>, Option<(i64, i64)>);
 
 pub(super) async fn run(store: &Store, link: &str, supplied: Option<&str>) -> Result<Outcome> {
-    match links::given(link)? {
-        Given::Reference(reference) => open_reference(store, supplied, reference).await,
-        Given::Link { raw, url } => {
-            if supplied.is_some() {
-                return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
-            }
-            let (api, link) = links::on_server(store, raw, &url, None)?;
-            match link {
-                Link::Address(address) => open_address(store, &address, &api).await,
-                Link::Short(short) => open_short(store, raw, &short, &api).await,
-            }
+    let (raw, url) = match links::given(link) {
+        Ok(Given::Reference(reference)) => {
+            return open_reference(store, supplied, reference).await;
+        }
+        Ok(Given::Link { raw, url }) => (raw, url),
+        Err(original) => return open_short_fragment(store, link, supplied, original).await,
+    };
+    if supplied.is_some() {
+        return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
+    }
+    let (api, parsed) = links::on_server(store, raw, &url, None)?;
+    match parsed {
+        Link::Address(address) => open_address(store, &address, &api).await,
+        Link::Short(short) => {
+            let (raw, short) = clean_short_link(store, raw, short, &api);
+            open_short(store, raw, &short, &api).await
         }
     }
+}
+
+async fn open_short_fragment(
+    store: &Store,
+    input: &str,
+    supplied: Option<&str>,
+    original: Failure,
+) -> Result<Outcome> {
+    let Some(cleaned) = strip_short_link_paste(input) else {
+        return Err(original);
+    };
+    let Ok(Given::Link { raw, url }) = links::given(cleaned) else {
+        return Err(original);
+    };
+    let Ok((api, Link::Short(short))) = links::on_server(store, raw, &url, None) else {
+        return Err(original);
+    };
+    if supplied.is_some() {
+        return Err(Failure::local(CLI_USAGE, LINK_WITH_SPACE));
+    }
+    open_short(store, raw, &short, &api).await
+}
+
+// Stored short link tokens are eight lowercase Crockford Base32 characters.
+const SHORT_LINK_CHARS: usize = 8;
+
+fn strip_short_link_paste(input: &str) -> Option<&str> {
+    let trimmed = input.trim_end_matches(['.', ',', ')']);
+    let cleaned = trimmed
+        .split_once('#')
+        .map_or(trimmed, |(before, _)| before);
+    (!cleaned.is_empty() && cleaned != input).then_some(cleaned)
+}
+
+fn clean_short_link<'a>(
+    store: &Store,
+    raw: &'a str,
+    short: ShortLink,
+    expected_api: &str,
+) -> (&'a str, ShortLink) {
+    if !raw.ends_with(['.', ',', ')']) {
+        return (raw, short);
+    }
+    let Some(cleaned) = strip_short_link_paste(raw) else {
+        return (raw, short);
+    };
+    if let Ok(Given::Link { raw: next, url }) = links::given(cleaned)
+        && let Ok((_, Link::Short(parsed))) =
+            links::on_server(store, next, &url, Some(expected_api))
+    {
+        return (next, parsed);
+    }
+    (raw, short)
+}
+
+fn is_short_link_token(token: &str) -> bool {
+    token.len() == SHORT_LINK_CHARS && token.bytes().all(|byte| TASK_ID_ALPHABET.contains(&byte))
 }
 
 const DECISION: &str = "decision";
@@ -120,6 +182,15 @@ fn address_versions(target: &Target, address: &Address) -> Result<VersionSelecti
 }
 
 async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> Result<Outcome> {
+    let mut short = short.clone();
+    short.token = short.token.to_ascii_lowercase();
+    if !is_short_link_token(&short.token) {
+        return Err(Failure::local(
+            CLI_USAGE,
+            format!("This short link looks mistyped: {raw}."),
+        ));
+    }
+    let short = &short;
     let kind = match short.kind.as_str() {
         "c" | "u" => {
             return Err(Failure::local(
