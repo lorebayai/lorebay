@@ -407,6 +407,8 @@ export function HomeAnswer({
   actor,
   shortcuts,
   navigation,
+  draft,
+  onDraftChange,
   onAnswer,
 }: {
   request: Request;
@@ -415,6 +417,8 @@ export function HomeAnswer({
   actor?: HomeContributor;
   shortcuts: boolean;
   navigation: RouteNavigation;
+  draft?: string;
+  onDraftChange?: (draft: string) => void;
   onAnswer: (
     request: Request,
     label: string,
@@ -433,6 +437,8 @@ export function HomeAnswer({
         answerLayout={phone ? "phone" : undefined}
         holdKeyboardPicks
         askerTint={actor?.tint}
+        draft={draft}
+        onDraftChange={onDraftChange}
         onDecision={(_verb, label, held, details) => {
           const result = onAnswer(
             request,
@@ -458,6 +464,7 @@ export function WaitingContents({
   actor,
   first,
   receipt,
+  receiptError,
   statusReceipt,
   shortcuts,
   onAnswer,
@@ -470,6 +477,8 @@ export function WaitingContents({
   hideMore,
   total,
   spaceName,
+  draft,
+  onDraftChange,
   preview,
   readOnly = false,
   quiet = false,
@@ -478,6 +487,7 @@ export function WaitingContents({
   actor?: HomeContributor;
   first?: Request;
   receipt?: DecisionReceipt;
+  receiptError?: string;
   statusReceipt?: DecisionReceipt;
   shortcuts: boolean;
   onAnswer?: (
@@ -495,6 +505,8 @@ export function WaitingContents({
   hideMore?: boolean;
   total?: number;
   spaceName?: string;
+  draft?: string;
+  onDraftChange?: (draft: string) => void;
   preview?: boolean;
   readOnly?: boolean;
   quiet?: boolean;
@@ -556,7 +568,10 @@ export function WaitingContents({
             </h3>
           </div>
           {receipt?.onUndo ? (
-            <Receipt receipt={receipt} />
+            <>
+              <Receipt receipt={receipt} />
+              {receiptError && <p role="alert">{receiptError}</p>}
+            </>
           ) : (
             <>
               {!readOnly && (
@@ -571,6 +586,8 @@ export function WaitingContents({
                       actor={actor}
                       shortcuts={shortcuts}
                       navigation={navigation}
+                      draft={draft}
+                      onDraftChange={onDraftChange}
                       onAnswer={onAnswer}
                     />
                   ) : (
@@ -682,8 +699,11 @@ export function QuestionSheet({
   onClose,
   onAnswer,
   held,
+  receiptError,
   navigation,
   href,
+  draft,
+  onDraftChange,
   onNavigate,
 }: {
   request: Request;
@@ -692,8 +712,11 @@ export function QuestionSheet({
   actor?: HomeContributor;
   space?: HomeSpace;
   held?: DecisionReceipt;
+  receiptError?: string;
   navigation: RouteNavigation;
   href?: string;
+  draft?: string;
+  onDraftChange?: (draft: string) => void;
   onNavigate?: (href: string) => void;
   onClose: () => void;
   onAnswer?: (
@@ -734,14 +757,25 @@ export function QuestionSheet({
         }
       >
         {held ? (
-          <Receipt receipt={held} />
+          <>
+            <Receipt receipt={held} />
+            {receiptError && <p role="alert">{receiptError}</p>}
+          </>
+        ) : request.answerVersion === undefined && request.heldSpaceDetail ? (
+          <>
+            <p>{request.heldSpaceDetail}</p>
+            {draft && <textarea readOnly value={draft} />}
+          </>
         ) : (
-          onAnswer && (
+          onAnswer &&
+          request.answerVersion !== undefined && (
             <HomeAnswer
               request={request}
               actor={actor}
               shortcuts={shortcuts}
               navigation={navigation}
+              draft={draft}
+              onDraftChange={onDraftChange}
               phone
               onAnswer={onAnswer}
             />

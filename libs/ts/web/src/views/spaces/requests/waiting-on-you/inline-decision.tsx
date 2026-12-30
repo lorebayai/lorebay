@@ -40,6 +40,8 @@ interface InlineDecisionProps {
   phoneSummary?: boolean;
   chatHint?: string;
   dialog?: boolean;
+  draft?: string;
+  onDraftChange?: (draft: string) => void;
   navigation: RouteNavigation;
 }
 
@@ -63,11 +65,15 @@ function RequestDecision({
   chatHint,
   holdKeyboardPicks = false,
   dialog,
+  draft: controlledDraft,
+  onDraftChange,
   navigation,
 }: InlineDecisionProps) {
   const t = useTranslations();
   const [refusal, setRefusal] = useState(false);
-  const [draft, setDraft] = useState("");
+  const [localDraft, setLocalDraft] = useState("");
+  const draft = controlledDraft ?? localDraft;
+  const setDraft = onDraftChange ?? setLocalDraft;
   const [sending, setSending] = useState(false);
   const pending = useRef(false);
   const ownAnswer = {

@@ -320,6 +320,59 @@ export function HomeClient({
     data.asOf,
   );
   const reads = joinHome(data, answers);
+  const nextHoldUntil = reads.queue.reduce<number | undefined>(
+    (soonest, row) => {
+      const until = row.hold?.untilMs;
+      if (until === undefined) return soonest;
+      return soonest === undefined ? until : Math.min(soonest, until);
+    },
+    undefined,
+  );
+  useEffect(() => {
+    if (nextHoldUntil === undefined) return;
+    const waitMs = Math.max(0, nextHoldUntil - Date.now());
+    const timer = window.setTimeout(() => {
+      retry();
+    }, waitMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [nextHoldUntil, retry]);
+  const serverHoldReceipts: Record<string, HomeReceipt> = {};
+  for (const row of reads.queue) {
+    if (!row.hold) continue;
+    const hold = row.hold;
+    const attemptId = `${row.id}:${hold.deadline}`;
+    serverHoldReceipts[row.id] = {
+      id: attemptId,
+      text: hold.optionLabel,
+      onUndo:
+        row.answerVersion !== undefined
+          ? async () => {
+              const undone = await answerRequestAction({
+                namespace: namespace.id,
+                space: row.target.spaceId,
+                request: row.id,
+                version: row.answerVersion ?? 1,
+                undo: true,
+                idempotencyKey: newIdempotencyKey(),
+              });
+              if (!undone.ok) {
+                retry();
+                throw new SaveRefused(
+                  undone.detail ?? t("web.shell.home.saveError"),
+                );
+              }
+              retry();
+              return true;
+            }
+          : undefined,
+    };
+  }
+  const mergedReceipts: Record<string, HomeReceipt> = {
+    ...serverHoldReceipts,
+    ...receipts,
+  };
 
   const offered = (kind: WidgetKind) => homeWidgetServed(kind, frame.released);
   const drawn = (widgets: readonly HomeWidgetAnswer[]) =>
@@ -785,7 +838,7 @@ export function HomeClient({
       layoutChanged={!editing && layoutChanged}
       saveError={!editing ? saveError : undefined}
       onRetrySave={
-        !editing && !layoutChanged && hasPendingRetry && pendingSave.current
+        !editing && hasPendingRetry && pendingSave.current
           ? () => {
               setSaveError(undefined);
               void flushSaveQueue();
@@ -911,13 +964,13 @@ export function HomeClient({
       queue={{
         requests: reads.queue,
         total: reads.waitingTotal,
-        receipts,
+        receipts: mergedReceipts,
         onAnswer: async (request, label, held, optionId) => {
           const version = request.answerVersion;
           if (version === undefined) {
-            const href = requestHref(request);
-            if (href) open(href);
-            return true;
+            throw new SaveRefused(
+              request.heldSpaceDetail ?? t("web.shell.home.saveError"),
+            );
           }
           const result = await answerRequestAction({
             namespace: namespace.id,
@@ -932,11 +985,12 @@ export function HomeClient({
               result.detail ?? t("web.shell.home.saveError"),
             );
           }
+          const attemptId = `${request.id}:${String(Date.now())}`;
           setReceipts((current) => ({
             ...current,
             [request.id]: held
               ? {
-                  id: request.id,
+                  id: attemptId,
                   text: label,
                   onUndo: async () => {
                     const undone = await answerRequestAction({
@@ -948,15 +1002,23 @@ export function HomeClient({
                       idempotencyKey: newIdempotencyKey(),
                     });
                     if (!undone.ok) {
+                      retry();
                       throw new SaveRefused(
                         undone.detail ?? t("web.shell.home.saveError"),
                       );
                     }
+                    setReceipts((prev) => {
+                      const next = { ...prev };
+                      if (next[request.id]?.id === attemptId) {
+                        Reflect.deleteProperty(next, request.id);
+                      }
+                      return next;
+                    });
                     retry();
                     return true;
                   },
                 }
-              : { id: request.id, text: label },
+              : { id: attemptId, text: label },
           }));
           retry();
           return true;

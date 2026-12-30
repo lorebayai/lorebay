@@ -58,7 +58,7 @@ import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tile } from "@lorebay/ui/tile";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { widgetTint } from "@lorebay/ui/widget-content";
+import { requestAddress, widgetTint } from "@lorebay/ui/widget-content";
 import { WidgetGallerySuggestion } from "@lorebay/ui/widget-gallery";
 import { ArrowUpRight, ChevronRight, LayoutGrid, X } from "lucide-react";
 import {
@@ -836,6 +836,15 @@ function HomePageContent({
     onPreferencesChange?.(id, value);
   }
   const [localRead, setLocalRead] = useState(initialFocus);
+  const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
+  const [undoErrors, setUndoErrors] = useState<
+    Readonly<Record<string, string>>
+  >({});
+  const inFlightAnswers = useRef(new Set<string>());
+  const openingTokenRef = useRef(0);
+  const setDraftFor = (id: string, value: string) => {
+    setDrafts((current) => ({ ...current, [id]: value }));
+  };
   const selectedRead =
     (focused === undefined ? localRead : focused) ?? undefined;
   const selectedReadRef = useRef(selectedRead);
@@ -843,6 +852,7 @@ function HomePageContent({
     selectedReadRef.current = selectedRead;
   }, [selectedRead]);
   function setRead(next: View | undefined) {
+    openingTokenRef.current += 1;
     if (focused === undefined) setLocalRead(next);
     onFocusedChange?.(next ?? null);
   }
@@ -1249,43 +1259,65 @@ function HomePageContent({
     )
       return;
     const originatingId = request.id;
+    if (
+      request.answerVersion === undefined ||
+      inFlightAnswers.current.has(originatingId)
+    ) {
+      return Promise.reject(
+        new SaveRefused(
+          request.heldSpaceDetail ?? t("web.home.view.saveError"),
+        ),
+      );
+    }
+    inFlightAnswers.current.add(originatingId);
+    const originatingToken = openingTokenRef.current;
     const target = { ...request, target: { ...request.target } };
     const scope = actionScope();
-    return Promise.resolve(callback(target, label, held, optionId, scope)).then(
-      (outcome) => {
+    return Promise.resolve(callback(target, label, held, optionId, scope))
+      .then((outcome) => {
         if (outcome === false) {
           throw new SaveRefused(t("web.home.view.saveError"));
         }
-        setSheetRequest((current) =>
-          current?.id === originatingId ? undefined : current,
+        setDrafts((current) =>
+          Object.fromEntries(
+            Object.entries(current).filter(([id]) => id !== originatingId),
+          ),
         );
-        const currentRead = selectedReadRef.current;
-        if (
-          currentRead &&
-          "request" in currentRead &&
-          currentRead.request.id === originatingId
-        ) {
-          setRead(undefined);
-        }
-        requestAnimationFrame(() => {
-          const region = receiptFocus.current;
-          const receipt =
-            region?.querySelector<HTMLElement>(
-              "[data-decision-receipt] + button",
-            ) ??
-            region?.querySelector<HTMLElement>(
-              "[data-home-status] [data-decision-receipt]",
-            ) ??
-            region?.querySelector<HTMLElement>("[data-decision-receipt]") ??
-            region?.querySelector<HTMLElement>("[data-home-question]");
-          const dock = document.querySelector<HTMLElement>(
-            "[data-decision-dock-button]",
+        // Close/focus only when the originating opening is still the active one.
+        if (openingTokenRef.current === originatingToken) {
+          setSheetRequest((current) =>
+            current?.id === originatingId ? undefined : current,
           );
-          (receipt ?? dock)?.focus({ preventScroll: true });
-        });
+          const currentRead = selectedReadRef.current;
+          if (
+            currentRead &&
+            "request" in currentRead &&
+            currentRead.request.id === originatingId
+          ) {
+            setRead(undefined);
+          }
+          requestAnimationFrame(() => {
+            const region = receiptFocus.current;
+            const receipt =
+              region?.querySelector<HTMLElement>(
+                "[data-decision-receipt] + button",
+              ) ??
+              region?.querySelector<HTMLElement>(
+                "[data-home-status] [data-decision-receipt]",
+              ) ??
+              region?.querySelector<HTMLElement>("[data-decision-receipt]") ??
+              region?.querySelector<HTMLElement>("[data-home-question]");
+            const dock = document.querySelector<HTMLElement>(
+              "[data-decision-dock-button]",
+            );
+            (receipt ?? dock)?.focus({ preventScroll: true });
+          });
+        }
         return outcome;
-      },
-    );
+      })
+      .finally(() => {
+        inFlightAnswers.current.delete(originatingId);
+      });
   }
 
   const receiptText = queue.latestReceipt?.text;
@@ -1342,7 +1374,10 @@ function HomePageContent({
   function openRequest(request: Request) {
     if (!canDecide) return;
     if (request.target.spaceId === "") {
-      if (inboxHref) navigate(inboxHref);
+      if (inboxHref)
+        navigate(
+          requestAddress({ id: request.id, target: { href: inboxHref } }),
+        );
       return;
     }
     if (!allowedSpace(request.target.spaceId)) return;
@@ -1406,7 +1441,17 @@ function HomePageContent({
         if (
           !accept(
             `undo:${id}`,
-            () => callback(scope),
+            () =>
+              Promise.resolve(callback(scope)).catch((error: unknown) => {
+                setUndoErrors((current) => ({
+                  ...current,
+                  [id]:
+                    error instanceof Error && error.message
+                      ? error.message
+                      : t("web.home.view.saveError"),
+                }));
+                throw error;
+              }),
             (saved) => {
               setUndoing((current) => {
                 const next = new Map(current);
@@ -1414,10 +1459,22 @@ function HomePageContent({
                 else next.delete(id);
                 return next;
               });
+              if (saved) {
+                setUndoErrors((current) =>
+                  Object.fromEntries(
+                    Object.entries(current).filter(([key]) => key !== id),
+                  ),
+                );
+              }
             },
           )
         )
           return;
+        setUndoErrors((current) =>
+          Object.fromEntries(
+            Object.entries(current).filter(([key]) => key !== id),
+          ),
+        );
         setUndoing((current) => new Map(current).set(id, "pending"));
         requestAnimationFrame(() => {
           receiptFocus.current
@@ -1603,8 +1660,9 @@ function HomePageContent({
     detail = false,
   ) {
     if (subjectSpaceId) {
+      const sourceRows = changesByGoal.length ? changesByGoal : recentChanges;
       const rows = spaceFor(subjectSpaceId)
-        ? changesByGoal.filter(({ space }) => space === subjectSpaceId)
+        ? sourceRows.filter(({ space }) => space === subjectSpaceId)
         : [];
       return filterChanges(rows, preference, detail);
     }
@@ -1745,6 +1803,18 @@ function HomePageContent({
         actor={agentEntry(contributors, waitingLead?.askerId)}
         first={waitingLead}
         receipt={waitingLead && receiptFor(waitingLead)}
+        receiptError={(() => {
+          const rid = waitingLead && queue.receipts?.[waitingLead.id]?.id;
+          return rid ? undoErrors[rid] : undefined;
+        })()}
+        draft={waitingLead ? drafts[waitingLead.id] : undefined}
+        onDraftChange={
+          waitingLead
+            ? (value) => {
+                setDraftFor(waitingLead.id, value);
+              }
+            : undefined
+        }
         statusReceipt={
           !preview && (promoted || !waitingFirst) ? statusReceipt : undefined
         }
@@ -1787,9 +1857,9 @@ function HomePageContent({
             : sortedGoals
         }
         onOpen={preview ? undefined : onOpen}
-        limit={phone ? 3 : { S: 3, M: 5, L: 8 }[item.size]}
-        detail={item.size === "L" && !current && !phone && !preview}
-        history={item.size === "L" && !current && !phone && !preview}
+        limit={3}
+        detail={false}
+        history={false}
         requests={widgetRequests}
         current={Boolean(current)}
         phone={phone && !preview}
@@ -1802,9 +1872,9 @@ function HomePageContent({
         phone={phone && !preview}
         onOpen={preview ? undefined : onOpen}
         onAsk={!canAnswer || offline ? undefined : openRequest}
-        limit={phone ? 1 : { S: 3, M: 5, L: 8 }[item.size]}
-        compact={item.size === "S"}
-        detail={item.size === "L" && !phone && !preview}
+        limit={phone ? 1 : 3}
+        compact={false}
+        detail={false}
         shownRequest={preview ? undefined : first?.id}
         onBring={
           canStart && !preview && agentsHref
@@ -1828,7 +1898,7 @@ function HomePageContent({
           spaces={spaces}
           activityHref={activityHref}
           changes={changeRows(subjectSpaceId, scopes, preference)}
-          limit={phone || preview ? 3 : { S: 3, M: 5, L: 8 }[item.size]}
+          limit={3}
           phone={phone && !preview}
           onOpen={preview ? undefined : onOpen}
         />
@@ -2027,6 +2097,15 @@ function HomePageContent({
           {view.trail ??
             (receipt ? (
               <DecisionReceiptView receipt={receipt} />
+            ) : view.request.answerVersion === undefined ? (
+              <>
+                {view.request.heldSpaceDetail && (
+                  <p>{view.request.heldSpaceDetail}</p>
+                )}
+                {drafts[view.request.id] && (
+                  <textarea readOnly value={drafts[view.request.id]} />
+                )}
+              </>
             ) : canDecide && stillWaiting(view.request) && queue.onAnswer ? (
               <HomeAnswer
                 key={view.request.options
@@ -2038,6 +2117,10 @@ function HomePageContent({
                 phone={phone}
                 navigation={navigation}
                 shortcuts={singleKeyShortcuts}
+                draft={drafts[view.request.id]}
+                onDraftChange={(value) => {
+                  setDraftFor(view.request.id, value);
+                }}
                 onAnswer={answer}
               />
             ) : null)}
@@ -2525,21 +2608,23 @@ function HomePageContent({
   };
   const failedAgents = roster.filter((agent) => agent.state === "Failed");
   const agentsCards = renderItems.filter(({ kind }) => kind === "agents");
-  const hiddenFailedAgents = failedAgents.filter((agent) => {
-    if (!agentsCards.length) return true;
-    return !agentsCards.some((card) => {
-      const cardScopes = card.subjectSpaceId
-        ? [card.subjectSpaceId]
-        : (card.scope ?? (card.space ? [card.space] : []));
-      return (
-        agentInSpace(
-          agent,
-          (space) => !cardScopes.length || cardScopes.includes(space),
-          !cardScopes.length,
-        ) && matchesAgent(agent, prefs[card.id] ?? defaultPreferences)
-      );
-    });
-  });
+  const hiddenFailedAgents = phone
+    ? failedAgents
+    : failedAgents.filter((agent) => {
+        if (!agentsCards.length) return true;
+        return !agentsCards.some((card) => {
+          const cardScopes = card.subjectSpaceId
+            ? [card.subjectSpaceId]
+            : (card.scope ?? (card.space ? [card.space] : []));
+          return (
+            agentInSpace(
+              agent,
+              (space) => !cardScopes.length || cardScopes.includes(space),
+              !cardScopes.length,
+            ) && matchesAgent(agent, prefs[card.id] ?? defaultPreferences)
+          );
+        });
+      });
   const missingMandatoryRead =
     (widgetStates?.waiting?.state === "failed" &&
       !renderItems.some(({ kind }) => kind === "waiting")) ||
@@ -2980,9 +3065,17 @@ function HomePageContent({
           {(question, lifecycle) => (
             <QuestionSheet
               {...question}
+              receiptError={(() => {
+                const rid = queue.receipts?.[question.request.id]?.id;
+                return rid ? undoErrors[rid] : undefined;
+              })()}
               lifecycle={lifecycle}
               shortcuts={singleKeyShortcuts}
               navigation={navigation}
+              draft={drafts[question.request.id]}
+              onDraftChange={(value) => {
+                setDraftFor(question.request.id, value);
+              }}
               onNavigate={navigation.onNavigate}
               onClose={() => {
                 setSheetRequest(undefined);
