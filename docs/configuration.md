@@ -23,6 +23,7 @@ Startup logs the numbers explicitly set.
   "listen_address": "127.0.0.1:8080",
   "internal_listen_address": "127.0.0.1:8081",
   "render_listen_address": "127.0.0.1:8082",
+  "web_process_url": "http://127.0.0.1:8083",
   "bases": {
     "web": "https://lorebay.example.com"
   },
@@ -508,7 +509,7 @@ measured; lowering a limit leaves already stored text whole.
 | `bases.api` | `http://127.0.0.1:8080/api` | HTTPS or loopback HTTP URL | Canonical Web API `/v1` and OAuth base (unset: `bases.web` origin + `/api`). |
 | `bases.mcp` | `http://127.0.0.1:8080/mcp` | HTTPS or loopback HTTP URL | Base of each namespace's MCP endpoint (unset: `bases.web` origin + `/mcp`). |
 | `bases.previews` | unset | HTTPS or loopback HTTP URL on its own origin | Optional separate-domain base for `/previews/...` paths. |
-| `web_process_url` | unset | HTTP(S) origin | Upstream origin of the `@lorebay/app` web process for Public page fallback. |
+| `web_process_url` | unset | HTTP(S) origin | Upstream origin of the `@lorebay/app` web process for Public page fallback (unset serves no pages, so agents' asks for approval are refused). |
 | `help_email` | unset | Email address | Support address returned in discovery and shown as "Email us". |
 | `default_language` | `en` | Offered language tag | Language offered to browsers whose `Accept-Language` matches none. |
 
