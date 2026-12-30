@@ -996,9 +996,7 @@ impl Action {
                 | Self::AskSponsor(..)
                 | Self::Offer(_),
                 None,
-            ) => {
-                return Err(ApproveExit::Problem(ApiProblem::not_found()));
-            }
+            ) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
         };
         Ok(decided_action(decided))
     }
