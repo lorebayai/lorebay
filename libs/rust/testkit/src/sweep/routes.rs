@@ -14,6 +14,14 @@ use super::{Ledger, record, text};
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/accept",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
     ),
     (
@@ -290,6 +298,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("GET", AGENT_SPEND),
     ("GET", "/v1/namespaces/{namespace}/files"),
     ("GET", "/v1/namespaces/{namespace}/people"),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
+    ),
     ("GET", "/v1/namespaces/{namespace}/requests"),
     ("GET", "/v1/namespaces/{namespace}/requests/{request}"),
     ("GET", "/v1/namespaces/{namespace}/spaces"),
@@ -1023,6 +1035,8 @@ fn namespace_payload(
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())
+    } else if *method == Method::POST && template.ends_with("/suggestions") {
+        request.json(&json!({"words":"Consider a smaller change"}))
     } else if *method == Method::POST && template.ends_with("/exports") {
         request.json(&json!({"space":target.space["slug"]}))
     } else if *method == Method::POST && template.ends_with("/people") {

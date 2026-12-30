@@ -19,6 +19,7 @@ use super::super::standing_reads::unsplit_words;
 use super::super::{GoalAmount, GoalError, compute_diff};
 use super::{GoalChapterEvent, Names, api_time};
 use crate::domain::request_reads::waiting_notice_parts;
+use crate::domain::stored::stored_id;
 use crate::entity::{
     space_goal, space_goal_finding, space_goal_period, space_goal_plan, space_goal_plan_item,
     space_goal_pursuit, space_goal_round, space_goal_spend_report, space_goal_terms,
@@ -44,7 +45,7 @@ pub(super) struct Records {
     pub(super) rounds: Vec<space_goal_round::Model>,
     checks: HashMap<Uuid, i64>,
     standing: Option<StandingClock>,
-    blocks: Vec<space_person_request::Model>,
+    requests: Vec<space_person_request::Model>,
     task_failures: Vec<DateTime<FixedOffset>>,
     result_failures: Vec<DateTime<FixedOffset>>,
 }
@@ -86,10 +87,10 @@ impl Records {
         let updates = history_updates(tx, goal, chapters).await?;
         let (spend, standing) = load_spend(tx, goal, through).await?;
         let checks = check_numbers(tx, goal.id).await?;
-        let blocks = PersonRequestRepository::builder()
+        let requests = PersonRequestRepository::builder()
             .connection(tx)
             .build()
-            .block_history_through((goal.tenant_id, goal.id), through, now)
+            .goal_request_history_through((goal.tenant_id, goal.id), through, now)
             .await?;
         let (task_failures, result_failures) = load_failures(tx, goal).await?;
         Ok(Self {
@@ -103,7 +104,7 @@ impl Records {
             spend,
             rounds,
             checks,
-            blocks,
+            requests,
             task_failures,
             result_failures,
         })
@@ -119,10 +120,18 @@ impl Records {
             .chain(self.updates.iter().map(|r| r.sponsor_person_id))
             .chain(self.rounds.iter().map(|r| r.person_id))
             .chain(self.spend.iter().map(|r| r.sponsor_person_id))
-            .chain(self.blocks.iter().flat_map(|r| {
-                [Some(r.requested_by), r.waits_on, r.decided_by]
-                    .into_iter()
-                    .flatten()
+            .chain(self.requests.iter().flat_map(|r| {
+                [
+                    Some(r.requested_by),
+                    r.waits_on,
+                    r.decided_by,
+                    r.values
+                        .as_ref()
+                        .and_then(|v| v["previous_owner"].as_str())
+                        .and_then(stored_id),
+                ]
+                .into_iter()
+                .flatten()
             }))
             .map(|id| id.to_string())
             .collect()
@@ -378,7 +387,11 @@ impl Records {
         catalogs: &Catalogs,
         events: &mut Vec<GoalChapterEvent>,
     ) {
-        for row in &self.blocks {
+        for row in &self.requests {
+            if row.kind == "ownership" {
+                ownership_events(row, chapter, names, events);
+                continue;
+            }
             if chapter.contains(row.created_at) {
                 let on = row
                     .waits_on
@@ -545,6 +558,71 @@ async fn history_updates(
                 .collect::<Vec<_>>(),
         )
         .await?)
+}
+
+fn ownership_events(
+    row: &space_person_request::Model,
+    chapter: &Chapter,
+    names: &Names,
+    events: &mut Vec<GoalChapterEvent>,
+) {
+    if chapter.contains(row.created_at) {
+        let words = message!(
+            messages,
+            "goal-history-offered",
+            offerer = text(&names.person(row.requested_by))
+        )
+        .english();
+        events.push(event(
+            "offered",
+            (row.id, row.created_at),
+            names.person(row.requested_by),
+            words,
+        ));
+    }
+    let Some(at) = row
+        .decided_at
+        .filter(|at| chapter.contains(*at) && row.status == "resolved")
+    else {
+        return;
+    };
+    let Some(actor) = row.decided_by else {
+        return;
+    };
+    let name = names.person(actor);
+    if row.resolution_decision.as_deref() == Some("accept_goal") {
+        let previous = row
+            .values
+            .as_ref()
+            .and_then(|v| v["previous_owner"].as_str())
+            .and_then(stored_id)
+            .map(|id| names.person(id))
+            .unwrap_or_default();
+        events.push(event(
+            "owner_changed",
+            (row.id, at),
+            name.clone(),
+            message!(
+                messages,
+                "goal-history-owner-changed",
+                person = text(&name),
+                previous = text(&previous)
+            )
+            .english(),
+        ));
+    } else if row.resolution_decision.as_deref() == Some("decline_goal") {
+        events.push(event(
+            "offer_declined",
+            (row.id, at),
+            name.clone(),
+            message!(
+                messages,
+                "goal-history-offer-declined",
+                person = text(&name)
+            )
+            .english(),
+        ));
+    }
 }
 
 fn history_plan_ids(plans: &[space_goal_plan::Model], chapters: &[Chapter]) -> Vec<Uuid> {

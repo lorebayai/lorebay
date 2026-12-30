@@ -95,7 +95,7 @@ async fn agent_proposes_goal_and_owner_approves_it() {
         let old = GoalDecline {
             from_step_up_page: false,
             request: Some(proposed.request.id.to_string()),
-            version: 1,
+            version: Some(1),
             reason: "Later".into(),
             quote: None,
         };
@@ -216,7 +216,7 @@ async fn declined_goal_returns_to_proposed_when_taken_back() {
         let input = GoalDecline {
             from_step_up_page: false,
             request: None,
-            version: 1,
+            version: Some(1),
             reason: "Not now".into(),
             quote: Some("Not now".into()),
         };
@@ -358,7 +358,7 @@ async fn assert_previous_version_refused(r: &super::confirming::RelayTeam, read:
     let input = GoalDecline {
         from_step_up_page: false,
         request: None,
-        version: 1,
+        version: Some(1),
         reason: "Later".into(),
         quote: None,
     };

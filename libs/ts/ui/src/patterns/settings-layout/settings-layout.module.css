@@ -456,6 +456,31 @@
   }
 }
 
+.shell[data-width="list"] {
+  inline-size: 100%;
+  max-inline-size: none;
+  margin-inline: auto;
+}
+
+.layout[data-width="list"] .page,
+.shell[data-width="list"] .shellBody {
+  inline-size: 100%;
+  max-inline-size: var(--settings-layout-list-width);
+  margin-inline: auto;
+}
+
+@container settings-panel (width >= 1240px) {
+  .layout[data-width="list"] .page {
+    max-inline-size: var(--settings-layout-list-wide-width);
+  }
+}
+
+@container settings-page (width >= 1240px) {
+  .shell[data-width="list"] .shellBody {
+    max-inline-size: var(--settings-layout-list-wide-width);
+  }
+}
+
 .shellHeading {
   display: flex;
   flex-wrap: wrap;

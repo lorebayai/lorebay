@@ -3,6 +3,11 @@
 import { useTranslations } from "#translator";
 import { useLayoutEffect, useRef } from "react";
 import { useFormats } from "../../../format";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "../../../primitives/tooltip";
 import { cx } from "../../../styles/cx";
 import { coverColors, type CoverHue } from "../cover";
 import styles from "./spine.module.css";
@@ -16,25 +21,36 @@ export interface PathPart {
 export interface SpineProps {
   folder: PathPart;
   depth: number;
+  edge?: boolean;
   onOpen: (keyboard: boolean) => void;
 }
 
-export function Spine({ folder, depth, onOpen }: SpineProps) {
+export function Spine({ folder, depth, edge, onOpen }: SpineProps) {
   const t = useTranslations();
-  return (
-    <button
+  const Trigger = edge ? TooltipTrigger : "button";
+  const trigger = (
+    <Trigger
       type="button"
       className={cx(styles.spine, coverColors(folder.hue))}
       data-trail-track={folder.id}
       data-spine=""
       data-depth={depth}
+      data-edge={edge || undefined}
       aria-label={t("ui.knowledge.spine.backTo", { name: folder.name })}
       onClick={(event) => {
         onOpen(event.detail === 0);
       }}
     >
-      {folder.name}
-    </button>
+      {!edge && <span className={styles.spineLabel}>{folder.name}</span>}
+    </Trigger>
+  );
+  return edge ? (
+    <Tooltip>
+      {trigger}
+      <TooltipContent>{folder.name}</TooltipContent>
+    </Tooltip>
+  ) : (
+    trigger
   );
 }
 

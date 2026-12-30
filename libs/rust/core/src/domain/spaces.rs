@@ -1780,6 +1780,7 @@ async fn insert_space(
             next_knowledge_number: Set(1),
             next_agent_file_number: Set(1),
             next_person_request_number: Set(1),
+            next_suggestion_number: Set(1),
             next_decision_number: Set(1),
             created_at: Set(stored_time(now)?),
             updated_at: Set(stored_time(now)?),
@@ -2167,12 +2168,13 @@ fn repeat_roles(
         MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest,
         NotMeTask, OkAgent, PassPersonRequest, ProposePersonalContext, PursueGoal,
         RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
-        RefuseAgentFile, RegisterAgentFile, RejectPersonRequest, ReleaseGoal, RemoveAgent,
-        RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin, ReportFile, RestoreFile,
-        RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge,
-        ReviewTask, RevisePersonRequest, RevokeExports, RollBackKnowledgeEntry, RotateJoinCode,
-        RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest,
-        UpToDateKnowledge, VerifyTask, WithdrawPersonRequest, WithdrawReport, WithdrawRequest,
+        RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
+        ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
+        ReportFile, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask,
+        ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, SuggestTask, UpToDateKnowledge, VerifyTask,
+        WithdrawPersonRequest, WithdrawReport, WithdrawRequest,
     };
     match operation {
         WriteOperation::MakeGoalStanding
@@ -2184,6 +2186,8 @@ fn repeat_roles(
         | WriteOperation::DeclineGoal
         | WriteOperation::ConfirmGoal
         | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
         | WriteOperation::BlockGoal
@@ -2220,7 +2224,8 @@ fn repeat_roles(
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
-        AddComment
+        SuggestTask
+        | AddComment
         | DismissKnowledge
         | ChangeKnowledgeEntry
         | CreateKnowledgeEntry
@@ -2340,6 +2345,7 @@ fn repeat_roles(
         | JoinSpace
         | MarkUnusedAgentSignIn
         | PassPersonRequest
+        | RecordSuggestionPickup
         | RecordRequestPickup
         | MarkRequestOpened
         | RecordSpaceContextDelivery

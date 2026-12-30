@@ -752,7 +752,7 @@ async fn declined(r: &super::confirming::RelayTeam) -> (String, String) {
                 GoalDecline {
                     from_step_up_page: false,
                     request: Some(key.clone()),
-                    version: 1,
+                    version: Some(1),
                     reason: "Later".into(),
                     quote: Some("Later".into()),
                 },
@@ -971,7 +971,7 @@ async fn dismiss(state: &LibraryState, caller: &Caller, reversal: String) {
                 GoalDecline {
                     from_step_up_page: false,
                     request: Some(reversal),
-                    version: 1,
+                    version: Some(1),
                     reason: "Keep the later terms".into(),
                     quote: None,
                 },

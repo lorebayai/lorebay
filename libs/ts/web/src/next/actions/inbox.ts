@@ -668,6 +668,13 @@ async function prepareGoal(
   const { request, revision, goal } = intent;
   const row = await readFocusedRequest(scope.namespaceId, request);
   if (row.state === "resolved") await alreadyDecided(row, reader);
+  if (row.state === "withdrawn")
+    throw localError(
+      409,
+      "request.already_withdrawn",
+      "This request is no longer open.",
+      "web.catchUp.inbox.requestClosed",
+    );
   if (
     !row.target ||
     row.target.id !== goal ||
@@ -723,6 +730,13 @@ async function prepareDecision(
   if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespaceId, request);
   if (row.state === "resolved") await alreadyDecided(row, reader);
+  if (row.state === "withdrawn")
+    throw localError(
+      409,
+      "request.already_withdrawn",
+      "This request is no longer open.",
+      "web.catchUp.inbox.requestClosed",
+    );
   const taskDecision =
     operation === "accept_task" ||
     operation === "return_task" ||
@@ -749,7 +763,21 @@ async function prepareDecision(
   );
   if (knowledgeDecision) {
     if (authorized && requiresInboxHandoff(authorized)) changed();
-  } else if (!authorized || requiresInboxHandoff(authorized)) changed();
+  } else if (!authorized || requiresInboxHandoff(authorized)) {
+    if (
+      row.state === "open" &&
+      row.kind === "question" &&
+      operation === "answer_request" &&
+      !authorized
+    )
+      throw localError(
+        403,
+        "request.not_decider",
+        "You can’t answer this request.",
+        "web.catchUp.inbox.focusUnavailable",
+      );
+    changed();
+  }
   if (
     undo &&
     (operation !== "answer_request" ||
@@ -997,7 +1025,7 @@ async function prepareDecision(
         targetWrites.decline_goal,
         targetWrites.decline_goal.input.parse({
           ...goal,
-          version: bound.version,
+          ...("version" in bound ? { version: bound.version } : {}),
           reason: reason || undefined,
         }),
       );
@@ -1245,9 +1273,21 @@ async function currentWriteScope(
 ) {
   const access = await authorize(scope);
   if (!space) return access;
-  if (!access.namespace.permissions.includes("read_content")) changed();
+  if (!access.namespace.permissions.includes("read_content"))
+    throw localError(
+      403,
+      "access.denied",
+      "This Inbox is unavailable.",
+      "web.catchUp.inbox.inboxUnavailable",
+    );
   const navigation = await targetNavigation(scope, access, space);
-  if (!routeIsVisible(navigation, "inbox")) changed();
+  if (!routeIsVisible(navigation, "inbox"))
+    throw localError(
+      403,
+      "access.denied",
+      "This Inbox is unavailable.",
+      "web.catchUp.inbox.inboxUnavailable",
+    );
   return access;
 }
 
