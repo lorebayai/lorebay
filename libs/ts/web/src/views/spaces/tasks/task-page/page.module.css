@@ -249,6 +249,16 @@
   margin-block-end: calc(-1 * var(--task-review-dock-height, 0px));
 }
 
+@media (height >= 640px) {
+  .page[data-phone]:has(
+      [data-phone-review]:not([data-expanded]):not([data-checks-open])
+    ) {
+    flex: 1 1 0%;
+    min-block-size: 0;
+    max-block-size: 100dvh;
+  }
+}
+
 .header {
   display: grid;
   gap: var(--space-xs);

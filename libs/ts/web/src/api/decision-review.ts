@@ -71,6 +71,8 @@ const taskResult = z.object({
     .optional(),
 });
 export const taskReview = z.object({
+  agent_active: z.boolean().optional(),
+  sponsor_can_rework: z.boolean().optional(),
   agent: named,
   result: taskResult,
   verified_count: z.string(),

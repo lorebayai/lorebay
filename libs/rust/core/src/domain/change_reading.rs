@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::iter::once;
+use std::mem::take;
 
 use lorebay_http::SERVER_INTERNAL;
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -30,7 +30,9 @@ const CLAIM_DIGEST_DIGITS: usize = 16;
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ChangeReading {
-    pub action: String,
+    /// The card's action, in place of the one stored at the ask; `None` keeps the card's own.
+    #[builder(default = None, setter(strip_option))]
+    pub action: Option<String>,
     /// The card's lines, in place of those stored at the ask.
     pub lines: Vec<ReadingLine>,
     /// A line the card does not draw, named in a refusal when what it claims was not read.
@@ -51,9 +53,9 @@ pub struct ReadingLine {
 impl ChangeReading {
     /// What a reader saw: a digest of each thing the change does, and how much of it.
     fn confirmation(&self) -> Result<String, PersonRequestError> {
-        let action = (claim("", &self.action), 1);
+        let action = self.action.iter().map(|action| (claim("", action), 1));
         let lines = self.every_line().flat_map(ReadingLine::claimed);
-        let claims: BTreeMap<_, _> = once(action).chain(lines).collect();
+        let claims: BTreeMap<_, _> = action.chain(lines).collect();
         Ok(serde_json::to_string(&claims).map_err(anyhow::Error::from)?)
     }
 
@@ -61,7 +63,8 @@ impl ChangeReading {
     fn grown(&self, read: &str) -> Vec<String> {
         let read: BTreeMap<String, u64> = serde_json::from_str(read).unwrap_or_default();
         let more = |(key, amount): (String, u64)| amount > read.get(&key).copied().unwrap_or(0);
-        let action = more((claim("", &self.action), 1)).then(|| self.action.clone());
+        let action = self.action.clone();
+        let action = action.filter(|action| more((claim("", action), 1)));
         let lines = self
             .every_line()
             .filter(|line| line.claimed().any(more))
@@ -165,7 +168,7 @@ pub(super) async fn read_change(
             decision.bound = DecisionBound::Reading { preview, version };
         }
     }
-    words.action = reading.action;
+    words.action = reading.action.unwrap_or_else(|| take(&mut words.action));
     words.values = reading.lines.into_iter().map(|line| line.value).collect();
     // An agent's inactive membership refuses its work reads, so it gets the counts alone.
     if spaceless && reader.is_agent() {

@@ -558,7 +558,6 @@ export function History({
     t("web.tasks.taskPage.followUpFromChapterPrompt", {
       chapter: chapter.number,
       key: view.scene.key,
-      title: view.scene.title,
       link,
     });
   const { voidedVerdict } = view;

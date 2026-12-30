@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, anyhow};
-use lorebay_auth::{count_live_sign_ins, release_credentials};
+use lorebay_auth::{cancel_waiting_operator_acts_in, count_live_sign_ins, release_credentials};
 use lorebay_database::Database;
 use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems};
 use lorebay_messages::{Value, message};
@@ -201,6 +201,7 @@ async fn drain_and_finish(
             async |tx| -> Result<(i64, DateTimeWithTimeZone), ReleaseError> {
                 require_open_hold(tx, hold_id).await?;
                 let now = clock.now();
+                cancel_waiting_operator_acts_in(tx, now).await?;
                 commit_release_in_tx(tx, hold_id, (now, keep.0), (observed_seq, store_keep)).await
             },
         )

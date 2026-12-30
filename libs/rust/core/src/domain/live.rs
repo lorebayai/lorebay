@@ -279,7 +279,7 @@ pub(super) async fn readable_records(
     readable_records_by_policy(state.caller_policy(), tx, caller, read, records).await
 }
 
-async fn readable_records_by_policy(
+pub(super) async fn readable_records_by_policy(
     policy: &dyn CallerPolicy,
     tx: &DatabaseTransaction,
     caller: Option<&Caller>,

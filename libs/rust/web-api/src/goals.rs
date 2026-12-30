@@ -57,6 +57,10 @@ pub(crate) fn findings_route<S: WebApiState>(inline_upload: u64) -> Router<S> {
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(
+            "/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing",
+            post(writes::make_standing::<S>),
+        )
+        .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
             post(writes::block::<S>),
         )
@@ -203,7 +207,9 @@ pub(crate) struct SetRequest {
     /// The checks in their terms order.
     checks: Vec<CheckRequest>,
     /// The deadline in YYYY-MM-DD, judged against today in UTC.
-    due: String,
+    due: Option<String>,
+    /// Repeating day, week, two_weeks or month, in place of due and cadence.
+    period: Option<String>,
     /// The update interval; weekly when omitted at creation.
     cadence: Option<String>,
     /// The allowed amount with its unit and attributed words, or null.
@@ -292,7 +298,8 @@ impl From<SetRequest> for NewGoal {
             outcome: value.outcome,
             constraints: value.constraints,
             checks: value.checks.into_iter().map(Into::into).collect(),
-            due: value.due,
+            due: value.due.unwrap_or_default(),
+            period: value.period,
             cadence: value.cadence,
             budget: value.budget.map(Into::into),
             gates: value.gates.into_iter().map(Into::into).collect(),

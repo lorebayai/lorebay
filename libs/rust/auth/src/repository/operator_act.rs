@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 
+use chrono::{DateTime, FixedOffset};
+use sea_orm::sea_query::Expr;
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
-    EntityTrait, EnumIter, QueryFilter, QueryOrder, QuerySelect,
+    ActiveEnum, ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveActiveEnum,
+    EntityTrait, EnumIter, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -14,6 +16,8 @@ use crate::entity::operator_act::{ActiveModel, Column, Entity, Model};
 #[sea_orm(rs_type = "String", db_type = "Text")]
 #[serde(rename_all = "snake_case")]
 pub enum OperatorCommand {
+    #[sea_orm(string_value = "account_close")]
+    AccountClose,
     #[sea_orm(string_value = "account_export")]
     AccountExport,
 }
@@ -22,10 +26,27 @@ pub enum OperatorCommand {
 #[sea_orm(rs_type = "String", db_type = "Text")]
 #[serde(rename_all = "snake_case")]
 pub enum OperatorActState {
+    #[sea_orm(string_value = "cancelled")]
+    Cancelled,
     #[sea_orm(string_value = "done")]
     Done,
+    #[sea_orm(string_value = "finished")]
+    Finished,
     #[sea_orm(string_value = "started")]
     Started,
+    #[sea_orm(string_value = "waiting")]
+    Waiting,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct OperatorActActorRow {
+    pub id: Uuid,
+    pub state: String,
+    pub by_name: String,
+    pub reason: String,
+    pub decided_by_name: Option<String>,
+    pub decided_reason: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -43,6 +64,10 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
         model.update(self.connection).await
     }
 
+    pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
+        Entity::find_by_id(id).one(self.connection).await
+    }
+
     pub async fn lock_for_update(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         let query = Entity::find_by_id(id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
@@ -52,6 +77,121 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
         }
         .one(self.connection)
         .await
+    }
+
+    pub async fn lock_waiting_for_account(
+        &self,
+        account_id: Uuid,
+        command: OperatorCommand,
+    ) -> Result<Option<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .filter(Column::Command.eq(command.to_value()));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        }
+        .one(self.connection)
+        .await
+    }
+
+    pub async fn has_unmarked_waiting_close(&self, account_id: Uuid) -> Result<bool, DbErr> {
+        let row: Option<Uuid> = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .filter(Column::Command.eq(OperatorCommand::AccountClose.to_value()))
+            .filter(Column::UsedAt.is_null())
+            .into_tuple()
+            .one(self.connection)
+            .await?;
+        Ok(row.is_some())
+    }
+
+    /// Call only while holding an `account` row lock to match `finish_account_close`'s order.
+    pub async fn mark_waiting_close_used(
+        &self,
+        account_id: Uuid,
+        now: DateTime<FixedOffset>,
+    ) -> Result<u64, DbErr> {
+        Ok(Entity::update_many()
+            .col_expr(Column::UsedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .filter(Column::Command.eq(OperatorCommand::AccountClose.to_value()))
+            .filter(Column::UsedAt.is_null())
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
+    pub async fn cancel_waiting(
+        &self,
+        now: DateTime<FixedOffset>,
+        decided_by: &str,
+        reason: &str,
+    ) -> Result<u64, DbErr> {
+        Ok(Entity::update_many()
+            .col_expr(
+                Column::State,
+                Expr::value(OperatorActState::Cancelled.to_value()),
+            )
+            .col_expr(Column::DecidedByName, Expr::value(decided_by))
+            .col_expr(Column::DecidedReason, Expr::value(reason))
+            .col_expr(Column::DecidedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
+    pub async fn cancel_waiting_for_account(
+        &self,
+        account_id: Uuid,
+        now: DateTime<FixedOffset>,
+        decided_by: &str,
+        reason: &str,
+    ) -> Result<u64, DbErr> {
+        Ok(Entity::update_many()
+            .col_expr(
+                Column::State,
+                Expr::value(OperatorActState::Cancelled.to_value()),
+            )
+            .col_expr(Column::DecidedByName, Expr::value(decided_by))
+            .col_expr(Column::DecidedReason, Expr::value(reason))
+            .col_expr(Column::DecidedAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::Command.eq(OperatorCommand::AccountClose.to_value()))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
+    pub async fn actor_rows_by_ids(&self, ids: &[Uuid]) -> Result<Vec<OperatorActActorRow>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .select_only()
+            .columns([
+                Column::Id,
+                Column::State,
+                Column::ByName,
+                Column::Reason,
+                Column::DecidedByName,
+                Column::DecidedReason,
+            ])
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_model::<OperatorActActorRow>()
+            .all(self.connection)
+            .await
     }
 
     pub async fn list_all(&self) -> Result<Vec<Model>, DbErr> {
