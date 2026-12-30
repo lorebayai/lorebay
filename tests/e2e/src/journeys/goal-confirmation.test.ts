@@ -132,8 +132,10 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
   await inbox.open(org.slug, "waiting");
   await inbox.select(goal.title);
   await expect(
-    pane.getByText(`Title: ${goal.title} → Partner program pilot`),
-  ).toBeVisible();
+    pane.getByRole("region", { name: "Proposed goal change" }),
+  ).toContainText(
+    /Give the launch a clearer name[\s\S]*Title: Launch the partner program → Partner program pilot/u,
+  );
   await inbox.decide("Decline");
   await pane
     .getByRole("textbox", { name: "Why decline?" })
