@@ -1395,8 +1395,9 @@ here.
   and optional state per change.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
   row on desktop, five from 1500px), files waiting on the reader (`To review`)
-  first, then newest, then stable ID. Unscanned and declined/canceled warnings
-  stay visible on both desktop and phone even when Display facts are off.
+  first, then reported links marked `Can’t open`, then newest, then stable ID.
+  Reported-link, unscanned and declined/canceled warnings stay visible on both
+  desktop and phone even when Display facts are off.
   Up to 20 files without `?q=`, a named search icon opens the field in place;
   above 20 files or with `?q=`, the field starts open. Phones use flat 56 px
   rows with a 36 px thumbnail, one-line title, combined status marks, and a

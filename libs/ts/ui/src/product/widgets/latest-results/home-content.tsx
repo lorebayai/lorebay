@@ -1,6 +1,7 @@
 import { Link2Off } from "lucide-react";
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "../../../format";
+import { Icon } from "../../../icon";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
 import { widgetTint } from "@lorebay/ui/widget-content";
@@ -247,7 +248,7 @@ export function HomeLatestResults({
                       .filter(Boolean)
                       .join(" ")}
                   >
-                    <Link2Off size={12} aria-hidden="true" />
+                    <Icon icon={Link2Off} />
                     <span>{record.cantOpenNotice}</span>
                   </span>
                 )}
@@ -262,7 +263,7 @@ export function HomeLatestResults({
                   </span>
                   {record.cantOpenNotice && (
                     <span className={css.resultCantOpenNotice}>
-                      <Link2Off size={12} aria-hidden="true" />
+                      <Icon icon={Link2Off} />
                       <span>{record.cantOpenNotice}</span>
                     </span>
                   )}

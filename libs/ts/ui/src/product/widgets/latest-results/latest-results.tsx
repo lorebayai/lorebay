@@ -18,6 +18,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { Icon } from "../../../icon";
 import {
   BarSeries,
   barSeriesTable,
@@ -239,7 +240,7 @@ function ResultCard({ result }: { result: LatestResult }) {
       </span>
       {cantOpenNotice && (
         <span className={styles.cantOpenNotice}>
-          <Link2Off size={12} aria-hidden="true" />
+          <Icon icon={Link2Off} />
           <span>{cantOpenNotice}</span>
         </span>
       )}

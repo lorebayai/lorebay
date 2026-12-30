@@ -98,7 +98,7 @@ export function LatestFilesShelf({
                     )}
                     {file.cantOpenNotice && (
                       <span className={css.cantOpen}>
-                        <Link2Off size={12} aria-hidden="true" />
+                        <Icon icon={Link2Off} />
                         <span>{file.cantOpenNotice}</span>
                       </span>
                     )}
@@ -111,7 +111,7 @@ export function LatestFilesShelf({
                     )}
                     {file.cantOpenNotice && (
                       <span className={css.cantOpen}>
-                        <Link2Off size={12} aria-hidden="true" />
+                        <Icon icon={Link2Off} />
                         <span>{file.cantOpenNotice}</span>
                       </span>
                     )}

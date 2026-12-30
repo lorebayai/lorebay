@@ -158,7 +158,7 @@ export function FileTile({
   const scanNotice = unscanned && !preparing ? <ScanNotice /> : null;
   const cantOpen = cantOpenNotice ? (
     <span className={styles.cantOpen}>
-      <Link2Off size={12} aria-hidden="true" />
+      <Icon icon={Link2Off} />
       <span>{cantOpenNotice}</span>
     </span>
   ) : null;
