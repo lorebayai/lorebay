@@ -173,6 +173,21 @@ button.identity:hover strong,
   list-style: none;
 }
 
+.detailRow {
+  justify-content: space-between;
+}
+
+.detailValue {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.detailRow > button {
+  flex: none;
+  padding-inline: var(--space-xs);
+  margin-inline-end: calc(-1 * var(--space-xs));
+}
+
 .provenanceFacts .sponsor {
   display: flex;
   flex-wrap: wrap;
