@@ -4458,6 +4458,7 @@ async fn assert_mute_tombstone_exclusion(
             kind: ScopeKind::Record,
             id: erased_agent,
         },
+        covers_record: None,
         tenant_id: Some(uid(&person.tenant_id)),
         space_id: None,
         cause: ErasureCause::Erasure,
@@ -5101,6 +5102,7 @@ async fn run_mute_erasures(
     for scope in scopes {
         let erasure = Erasure {
             scope: *scope,
+            covers_record: None,
             tenant_id: Some(uid(&f.person.tenant_id)),
             space_id: Some(space_id),
             cause,
