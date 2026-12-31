@@ -48,22 +48,45 @@ impl MigrationTrait for Migration {
         }
         // Substring matches need a trigram index, which only Postgres has.
         if manager.get_database_backend() == DbBackend::Postgres {
-            manager
-                .create_index(
-                    Index::create()
-                        .name("space_search_name_name_idx")
-                        .table(Name::Table)
-                        .col(
-                            IndexColumn::from(Name::Name)
-                                .with_operator_class(Alias::new("gin_trgm_ops")),
-                        )
-                        .index_type(IndexType::Custom(Alias::new("gin").into_iden()))
-                        .to_owned(),
-                )
-                .await?;
+            create_trigram_index(
+                manager,
+                "space_search_name_name_idx",
+                Name::Table,
+                Name::Name,
+            )
+            .await?;
+            create_trigram_index(
+                manager,
+                "space_file_text_text_folded_idx",
+                Text::Table,
+                Text::TextFolded,
+            )
+            .await?;
         }
         Ok(())
     }
+}
+
+async fn create_trigram_index<T, C>(
+    manager: &SchemaManager<'_>,
+    name: &str,
+    table: T,
+    column: C,
+) -> Result<(), DbErr>
+where
+    T: IntoTableRef,
+    C: IntoIden,
+{
+    manager
+        .create_index(
+            Index::create()
+                .name(name)
+                .table(table)
+                .col(IndexColumn::from(column).with_operator_class(Alias::new("gin_trgm_ops")))
+                .index_type(IndexType::Custom(Alias::new("gin").into_iden()))
+                .to_owned(),
+        )
+        .await
 }
 
 fn file_text() -> TableCreateStatement {

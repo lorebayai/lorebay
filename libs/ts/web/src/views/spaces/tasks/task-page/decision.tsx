@@ -1,6 +1,7 @@
 import { useTranslations } from "#translator";
+import { useReadFirstVersion } from "@lorebay/ui/read-first";
 import { resultReadKey } from "../../requests/read-first-keys";
-import { unreadResultPart } from "./result-read";
+import { revealUnreadPart, unreadResultPart } from "./result-read";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
 import { Button } from "@lorebay/ui/button";
@@ -36,20 +37,24 @@ export function CompactVerdictEffect({ scene }: { scene: Scene }) {
   );
 }
 
-export function Verdict({
-  view,
-  onLeave,
-  inline,
-  standalone,
-}: {
+type VerdictProps = {
   view: TaskView;
   onLeave?: () => void;
   inline?: boolean;
   standalone?: boolean;
-}) {
+};
+
+function SheetVerdict(props: VerdictProps) {
+  useReadFirstVersion();
+  return <Verdict {...props} />;
+}
+
+function Verdict({ view, onLeave, inline, standalone }: VerdictProps) {
   const t = useTranslations();
   const { canAccept, scene, version, acceptanceAuthority, latestVersion } =
     view;
+  const isSheet = view.layout === "sheet";
+  const unread = unreadResultPart(view, version);
   const mode =
     view.mode === "changes" || view.mode === "decline" ? view.mode : null;
   const isAccepted = scene.status === "accepted";
@@ -154,8 +159,21 @@ export function Verdict({
                 key={view.resultEditorKey}
                 keptAs={`${scene.id}:${String(version)}`}
                 textKey={
-                  unreadResultPart(view, version)?.key ??
-                  resultReadKey(view.spaceId, scene.id, version)
+                  unread?.key ??
+                  (isSheet
+                    ? undefined
+                    : resultReadKey(view.spaceId, scene.id, version))
+                }
+                needsRest={isSheet && Boolean(unread)}
+                restLabel={
+                  isSheet ? t("web.tasks.taskReview.readTheRest") : undefined
+                }
+                onShowRest={
+                  isSheet && unread
+                    ? () => {
+                        revealUnreadPart(view, unread, version);
+                      }
+                    : undefined
                 }
                 editorKeys={{
                   changes: view.resultEditorKey,
@@ -285,8 +303,10 @@ export function Controls({
   inline?: boolean;
   initialDeclining?: boolean;
 }) {
-  if (ask.kind === "verdict")
-    return <Verdict view={view} onLeave={onLeave} inline={inline} />;
+  if (ask.kind === "verdict") {
+    const Review = view.layout === "sheet" ? SheetVerdict : Verdict;
+    return <Review view={view} onLeave={onLeave} inline={inline} />;
+  }
   if (ask.kind === "prompt") return <Prompt view={view} ask={ask} />;
   if (ask.kind === "approval")
     return (

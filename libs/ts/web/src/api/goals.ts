@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { goalText } from "./decision-review";
+import type { Endpoint } from "./endpoint";
+import { checksPassed } from "./objects";
 import { requestDetail } from "./requests";
 import { taskResult, taskStates, taskSummary } from "./tasks";
-import type { Endpoint } from "./endpoint";
 
 const time = z.iso.datetime();
 const person = z.object({ id: z.string(), name: z.string() });
@@ -357,3 +358,92 @@ export const getGoalOutline = {
   answer: goalOutline,
   surface: "live_view",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const goalSummarySchema = z.object({
+  id: z.uuid(),
+  key: z.string(),
+  short_link: z.string(),
+  space: z.object({ id: z.uuid(), slug: z.string() }),
+  title: z.string(),
+  state: z.enum(["achieved", "active", "declined", "dropped", "proposed"]),
+  kind: z.enum(["finite", "standing"]),
+  owner: z.object({ id: z.uuid(), name: z.string() }),
+  health: z.object({ health: healthValue.nullable(), reason: z.string() }),
+  checks_passed: checksPassed,
+  pursuer: z.object({ agent, sponsor: person }).nullable(),
+  update_age: z.string().nullable(),
+  confirmation: z
+    .union([
+      z.object({ label: z.string() }),
+      z.object({
+        not_yet: z.object({ reason: z.string(), at: time, words: z.string() }),
+      }),
+    ])
+    .nullable(),
+  finished: z.object({ at: time }).nullable(),
+});
+export type GoalSummary = z.output<typeof goalSummarySchema>;
+
+export const listGoalsPage = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals",
+  input: z.object({
+    namespace: z.string().min(1),
+    space: z.string().min(1),
+    order: z.enum(["health", "deadline"]).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(goalSummarySchema),
+    next_cursor: z.string().nullable(),
+    empty: z.string().nullable(),
+    can_set: z.boolean(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const setGoalInput = z.strictObject({
+  namespace: z.string().min(1),
+  space: z.string().min(1),
+  title: z.string(),
+  outcome: z.string(),
+  constraints: z.string().optional(),
+  due: z.string(),
+  cadence: z.enum(["daily", "weekly", "two_weeks", "monthly"]).optional(),
+  checks: z
+    .array(
+      z.strictObject({
+        wording: z.string().trim().min(1),
+        evidence_needed: z.string().trim().min(1).optional(),
+      }),
+    )
+    .min(1),
+  budget: z
+    .strictObject({
+      amount: z.number().nonnegative(),
+      unit: z.string().trim().min(1),
+    })
+    .optional(),
+  gates: z
+    .array(z.strictObject({ wording: z.string(), person: z.uuid() }))
+    .optional(),
+  offer_to: z.uuid().optional(),
+});
+
+export const setGoal = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals",
+  input: setGoalInput,
+  answer: z.object({
+    outcome: z.enum(["done", "partly_done", "waiting"]),
+    id: z.uuid(),
+    key: z.string(),
+    space: z.object({ id: z.uuid(), slug: z.string() }),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export type SetGoalAnswer = z.output<typeof setGoal.answer>;

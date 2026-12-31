@@ -1010,6 +1010,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: TaskCommand,
     },
+    /// Create, list and revoke your personal tokens.
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
+    },
     #[command(external_subcommand)]
     Unsupported(Vec<String>),
 }
@@ -2856,6 +2861,24 @@ pub(crate) struct TaskFinishOptions {
     pub body_file: Option<PathBuf>,
     #[command(flatten)]
     pub spend: SpendOptions,
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum TokenCommand {
+    /// Create a named personal token and show its secret once.
+    Create {
+        name: String,
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(long,default_value="read",value_parser=["read","read-write"])]
+        can: String,
+        #[arg(long,default_value="30d",value_parser=["7d","30d","90d","365d"])]
+        expires: String,
+    },
+    /// List your tokens and CLI sign-ins in this namespace.
+    List(Page),
+    /// Revoke a personal token by ID or name.
+    Revoke { token: String },
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

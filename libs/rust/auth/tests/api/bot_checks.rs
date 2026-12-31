@@ -172,6 +172,7 @@ async fn invited_sign_up_rejects_refused_bot_check_before_account_creation() -> 
                 .build(),
         )?;
         let mut parts = Arc::into_inner(harness.parts).expect("unique harness parts");
+        parts.insert(released_state.library.settings().released.clone());
         parts.insert(released_state.library);
         let accounts = Arc::new(DatabaseAccounts::default());
         parts.insert::<Arc<DatabaseAccounts>>(accounts.clone());
