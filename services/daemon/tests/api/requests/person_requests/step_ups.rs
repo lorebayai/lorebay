@@ -503,11 +503,11 @@ async fn step_up_password_covers_token_creation_on_same_browser() {
         .await
     };
     assert_eq!(
-        create_token(&web, "release reviewer").await.status(),
+        create_token(&web, "release-reviewer").await.status(),
         StatusCode::CREATED,
     );
     assert_problem(
-        create_token(&other, "second reviewer").await,
+        create_token(&other, "second-reviewer").await,
         StatusCode::FORBIDDEN,
         "session.fresh_sign_in_required",
     )
