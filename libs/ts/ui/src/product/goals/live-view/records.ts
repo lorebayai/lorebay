@@ -108,7 +108,7 @@ export interface Chapter {
   ended?: string;
   live?: boolean;
   hasFailure?: boolean;
-  /** Who sent the update that closed it. */
+  /** The chapter's recorded author, when available. */
   by?: string;
   events?: readonly ChapterEvent[];
   spend?: string;
