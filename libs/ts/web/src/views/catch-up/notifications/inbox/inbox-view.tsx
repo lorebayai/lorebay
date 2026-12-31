@@ -1711,6 +1711,12 @@ function InboxContent(projection: InboxViewProps) {
       : undefined;
   const closedPane =
     view.closed && view.closed.id === currentId ? view.closed : undefined;
+  // A card that left the list stays beside it; a phone's may sit behind a shut sheet.
+  const keptBeside =
+    !phone &&
+    view.selected?.section === "queue" &&
+    !selectedRow &&
+    currentId !== undefined;
   const pane = currentId && (
     <InboxPane
       phone={phone}
@@ -2189,10 +2195,11 @@ function InboxContent(projection: InboxViewProps) {
                             ) : view.count ? null : view.emptyCard &&
                               !(view.emptyCardIsOffer && also.length) &&
                               !(
-                                pickedAlso && view.emptyCardSaysNothingWaiting
+                                (pickedAlso || keptBeside) &&
+                                view.emptyCardSaysNothingWaiting
                               ) ? (
                               view.emptyCard
-                            ) : showEmptyState ? (
+                            ) : showEmptyState && !keptBeside ? (
                               <div className={css.emptyCenter}>
                                 {emptyBlock}
                               </div>
