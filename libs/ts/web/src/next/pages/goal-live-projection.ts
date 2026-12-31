@@ -219,7 +219,7 @@ export function projectGoalLive(
                 id: `${base.id}:${key}`,
                 kind: "decided",
                 title: decision.choice,
-                line: "",
+                line: decision.reason ?? "",
                 who: entry.record.by,
                 byAgent: true,
               }),
@@ -319,7 +319,7 @@ export function projectGoalLive(
           records.some(({ kind }) => kind === "plan_revision")
             ? row.plan_change
             : undefined,
-        hasFailure: row.has_failure,
+        hasFailure: row.has_failure || period?.result === "failed",
         ended: period
           ? t(periodLabel[period.result])
           : row.ended_at

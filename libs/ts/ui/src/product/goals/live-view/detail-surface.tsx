@@ -89,7 +89,15 @@ export function DetailChapterAction({
   return <IconButton {...props} className={cx(css.headerAction, className)} />;
 }
 
-function DetailActor({ actor, title }: { actor: RoadActor; title: string }) {
+function DetailActor({
+  actor,
+  title,
+  agent,
+}: {
+  actor: RoadActor;
+  title: string;
+  agent?: boolean;
+}) {
   const { name, harness, tint } = actor;
   const named = title === name || title.startsWith(name + " ");
   return (
@@ -98,15 +106,15 @@ function DetailActor({ actor, title }: { actor: RoadActor; title: string }) {
         <span className={css.rowLead} aria-hidden="true">
           <CanvasActorTile actor={actor} size={20} />
         </span>
-      ) : name ? (
+      ) : name && !agent ? (
         <span className={css.rowLead} role="img" aria-label={name} title={name}>
           <RecordMark actor={actor} size="sm" />
         </span>
       ) : null}
       <span className={css.rowText}>
-        {harness && !named && (
+        {(harness || (agent && name)) && !named && (
           <small className={css.actorName}>
-            {name} <RecordHarness actor={actor} />
+            <bdi>{name}</bdi> <RecordHarness actor={actor} />
           </small>
         )}
         <strong>
@@ -130,14 +138,16 @@ export function DetailEventLabel({
   actor,
   title,
   date,
+  agent,
 }: {
   actor: RoadActor;
   title: string;
   date: string;
+  agent?: boolean;
 }) {
   return (
     <>
-      <DetailActor actor={actor} title={title} />
+      <DetailActor actor={actor} title={title} agent={agent} />
       <time className={css.rowEnd}>{date}</time>
     </>
   );
@@ -147,6 +157,7 @@ export function DetailEvent({
   actor,
   title,
   date,
+  agent,
   excerpt,
   open,
   onOpenChange,
@@ -154,11 +165,14 @@ export function DetailEvent({
   actor: RoadActor;
   title: string;
   date: string;
+  agent?: boolean;
   excerpt?: string;
   open?: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const label = <DetailEventLabel actor={actor} title={title} date={date} />;
+  const label = (
+    <DetailEventLabel actor={actor} title={title} date={date} agent={agent} />
+  );
   if (!excerpt) return <div className={css.eventLine}>{label}</div>;
   return (
     <details className={css.event} open={open}>

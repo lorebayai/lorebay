@@ -271,7 +271,10 @@ const outlineObject = z.union([
       number: z.number(),
       headline: z.string(),
       by: z.string(),
-      decisions: z.record(z.string(), z.object({ choice: z.string() })),
+      decisions: z.record(
+        z.string(),
+        z.object({ choice: z.string(), reason: z.string().nullable() }),
+      ),
     }),
   ),
   event("finding", goalFinding.extend({ check: z.string() })),
