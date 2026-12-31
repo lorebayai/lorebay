@@ -1118,7 +1118,11 @@ function LiveSurface({
   function close() {
     setSuggestTarget(undefined);
     returnAfterClose.current = true;
-    onAddressChange((current) => ({ ...current, open: undefined }));
+    onAddressChange((current) => ({
+      ...current,
+      chapterId: outlined ? undefined : current.chapterId,
+      open: undefined,
+    }));
   }
   useEffect(() => {
     if (selected || !returnAfterClose.current) return;
@@ -1215,7 +1219,7 @@ function LiveSurface({
         layout={outlined ? "outline" : "canvas"}
       />
       {!!readOnlyAsks?.length && (
-        <RecordList>
+        <RecordList className={local.readOnlyRequests}>
           {readOnlyAsks.map((ask) => (
             <WaitingRequestRow key={ask.id} ask={ask} view={view} open={open} />
           ))}
@@ -1287,7 +1291,7 @@ function LiveSurface({
           loading={loading}
           outline={{
             backHref: scene.goalHref,
-            backLabel: scene.goal,
+            backLabel: t("web.goalOutlines.request.backToGoal"),
             alert:
               scene.tone === "off" && scene.status ? scene.status : undefined,
             byline: {
@@ -1795,13 +1799,7 @@ function LiveSurface({
               </div>
             )}
             {selected && !phone && (
-              <div
-                data-canvas-overlay
-                data-linked-request={
-                  Boolean(openRequest?.requestHref) || undefined
-                }
-                className={local.overlay}
-              >
+              <div data-canvas-overlay className={local.overlay}>
                 <Opened
                   key={readerScope}
                   view={view}

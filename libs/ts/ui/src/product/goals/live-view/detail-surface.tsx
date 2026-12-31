@@ -98,11 +98,11 @@ function DetailActor({ actor, title }: { actor: RoadActor; title: string }) {
         <span className={css.rowLead} aria-hidden="true">
           <CanvasActorTile actor={actor} size={20} />
         </span>
-      ) : (
+      ) : name ? (
         <span className={css.rowLead} role="img" aria-label={name} title={name}>
           <RecordMark actor={actor} size="sm" />
         </span>
-      )}
+      ) : null}
       <span className={css.rowText}>
         {harness && !named && (
           <small className={css.actorName}>

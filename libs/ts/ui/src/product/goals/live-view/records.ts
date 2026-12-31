@@ -81,6 +81,7 @@ export interface ChapterEvent {
     | "plan"
     | "update"
     | "read-back"
+    | "history"
     | "pursuit"
     | "check"
     | "terms"

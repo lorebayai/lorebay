@@ -48,7 +48,6 @@ export interface GoalClientProps {
   goal: GoalRead;
   stepUpToken?: string;
   inboxNoticeHref?: string;
-  hasLiveWork?: boolean;
   clock: { locale: string; now: number; timeZone: string };
 }
 
@@ -61,7 +60,6 @@ export function GoalClient({
   goal,
   stepUpToken,
   inboxNoticeHref,
-  hasLiveWork,
   clock,
 }: GoalClientProps) {
   const t = useTranslations();
@@ -322,11 +320,7 @@ export function GoalClient({
             : undefined
         }
         spend={primarySpend}
-        working={projectGoalWorking(
-          t,
-          goal,
-          hasLiveWork ? liveHref : undefined,
-        )}
+        working={projectGoalWorking(t, goal, liveHref)}
         waiting={waiting}
         menu={menu}
         spaceBanner={spaceBanner}

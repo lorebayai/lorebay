@@ -2,7 +2,6 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { getGoalOutline } from "../../api/goals";
-import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
@@ -19,13 +18,12 @@ import { withAreas } from "../messages";
 import { pageTitleMetadata } from "../page-metadata";
 import type { GoalParams } from "./goal";
 import { GoalLiveClient } from "./goal-live-client";
-import { achievementRequestFor } from "./goal-projection";
+import { readGoalStepUpToken } from "./goal-step-up-token";
 import { readLiveChapter } from "./live-chapter";
 import { readViewChoice } from "./live-view-choice";
 import LinkNoticePage from "./link-notice";
 import { words, type Search } from "./query-values";
 import { guardedRead } from "./read-guard";
-import { requestLinkToken } from "./request-link-token";
 import { noteMovedSpace, readSpacePage, SpacePageFailure } from "./space-page";
 import { CHAPTER } from "./task-live-projection";
 
@@ -38,13 +36,12 @@ async function readGoalLive(
 ) {
   const page = await readSpacePage(resolved);
   const ids = { namespace: page.namespace.id, space: page.space.id };
-  const limit = String(getConfig().lists.rows);
-  const outline = await call(getGoalOutline, {
+  const query = {
     ...ids,
-    goal: resolved.key,
-    order: "newest",
-    limit,
-  });
+    order: "newest" as const,
+    limit: String(getConfig().lists.rows),
+  };
+  const outline = await call(getGoalOutline, { ...query, goal: resolved.key });
   const header = outline.header;
   if (
     !header ||
@@ -65,19 +62,10 @@ async function readGoalLive(
     redirectWithPageQuery(host.bases.web, target.href, address);
   }
 
-  const achievement = achievementRequestFor(goal, reader);
-  const released = page.navigation.released;
   const choice = await readViewChoice(ids.namespace);
   const readChapter = (chapter: string) =>
     readLiveChapter((cursor) =>
-      call(getGoalOutline, {
-        ...ids,
-        goal: goal.id,
-        chapter,
-        order: choice.twin_order,
-        limit,
-        cursor,
-      }),
+      call(getGoalOutline, { ...query, goal: goal.id, chapter, cursor }),
     );
   const tail = outline.chapters.at(-1);
   const partial =
@@ -90,18 +78,10 @@ async function readGoalLive(
     at && !outline.chapters.some(({ number }) => String(number) === at)
       ? at
       : undefined;
-  const [complete, focused, stepUp, locale, timeZone] = await Promise.all([
+  const [complete, focused, stepUpToken, locale, timeZone] = await Promise.all([
     partial ? readChapter(partial) : undefined,
     selected ? readChapter(selected) : undefined,
-    achievement &&
-    goal.checks.some(({ state }) => state === "claimed_pass") &&
-    isReleased("step_up", released) &&
-    isReleased("short_links", released)
-      ? call(getPersonRequest, {
-          ...ids,
-          request: achievement.request.id,
-        }).catch(() => undefined)
-      : undefined,
+    readGoalStepUpToken(goal, reader, page),
     getLocale(),
     readFrameTimeZone(),
   ]);
@@ -120,7 +100,7 @@ async function readGoalLive(
     outline: { ...outline, header },
     reader,
     choice,
-    stepUpToken: requestLinkToken(stepUp?.short_link),
+    stepUpToken,
     clock: { locale, timeZone, now: Date.now() },
     invalid:
       at !== undefined &&

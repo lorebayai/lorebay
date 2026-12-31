@@ -30,6 +30,11 @@ function atChapter(at: string | undefined, zoom: number): LiveViewAddress {
   };
 }
 
+function chapterAt({ open, zoom, chapterId }: LiveViewAddress) {
+  if (open?.kind === "chapter") return open.id;
+  return !open && zoom === 2 ? chapterId : undefined;
+}
+
 type Props = Omit<GoalClientProps, "goal" | "inboxNoticeHref"> & {
   outline: GoalOutline & { header: NonNullable<GoalOutline["header"]> };
   choice: LiveViewChoice;
@@ -41,7 +46,7 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
   const phone = usePhone();
   const refresh = useAppRefresh();
   const navigate = useAppNavigate();
-  const { goal } = outline.header;
+  const { goal, requests } = outline.header;
   const decision = useGoalDecision({ ...props, goal }, phone);
   const canConfirm =
     decision.canAct && decision.currentHasWait && goalCanConfirm(goal);
@@ -51,15 +56,32 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
     { ...props, ...props.scene },
     canConfirm,
   );
-  const agent = goal.pursuer?.agent;
-  const actor = agent ? { name: agent.name, harness: agent.vendor } : undefined;
+  const pursuer = goal.pursuer;
+  const actors: Record<string, { name: string; harness: string }> = {};
+  function addActor(name: string, harness: string, sponsor?: string) {
+    const actor = { name, harness };
+    if (sponsor) actors[`${sponsor}'s ${name}`] = actor;
+    actors[name] ??= actor;
+    return actor;
+  }
+  const actor =
+    pursuer &&
+    addActor(pursuer.agent.name, pursuer.agent.vendor, pursuer.sponsor.name);
+  for (const entry of outline.objects) {
+    if (entry.kind === "finding" && entry.record.source.vendor)
+      addActor(entry.record.source.by.name, entry.record.source.vendor);
+  }
+  for (const { asker } of requests) {
+    if (asker?.kind === "agent" && asker.vendor)
+      addActor(asker.name, asker.vendor.name, asker.sponsor.name);
+  }
   const [address, setAddress] = useState(() =>
     atChapter(at, at ? 2 : zooms.indexOf(choice.zoom)),
   );
   const [readAt, setReadAt] = useState(at);
   if (readAt !== at) {
     setReadAt(at);
-    setAddress(atChapter(at, address.zoom));
+    if (chapterAt(address) !== at) setAddress(atChapter(at, address.zoom));
   }
   useEffect(() => {
     function back() {
@@ -82,19 +104,14 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
         scene={scene}
         goalId={goal.id}
         goalKey={goal.key}
-        actors={actor ? { [actor.name]: actor } : {}}
+        actors={actors}
         phone={phone}
         initialMode="outline"
         shortcuts
         address={address}
         onAddressChange={(change) => {
           const next = change(address);
-          const selected =
-            next.open?.kind === "chapter"
-              ? next.open.id
-              : next.open
-                ? next.chapterId
-                : undefined;
+          const selected = chapterAt(next);
           const url = new URL(location.href);
           if (selected) url.searchParams.set("at", selected);
           else url.searchParams.delete("at");

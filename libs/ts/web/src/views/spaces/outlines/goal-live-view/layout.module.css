@@ -56,6 +56,11 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.outlineArea[data-uncovered] {
+  box-sizing: border-box;
+  padding-inline-end: calc(var(--overlay-width) + var(--space-xs));
+}
+
 .historyLink {
   display: flex;
   justify-content: center;
@@ -89,10 +94,13 @@
 
 .workArea > .overlay {
   position: absolute;
-  inset: var(--space-xs) var(--space-xs) 48px auto;
+  inset-block-start: var(--space-xs);
+  inset-inline-end: var(--space-xs);
+  display: flex;
+  flex-direction: column;
+  max-block-size: calc(100dvh - 3 * var(--space-3xl));
   z-index: 6;
-  inline-size: clamp(310px, 35%, 420px);
-  max-inline-size: calc(100% - 16px);
+  inline-size: var(--overlay-width);
   pointer-events: none;
 }
 
@@ -100,16 +108,8 @@
   pointer-events: auto;
 }
 
-.workArea > .overlay[data-linked-request] {
-  inset-block-end: auto;
-}
-
 .workArea {
   --overlay-width: min(clamp(310px, 35%, 420px), calc(100% - 16px));
-}
-
-.workArea > .overlay {
-  inline-size: var(--overlay-width);
 }
 
 .outlineRequestViewport {
@@ -120,9 +120,11 @@
   container-type: inline-size;
 }
 
-.outlineArea[data-uncovered] > .outlineRequestViewport {
-  box-sizing: border-box;
-  padding-inline: 0 calc(var(--overlay-width) + var(--space-xs));
+.readOnlyRequests {
+  inline-size: 100%;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
 }
 
 .foldList {

@@ -7,6 +7,7 @@ import { sceneRouteHref } from "../../shell/route-navigation";
 import type {
   Ask,
   Check,
+  GoalChapterEvent,
   PlanTask,
   Scene,
   ScopedThing,
@@ -30,14 +31,6 @@ const taskState = {
   failed: "failed",
   canceled: "canceled",
 } as const satisfies Record<TaskState, PlanTask["state"]>;
-const taskKind = {
-  planned: "working",
-  working: "working",
-  waiting: "waiting",
-  done: "working",
-  failed: "stopped",
-  canceled: "stopped",
-} as const satisfies Record<TaskState, ScopedThing["kind"]>;
 const requestKind: Readonly<Partial<Record<string, Ask["request"]["kind"]>>> = {
   question: "Question",
   approval: "Approval",
@@ -55,25 +48,32 @@ const periodLabel = {
   update_missing: "web.goalPages.details.periodUpdateMissing",
 } as const;
 
-function projectCheck({
-  id,
-  key,
-  wording,
-  state,
-  state_line,
-  reset,
-}: GoalReadCheck): Check {
+function evidenceOf(finding: GoalReadCheck["findings"][number] | undefined) {
+  const file = finding?.evidence?.file;
+  const link = finding?.evidence?.link;
+  const href = link ?? (file?.removed ? undefined : file?.short_link);
+  return href && finding
+    ? { href, name: link ?? file?.name ?? href, source: finding.source.by.name }
+    : undefined;
+}
+
+function projectCheck(check: GoalReadCheck): Check {
+  const setter = check.findings.find(({ id }) => id === check.state_finding);
   return {
-    id,
-    key,
-    name: plain(wording),
-    state: checkState[state] ?? "unchecked",
-    words: state_line,
-    reset: reset ?? undefined,
+    id: check.id,
+    key: check.key,
+    name: plain(check.wording),
+    state: checkState[check.state] ?? "unchecked",
+    words: check.state_line,
+    reset: check.reset ?? undefined,
+    evidence: evidenceOf(setter),
+    claimedBy:
+      check.state === "claimed_pass" ? setter?.source.by.name : undefined,
+    decidedBy: check.decider?.in_place?.by.name ?? check.decider?.name,
   };
 }
 
-function requestTitle(req: Request, fallback: string) {
+function requestTitle(t: Translate, req: Request, fallback: string) {
   const { words } = req;
   if (!words) return fallback;
   if ("question" in words) return words.question;
@@ -81,13 +81,21 @@ function requestTitle(req: Request, fallback: string) {
   if ("headline" in words) return words.headline;
   if ("ask" in words) return words.ask;
   if ("needs" in words) return words.needs;
+  if ("checks" in words) return t("web.goalPages.waiting.isThisGoalAchieved");
+  if ("proposals" in words) {
+    const [proposal] = words.proposals;
+    const title =
+      proposal &&
+      ("title" in proposal ? proposal.title : proposal.difference[0]);
+    return req.target?.title || title || fallback;
+  }
   return fallback;
 }
 
 export function projectGoalLive(
   t: Translate,
   {
-    header: { goal, plan, requests, request_links },
+    header: { goal, plan, requests },
     chapters,
     objects,
   }: GoalOutline & { header: Header },
@@ -123,7 +131,7 @@ export function projectGoalLive(
     const requestHref = route("request", request.key ?? request.id);
     if (!requestHref) continue;
     const kind = requestKind[request.kind] ?? "Goal decision";
-    const title = requestTitle(request, requestKindLabel(t, kind));
+    const title = requestTitle(t, request, requestKindLabel(t, kind));
     const since = age(request.created_at, clock);
     const who = request.requester_agent_name ?? request.requested_by;
     const ask: Ask = {
@@ -135,7 +143,7 @@ export function projectGoalLive(
       short: title,
       line: title,
       act: "Review",
-      about: [],
+      about: request.task ? [request.task.task_id] : [],
       waitsOn: request.waits_on.name,
       requestHref,
       request: {
@@ -160,16 +168,13 @@ export function projectGoalLive(
     (request.waits_on.id === reader ? asks : otherAsks).push(ask);
   }
 
-  const requestLink = (key: string) => ({
-    href: route("request", key),
-    title: key,
-    line: "",
-  });
   const items = plan?.items ?? [];
+  const planTasks = new Set(items.map(({ task_id }) => task_id));
   const chapterRows = chapters
     .toSorted((a, b) => a.number - b.number)
     .map((row) => {
       const records = objects.filter(({ chapter }) => chapter === row.number);
+      const events: GoalChapterEvent[] = [];
       const things: ScopedThing[] = records.flatMap((entry): ScopedThing[] => {
         const base = {
           id: `${entry.kind}:${entry.id}:${entry.at}`,
@@ -177,19 +182,37 @@ export function projectGoalLive(
           date: date(entry.at),
         };
         switch (entry.kind) {
-          case "request_link":
-            return [{ ...base, kind: "decided", ...requestLink(entry.record) }];
+          case "event":
+          case "update": {
+            const record = entry.record;
+            const history = "words" in record;
+            const name = history ? record.words : record.report.headline;
+            if (name)
+              events.push({
+                name,
+                line: "",
+                who: history ? "" : record.by,
+                date: base.date,
+                key: history ? `${record.kind}:${entry.id}` : entry.id,
+                revision: 0,
+                kind: history ? "history" : "update",
+              });
+            return [];
+          }
           case "task": {
             const task = entry.record;
+            if (task.state !== "working" && task.state !== "waiting") return [];
             return [
               {
                 ...base,
                 id: task.task_id,
-                kind: taskKind[task.state],
+                kind: task.state,
                 key: task.key,
                 title: task.title,
                 href: route("task", task.key),
                 who: task.person,
+                requestId: task.waiting_request?.id,
+                outside: Boolean(plan && !planTasks.has(task.task_id)),
                 line:
                   task.latest_checkpoint?.headline ?? task.state_reason ?? "",
               },
@@ -200,37 +223,36 @@ export function projectGoalLive(
             const check = row.checks.find(({ id }) => id === finding.check);
             return [
               {
-                ...base,
+                id: base.id,
+                spaceId,
                 kind: "checked",
                 title: check ? plain(check.wording) : finding.words,
                 line: check ? finding.words : "",
                 check: check?.id,
-                who: finding.source.by.name,
-                state: finding.verdict,
-                evidence: finding.evidence?.note ?? undefined,
+                state:
+                  finding.verdict === "failed"
+                    ? "failed"
+                    : finding.independent &&
+                        finding.sets_state &&
+                        finding.evidence
+                      ? "passed"
+                      : "says",
+                href: evidenceOf(finding)?.href,
+                evidence:
+                  finding.evidence?.note ??
+                  finding.evidence?.file?.removed ??
+                  undefined,
               },
             ];
           }
-          case "request":
           case "outcome": {
             const request = entry.record;
-            if ("words" in request && typeof request.words === "string") {
-              return [
-                {
-                  ...base,
-                  kind: "decided",
-                  title: request.words,
-                  line: "",
-                  who: "by" in request ? request.by : undefined,
-                },
-              ];
-            }
-            if (!("status" in request) || entry.kind !== "outcome") return [];
             return [
               {
                 ...base,
                 kind: "decided",
                 title: requestTitle(
+                  t,
                   request,
                   requestKindLabel(
                     t,
@@ -269,19 +291,6 @@ export function projectGoalLive(
             return [];
         }
       });
-      if (row.state === "live") {
-        for (const key of request_links) {
-          if (
-            !things.some(({ href }) => href && href === route("request", key))
-          )
-            things.push({
-              id: key,
-              spaceId,
-              kind: "decided",
-              ...requestLink(key),
-            });
-        }
-      }
       const period = goal.standing?.periods.find(
         (item) =>
           Date.parse(item.starts_at) === Date.parse(row.starts_at) &&
@@ -292,6 +301,7 @@ export function projectGoalLive(
         name: row.name,
         dates: row.dates,
         things,
+        events,
         href: liveHref ? `${liveHref}?at=${String(row.number)}` : undefined,
         live: row.state === "live",
         plan:
@@ -387,31 +397,31 @@ export function projectGoalLive(
     milestones:
       plan?.milestones.map(({ key, name }) => {
         const members = items.filter(({ milestone }) => milestone === key);
+        const count = (state: PlanTask["state"]) =>
+          members.filter(
+            (item) => (item.done ? "done" : taskState[item.state]) === state,
+          ).length;
         return {
           id: key,
           name,
-          done: members.filter(({ done }) => done).length,
-          live: members.filter(
-            ({ done, state }) => !done && taskState[state] === "live",
-          ).length,
-          planned: members.filter(
-            ({ done, state }) => !done && state === "planned",
-          ).length,
-          failed: members.filter(
-            ({ done, state }) => !done && state === "failed",
-          ).length,
+          done: count("done"),
+          live: count("live"),
+          planned: count("planned"),
+          failed: count("failed"),
         };
       }) ?? [],
-    steps: items.map((item) => ({
-      id: item.task_id,
-      key: item.key,
-      title: item.title,
-      line: item.words,
-      check: item.serves[0]?.id,
-      links: item.serves.map(({ id }) => id),
-      repairOf: item.follows_up?.task_id,
-      repairDescription: item.follows_up_words ?? undefined,
-    })),
+    steps: items
+      .filter(({ done, state }) => !done && state === "planned")
+      .map((item) => ({
+        id: item.task_id,
+        key: item.key,
+        title: item.title,
+        line: item.words,
+        check: item.serves[0]?.id,
+        links: item.serves.map(({ id }) => id),
+        repairOf: item.follows_up?.task_id,
+        repairDescription: item.follows_up_words ?? undefined,
+      })),
     checks: goal.checks.map(projectCheck),
     more: 0,
     tasks: Object.values(goal.work.counts).reduce((sum, n) => sum + n, 0),

@@ -123,6 +123,27 @@ export function PersonAttribution({
   );
 }
 
+export function OpenRequestLink({
+  href,
+  view,
+}: {
+  href: string;
+  view: LiveView;
+}) {
+  const t = useTranslations();
+  return (
+    <Button
+      size={view.phone ? "touch" : "page-action"}
+      render={<a href={href} />}
+      onClick={(event) => {
+        followRouteLink(event, href, view.navigate);
+      }}
+    >
+      {outlineWords.openRequest(t)}
+    </Button>
+  );
+}
+
 export function FileRecords({ files }: { files: readonly ResultFile[] }) {
   const t = useTranslations();
   return (
@@ -543,15 +564,7 @@ export function RequestPanel({
           }
         />
       ),
-      <Button
-        size={view.phone ? "touch" : "page-action"}
-        render={<a href={requestHref} />}
-        onClick={(event) => {
-          followRouteLink(event, requestHref, view.navigate);
-        }}
-      >
-        {outlineWords.openRequest(t)}
-      </Button>,
+      <OpenRequestLink href={requestHref} view={view} />,
     );
   }
   const confirmPayment =

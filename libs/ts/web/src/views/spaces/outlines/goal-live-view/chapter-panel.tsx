@@ -32,7 +32,11 @@ const groupKinds = [
 ] as const;
 
 export function openThing(view: LiveView, thing: Thing, open: PanelSelection) {
-  const ask = view.askFor(thing.id);
+  const ask =
+    view.askFor(thing.id) ??
+    view.scene.otherAsks?.find(
+      (ask) => ask.id === thing.requestId || ask.about.includes(thing.id),
+    );
   if (ask) {
     open({ kind: "request", id: ask.id });
   } else {
@@ -67,15 +71,19 @@ export function EventRows({
               <>
                 <span>{event.line}</span>
                 <span className={css.attribution}>
-                  <PersonAttribution
-                    name={event.who}
-                    date={event.date}
-                    revision={
-                      event.kind === "round" || event.kind === "read-back"
-                        ? event.revision
-                        : undefined
-                    }
-                  />
+                  {event.who ? (
+                    <PersonAttribution
+                      name={event.who}
+                      date={event.date}
+                      revision={
+                        event.kind === "round" || event.kind === "read-back"
+                          ? event.revision
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <bdi>{event.date}</bdi>
+                  )}
                 </span>
               </>
             }
@@ -120,7 +128,12 @@ export function ChapterRecords({
           <h3>{t("web.goalOutlines.request.checks")}</h3>
           <RecordList>
             {chapter.checks.map((check) => (
-              <Row key={check.id} title={check.name} line={check.words} />
+              <Row
+                key={check.id}
+                title={check.name}
+                line={check.words}
+                mark={<Pip state={check.state} size={20} />}
+              />
             ))}
           </RecordList>
         </section>

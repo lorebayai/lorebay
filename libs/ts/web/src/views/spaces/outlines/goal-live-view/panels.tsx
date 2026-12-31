@@ -7,7 +7,6 @@ import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Button } from "@lorebay/ui/button";
-import { Link } from "@lorebay/ui/link";
 import { allowedRouteHref } from "../../../../shell/route-navigation";
 import { RecordPanel, TaskBody } from "@lorebay/ui/goal-live-road";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
@@ -24,7 +23,12 @@ import {
 } from "./record-panel";
 import { checkOf, findThing } from "./records";
 import { requestAction } from "./request-bar";
-import { PersonAttribution, PersonLine, RequestPanel } from "./request-panel";
+import {
+  OpenRequestLink,
+  PersonAttribution,
+  PersonLine,
+  RequestPanel,
+} from "./request-panel";
 import { TaskLinks } from "./task-panel";
 import { WaitingRequestRow, Work } from "./work-panel";
 import {
@@ -324,14 +328,14 @@ export function Opened({
       thing.title,
       context,
       <RecordBody thing={thing} view={view} open={open} />,
-      requestHref && (
-        <Link href={requestHref}>{outlineWords.openRequest(t)}</Link>
-      ),
+      requestHref && <OpenRequestLink href={requestHref} view={view} />,
     );
   }
 
   const ask = view.askFor(thing.id);
-  const other = scene.otherAsks?.find(({ about }) => about.includes(thing.id));
+  const other = scene.otherAsks?.find(
+    ({ id, about }) => id === thing.requestId || about.includes(thing.id),
+  );
   return frame(
     thing.title,
     context,
