@@ -123,9 +123,13 @@ function Found({
       <div className={styles.resultEmpty}>
         <PageListState
           pose="not-found"
-          title={t("web.library.view.noMatchTitle", {
-            words: isolate(found.words),
-          })}
+          title={
+            <span role="status">
+              {t("web.library.view.noMatchTitle", {
+                words: isolate(found.words),
+              })}
+            </span>
+          }
           line={t("web.library.view.noMatchLine")}
           actionContent={
             <div className={styles.resultActions}>
