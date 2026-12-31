@@ -72,8 +72,18 @@ pub(crate) struct KnowledgeProposalRepository<'a, C> {
 
 impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
     pub async fn pending_for_entry_locked(&self, id: Uuid) -> Result<Vec<proposal::Model>, DbErr> {
+        self.pending_for_entries_locked(&BTreeSet::from([id])).await
+    }
+
+    pub async fn pending_for_entries_locked(
+        &self,
+        ids: &BTreeSet<Uuid>,
+    ) -> Result<Vec<proposal::Model>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut query = proposal::Entity::find()
-            .filter(proposal::Column::KnowledgeId.eq(id))
+            .filter(proposal::Column::KnowledgeId.is_in(ids.iter().copied()))
             .filter(proposal::Column::Status.eq("pending"))
             .order_by_asc(proposal::Column::Id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
@@ -81,12 +91,24 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
         }
         query.all(self.connection).await
     }
+
     pub async fn pending_parent_ids_for_entry(&self, id: Uuid) -> Result<Vec<Uuid>, DbErr> {
+        self.pending_parent_ids_for_entries(&BTreeSet::from([id]))
+            .await
+    }
+
+    pub async fn pending_parent_ids_for_entries(
+        &self,
+        ids: &BTreeSet<Uuid>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
         proposal::Entity::find()
             .select_only()
             .column(proposal::Column::RequestId)
             .distinct()
-            .filter(proposal::Column::KnowledgeId.eq(id))
+            .filter(proposal::Column::KnowledgeId.is_in(ids.iter().copied()))
             .filter(proposal::Column::Status.eq("pending"))
             .into_tuple()
             .all(self.connection)

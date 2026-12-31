@@ -851,6 +851,22 @@ impl crate::PersonRequestError {
     /// Preview of the effect of taking back a relayed decision.
     pub fn problem(&self) -> Option<Problem> {
         match self {
+            Self::BatchNotViewed { viewed, of } => {
+                let mut problem = refusal(
+                    "knowledge.batch_not_viewed",
+                    409,
+                    "Batch not viewed",
+                    1,
+                    self.message(),
+                );
+                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([
+                    ("viewed".into(), json!(viewed)),
+                    ("of".into(), json!(of)),
+                ])) {
+                    problem.members = members;
+                }
+                Some(problem)
+            }
             Self::ConfirmRequired { preview, .. } => {
                 let mut problem = join_validation("confirm", "required", self.message());
                 problem.preview = Some(preview.iter().map(preview_line).collect());

@@ -123,6 +123,7 @@ pub const OSS_TABLES: &[&str] = &[
     "space_goal_round_found",
     "space_goal_verifier",
     "space_knowledge",
+    "space_knowledge_approval_outcome",
     "space_knowledge_mark",
     "space_knowledge_mark_outcome",
     "space_knowledge_proposal",
