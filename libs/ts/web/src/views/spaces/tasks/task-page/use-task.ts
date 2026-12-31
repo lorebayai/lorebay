@@ -633,6 +633,7 @@ export function useTask(
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
   const acceptedUndo = useRef<string>(undefined);
+  const latestRequestWrite = useRef(0);
   const [pendingRequests, setPendingRequests] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -1459,6 +1460,7 @@ export function useTask(
     const requestId = request?.id;
     if (!requestId) return;
     const taskId = props.taskId;
+    const write = ++latestRequestWrite.current;
     setRequestError(undefined);
     setPendingRequests((current) => new Set(current).add(requestId));
     const finish = () => {
@@ -1474,7 +1476,8 @@ export function useTask(
       outcomeKind?: "refused" | "pending",
     ) => {
       onFailure();
-      setRequestError({ requestId, taskId, code, outcomeKind, message });
+      if (latestRequestWrite.current === write)
+        setRequestError({ requestId, taskId, code, outcomeKind, message });
     };
     try {
       void Promise.resolve(run())
