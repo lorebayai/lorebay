@@ -1,4 +1,9 @@
 import { Button } from "@lorebay/ui/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -70,7 +75,43 @@ type CheckSubmissionOutcome = {
   latest?: boolean;
 };
 
-function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
+function EvidencePreview({
+  text,
+  children,
+}: {
+  text: string;
+  children: ReactNode;
+}) {
+  const t = useTranslations();
+  const [open, setOpen] = useState(false);
+  return (
+    <Disclosure open={open} onOpenChange={setOpen}>
+      {!open && (
+        <p className={css.evidencePreview} dir="auto">
+          {text}
+        </p>
+      )}
+      <DisclosureTrigger variant="inline">
+        {t(open ? "web.tasks.taskPage.showLess" : "web.tasks.taskPage.showAll")}
+      </DisclosureTrigger>
+      <DisclosurePanel>
+        <div className={css.evidenceDetails}>{children}</div>
+      </DisclosurePanel>
+    </Disclosure>
+  );
+}
+
+function CheckThis({
+  item,
+  view,
+  preview,
+  children,
+}: {
+  item: Tested;
+  view: TaskView;
+  preview?: string;
+  children: ReactNode;
+}) {
   const t = useTranslations();
   const scope = useContext(TaskNavigation);
   const blocked = !view.canCheck;
@@ -95,10 +136,13 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   const fail = useRef<HTMLButtonElement>(null);
   const evidence = useRef<HTMLTextAreaElement>(null);
   const errorBox = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (outcome) evidence.current?.focus();
-  }, [outcome]);
+    if (!outcome) return;
+    if (view.phone) editor.current?.scrollIntoView({ block: "nearest" });
+    evidence.current?.focus({ preventScroll: view.phone });
+  }, [outcome, view.phone]);
 
   useEffect(() => {
     if (!error) return;
@@ -167,25 +211,30 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
   }
 
   if (!open)
-    return blocked ? null : (
-      <Button
-        ref={trigger}
-        size={view.buttonSize}
-        className={css.check}
-        data-phone={view.phone || undefined}
-        onClick={() => {
-          setOpen(true);
-          requestAnimationFrame(() =>
-            pass.current?.focus({ preventScroll: true }),
-          );
-        }}
-      >
-        {t("web.tasks.taskReview.checkThis")}
-      </Button>
+    return (
+      <>
+        {children}
+        {!blocked && (
+          <Button
+            ref={trigger}
+            size={view.buttonSize}
+            className={css.check}
+            data-phone={view.phone || undefined}
+            onClick={() => {
+              setOpen(true);
+              requestAnimationFrame(() =>
+                pass.current?.focus({ preventScroll: true }),
+              );
+            }}
+          >
+            {t("web.tasks.taskReview.checkThis")}
+          </Button>
+        )}
+      </>
     );
 
   const trimmed = words.trim();
-  if (blocked && !trimmed) return null;
+  if (blocked && !trimmed) return children;
   const canSubmit =
     !blocked &&
     Boolean(outcome) &&
@@ -193,7 +242,8 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       (outcome === "failed" && Boolean(usableLink)) ||
       (outcome === "passed" && Boolean(usableLink)));
 
-  return (
+  const phoneEditor = view.phone && Boolean(outcome);
+  const form = (
     <form
       className={css.form}
       onSubmit={(event) => {
@@ -336,6 +386,21 @@ function CheckThis({ item, view }: { item: Tested; view: TaskView }) {
       )}
     </form>
   );
+  return phoneEditor ? (
+    <div ref={editor} className={css.checkEditor}>
+      {preview ? (
+        <EvidencePreview text={preview}>{children}</EvidencePreview>
+      ) : (
+        children
+      )}
+      {form}
+    </div>
+  ) : (
+    <>
+      {children}
+      {form}
+    </>
+  );
 }
 
 function testedMeta(t: Translate, item: Tested): ReactNode {
@@ -455,7 +520,7 @@ function EvidenceText({ evidence }: { evidence: string }) {
     );
   }
   return (
-    <span className={css.evidenceText}>
+    <span className={css.evidenceText} dir="auto">
       {renderLinkedText(evidence, scope)}
     </span>
   );
@@ -539,10 +604,10 @@ function Evidence({
       >
         <Icon icon={FileText} /> {file.filename ?? file.title}
       </button>
-      {evidenceNotice && <p>{evidenceNotice}</p>}
+      {evidenceNotice && <p className={css.evidenceText}>{evidenceNotice}</p>}
     </>
   ) : item.evidenceTombstone ? (
-    <p>
+    <p className={css.evidenceText}>
       {item.evidenceFileKey ? `${item.evidenceFileKey} · ` : ""}
       {item.evidenceTombstone}
     </p>
@@ -550,7 +615,7 @@ function Evidence({
     showItemEvidence && evidence && <EvidenceText evidence={evidence} />
   );
 
-  return (
+  const details = (
     <>
       {showLegacyMeta && item.words && (
         <p>
@@ -604,14 +669,29 @@ function Evidence({
         </ul>
       )}
       <WhenAppeared view={view} id={item.id} />
-      {latest && (
-        <CheckThis
-          key={`${view.taskId}:${String(view.version)}:${item.id}`}
-          item={item}
-          view={view}
-        />
-      )}
     </>
+  );
+  if (!latest) return details;
+  const outcomeWithEvidence = outcomes?.find(
+    ({ note, evidence }) => note || evidence,
+  );
+  const preview =
+    evidenceNotice ??
+    file?.filename ??
+    file?.title ??
+    evidence ??
+    outcomeWithEvidence?.evidence ??
+    outcomeWithEvidence?.note ??
+    item.words;
+  return (
+    <CheckThis
+      key={`${view.taskId}:${String(view.version)}:${item.id}`}
+      item={item}
+      view={view}
+      preview={preview}
+    >
+      {details}
+    </CheckThis>
   );
 }
 
@@ -622,7 +702,6 @@ export function CheckDraftList({
 }: {
   drafts: readonly {
     key: string;
-    itemId: string;
     itemTitle: string;
     words: string;
   }[];
@@ -630,13 +709,13 @@ export function CheckDraftList({
   onDismiss: (key: string) => void;
 }) {
   const t = useTranslations();
-  return drafts.map(({ key, itemId, itemTitle, words }) => (
+  return drafts.map(({ key, itemTitle, words }) => (
     <div key={key} data-check-draft="">
       <p className={css.outcomeMeta} role="status">
         {t("web.tasks.taskReview.readOnly")}
       </p>
       <UnsentWords
-        title={`${itemId} · ${itemTitle}`}
+        title={itemTitle}
         words={words}
         phone={phone}
         onDismiss={() => {
@@ -682,14 +761,7 @@ export function TestedRows({
           <Row
             key={rowKey}
             disc={<Disc state={item.state} />}
-            name={
-              <>
-                <q>{item.title}</q>
-                <span className={css.itemKey} data-item-key="">
-                  {item.id}
-                </span>
-              </>
-            }
+            name={<q dir="auto">{item.title}</q>}
             meta={testedMeta(t, item)}
             open={open === rowKey}
             onOpen={() => {

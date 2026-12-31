@@ -355,7 +355,7 @@ export const PhoneReviewSheetFailedCheck: Story = {
     const [first] = sheet.getAllByRole("button", {
       name: /^(Failed|Claimed pass|Not checked)/u,
     });
-    await expect(first).toHaveAccessibleName(/^Failed.*V-2/u);
+    await expect(first).toHaveAccessibleName(/^Failed/u);
     await expect(sheet.getByText(/Deliverables \d/u)).toBeInTheDocument();
     await expect(
       sheet.getByRole("radio", { name: "Looks good" }),
