@@ -89,6 +89,7 @@ pub mod space_slug;
 pub mod space_step_up;
 pub mod space_task;
 pub mod space_task_blocker;
+pub mod space_task_goal_history;
 pub mod space_task_knowledge;
 pub mod space_task_result;
 pub mod space_task_result_decision;

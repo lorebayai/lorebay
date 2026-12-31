@@ -12,11 +12,13 @@ import {
   Film,
   Image,
   Link2,
+  Link2Off,
   Presentation,
   Sheet,
   type LucideIcon,
 } from "lucide-react";
 import { useState } from "react";
+import { Icon } from "../../../icon";
 import {
   BarSeries,
   barSeriesTable,
@@ -92,6 +94,7 @@ export type LatestResult = {
   ageMinutes: number;
   /** Local calendar date as YYYY-MM-DD in the reporting time zone. */
   deliveredOn: string;
+  cantOpenNotice?: string;
 };
 
 export type LatestResultsHistoricalArrival = {
@@ -197,7 +200,8 @@ function fallbackPreview(file: LatestResult["file"]): FileThumbnailPreview {
 
 function ResultCard({ result }: { result: LatestResult }) {
   const t = useTranslations();
-  const { title, file, agent, age, review, goal, href } = result;
+  const { title, file, agent, age, review, goal, href, cantOpenNotice } =
+    result;
 
   return (
     <a className={styles.result} href={href}>
@@ -225,12 +229,21 @@ function ResultCard({ result }: { result: LatestResult }) {
       </span>
       <span className={styles.tags}>
         <StatusLabel className={styles.review} object="review" state={review} />
+        {cantOpenNotice && (
+          <StatusLabel object="file" state="cant-open" title={cantOpenNotice} />
+        )}
         {goal && (
           <Tag variant="plain" className={styles.goal} title={goal}>
             {goal}
           </Tag>
         )}
       </span>
+      {cantOpenNotice && (
+        <span className={styles.cantOpenNotice}>
+          <Icon icon={Link2Off} />
+          <span>{cantOpenNotice}</span>
+        </span>
+      )}
     </a>
   );
 }

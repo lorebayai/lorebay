@@ -42,6 +42,14 @@ const files: readonly ShelfFile[] = [
     draft: true,
     preview: { kind: "cover", file: { kind: "document", draft: true } },
   },
+  {
+    id: "plan-link",
+    title: "Crew plan sheet",
+    preview: { kind: "cover", file: { kind: "link", monogram: "R" } },
+    ...(world.people[0]
+      ? { cantOpenNotice: `${world.people[0].name} can’t open this · Nov 18` }
+      : {}),
+  },
 ];
 
 const childTasks = [

@@ -2,8 +2,9 @@ use crate::request_reads::RequestReadExt;
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
-    BoundGoal, Caller, DecisionInput, GoalCheckKind, GoalError, LibraryState, NewRound, add_round,
-    bind_goal, get_goal_bearings, get_goal_dead_ends, get_goal_done_condition,
+    BoundGoal, Caller, DecisionInput, GoalCheckKind, GoalError, GoalOutlineInput, LibraryState,
+    NewRound, add_round, bind_goal, get_goal_bearings, get_goal_dead_ends, get_goal_done_condition,
+    get_goal_outline,
 };
 use lorebay_core::{CallerResolver, RequestAudience};
 use sea_orm::DatabaseTransaction;
@@ -129,11 +130,12 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
         record(&t, &t.dana, "C-1", pass()).await;
-        let waiting = read(&t.state, &f.person, "G-1").await.waiting[0]
+        let request = read(&t.state, &f.person, "G-1").await.waiting[0]
             .expect_full()
             .request
-            .key
             .clone();
+        let waiting = request.key;
+        let request_id = request.id.to_string();
         let owners_agent = f.agent_named(&f.person, "Owner agent").await;
         for caller in [&f.person, &owners_agent] {
             let text = get_goal_bearings(&t.state, caller, at("G-1"))
@@ -161,6 +163,51 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         assert!(text.contains("1 requests on G-1 wait on people"));
         assert!(!text.contains(&waiting));
         assert!(!text.contains("waits on"));
+        let page = GoalOutlineInput::builder().build();
+        let page = get_goal_outline(&shared, &owners_agent, at("G-1"), page)
+            .await
+            .unwrap();
+        let header = page.header.unwrap();
+        assert!(header.requests.is_empty());
+        assert!(header.goal.goal.waiting.is_empty());
+        assert_eq!(header.request_links, vec![request_id.clone()]);
+        let links = page
+            .objects
+            .iter()
+            .filter_map(|o| match &o.content {
+                lorebay_core::GoalOutlineContent::RequestLink(key) => Some(key),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(links, vec![&request_id]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn outline_hides_task_summary_requests_when_reads_are_refused() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        record(&t, &t.dana, "C-1", pass()).await;
+        let task = super::rounds::goal_parent(&t.state, &t.quill, "Waiting work").await;
+        super::tasks::ask(
+            &t.state,
+            (&t.quill, &f.person),
+            &task,
+            ("Which region?", None, true),
+        )
+        .await;
+        let direct = get_goal_outline(
+            &t.state,
+            &f.agent,
+            at("G-1"),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        assert!(direct.objects.iter().any(|o| matches!(&o.content,
+            lorebay_core::GoalOutlineContent::Task(t) if t.waiting_request.is_some())));
         let denied = f.state_with(Gates {
             caller_policy: Some(Arc::new(RefuseRead {
                 operation: "get_request",
@@ -169,11 +216,25 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
             clock: Some(t.clock.clone()),
             ..Gates::default()
         });
-        let text = get_goal_bearings(&denied, &owners_agent, at("G-1"))
+        let text = get_goal_bearings(&denied, &f.agent, at("G-1"))
             .await
             .unwrap()
             .text;
         assert!(!text.contains("requests on G-1"));
+        let hidden = get_goal_outline(
+            &denied,
+            &f.agent,
+            at("G-1"),
+            GoalOutlineInput::builder().build(),
+        )
+        .await
+        .unwrap();
+        assert!(hidden.objects.iter().all(|o| match &o.content {
+            lorebay_core::GoalOutlineContent::Task(t) =>
+                t.waiting_request.is_none() && t.review_request.is_none(),
+            lorebay_core::GoalOutlineContent::Request(_) => false,
+            _ => true,
+        }));
     })
     .await;
 }

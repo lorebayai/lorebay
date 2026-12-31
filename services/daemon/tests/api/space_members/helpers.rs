@@ -118,40 +118,6 @@ pub async fn assert_target_role(server: &Server, tokens: &Value, username: &str,
     assert_eq!(person["role"], role);
 }
 
-pub async fn pending_agent(server: &Server, person: &Value, name: &str) -> Value {
-    use super::super::helpers::{
-        REDIRECT_URI, exchange_client_with, list_page, namespace_space_path,
-    };
-    let response = request(
-        server,
-        person,
-        Method::PATCH,
-        &namespace_space_path("team"),
-        json!({"agent_ok":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let client = server.register_client(name).await;
-    let tokens = exchange_client_with(server, &client, person, REDIRECT_URI, Some(false)).await;
-    let prompt = list_page(
-        server,
-        person,
-        &format!("{}/join-prompt?tool=other", namespace_space_path("team")),
-        &[],
-    )
-    .await;
-    let response = request(
-        server,
-        &tokens,
-        Method::POST,
-        &format!("{}/join", namespace_space_path("team")),
-        json!({"name":name,"code":prompt["join_code"]}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::ACCEPTED);
-    tokens
-}
-
 pub async fn set_goal(server: &Server, tokens: &Value, title: &str) -> Value {
     let path = format!("{}/goals", namespace_space_path("team"));
     let input = json!({"title":title,"outcome":"The release reaches every team","checks":[{"wording":"The release is usable"}],"due":"2099-12-31"});

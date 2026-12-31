@@ -34,6 +34,7 @@ use crate::domain::space_access::{
     read_operation_allowed,
 };
 use crate::domain::stored::require_stored_id;
+use crate::domain::suggestions::suggestions_for_goal;
 use crate::domain::task_list;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
@@ -206,7 +207,7 @@ async fn own_goal_spaces(
     })
 }
 
-async fn read_record(
+pub(super) async fn read_record(
     (handle, state, caller): (OperationHandle<'_>, &LibraryState, &Caller),
     row: space_goal::Model,
     authorized: &AuthorizedSpace,
@@ -214,7 +215,7 @@ async fn read_record(
 ) -> Result<GoalRead, GoalError> {
     let tx = handle.transaction();
     let words = request_words((state, tx), caller).await?;
-    let goal = if row.state == "proposed"
+    let mut goal = if row.state == "proposed"
         && let Some(version) = version
     {
         let requests: Vec<_> = super::proposal::requests(tx, &[row.id])
@@ -247,6 +248,7 @@ async fn read_record(
         )
         .await?
     };
+    super::gates::read_approvals((tx, state), &row, (&mut goal, words.as_ref())).await?;
     let no_agent = no_agent(tx, caller, authorized, &goal).await?;
     let work = goal_work(
         handle,
@@ -257,6 +259,7 @@ async fn read_record(
     .await?;
     let doing_now = doing_now(tx, state, &row, &goal).await?;
     let latest_update = super::update_reads::latest((tx, state, caller), &row, &goal).await?;
+    let suggestions = suggestions_for_goal(state, tx, caller, &row, &authorized.slug).await?;
     Ok(GoalRead {
         checks: goal.terms.checks.clone(),
         goal,
@@ -264,6 +267,7 @@ async fn read_record(
         work,
         latest_update,
         doing_now,
+        suggestions,
     })
 }
 
@@ -424,6 +428,7 @@ async fn render_with_words(
     let (checks, identities, board, mut names) = goal_board(context, (&row, space, &terms)).await?;
     let (confirmation, mut waiting) =
         read_confirmation((tx, caller), (&row, &mut names), (words, Some(&space.slug))).await?;
+    waiting.extend(super::gates::waiting((tx, state), &row).await?);
     let owner = words::person(&names, row.owner_person_id)?;
     let proposed = proposal_view((tx, state, caller), &row, owner.clone(), &mut waiting).await?;
     let finished = words::finished(&row, &names)?;
@@ -1256,7 +1261,7 @@ async fn terms_relayer(
     let by = agents.remove(&relay.agent_id).ok_or(GoalError::NotFound)?;
     Ok(Some(GoalRelayed {
         by,
-        reply: relay.quote,
+        reply: relay.quote.unwrap_or_default(),
     }))
 }
 

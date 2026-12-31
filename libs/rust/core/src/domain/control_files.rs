@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::change_reading::{ChangeReading, ReadingLine};
 use super::control_operations::{
     ControlOperation, ControlRequest, ResolveAsk, ResolvedAsk, Verdict, lock_in_space,
-    lock_request_and_space, parse,
+    lock_request_and_space, parse, row_space,
 };
 use super::file_deletion::{
     FileVersionDeletePreview, delete_file_version_locked, deletion_preview, deletion_reason,
@@ -77,23 +78,13 @@ impl ControlOperation for DeleteFile {
                 .ok_or(PersonRequestError::NotFound)?;
             let row = deletion_version(write.transaction(), &file, arguments.version).await?;
             let preview = deletion_preview(write, &row).await?;
-            let values = deletion_approval_values(
-                &arguments,
-                file.file_name.as_deref().ok_or(AgentFileError::NotFound)?,
-                preview,
-            );
+            let file_name = file.file_name.as_deref().ok_or(AgentFileError::NotFound)?;
+            let lines = deletion_lines(&arguments, file_name, preview);
+            let values: Vec<_> = lines.into_iter().map(|line| line.value).collect();
+            let prompt = deletion_prompt(file.number, arguments.version, ask.space_name);
             Ok(ResolvedAsk::builder()
                 .arguments(json!(arguments))
-                .prompt(
-                    message!(
-                        messages,
-                        "file-delete-approval",
-                        file = MessageValue::Text(format_key(KeyKind::File, file.number)),
-                        version = MessageValue::Count(arguments.version),
-                        space = MessageValue::Text(ask.space_name.to_owned())
-                    )
-                    .english(),
-                )
+                .prompt(prompt)
                 .values(values)
                 .subject(None)
                 .removed(TextSanitizer::new())
@@ -140,6 +131,46 @@ impl ControlOperation for DeleteFile {
                 .await?;
             lock_request_and_space(write, space, observed.id).await?;
             Ok(())
+        }
+        .boxed()
+    }
+
+    fn reading<'a>(
+        &'a self,
+        write: &'a Write<'_>,
+        _viewer: &'a Caller,
+        row: &'a ControlRequest,
+    ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
+        async move {
+            // A trim deletes at most the versions counted at the ask, so its card stays.
+            if row
+                .arguments
+                .as_ref()
+                .is_some_and(|args| args["superseded"] == true)
+            {
+                return Ok(None);
+            }
+            let arguments = stored(row)?;
+            let tx = write.transaction();
+            let file = AgentFileRepository::builder()
+                .connection(tx)
+                .build()
+                .by_id(arguments.file)
+                .await?
+                .ok_or(PersonRequestError::NotFound)?;
+            let version = deletion_version(tx, &file, arguments.version).await?;
+            let preview = deletion_preview(write, &version).await?;
+            let space = SpaceRepository::builder()
+                .connection(tx)
+                .build()
+                .live_by_id(&row_space(row)?.to_string())
+                .await?
+                .ok_or(PersonRequestError::NotFound)?;
+            let file_name = file.file_name.as_deref().ok_or(AgentFileError::NotFound)?;
+            let reading = ChangeReading::builder()
+                .action(deletion_prompt(file.number, arguments.version, &space.name))
+                .lines(deletion_lines(&arguments, file_name, preview));
+            Ok(Some(reading.build()))
         }
         .boxed()
     }
@@ -254,53 +285,59 @@ fn deletion_references(items: &[Value], fields: &[&str]) -> String {
         .join(", ")
 }
 
-fn deletion_approval_values(
+fn deletion_prompt(file: i64, version: i64, space: &str) -> String {
+    message!(
+        messages,
+        "file-delete-approval",
+        file = MessageValue::Text(format_key(KeyKind::File, file)),
+        version = MessageValue::Count(version),
+        space = MessageValue::Text(space.to_owned())
+    )
+    .english()
+}
+
+// What uses the version may be less than read, never more or something else.
+fn uses_line(name: &str, items: &[Value], fields: &[&str], claimed: &[&str]) -> ReadingLine {
+    let claims = items.iter().map(|item| {
+        let values = claimed.iter().map(|field| item[*field].to_string());
+        (values.collect::<Vec<_>>().join(" "), 1)
+    });
+    ReadingLine::counted(name, deletion_references(items, fields), claims)
+}
+
+fn deletion_lines(
     arguments: &VersionArguments,
     file_name: &str,
     preview: FileVersionDeletePreview,
-) -> Vec<ApprovalValue> {
-    vec![
-        ("File", file_name.to_owned()),
-        ("Version", preview.number.to_string()),
-        (
-            "Size",
-            MessageValue::Size(preview.size.unsigned_abs())
-                .render(&Locale::ENGLISH)
-                .unwrap_or_default(),
-        ),
-        (
-            "Created",
-            MessageValue::Time {
-                at: preview.created_at.0,
-                zone: None,
-                style: TimeStyle::DateClock,
-            }
-            .render(&Locale::ENGLISH)
-            .unwrap_or_default(),
-        ),
-        (
-            "Checks",
-            deletion_references(&preview.checks, &["goal", "check"]),
-        ),
-        (
+) -> Vec<ReadingLine> {
+    let size = MessageValue::Size(preview.size.unsigned_abs())
+        .render(&Locale::ENGLISH)
+        .unwrap_or_default();
+    let created = MessageValue::Time {
+        at: preview.created_at.0,
+        zone: None,
+        style: TimeStyle::DateClock,
+    }
+    .render(&Locale::ENGLISH)
+    .unwrap_or_default();
+    let mut lines = vec![
+        ReadingLine::stated("File", file_name),
+        ReadingLine::stated("Version", preview.number.to_string()),
+        ReadingLine::stated("Size", size),
+        ReadingLine::stated("Created", created),
+        uses_line("Checks", &preview.checks, &["goal", "check"], &["id"]),
+        uses_line(
             "Results",
-            deletion_references(&preview.results, &["task", "version"]),
+            &preview.results,
+            &["task", "version"],
+            &["task_id", "version"],
         ),
-        ("Pins", deletion_references(&preview.pins, &["place"])),
-        ("Reason", arguments.reason.clone()),
-        (
-            "Warning",
-            AgentFileError::DeleteConfirm(Box::new(preview))
-                .message()
-                .english(),
-        ),
-    ]
-    .into_iter()
-    .map(|(name, value)| ApprovalValue {
-        name: name.into(),
-        value,
-    })
-    .collect()
+        uses_line("Pins", &preview.pins, &["place"], &["id"]),
+        ReadingLine::stated("Reason", arguments.reason.clone()),
+    ];
+    let warning = AgentFileError::DeleteConfirm(Box::new(preview)).message();
+    lines.push(ReadingLine::stated("Warning", warning.english()));
+    lines
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, typed_builder::TypedBuilder)]

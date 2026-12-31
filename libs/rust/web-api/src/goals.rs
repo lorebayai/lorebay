@@ -3,6 +3,7 @@ use lorebay_http::apply_body_limit;
 pub(crate) mod bearings;
 pub(crate) mod findings;
 pub(crate) mod history;
+pub(crate) mod outline;
 pub(crate) mod plans;
 pub(crate) mod rounds;
 pub(crate) mod spend;
@@ -69,8 +70,10 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
                 "/namespaces/{namespace}/spaces/{space}/goals/{goal}/block",
                 post(writes::block::<S>),
             )
-            .route(spend::SPEND_ROUTE, post(spend::add::<S>))
-            .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
+                post(writes::ack::<S>),
+            )
             .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
             .route(
                 "/namespaces/{namespace}/spaces/{space}/goals/propose",
@@ -90,8 +93,16 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
                 get(history::history::<S>),
             )
             .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline",
+                get(outline::outline::<S>),
+            )
+            .route(
                 "/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
                 post(writes::edit_review::<S>),
+            )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions",
+                post(writes::suggest::<S>),
             )
             .merge(goal_action_routes()),
         sizes.goal,
@@ -113,6 +124,8 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
 
 fn goal_action_routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(spend::SPEND_ROUTE, post(spend::add::<S>))
+        .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve",
             post(writes::approve::<S>),

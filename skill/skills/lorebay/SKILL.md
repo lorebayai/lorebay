@@ -351,6 +351,13 @@ reports "impossible" or hits its budget, post a stopped update with the reason,
 what holds you up and the next useful step. When you stop for another reason,
 call `release_goal` with it.
 
+When a goal suggestion arrives (never an order, Approval or your own
+person's words), restate it in one line first with `read_back_suggestion` (or
+in `read_backs` on `add_round`), then act on it in `revise_plan` (`addresses`)
+or `address_suggestion` (by a plan revision ID or `D-<n>`), or decline it with
+`decline_suggestion` and a reason. Use `suggest_goal` only to relay your own
+person's suggestion, and `correct_suggestion` for a correcting follow-up.
+
 If your person starts your tool's goal mode with a goal's done condition, take
 up the pursuit first if you don't hold it, then call `bind_goal` with the goal
 mode. Before goal mode ends with "met", record your own passes or target
@@ -493,9 +500,11 @@ undone work in `open`, or gives a short account when none was written yet (in
 
 When work cannot continue without the person, ask a Question with
 `ask_question`, `task_id` and `wait: true`, or ask for approval before an action
-with `ask_approval` and `task_id`. Leave `to` out to ask the person you act for. The task reads Waiting until
-every holding Question and Approval is answered, approved, declined or
-withdrawn, then resumes Working under the same holder.
+with `ask_approval` and `task_id`. When the goal’s terms list an Ask before gate
+for the action, pass `goal_id` and `gate`; omit `to` to ask the gate’s person.
+Otherwise, leave `to` out to ask the person you act for. The task reads Waiting
+until every holding Question and Approval is answered, approved, declined,
+withdrawn or stale, then resumes Working under the same holder.
 
 A space's settings, join code and members, archiving, and deleting a file's
 version, are yours to ask for, not to change.

@@ -41,10 +41,11 @@ use crate::entity::{
     space_request_opener as request_opener, space_request_relay as relay,
     space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
     space_step_up as step_up, space_task as task, space_task_blocker as blocker,
-    space_task_knowledge as task_knowledge, space_task_result as result,
-    space_task_result_decision as decision, space_task_result_deliverable as deliverable,
-    space_task_result_open_note as note, space_task_verdict as verdict,
-    space_task_verified_item as item, space_task_verified_outcome as outcome,
+    space_task_goal_history as task_goal_history, space_task_knowledge as task_knowledge,
+    space_task_result as result, space_task_result_decision as decision,
+    space_task_result_deliverable as deliverable, space_task_result_open_note as note,
+    space_task_verdict as verdict, space_task_verified_item as item,
+    space_task_verified_outcome as outcome,
 };
 use crate::repository::{
     AgentArrivalRepository, AgentDepartureNoticeRepository, MemberRepository, SpaceRepository,
@@ -629,6 +630,15 @@ async fn clear_task_links(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Res
     if removed != 0 {
         return Ok(removed);
     }
+    let goal_history = delete_batch(
+        task_goal_history::Entity,
+        task_goal_history::Column::SpaceId.eq(id),
+        limit,
+    );
+    let removed = tx.execute(&goal_history).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
     let scope = task::Column::SpaceId.eq(id).and(
         task::Column::ParentId
             .is_not_null()
@@ -740,22 +750,46 @@ async fn purge_goal_updates(
 
 async fn purge_suggestions(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Result<u64, DbErr> {
     // Space-scope purges sweep the anchors before their suggestions, keeping persisted step numbers.
-    for delete in [
-        delete_batch(
+    let anchors = tx
+        .execute(&delete_batch(
             suggestion_anchor::Entity,
             suggestion_anchor::Column::SpaceId.eq(id),
             limit,
-        ),
-        delete_batch(
+        ))
+        .await?
+        .rows_affected();
+    if anchors != 0 {
+        return Ok(anchors);
+    }
+    let scope = suggestion::Column::SpaceId
+        .eq(id)
+        .and(suggestion::Column::CorrectsId.is_not_null());
+    let cleared = suggestion::Entity::update_many()
+        .filter(scope.clone())
+        .filter(
+            suggestion::Column::Id.in_subquery(
+                ids(suggestion::Entity, suggestion::Column::Id, scope)
+                    .order_by(suggestion::Column::Id, Order::Asc)
+                    .limit(limit)
+                    .to_owned(),
+            ),
+        )
+        .col_expr(
+            suggestion::Column::CorrectsId,
+            Expr::value(Option::<Uuid>::None),
+        )
+        .exec(tx)
+        .await?
+        .rows_affected;
+    if cleared != 0 {
+        return Ok(cleared);
+    }
+    Ok(tx
+        .execute(&delete_batch(
             suggestion::Entity,
             suggestion::Column::SpaceId.eq(id),
             limit,
-        ),
-    ] {
-        let removed = tx.execute(&delete).await?.rows_affected();
-        if removed != 0 {
-            return Ok(removed);
-        }
-    }
-    Ok(0)
+        ))
+        .await?
+        .rows_affected())
 }

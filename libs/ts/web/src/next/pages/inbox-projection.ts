@@ -446,11 +446,13 @@ export function requestView(
     row.decisions.some(
       (decision) =>
         decision.operation !== "not_yet_goal" &&
-        !(
-          row.kind === "proposal" &&
-          section === "goals" &&
-          decision.operation === "approve_goal"
-        ) &&
+        (focus.handoff
+          ? true
+          : !(
+              row.kind === "proposal" &&
+              section === "goals" &&
+              decision.operation === "approve_goal"
+            )) &&
         requiresInboxHandoff(decision),
     );
   const askingPerson = row.asker.kind === "person";

@@ -7,13 +7,13 @@ use axum::{Json, Router};
 use futures_util::FutureExt;
 use lorebay_core::RequestSizes;
 use lorebay_core::{
-    CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryState,
-    KnowledgeEntryWrite, KnowledgeErasedVersion, KnowledgeError, KnowledgeFilters,
-    KnowledgeListItem, KnowledgeMarkRelayAgent, KnowledgeMarkSummary, KnowledgeProposalVendor,
-    KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange, KnowledgeRemoval,
-    KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind, KnowledgeWriteOutcome,
-    KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry, PersonRequestPerson,
-    SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
+    CallOperation, Caller, CallerError, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryFile,
+    KnowledgeEntryState, KnowledgeEntryWrite, KnowledgeErasedVersion, KnowledgeError,
+    KnowledgeFilters, KnowledgeListItem, KnowledgeMarkRelayAgent, KnowledgeMarkSummary,
+    KnowledgeProposalVendor, KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange,
+    KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
+    KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
+    PersonRequestPerson, SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
     create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
     list_knowledge_versions, move_knowledge_entry, read_knowledge_entry,
     read_knowledge_entry_plain_by_id, read_knowledge_version, read_space,
@@ -24,7 +24,7 @@ use lorebay_core::{CallTarget, WriteCall, WriteOperation, Written, write_once};
 use lorebay_core::{Page as CorePage, PageOptions};
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
-use lorebay_http::apply_body_limit;
+use lorebay_http::apply_body_limit_by;
 use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
 use lorebay_problem::ProblemDocument;
@@ -44,6 +44,9 @@ use crate::spaces::SpacePath;
 use crate::tasks::TaskSpaceResponse;
 use crate::times::api_time;
 
+mod attach;
+use attach::AttachRequest;
+pub(crate) use attach::{__path_attach, KnowledgeAttachResponse, attach};
 mod erase;
 use erase::EraseKnowledgeRequest;
 pub(crate) use erase::{
@@ -83,6 +86,9 @@ pub(crate) struct ChangeRequest {
     #[serde(default, deserialize_with = "present")]
     #[schema(nullable = false)]
     content: Option<String>,
+    #[serde(default, deserialize_with = "present")]
+    #[schema(nullable = false)]
+    files: Option<Vec<String>>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -294,6 +300,7 @@ pub(crate) struct KnowledgeEntryResponse {
     summary: Option<String>,
     #[schema(required = true)]
     content: Option<String>,
+    files: Vec<KnowledgeEntryFile>,
     #[schema(required = true)]
     provenance: Option<KnowledgeProvenanceResponse>,
     #[schema(required = true)]
@@ -391,14 +398,17 @@ impl TryFrom<ChangeRequest> for KnowledgeChanges {
     type Error = ApiProblem;
 
     fn try_from(request: ChangeRequest) -> Result<Self, Self::Error> {
-        Self::new(
-            None,
-            request.name.into(),
-            request.summary,
-            request.content,
-            None,
-        )
-        .map_err(Into::into)
+        let files = request
+            .files
+            .map(|ids| {
+                ids.into_iter()
+                    .map(|id| Uuid::parse_str(&id))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()
+            .map_err(|_| lorebay_core::KnowledgeInputError::InvalidFiles)?;
+        Self::edit_with_files(request.name.into(), request.summary, request.content, files)
+            .map_err(Into::into)
     }
 }
 
@@ -503,6 +513,7 @@ impl TryFrom<KnowledgeEntry> for KnowledgeEntryResponse {
             })
             .summary(entry.summary)
             .content(entry.content)
+            .files(entry.files)
             .provenance(
                 entry
                     .provenance
@@ -1206,7 +1217,9 @@ pub(crate) async fn move_entry<S: WebApiState>(
 }
 
 pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
-    apply_body_limit(
+    let text = sizes.knowledge.max(sizes.comment);
+    let file = sizes.file_start;
+    apply_body_limit_by(
         Router::new()
             .route(
                 "/namespaces/{namespace}/spaces/{space}/knowledge/health",
@@ -1238,7 +1251,12 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
                 "/namespaces/{namespace}/spaces/{space}/knowledge/{*rest}",
                 any(dispatch::<S>),
             ),
-        sizes.knowledge.max(sizes.comment),
+        text.max(file),
+        // The entry path is a wildcard, so only the request tells an attach, which holds a file.
+        move |request| {
+            let attach = request.method == Method::POST && request.uri.path().ends_with("/attach");
+            if attach { file } else { text }
+        },
     )
 }
 
@@ -1261,6 +1279,7 @@ struct RestPath {
 
 #[derive(Clone, Copy, Debug)]
 enum EntryOperation {
+    Attach,
     Entry,
     History,
     Move,
@@ -1274,6 +1293,7 @@ enum EntryOperation {
 
 #[derive(Clone, Copy, Debug)]
 enum EntryAction {
+    Attach,
     Change,
     EraseEntry,
     EraseVersion(i64),
@@ -1294,7 +1314,8 @@ impl EntryOperation {
             Self::Entry => "GET, HEAD, PATCH, DELETE",
             Self::History => "GET, HEAD, DELETE",
             Self::Version(_) => "DELETE",
-            Self::Move
+            Self::Attach
+            | Self::Move
             | Self::NotMe
             | Self::Restore
             | Self::ReviewDate
@@ -1321,6 +1342,7 @@ impl EntryAction {
             (EntryOperation::Entry, Method::DELETE) => Some(Self::Remove),
             (EntryOperation::History, Method::GET) => Some(Self::History),
             (EntryOperation::History, Method::DELETE) => Some(Self::EraseEntry),
+            (EntryOperation::Attach, Method::POST) => Some(Self::Attach),
             (EntryOperation::Version(number), Method::DELETE) => Some(Self::EraseVersion(number)),
             (EntryOperation::Move, Method::POST) => Some(Self::Move),
             (EntryOperation::NotMe, Method::POST) => Some(Self::NotMe),
@@ -1334,6 +1356,7 @@ impl EntryAction {
 }
 
 enum PreparedInput {
+    Attach(ApiJson<AttachRequest>),
     Change(ApiJson<ChangeRequest>),
     Erase(ApiJson<EraseKnowledgeRequest>),
     HistoryOrRead {
@@ -1365,6 +1388,7 @@ fn suffix_pair(entry: &str) -> Option<(&str, EntryOperation)> {
         .rsplit_once('/')
         .and_then(|(prefix, suffix)| match suffix {
             "history" => Some((prefix, EntryOperation::History)),
+            "attach" => Some((prefix, EntryOperation::Attach)),
             "not-me" => Some((prefix, EntryOperation::NotMe)),
             "restore" => Some((prefix, EntryOperation::Restore)),
             "review-date" => Some((prefix, EntryOperation::ReviewDate)),
@@ -1381,6 +1405,7 @@ fn call_operation(
     caller: &lorebay_core::Caller,
 ) -> CallOperation {
     match action {
+        EntryAction::Attach => CallOperation::Write(WriteOperation::AttachKnowledge),
         EntryAction::EraseEntry | EntryAction::EraseVersion(_) => {
             CallOperation::Write(if caller.is_agent() {
                 WriteOperation::AskApproval
@@ -1458,6 +1483,10 @@ async fn prepare_action_input<S: WebApiState>(
     request: Request,
 ) -> Result<(PreparedInput, bool), ApiProblem> {
     match action {
+        EntryAction::Attach => Ok((
+            PreparedInput::Attach(ApiJson::from_request(request, state).await?),
+            false,
+        )),
         EntryAction::EraseEntry | EntryAction::EraseVersion(_) => Ok((
             PreparedInput::Erase(ApiJson::from_request(request, state).await?),
             false,
@@ -1528,7 +1557,8 @@ async fn dispatch<S: WebApiState>(
     let caller = NamespaceCaller::from_request_parts(&mut parts, &state).await?;
     let path = path.map_err(IntoResponse::into_response)?;
     let key = parts.extensions.get::<IdempotencyKey>().copied();
-    dispatch_entry(state, caller, path, key, Request::from_parts(parts, body))
+    let request = Request::from_parts(parts, body);
+    dispatch_entry(state, caller, path, key, request)
         .await
         .map_err(IntoResponse::into_response)
 }
@@ -1660,12 +1690,9 @@ async fn execute_operation<S: WebApiState>(
         }
         (other, input) => {
             // Keep the large write future out of every enclosing dispatcher future.
-            Box::pin(execute_write_action(
-                (state_extract, caller),
-                (path, other),
-                (input, key),
-            ))
-            .await
+            execute_write_action((state_extract, caller), (path, other), (input, key))
+                .boxed()
+                .await
         }
     }
 }
@@ -1684,6 +1711,10 @@ async fn execute_write_action<S: WebApiState>(
         prepared => prepared,
     };
     match (action, prepared) {
+        (EntryAction::Attach, PreparedInput::Attach(body)) => {
+            // Attachment uploads can otherwise exhaust the server stack during text edits.
+            attach(state_extract, caller, path, key, body).boxed().await
+        }
         (EntryAction::EraseEntry, PreparedInput::Erase(body)) => {
             erase(state_extract, caller, path, key, body).boxed().await
         }

@@ -81,14 +81,24 @@ fn group(group: &Value) -> Vec<String> {
 
 fn hit(hit: &Value) -> String {
     let columns = if hit["kind"] == "space" {
-        [&hit["name"], &hit["space"]["slug"], &Value::Null]
+        [
+            &hit["name"],
+            &hit["space"]["slug"],
+            &hit["short_link"],
+            &Value::Null,
+        ]
     } else {
         let label = if hit["key"].is_null() {
             &hit["path"]
         } else {
             &hit["key"]
         };
-        [label, &hit["name"], &hit["space"]["slug"]]
+        [
+            label,
+            &hit["name"],
+            &hit["space"]["slug"],
+            &hit["short_link"],
+        ]
     };
     let mut line = columns
         .into_iter()

@@ -53,3 +53,15 @@ impl PersonMemberRoles {
 pub(crate) fn parse_role(value: &str) -> Result<SpaceRole, DbErr> {
     SpaceRole::try_from(value).map_err(|error| DbErr::Type(error.to_string()))
 }
+
+pub(crate) fn returning_role(
+    grant: SpaceRole,
+    existing: Option<&member::Model>,
+) -> Result<SpaceRole, DbErr> {
+    let lowered = existing
+        .filter(|row| row.state != "active")
+        .and_then(|row| row.lowered_role.as_deref())
+        .map(parse_role)
+        .transpose()?;
+    Ok(grant.capped(lowered))
+}

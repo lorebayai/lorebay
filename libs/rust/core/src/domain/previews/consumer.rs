@@ -31,7 +31,7 @@ pub fn previews_consumer(
 }
 
 /// Makes the version's pending jobs, of every planned rendition or of `only` one.
-pub(super) async fn create_jobs(
+pub(in crate::domain) async fn create_jobs(
     tx: &DatabaseTransaction,
     (file_id, number): (Uuid, i64),
     (renderer, largest_preview): (&[PreviewKind], u64),
@@ -41,16 +41,42 @@ pub(super) async fn create_jobs(
     let Some((name, row)) = uploaded_version(tx, file_id, number).await? else {
         return Ok(());
     };
+    create_jobs_for_version(
+        tx,
+        (Some(&name), &row),
+        (renderer, largest_preview),
+        only,
+        created_at,
+    )
+    .await
+}
+
+/// The caller already holds the file lock and has the current version row.
+pub(in crate::domain) async fn create_jobs_for_version(
+    tx: &DatabaseTransaction,
+    (name, row): (Option<&str>, &version::Model),
+    (renderer, largest_preview): (&[PreviewKind], u64),
+    only: Option<RenditionKind>,
+    created_at: DateTime<Utc>,
+) -> Result<()> {
+    let Some(name) = name.filter(|_| row.completed_at.is_some() && row.erased_at.is_none()) else {
+        return Ok(());
+    };
+    match lock_scope_for_publish(tx, &scope_chain(row)?).await {
+        Ok(()) => {}
+        Err(StorageError::ScopeErased(_)) => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
     let size = u64::try_from(row.size.ok_or(StorageError::Corrupt)?)?;
     let scanned = row.scanned == Some(true);
-    if let Planned::Jobs(kind, kinds) = plan(&name, (size, largest_preview), renderer, scanned) {
-        let record_id = version_record_id(&row)?;
+    if let Planned::Jobs(kind, kinds) = plan(name, (size, largest_preview), renderer, scanned) {
+        let record_id = version_record_id(row)?;
         let rows = kinds
             .into_iter()
             .filter(|&rendition| only.is_none_or(|one| one == rendition))
             .map(|rendition| {
                 let kinds = (kind.as_str(), rendition_name(rendition));
-                pending_job(&row, record_id, created_at, kinds)
+                pending_job(row, record_id, created_at, kinds)
             })
             .collect();
         RenderJobRepository::builder()
@@ -198,14 +224,8 @@ async fn uploaded_version(
         .build()
         .by_file_and_number(file_id, number)
         .await?
-        .filter(|row| row.completed_at.is_some() && row.erased_at.is_none())
     else {
         return Ok(None);
     };
-    match lock_scope_for_publish(tx, &scope_chain(&row)?).await {
-        Ok(()) => {}
-        Err(StorageError::ScopeErased(_)) => return Ok(None),
-        Err(error) => return Err(error.into()),
-    }
     Ok(Some((name, row)))
 }

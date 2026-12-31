@@ -8,10 +8,57 @@ use crate::helpers::{
     request, two_people_with_personal_spaces,
 };
 use crate::idempotency::{replay, send};
-use crate::knowledge::helpers::seed;
-use crate::tasks::helpers::{SPACE, create, setup, setup_on};
+use crate::knowledge::helpers::{by_key, seed};
+use crate::requests::person_requests::helpers::approve;
+use crate::tasks::helpers::{SPACE, create, setup, setup_on, space_member};
 
 const PINS: &str = "/v1/namespaces/team/spaces/team/pins";
+
+#[tokio::test]
+async fn pin_refuses_a_waiting_knowledge_file_until_approval() {
+    let (server, owner, _) = setup().await;
+    let entry = seed(&server, &owner, "guide.md").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let contributor = login(&server, "bob").await;
+    let attach = format!("{}/attach", by_key(entry["key"].as_str().unwrap()));
+    let response = request(
+        &server,
+        &contributor,
+        Method::POST,
+        &attach,
+        json!({"version":1,"name":"evidence.txt","content":"Evidence","encoding":"utf-8"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let attachment: Value = response.json().await.unwrap();
+    let file = &attachment["file"];
+    let target = json!({"target":file["key"]});
+    let refused = assert_problem(
+        request(&server, &owner, Method::POST, PINS, target.clone()).await,
+        StatusCode::CONFLICT,
+        "pin.in_open_proposal",
+    )
+    .await;
+    assert_eq!(refused["title"], "File is in an open proposal");
+    assert_eq!(refused["name"], file["name"]);
+    let name = file["name"].as_str().unwrap();
+    assert_eq!(
+        refused["detail"]
+            .as_str()
+            .unwrap()
+            .replace(['\u{2068}', '\u{2069}'], ""),
+        format!("{name} is in a change still waiting; pin it once the change is approved.")
+    );
+    approve(
+        &server,
+        &owner,
+        attachment["requests"][0]["key"].as_str().unwrap(),
+    )
+    .await;
+    let pinned = add(&server, &owner, target).await;
+    assert_eq!(pinned["target"]["id"], file["id"]);
+    server.stop().await;
+}
 
 #[tokio::test]
 async fn pins_list_moves_and_removes_targets_with_keyed_replay() {
