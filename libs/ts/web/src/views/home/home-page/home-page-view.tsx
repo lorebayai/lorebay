@@ -2904,7 +2904,12 @@ function HomePageContent({
                         : shownItems;
                       const agentsAvailable = (() => {
                         const state = reading("agents", null).state;
-                        return state !== "loading" && state !== "failed";
+                        const status = widgetStates?.agents;
+                        const staleAge =
+                          status?.state === "stale" ? status.age : null;
+                        return (
+                          state !== "loading" && state !== "failed" && !staleAge
+                        );
                       })();
                       const coveredAgentsRows = afterWaiting.filter(
                         (item) =>
