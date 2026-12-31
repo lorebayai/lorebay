@@ -54,16 +54,16 @@ Stories in Storybook
 
 ## No preview
 
-A stored file with no preview and no extracted text shows one line directly
-under the bar with its kind, extension and size, without a tray or reserved
-height. On a computer "Download" stays in the bar. On a phone "Download" is the
-bottom button on browsers that cannot share the file. When "Review" is the
-bottom button, the file action appears in the menu.
-
-Stories in Storybook
-
-- No preview
-- No preview on a phone
+The Files back control and More menu sit in the top bar. The sunken tray
+centers the same 560px raised sheet as the [link card](../link-card/wireframes.md).
+The sheet shows the file kind, its size when known, the filename and a sunken
+no-preview message. Storage and secret-check facts appear in rows when
+recorded. See details holds the file's versions and context. Download fills
+the sheet's width. On a phone, the bar holds the filename and the dock keeps
+"Share or save" above the tabs when the browser supports sharing the file,
+with "Download" available otherwise. When review waits, "Review" uses the
+dock and the file transfer action moves to More. See details opens its own
+page.
 
 ## A file Lorebay doesn't scan
 

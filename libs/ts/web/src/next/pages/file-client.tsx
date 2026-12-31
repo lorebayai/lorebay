@@ -773,8 +773,12 @@ function FileDetailView({
       ? sentReports.reports
       : (file.link?.reports ?? []);
   const reportDates: string[] = [];
+  const dayOfRead = format.isoDay(readAt);
   for (const entry of linkReports) {
-    const day = formats(locale, timeZone).monthDay(entry.reported_at);
+    const day =
+      format.isoDay(entry.reported_at) === dayOfRead
+        ? t("web.files.linkCard.today")
+        : format.monthDay(entry.reported_at);
     if (day && !reportDates.includes(day)) reportDates.push(day);
   }
   const linkCard: LinkCardRecord | undefined = file.link
@@ -788,9 +792,10 @@ function FileDetailView({
         source: file.link.source ?? "",
         kind: file.link.source_kind ?? "",
         // The card's "for" line names the sponsor, so only it carries the mark.
-        author: file.link.recorded_for_former
-          ? { ...actor, name: file.agent_name ?? "" }
-          : actor,
+        author:
+          file.link.recorded_for_name && actor.agent
+            ? { ...actor, name: actor.bareName ?? actor.name }
+            : actor,
         sponsor: file.link.recorded_for_name,
         sponsorFormer: file.link.recorded_for_former,
         date: created,
@@ -800,20 +805,27 @@ function FileDetailView({
           file.link.version && file.link.version !== "live"
             ? file.link.version
             : undefined,
-        status: file.link.status
-          ? linkStatusDate
-            ? t("web.files.fileClient.statusAsOf", {
-                status: file.link.status,
-                date: linkStatusDate,
-              })
-            : file.link.status
-          : linkStatusDate
+        status:
+          file.link.status ||
+          (linkStatusDate
             ? t("web.files.fileClient.asOf", { date: linkStatusDate })
-            : "",
+            : ""),
         statusAge:
-          file.link.status_at && linkStatusDays > 7
+          file.link.status && linkStatusDays > 0
             ? t("web.files.fileClient.daysAgo", { count: linkStatusDays })
             : undefined,
+        statusAt: file.link.status_at ?? undefined,
+        statusExact: file.link.status_at
+          ? format.dateTime(file.link.status_at, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })
+          : undefined,
+        statusStale: linkStatusDays > 7,
+        recordedAt: format.dateTime(file.created_at, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }),
         access: linkAudienceText(t, format, file.link.audience),
         accessKind: file.link.audience?.kind,
         task:

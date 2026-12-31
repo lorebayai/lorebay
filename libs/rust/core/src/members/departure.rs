@@ -303,6 +303,7 @@ pub(crate) async fn depart_memberships(
     let roster = repository.active_in_spaces(tenant, &spaces).await?;
     let (promotions, people) =
         planned_owner_promotions(write.transaction(), tenant, &memberships, &roster, &[]).await?;
+    let promoted_spaces: BTreeSet<Uuid> = promotions.iter().map(|(space, _)| *space).collect();
     assign_owners(write, tenant, &promotions, &roster, &people).await?;
     let departed_person = require_stored_id(person)?;
     let passed_goals = pass_ineligible_goals(
@@ -317,6 +318,16 @@ pub(crate) async fn depart_memberships(
     let effects = end_org_sponsored_agent_work(write, tenant, person, cause, &locked).await?;
     withdraw_host_joins(write, tenant, person, cause).await?;
     remove_departed_memberships(write.transaction(), person, &memberships).await?;
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .mark_owner_transferred(
+            require_stored_id(tenant)?,
+            departed_person,
+            &promoted_spaces,
+            lorebay_types::now_millis().map_err(anyhow::Error::from)?,
+        )
+        .await?;
     let passed_requests = pass_departed_records(write, tenant, &spaces, person, cause).await?;
     record_departure_events(
         write,

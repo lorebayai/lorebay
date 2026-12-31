@@ -45,6 +45,7 @@ const TEMPLATES: &[(&str, &[(&str, &str)])] = &[
     (
         "knowledge_hub",
         &[
+            ("knowledge_health", "l"),
             ("waiting_on_people", "m"),
             ("feed", "s"),
             ("pinned", "m"),

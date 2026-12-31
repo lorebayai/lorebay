@@ -22,9 +22,9 @@ use crate::{
     ANSWER_NOT_SENT_KEY, Action, CommentNoticeFacts, CurrentNotification, DeliveryWorker,
     DigestAsk, DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
     NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
-    NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
-    UpdateKind, added_to, addition, delivered_result, email_quote, format_email_quote, is_erased,
-    messages, open_label, readable_fields, with_moment_facts,
+    NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_FORMER_OWNER_RETURNED,
+    SPACES_REMOVED, TaskNames, UpdateKind, added_to, addition, delivered_result, email_quote,
+    format_email_quote, is_erased, messages, open_label, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -338,15 +338,17 @@ impl DeliveryWorker {
     }
 
     fn eligible_inbox(&self, update: &StoredUpdate) -> bool {
-        update.row.type_key != ANSWER_NOT_SENT_KEY
-            && self
-                .registry
-                .get(&update.row.type_key)
-                .is_some_and(|notice| {
-                    notice
-                        .surface
-                        .is_none_or(|feature| (self.settings.released)(feature))
-                })
+        !matches!(
+            update.row.type_key.as_str(),
+            ANSWER_NOT_SENT_KEY | SPACES_FORMER_OWNER_RETURNED
+        ) && self
+            .registry
+            .get(&update.row.type_key)
+            .is_some_and(|notice| {
+                notice
+                    .surface
+                    .is_none_or(|feature| (self.settings.released)(feature))
+            })
     }
 }
 

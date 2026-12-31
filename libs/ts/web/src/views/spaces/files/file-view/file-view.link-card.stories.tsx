@@ -12,12 +12,17 @@ import {
   type FileActionResult,
 } from "./file-view-activity";
 import type { FileActionSubject } from "./file-view";
+import type { FileCopy } from "./file-record";
 import type { ComponentProps } from "react";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { world } from "@lorebay/ui/story-data";
 import { LinkCardView } from "../link-card/link-card-view";
 import { expect, within } from "storybook/test";
-import { crewAddress, linkRecord } from "../../../../sample/space-files";
+import {
+  crewAddress,
+  linkRecord,
+  stagedLinkRecord,
+} from "../../../../sample/space-files";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FileViewStory } from "../../../../sample/file-view-story";
@@ -25,10 +30,12 @@ function LinkFileStory({
   state,
   phone,
   fileSession,
+  fileState,
 }: Pick<ComponentProps<typeof FileViewStory>, "state" | "phone"> & {
   fileSession?: FileSession;
+  fileState?: FileCopy["state"];
 }) {
-  const link = linkRecord(state === "link-reported");
+  const link = stagedLinkRecord(state);
   return (
     <FileViewStory
       state={state}
@@ -49,6 +56,7 @@ function LinkFileStory({
               date: link.date,
               size: "",
               author: link.author,
+              state: fileState,
             },
           ],
         },
@@ -73,18 +81,22 @@ function story(state: string, phone = false): Story {
       : undefined,
   };
 }
-export const LinkCard: Story = { ...story("link-card"), name: "Link card" };
+export const LinkCard: Story = {
+  ...story("link-card"),
+  name: "Saved copy",
+  tags: ["rtl"],
+};
 export const LinkCardPhone: Story = {
   ...story("link-card", true),
-  name: "Link card on a phone",
+  name: "Saved copy on a phone",
 };
 export const LinkReported: Story = {
   ...story("link-reported"),
-  name: "Link reported",
+  name: "Reported by others",
 };
 export const LinkReportedPhone: Story = {
   ...story("link-reported", true),
-  name: "Link Reported Phone",
+  name: "Reported by others on a phone",
 };
 export const LinkPins: Story = {
   ...story("link-card"),
@@ -117,48 +129,129 @@ export const RecordedLinkCopyRefused: Story = {
   },
 };
 
-export const RecordedTextCopyRefused: Story = {
-  ...story("link-card"),
-  name: "Recorded text copy refused",
-  beforeEach: clipboard.beforeEach,
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    const details = canvas.queryByRole("button", {
-      name: /^Details\b/u,
-      expanded: false,
-    });
-    if (details) await userEvent.click(details);
-    await userEvent.click(canvas.getByRole("button", { name: /^Copy as of/ }));
-    await userEvent.click(
-      await page.findByRole("button", { name: "Copy text" }),
-    );
-    const manual = await page.findByLabelText("Recorded text to copy by hand");
-    const expected = recorded.sampleCopy.join("\n");
-    await expect(clipboard.writes).toEqual([expected]);
-    await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
-      expected,
-    );
+export const LongCopy: Story = {
+  ...story("link-long"),
+  name: "Long saved copy and title",
+  tags: ["rtl"],
+  play: async ({ canvas, userEvent }) => {
+    const showAll = await canvas.findByRole("button", { name: "Show all" });
+    await expect(showAll).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(showAll);
+    await expect(
+      canvas.getByRole("button", { name: "Show less" }),
+    ).toHaveAttribute("aria-expanded", "true");
   },
+};
+export const LongCopyPhone: Story = {
+  ...LongCopy,
+  ...story("link-long", true),
+  name: "Long saved copy and title on a phone",
+};
+export const LongCopyReported: Story = {
+  ...story("link-long-reported"),
+  name: "Long saved copy with access reports",
+};
+export const LongCopyReportedPhone: Story = {
+  ...story("link-long-reported", true),
+  name: "Long saved copy with access reports on a phone",
+};
+export const DetailsOpen: Story = {
+  ...story("link-card"),
+  name: "See details open",
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "See details" }),
+    );
+    await expect(canvas.getByText("Status checked")).toBeVisible();
+  },
+};
+export const DetailsOpenPhone: Story = {
+  ...DetailsOpen,
+  ...story("link-card", true),
+  name: "See details open on a phone",
+};
+export const SummaryOnly: Story = {
+  ...story("link-summary"),
+  name: "Summary only",
+};
+export const SummaryOnlyPhone: Story = {
+  ...story("link-summary", true),
+  name: "Summary only on a phone",
+};
+export const DeclinedLink: Story = {
+  args: { state: "link-summary", fileState: "declined" },
+  name: "Linked document from declined work",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("Work declined", { exact: true }),
+    ).toBeVisible();
+  },
+};
+export const CanceledLinkPhone: Story = {
+  ...story("link-summary", true),
+  args: { state: "link-summary", phone: true, fileState: "canceled" },
+  name: "Linked document from canceled work on a phone",
+  play: async ({ canvas, userEvent }) => {
+    await expect(
+      canvas.getByText("Work canceled", { exact: true }),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "See details" }));
+    await expect(
+      canvas.getByRole("heading", { name: "Details" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText("Work canceled", { exact: true }),
+    ).toBeVisible();
+  },
+};
+export const ReportedByReader: Story = {
+  ...story("link-reported-reader"),
+  name: "Reported by the reader",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("and you can’t open this", { exact: false }),
+    ).toHaveTextContent("Priya Nair, Dana Brooks, and you can’t open this");
+  },
+};
+export const ReportedByReaderPhone: Story = {
+  ...ReportedByReader,
+  ...story("link-reported-reader", true),
+  name: "Reported by the reader on a phone",
+};
+export const NothingRecorded: Story = {
+  ...story("link-empty"),
+  name: "Nothing recorded",
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Nothing else was recorded.")).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "See details" }),
+    ).not.toBeInTheDocument();
+  },
+};
+export const NothingRecordedPhone: Story = {
+  ...NothingRecorded,
+  ...story("link-empty", true),
+  name: "Nothing recorded on a phone",
 };
 
 export const ReportAndWithdraw: Story = {
   ...story("link-card"),
   name: "Report and withdraw access on the same recorded link",
   play: async ({ canvas, userEvent }) => {
-    const report = canvas.getByRole("button", { name: "Can’t open" });
+    const report = canvas.getByRole("button", { name: "I can’t open this" });
     await userEvent.click(report);
     const withdraw = await canvas.findByRole("button", {
-      name: "Withdraw",
+      name: "I can open it now",
     });
-    await expect(withdraw).toHaveAttribute("aria-pressed", "true");
+    await expect(withdraw).toBeEnabled();
     await expect(canvas.getByRole("link", { name: /^Open\b/ })).toHaveAttribute(
       "href",
       recorded.href,
     );
     await userEvent.click(withdraw);
     await expect(
-      await canvas.findByRole("button", { name: "Can’t open" }),
-    ).toHaveAttribute("aria-pressed", "false");
+      await canvas.findByRole("button", { name: "I can’t open this" }),
+    ).toBeEnabled();
   },
 };
 
@@ -173,7 +266,6 @@ export const StandaloneLink: Story = {
       spaceId="crew"
       spaceSlug="crew"
       phone={false}
-      viewer={sharedFrame.viewer.name}
       viewerId={world.me.personal}
       onReport={() => ({ kind: "refused" })}
       onRetry={() => undefined}
@@ -190,7 +282,7 @@ export const LinkReportReadOnly: Story = {
       recorded.href,
     );
     await expect(
-      canvas.queryByRole("button", { name: "Can’t open" }),
+      canvas.queryByRole("button", { name: "I can’t open this" }),
     ).not.toBeInTheDocument();
   },
 };
@@ -248,7 +340,6 @@ function HeldLinkReport() {
         spaceId="crew"
         spaceSlug="crew"
         phone={false}
-        viewer={sharedFrame.viewer.name}
         viewerId={world.me.personal}
         mayReport
         onRetry={() => undefined}
@@ -283,7 +374,8 @@ export const AcceptedReportSurvivesVersionChange: Story = {
   name: "Keep one accepted link report as its version changes",
   render: () => <HeldLinkReport />,
   play: async ({ canvas, userEvent }) => {
-    const report = () => canvas.getByRole("button", { name: "Can’t open" });
+    const report = () =>
+      canvas.getByRole("button", { name: "I can’t open this" });
     const original = report();
     flushSync(() => {
       original.click();
@@ -313,8 +405,8 @@ export const AcceptedReportSurvivesVersionChange: Story = {
       canvas.getByRole("button", { name: "Open the original link version" }),
     );
     await expect(
-      await canvas.findByRole("button", { name: "Withdraw" }),
-    ).toHaveAttribute("aria-pressed", "true");
+      await canvas.findByRole("button", { name: "I can open it now" }),
+    ).toBeEnabled();
     await expect(canvas.getByLabelText("Report deliveries")).toHaveTextContent(
       /^1$/,
     );
@@ -347,12 +439,14 @@ export const RefusedStaleReport: Story = {
   name: "Refuse a report after its recorded version changes",
   render: () => <ConcurrentLinkReport />,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Can’t open" }));
+    await userEvent.click(
+      canvas.getByRole("button", { name: "I can’t open this" }),
+    );
     await expect(
       await canvas.findByText("The change was refused."),
     ).toBeVisible();
     await expect(
-      canvas.queryByRole("button", { name: "Withdraw" }),
+      canvas.queryByRole("button", { name: "I can open it now" }),
     ).not.toBeInTheDocument();
   },
 };

@@ -9,7 +9,8 @@ state groups, no side panel and no goal keys. The title row holds Goals,
 Display and New goal. Rows run by urgency: waiting on the reader, late, off
 track or blocked, at risk, then by deadline (undated and repeating last).
 Finished goals stay hidden until Achieved and stopped is switched on in
-Display.
+Display. When every goal is finished, a centered seal and Show them offer
+the same switch.
 
 Each 56px row shows the title, optional switched-on facts (Owner, Last change),
 status words when something waits or is wrong ("Waiting on you" with an orange
@@ -19,6 +20,7 @@ for repeating goals), and the deadline (replaced by red "3 days late" when
 overdue, or cadence such as "Weekly" for repeating goals). Clicking a row opens
 its goal page. Search and filters appear once a space has more than 20 goals,
 or while a query or filter is already active.
+The Owner filter offers search when there are more than ten owners.
 
 Display holds View (List, Timeline), Sort (Most urgent, Nearest deadline), Show
 (Owner, Last change, Achieved and stopped) and Reset when changed.
@@ -36,6 +38,7 @@ Stories in Storybook
 - Not found
 - No access
 - Worst case
+- Owner search in a large space
 
 ## Goals list on a phone
 
@@ -59,6 +62,7 @@ Stories in Storybook
 - Not found on a phone
 - No access on a phone
 - Worst case on a phone
+- Owner search in a large space on a phone
 - Large text on a phone
 
 ## Goals, empty

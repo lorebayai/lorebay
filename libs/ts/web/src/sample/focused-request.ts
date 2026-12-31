@@ -1,3 +1,4 @@
+import { relaySponsor, sampleProposalDecision } from "./proposal-decisions";
 import { englishTranslator } from "./translator";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
@@ -389,3 +390,81 @@ export const lastKnowledgeChange = requiredFixture(
   focusedLongKnowledgeBatch.review.proposals.at(-1),
   "last batch change",
 );
+
+const mixedBatch = reviewBatch(batchProposals.slice(0, 4));
+const mixedProposals = mixedBatch.review.proposals.map((proposal, index) => ({
+  ...proposal,
+  state: index === 2 ? ("declined" as const) : ("approved" as const),
+  decidedBy: index === 1 || index === 2 ? relaySponsor : world.me.name,
+  takenBackBy: index === 3 ? world.me.name : undefined,
+  decision:
+    index < 3
+      ? sampleProposalDecision(
+          mixedBatch.id,
+          proposal.entry.id,
+          index === 0 ? "direct" : index === 1 ? "approval" : "decline",
+        )
+      : undefined,
+}));
+
+export const focusedPendingRelayBatch: Request = {
+  ...mixedBatch,
+  changes: mixedProposals.map(({ id, title, previousBody, change }) => ({
+    id,
+    title,
+    before: previousBody,
+    after: change.entry.body,
+  })),
+  review: {
+    kind: "knowledge",
+    proposals: mixedProposals.map((proposal, index) =>
+      index < 2
+        ? proposal
+        : {
+            ...proposal,
+            state: "open",
+            decidedBy: undefined,
+            takenBackBy: index === 3 ? proposal.takenBackBy : undefined,
+            decision: undefined,
+          },
+    ),
+  },
+};
+
+export const focusedResolvedRelayBatch: Request = {
+  ...mixedBatch,
+  review: undefined,
+};
+export const focusedRelayBatchOutcome: Outcome = {
+  verb: "Resolved",
+  channel: "",
+  closingKnowledgeDecision: englishTranslator(
+    "web.requests.resolved.closingKnowledgeDecision",
+    {
+      decision: "approve_knowledge",
+      named: "yes",
+      title: requiredFixture(mixedProposals[0], "closing batch approval").title,
+      takeBack: "none",
+      name: "",
+    },
+  ),
+  answer: "2 approved · 1 declined · 1 taken back",
+  message: "2 approved · 1 declined · 1 taken back",
+  knowledgeDecisions: mixedProposals.map(
+    ({ id, title, state, decidedBy, takenBackBy, decision }) => ({
+      id,
+      words: englishTranslator("web.requests.resolved.knowledgeChangeOutcome", {
+        title,
+        status: takenBackBy
+          ? "takenBack"
+          : state === "declined"
+            ? "rejected"
+            : state,
+        name: takenBackBy ?? "",
+      }),
+      actor: takenBackBy ? null : decidedBy,
+      reason: null,
+      decision,
+    }),
+  ),
+};

@@ -175,6 +175,8 @@ knowledge-move-effect =
         [one] 1 entry links here; its links redirect to the new path.
        *[other] { $count } entries link here; their links redirect to the new path.
     }
+core-knowledge-batch-not-viewed = View every proposal in the batch before approving all ({ $viewed } of { $of } viewed).
+core-knowledge-step-up-required = Approve this Rule change on the step-up page.
 knowledge-erase-outcome = Outcome
 
 core-validation-failed-knowledge-file-count = A call can add at most 10 files.

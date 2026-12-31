@@ -31,6 +31,7 @@ export const overviewSourceNames = [
   "pins",
   "returned",
   "spend",
+  "knowledgeHealth",
 ] as const;
 
 /** A read that fills Overview widgets; each is made at most once per page. */
@@ -110,6 +111,12 @@ export const overviewWidgets: Readonly<
     view: "pinned",
     surface: "pins",
     sources: ["pins"],
+    sizes: everySize,
+  },
+  knowledge_health: {
+    view: "knowledgeHealth",
+    surface: "space_pages",
+    sources: ["knowledgeHealth"],
     sizes: everySize,
   },
 };
