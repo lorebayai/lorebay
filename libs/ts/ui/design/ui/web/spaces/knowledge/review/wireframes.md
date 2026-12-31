@@ -96,9 +96,9 @@ Stories in Storybook
 
 Elena Ortiz reviews Quill's proposed changes to Crew plan limits. Each change
 of the batch has its own row and shows alone, as in the Review view. A new
-entry reads as plain text, a change shows its changed paragraphs and a Rule
-change is shown whole. Where the page offers Approve all, it stands under the
-column and unlocks when the applicable changes are viewed. A request opened by
+entry reads as plain text and a change shows its changed paragraphs. A Rule
+change, and one that changes more than 200 words, is shown whole. Where the
+page offers Approve all, it stands under the column and unlocks when the applicable changes are viewed. A request opened by
 its address steps through its changes with Previous change and Next change.
 A Contributor's own party's changes offer Decline. A Rule change that can't
 be approved says so beside Decline. A Rule approval shows the whole difference
