@@ -806,35 +806,7 @@ impl ServerBuilder {
             ServerCommand::Account { action } => {
                 self.account_command(database, action, prechecked).await
             }
-            ServerCommand::Org {
-                action: OrgAction::Delete { org, .. },
-            } => {
-                let Some(Prechecked::OrgDelete {
-                    args,
-                    help_email,
-                    notifier,
-                }) = prechecked
-                else {
-                    return Err(anyhow!("missing validated org delete command"));
-                };
-                self.parts.insert(notifier);
-                self.run_org_delete(database, &org, args, help_email).await
-            }
-            ServerCommand::Org {
-                action: OrgAction::Owner { org, account, .. },
-            } => {
-                let Some(Prechecked::OrgOwner {
-                    args,
-                    help_email,
-                    notifier,
-                }) = prechecked
-                else {
-                    return Err(anyhow!("missing validated org owner command"));
-                };
-                self.parts.insert(notifier);
-                self.run_org_owner(database, (&org, &account), args, help_email)
-                    .await
-            }
+            ServerCommand::Org { action } => self.org_command(database, action, prechecked).await,
             ServerCommand::Act { action } => self.act_command(database, action, prechecked).await,
             ServerCommand::Record {
                 action:
@@ -860,6 +832,41 @@ impl ServerBuilder {
             }
             ServerCommand::Message { .. } => self.run_message(database, prechecked).await,
             _ => Err(anyhow!("unexpected operator command")),
+        }
+    }
+
+    async fn org_command(
+        &mut self,
+        database: &Database,
+        action: OrgAction,
+        prechecked: Option<Prechecked>,
+    ) -> Result<String> {
+        match action {
+            OrgAction::Delete { org, .. } => {
+                let Some(Prechecked::OrgDelete {
+                    args,
+                    help_email,
+                    notifier,
+                }) = prechecked
+                else {
+                    return Err(anyhow!("missing validated org delete command"));
+                };
+                self.parts.insert(notifier);
+                self.run_org_delete(database, &org, args, help_email).await
+            }
+            OrgAction::Owner { org, account, .. } => {
+                let Some(Prechecked::OrgOwner {
+                    args,
+                    help_email,
+                    notifier,
+                }) = prechecked
+                else {
+                    return Err(anyhow!("missing validated org owner command"));
+                };
+                self.parts.insert(notifier);
+                self.run_org_owner(database, (&org, &account), args, help_email)
+                    .await
+            }
         }
     }
 
