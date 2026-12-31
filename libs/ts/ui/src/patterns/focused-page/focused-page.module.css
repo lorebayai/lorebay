@@ -779,7 +779,6 @@
 }
 
 .facts[data-variant="rows"] {
-  grid-template-columns: fit-content(42%) minmax(0, 1fr);
   gap: 0;
   border-radius: 0;
   border-block: var(--space-border) solid var(--color-outline-subtle);
