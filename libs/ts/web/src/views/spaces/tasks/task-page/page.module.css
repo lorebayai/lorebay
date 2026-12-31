@@ -15,6 +15,10 @@
   max-inline-size: 1108px;
 }
 
+.page[data-page-column]:has([data-replaying]) {
+  max-inline-size: 640px;
+}
+
 .page[data-page-column]:not([data-phone]) > * {
   inline-size: 100%;
   max-inline-size: 640px;
@@ -52,7 +56,8 @@
     align-items: start;
   }
 
-  .bodyGrid:has([data-wide-result]) {
+  .bodyGrid:has([data-wide-result]),
+  .bodyGrid:has([data-replaying]) {
     grid-template-columns: minmax(0, 1fr);
   }
 

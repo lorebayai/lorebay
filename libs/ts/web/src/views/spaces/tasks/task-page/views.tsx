@@ -1398,6 +1398,7 @@ export function FailedView({
               text={prompt.text}
               label={t("web.tasks.taskReview.copyPromptShort")}
               copiedLabel={t("web.tasks.taskPage.copied")}
+              persistFailure
               failureAnnouncement=""
               onResult={(result) => {
                 setManual(result === "failed" ? prompt.text : undefined);
@@ -1748,6 +1749,7 @@ export function CanceledView({
             text={followUp}
             label={t("web.tasks.taskPage.copyFollowUpPrompt")}
             copiedLabel={t("web.tasks.taskPage.copied")}
+            persistFailure
             failureAnnouncement=""
             onResult={(result) => {
               if (result === "failed")

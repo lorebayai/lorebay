@@ -284,6 +284,12 @@
   overscroll-behavior: contain;
 }
 
+.body > .description {
+  min-height: auto;
+  overflow: visible;
+  border-block: 0;
+}
+
 .content:is([data-layout="divided"], [data-layout="full"])[data-presentation] {
   --dialog-section-left: var(--space-lg);
   --dialog-section-right: var(--space-lg);

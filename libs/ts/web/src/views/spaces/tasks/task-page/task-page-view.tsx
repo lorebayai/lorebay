@@ -780,6 +780,7 @@ function TaskPage({
                 <>
                   <CopyButton
                     {...props.returnedPrompt}
+                    persistFailure
                     failureAnnouncement=""
                     variant="secondary"
                     size={view.buttonSize}

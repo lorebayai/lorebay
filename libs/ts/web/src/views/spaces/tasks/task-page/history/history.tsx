@@ -223,7 +223,11 @@ function Snapshot({
     if (!outer) return;
     const fit = () => {
       const top = outer.getBoundingClientRect().top + window.scrollY;
-      const tail = view.canAct ? 88 : 40;
+      const dock = view.phone
+        ? outer.ownerDocument.querySelector('[data-shell-nav="sections"]')
+        : null;
+      const dockHeight = dock ? dock.getBoundingClientRect().height : 0;
+      const tail = (view.canAct ? 88 : 40) + dockHeight;
       outer.style.maxBlockSize = `${String(Math.max(240, window.innerHeight - top - tail))}px`;
     };
     fit();
@@ -246,7 +250,7 @@ function Snapshot({
     return () => {
       window.removeEventListener("resize", fit);
     };
-  }, [view.canAct]);
+  }, [view.canAct, view.phone]);
 
   const voidedId = view.voidedVerdict?.id;
   const slots = snapshotAt(chapters, chapter.number).filter(
@@ -702,6 +706,7 @@ export function History({
             text={followUpPrompt}
             label={t("web.tasks.taskPage.startFollowUpFromHere")}
             copiedLabel={t("web.tasks.taskPage.copiedPrompt")}
+            persistFailure
             failureAnnouncement=""
             onResult={(result) => {
               if (result === "failed")

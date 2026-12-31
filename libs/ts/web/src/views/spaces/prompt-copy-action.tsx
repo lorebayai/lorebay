@@ -38,6 +38,7 @@ export function PromptCopyAction({
         {...button}
         text={text}
         disabled={disabled}
+        persistFailure
         failureAnnouncement={text ? "" : undefined}
         onResult={(result) => {
           if (result === "failed" && text) {
