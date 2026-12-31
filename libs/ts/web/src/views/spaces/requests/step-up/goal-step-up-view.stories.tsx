@@ -108,7 +108,33 @@ const password = {
     ),
   ),
 };
-export const PasswordStep: Story = { name: "Password step", args: password };
+export const PasswordStep: Story = {
+  name: "Password step",
+  args: password,
+  async play({ canvas, userEvent }) {
+    const confirm = canvas.getByRole("button", { name: "Confirm" });
+    const passwordField = () =>
+      canvas.getByLabelText("Password", { exact: true });
+    await userEvent.click(confirm);
+    await expect(passwordField()).toHaveAccessibleDescription(
+      "Enter your password.",
+    );
+    await expect(passwordField()).toHaveFocus();
+    await userEvent.click(canvas.getByRole("button", { name: /^Back$/u }));
+    await expect(
+      canvas.queryByLabelText("Password", { exact: true }),
+    ).toBeNull();
+    await userEvent.click(confirm);
+    await expect(passwordField()).not.toHaveAccessibleDescription(
+      "Enter your password.",
+    );
+    await userEvent.click(confirm);
+    await userEvent.type(passwordField(), "春天的研究笔记");
+    await expect(passwordField()).not.toHaveAccessibleDescription(
+      "Enter your password.",
+    );
+  },
+};
 export const PasswordStepPhone: Story = {
   name: "Password step on a phone",
   args: { ...password, phone: true },

@@ -4084,6 +4084,7 @@ pub enum WriteOperation {
     EditComment,
     EndAbandonedStores,
     EraseKnowledge,
+    EraseRecordField,
     FinishTask,
     HandOffRequest,
     HideHomeSuggestion,

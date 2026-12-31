@@ -6,10 +6,7 @@ use tokio::time::timeout;
 
 use serde_json::{Value, json};
 
-use super::{
-    SECOND_USERNAME, Server, assert_success, body, list_items, next_command, output_args,
-    run_list_hint,
-};
+use super::{CliHome, SECOND_USERNAME, Server, assert_success, body, list_items};
 
 pub async fn team() -> Server {
     let server = Server::signed_in().await;
@@ -54,63 +51,6 @@ pub fn assert_space_member(output: &Output, mode: &str, role: &str) {
             format!("Type\tUsername\tAgent name\tRole\nhuman\t{SECOND_USERNAME}\t\t{role}\n")
         );
     }
-}
-
-pub async fn pages(
-    server: &Server,
-    command: &[&str],
-    field: &str,
-    expected: &[&str],
-) -> Vec<Value> {
-    for mode in ["human", "json"] {
-        let output = server.run(&output_args(mode, command)).await;
-        assert_success(&output);
-        let mut items = if mode == "json" {
-            list_items(&output)
-        } else {
-            Vec::new()
-        };
-        let hint = if mode == "json" {
-            assert!(output.stderr.is_empty());
-            next_command(&output).unwrap()
-        } else {
-            let human = String::from_utf8_lossy(&output.stdout);
-            assert_eq!(human.lines().count(), 26);
-            for expected in &expected[..25] {
-                assert!(human.contains(expected));
-            }
-            String::from_utf8(output.stderr.clone())
-                .unwrap()
-                .trim()
-                .strip_prefix("Next page: ")
-                .unwrap()
-                .to_owned()
-        };
-        assert!(hint.starts_with(&format!("lorebay {} {}", command[0], command[1])));
-        assert!(hint.contains(" --after "));
-        assert_eq!(hint.ends_with(" --json"), mode == "json");
-        assert!(hint.contains("'team"));
-        let last = run_list_hint(server, &hint).await;
-        assert_success(&last);
-        assert!(last.stderr.is_empty());
-        assert!(next_command(&last).is_none());
-        if mode == "json" {
-            assert_eq!(items.len(), 25);
-            items.extend(list_items(&last));
-            let values: Vec<_> = items
-                .iter()
-                .map(|item| item[field].as_str().unwrap())
-                .collect();
-            assert_eq!(values, expected);
-            return items;
-        }
-        let text = String::from_utf8_lossy(&last.stdout);
-        assert_eq!(text.lines().count(), expected.len() - 25 + 1);
-        for expected in &expected[25..] {
-            assert!(text.contains(expected));
-        }
-    }
-    Vec::new()
 }
 
 pub async fn assert_removed(server: &Server, space: &str) {
@@ -213,9 +153,9 @@ pub fn path_commands(segment: &str) -> Vec<Vec<&str>> {
     ]
 }
 
-pub async fn terminal_answer(server: &Server, args: &[&str], answer: &[u8]) -> Output {
+pub async fn terminal_answer(home: &CliHome, args: &[&str], answer: &[u8]) -> Output {
     use std::io::Write;
-    let (child, mut master) = terminal(server, args);
+    let (child, mut master) = terminal(home, args);
     master.write_all(answer).unwrap();
     timeout(super::WAIT, child.wait_with_output())
         .await
@@ -224,8 +164,8 @@ pub async fn terminal_answer(server: &Server, args: &[&str], answer: &[u8]) -> O
 }
 
 /// A command at a terminal, with the end that types into it.
-pub fn terminal(server: &Server, args: &[&str]) -> (Child, File) {
-    at_terminal(server.cli(args))
+pub fn terminal(home: &CliHome, args: &[&str]) -> (Child, File) {
+    at_terminal(home.cli(args))
 }
 
 pub fn at_terminal(mut command: Command) -> (Child, File) {

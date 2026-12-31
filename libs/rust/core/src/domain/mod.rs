@@ -724,3 +724,10 @@ pub use file_trim::*;
 
 mod file_trim_purge;
 pub use file_trim_purge::trim_purge_functions;
+
+mod operator_record;
+pub use operator_record::*;
+mod record_field_catalogue;
+mod record_field_copies;
+mod record_field_erasure;
+pub use record_field_erasure::*;

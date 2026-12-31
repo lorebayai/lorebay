@@ -263,7 +263,7 @@ export function TaskFolds({
                     <AsksCount view={view} />
                   </div>
                 )}
-              <Facts view={view} />
+              <Facts view={view} omitIds={["goal"]} showKeys />
               <TaskStateDetails view={view} />
               <DetailsTab view={view} />
             </div>

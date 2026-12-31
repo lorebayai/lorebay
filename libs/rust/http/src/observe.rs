@@ -221,7 +221,7 @@ fn trace_ids(span: &Span) -> Option<(String, String)> {
     let context = span.context();
     let context_span = context.span();
     let context = context_span.span_context();
-    context.is_valid().then(|| {
+    (context.is_valid() && context.is_sampled()).then(|| {
         (
             context.trace_id().to_string(),
             context.span_id().to_string(),

@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { useReadFirstVersion } from "@lorebay/ui/read-first";
 import { resultReadKey } from "../../requests/read-first-keys";
@@ -253,6 +254,7 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           text={prompt.text}
           label={prompt.button}
           copiedLabel={t("web.tasks.taskPage.copied")}
+          persistFailure
           failureAnnouncement=""
           onResult={(result) => {
             setManual(result === "failed" ? prompt.text : undefined);
@@ -282,6 +284,7 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           hidden={!shown}
           label={t("web.tasks.taskPage.taskPromptCopyFallback")}
           value={prompt.text}
+          hideFailurePrefix
         />
       ) : (
         shown && <p className={css.prompt}>{prompt.text}</p>
@@ -359,7 +362,7 @@ export function Foot({ view }: { view: TaskView }) {
   const forReader = shownAsk
     ? isAskForReader(shownAsk, view.scene.viewer)
     : false;
-  const first = shownAsk?.answerer?.split(" ")[0];
+  const first = personFirstName(shownAsk?.answerer ?? "") || undefined;
   return (
     <section
       className={css.foot}

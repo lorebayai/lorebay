@@ -153,6 +153,7 @@ async fn journal_reapply_restores_a_lost_erasure() {
 
 fn erasure(scope: Scope) -> Erasure {
     Erasure {
+        covers_record: None,
         scope,
         tenant_id: None,
         space_id: None,
@@ -172,6 +173,7 @@ fn version_erasures(scopes: &[Scope], second: Scope) -> Vec<Erasure> {
     [scopes[3], second]
         .into_iter()
         .map(|scope| Erasure {
+            covers_record: None,
             tenant_id: Some(scopes[0].id),
             space_id: Some(scopes[1].id),
             ..erasure(scope)

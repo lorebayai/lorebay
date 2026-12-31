@@ -1,4 +1,5 @@
 mod knowledge;
+mod record_field;
 
 use std::path::PathBuf;
 use std::sync::Arc;

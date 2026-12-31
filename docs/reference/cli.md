@@ -2675,6 +2675,25 @@ Usage: `lorebayd org owner [OPTIONS] --by <BY> --reason <REASON> --proof <PROOFS
 | `--reason <REASON>` | Yes | Reason; include no address or anyone's content |
 | `--proof <PROOFS>` | Yes | Give twice: one known before the request and learned without the mailbox or account; no address or content |
 
+### `lorebayd record`
+
+Erase one free-text field and its stored copies
+
+#### `lorebayd record erase`
+
+Preview or irreversibly erase a task, checkpoint or result field
+
+Usage: `lorebayd record erase [OPTIONS] --field <FIELD> --by <BY> --reason
+<REASON> <RECORD>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<RECORD>` | Yes | Task public ID, record UUID, or task or suggestion short link |
+| `--field <FIELD>` | Yes | Free-text field, including a numbered child field such as decisions.1.choice |
+| `--by <BY>` | Yes | Operator name recorded on the act; never include an address or anyone's content |
+| `--reason <REASON>` | Yes | Why the text is being erased; never include an address or anyone's content |
+| `--confirm <CONFIRM>` | No | Confirm the record ID printed by the preview |
+
 ### `lorebayd restore`
 
 Inspect or hold a restored database

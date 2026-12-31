@@ -32,6 +32,11 @@ pub struct Model {
     pub decided_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub message_hash: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub target_kind: Option<String>,
+    pub target_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub field: Option<String>,
     pub lease_id: Option<Uuid>,
     pub lease_until: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,

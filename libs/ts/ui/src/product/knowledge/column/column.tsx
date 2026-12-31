@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import {
@@ -170,7 +171,7 @@ export interface ColumnProps {
 }
 
 function firstLetter(value: string) {
-  return Array.from(value)[0]?.toUpperCase();
+  return personInitials(value, 1);
 }
 
 /** The words of a column's pager, for any list paged the same way. */

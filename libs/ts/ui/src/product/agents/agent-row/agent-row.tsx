@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import {
   mergeProps,
@@ -230,7 +231,7 @@ export function AgentRow(props: AgentRowProps) {
           children: (
             <>
               <Tile
-                letter={letter ?? Array.from(name.trim())[0] ?? ""}
+                letter={letter ?? personInitials(name, 1)}
                 tone={tone}
                 size="sm"
               />
@@ -347,10 +348,7 @@ function RosterRow(
                 {t("ui.agents.agentRow.sample")}
               </Tag>
             )}
-            <Tile
-              letter={letter ?? Array.from(name.trim())[0] ?? ""}
-              tone={tone}
-            />
+            <Tile letter={letter ?? personInitials(name, 1)} tone={tone} />
             <div className={styles.main}>
               {statusLine}
               <p className={styles.headline} id={headlineId}>

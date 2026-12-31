@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import {
   mergeProps,
@@ -199,7 +200,7 @@ export function RequestRow({
       >
         {asker && (
           <Tile
-            letter={asker.letter ?? Array.from(asker.name.trim())[0] ?? ""}
+            letter={asker.letter ?? personInitials(asker.name, 1)}
             tone={asker.tone}
           />
         )}

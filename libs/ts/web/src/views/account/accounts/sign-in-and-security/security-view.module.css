@@ -162,6 +162,27 @@
   inline-size: min(460px, 100%);
 }
 
+.pinnedError {
+  display: flex;
+  flex-shrink: 0;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: max(var(--space-icon-md), 1.45em);
+  overflow-wrap: anywhere;
+}
+
+.pinnedError svg {
+  flex: none;
+  margin-block-start: var(--space-3xs);
+}
+
+.pinnedError[data-status="wrong"] {
+  color: var(--color-danger);
+}
+
 .setupGrid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

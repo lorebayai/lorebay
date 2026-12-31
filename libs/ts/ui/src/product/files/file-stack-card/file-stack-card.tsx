@@ -335,7 +335,12 @@ function Stack({ stack, rootProps, sheet }: PresentationProps) {
           }
         }}
         onKeyDown={(event) => {
-          if (event.key !== "Escape" || event.defaultPrevented) return;
+          if (
+            event.key !== "Escape" ||
+            event.nativeEvent.isComposing ||
+            event.defaultPrevented
+          )
+            return;
           event.stopPropagation();
           if (state === "open") toggle();
         }}

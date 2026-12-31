@@ -296,7 +296,7 @@ export function AddPeople({
         </>
       }
     >
-      <form id={form} className={css.form} onSubmit={submit}>
+      <form noValidate id={form} className={css.form} onSubmit={submit}>
         <Field>
           <FieldLabel>
             {hasFill
@@ -304,6 +304,7 @@ export function AddPeople({
               : t("web.spaceManage.addPeople.findPerson")}
           </FieldLabel>
           <Input
+            dir="auto"
             ref={searchInput}
             type="search"
             value={name}

@@ -19,3 +19,4 @@ export { storyPinnedInput } from "../widgets/pinned/pinned.fixtures";
 export { storyStorageInput } from "../widgets/storage/storage.fixtures";
 export { EnlargedText } from "./enlarged-text";
 export { rightToLeft } from "./right-to-left";
+export { chineseSample } from "./chinese";

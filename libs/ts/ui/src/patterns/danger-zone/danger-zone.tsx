@@ -329,6 +329,7 @@ function TypedConfirmation({
             </label>
             <Input
               id={id}
+              dir="auto"
               data-danger-zone-input=""
               className={styles.input}
               aria-describedby={`${id}-hint`}

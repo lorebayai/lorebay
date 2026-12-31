@@ -76,6 +76,7 @@ export function ReviewEdit({
 
   return (
     <form
+      noValidate
       ref={form}
       className={css.form}
       onSubmit={(event) => {
@@ -87,7 +88,12 @@ export function ReviewEdit({
         else onSubmit({ after: words.trim() });
       }}
       onKeyDown={(event) => {
-        if (event.defaultPrevented || event.key !== "Escape") return;
+        if (
+          event.defaultPrevented ||
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing
+        )
+          return;
         event.preventDefault();
         event.stopPropagation();
         onCancel();
@@ -127,8 +133,9 @@ export function ReviewEdit({
         </Select>
       ) : rename ? (
         <Input
+          dir="auto"
           id={labelId}
-          required
+          aria-required
           value={words}
           onChange={(event) => {
             onValueChange({ words: event.target.value, path });
@@ -138,7 +145,7 @@ export function ReviewEdit({
         <Textarea
           id={labelId}
           rows={3}
-          required
+          aria-required
           value={words}
           onChange={(event) => {
             onValueChange({ words: event.target.value, path });

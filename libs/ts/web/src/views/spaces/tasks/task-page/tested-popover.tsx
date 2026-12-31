@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { Button } from "@lorebay/ui/button";
 import {
   Disclosure,
@@ -273,6 +274,7 @@ function CheckThis({
   const phoneEditor = view.phone && Boolean(outcome);
   const form = (
     <form
+      noValidate
       className={css.form}
       data-check-verdict={outcome ? "" : undefined}
       onSubmit={(event) => {
@@ -283,7 +285,7 @@ function CheckThis({
         void save(outcome, payload, event.currentTarget);
       }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
         event.preventDefault();
         event.stopPropagation();
         cancel();
@@ -325,7 +327,7 @@ function CheckThis({
               ref={evidence}
               placeholder={t("web.tasks.taskReview.whatYouSawPlaceholder")}
               rows={2}
-              required={!usableLink}
+              aria-required={!usableLink}
               readOnly={pending || blocked}
               value={words}
               onChange={(event) => {
@@ -415,8 +417,7 @@ function CheckThis({
 
 function testedMeta(t: Translate, item: Tested): ReactNode {
   if (!item.who) return item.stateLine ?? t("web.tasks.taskReview.notRun");
-  const first =
-    item.whoKind === "agent" ? item.who : (item.who.split(" ")[0] ?? item.who);
+  const first = item.whoKind === "agent" ? item.who : personFirstName(item.who);
   const fallback = t("web.tasks.taskReview.testedMetaFallback", {
     state: item.state,
     first,

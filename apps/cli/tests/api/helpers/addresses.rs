@@ -12,20 +12,8 @@ pub fn space_path(space: impl Display) -> String {
     api(&format!("/namespaces/team/spaces/{space}"))
 }
 
-pub fn task_key(number: impl Display) -> String {
-    format!("T-{number}")
-}
-
 pub fn knowledge_key(number: impl Display) -> String {
     format!("K-{number}")
-}
-
-pub fn request_key(number: impl Display) -> String {
-    format!("R-{number}")
-}
-
-pub fn file_key(number: impl Display) -> String {
-    format!("F-{number}")
 }
 
 pub fn oauth(path: &str) -> String {

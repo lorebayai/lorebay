@@ -70,6 +70,7 @@ pub(super) async fn verifies(
 pub(super) async fn verifiers(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     goal: &space_goal::Model,
+    cache: Option<&super::cache::GoalCache>,
 ) -> Result<Vec<GoalVerifier>, GoalError> {
     let mut rows = GoalVerifierRepository::builder()
         .connection(tx)
@@ -79,16 +80,26 @@ pub(super) async fn verifiers(
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    retain_writers(tx, goal.space_id, &mut rows).await?;
+    if let Some(cache) = cache {
+        cache.retain_writing_verifiers(&mut rows);
+    } else {
+        retain_writers(tx, goal.space_id, &mut rows).await?;
+    }
     let tenant = &caller.tenant_id;
     let agents: Vec<_> = rows.iter().map(|row| row.agent_id).collect();
-    let agents = named_agents((tx, state), tenant, &[goal.space_id], &agents, Some(caller)).await?;
+    let agents = match cache {
+        Some(cache) => cache.named_agents_in_memory(Some(caller), &agents)?,
+        None => named_agents((tx, state), tenant, &[goal.space_id], &agents, Some(caller)).await?,
+    };
     let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
     let sponsors: Vec<_> = unique_uuids(&sponsors)
         .iter()
         .map(Uuid::to_string)
         .collect();
-    let sponsors = people_with_former(tx, tenant, &sponsors).await?;
+    let sponsors = match cache {
+        Some(cache) => cache.people_with_former(tx, tenant, &sponsors).await?,
+        None => people_with_former(tx, tenant, &sponsors).await?,
+    };
     rows.into_iter()
         .map(|row| {
             let (name, former) = sponsors

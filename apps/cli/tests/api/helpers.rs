@@ -28,11 +28,10 @@ const TEST_HASH_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef012
 mod addresses;
 mod context;
 mod device;
+mod fake;
 mod knowledge;
-mod knowledge_history;
 mod output;
 mod person_requests;
-mod revisions;
 mod session;
 mod task_deletion;
 mod tasks;
@@ -40,11 +39,10 @@ mod team;
 pub use addresses::*;
 pub use context::*;
 pub use device::*;
+pub use fake::*;
 pub use knowledge::*;
-pub use knowledge_history::*;
 pub use output::*;
 pub use person_requests::*;
-pub use revisions::*;
 pub use task_deletion::*;
 pub use tasks::*;
 pub use team::*;
@@ -60,92 +58,19 @@ pub const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 pub const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 pub const REDIRECT: &str = "http://127.0.0.1:46137/callback";
 
-pub struct Server {
-    process: Daemon,
-    postgres: Option<PostgresDatabase>,
-    api_prefix: String,
-    pub client: Client,
+pub struct CliHome {
     pub directory: TempDir,
-    pub url: String,
-    pub internal_url: String,
-    pub username: String,
 }
 
-pub struct SigningIn {
-    child: Child,
-    stderr: BufReader<ChildStderr>,
-    prefix: Vec<u8>,
-}
-
-pub struct DeviceSigningIn {
-    pub code: String,
-    pub complete: Url,
-    pub link: Url,
-    login: SigningIn,
-}
-
-impl Server {
-    pub async fn start() -> Self {
-        Self::configured(json!({})).await
-    }
-
-    pub async fn configured(settings: Value) -> Self {
-        let mut polling = json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}});
-        merge_settings(&mut polling, &settings);
-        Self::launch(polling).await
-    }
-
-    async fn launch(settings: Value) -> Self {
-        let directory = TempDir::new().unwrap();
-        let username = scenario_username(&directory);
-        let users = directory.path().join("users.json");
-        write_users(&users, &username);
-        let client = Client::builder()
-            .no_proxy()
-            .redirect(Policy::none())
-            .timeout(HTTP_WAIT)
-            .build()
-            .unwrap();
-        let postgres = prepare_database(&directory, &settings).await;
-        for _ in 0..10 {
-            let address = free_address().await;
-            let internal_address = free_address().await;
-            let url = format!("http://{address}");
-            let internal_url = format!("http://{internal_address}");
-            let mut config = server_config(&directory, &settings, address, internal_address);
-            if let Some(database) = &postgres {
-                config["database_url"] = json!(database.url());
-            }
-            let api_prefix = config["bases"]["api"].as_str().map_or_else(
-                || "/api".to_owned(),
-                |base| {
-                    Url::parse(base)
-                        .unwrap()
-                        .path()
-                        .trim_end_matches('/')
-                        .to_owned()
-                },
-            );
-            let path = directory.path().join("server.json");
-            fs::write(&path, config.to_string()).unwrap();
-            let mut process = Daemon::start(&directory);
-            let api = config["bases"]["api"]
-                .as_str()
-                .map_or_else(|| format!("{url}{api_prefix}"), str::to_owned);
-            if ready(&client, &api, &internal_url, &mut process, &username).await {
-                return Self {
-                    client,
-                    directory,
-                    url,
-                    internal_url,
-                    username,
-                    process,
-                    postgres,
-                    api_prefix,
-                };
-            }
+impl CliHome {
+    pub fn new() -> Self {
+        Self {
+            directory: TempDir::new().unwrap(),
         }
-        panic!("lorebayd could not start on a free port");
+    }
+
+    pub fn from_dir(directory: TempDir) -> Self {
+        Self { directory }
     }
 
     pub fn home(&self) -> PathBuf {
@@ -205,20 +130,145 @@ impl Server {
             .unwrap()
     }
 
-    pub async fn login_as(&self, username: &str) -> Output {
-        let login = self.device_signing_in_as(username).await;
-        self.decide_device_as(&login.code, "confirm", username)
-            .await;
-        let output = login.finish().await;
-        assert_success(&output);
-        output
+    pub fn browser_opener(&self) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let marker = self.directory.path().join("browser-opened");
+        let opener = self.directory.path().join("opener");
+        fs::write(
+            &opener,
+            format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", marker.display()),
+        )
+        .unwrap();
+        fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
+        (opener, marker)
+    }
+
+    pub async fn wait_for_browser_url(&self, marker: &Path) -> String {
+        let deadline = Instant::now() + WAIT;
+        while Instant::now() < deadline {
+            if let Ok(url) = fs::read_to_string(marker)
+                && !url.is_empty()
+            {
+                return url;
+            }
+            sleep(Duration::from_millis(25)).await;
+        }
+        panic!("browser opener did not capture URL");
+    }
+}
+
+pub struct Server {
+    process: Daemon,
+    postgres: Option<PostgresDatabase>,
+    api_prefix: String,
+    pub client: Client,
+    pub cli_home: CliHome,
+    pub url: String,
+    pub internal_url: String,
+    pub username: String,
+}
+
+pub struct SigningIn {
+    child: Child,
+    stderr: BufReader<ChildStderr>,
+    prefix: Vec<u8>,
+}
+
+pub struct DeviceSigningIn {
+    pub code: String,
+    pub complete: Url,
+    pub link: Url,
+    login: SigningIn,
+}
+
+impl Server {
+    pub async fn configured(settings: Value) -> Self {
+        let mut polling = json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}});
+        merge_settings(&mut polling, &settings);
+        Self::launch(polling).await
+    }
+
+    async fn launch(settings: Value) -> Self {
+        let directory = TempDir::new().unwrap();
+        let username = scenario_username(&directory);
+        let users = directory.path().join("users.json");
+        write_users(&users, &username);
+        let client = Client::builder()
+            .no_proxy()
+            .redirect(Policy::none())
+            .timeout(HTTP_WAIT)
+            .build()
+            .unwrap();
+        let postgres = prepare_database(&directory, &settings).await;
+        for _ in 0..10 {
+            let address = free_address().await;
+            let internal_address = free_address().await;
+            let url = format!("http://{address}");
+            let internal_url = format!("http://{internal_address}");
+            let mut config = server_config(&directory, &settings, address, internal_address);
+            if let Some(database) = &postgres {
+                config["database_url"] = json!(database.url());
+            }
+            let api_prefix = config["bases"]["api"].as_str().map_or_else(
+                || "/api".to_owned(),
+                |base| {
+                    Url::parse(base)
+                        .unwrap()
+                        .path()
+                        .trim_end_matches('/')
+                        .to_owned()
+                },
+            );
+            let path = directory.path().join("server.json");
+            fs::write(&path, config.to_string()).unwrap();
+            let mut process = Daemon::start(&directory);
+            let api = config["bases"]["api"]
+                .as_str()
+                .map_or_else(|| format!("{url}{api_prefix}"), str::to_owned);
+            if ready(&client, &api, &internal_url, &mut process, &username).await {
+                return Self {
+                    client,
+                    cli_home: CliHome::from_dir(directory),
+                    url,
+                    internal_url,
+                    username,
+                    process,
+                    postgres,
+                    api_prefix,
+                };
+            }
+        }
+        panic!("lorebayd could not start on a free port");
+    }
+
+    pub fn home(&self) -> PathBuf {
+        self.cli_home.home()
+    }
+
+    pub fn credentials(&self) -> Value {
+        self.cli_home.credentials()
+    }
+
+    pub fn save_credentials(&self, entry: &Value) {
+        self.cli_home.save_credentials(entry);
+    }
+
+    pub fn cli(&self, arguments: &[&str]) -> Command {
+        self.cli_home.cli(arguments)
+    }
+
+    pub async fn run(&self, arguments: &[&str]) -> Output {
+        self.cli_home.run(arguments).await
     }
 
     pub async fn run_as(&self, username: &str, arguments: &[&str]) -> Output {
         timeout(
             WAIT,
             self.cli(arguments)
-                .env("LOREBAY_HOME", self.directory.path().join(username))
+                .env(
+                    "LOREBAY_HOME",
+                    self.cli_home.directory.path().join(username),
+                )
                 .output(),
         )
         .await
@@ -239,19 +289,6 @@ impl Server {
             .spawn()
             .unwrap();
         DeviceSigningIn::start(child).await
-    }
-
-    pub async fn device_signing_in_as(&self, username: &str) -> DeviceSigningIn {
-        let mut command = self.cli(&[
-            "login",
-            "--server",
-            &self.url,
-            "--device",
-            "--json",
-            "--no-browser",
-        ]);
-        command.env("LOREBAY_HOME", self.directory.path().join(username));
-        DeviceSigningIn::start(command.spawn().unwrap()).await
     }
 
     pub async fn decide_device(&self, login: &DeviceSigningIn, decision: &str) {
@@ -419,22 +456,6 @@ impl Server {
     }
 
     pub async fn agent_in(&self, name: &str, username: &str, namespace: &str) -> Value {
-        self.agent_in_with_posts(name, username, namespace, false)
-            .await
-    }
-
-    pub async fn posting_agent(&self, name: &str) -> Value {
-        self.agent_in_with_posts(name, &self.username, "team", true)
-            .await
-    }
-
-    async fn agent_in_with_posts(
-        &self,
-        name: &str,
-        username: &str,
-        namespace: &str,
-        posts: bool,
-    ) -> Value {
         let discovery: Value = self
             .client
             .get(format!("{}/v1/discovery", self.url))
@@ -476,7 +497,6 @@ impl Server {
                 client["client_id"].as_str().unwrap(),
                 &resource,
                 person["access_token"].as_str().unwrap(),
-                posts,
             )
             .await;
         let tokens = self
@@ -548,13 +568,7 @@ impl Server {
         }
     }
 
-    async fn approve_agent(
-        &self,
-        client: &str,
-        resource: &str,
-        bearer: &str,
-        posts: bool,
-    ) -> String {
+    async fn approve_agent(&self, client: &str, resource: &str, bearer: &str) -> String {
         let request = json!({"client_id":client,"redirect_uri":REDIRECT,"response_type":"code",
             "code_challenge":CHALLENGE,"code_challenge_method":"S256","resource":resource});
         let mut query_string = form_urlencoded::Serializer::new(String::new());
@@ -578,7 +592,7 @@ impl Server {
             .internal_json(
                 Method::POST,
                 &format!("/v1/namespaces/{namespace}/sign-ins"),
-                json!({"request":request,"decision":"connect","posts":posts}),
+                json!({"request":request,"decision":"connect","posts":false}),
                 Some(bearer),
             )
             .await;
@@ -611,151 +625,12 @@ impl Server {
         person["access_token"].as_str().unwrap().to_owned()
     }
 
-    /// Approves in the person's signed-in browser, the one place an Approval counts from.
-    pub async fn web_approve(&self, space: &str, key: &str) -> Value {
-        let person = self.web_session(&self.username).await;
-        self.internal_json(
-            Method::POST,
-            &format!("/v1/namespaces/team/spaces/{space}/requests/{key}/approve"),
-            json!({}),
-            Some(&person),
-        )
-        .await
-    }
-
-    pub async fn web_decide_agent(&self, agent: &str, space: &str, decision: &str) -> Value {
-        let person = self.web_session(&self.username).await;
-        self.internal_json(
-            Method::POST,
-            &format!("/v1/namespaces/team/agents/{agent}/{decision}"),
-            json!({"space": space}),
-            Some(&person),
-        )
-        .await
-    }
-
-    pub async fn pending_agent_join(&self, space: &str, name: &str) -> (String, String, String) {
-        self.agent(name).await;
-        let agents = self.run(&["agent", "list", "--json"]).await;
-        assert_success(&agents);
-        let agent = list_items(&agents)
-            .into_iter()
-            .find(|row| row["name"] == name)
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let requests = self
-            .run(&["request", "list", "--space", space, "--json"])
-            .await;
-        assert_success(&requests);
-        let request = list_items(&requests)
-            .into_iter()
-            .find(|row| {
-                row["kind"] == "approval"
-                    && row["agent_join"].is_object()
-                    && row["requester_agent_id"] == agent
-            })
-            .unwrap();
-        let key = request["key"].as_str().unwrap().to_owned();
-        let id = request["id"].as_str().unwrap().to_owned();
-        (agent, key, id)
-    }
-
     pub fn browser_opener(&self) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
-        let marker = self.directory.path().join("browser-opened");
-        let opener = self.directory.path().join("opener");
-        fs::write(
-            &opener,
-            format!("#!/bin/sh\nprintf '%s' \"$1\" > '{}'\n", marker.display()),
-        )
-        .unwrap();
-        fs::set_permissions(&opener, fs::Permissions::from_mode(0o700)).unwrap();
-        (opener, marker)
+        self.cli_home.browser_opener()
     }
 
     pub async fn wait_for_browser_url(&self, marker: &Path) -> String {
-        let deadline = Instant::now() + WAIT;
-        while Instant::now() < deadline {
-            if let Ok(url) = fs::read_to_string(marker)
-                && !url.is_empty()
-            {
-                return url;
-            }
-            sleep(Duration::from_millis(25)).await;
-        }
-        panic!("browser opener did not capture URL");
-    }
-
-    pub fn stop(&mut self) {
-        self.process.0.kill().unwrap();
-        self.process.0.wait().unwrap();
-    }
-
-    pub async fn add_users(&mut self, usernames: &[&str]) {
-        self.stop();
-        let path = self.directory.path().join("users.json");
-        let mut users: Vec<Value> = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let hash = users[0]["password_hash"].clone();
-        users.extend(
-            usernames
-                .iter()
-                .map(|username| json!({"username": username, "password_hash": hash})),
-        );
-        fs::write(&path, serde_json::to_string(&users).unwrap()).unwrap();
-        self.process = Daemon::start(&self.directory);
-        assert!(
-            ready(
-                &self.client,
-                &format!("{}{}", self.url, self.api_prefix),
-                &self.internal_url,
-                &mut self.process,
-                &self.username
-            )
-            .await
-        );
-    }
-
-    pub async fn rename_org(&mut self, slug: &str) {
-        self.reconfigure(|config| config["org"]["slug"] = json!(slug))
-            .await;
-    }
-
-    async fn reconfigure(&mut self, change: impl FnOnce(&mut Value)) {
-        self.stop();
-        let path = self.directory.path().join("server.json");
-        let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        change(&mut config);
-        fs::write(&path, config.to_string()).unwrap();
-        self.process = Daemon::start(&self.directory);
-        assert!(
-            ready(
-                &self.client,
-                &format!("{}{}", self.url, self.api_prefix),
-                &self.internal_url,
-                &mut self.process,
-                &self.username
-            )
-            .await
-        );
-    }
-
-    pub async fn enable_username_changes(&mut self) {
-        self.stop();
-        let path = self.directory.path().join("server.json");
-        let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        config.as_object_mut().unwrap().remove("users_file");
-        fs::write(&path, config.to_string()).unwrap();
-        self.process = Daemon::start(&self.directory);
-        assert!(
-            ready_only(
-                &self.client,
-                &format!("{}{}", self.url, self.api_prefix),
-                &mut self.process,
-            )
-            .await
-        );
+        self.cli_home.wait_for_browser_url(marker).await
     }
 }
 
@@ -1005,19 +880,6 @@ async fn ready(
     process: &mut Daemon,
     username: &str,
 ) -> bool {
-    ready_with(client, url, process, Some((internal_url, username))).await
-}
-
-async fn ready_only(client: &Client, url: &str, process: &mut Daemon) -> bool {
-    ready_with(client, url, process, None).await
-}
-
-async fn ready_with(
-    client: &Client,
-    url: &str,
-    process: &mut Daemon,
-    owner: Option<(&str, &str)>,
-) -> bool {
     let deadline = Instant::now() + WAIT;
     while Instant::now() < deadline {
         if process.0.try_wait().unwrap().is_some() {
@@ -1031,10 +893,7 @@ async fn ready_with(
             .send()
             .await
             && response.status() == StatusCode::OK
-            && match owner {
-                Some((internal_url, username)) => owns_server(client, internal_url, username).await,
-                None => true,
-            }
+            && owns_server(client, internal_url, username).await
             && process.0.try_wait().unwrap().is_none()
         {
             return true;

@@ -38,6 +38,7 @@ export function PromptCopyAction({
         {...button}
         text={text}
         disabled={disabled}
+        persistFailure
         failureAnnouncement={text ? "" : undefined}
         onResult={(result) => {
           if (result === "failed" && text) {
@@ -58,6 +59,7 @@ export function PromptCopyAction({
       hidden={disabled || hidden}
       label={fallbackLabel}
       value={manual.text}
+      hideFailurePrefix
     />
   );
   return render ? (

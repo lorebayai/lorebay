@@ -4,9 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lorebay_core::{
-    AgentFileError, AgentSpend, Caller, GoalError, GoalHealthValue, GoalQuery, LibraryState,
-    NamedSpace, NewGoalBudget, PageOptions, RecordedSpendReport, SpaceRole, SpendInput,
-    add_spend_report, list_goals, read_agent_spend, set_goal,
+    AgentFileError, AgentSpend, Caller, GoalError, GoalHealthValue, GoalOutlineInput, GoalQuery,
+    LibraryState, NamedSpace, NewGoalBudget, PageOptions, RecordedSpendReport, SpaceRole,
+    SpendInput, add_spend_report, get_goal_outline, list_goals, read_agent_spend, read_pursuit,
+    set_goal,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind};
 
@@ -513,14 +514,42 @@ async fn spend_bounds_give_the_prompt_only_to_the_sponsor() {
         let own = own.bounds.unwrap();
         assert_eq!(own.words, "Each agent's own tool enforces its limits.");
         assert_eq!(own.stop_prompt.as_deref(), Some("Finish T-1, then stop."));
-        for caller in [&other, &f.agent] {
-            let spend = read(&state, caller, "G-1").await.spend;
+        for caller in [&other, &f.agent, &quill] {
+            let goal = read(&state, caller, "G-1").await;
+            let spend = goal.spend;
             let bounds = spend.bounds.unwrap();
             assert!(bounds.stop_prompt.is_none());
             assert!(bounds.stop_route.contains("stops"));
-            if caller.is_agent() {
+            if caller.person_id() == f.agent.person_id() && caller.is_agent() {
                 assert_eq!(spend.figures[0].by.name, "sam's Quill");
             }
+            let pursued = read_pursuit(&state, caller, &goal.id.to_string())
+                .await
+                .unwrap();
+            assert_eq!(
+                pursued.goal.spend.bounds.unwrap().stop_route,
+                bounds.stop_route
+            );
+            let outline = get_goal_outline(
+                &state,
+                caller,
+                at("G-1"),
+                GoalOutlineInput::builder().build(),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                outline
+                    .header
+                    .unwrap()
+                    .goal
+                    .goal
+                    .spend
+                    .bounds
+                    .unwrap()
+                    .stop_route,
+                bounds.stop_route
+            );
         }
     })
     .await;

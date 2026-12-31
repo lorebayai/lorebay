@@ -32,6 +32,8 @@ export type OtpInputProps = Omit<
   status?: OtpInputStatus;
   /** Overrides the feedback for the current verification status. */
   message?: string;
+  /** Omits the inline status line when feedback is rendered elsewhere. */
+  hideFeedback?: boolean;
 };
 
 const slotGroups = [
@@ -79,6 +81,7 @@ export function OtpInput({
   size = "default",
   status = "idle",
   message,
+  hideFeedback = false,
   disabled,
   readOnly,
   "aria-describedby": describedBy,
@@ -152,7 +155,13 @@ export function OtpInput({
         data-status={status}
         disabled={disabled || status === "locked"}
         readOnly={readOnly || status === "verifying" || status === "done"}
-        aria-describedby={describedBy ? `${describedBy} ${statusId}` : statusId}
+        aria-describedby={
+          hideFeedback
+            ? describedBy
+            : describedBy
+              ? `${describedBy} ${statusId}`
+              : statusId
+        }
         aria-invalid={status === "wrong" || invalid}
         onValueChange={change}
       >
@@ -186,7 +195,9 @@ export function OtpInput({
         ))}
         <UiOtpInputSeparator className={styles.separator} />
       </UiOtpInput>
-      <VerificationStatus id={statusId} status={status} message={message} />
+      {!hideFeedback && (
+        <VerificationStatus id={statusId} status={status} message={message} />
+      )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { Radio } from "lucide-react";
 import { useCallback, useState, useSyncExternalStore } from "react";
@@ -161,7 +162,7 @@ function Here({ viewers }: { viewers: readonly LiveNowPresence[] }) {
           <Avatar key={id} size="xs">
             {imageUrl && <AvatarImage src={imageUrl} alt="" />}
             <AvatarFallback>
-              {initial ?? Array.from(name.trim())[0]}
+              {initial ?? personInitials(name, 1)}
             </AvatarFallback>
           </Avatar>
         ))}
@@ -357,7 +358,7 @@ function CompactRun({
     <li className={styles.compact}>
       <Tile
         aria-hidden="true"
-        letter={agent.letter ?? Array.from(agent.name.trim())[0] ?? ""}
+        letter={agent.letter ?? personInitials(agent.name, 1)}
         tone={agent.tone}
         size="sm"
       />

@@ -74,6 +74,48 @@ pub(super) async fn read(
     .ok_or_else(|| anyhow::anyhow!("Missing goal spend").into())
 }
 
+pub(super) async fn read_cached(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: &super::cache::GoalCache,
+    row: &space_goal::Model,
+    terms: &space_goal_terms::Model,
+    (names, pursuer, inputs): (&super::words::Names, Option<&GoalPursuer>, &RuleInputs),
+) -> Result<GoalSpend, GoalError> {
+    let pursuers: HashMap<Uuid, GoalPursuer> = pursuer
+        .cloned()
+        .map(|pursuer| (row.id, pursuer))
+        .into_iter()
+        .collect();
+    let (_, reports) = (&inputs.tasks[..], &inputs.reports[..]);
+    let sponsor_ids: Vec<_> = reports
+        .iter()
+        .map(|r| r.sponsor_person_id.to_string())
+        .collect();
+    let sponsors = cache
+        .people_with_former(tx, &caller.tenant_id, &sponsor_ids)
+        .await?;
+    let agent_ids = unique_uuids(&reports.iter().map(|r| r.agent_id).collect::<Vec<_>>());
+    let agents = cache.named_agents_in_memory(Some(caller), &agent_ids)?;
+    let raw: Vec<_> = cache
+        .spend_reports
+        .iter()
+        .filter(|r| r.period_number.is_some())
+        .cloned()
+        .collect();
+    let bare_names =
+        (qualifies_for_caller(caller) && !pursuers.is_empty()).then(|| cache.agent_names());
+    let prompts = sponsored_live_prompts(tx, caller, &pursuers).await?;
+    assemble_spend(
+        (state, caller),
+        from_ref(terms),
+        (&inputs.tasks, reports, &raw),
+        (names, &pursuers, &agents, &sponsors),
+        (&bare_names, &prompts),
+    )?
+    .remove(&row.id)
+    .ok_or_else(|| anyhow::anyhow!("Missing goal spend").into())
+}
+
 pub(super) async fn reads(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     rows: &[space_goal::Model],
@@ -104,7 +146,6 @@ pub(super) async fn reads(
         Some(caller),
     )
     .await?;
-    let mut figures = figures(state, reports, &agents)?;
     let raw = crate::repository::GoalSpendReportRepository::builder()
         .connection(tx)
         .build()
@@ -115,6 +156,32 @@ pub(super) async fn reads(
         )
         .await?;
     let (bare_names, prompts) = bounds_context(tx, caller, &spaces, pursuers).await?;
+    assemble_spend(
+        (state, caller),
+        terms,
+        (tasks, reports, &raw),
+        (names, pursuers, &agents, &sponsors),
+        (&bare_names, &prompts),
+    )
+}
+
+fn assemble_spend(
+    (state, caller): (&LibraryState, &Caller),
+    terms: &[space_goal_terms::Model],
+    (tasks, reports, raw): (
+        &[space_task::Model],
+        &[space_goal_spend_report::Model],
+        &[space_goal_spend_report::Model],
+    ),
+    (names, pursuers, agents, sponsors): (
+        &super::words::Names,
+        &HashMap<Uuid, GoalPursuer>,
+        &HashMap<Uuid, super::GoalAgent>,
+        &super::words::Names,
+    ),
+    (bare_names, prompts): (&Option<HashMap<Uuid, String>>, &HashMap<Uuid, i64>),
+) -> Result<HashMap<Uuid, GoalSpend>, GoalError> {
+    let mut figures = figures(state, reports, agents)?;
     terms
         .iter()
         .map(|terms| {
@@ -127,15 +194,15 @@ pub(super) async fn reads(
                 terms,
                 &mut spend,
                 (tasks, reports),
-                (pursuers.get(&terms.goal_id), &agents, &sponsors),
+                (pursuers.get(&terms.goal_id), agents, sponsors),
             )?;
-            add_unsplit_words(&mut spend, terms, reports, &raw);
+            add_unsplit_words(&mut spend, terms, reports, raw);
             spend.bounds = pursuers.get(&terms.goal_id).map(|pursuer| {
                 let agent_name = bare_names
                     .as_ref()
                     .and_then(|names| names.get(&pursuer.agent.id))
                     .map_or(pursuer.agent.name.as_str(), String::as_str);
-                bounds(caller, pursuer, &prompts, agent_name)
+                bounds(caller, pursuer, prompts, agent_name)
             });
             Ok((terms.goal_id, spend))
         })
@@ -153,6 +220,15 @@ async fn bounds_context(
     } else {
         None
     };
+    let prompts = sponsored_live_prompts(tx, caller, pursuers).await?;
+    Ok((bare_names, prompts))
+}
+
+async fn sponsored_live_prompts(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    pursuers: &HashMap<Uuid, GoalPursuer>,
+) -> Result<HashMap<Uuid, i64>, GoalError> {
     let sponsored = if caller.is_agent() {
         Vec::new()
     } else {
@@ -164,20 +240,18 @@ async fn bounds_context(
                 .collect::<Vec<_>>(),
         )
     };
-    let prompts = if sponsored.is_empty() {
-        HashMap::new()
-    } else {
-        TaskRepository::builder()
-            .connection(tx)
-            .build()
-            .latest_live_numbers_for_agents(
-                require_stored_id(&caller.tenant_id)?,
-                require_stored_id(caller.person_id())?,
-                &sponsored,
-            )
-            .await?
-    };
-    Ok((bare_names, prompts))
+    if sponsored.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_live_numbers_for_agents(
+            require_stored_id(&caller.tenant_id)?,
+            require_stored_id(caller.person_id())?,
+            &sponsored,
+        )
+        .await?)
 }
 
 fn figures(

@@ -11,6 +11,8 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { expect, fireEvent } from "storybook/test";
+import { chineseSample } from "../../story-data/chinese";
 import { Icon } from "../../../icon";
 import { ConfirmDialog } from "../../../patterns/confirm-dialog";
 import { Button } from "../../../primitives/button";
@@ -721,4 +723,22 @@ function ChangingRequestExample() {
 
 export const ChangingRequest: Story = {
   render: () => <ChangingRequestExample />,
+};
+
+export const ComposingAnAnswer: Story = {
+  render: () => <ChangingRequestExample />,
+  async play({ canvas, userEvent }) {
+    const write = canvas.getByRole("button", { name: "Write another answer" });
+    await userEvent.click(write);
+    const reply = canvas.getByRole("textbox", {
+      name: /Tell .* what to do instead/u,
+    });
+    await userEvent.type(reply, chineseSample.reply);
+    await fireEvent.keyDown(reply, { key: "Escape", isComposing: true });
+    await expect(reply).toHaveValue(chineseSample.reply);
+    await userEvent.keyboard("{Escape}");
+    await expect(
+      canvas.getByRole("button", { name: "Write another answer" }),
+    ).toHaveFocus();
+  },
 };

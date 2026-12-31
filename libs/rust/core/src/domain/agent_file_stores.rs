@@ -5518,6 +5518,7 @@ pub(super) async fn erase_person_file_version_in(
         )
         .await?;
     let erasure = lorebay_storage::Erasure {
+        covers_record: None,
         scope: Scope {
             kind: ScopeKind::Version,
             id: row.id,
