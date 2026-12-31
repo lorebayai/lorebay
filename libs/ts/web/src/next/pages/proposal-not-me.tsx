@@ -18,6 +18,7 @@ import { answerResult, useHeldNotes } from "./request-held";
 type Proposal = { request: string; proposal: string; target: ProposalNotMe };
 
 type Preview = Proposal & {
+  selection?: string;
   items: string[];
   key: string;
   pending?: boolean;
@@ -85,7 +86,9 @@ export function useProposalNotMe({
                           (answer) =>
                             answer ?? {
                               ok: false as const,
-                              code: "unavailable",
+                              code: "hold.ended",
+                              messageKey:
+                                "web.requests.heldAnswer.lateNotMe" as const,
                             },
                         ),
                     )
@@ -97,6 +100,7 @@ export function useProposalNotMe({
             }
             if (result.value.kind === "preview")
               setPreview({
+                selection,
                 request,
                 proposal,
                 target,
@@ -144,7 +148,7 @@ export function useProposalNotMe({
     });
     if (!result.ok || result.value.kind === "write") refresh();
   }
-  const dialog = preview && tracked === selection && (
+  const dialog = preview && preview.selection === selection && (
     <TakeBackDialog
       effects={preview.items}
       phone={phone}

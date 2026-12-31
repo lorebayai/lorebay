@@ -149,6 +149,11 @@ and through which channel. For a decision made in the person's name, the pane
 shows Not me. On a computer, a one-step take-back puts "Taken back · Undo" on
 the row for ten seconds; on a phone it sits in the opened record.
 
+In a batch, each decided change shows its own channel. Where an agent relayed
+a reply, the quote and any **Not me** or **Undo** action sit with that change.
+This also applies while another change is waiting. A taken-back change names
+who took it back. An opened record keeps long replies in full.
+
 With no matching relayed decisions, the band shows "Nothing was recorded in
 your name in <name>." (with Clear filter when a filter is set).
 
@@ -161,6 +166,10 @@ Stories in Storybook
 
 - Resolved
 - Resolved on a phone
+- A pending batch with a relayed approval
+- A pending batch with a relayed approval on a phone
+- A resolved batch with decisions made in chat
+- A resolved batch with decisions made in chat on a phone
 - Recorded by agents
 - Recorded by agents on a phone
 - Recorded by agents · empty

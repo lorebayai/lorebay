@@ -253,8 +253,6 @@ type TakeBackSession = {
   confirmKey: string;
   effects: readonly string[];
   pending: boolean;
-  confirmDisabled?: boolean;
-  closing?: boolean;
   outcome?: WriteOutcome;
 };
 
@@ -1584,7 +1582,6 @@ function KnowledgeWorkspace({
   async function confirmNotMe() {
     if (
       !takeBackDialog ||
-      takeBackDialog.confirmDisabled ||
       takeBackRef.current ||
       (takeBackDialog.target.kind === "mark" &&
         (!canEditHere || notKeptVersion))
@@ -2681,14 +2678,8 @@ function KnowledgeWorkspace({
     <TakeBackDialog
       effects={takeBackDialog.effects}
       phone={phone}
-      open={!takeBackDialog.closing}
       pending={takeBackDialog.pending}
-      confirmDisabled={takeBackDialog.confirmDisabled}
       outcome={takeBackDialog.outcome}
-      onOpenChangeComplete={(open) => {
-        if (!open)
-          setTakeBackDialog((state) => (state?.closing ? undefined : state));
-      }}
       onConfirm={() => {
         void confirmNotMe();
       }}

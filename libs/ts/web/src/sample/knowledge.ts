@@ -1,3 +1,4 @@
+import { sampleProposalDecision } from "./proposal-decisions";
 import { sampleBases } from "./ways-in";
 import { routePath } from "../routes";
 import { basedRouteHref } from "../shell/route-navigation";
@@ -1652,6 +1653,8 @@ export const reviewOptions = {
   "review-withdrawn": "Withdrawn batch with a recorded decline",
   "review-mixed": "Review · partly stale, one declined",
   "review-taken-back": "Review · one approval taken back",
+  "review-relayed-batch": "A batch with decisions made in chat",
+  "review-relayed-reader": "A batch read by someone else",
   "review-empty": "Review · nothing waiting",
   "review-end": "R-34 · end of batch",
   "can-also-decide": "Review · can also decide",
@@ -1667,6 +1670,21 @@ export const reviewOptions = {
   "proposal-erased": "R-55 · erased",
   "request-erased": "R-55 · erased request",
 };
+function relayedReview(eligible: boolean): ReviewProposal {
+  return {
+    ...crew,
+    changes: crew.changes.map((change, index) => ({
+      ...change,
+      decision: sampleProposalDecision(
+        crew.id,
+        change.entryId,
+        index === 0 ? "approval" : index === 1 ? "decline" : "direct",
+        eligible,
+      ),
+    })),
+  };
+}
+
 const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-rule": rule,
   "rule-approval": rule,
@@ -1690,6 +1708,8 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
     withdrawal: { by: crew.agent, requestKey: crew.id },
   },
   "review-mixed": mixed,
+  "review-relayed-batch": relayedReview(true),
+  "review-relayed-reader": relayedReview(false),
   "review-taken-back": {
     ...crew,
     changes: crew.changes.map((change, index) =>
@@ -1708,6 +1728,13 @@ export function initialDecisions(state: string): Record<string, Decision> {
       "r34-phone": { kind: "approved" },
       "r15-rule": { kind: "approved", revision: "1" },
     };
+  if (state === "review-relayed-batch" || state === "review-relayed-reader")
+    return Object.fromEntries(
+      crew.changes.map(({ id }, index) => [
+        id,
+        { kind: index === 1 ? "declined" : "approved" },
+      ]),
+    );
   if (state === "review-mixed")
     return { "r34-name": { kind: "declined", reason: "Not needed" } };
   if (state === "review-withdrawn")

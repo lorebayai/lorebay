@@ -3,14 +3,30 @@
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ProvenanceLine } from "@lorebay/ui/provenance-line";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type {
   ProposalDecision,
   ProposalNotMeControl,
 } from "../../../api/proposal-decision";
 import { relayProvenance } from "../../../relay-provenance";
+import { isBrowserOffline } from "../../../shell/action-result";
 import { useNotMeMessages } from "./take-back-dialog";
 import css from "./proposal-decision-receipt.module.css";
+
+function watchConnection(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
 
 export function ProposalDecisionReceipt({
   decision,
@@ -24,6 +40,11 @@ export function ProposalDecisionReceipt({
   control?: ProposalNotMeControl;
 }) {
   const words = useNotMeMessages();
+  const offline = useSyncExternalStore(
+    watchConnection,
+    isBrowserOffline,
+    () => false,
+  );
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [expired, setExpired] = useState<string>();
@@ -82,6 +103,7 @@ export function ProposalDecisionReceipt({
           data-not-me-proposal={proposalId}
           size={phone ? "touch" : "sm"}
           variant="ghost"
+          disabled={offline}
           loading={pending}
           onClick={async () => {
             setFailure(undefined);

@@ -1,3 +1,8 @@
+import {
+  focusedPendingRelayBatch,
+  focusedRelayBatchOutcome,
+} from "../../../../sample/focused-request";
+import { approvalQuote } from "../../../../sample/proposal-decisions";
 import { EnlargedText, world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
 import { expect, fn, waitFor, within } from "storybook/test";
@@ -1145,4 +1150,62 @@ export const DrawnLongQuestion: Story = {
       options: tenChoiceOptions,
     },
   },
+};
+
+export const RelayBatchPending: Story = {
+  ...scenario(
+    "knowledge-review",
+    false,
+    "A pending batch with a relayed approval",
+  ),
+  tags: ["rtl"],
+  args: {
+    state: "knowledge-review",
+    request: { review: focusedPendingRelayBatch.review },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(approvalQuote, { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Not me$/u })).toBeVisible();
+  },
+};
+
+export const RelayBatchPendingPhone: Story = {
+  ...RelayBatchPending,
+  ...scenario(
+    "knowledge-review",
+    true,
+    "A pending batch with a relayed approval on a phone",
+  ),
+  tags: ["rtl"],
+  args: { ...RelayBatchPending.args, phone: true },
+};
+
+export const RelayBatchResolved: Story = {
+  ...RelayBatchPending,
+  tags: ["rtl"],
+  name: "A resolved batch with decisions made in chat",
+  args: {
+    ...RelayBatchPending.args,
+    proposalOutcome: focusedRelayBatchOutcome,
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(approvalQuote, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      page.getAllByRole("button", { name: /^Not me$/u }),
+    ).toHaveLength(2);
+  },
+};
+
+export const RelayBatchResolvedPhone: Story = {
+  ...RelayBatchResolved,
+  tags: ["rtl"],
+  name: "A resolved batch with decisions made in chat on a phone",
+  args: { ...RelayBatchResolved.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

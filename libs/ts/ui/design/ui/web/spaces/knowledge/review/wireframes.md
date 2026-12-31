@@ -148,6 +148,20 @@ Stories in Storybook
 - Approved, Viewer ·
   Phone
 
+## A batch with decisions made in chat
+
+The opened change shows its own decision channel. For a reply relayed by
+an agent, it shows the reply in full and offers **Not me** to the person the
+agent spoke for. A reader of someone else's decision can read the reply.
+On a phone these details sit in the opened change.
+
+Stories in Storybook
+
+- A batch with decisions made in chat
+- A batch with decisions made in chat on a phone
+- A batch read by someone else
+- A batch read by someone else on a phone
+
 ## Erased proposal
 
 An erased proposal keeps who proposed it and its decision
