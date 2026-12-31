@@ -425,7 +425,7 @@ async fn load_goal_requests(
             return Ok(None);
         }
         let shared = cache.request_audience == RequestAudience::SharedChannel;
-        let own = if shared {
+        let mut own = if shared {
             Vec::new()
         } else {
             let person = person()?;
@@ -435,6 +435,7 @@ async fn load_goal_requests(
                 .cloned()
                 .collect()
         };
+        own.sort_by_key(|r| r.number);
         return Ok(Some((open.len(), shared, own)));
     }
     let repo = PersonRequestRepository::builder().connection(tx).build();
