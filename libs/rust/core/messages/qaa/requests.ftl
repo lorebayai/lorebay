@@ -1,4 +1,9 @@
 # The refusals lorebay-core words for requests.
+request-channel-form = [qaa] in a form in { $tool }
+
+core-feed-approval-decided = [qaa] { $verdict } “{ $prompt }”
+core-feed-approval-decided-words = [qaa] { $verdict } “{ $prompt }” · { $words }
+core-feed-approval-decided-plain-words = [qaa] { $verdict } a request · { $words }
 
 work-end-space-archived = [qaa] { $space } was archived
 work-end-target-gone = [qaa] The member is no longer in this space.
@@ -39,6 +44,7 @@ request-already-withdrawn-reason-period = [qaa] Nothing was recorded. { $request
 work-end-task-ended = [qaa] { $task } ended
 request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }
 
+request-channel-cli-token = CLI, token { $token }
 core-validation-failed-kind-blocked-goal = [qaa] { $request } asks for an answer on a blocked goal. Use lorebay request answer.
 
 request-stale-goal-ended = { $goal } was { $state }
@@ -60,6 +66,15 @@ request-passed-member-left = [qaa] they left the space
 request-passed-person-removed = [qaa] they were removed from the org
 request-passed-person-left = [qaa] they left the org
 
+core-validation-failed-gate-needs-goal = [qaa] Name the goal when naming a gate.
+core-validation-failed-gate-task-goal = [qaa] The task belongs to another goal.
+core-validation-failed-gate-decider = [qaa] This gate waits on its designated person; omit to or name that person.
+core-validation-failed-goal-approval-no-gate = [qaa] { $goal } has no such gate. Its gates: { $gates }.
+goal-state-invalid-gate-approval = [qaa] { $goal } is not active, so it takes no Approval asks.
+request-approval-gate = [qaa] { $goal } · Ask before: '{ $wording }'
+request-approval-gate-unlisted = [qaa] { $goal } · Ask before: not listed
+request-stale-goal-gate-changed = [qaa] The gate's wording or person changed
+request-stale-goal-gate-removed = [qaa] The gate was removed
 core-validation-failed-hand-off-no-deciders = [qaa] Nobody else may decide this request.
 core-validation-failed-hand-off-deciders = [qaa] Choose someone who may decide this request: { $people }.
 core-validation-failed-hand-off-deciders-more = [qaa] Choose someone who may decide this request: { $people }, and { $count } more.
@@ -68,6 +83,7 @@ request-decision-noun = [qaa] { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer
     [accept_task] acceptance
+    [ack_goal] acknowledgment
     [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
@@ -82,3 +98,4 @@ request-decision-noun = [qaa] { $operation ->
    *[decline] decline
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
+request-relayed-acknowledgment = [qaa] Acknowledged

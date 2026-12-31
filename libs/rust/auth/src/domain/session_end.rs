@@ -1,3 +1,4 @@
+use crate::repository::personal_token::PersonalTokenRepository;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
@@ -57,7 +58,7 @@ pub(crate) async fn end_sessions_keyed(
     state: &AuthState,
     input: EndSessionInput,
     keyed: Option<&KeyedWrite>,
-) -> Result<(u64, u64, bool), SessionError> {
+) -> Result<(u64, u64, u64, bool), SessionError> {
     let transaction = state.database.begin_write().await?;
     let result = async {
         let claim = match keyed {
@@ -75,7 +76,12 @@ pub(crate) async fn end_sessions_keyed(
                 .build()
                 .count_existing_in(&outcome.result_ids)
                 .await?;
-            return Ok(PreparedWrite::empty((sessions, cli, false)));
+            let tokens = PersonalTokenRepository::builder()
+                .connection(&transaction)
+                .build()
+                .count_ids(&outcome.result_ids)
+                .await?;
+            return Ok(PreparedWrite::empty((sessions, cli, tokens, false)));
         }
         let (mut prepared, ids) = prepare_end(state, &transaction, input).await?;
         if let Some(Claim::Fresh(run)) = claim {
@@ -98,8 +104,8 @@ pub(crate) async fn end_sessions_keyed(
             kind,
             id,
         ));
-        let (browsers, cli_sign_ins) = prepared.value;
-        Ok::<_, SessionError>(prepared.with_value((browsers, cli_sign_ins, true)))
+        let (browsers, cli_sign_ins, tokens) = prepared.value;
+        Ok::<_, SessionError>(prepared.with_value((browsers, cli_sign_ins, tokens, true)))
     }
     .await;
     finish_write(&state.library, transaction, result, "end sessions").await
@@ -109,7 +115,7 @@ async fn prepare_end(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     input: EndSessionInput,
-) -> Result<(PreparedWrite<(u64, u64)>, Vec<Uuid>), SessionError> {
+) -> Result<(PreparedWrite<(u64, u64, u64)>, Vec<Uuid>), SessionError> {
     let operation = WriteOperation::DeleteSession;
     let call = AccountCall {
         account_id: input.account_id,
@@ -133,7 +139,7 @@ async fn prepare_end(
             .allow_account_write(transaction, input.account_id, operation)
             .await??;
         end_single(state, transaction, input, target).await?;
-        return Ok((PreparedWrite::empty((1, 0)), vec![target]));
+        return Ok((PreparedWrite::empty((1, 0, 0)), vec![target]));
     }
     let prepared = AccountInbound::new(state.clone())
         .prepare_session_end(
@@ -151,11 +157,13 @@ async fn prepare_end(
     let counts = (
         detail.live_sessions.len() as u64,
         detail.cli_sign_in_ids.len() as u64,
+        detail.token_ids.len() as u64,
     );
     let ids = detail
         .live_sessions
         .iter()
         .chain(&detail.cli_sign_in_ids)
+        .chain(&detail.token_ids)
         .copied()
         .collect();
     Ok((prepared.with_value(counts), ids))

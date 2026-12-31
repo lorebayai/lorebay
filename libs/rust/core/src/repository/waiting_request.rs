@@ -33,6 +33,8 @@ use crate::{InboxOrder, WaitingRequestOrder, WaitingRequestView};
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingRequestRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub now: DateTime<Utc>,
     pub connection: &'a C,
     pub tenant: &'a str,
@@ -163,9 +165,13 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
                 .add(pending_approval)
                 .add(Column::SpaceId.is_null()),
         };
-        Entity::find()
+        let query = Entity::find()
             .filter(Column::TenantId.eq(stored_id(self.tenant)))
-            .filter(allowed)
+            .filter(allowed);
+        match self.token_space {
+            Some(id) => query.filter(Column::SpaceId.eq(id)),
+            None => query,
+        }
     }
 
     fn selected(&self, selection: &WaitingSelection<'_>) -> Select<Entity> {

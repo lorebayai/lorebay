@@ -222,7 +222,7 @@ async fn delete_named(
         })
         .transpose()
         .map_err(|error| internal_problem(error.as_ref(), "session claim"))?;
-    let (browsers, cli_sign_ins, committed) = end_sessions_keyed(
+    let (browsers, cli_sign_ins, tokens, committed) = end_sessions_keyed(
         state,
         EndSessionInput {
             account_id: caller.account_id,
@@ -246,7 +246,7 @@ async fn delete_named(
         ended: EndedCounts {
             browsers,
             cli_sign_ins,
-            tokens: 0,
+            tokens,
         },
     };
     Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())

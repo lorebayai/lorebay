@@ -97,7 +97,7 @@ fn counts_as_opening(caller: &Caller, opening: Option<Uuid>) -> bool {
         && match caller.channel {
             Some(ActorChannel::Cli) => true,
             Some(ActorChannel::Web) => opening.is_some(),
-            Some(ActorChannel::Mcp | ActorChannel::WebApi) | None => false,
+            Some(ActorChannel::Mcp | ActorChannel::WebApi) | None => caller.token.is_some(),
         }
 }
 

@@ -1,6 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::accounts::personal_tokens;
 use crate::helpers::{
     DEVICE_A, Server, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
     create_password_session_ok, create_space, list_page, namespace_space_path, request, two_people,
@@ -137,6 +138,44 @@ async fn assert_accept_projection(
     assert_eq!(resolved["resolution"]["relay"], verdicts[0]["relay"]);
     assert_eq!(resolved["resolution"]["not_me"]["state"], "available");
     assert_eq!(resolved["resolution"]["not_me"]["mode"], "preview");
+}
+
+#[tokio::test]
+async fn personal_token_acceptance_names_the_person_and_token() {
+    let (server, browser) = personal_tokens::fresh().await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let agent = authorize_for(&server, &person, "Worker").await;
+    let task = finish_for_verdict(&server, &agent, "Token review", true, None).await;
+    let created = personal_tokens::token(
+        &server,
+        &browser,
+        json!({"name":"release-bot","can":"read-write"}),
+    )
+    .await;
+    let token = json!({"access_token":created["secret"]});
+    let path = format!("{}/{}/accept", tasks_path(), task["key"].as_str().unwrap());
+    let answer = body(
+        request(&server, &token, Method::POST, &path, json!({"version":1})).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        answer["verdict"]["channel"], "CLI, token release-bot",
+        "{answer}"
+    );
+    assert_eq!(answer["verdict"]["channel_code"], "cli_token");
+    assert_eq!(answer["verdict"]["by"]["name"], "alice");
+    let audit = personal_tokens::audit_with(&server, &person, "release-bot").await;
+    assert!(
+        audit["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["actor"]["token"]["id"] == created["id"]
+                && e["actor"]["person"]["name"] == "alice")
+    );
+    server.stop().await;
 }
 
 #[tokio::test]

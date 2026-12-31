@@ -29,6 +29,8 @@ pub struct AdvancedRequestsConfig {
     pub answered_shown_for: Option<DurationText>,
     /// The resolved requests given while nothing waits: 1 to 100, 5 by default.
     pub answered_shown: Option<i64>,
+    /// Approved asks shown under each goal gate: 1 to 100, 10 by default.
+    pub gate_approvals_shown: Option<i64>,
     /// The open requests past which an agent's count is given: 1 to 100, 5 by default.
     pub collapse_after: Option<i64>,
 }
@@ -66,6 +68,8 @@ pub struct RequestSettings {
     pub answered_shown_for: Duration,
     #[builder(default = 5_u64)]
     pub answered_shown: u64,
+    #[builder(default = 10_u64)]
+    pub gate_approvals_shown: u64,
     #[builder(default = 5_u32)]
     pub collapse_after: u32,
 }
@@ -123,6 +127,14 @@ impl AdvancedRequestsConfig {
                 "answered_shown",
                 self.answered_shown,
                 settings.answered_shown,
+                ANSWERED_SHOWN_RANGE,
+            )
+            .value;
+        settings.gate_approvals_shown = group
+            .count(
+                "gate_approvals_shown",
+                self.gate_approvals_shown,
+                settings.gate_approvals_shown,
                 ANSWERED_SHOWN_RANGE,
             )
             .value;

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::iter::once;
 
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
@@ -33,7 +34,10 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
     checks: &[term_check::Model],
 ) -> Result<Names, GoalError> {
     let mut ids: HashSet<_> = findings
-        .map(|finding| finding.person_id.to_string())
+        .flat_map(|finding| {
+            once(finding.person_id.to_string())
+                .chain(finding.evidence_token_person_id.map(|id| id.to_string()))
+        })
         .collect();
     for row in rows {
         ids.insert(row.owner_person_id.to_string());
@@ -267,6 +271,7 @@ pub(super) fn checks(
                 decider: None,
                 state: String::new(),
                 state_line: String::new(),
+                state_finding: None,
                 reset: None,
                 findings: Vec::new(),
             };
@@ -315,6 +320,8 @@ pub(super) fn terms(
             let person_id =
                 serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
             Ok(GoalGate {
+                approvals: Vec::new(),
+                approvals_more: 0,
                 id,
                 wording: text(&gate["wording"], names)?,
                 person: person(names, person_id)?,

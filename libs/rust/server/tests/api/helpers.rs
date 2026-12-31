@@ -1148,6 +1148,13 @@ pub async fn join_space_agent(
     .await
 }
 
+/// The body approving the change `read` shows, with its preview.
+pub fn approval_of(read: &Value) -> Value {
+    let mut decisions = read["decisions"].as_array().into_iter().flatten();
+    let preview = decisions.find_map(|decision| decision["bound"]["preview"].as_str());
+    serde_json::json!({"preview": preview})
+}
+
 pub async fn json_call(
     address: SocketAddr,
     target: (&str, &str),

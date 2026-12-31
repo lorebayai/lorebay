@@ -1,0 +1,319 @@
+use std::collections::BTreeMap;
+
+use lorebay_core::{
+    Caller, FormAnswer, FormOffer, FormOutcome, LibraryState, PersonRequest, RequestAsker,
+    RequestWords, WriteOperation, answer_request_in_form, form_request_id, read_form_offer,
+    relay_copy_say,
+};
+use lorebay_messages::{Value as MessageValue, message};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ElicitResult, ElicitationAction,
+    InputRequest, InputRequiredResult, ProtocolVersion, RequestMetaObject,
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::error::ToolError;
+use crate::messages;
+use crate::tools::knowledge::repeat_ask;
+
+const INPUT_KEY: &str = "answer";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Shows {
+    Cards,
+    Form,
+    Text,
+}
+
+impl Shows {
+    pub(super) fn for_call(meta: &RequestMetaObject) -> Self {
+        let Some(capabilities) = meta.client_capabilities() else {
+            return Self::Text;
+        };
+        if capabilities
+            .extensions
+            .as_ref()
+            .is_some_and(|extensions| extensions.contains_key("io.modelcontextprotocol/ui"))
+        {
+            Self::Cards
+        } else if meta
+            .protocol_version()
+            .is_some_and(|version| version.as_str() >= ProtocolVersion::V_2026_07_28.as_str())
+            && capabilities
+                .elicitation
+                .is_some_and(|elicitation| elicitation.form.is_some())
+        {
+            Self::Form
+        } else {
+            Self::Text
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct SubmittedAnswer {
+    answer: String,
+    text: Option<String>,
+    note: Option<String>,
+}
+
+pub(super) async fn offer(
+    state: &LibraryState,
+    caller: &Caller,
+    tool: &str,
+    result: CallToolResult,
+    shows: Shows,
+) -> Result<CallToolResponse, ToolError> {
+    if shows != Shows::Form || tool != "ask_question" || result.is_error == Some(true) {
+        return Ok(result.into());
+    }
+    let Some(id) = result
+        .structured_content
+        .as_ref()
+        .and_then(|body| body.get("id"))
+        .and_then(Value::as_str)
+    else {
+        return Ok(result.into());
+    };
+    match read_form_offer(state, caller, tool, id).await? {
+        offer @ FormOffer::Form { .. } => {
+            let notice = result
+                .structured_content
+                .as_ref()
+                .and_then(|body| body.get("removed"))
+                .and_then(Value::as_array)
+                .map(|removed| {
+                    removed
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                });
+            form(offer, notice)
+        }
+        _ => Ok(result.into()),
+    }
+}
+
+pub(super) async fn retry(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &CallToolRequestParams,
+) -> Result<CallToolResponse, ToolError> {
+    let tool = request.name.as_ref();
+    let handle = request.request_state.as_deref().ok_or_else(invalid_retry)?;
+    let id = form_request_id(state, caller, tool, handle)?;
+    if tool != "ask_question" {
+        return Err(invalid_retry());
+    }
+    let responses = request
+        .input_responses
+        .as_ref()
+        .filter(|responses| responses.len() == 1)
+        .ok_or_else(invalid_retry)?;
+    let response: ElicitResult = serde_json::from_value(
+        responses
+            .get(INPUT_KEY)
+            .cloned()
+            .ok_or_else(invalid_retry)?,
+    )
+    .map_err(|_| invalid_retry())?;
+    if response.action != ElicitationAction::Accept {
+        return repeat_ask(state, caller, id).await.map(Into::into);
+    }
+    let answer: SubmittedAnswer =
+        serde_json::from_value(response.content.ok_or_else(invalid_retry)?)
+            .map_err(|_| invalid_retry())?;
+    if answer.answer == "write"
+        && answer
+            .text
+            .as_deref()
+            .is_none_or(|text| text.trim().is_empty())
+    {
+        let offer = read_form_offer(state, caller, tool, &id.to_string()).await?;
+        if matches!(offer, FormOffer::Form { .. }) {
+            return form(
+                offer,
+                Some(message!(messages, "mcp-form-needs-text").english()),
+            );
+        }
+    }
+    let written = answer.answer == "write";
+    let input = FormAnswer {
+        option: (!written).then_some(answer.answer),
+        text: written.then(|| answer.text.unwrap_or_default()),
+        note: answer.note,
+        version: None,
+    };
+    let outcome = state
+        .run_write(async |write| answer_request_in_form(write, caller, tool, handle, input).await)
+        .await?;
+    complete(state, caller, id, outcome).await
+}
+
+async fn complete(
+    state: &LibraryState,
+    caller: &Caller,
+    id: Uuid,
+    outcome: FormOutcome,
+) -> Result<CallToolResponse, ToolError> {
+    let mut removed = Vec::new();
+    let say = match outcome {
+        FormOutcome::Recorded(recorded) => {
+            removed = recorded.removed;
+            relay_copy_say(
+                state,
+                caller,
+                WriteOperation::AnswerRequest,
+                &id.to_string(),
+            )
+            .await
+            .map_err(ToolError::from)?
+            .map(Value::String)
+        }
+        FormOutcome::Outcome(sentence) | FormOutcome::ReadOnly(sentence) => Some(json!(sentence)),
+        FormOutcome::Refused { sentence, page } => Some(json!(
+            page.filter(|page| !sentence.contains(page))
+                .map_or(sentence.clone(), |page| format!(
+                    "{sentence} Open in Lorebay: {page}"
+                ))
+        )),
+    };
+    let mut result = repeat_ask(state, caller, id).await?;
+    if let Some(mut body) = result.structured_content.take() {
+        if let Some(say) = say {
+            body["say"] = say;
+        } else if let Some(body) = body.as_object_mut() {
+            body.remove("say");
+        }
+        if !removed.is_empty() {
+            body["removed"] = json!(removed);
+        }
+        result = CallToolResult::structured(body);
+    }
+    Ok(result.into())
+}
+
+fn invalid_retry() -> ToolError {
+    ToolError::validation_field(
+        "inputResponses",
+        "invalid",
+        "The form's input response is invalid.",
+    )
+}
+
+fn form(offer: FormOffer, notice: Option<String>) -> Result<CallToolResponse, ToolError> {
+    let FormOffer::Form {
+        request,
+        options,
+        note_limit,
+        request_state,
+    } = offer
+    else {
+        return Err(ToolError::internal());
+    };
+    let mut prompt = form_prompt(&request)?;
+    if let Some(notice) = notice {
+        prompt.push_str(&format!("\n\n{notice}"));
+    }
+    let mut choices: Vec<_> = options
+        .iter()
+        .map(|option| json!({"const": option.id, "title": option.label}))
+        .collect();
+    choices.push(json!({"const":"write", "title":message!(messages,"mcp-form-write").english()}));
+    let properties = json!({
+        "answer": {"type":"string", "title":message!(messages,"mcp-form-answer").english(), "oneOf":choices},
+        "text": {"type":"string", "title":message!(messages,"mcp-form-text").english(), "maxLength":note_limit},
+        "note": {"type":"string", "title":message!(messages,"mcp-form-note").english(), "maxLength":note_limit}
+    });
+    let input: InputRequest = serde_json::from_value(json!({"method":"elicitation/create", "params":{
+        "mode":"form", "message":prompt, "requestedSchema":{"type":"object", "required":["answer"], "properties":properties}
+    }})).map_err(|_| ToolError::internal())?;
+    Ok(InputRequiredResult::new(
+        Some(BTreeMap::from([(INPUT_KEY.into(), input)])),
+        Some(request_state),
+    )
+    .into())
+}
+
+fn form_prompt(request: &PersonRequest) -> Result<String, ToolError> {
+    let Some(RequestWords::Question(words)) = &request.details.words else {
+        return Err(ToolError::internal());
+    };
+    let asker = match &request.details.asker {
+        RequestAsker::Agent { name, .. } | RequestAsker::Person { name, .. } => name,
+    };
+    let context = form_context(request);
+    let mut prompt = message!(
+        messages,
+        "mcp-question-form",
+        asker = MessageValue::Text(asker.clone()),
+        context = MessageValue::Text(context),
+        question = MessageValue::Text(words.question.clone())
+    )
+    .english();
+    if let Some(why) = &words.why {
+        prompt.push_str(&format!(
+            "\n\n{}",
+            message!(
+                messages,
+                "mcp-form-why",
+                why = MessageValue::Text(why.clone())
+            )
+            .english()
+        ));
+    }
+    if let Some(meanwhile) = &words.meanwhile {
+        prompt.push_str(&format!(
+            "\n\n{}",
+            message!(
+                messages,
+                "mcp-form-meanwhile",
+                meanwhile = MessageValue::Text(meanwhile.clone())
+            )
+            .english()
+        ));
+    }
+    if let Some(no_answer) = &words.if_no_answer {
+        prompt.push_str(&format!(
+            "\n\n{}",
+            message!(
+                messages,
+                "mcp-form-if-no-answer",
+                by = MessageValue::Text(no_answer.by.wire_value()),
+                text = MessageValue::Text(no_answer.text.clone())
+            )
+            .english()
+        ));
+    }
+    Ok(prompt)
+}
+
+fn form_context(request: &PersonRequest) -> String {
+    [
+        request.details.task.as_ref().map(|task| task.key.clone()),
+        request.details.source_task_title.clone().or_else(|| {
+            request
+                .details
+                .target
+                .as_ref()
+                .filter(|target| target.kind == "task")
+                .map(|target| target.title.clone())
+        }),
+        request
+            .details
+            .space
+            .as_ref()
+            .map(|space| space.name.clone()),
+        request.details.key.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ")
+}

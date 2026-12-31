@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::super::agent_file_stores::{
     ExtractFence, PreparedText, StoreReport, complete_office_extract, end_scan_refusal,
-    new_extract_report, version_bytes, version_scopes, write_texts_object,
+    new_extract_report, refusal_file, version_bytes, version_scopes, write_texts_object,
 };
 use super::super::file_scan::{self, ExtractedText, Place, PlainTextBuffer, Verdict};
 use super::super::request_decide::database_now;
@@ -108,7 +108,8 @@ pub(super) async fn fail_lapsed(
     let Some((row, name)) = read_job_store(state, job).await? else {
         return delete_extract_job(context, state, job.id, ExtractFence::Lapsed).await;
     };
-    let Some(error) = Verdict::CannotScan(file_scan::Reason::OfficeUnreadable).refusal(&name)
+    let Some(error) = Verdict::CannotScan(file_scan::Reason::OfficeUnreadable)
+        .refusal(&refusal_file(&row, &name))
     else {
         return Ok(false);
     };
@@ -148,7 +149,7 @@ async fn extract_and_scan(
     .map_err(|error| AttemptFailure::Failed(error.into()))?
     .map_err(AttemptFailure::Failed)?
     .ok_or_else(|| AttemptFailure::Failed(anyhow!("renderer extract answer was malformed")))?;
-    if let Some(error) = outcome.verdict.refusal(&name) {
+    if let Some(error) = outcome.verdict.refusal(&refusal_file(&row, &name)) {
         return Ok(ExtractOutcome::Refusal(error, row, name));
     }
     let extracted = outcome
@@ -291,11 +292,11 @@ async fn hash_and_scan_raw(
     let Some(raw) = buffer.finish() else {
         return Ok((hash, None));
     };
-    let name = name.to_owned();
+    let file = refusal_file(row, name);
     let refusal = spawn_blocking(move || {
         let text = from_utf8(&raw).ok()?;
         let secret = find_first_secret(text)?;
-        Verdict::Secret(Place::Line(secret.line)).refusal(&name)
+        Verdict::Secret(Place::Line(secret.line)).refusal(&file)
     })
     .await
     .map_err(|error| AttemptFailure::Failed(error.into()))?;
@@ -379,7 +380,7 @@ async fn settle_prepared_clean(
         attempt,
         (hash.to_owned(), Some(written_text)),
     );
-    match complete_office_extract(state, &caller, report, row.goal_id).await {
+    match complete_office_extract(state, &caller, report, (row.goal_id, row.knowledge_id)).await {
         Ok(_) => Ok(()),
         Err(error) if !error.is_server_fault() => {
             delete_extract_job(context, state, job.id, ExtractFence::Attempt(attempt)).await?;
@@ -533,7 +534,7 @@ async fn settle_failure(
         let Some((row, name)) = read_job_store(state, job).await? else {
             return Ok(());
         };
-        if let Some(error) = Verdict::CannotScan(reason).refusal(&name) {
+        if let Some(error) = Verdict::CannotScan(reason).refusal(&refusal_file(&row, &name)) {
             settle_refusal(
                 (context, state, streams),
                 job,

@@ -15,12 +15,16 @@ use super::person_request_apply::StepUpWait;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, RequestRead, SpaceAccessError, TenantError, messages};
 
+pub(in crate::domain) use ack::not_me_ack;
+pub use ack::{GoalAcknowledgement, ack_goal};
 pub use bearings::{
     GoalBearings, GoalDeadEnds, GoalDoneCondition, get_goal_bearings, get_goal_dead_ends,
     get_goal_done_condition,
 };
 pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
+pub(in crate::domain) use change::Draft;
 pub(crate) use change::authorize_owner_repeat;
+pub(in crate::domain) use change::text_words as gate_wording;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
@@ -68,8 +72,11 @@ pub use propose_change::{
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
-pub(super) use pursuit::{end_departed_pursuits, named_agents};
-pub(in crate::domain) use pursuit::{refresh_goals, refresh_request_goals, refresh_task_goals};
+pub(in crate::domain) use pursuit::{
+    Pursuit, end_departed_pursuits, enter as enter_goal_pursuit, latest_pursuit,
+    lock_and_authorize_goal, named_agents, refresh_goals, refresh_request_goals,
+    refresh_task_goals,
+};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub(in crate::domain) use requests::reopen as reopen_goal_request;
 pub use rounds::{add_round, read_round};
@@ -88,9 +95,20 @@ pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::summaries_with_updates;
 pub(in crate::domain) use revise::revise as revise_goal_request;
 
+mod ack;
 mod bearings;
 mod block;
 mod change;
+pub(in crate::domain) use change::require_state as require_goal_state;
+mod outline;
+pub use outline::{
+    GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
+    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, get_goal_outline,
+};
+mod gates;
+pub(in crate::domain) use gates::{
+    approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
+};
 mod chapters;
 mod history;
 mod offer;
@@ -211,6 +229,30 @@ pub struct GoalGate {
     pub wording: GoalText,
     /// The active, non-Viewer person who decides this gate.
     pub person: PersonRef,
+    /// Newest approved asks first, capped and filled only by `get_goal`.
+    #[builder(default = Vec::new())]
+    pub approvals: Vec<RequestRead<GoalGateApproval>>,
+    /// Approved asks omitted by the cap; zero outside `get_goal`.
+    #[builder(default = 0)]
+    pub approvals_more: usize,
+}
+
+/// One approved ask under this gate; it authorizes only that ask's action.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct GoalGateApproval {
+    /// The approved request's ID and key.
+    pub request: GoalRequest,
+    /// The action the person approved.
+    pub action: String,
+    /// The values shown with the action when approved.
+    pub values: Vec<crate::ApprovalValue>,
+    /// The deciding person, retaining their name after departure.
+    pub approver: PersonRef,
+    /// When the person approved, in RFC 3339 UTC.
+    pub when: ApiTime,
+    /// The channel on which the approval was recorded.
+    pub channel: String,
 }
 
 /// Who made this terms version and how.
@@ -300,10 +342,13 @@ pub struct GoalCheck {
     pub state: String,
     /// The check's state in words; Not checked before any finding.
     pub state_line: String,
+    /// The ID of the finding in `findings` that sets `state`; null when not checked.
+    #[schema(value_type = Option<String>, format = "uuid", required = true)]
+    pub state_finding: Option<Uuid>,
     /// The pass cleared by a requirements change, or null.
     #[schema(required = true)]
     pub reset: Option<String>,
-    /// The check's recent evidence, newest first.
+    /// The check's recent evidence, newest first, then the finding that sets its state when older.
     pub findings: Vec<GoalFinding>,
 }
 
@@ -452,10 +497,26 @@ pub struct NewRound {
     #[builder(default = Vec::new())]
     #[serde(default)]
     pub used: Vec<NewRoundUsed>,
+    /// Goal suggestions read back in one line during this round.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub read_backs: Vec<NewRoundReadBack>,
+}
+
+/// One suggestion read-back inside a round.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct NewRoundReadBack {
+    /// Suggestion key or ID (MCP takes the suggestion ID).
+    pub suggestion: String,
+    /// One-line restatement of what the suggestion asks for.
+    #[serde(rename = "as")]
+    pub as_line: String,
 }
 
 /// Something found during a round, with an optional evidence link.
-#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRoundFound {
     /// What was found.
@@ -520,6 +581,10 @@ pub struct NewPlanRevision {
     #[builder(default = Vec::new())]
     #[serde(default)]
     pub items: Vec<NewPlanItem>,
+    /// Picked-up goal suggestion this revision addresses.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub addresses: Option<String>,
 }
 
 /// One milestone in a plan revision.
@@ -749,6 +814,9 @@ pub struct PursuedGoal {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalFindingSource {
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub token: Option<PersonRef>,
     /// The person who supplied or recorded these words or figures.
     pub by: PersonRef,
     /// The agent's vendor mark.
@@ -1080,6 +1148,8 @@ pub struct GoalWaiting {
     pub since: ApiTime,
     /// What the person needs to supply for a blocked goal; null for other kinds.
     pub needs: Option<String>,
+    /// A Seen label with the promised answer time.
+    pub seen: Option<String>,
 }
 
 /// A request identity.
@@ -1522,6 +1592,8 @@ pub struct GoalRead {
     /// The pursuing agent's current work and its age, or null.
     #[schema(required = true)]
     pub doing_now: Option<GoalDoingNow>,
+    /// Suggestions sent to the pursuing agent.
+    pub suggestions: Vec<RequestRead<crate::Suggestion>>,
 }
 
 /// The attributed parts of a goal text field.
@@ -1716,6 +1788,8 @@ pub enum GoalError {
         detail: Message,
     },
     #[error(transparent)]
+    Suggestion(#[from] Box<crate::SuggestionError>),
+    #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
     UnitMismatch {
@@ -1759,6 +1833,7 @@ impl GoalError {
             Self::ChangeStale { goal, current } => change_stale_message(goal, *current),
             Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::RoundFinding { source, .. } => source.message(),
+            Self::Suggestion(error) => error.message(),
             Self::Tenant(error) => error.message(),
             _ => Message::default(),
         }
