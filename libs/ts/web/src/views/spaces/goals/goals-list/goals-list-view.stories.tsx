@@ -229,9 +229,7 @@ export const ManyOwners: Story = {
   args: { state: "many-owners" },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Owner", exact: true }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: /^Owner$/ }));
     await page.findByRole("combobox", { name: "Find an owner" });
   },
 };

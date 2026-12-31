@@ -214,6 +214,7 @@ export const WorstCase: Story = {
 };
 
 export const LongContentsPhone: Story = {
+  ...Reference,
   args: {
     ...args,
     phone: true,
