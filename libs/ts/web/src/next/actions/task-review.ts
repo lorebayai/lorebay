@@ -1,5 +1,6 @@
 "use server";
 
+import { scalarLength } from "@lorebay/ui/format";
 import { z } from "zod";
 
 import {
@@ -137,7 +138,12 @@ const decideSchema = z.discriminatedUnion("verdict", [
       .string()
       .refine((value) => !value.includes("\0"))
       .transform(cleanSingleLineReason)
-      .pipe(z.string().min(1).max(MAX_VERDICT_REASON)),
+      .pipe(
+        z
+          .string()
+          .min(1)
+          .refine((value) => scalarLength(value) <= MAX_VERDICT_REASON),
+      ),
     tag: z.enum(taskReturnTags).optional(),
   }),
   z

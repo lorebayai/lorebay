@@ -8,6 +8,7 @@ pub(super) enum Export {
     ProgressDone,
     ProgressTotal,
     ReadyAt,
+    RecordErasureSince,
     RetainUntil,
     RevocationSince,
     RevokedAt,
@@ -740,6 +741,8 @@ pub(super) enum SpaceTask {
     TenantId,
     TextFolded,
     Title,
+    TitleAgentId,
+    TitlePersonId,
 }
 
 #[derive(Clone, Copy, DeriveIden)]

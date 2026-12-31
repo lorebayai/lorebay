@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { needsStepUp, type Request } from "../../requests/request";
 import type { SpaceMemberRole } from "../../../../api/space-members";
@@ -400,7 +401,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     : "";
   const renderWaitingTile = (actor: OverviewWaitingActor) => {
     const bareName = actor.bareName ?? actor.name;
-    const letter = Array.from(bareName.trim())[0] ?? "";
+    const letter = personInitials(bareName, 1);
     if (actor.isAgent === false) {
       return (
         <Avatar size="md" aria-hidden="true">

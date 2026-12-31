@@ -115,6 +115,11 @@ impl Render for Fields {
 }
 
 impl Outcome {
+    pub fn recovered_decision(body: &Value) -> Option<Self> {
+        (body["state"] == "accepted" && body["key"].is_string())
+            .then(|| Self::sentence(body.clone(), "Your decision was accepted.".to_owned()))
+    }
+
     pub fn new(body: Value, human: impl Render + 'static) -> Self {
         Self {
             body,

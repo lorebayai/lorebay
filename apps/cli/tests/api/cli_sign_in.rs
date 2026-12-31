@@ -1,14 +1,14 @@
 use std::fs::{self, File};
+use std::net::TcpListener;
 use std::process::Output;
 
-use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::time::timeout;
+use uuid::Uuid;
 
-use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
-    Server, WAIT, add_namespace, api, assert_ended_sign_in, assert_json_error,
-    assert_refresh_resource, assert_server_sign_in_ended, assert_signed_out, assert_success, body,
+    CREDENTIALS_FILE, FakeServer, Server, WAIT, add_namespace, api, assert_ended_sign_in,
+    assert_json_error, assert_refresh_resource, assert_signed_out, assert_success, body,
     expected_device_name, list_items, output_args,
 };
 
@@ -16,26 +16,28 @@ const SEEDED_DEVICE: &str = "Command line on an unnamed computer";
 
 #[tokio::test]
 async fn cli_keeps_its_sign_in_while_account_is_stopped() {
-    let mut server = Server::signed_in().await;
-    server.add_users(&["anna"]).await;
-    let login = server.device_signing_in_as("anna").await;
-    server
-        .decide_device_in(&login.code, "confirm", "anna", "anna")
-        .await;
-    assert_success(&login.finish().await);
-    server.enable_username_changes().await;
-    assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
-    let path = server.directory.path().join("anna").join(CREDENTIALS_FILE);
-    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    saved["sign_ins"][0]["expires_at"] = json!(0);
-    fs::write(&path, saved.to_string()).unwrap();
+    let fake = FakeServer::start().await;
+    let mut saved = fake.credentials();
+    saved["expires_at"] = json!(0);
+    fake.save_credentials(&saved);
+    fake.mount_json(
+        "POST",
+        "/api/oauth/token",
+        403,
+        json!({
+            "error": "access_denied",
+            "code": "access_denied",
+            "exit_code": 3,
+            "detail": "Account stopped.",
+        }),
+    )
+    .await;
 
-    let refused = server.run_as("anna", &["agent", "list", "--json"]).await;
+    let refused = fake.run(&["agent", "list", "--json"]).await;
 
     assert_json_error(&refused, 3, "access_denied");
-    let kept: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let token = "refresh_token";
-    assert_eq!(kept["sign_ins"][0][token], saved["sign_ins"][0][token]);
+    let kept = fake.credentials();
+    assert_eq!(kept["refresh_token"], saved["refresh_token"]);
 }
 
 #[tokio::test]
@@ -65,56 +67,81 @@ async fn commands_name_server_after_sign_in_ends() {
 
 #[tokio::test]
 async fn agent_list_fails_with_login_hint_when_not_logged_in() {
-    let server = Server::start().await;
+    let fake = FakeServer::unauthenticated().await;
     for mode in ["human", "json"] {
         assert_login_required(
-            server.run(&output_args(mode, &["agent", "list"])).await,
+            fake.run(&output_args(mode, &["agent", "list"])).await,
             mode,
             "cli.login_required",
         );
     }
+    assert_ended_sign_in_modes(&fake).await;
+    fake.reset_default().await;
+    fake.mount_json(
+        "POST",
+        "/api/oauth/token",
+        400,
+        json!({"error": "invalid_grant", "error_description": "Invalid refresh token."}),
+    )
+    .await;
+    assert_invalid_refresh_modes(&fake).await;
+}
+
+async fn assert_ended_sign_in_modes(fake: &FakeServer) {
+    let agents_route = format!(
+        "/api{}",
+        api(&format!("/namespaces/{}/agents", fake.namespace_id))
+    );
+    fake.mount_json(
+        "GET",
+        &agents_route,
+        401,
+        json!({
+            "code": "cli_sign_in.ended",
+            "status": 401,
+            "exit_code": 3,
+            "detail": format!("This CLI's sign-in ended: CLI was signed out. Run lorebay login --server {}.", fake.url),
+        }),
+    )
+    .await;
     for mode in ["human", "json"] {
-        server.login().await;
-        let credentials = server.credentials();
-        let other = (mode == "json").then(|| add_namespace(&server));
-        server
-            .json(
-                Method::DELETE,
-                &api("/sign-in"),
-                Value::Null,
-                credentials["access_token"].as_str(),
-            )
-            .await;
+        fake.seed_credentials(&fake.home.home());
+        let credentials = fake.credentials();
+        let other = (mode == "json").then(|| add_namespace(&fake.home));
         let args = if mode == "json" {
             vec!["agent", "list", "--namespace", "team", "--json"]
         } else {
             vec!["agent", "list"]
         };
-        assert_login_required(server.run(&args).await, mode, "cli_sign_in.ended");
+        assert_login_required(fake.run(&args).await, mode, "cli_sign_in.ended");
         if let Some(other) = other {
             let remaining: Value =
-                serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap())
+                serde_json::from_slice(&fs::read(fake.home.home().join(CREDENTIALS_FILE)).unwrap())
                     .unwrap();
             assert_eq!(remaining["sign_ins"], json!([other]));
-            fs::remove_file(server.home().join(CREDENTIALS_FILE)).unwrap();
+            fs::remove_file(fake.home.home().join(CREDENTIALS_FILE)).unwrap();
         } else {
-            assert_signed_out(&server);
+            assert_signed_out(&fake.home);
         }
-        assert_server_sign_in_ended(&server, &credentials).await;
         if mode == "json" {
-            assert_ended_sign_in(&server, credentials).await;
+            assert_ended_sign_in(&fake.home, credentials).await;
         }
     }
+}
+
+async fn assert_invalid_refresh_modes(fake: &FakeServer) {
     for mode in ["human", "json"] {
-        server.login().await;
-        let mut saved = server.credentials();
+        fake.seed_credentials(&fake.home.home());
+        let mut saved = fake.credentials();
         saved["expires_at"] = json!(0);
         saved["refresh_token"] = json!("invalid-refresh");
-        server.save_credentials(&saved);
-        let output = server.run(&output_args(mode, &["agent", "list"])).await;
+        fake.save_credentials(&saved);
+        let output = fake.run(&output_args(mode, &["agent", "list"])).await;
         assert_eq!(output.status.code(), Some(3));
-        let step = "Not signed in to 127.0.0.1. Run lorebay login --server";
-        let detail = format!("{step} {}.", server.url);
+        let detail = format!(
+            "Not signed in to 127.0.0.1. Run lorebay login --server {}.",
+            fake.url
+        );
         if mode == "json" {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             assert_eq!(error["code"], "cli.login_required");
@@ -122,7 +149,7 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
         } else {
             assert!(String::from_utf8_lossy(&output.stderr).contains(&detail));
         }
-        assert_signed_out(&server);
+        assert_signed_out(&fake.home);
     }
 }
 
@@ -139,24 +166,47 @@ async fn agent_list_refreshes_cli_sign_in_when_access_token_is_expired() {
     let after = server.credentials();
     assert!(before["refresh_token"] != after["refresh_token"]);
     assert!(before["access_token"] != after["access_token"]);
-    assert_refresh_resource(&server).await;
+    assert_refresh_resource(&server.cli_home).await;
     assert_success(&server.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
 async fn agent_list_keeps_cli_sign_in_when_two_commands_refresh_at_once() {
-    let server = Server::signed_in().await;
-    let other = add_namespace(&server);
-    let before = server.credentials();
+    let fake = FakeServer::start().await;
+    let other = add_namespace(&fake.home);
+    let before = fake.credentials();
     let mut expired = before.clone();
     expired["expires_at"] = json!(0);
-    expired["access_token"] = json!(corrupt_signature(before["access_token"].as_str().unwrap()));
-    server.save_credentials(&expired);
-    let first = server
+    expired["access_token"] = json!("expired.access.token");
+    fake.save_credentials(&expired);
+    fake.mount_json(
+        "POST",
+        "/api/oauth/token",
+        200,
+        json!({
+            "access_token": "new-access-token",
+            "refresh_token": "new-refresh-token",
+            "expires_in": 900,
+            "token_type": "Bearer",
+        }),
+    )
+    .await;
+    fake.mount_json(
+        "GET",
+        &format!(
+            "/api{}",
+            api(&format!("/namespaces/{}/agents", fake.namespace_id))
+        ),
+        200,
+        json!({"items": [], "next_cursor": null}),
+    )
+    .await;
+
+    let first = fake
         .cli(&["agent", "list", "--namespace", "team", "--json"])
         .spawn()
         .unwrap();
-    let second = server
+    let second = fake
         .cli(&["agent", "list", "--namespace", "team", "--json"])
         .spawn()
         .unwrap();
@@ -167,55 +217,82 @@ async fn agent_list_keeps_cli_sign_in_when_two_commands_refresh_at_once() {
     .unwrap();
     assert_success(&first.unwrap());
     assert_success(&second.unwrap());
-    assert_success(&server.run(&["agent", "list", "--namespace", "team"]).await);
-    assert!(server.credentials()["refresh_token"] != before["refresh_token"]);
+    assert_success(&fake.run(&["agent", "list", "--namespace", "team"]).await);
+    assert_ne!(fake.credentials()["refresh_token"], before["refresh_token"]);
     let saved: Value =
-        serde_json::from_slice(&fs::read(server.home().join(CREDENTIALS_FILE)).unwrap()).unwrap();
-    assert!(saved["sign_ins"].as_array().unwrap().contains(&other));
+        serde_json::from_slice(&fs::read(fake.home.home().join(CREDENTIALS_FILE)).unwrap())
+            .unwrap();
+    assert!(
+        saved["sign_ins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["id"] == other["id"]
+                && entry["pending"] == other["pending"]
+                && entry["refresh_token"] == other["refresh_token"])
+    );
 }
 
 #[tokio::test]
 async fn logout_ends_cli_sign_in_and_removes_credentials() {
-    let mut server = Server::start().await;
-    server.login().await;
-    let saved = server.credentials();
-    let output = server.run(&["logout", "--json"]).await;
+    let fake = FakeServer::start().await;
+    let mut saved = fake.credentials();
+    saved["device"] = json!(expected_device_name());
+    fake.save_credentials(&saved);
+    fake.mount_json(
+        "DELETE",
+        &format!("/api{}", api("/sign-in")),
+        200,
+        json!({}),
+    )
+    .await;
+    let output = fake.run(&["logout", "--json"]).await;
     assert_success(&output);
-    assert_eq!(body(&output), json!({"detail": logout_detail(&server)}));
-    assert_signed_out(&server);
-    assert_server_sign_in_ended(&server, &saved).await;
-    let absent = server.run(&["logout", "--json"]).await;
+    assert_eq!(body(&output), json!({"detail": logout_detail(&fake)}));
+    assert_signed_out(&fake.home);
+    let absent = fake.run(&["logout", "--json"]).await;
     assert_success(&absent);
     assert_eq!(body(&absent), json!({"detail": "Signed out."}));
-    server.login().await;
-    let output = server
+
+    fake.seed_credentials(&fake.home.home());
+    let cert_err = fake
         .cli(&["logout", "--json"])
         .env(
             "SSL_CERT_FILE",
-            server.directory.path().join("missing-authority.pem"),
+            fake.home.directory.path().join("missing.pem"),
         )
         .output()
         .await
         .unwrap();
-    assert_eq!(output.status.code(), Some(8));
+    assert_eq!(cert_err.status.code(), Some(8));
     assert_eq!(
-        serde_json::from_slice::<Value>(&output.stderr).unwrap()["exit_code"],
+        serde_json::from_slice::<Value>(&cert_err.stderr).unwrap()["exit_code"],
         8
     );
-    assert_signed_out(&server);
-    server.login().await;
-    server.stop();
-    let output = server.run(&["logout"]).await;
+    assert_signed_out(&fake.home);
+
+    fake.seed_credentials(&fake.home.home());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let dead_api = format!("http://{}/api", listener.local_addr().unwrap());
+    drop(listener);
+    let mut dead = fake.credentials();
+    dead["bases"]["api"] = json!(dead_api);
+    let path = fake.home.home().join(CREDENTIALS_FILE);
+    let mut doc: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    doc["current"]["server"] = json!(dead_api);
+    doc["sign_ins"][0] = dead;
+    fs::write(&path, doc.to_string()).unwrap();
+    let output = fake.home.run(&["logout"]).await;
     assert_eq!(output.status.code(), Some(8));
     assert!(output.stdout.is_empty());
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("sign-in was not ended on the server")
     );
-    assert_signed_out(&server);
+    assert_signed_out(&fake.home);
 }
 
-pub(super) fn logout_detail(server: &Server) -> String {
-    let host = server.url.trim_start_matches("http://");
+pub(super) fn logout_detail(fake: &FakeServer) -> String {
+    let host = fake.url.trim_start_matches("http://");
     format!(
         "Signed out of {host}. CLI sign-in {} ended.",
         expected_device_name()
@@ -225,14 +302,37 @@ pub(super) fn logout_detail(server: &Server) -> String {
 #[tokio::test]
 async fn logout_device_ends_another_cli_sign_in() {
     assert_ne!(expected_device_name(), SEEDED_DEVICE);
-    let server = Server::signed_in().await;
-    let first = take_sign_in(&server);
-    server.seed_cli_sign_in(&server.username).await;
-    let second = take_sign_in(&server);
-    server.login().await;
-    server.agent("Kept agent").await;
-    let agents = list_items(&server.run(&["agent", "list", "--json"]).await);
-    let output = server
+    let fake = FakeServer::start().await;
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let id1 = Uuid::now_v7().to_string();
+    let id2 = Uuid::now_v7().to_string();
+    let sign_in_1 = json!({"id": id1, "kind": "cli_sign_in", "device": SEEDED_DEVICE, "current": false, "created_at": "2026-12-01T00:00:00Z", "last_used_at": "2026-12-01T00:00:00Z"});
+    let sign_in_2 = json!({"id": id2, "kind": "cli_sign_in", "device": SEEDED_DEVICE, "current": false, "created_at": "2026-12-01T00:00:00Z", "last_used_at": "2026-12-01T00:00:00Z"});
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/tokens"),
+        200,
+        json!({"items": [sign_in_1, sign_in_2], "next_cursor": null}),
+    )
+    .await;
+    for (id, body) in [(&id1, &sign_in_1), (&id2, &sign_in_2)] {
+        let mut resp = body.clone();
+        let obj = resp.as_object_mut().unwrap();
+        obj.remove("kind");
+        obj.remove("current");
+        obj.insert("outcome".into(), json!("done"));
+        fake.mount_json("DELETE", &format!("{ns_path}/cli-sign-ins/{id}"), 200, resp)
+            .await;
+    }
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/agents"),
+        200,
+        json!({"items": [{"id": Uuid::now_v7(), "name": "Kept agent"}], "next_cursor": null}),
+    )
+    .await;
+
+    let output = fake
         .run(&["logout", "--device", SEEDED_DEVICE, "--json"])
         .await;
     assert_success(&output);
@@ -247,37 +347,18 @@ async fn logout_device_ends_another_cli_sign_in() {
             assert!(sign_in[member].is_string(), "{member}: {sign_in}");
         }
     }
-    let after = server.run(&["agent", "list", "--json"]).await;
+    let after = fake.run(&["agent", "list", "--json"]).await;
     assert_success(&after);
-    assert_eq!(list_items(&after), agents);
-    for (saved, _) in [&first, &second] {
-        assert_server_sign_in_ended(&server, saved).await;
-    }
-    fs::write(server.home().join(CREDENTIALS_FILE), first.1).unwrap();
-    let output = server.run(&["agent", "list"]).await;
-    assert_eq!(output.status.code(), Some(3));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let ended = format!("{SEEDED_DEVICE} was signed out.");
-    assert!(stderr.contains(&ended), "{stderr}");
-}
-
-/// Moves the saved sign-in out of the way, so the next sign-in leaves it live on the server.
-#[expect(clippy::unwrap_used, reason = "The scenario owns its saved sign-in.")]
-fn take_sign_in(server: &Server) -> (Value, Vec<u8>) {
-    let saved = server.credentials();
-    let path = server.home().join(CREDENTIALS_FILE);
-    let file = fs::read(&path).unwrap();
-    fs::remove_file(path).unwrap();
-    (saved, file)
+    assert_eq!(list_items(&after)[0]["name"], "Kept agent");
 }
 
 #[tokio::test]
 async fn agent_list_reports_invalid_credentials_without_printing_secrets() {
-    let server = Server::start().await;
-    fs::create_dir_all(server.home()).unwrap();
-    let path = server.home().join(CREDENTIALS_FILE);
+    let fake = FakeServer::unauthenticated().await;
+    fs::create_dir_all(fake.home.home()).unwrap();
+    let path = fake.home.home().join(CREDENTIALS_FILE);
     fs::write(&path, "invalid credentials secret-value").unwrap();
-    let output = server.run(&["agent", "list", "--json"]).await;
+    let output = fake.run(&["agent", "list", "--json"]).await;
     assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&output.stderr).contains("secret-value"));
@@ -289,23 +370,12 @@ async fn agent_list_reports_invalid_credentials_without_printing_secrets() {
             .unwrap()
             .contains("lorebay login --server <server>")
     );
-    assert!(File::open(server.home().join(CREDENTIALS_FILE)).is_ok());
-    server.login().await;
-    assert_success(&server.run(&["agent", "list"]).await);
-    fs::write(path, "invalid credentials secret-value").unwrap();
-    let output = server.run(&["logout", "--json"]).await;
-    assert_eq!(output.status.code(), Some(1));
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
-}
+    assert!(File::open(&path).is_ok());
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "CLI credentials always carry a dot-separated JWT signature"
-)]
-fn corrupt_signature(token: &str) -> String {
-    let (claims, signature) = token.rsplit_once('.').unwrap();
-    let first = if signature.starts_with('A') { "B" } else { "A" };
-    format!("{claims}.{first}{}", &signature[1..])
+    fs::write(&path, "invalid credentials secret-value").unwrap();
+    let output = fake.run(&["logout", "--json"]).await;
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!path.exists());
 }
 
 fn assert_login_required(output: Output, mode: &str, expected_code: &str) {

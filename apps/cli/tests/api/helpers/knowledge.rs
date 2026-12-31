@@ -1,14 +1,10 @@
-use crate::helpers::done_body;
 use std::process::{Output, Stdio};
 
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
-use super::{
-    Server, WAIT, assert_success, body, create, knowledge_key, list_items, next_command,
-    output_args, run_list_hint,
-};
+use super::{CliHome, PASSWORD, Server, WAIT, assert_success, body, create, done_body};
 
 pub async fn knowledge_context() -> (Server, String) {
     let server = Server::signed_in().await;
@@ -62,14 +58,8 @@ pub fn without_health_fields(mut value: Value) -> Value {
     value
 }
 
-pub fn while_waiting(entry: &Value) -> Value {
-    let mut entry = entry.clone();
-    entry["state"] = json!("change_waiting");
-    entry
-}
-
-pub async fn content_input(server: &Server, arguments: &[&str], bytes: &[u8]) -> Output {
-    let mut child = server.cli(arguments).stdin(Stdio::piped()).spawn().unwrap();
+pub async fn content_input(home: &CliHome, arguments: &[&str], bytes: &[u8]) -> Output {
+    let mut child = home.cli(arguments).stdin(Stdio::piped()).spawn().unwrap();
     child.stdin.take().unwrap().write_all(bytes).await.unwrap();
     timeout(WAIT, child.wait_with_output())
         .await
@@ -77,7 +67,7 @@ pub async fn content_input(server: &Server, arguments: &[&str], bytes: &[u8]) ->
         .unwrap()
 }
 
-pub fn assert_knowledge_error(output: &Output, mode: &str, code: &str) {
+fn assert_knowledge_error(output: &Output, mode: &str, code: &str) {
     let exit = match code {
         "validation.failed" | "validation.malformed" => 2,
         "not_found.generic" => 4,
@@ -106,135 +96,7 @@ pub fn assert_knowledge_error(output: &Output, mode: &str, code: &str) {
     }
 }
 
-pub async fn active_knowledge_space(server: &Server, slug: &str) -> Value {
-    let output = server.run(&["space", "show", slug, "--json"]).await;
-    assert_success(&output);
-    let space = body(&output);
-    json!({"id":space["id"], "name":"Team", "slug":slug, "state":"active", "archived_at":null, "archived_by":null, "hold":null})
-}
-
-pub async fn assert_knowledge_prefix_pages(server: &Server, space: &str, identity: &Value) {
-    for prefix in ["Deploy/", "deploy"] {
-        for mode in ["human", "json"] {
-            let first = server
-                .run(&output_args(
-                    mode,
-                    &["knowledge", "list", prefix, "--space", space],
-                ))
-                .await;
-            assert_success(&first);
-            let hint = if mode == "json" {
-                next_command(&first).unwrap()
-            } else {
-                String::from_utf8_lossy(&first.stderr)
-                    .trim()
-                    .strip_prefix("Next page: ")
-                    .unwrap()
-                    .to_owned()
-            };
-            assert!(hint.contains(&format!("knowledge list '{prefix}' --space 'team/")));
-            assert!(hint.contains(" --space 'team/"));
-            let last = run_list_hint(server, &hint).await;
-            assert_success(&last);
-            assert!(last.stderr.is_empty());
-            if mode == "json" {
-                assert_eq!(list_items(&first).len(), 25);
-                assert_eq!(
-                    list_items(&last),
-                    vec![
-                        json!({"path":"deploy/nested/","name":"Nested","short_link":null,"space":identity})
-                    ]
-                );
-            } else {
-                assert!(
-                    String::from_utf8_lossy(&first.stdout).contains("Summary\\n\\t\\u{1b}[31m")
-                );
-                assert_eq!(
-                    last.stdout,
-                    b"Path\tName\tKey\tSummary\tShort link\ndeploy/nested/\tNested\t\t\t\n"
-                );
-            }
-        }
-    }
-}
-
-pub async fn confirm_deletion(server: &Server, space: &str, mode: &str, entry: &Value) {
-    let key = entry["key"].as_str().unwrap();
-    let deleted = server
-        .run(&output_args(
-            mode,
-            &[
-                "knowledge",
-                "remove",
-                key,
-                "--space",
-                space,
-                "--yes",
-                "--version",
-                "1",
-            ],
-        ))
-        .await;
-    assert_success(&deleted);
-    assert!(deleted.stderr.is_empty());
-    let latest = show_entry(server, space, key).await;
-    assert_eq!(latest["kind"], "deletion");
-    assert_eq!(latest["version"], 2);
-    assert_eq!(latest["content"], json!(null));
-    assert_eq!(latest["summary"], json!(null));
-    assert_eq!(
-        latest["provenance"]["written_by"]["person"]["name"],
-        server.username
-    );
-    if mode == "json" {
-        assert_eq!(done_body(&deleted), latest);
-    } else {
-        assert!(String::from_utf8_lossy(&deleted.stdout).contains("Kind: deletion\n"));
-    }
-    let shown = server
-        .run(&["knowledge", "show", key, "--space", space])
-        .await;
-    assert_success(&shown);
-    let text = String::from_utf8(shown.stdout).unwrap();
-    for row in [
-        "Kind: deletion\n",
-        "State: Removed\n",
-        "Removed by: ",
-        "Removed at: ",
-    ] {
-        assert!(text.contains(row), "{text}");
-    }
-    assert!(!text.contains("Rule:"), "{text}");
-    let list = server
-        .run(&["knowledge", "list", "--space", space, "--json"])
-        .await;
-    assert_success(&list);
-    assert_eq!(list_items(&list), Vec::<Value>::new());
-}
-
-pub async fn rollback_second_version(server: &Server, space: &str) {
-    let human = server
-        .run(&[
-            "knowledge",
-            "restore",
-            &knowledge_key(1),
-            "--space",
-            space,
-            "--version",
-            "2",
-        ])
-        .await;
-    assert_success(&human);
-    assert!(human.stderr.is_empty());
-    assert!(
-        String::from_utf8(human.stdout)
-            .unwrap()
-            .contains("Content: # Second\n\ttext\n")
-    );
-}
-
 pub async fn assert_foreign_knowledge_id(server: &Server, space: &str) {
-    use super::PASSWORD;
     use reqwest::Method;
 
     let browser = server

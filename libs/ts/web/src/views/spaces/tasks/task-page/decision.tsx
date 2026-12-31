@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { useReadFirstVersion } from "@lorebay/ui/read-first";
 import { resultReadKey } from "../../requests/read-first-keys";
@@ -149,9 +150,10 @@ function Verdict({ view, onLeave, inline, standalone }: VerdictProps) {
           >
             <OutcomeLine
               outcome={
-                !mode && view.decisionError
+                view.verdictStatus ??
+                (!mode && view.decisionError
                   ? { kind: "refused", message: view.decisionError }
-                  : undefined
+                  : undefined)
               }
             />
             {view.canDecideResult && (
@@ -358,7 +360,7 @@ export function Foot({ view }: { view: TaskView }) {
   const forReader = shownAsk
     ? isAskForReader(shownAsk, view.scene.viewer)
     : false;
-  const first = shownAsk?.answerer?.split(" ")[0];
+  const first = personFirstName(shownAsk?.answerer ?? "") || undefined;
   return (
     <section
       className={css.foot}

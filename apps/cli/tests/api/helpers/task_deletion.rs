@@ -4,7 +4,7 @@ use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
-use super::{Server, WAIT};
+use super::{CliHome, WAIT};
 
 pub fn assert_cancelled(output: &Output, mode: &str) {
     assert_eq!(output.status.code(), Some(2));
@@ -23,8 +23,8 @@ pub fn assert_cancelled(output: &Output, mode: &str) {
     }
 }
 
-pub async fn piped_yes(server: &Server, arguments: &[&str]) -> Output {
-    let mut child = server.cli(arguments).stdin(Stdio::piped()).spawn().unwrap();
+pub async fn piped_yes(home: &CliHome, arguments: &[&str]) -> Output {
+    let mut child = home.cli(arguments).stdin(Stdio::piped()).spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(b"yes\n").await;
     timeout(WAIT, child.wait_with_output())
         .await

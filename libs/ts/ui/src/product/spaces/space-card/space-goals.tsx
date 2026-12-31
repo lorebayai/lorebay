@@ -88,7 +88,7 @@ export function SpaceGoals({
       event.preventDefault();
       select(event.currentTarget, next);
     }
-    if (event.key === "Escape" && target) {
+    if (event.key === "Escape" && !event.nativeEvent.isComposing && target) {
       event.preventDefault();
       clear();
     }

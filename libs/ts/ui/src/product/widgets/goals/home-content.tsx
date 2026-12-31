@@ -1,3 +1,4 @@
+import { personFirstName } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
@@ -125,7 +126,7 @@ function DotWord({ state, children }: { state: string; children: ReactNode }) {
 }
 
 function firstName(name: string) {
-  return name.trim().split(/\s+/u)[0] ?? "";
+  return personFirstName(name);
 }
 
 function checkStates(goal: HomeGoal): readonly CheckState[] {

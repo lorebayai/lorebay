@@ -98,6 +98,10 @@ server-org-owner-done-body = The server's operator gave { $org } a new admin. Re
 server-org-delete-subject = Deletion of { $org }
 server-org-delete-body = The server's operator will delete { $org } after { $wait }. Reason: { $reason }. You have { $wait } left to export your data. Reply to this email if you object.
 
+server-operator-content-erased = The server's operator erased text that you wrote or that belonged to a space you own. Reason: { $reason }
+server-operator-home = Open the server's home
+server-operator-content-erased-subject = Text erased by the server's operator
+
 server-email-test-subject = Your Lorebay email test arrived
 server-email-test-body = Your mail provider accepted this message from Lorebay.
 server-email-test-reason = You're receiving this email because the server's operator asked to test email delivery to this address.

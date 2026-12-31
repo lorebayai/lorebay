@@ -27,6 +27,7 @@ getrandom.workspace = true
 gif.workspace = true
 http.workspace = true
 icu_casemap.workspace = true
+icu_segmenter.workspace = true
 image = { workspace = true, features = ["gif", "jpeg", "png", "webp"] }
 imara-diff.workspace = true
 jiff.workspace = true

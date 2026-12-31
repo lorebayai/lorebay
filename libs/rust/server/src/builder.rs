@@ -31,7 +31,7 @@ use lorebay_core::{
     render_job_location_owners, render_job_purge_functions, space_layout_purge_functions,
     view_choice_purge_functions,
 };
-use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
+use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
     DatabaseRateLimitStore, HttpSettings, MemoryRateLimitStore, ProblemSettings, RateLimitStore,
     default_rate_limit_store,
@@ -40,7 +40,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobLimits, JobRunner, LeaseBackend, PostgresLeases,
     ProcessRole, RunnerSettings, RunningJobs,
 };
-use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
+use lorebay_live::{Hub, LiveBusBackend, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_messages::{Catalogs, HostCatalogs, Value, message};
 use lorebay_notifications::{
@@ -50,9 +50,9 @@ use lorebay_notifications::{
 use lorebay_problem::{ErrorCode, ExitCodes};
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
-    BlobStore, DeletionLate, ErasureRegistry, KeyProvider, LocalKeyFile, PurgeFunction, Root,
-    ScopeKeys, Settings as StorageSettings, StorageError, check_restore, default_blob_store,
-    purge_functions, reapply_journal,
+    BlobStore, BlobStoreKind, DeletionLate, ErasureRegistry, KeyProvider, LocalKeyFile,
+    PurgeFunction, Root, ScopeKeys, Settings as StorageSettings, StorageError, check_restore,
+    default_blob_store, purge_functions, reapply_journal,
 };
 use lorebay_telemetry::LogFormat;
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Surface, SystemClock};
@@ -95,8 +95,8 @@ use crate::restore::{self, RestoreBlock};
 use crate::router::Routers;
 use crate::{
     AccountAction, ActAction, AllowlistAction, AppState, EmailAction, HostExtension, HostRoute,
-    MessageAction, MigrationRefusal, OrgAction, OrgDirectory, OssMigrator, ServerCommand,
-    ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
+    MessageAction, MigrationRefusal, OrgAction, OrgDirectory, OssMigrator, RecordAction,
+    ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, email_test, server_setting};
 use crate::{messages, server_admins};
@@ -646,6 +646,58 @@ impl ServerBuilder {
         }))
     }
 
+    async fn run_record_erase(
+        &mut self,
+        database: &Database,
+        cmd: operator::RecordEraseCommand,
+    ) -> Result<String> {
+        let limits = self
+            .parts
+            .get::<OperatorLimits>()
+            .context("missing OperatorLimits")?;
+        operator::validate_record_args(limits, &cmd)?;
+        let bases = self.prepare_operator_parts(database).await?;
+        let library = self
+            .parts
+            .get::<LibraryState>()
+            .context("missing LibraryState")?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing Catalogs")?;
+        let blobs = self
+            .parts
+            .get::<Arc<dyn BlobStore>>()
+            .context("missing BlobStore")?;
+        let storage = self
+            .parts
+            .get::<lorebay_storage::Settings>()
+            .context("missing storage Settings")?;
+        operator::erase_record(
+            operator::RecordEraseDeps {
+                database,
+                library: &library,
+                clock: clock.as_ref(),
+                notifier: notifier.as_ref(),
+                web_base: &bases.web,
+                catalogs: catalogs.as_ref(),
+                blobs: blobs.as_ref(),
+                storage: &storage,
+                help_email: self.config.help_email.as_deref(),
+            },
+            cmd,
+        )
+        .await
+    }
+
     async fn run_message(
         &mut self,
         database: &Database,
@@ -699,6 +751,7 @@ impl ServerBuilder {
             ServerCommand::Account { .. }
             | ServerCommand::Act { .. }
             | ServerCommand::Message { .. }
+            | ServerCommand::Record { .. }
             | ServerCommand::Org { .. } => {
                 self.operator_command(database, command, prechecked).await
             }
@@ -753,9 +806,43 @@ impl ServerBuilder {
             ServerCommand::Account { action } => {
                 self.account_command(database, action, prechecked).await
             }
-            ServerCommand::Org {
-                action: OrgAction::Delete { org, .. },
+            ServerCommand::Org { action } => self.org_command(database, action, prechecked).await,
+            ServerCommand::Act { action } => self.act_command(database, action, prechecked).await,
+            ServerCommand::Record {
+                action:
+                    RecordAction::Erase {
+                        record,
+                        field,
+                        by,
+                        reason,
+                        confirm,
+                    },
             } => {
+                self.run_record_erase(
+                    database,
+                    operator::RecordEraseCommand {
+                        record,
+                        field,
+                        by,
+                        reason,
+                        confirm,
+                    },
+                )
+                .await
+            }
+            ServerCommand::Message { .. } => self.run_message(database, prechecked).await,
+            _ => Err(anyhow!("unexpected operator command")),
+        }
+    }
+
+    async fn org_command(
+        &mut self,
+        database: &Database,
+        action: OrgAction,
+        prechecked: Option<Prechecked>,
+    ) -> Result<String> {
+        match action {
+            OrgAction::Delete { org, .. } => {
                 let Some(Prechecked::OrgDelete {
                     args,
                     help_email,
@@ -767,9 +854,7 @@ impl ServerBuilder {
                 self.parts.insert(notifier);
                 self.run_org_delete(database, &org, args, help_email).await
             }
-            ServerCommand::Org {
-                action: OrgAction::Owner { org, account, .. },
-            } => {
+            OrgAction::Owner { org, account, .. } => {
                 let Some(Prechecked::OrgOwner {
                     args,
                     help_email,
@@ -782,9 +867,6 @@ impl ServerBuilder {
                 self.run_org_owner(database, (&org, &account), args, help_email)
                     .await
             }
-            ServerCommand::Act { action } => self.act_command(database, action, prechecked).await,
-            ServerCommand::Message { .. } => self.run_message(database, prechecked).await,
-            _ => Err(anyhow!("unexpected operator command")),
         }
     }
 
@@ -1029,6 +1111,7 @@ impl ServerBuilder {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
         self.log_numbers_set();
+        self.log_startup_summary();
         self.load_bot_check()?;
         self.load_email()?;
         self.parts
@@ -1253,6 +1336,49 @@ impl ServerBuilder {
         tracing::info!("numbers set in the configuration: {numbers}");
     }
 
+    fn log_startup_summary(&self) {
+        let roles = self
+            .config
+            .roles
+            .iter()
+            .map(|role| match role {
+                ProcessRole::Serve => "serve",
+                ProcessRole::Work => "work",
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let database = self
+            .parts
+            .get::<DatabaseOptions>()
+            .map(|options| match options.backend() {
+                Backend::Postgres => "postgres",
+                Backend::Sqlite => "sqlite",
+            });
+        let blob_store = match self.config.storage.blob_store {
+            BlobStoreKind::Local => "local",
+            BlobStoreKind::S3 => "s3",
+        };
+        let live_bus = match self.config.live.bus {
+            LiveBusBackend::InProcess => "in_process",
+            LiveBusBackend::Postgres => "postgres",
+        };
+        let leases = match self.config.jobs.leases {
+            LeaseBackend::InProcess => "in_process",
+            LeaseBackend::Postgres => "postgres",
+        };
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            roles,
+            database,
+            blob_store,
+            live_bus,
+            leases,
+            otlp = self.config.telemetry.otlp_endpoint.is_some(),
+            renderer = self.config.previews.renderer_url.is_some(),
+            "starting"
+        );
+    }
+
     fn register_erasure(&mut self) -> Result<()> {
         let bus = self
             .parts
@@ -1285,6 +1411,7 @@ impl ServerBuilder {
                     entitlements,
                     core.texts.rules as u64,
                 ),
+                lorebay_core::record_field_erasure_purge_functions(),
                 lorebay_core::trim_purge_functions(),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
@@ -2197,8 +2324,9 @@ async fn serve_until_shutdown(
         },
     };
     ready.store(false, Ordering::Release);
+    let shutdown_started = Instant::now();
     tracing::info!("shutdown begun; readiness disabled");
-    let deadline = Instant::now() + limits.shutdown_time;
+    let deadline = shutdown_started + limits.shutdown_time;
     let drain_server = async {
         tokio::select! {
             result = &mut server => {
@@ -2216,11 +2344,13 @@ async fn serve_until_shutdown(
         timeout_at(deadline, drain_server),
         timeout_at(deadline, finish_jobs(jobs)),
     );
-    if drained.is_err() || stopped.is_err() {
+    let deadline_reached = drained.is_err() || stopped.is_err();
+    if deadline_reached {
         tracing::warn!("shutdown deadline reached; closing remaining connections and jobs");
     }
     drained.unwrap_or(Ok(()))?;
-    tracing::info!("stopped");
+    let drain_ms = shutdown_started.elapsed().as_millis();
+    tracing::info!(drain_ms, deadline_reached, "stopped");
     shutdown_outcome
 }
 

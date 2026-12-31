@@ -1,3 +1,5 @@
+import { personFirstName } from "../../shared/person-initials";
+
 export type MemberRoleOption = {
   id: string;
   label: string;
@@ -90,12 +92,7 @@ export function roleLabel(
   return roles.find((option) => option.id === id)?.label ?? id;
 }
 
-export function firstName(name: string) {
-  const trimmed = name.trim();
-  return /^[\p{Script=Latin}\p{M}\s.’'-]+$/u.test(trimmed)
-    ? (trimmed.split(/\s+/u)[0] ?? trimmed)
-    : trimmed;
-}
+export const firstName = personFirstName;
 
 export function roleWithArticle(role: MemberRoleOption) {
   const name = role.label.toLowerCase();

@@ -179,7 +179,12 @@ export function RecordPane({
       data-title-reflow={reflowTitle || undefined}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.defaultPrevented
+        )
+          return;
         if (
           (event.target as HTMLElement).closest(
             '[role="dialog"],[role="menu"],[role="listbox"]',

@@ -32,8 +32,8 @@ export type ProposalNotMeControl = {
     requestId: string,
     proposalId: string,
     target: ProposalNotMe,
-    until?: number,
   ) => Promise<string | undefined>;
+  locked?: (requestId: string) => boolean;
   refresh: () => void;
   keepHold?: () => () => void;
 };

@@ -4,6 +4,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { useId, useRef } from "react";
 import { useTranslations } from "#translator";
+import { useScalarLimit } from "../../primitives/input/use-scalar-limit";
 import { cx } from "../../styles/cx";
 import styles from "./reason-field.module.css";
 
@@ -88,6 +89,14 @@ export function ReasonField({
     onValueChange(next, resolveReasonField(next, options), cancel);
   }
 
+  const { composition, limitChange } = useScalarLimit(
+    value.text,
+    maxLength,
+    (text) => {
+      change({ ...value, text });
+    },
+  );
+
   return (
     <div
       className={cx(styles.field, className)}
@@ -136,7 +145,7 @@ export function ReasonField({
           ref={textarea}
           dir="auto"
           rows={3}
-          maxLength={maxLength}
+          {...composition}
           disabled={disabled}
           readOnly={readOnly}
           placeholder={placeholder}
@@ -150,7 +159,7 @@ export function ReasonField({
           }
           value={value.text}
           onValueChange={(text, details) => {
-            change({ ...value, text }, () => {
+            change({ ...value, text: limitChange(text) }, () => {
               details.cancel();
             });
           }}

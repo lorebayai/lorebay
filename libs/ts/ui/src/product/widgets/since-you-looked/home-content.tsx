@@ -1,9 +1,9 @@
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
 import { useFormats } from "../../../format";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
-import { personInitials } from "@lorebay/ui/person-initials";
 import { Tile } from "@lorebay/ui/tile";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@lorebay/ui/tooltip";
 import {
@@ -83,7 +83,7 @@ function Contributors({ people }: { people: readonly HomeContributor[] }) {
               size="md"
               className={css.contributorTile}
               tone={widgetTint[record.tint ?? 1]}
-              letter={Array.from(record.name)[0] ?? ""}
+              letter={personInitials(record.name, 1)}
             />
             <span className={css.contributorHarness}>
               <HarnessLogo

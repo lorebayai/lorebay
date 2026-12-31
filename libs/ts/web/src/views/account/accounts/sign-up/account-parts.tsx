@@ -482,6 +482,7 @@ export function AccountTextField({
     <Field name={name} invalid={Boolean(error)}>
       <FieldLabel>{label}</FieldLabel>
       <Input
+        dir={!code && autoComplete === "name" ? "auto" : "ltr"}
         aria-required
         required={required}
         autoFocus={autoFocus}

@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import type { Translate } from "../../../../messages";
 import { useTranslations } from "#translator";
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
@@ -820,9 +821,7 @@ export function RolePickerSheet({
         title={
           <span className={styles.sheetTitle}>
             <Avatar aria-hidden="true">
-              <AvatarFallback>
-                {Array.from(person.name.trim())[0]}
-              </AvatarFallback>
+              <AvatarFallback>{personInitials(person.name, 1)}</AvatarFallback>
             </Avatar>
             <span className={styles.sheetName}>
               {person.name}

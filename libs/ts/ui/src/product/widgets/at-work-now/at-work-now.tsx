@@ -14,7 +14,7 @@ import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tag } from "../../../primitives/tag";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
-import { personInitials } from "../../shared/person-initials";
+import { personFirstName, personInitials } from "../../shared/person-initials";
 import { StatusLabel } from "../../shared/status-label";
 import { TasksEnded, type AtWorkNowDay } from "./tasks-ended";
 import styles from "./at-work-now.module.css";
@@ -152,7 +152,7 @@ function sponsorOf(agent: AtWorkNowAgent, t: Translate, viewer?: Person) {
   if (!agent.sponsor) return null;
   return agent.sponsor.id === viewer?.id
     ? t("ui.widgets.atWorkNow.you")
-    : agent.sponsor.name.split(/\s+/u)[0];
+    : personFirstName(agent.sponsor.name);
 }
 
 function WorkStatus({
@@ -226,7 +226,7 @@ function WorkRow({
     <>
       <Tile
         aria-hidden="true"
-        letter={Array.from(agent.bareName ?? agent.name)[0] ?? ""}
+        letter={personInitials(agent.bareName ?? agent.name, 1)}
         tone={agent.tone}
         size="sm"
       />
@@ -317,7 +317,7 @@ function JoinedRow({
     <li className={styles.row} data-compact>
       <Tile
         aria-hidden="true"
-        letter={Array.from(agent.bareName ?? agent.name)[0] ?? ""}
+        letter={personInitials(agent.bareName ?? agent.name, 1)}
         tone={agent.tone}
         size="sm"
       />

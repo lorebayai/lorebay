@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use sea_orm::DatabaseTransaction;
@@ -80,25 +81,6 @@ pub(super) async fn load_with_terms(
     load_with_readers((tx, state, caller, caller), goals, inputs, terms, now).await
 }
 
-pub(super) async fn load_for_text(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
-    goals: &[space_goal::Model],
-    inputs: &RuleInputs,
-    terms: &[space_goal_terms::Model],
-    now: DateTime<Utc>,
-) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
-    let terms = terms
-        .iter()
-        .filter(|t| {
-            goals
-                .iter()
-                .any(|g| g.id == t.goal_id && g.terms_version == t.version)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    load_with_readers((tx, state, Some(caller), None), goals, inputs, &terms, now).await
-}
-
 async fn load_with_readers(
     (tx, state, caller, name_reader): (
         &DatabaseTransaction,
@@ -120,6 +102,63 @@ async fn load_with_readers(
         Some(caller) => conceals_request_details(state, tx, caller).await?,
         None => true,
     };
+    assemble_reads(
+        (state, now),
+        goals,
+        inputs,
+        terms,
+        (&periods, &pursuits, &agents, &people, redacted),
+    )
+}
+
+pub(super) fn load_from_cache(
+    (state, caller): (&LibraryState, Option<&Caller>),
+    goal: &space_goal::Model,
+    inputs: &RuleInputs,
+    cache: &super::cache::GoalCache,
+    qualify_for_caller: bool,
+) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
+    let now = cache.read_time;
+    let terms = cache
+        .terms_at(goal.terms_version)
+        .ok_or(GoalError::NotFound)?;
+    let standing_first = cache.standing_clock_at(now).map(|c| c.first_number);
+    let periods: Vec<_> = cache
+        .periods
+        .iter()
+        .filter(|p| standing_first.is_none_or(|first| p.number >= first))
+        .cloned()
+        .collect();
+    let pursuits: Vec<_> = cache.latest_pursuit_at(now).into_iter().collect();
+    let agent_ids: Vec<_> = pursuits.iter().map(|p| p.agent_id).collect();
+    let reader = qualify_for_caller.then_some(caller).flatten();
+    let agents = cache.named_agents_in_memory(reader, &agent_ids)?;
+    let redacted = match caller {
+        Some(_) => cache.conceals_request_details,
+        None => true,
+    };
+    assemble_reads(
+        (state, now),
+        from_ref(goal),
+        inputs,
+        from_ref(terms),
+        (&periods, &pursuits, &agents, &cache.people, redacted),
+    )
+}
+
+fn assemble_reads(
+    (state, now): (&LibraryState, DateTime<Utc>),
+    goals: &[space_goal::Model],
+    inputs: &RuleInputs,
+    terms: &[space_goal_terms::Model],
+    (periods, pursuits, agents, people, redacted): (
+        &[space_goal_period::Model],
+        &[space_goal_pursuit::Model],
+        &HashMap<Uuid, super::GoalAgent>,
+        &words::Names,
+        bool,
+    ),
+) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
     let mut reads = HashMap::new();
     for goal in goals {
         let terms = terms
@@ -138,11 +177,11 @@ async fn load_with_readers(
             inputs,
             pursuit,
             agent,
-            people: &people,
+            people,
             now,
             redacted,
         };
-        let ready = ready_at(&periods, goal, now);
+        let ready = ready_at(periods, goal, now);
         let reasons = render_reasons(&context, &state.settings().core.tasks)?;
         reads.insert(goal.id, HealthRead { ready, reasons });
     }

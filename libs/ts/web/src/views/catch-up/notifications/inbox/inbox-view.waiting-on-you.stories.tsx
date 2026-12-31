@@ -129,24 +129,34 @@ export const UndoOfflinePhone = {
   name: "Held pick · Undo offline · phone",
 };
 
-export const UndoLate = {
-  ...scenario("undo-late"),
-  name: "Held pick · Undo too late",
+export const DecisionNotReceived = {
+  ...scenario("decision-not-received"),
+  name: "Decision did not arrive",
 };
 
-export const UndoLatePhone = {
-  ...scenario("undo-late", true),
-  name: "Held pick · Undo too late · phone",
+export const DecisionNotReceivedPhone = {
+  ...scenario("decision-not-received", true),
+  name: "Decision did not arrive · phone",
 };
 
 export const AnswerUnknown = {
   ...scenario("answer-unknown"),
-  name: "Held pick · reply lost",
+  name: "Checking decision",
 };
 
 export const AnswerUnknownPhone = {
   ...scenario("answer-unknown", true),
-  name: "Held pick · reply lost · phone",
+  name: "Checking decision · phone",
+};
+
+export const DecisionRefused = {
+  ...scenario("decision-refused"),
+  name: "Decision refused",
+};
+
+export const DecisionRefusedPhone = {
+  ...scenario("decision-refused", true),
+  name: "Decision refused · phone",
 };
 
 export const Lost = { ...scenario("lost"), name: "Lost pick" };

@@ -33,7 +33,7 @@ use crate::export::AUDIT_LOG_EXPORTED_KIND;
 
 pub const AUDIT_CONSUMER: &str = "audit";
 /// Raised by hand whenever what the consumer writes changes.
-pub const AUDIT_HANDLER_VERSION: i32 = 8;
+pub const AUDIT_HANDLER_VERSION: i32 = 9;
 pub const AUDIT_LEASE: LeaseKey = LeaseKey::new(4);
 
 /// Answers whether the audit log records a tenant's events at a time. A Personal namespace answers false.
@@ -134,6 +134,7 @@ impl ChangeConsumer for AuditConsumer {
                 };
                 // The audit page refreshes immediately after the CSV download.
                 let record_in_write = event.kind == AUDIT_LOG_EXPORTED_KIND
+                    || event.kind == lorebay_core::RECORD_FIELD_ERASED.name
                     || event.kind == lorebay_core::COMMENT_REMOVED.name
                     || is_deletion(&event.kind)
                     || deleted_file_scope(event).is_some();

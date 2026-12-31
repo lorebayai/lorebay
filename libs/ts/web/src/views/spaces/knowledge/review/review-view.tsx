@@ -26,7 +26,7 @@ import {
 import { Icon } from "@lorebay/ui/icon";
 import { Spine } from "@lorebay/ui/spine";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { ArrowLeft, FileText } from "lucide-react";
 import {
   useContext,
@@ -84,6 +84,11 @@ export interface ReviewViewProps extends SceneNavigation {
     decisions: Decisions,
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
+  decisionStatus?: (
+    proposal: ReviewProposal,
+    change?: string,
+  ) => WriteOutcome | undefined;
+  decisionLocked?: (proposal: ReviewProposal, change?: string) => boolean;
   onTakeBack?: TakeBackChange;
   onNotMe?: ProposalNotMeControl;
   completedAction?: ReactNode;
@@ -126,7 +131,14 @@ export function ReviewView(props: ReviewViewProps) {
       async function run() {
         try {
           const answer = await send();
-          if (!answer) return;
+          if (!answer) {
+            setResults((current) => {
+              const next = new Map(current);
+              next.delete(target);
+              return next;
+            });
+            return;
+          }
           if (answer.kind === "refused" || answer.kind === "unknown")
             for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));
@@ -190,6 +202,8 @@ function KnowledgeReview({
   onEntry,
   onBack,
   onSettle,
+  decisionStatus,
+  decisionLocked,
   onTakeBack,
   onNotMe,
   completedAction,
@@ -220,6 +234,7 @@ function KnowledgeReview({
   function settle(proposal: ReviewProposal, results: Decisions) {
     if (!canWrite) return;
     const changes = proposal.changes.filter((change) => !!results[change.id]);
+    if (changes.some(({ id }) => decisionLocked?.(proposal, id))) return;
     const keys = changes.map((change) =>
       viewStateKey(namespace, spaceId, reviewChangeKey(proposal.id, change)),
     );
@@ -404,7 +419,8 @@ function KnowledgeReview({
   const paneReadOnly = writesClosed || !liveProposal;
   const outcome =
     current &&
-    capture.results.get(viewStateKey(namespace, spaceId, current.id));
+    (decisionStatus?.(current, activeChange) ??
+      capture.results.get(viewStateKey(namespace, spaceId, current.id)));
   const currentComments =
     liveProposal &&
     !liveProposal.erasure &&
@@ -657,6 +673,7 @@ function KnowledgeReview({
         noQueue && (otherWaits.length || hiddenRules) ? notes : undefined
       }
       writesClosed={paneReadOnly}
+      decisionsSuspended={decisionLocked?.(current, activeChange)}
       onDeclineDraftChange={(written) => {
         setDeclineDraft((previous) => {
           if (written)

@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   isTextRead,
   ReadFirstButton,
@@ -25,7 +26,7 @@ import { Receipt } from "./step-up-view";
 import {
   resolveDeclineError,
   SheetActions,
-  StepUpPassword,
+  StepUpConfirmationForm,
   StepUpRefusal,
   StepUpShell,
   useRequestFactRows,
@@ -68,6 +69,7 @@ export function GoalStepUpDecisionView({
   online,
   refreshFailed,
   signInNotice,
+  decisionStatus,
   navigation,
   card,
   onApprove,
@@ -83,6 +85,7 @@ export function GoalStepUpDecisionView({
   online: boolean;
   refreshFailed?: boolean;
   signInNotice?: RuleStepUpSignInNotice;
+  decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   card: RuleStepUpCardState;
   onApprove: () => void;
@@ -175,6 +178,13 @@ export function GoalStepUpDecisionView({
             <FactList variant="sheet" facts={detailRows} />
           )}
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />
+          <OutcomeLine
+            outcome={
+              resolution && decisionStatus?.kind === "accepted"
+                ? undefined
+                : decisionStatus
+            }
+          />
           {!pending ? (
             resolution ? (
               <Receipt
@@ -228,22 +238,26 @@ export function GoalStepUpDecisionView({
               }}
             />
           ) : (
-            <form
+            <StepUpConfirmationForm
               className={cardCss.confirmForm}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (disabled || !model.canApprove) return;
+              password={
+                card.needsPassword
+                  ? { value: card.password, onChange: onPassword }
+                  : undefined
+              }
+              canConfirm={() => {
+                if (disabled || !model.canApprove) return false;
                 if (!isTextRead(readKey)) {
                   showRest(readKey);
-                  return;
+                  return false;
                 }
+                return true;
+              }}
+              onConfirm={() => {
                 move("settled");
                 onApprove();
               }}
             >
-              {card.needsPassword && (
-                <StepUpPassword value={card.password} onChange={onPassword} />
-              )}
               {(model.canApprove || model.canDecline) && (
                 <SheetActions>
                   {model.canApprove && (
@@ -299,7 +313,7 @@ export function GoalStepUpDecisionView({
                   )}
                 </SheetActions>
               )}
-            </form>
+            </StepUpConfirmationForm>
           )}
         </div>
       )}

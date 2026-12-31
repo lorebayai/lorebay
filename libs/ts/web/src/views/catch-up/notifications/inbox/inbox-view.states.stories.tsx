@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
-import { focusedRecoverySample } from "../../../../sample/focused-request";
+import { focusedUnsentAnswer } from "../../../../sample/focused-request";
 import { requests } from "../../../../sample/inbox";
 import { InboxStatesStory } from "../../../../sample/inbox-states";
 import { reviseInStory } from "../../../../sample/story-revision";
@@ -182,10 +182,7 @@ async function typeInInboxThenClose(canvasElement: HTMLElement, phone = false) {
   await userEvent.click(
     await body.findByRole("button", { name: /Write another answer/i }),
   );
-  await userEvent.type(
-    await body.findByRole("textbox"),
-    focusedRecoverySample.unsentText,
-  );
+  await userEvent.type(await body.findByRole("textbox"), focusedUnsentAnswer);
   reviseInStory();
 }
 
@@ -202,9 +199,7 @@ export const ClosedWithdrawnInInbox: Story = {
     await expect(
       await canvas.findByText(/withdrew this question\./i),
     ).toBeVisible();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
   },
 };
 
@@ -221,9 +216,7 @@ export const ClosedWithdrawnInInboxPhone: Story = {
     await expect(
       await body.findByText(/withdrew this question\./i),
     ).toBeVisible();
-    await expect(
-      body.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(body.getByText(focusedUnsentAnswer)).toBeVisible();
   },
 };
 
@@ -238,9 +231,7 @@ export const ClosedNoAccessInInbox: Story = {
       await canvas.findByText(/You don’t have access\./i),
     ).toBeVisible();
     await expect(canvas.queryByText(requests[0].question)).toBeNull();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
   },
 };
 
@@ -258,8 +249,6 @@ export const ClosedNoAccessInInboxPhone: Story = {
       await body.findByText(/You don’t have access\./i),
     ).toBeVisible();
     await expect(body.queryByText(requests[0].question)).toBeNull();
-    await expect(
-      body.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(body.getByText(focusedUnsentAnswer)).toBeVisible();
   },
 };

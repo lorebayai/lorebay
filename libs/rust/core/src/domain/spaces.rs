@@ -2400,10 +2400,10 @@ fn repeat_roles(
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
-        EditComment, EndAbandonedStores, EraseKnowledge, FinishTask, HandOffRequest,
-        HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
-        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
-        NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
+        EditComment, EndAbandonedStores, EraseKnowledge, EraseRecordField, FinishTask,
+        HandOffRequest, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner,
+        LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn,
+        MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
         ProposePersonalContext, PursueGoal, ReadBackSuggestion, ReassignRequest, RecordKeyOutcome,
         RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
         RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
@@ -2503,11 +2503,11 @@ fn repeat_roles(
             caller.agent()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
-        MarkInboxRead | MarkSeen | EraseKnowledge | RemoveComment | SetGoal | AddHomeOpen
-        | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice
-        | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout
-        | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard
-        | DismissSetupCard | ReportFile | WithdrawReport => {
+        MarkInboxRead | MarkSeen | EraseKnowledge | EraseRecordField | RemoveComment | SetGoal
+        | AddHomeOpen | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate
+        | ChangeViewChoice | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion
+        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
+        | HideSetupCard | DismissSetupCard | ReportFile | WithdrawReport => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

@@ -9,7 +9,7 @@ import { Notice, type NoticeProps } from "../../primitives/notice";
 export const OutcomeRefresh = createContext<(() => void) | null>(null);
 
 export type WriteOutcome = {
-  kind: "refused" | "pending" | "unknown" | "failed";
+  kind: "accepted" | "refused" | "pending" | "unknown" | "failed";
   message?: string;
 };
 
@@ -26,6 +26,7 @@ export type OutcomeLineProps = Omit<
 };
 
 const tones = {
+  accepted: "success",
   refused: "danger",
   failed: "danger",
   unknown: "warning",
