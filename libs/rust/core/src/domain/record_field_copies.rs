@@ -52,11 +52,13 @@ pub(super) async fn copy_rows(
             .into_tuple()
             .all(tx)
             .await?;
-        copies.push(FieldRows {
-            table: FieldTable::Task,
-            column: FieldColumn::ResultHeadline,
-            ids,
-        });
+        if !ids.is_empty() {
+            copies.push(FieldRows {
+                table: FieldTable::Task,
+                column: FieldColumn::ResultHeadline,
+                ids,
+            });
+        }
         let ids = request::Entity::find()
             .select_only()
             .column(request::Column::Id)
@@ -67,11 +69,13 @@ pub(super) async fn copy_rows(
             .into_tuple()
             .all(tx)
             .await?;
-        copies.push(FieldRows {
-            table: FieldTable::Request,
-            column: FieldColumn::Prompt,
-            ids,
-        });
+        if !ids.is_empty() {
+            copies.push(FieldRows {
+                table: FieldTable::Request,
+                column: FieldColumn::Prompt,
+                ids,
+            });
+        }
     }
     Ok(copies)
 }
@@ -105,10 +109,10 @@ pub(super) async fn rewrite_names(
         let mut names = row.names.clone();
         if let Some(value) = names.get_mut(task.to_string()) {
             *value = json!(text);
+            let mut active = row.into_active_model();
+            active.names = Set(names);
+            active.update(tx).await?;
         }
-        let mut active = row.into_active_model();
-        active.names = Set(names);
-        active.update(tx).await?;
     }
     Ok(())
 }

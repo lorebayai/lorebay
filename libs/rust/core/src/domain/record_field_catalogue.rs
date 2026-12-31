@@ -158,6 +158,9 @@ pub(super) async fn apply_rows(
     text: &str,
 ) -> Result<()> {
     use FieldColumn as C;
+    if rows.ids.is_empty() {
+        return Ok(());
+    }
     let mut query = Query::update();
     query
         .table(rows.table)
