@@ -157,7 +157,7 @@ pub async fn create_home_layout(
                 kind: "since_you_looked",
                 size: "s",
             });
-        chosen.retain(|item| !matches!(item.kind, "since_you_looked" | "waiting_on_you"));
+        chosen.retain(|item| item.kind != "since_you_looked");
         chosen.insert(0, changes);
     }
     insert_widgets(tx, template_widgets(&actor, id, &chosen)).await?;
