@@ -1567,6 +1567,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             .unwrap();
     let (streams, directory, _service) = blob_streams(&runtime, "local").await;
     let person = Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         person_id: PERSON_ID.to_owned(),
@@ -1620,6 +1621,7 @@ fn test_erasure_registry() -> ErasureRegistry {
             ),
             record_deletion_purge_functions(Arc::new(AllowAll)),
             lorebay_core::knowledge_erasure_purge_functions(
+                Arc::new(AllowAll),
                 lorebay_core::TextSettings::default().rules as u64,
             ),
             lorebay_core::trim_purge_functions(),

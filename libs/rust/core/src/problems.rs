@@ -11,7 +11,8 @@ use crate::{
     AgentMembershipError, CallerError, CommentError, HomeError, KnowledgeError, KnowledgeProposal,
     PassingGoalPreview, PersonalContextError, PersonalContextSharePreview, PinError, Refusal,
     RefusalKind, SearchError, SpaceAccessError, SpaceLayoutError, SpaceRoleCapError,
-    SpaceRoleCapPreview, TenantError, ViewChoiceError, messages,
+    SpaceRoleCapPreview, SuggestionError, TaskAccessError, TaskError, TenantError, ViewChoiceError,
+    messages,
 };
 
 impl crate::ExportError {
@@ -90,6 +91,10 @@ impl CallerError {
             Self::AgentTooManyWrites { .. } => (429, "Too many writes", 1),
             Self::CliSignInEnded { .. } | Self::SessionEnded => (401, "Sign-in ended", 3),
             Self::SecondStepRequired => (403, "Second step required", 3),
+            Self::TokenExpired { .. } | Self::TokenRevoked { .. } | Self::TokenStopped { .. } => {
+                (401, "Token ended", 3)
+            }
+            Self::TokensOff => return lorebay_http::feature_unsupported("tokens"),
             Self::FreshSignInRequired { challenge }
             | Self::CliConfirmationReplaced { challenge } => {
                 let suggestion = matches!(self, Self::CliConfirmationReplaced { .. })
@@ -325,6 +330,19 @@ impl PinError {
             Self::InvalidTarget(_) => join_validation("target", "invalid", detail),
             Self::InvalidVersion => join_validation("version", "invalid", detail),
             Self::NotOffered => refusal("pin.not_offered", 422, "Pin not offered", 2, detail),
+            Self::InOpenProposal { name } => {
+                let mut problem = refusal(
+                    "pin.in_open_proposal",
+                    409,
+                    "File is in an open proposal",
+                    1,
+                    detail,
+                );
+                problem.members = serde_json::Map::from_iter([("name".into(), json!(name))])
+                    .try_into()
+                    .ok()?;
+                problem
+            }
             Self::NotPinned { .. } => {
                 refusal("pin.not_pinned", 409, "Record not pinned", 1, detail)
             }
@@ -781,19 +799,8 @@ impl crate::GoalError {
                 problem.preview = Some(vec![goal_preview_item(preview, effects)]);
                 problem
             }
-            Self::RoundFinding { index, source } => {
-                let mut problem = source.problem()?;
-                if problem.errors.is_empty() {
-                    problem.errors.push(
-                        InvalidField::builder()
-                            .field(format!("findings.{index}"))
-                            .code(problem.code.code)
-                            .detail(problem.detail.clone())
-                            .build(),
-                    );
-                }
-                problem
-            }
+            Self::RoundFinding { index, source } => round_finding_problem(*index, source)?,
+            Self::Suggestion(error) => return error.problem(),
             _ => {
                 let (code, status, title) = self.conflict()?;
                 refusal(code, status, title, 1, self.message())
@@ -881,6 +888,85 @@ pub fn mark_general_role_refusal(problem: &mut Problem) {
     members.insert("message_code".into(), json!(GENERAL_ROLE_REFUSAL_CODE));
     if let Ok(members) = ProblemMembers::try_from(members) {
         problem.members = members;
+    }
+}
+
+fn round_finding_problem(index: usize, source: &crate::GoalError) -> Option<Problem> {
+    let mut problem = source.problem()?;
+    if problem.errors.is_empty() {
+        problem.errors.push(
+            InvalidField::builder()
+                .field(format!("findings.{index}"))
+                .code(problem.code.code)
+                .detail(problem.detail.clone())
+                .build(),
+        );
+    }
+    Some(problem)
+}
+
+impl SuggestionError {
+    /// Maps suggestion refusals while leaving internal failures to the Host.
+    pub fn problem(&self) -> Option<Problem> {
+        match self {
+            SuggestionError::Access(TaskAccessError::Space(error)) => error.problem(),
+            SuggestionError::Access(TaskAccessError::PermissionRequired) => {
+                SpaceAccessError::PermissionRequired.problem()
+            }
+            SuggestionError::Access(TaskAccessError::NotFound) | SuggestionError::NotFound => Some(
+                refusal("not_found.generic", 404, "Not found", 4, self.message()),
+            ),
+            SuggestionError::AlreadyPickedUp(_) => Some(refusal(
+                "suggestion.already_picked_up",
+                409,
+                "Suggestion already picked up",
+                1,
+                self.message(),
+            )),
+            SuggestionError::Caller(error) => Some(error.problem()),
+            SuggestionError::Goal(error) => error.problem(),
+            SuggestionError::NotRecipient(_) => Some(refusal(
+                "suggestion.not_recipient",
+                403,
+                "Not the suggestion's recipient",
+                1,
+                self.message(),
+            )),
+            SuggestionError::StateInvalid(_) => Some(refusal(
+                "suggestion.state_invalid",
+                409,
+                "Wrong suggestion state",
+                1,
+                self.message(),
+            )),
+            SuggestionError::Task(TaskError::Goal(error)) => error.problem(),
+            SuggestionError::Task(TaskError::Validation {
+                field,
+                code,
+                detail,
+            }) => Some(join_validation(field, code, detail.clone())),
+            SuggestionError::TooMany { retry_at, .. } => {
+                let mut problem = refusal(
+                    "suggestion.too_many",
+                    429,
+                    "Too many suggestions",
+                    1,
+                    self.message(),
+                );
+                if let Ok(members) = ProblemMembers::try_from(serde_json::Map::from_iter([(
+                    "retry_at".into(),
+                    json!(retry_at),
+                )])) {
+                    problem.members = members;
+                }
+                Some(problem)
+            }
+            SuggestionError::Unsupported => Some(lorebay_http::feature_unsupported("suggestions")),
+            SuggestionError::Access(_)
+            | SuggestionError::Database(_)
+            | SuggestionError::Internal(_)
+            | SuggestionError::Task(_) => None,
+        }
     }
 }
 

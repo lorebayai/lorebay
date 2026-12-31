@@ -7,6 +7,7 @@ export interface WebSettings {
     readonly largeRows: number;
     readonly auditRows: number;
     readonly spacesAtOnce: number;
+    readonly previewReadsAtOnce: number;
     readonly searchAfter: number;
     readonly recentVisits: number;
   };
@@ -16,6 +17,7 @@ export interface WebSettings {
     readonly hintGapMs: number;
     readonly recheckMs: number;
     readonly sessionCheckMs: number;
+    readonly previewRenewMs: number;
     readonly clockMs: number;
   };
   readonly forms: {
@@ -25,6 +27,8 @@ export interface WebSettings {
     readonly seenDelayMs: number;
     /** How long a decision that has just appeared takes no pointer press; 0 takes it at once. */
     readonly decisionPressDelayMs: number;
+    /** How long a pending upload report is repeated, counted from the first such answer. */
+    readonly uploadReportRetryMs: number;
     readonly diffCells: number;
   };
 }
@@ -43,6 +47,7 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     largeRows: 50,
     auditRows: 100,
     spacesAtOnce: 8,
+    previewReadsAtOnce: 8,
     searchAfter: 20,
     recentVisits: 5,
   }),
@@ -52,6 +57,7 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     hintGapMs: 1_000,
     recheckMs: 10_000,
     sessionCheckMs: 30_000,
+    previewRenewMs: 30_000,
     clockMs: 60_000,
   }),
   forms: Object.freeze({
@@ -60,6 +66,7 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     botCheckWaitMs: 15_000,
     seenDelayMs: 55,
     decisionPressDelayMs: 600,
+    uploadReportRetryMs: 60_000,
     diffCells: 250_000,
   }),
 });

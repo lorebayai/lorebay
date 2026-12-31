@@ -71,6 +71,12 @@
   overflow-wrap: anywhere;
 }
 
+.cantOpenDetail {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
 .more {
   justify-self: start;
   max-inline-size: 100%;

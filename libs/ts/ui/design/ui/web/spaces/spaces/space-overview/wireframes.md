@@ -33,13 +33,24 @@ Empty on a phone.
 - Space pins as a Viewer on a phone
 - Live now · Tasks panel on a phone
 
-The same Overview on a phone: the counts, the `⋯` space menu (holding Edit
-layout for leads and Dismiss for everyone when applicable), then the same
-widgets in the same order. Goals shows health counts for the whole space and
-the worst goals first, then a counted link to Goals. Waiting on people shows
-one total and up to four single-line names with counts, You first then
-alphabetical. Its See all list has the question waiting on Elena, and the row
-opens it full screen, where she answers it.
+The same Overview on a phone: no duplicate space title, counts, or headline
+under the `Overview` tab; the `⋯` space menu sits beside Search in the top
+header (holding Edit layout for leads and Dismiss for everyone when
+applicable). When a request waits, the waiting card stands first with Answer
+(or Open) and "N more waiting on you" underneath. Below it, each active card
+becomes one flat 56 px row: 32 px rounded icon tile, name, one short fact,
+arrow, with label-aligned dividers and no outer borders. Goals shows the worst
+troubled goal's name with its state word and status dot (or "Goals · On track"
+with a green dot when every goal is on track, omitting the fact otherwise). When
+nothing waits or no healthy At work now row is shown, failed tasks appear as a
+leading `Failed tasks` row (`XCircle`) with "N failed" and a red dot (without
+forcing an off or empty At work now row). Otherwise At work now shows "N
+failed" with a red dot, or "N working" with a green dot when tasks are running
+(including below a leading `Failed tasks` row when nothing waits). Waiting on
+people shows its muted total count,
+opening the panel. Latest results omits any count the page does not read.
+Tapping a row retries a failed card or opens the card's panel or destination
+route.
 
 ## A new space's Overview
 

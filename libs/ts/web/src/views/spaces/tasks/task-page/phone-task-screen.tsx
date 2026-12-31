@@ -7,13 +7,15 @@ export function PhoneTaskScreen({
   center,
   foot,
   align = "center",
+  inert,
 }: {
   center: ReactNode;
   foot: ReactNode;
   align?: "center" | "start";
+  inert?: boolean;
 }) {
   return (
-    <div className={css.screen}>
+    <div className={css.screen} inert={inert} aria-hidden={inert || undefined}>
       <div className={align === "start" ? css.start : css.center}>{center}</div>
       <div className={css.foot}>{foot}</div>
     </div>

@@ -271,7 +271,9 @@ export const AcceptedReviewSurvivesRetirement: Story = {
       await sheet.findByRole("region", { name: "Waiting on you" }),
     );
     const accept = await waitFor(async () => {
-      await readToEnd(decision);
+      const rest = decision.queryByRole("button", { name: "Read the rest" });
+      if (rest) await userEvent.click(rest);
+      await readToEnd(sheet);
       return decision.getByRole("button", { name: "Looks good" });
     });
     await userEvent.click(accept);

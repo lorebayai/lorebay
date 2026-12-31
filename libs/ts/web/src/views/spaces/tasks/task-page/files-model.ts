@@ -58,6 +58,8 @@ export type FileRecord = {
   url?: string;
   /** A link recorded as following its source's latest version. */
   live?: boolean;
+  /** Formatted broken-link report notice for a link nobody can open. */
+  cantOpenNotice?: string;
   preview?: "none" | "scanning";
   draft?: boolean;
   document?: Doc;

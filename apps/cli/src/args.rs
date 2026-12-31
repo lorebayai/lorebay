@@ -320,6 +320,26 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Acknowledge a block and promise a future answer time.
+    Ack {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        request: Option<String>,
+        #[arg(long, help = "Future RFC 3339 answer time")]
+        by: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
+    /// Mark a picked-up goal suggestion addressed by a plan revision ID or D-<n> round decision.
+    Address {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Plan revision ID or D-<n> round decision key")]
+        by: String,
+    },
     /// Answer a blocked goal as its named person.
     Answer {
         #[command(flatten)]
@@ -339,6 +359,8 @@ pub(crate) enum GoalCommand {
         target: GoalReference,
         #[arg(long)]
         version: Option<i64>,
+        #[arg(long, help = "Print the step-up link without waiting")]
+        no_wait: bool,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
@@ -384,6 +406,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Send a correcting follow-up to an unanswered, read-back goal suggestion.
+    Correct {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Correction words; omit to read standard input")]
+        words: Option<String>,
+    },
     /// Read a part of the goal's dead ends.
     DeadEnds {
         #[command(flatten)]
@@ -401,6 +432,15 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Decline a picked-up goal suggestion with a reason.
+    DeclineSuggestion {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Why the suggestion was not taken up")]
+        reason: String,
     },
     /// Read the goal's current done condition.
     DoneCondition(GoalReference),
@@ -465,6 +505,15 @@ pub(crate) enum GoalCommand {
     Propose(Box<GoalPropose>),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
+    /// Restate a picked-up suggestion in one line before acting on or answering it.
+    ReadBack {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long = "as", help = "One-line restatement")]
+        as_line: String,
+    },
     /// Take the pursuing agent off a goal.
     Release {
         #[command(flatten)]
@@ -498,8 +547,34 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "Per-period budget, such as 400 usd or $400")]
         budget: Option<String>,
     },
+    /// Relay your person's suggestion to the pursuing agent.
+    Suggest(GoalSuggestOptions),
     /// Post a periodic update as the goal's pursuing agent
     Update(GoalUpdateOptions),
+    /// Withdraw an unpicked-up suggestion sent on a goal.
+    Withdraw {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+    },
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalSuggestOptions {
+    #[arg(long, help = "Space containing the goal")]
+    pub space: Option<String>,
+    #[arg(help = "Goal key, ID, text reference, address or short link")]
+    pub goal: String,
+    #[arg(
+        long,
+        value_name = "KEY[@REV]",
+        help = "Record key or ID, optionally at its revision; repeat to select several"
+    )]
+    pub on: Vec<String>,
+    #[arg(long, help = "Suggestion words; omit to read standard input")]
+    pub words: Option<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]
@@ -881,7 +956,7 @@ pub(crate) enum Command {
     /// Print what a short link, an address or a text reference names.
     Open {
         #[arg(
-            help = "Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#T-1"
+            help = "Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#S-4"
         )]
         link: String,
         #[arg(long, help = "Space of a #key reference, as a slug or namespace/space")]
@@ -934,6 +1009,11 @@ pub(crate) enum Command {
     Task {
         #[command(subcommand)]
         command: TaskCommand,
+    },
+    /// Create, list and revoke your personal tokens.
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
     },
     #[command(external_subcommand)]
     Unsupported(Vec<String>),
@@ -1443,6 +1523,17 @@ pub(crate) enum PersonRequestCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Acknowledge a Blocked goal request and promise an answer time.
+    Ack {
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(value_name = "REQUEST")]
+        person_request: String,
+        #[arg(long, help = "Future RFC 3339 answer time")]
+        by: String,
+        #[arg(long, help = QUOTE_HELP)]
+        quote: Option<String>,
+    },
     /// Answer a Question.
     #[command(group(ArgGroup::new("answer_input").required(true).args(["answer", "option"])))]
     Answer {
@@ -1462,10 +1553,7 @@ pub(crate) enum PersonRequestCommand {
     Approve {
         #[command(flatten)]
         edit: GoalEditOptions,
-        #[arg(
-            long,
-            help = "Approval version printed by request show for a Knowledge proposal"
-        )]
+        #[arg(long, help = "Approval version printed by request show for a proposal")]
         version: Option<String>,
         #[arg(long, conflicts_with = "version", help = "Proposal hash you read")]
         hash: Option<String>,
@@ -2770,6 +2858,24 @@ pub(crate) struct TaskFinishOptions {
     pub body_file: Option<PathBuf>,
     #[command(flatten)]
     pub spend: SpendOptions,
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum TokenCommand {
+    /// Create a named personal token and show its secret once.
+    Create {
+        name: String,
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(long,default_value="read",value_parser=["read","read-write"])]
+        can: String,
+        #[arg(long,default_value="30d",value_parser=["7d","30d","90d","365d"])]
+        expires: String,
+    },
+    /// List your tokens and CLI sign-ins in this namespace.
+    List(Page),
+    /// Revoke a personal token by ID or name.
+    Revoke { token: String },
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

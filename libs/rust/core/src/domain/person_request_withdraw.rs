@@ -749,6 +749,12 @@ async fn check_withdrawal_access(
                     error
                 }
             })?;
+        if let Some(error) =
+            super::space_access::token_outside_space(access.handle().transaction(), caller, None)
+                .await?
+        {
+            return Err(error.into());
+        }
         if caller.is_agent() && !is_asking_agent(caller, parent) {
             return Err(SpaceAccessError::NotFound);
         }
@@ -780,6 +786,9 @@ async fn withdraw_proposals_and_entries(
     (selected, proposal_id): (&[proposal::Model], Option<&str>),
     (actor, now): (Uuid, i64),
 ) -> Result<(), PersonRequestError> {
+    super::knowledge_files::end_proposal_files(write, selected, Some(actor))
+        .await
+        .map_err(crate::KnowledgeError::from)?;
     let proposals = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build();

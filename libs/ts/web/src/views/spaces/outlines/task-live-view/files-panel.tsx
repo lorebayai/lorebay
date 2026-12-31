@@ -69,7 +69,9 @@ export function FileRows({
         <RecordRow
           key={file.id}
           title={file.title}
-          line={[fileDetail(t, file), file.summary].filter(Boolean).join(" · ")}
+          line={[fileDetail(t, file), file.summary, file.cantOpenNotice]
+            .filter(Boolean)
+            .join(" · ")}
           mark={<TaskFileCover file={file} />}
           onClick={() => {
             view.open({ kind: "file", id: file.id });

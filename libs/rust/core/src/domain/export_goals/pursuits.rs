@@ -93,8 +93,16 @@ impl GoalExportBatch {
                     )
                 )?;
             }
-            if let Some(mode) = &row.goal_mode {
-                writeln!(md, "  - {}", msg!("export-goal-pursuit-mode", mode = mode))?;
+            if let Some((mode, at)) = row.goal_mode.as_ref().zip(row.goal_mode_bound_at) {
+                writeln!(
+                    md,
+                    "  - {}",
+                    msg!(
+                        "export-goal-pursuit-mode",
+                        mode = mode,
+                        at = at.to_rfc3339()
+                    )
+                )?;
             }
         }
         Ok(())

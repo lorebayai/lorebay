@@ -178,3 +178,15 @@ export const SpaceWorkOnPhone: Story = {
   ),
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+
+export const QuietWithSponsorAndDate: Story = {
+  render: () => (
+    <AgentRow
+      variant="roster"
+      quiet
+      agent={agent}
+      sponsor={entry.sponsor}
+      trailing="Nov 25"
+    />
+  ),
+};

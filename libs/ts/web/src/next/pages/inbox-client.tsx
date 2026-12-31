@@ -152,6 +152,7 @@ type ClientText =
       fieldErrors?: readonly { field: string; detail: string }[];
       fallback: WebMessageKey;
       brand?: boolean;
+      short?: WebMessageKey;
     }
   | {
       kind: "unavailable";
@@ -376,12 +377,17 @@ const holdOf = (h: HoldMap, id: string, dl: string) =>
   Object.hasOwn(h, holdKey(id, dl)) ? h[holdKey(id, dl)] : undefined;
 const heldNotMe = (v: NotMe | null | undefined) =>
   v?.operation === "not_me_request" && v.state === "held" ? v : undefined;
-const isPickEnded = (row: InboxRequest | undefined, dl: string) =>
-  !!row &&
-  (row.state !== "open" ||
-    (row.hold?.kind === "pick" &&
-      row.hold.state !== "held" &&
-      (row.hold.state !== "taken_back" || row.hold.deadline === dl)));
+function isPickEnded(row: InboxRequest | undefined, record: HoldRecord) {
+  if (!row) return false;
+  if (row.state !== "open") return true;
+  const hold = row.hold;
+  if (hold?.kind !== "pick") return false;
+  if (hold.state === "settled" || hold.state === "beaten") return true;
+  const order = Date.parse(hold.deadline) - Date.parse(record.deadline);
+  return hold.state === "taken_back"
+    ? hold.id === record.id || order >= 0
+    : hold.id !== record.id && order > 0;
+}
 const nmHold = (
   v: NotMe | null | undefined,
   space: HoldRecord["space"],
@@ -438,6 +444,7 @@ function syncHolds(
   at: number,
   replace: boolean,
   gen?: number,
+  keepPicks = false,
 ): HoldMap {
   const rows = requestRowsOf(src);
   const relayed = src.relayed?.items ?? [];
@@ -478,11 +485,13 @@ function syncHolds(
         e.state === "undone" ||
         (e.state === "held" &&
           e.acceptedAt !== undefined &&
-          (gen === undefined || gen <= e.acceptedAt) &&
+          (gen === undefined ||
+            gen <= e.acceptedAt ||
+            (keepPicks && !e.target)) &&
           !(e.target
             ? byId.get(e.requestId)?.resolution?.not_me?.state === "voided" ||
               relayedVoided
-            : isPickEnded(byId.get(e.requestId), e.deadline)))
+            : isPickEnded(byId.get(e.requestId), e)))
       )
         next[k] = e;
       else changed = true;
@@ -643,7 +652,10 @@ function replaces(next: InboxIntent, earlier: InboxIntent) {
     !earlier.undo &&
     next.operation === earlier.operation &&
     next.targetId === earlier.targetId &&
-    samePayload(next.bound, earlier.bound)
+    samePayload(
+      { ...next.bound, preview: undefined },
+      { ...earlier.bound, preview: undefined },
+    )
   );
 }
 
@@ -1164,11 +1176,12 @@ export function InboxClient({
     read: Parameters<typeof requestRowsOf>[0] & {
       relayed?: InboxData["relayed"];
     },
-    gen?: number,
+    gen: number,
+    keepPicks = false,
   ) {
     const now = Date.now();
     setListReadAt(now);
-    setHolds((before) => syncHolds(before, read, now, true, gen));
+    setHolds((before) => syncHolds(before, read, now, true, gen, keepPicks));
     settleAnswers(requestRowsOf(read));
   }
 
@@ -1299,7 +1312,8 @@ export function InboxClient({
     setNewOlder("idle");
     setAlsoOlder("idle");
     setRelayedOlder("idle");
-    readAnswers(data, generation);
+    // A page can arrive after a pick even when its read started before the pick.
+    readAnswers(data, generation, true);
     publishWindow({ origin: data, data, filters: wanted, matches: true });
   });
   useLayoutEffect(() => {
@@ -1387,18 +1401,14 @@ export function InboxClient({
   for (const row of rowRequests) {
     if (row.state !== "open") continue;
     const isFocused = focusedRequest?.row.id === row.id;
-    const rawServerHold =
-      row.hold?.kind === "pick" && row.hold.state === "held"
+    const record = latestHold(row.id);
+    if (!record || isPickEnded(row, record)) continue;
+    const serverHold =
+      row.hold?.kind === "pick" &&
+      row.hold.state === "held" &&
+      row.hold.id === record.id
         ? row.hold
         : undefined;
-    const serverRecord = rawServerHold
-      ? holdOf(holds, row.id, rawServerHold.deadline)
-      : undefined;
-    const serverHold =
-      serverRecord?.state === "undone" ? undefined : rawServerHold;
-    const record = serverHold ? serverRecord : latestHold(row.id);
-    if (!record || record.state === "undone") continue;
-    if (!serverHold && isPickEnded(row, record.deadline)) continue;
     const outcome: Outcome | undefined = serverHold
       ? { verb: "Answered", answer: serverHold.option.label }
       : record.outcome;
@@ -1416,7 +1426,7 @@ export function InboxClient({
       until: record.until,
       undo: binding,
       deadline: record.deadline,
-      holdId: record.id ?? serverHold?.id,
+      holdId: record.id,
     });
   }
 
@@ -1851,6 +1861,10 @@ export function InboxClient({
             "fieldErrors" in response ? response.fieldErrors : undefined,
           fallback: "web.catchUp.inbox.saveFailed",
           brand: true,
+          short:
+            response.code === "request.preview_changed"
+              ? "web.catchUp.inbox.nothingApplied"
+              : undefined,
         };
         recordError(row, problem);
         setReceipt({ row, message: problem, refused: true });
@@ -3025,10 +3039,16 @@ export function InboxClient({
     focusedRow.state !== "open"
       ? focusedRow.id
       : undefined;
+  const liveErrors = Object.entries(errorRows).filter(
+    ([id, text]) => id !== closed || text.intent !== "decision",
+  );
   const shownErrors = Object.fromEntries(
-    Object.entries(errorRows)
-      .filter(([id, text]) => id !== closed || text.intent !== "decision")
-      .map(([id, text]) => [id, showText(t, text)]),
+    liveErrors.map(([id, text]) => [id, showText(t, text)]),
+  );
+  const shortErrors = Object.fromEntries(
+    liveErrors.flatMap(([id, text]) =>
+      text.kind === "refusal" && text.short ? [[id, t(text.short)]] : [],
+    ),
   );
   const shownReceipt =
     receipt && (receipt.row !== closed || receipt.message.intent !== "decision")
@@ -3345,6 +3365,7 @@ export function InboxClient({
       head={head}
       markThrough={currentWindow ? newest?.id : undefined}
       errors={shownErrors}
+      shortErrors={shortErrors}
       heldNotes={Object.fromEntries(
         Object.keys(heldNotes.notes).map((id) => [id, heldNotes.outcome(id)]),
       )}

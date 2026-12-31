@@ -8,6 +8,7 @@ import type { ReturnedAndFailedRecord } from "@lorebay/ui/returned-and-failed";
 import type { SinceYouLookedCounts } from "@lorebay/ui/since-you-looked";
 import type { HomeGoal } from "@lorebay/ui/widget-content";
 import { formats } from "@lorebay/ui/format";
+import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import "server-only";
 
 import {
@@ -331,6 +332,9 @@ async function readResults(context: OverviewContext) {
   const rows = items.flatMap((result): LatestResult | never[] => {
     const [file] = result.files;
     if (!file) return [];
+    const reported = result.files.find(
+      (item) => (item.link?.reports.length ?? 0) > 0,
+    );
     const delivered = age(context, result.delivered_at);
     return {
       id: result.task.task_id,
@@ -384,6 +388,13 @@ async function readResults(context: OverviewContext) {
       deliveredOn: formats(context.locale, timeZone).isoDay(
         result.delivered_at,
       ),
+      cantOpenNotice: reported?.link
+        ? formatLinkReports(
+            context.t,
+            formats(context.locale, timeZone),
+            reported.link.reports,
+          )
+        : undefined,
     };
   });
   return { rows, complete: !next_cursor };

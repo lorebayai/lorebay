@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::iter::once;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, future::BoxFuture};
@@ -18,7 +19,8 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::Write;
+use super::agent_file_stores::cleanup_file_versions;
+use super::knowledge_files::end_replayed_proposal_files;
 use crate::entity::{
     space_knowledge as entry, space_knowledge_mark as mark,
     space_knowledge_mark_outcome as mark_outcome, space_knowledge_proposal as proposal,
@@ -27,10 +29,11 @@ use crate::entity::{
     space_request_hold as hold, space_request_relay as relay, space_step_up as step_up,
     space_task_knowledge as task_knowledge,
 };
+use crate::{Entitlements, Write};
 
 use crate::repository::{
-    KnowledgeProposalRepository, NameKind, PersonRequestRepository, PinLockRepository,
-    SearchNameRepository,
+    AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository, NameKind,
+    PersonRequestRepository, PinLockRepository, PinRepository, SearchNameRepository,
 };
 
 const PART: &str = "core.knowledge_erasure";
@@ -40,6 +43,8 @@ const PART: &str = "core.knowledge_erasure";
 pub(super) struct KnowledgeErasure {
     entry: Uuid,
     tenant: Uuid,
+    #[serde(default)]
+    space: Option<Uuid>,
     proposals: Vec<Uuid>,
     versions: Vec<Uuid>,
     requests: Vec<Uuid>,
@@ -92,6 +97,7 @@ impl KnowledgeErasure {
         Ok(Self {
             entry: entry.id,
             tenant: entry.tenant_id,
+            space: Some(entry.space_id),
             proposals: children.iter().map(|child| child.id).collect(),
             versions: version::Entity::find()
                 .select_only()
@@ -104,7 +110,12 @@ impl KnowledgeErasure {
         })
     }
 
-    pub(super) async fn remove(&self, tx: &DatabaseTransaction) -> Result<(), DbErr> {
+    pub(super) async fn remove(
+        &self,
+        tx: &DatabaseTransaction,
+        entitlements: &dyn Entitlements,
+    ) -> anyhow::Result<()> {
+        self.remove_files(tx, entitlements).await?;
         self.clear_references(tx).await?;
         if !self.proposals.is_empty() {
             revision::Entity::delete_many()
@@ -147,6 +158,35 @@ impl KnowledgeErasure {
             .remove(NameKind::Knowledge, &[(self.tenant, self.entry)])
             .await?;
         entry::Entity::delete_by_id(self.entry).exec(tx).await?;
+        Ok(())
+    }
+
+    async fn remove_files(
+        &self,
+        tx: &DatabaseTransaction,
+        entitlements: &dyn Entitlements,
+    ) -> anyhow::Result<()> {
+        let files = AgentFileRepository::builder().connection(tx).build();
+        if let Some(space) = self.space {
+            PinRepository(tx)
+                .delete_for_outer((self.tenant, space), self.entry)
+                .await?;
+        }
+        let ids = files
+            .lock_knowledge_file_ids(self.tenant, self.entry)
+            .await?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let versions = AgentFileVersionRepository::builder().connection(tx).build();
+        let rows = versions
+            .lock_knowledge_versions(self.tenant, self.entry)
+            .await?;
+        cleanup_file_versions(tx, entitlements, &rows, PurgeClass::Hour, SystemTime::now()).await?;
+        versions
+            .delete_ids_in_tenant(self.tenant, rows.into_iter().map(|row| row.id).collect())
+            .await?;
+        files.delete_ids_in_tenant(self.tenant, ids).await?;
         Ok(())
     }
 
@@ -323,23 +363,34 @@ pub(super) fn replayed_request(
 }
 
 /// Registers source-row cleanup replayed before serving a restored database.
-pub fn knowledge_erasure_purge_functions(rules_limit: u64) -> Vec<Arc<dyn PurgeFunction>> {
+pub fn knowledge_erasure_purge_functions(
+    entitlements: Arc<dyn Entitlements>,
+    rules_limit: u64,
+) -> Vec<Arc<dyn PurgeFunction>> {
     vec![
-        Arc::new(KnowledgeErasureReplay::Entry { rules_limit }),
-        Arc::new(KnowledgeErasureReplay::Proposal),
+        Arc::new(KnowledgeErasureReplay::Entry {
+            entitlements: entitlements.clone(),
+            rules_limit,
+        }),
+        Arc::new(KnowledgeErasureReplay::Proposal { entitlements }),
     ]
 }
 
 enum KnowledgeErasureReplay {
-    Entry { rules_limit: u64 },
-    Proposal,
+    Entry {
+        entitlements: Arc<dyn Entitlements>,
+        rules_limit: u64,
+    },
+    Proposal {
+        entitlements: Arc<dyn Entitlements>,
+    },
 }
 
 impl PurgeFunction for KnowledgeErasureReplay {
     fn name(&self) -> &'static str {
         match self {
             Self::Entry { .. } => PART,
-            Self::Proposal => super::knowledge_proposal_erase::PART,
+            Self::Proposal { .. } => super::knowledge_proposal_erase::PART,
         }
     }
     fn scope_kind(&self) -> ScopeKind {
@@ -377,12 +428,15 @@ impl PurgeFunction for KnowledgeErasureReplay {
     ) -> BoxFuture<'a, Result<(), StorageError>> {
         async move {
             match self {
-                Self::Proposal => {
+                Self::Proposal { entitlements } => {
                     let rows: super::knowledge_proposal_erase::ProposalTextErasure =
                         serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
-                    rows.apply(tx).await?;
+                    rows.apply(tx, entitlements.as_ref()).await?;
                 }
-                Self::Entry { rules_limit } => {
+                Self::Entry {
+                    entitlements,
+                    rules_limit,
+                } => {
                     let rows: SourceErasure =
                         serde_json::from_value(part.clone()).map_err(|_| StorageError::Corrupt)?;
                     match rows {
@@ -390,9 +444,12 @@ impl PurgeFunction for KnowledgeErasureReplay {
                             rows.settle_requests(tx)
                                 .await
                                 .map_err(anyhow::Error::from)?;
-                            rows.remove(tx).await.map_err(anyhow::Error::from)?;
+                            rows.remove(tx, entitlements.as_ref()).await?;
                         }
-                        SourceErasure::Version(row) => row.replay(tx, *rules_limit).await?,
+                        SourceErasure::Version(row) => {
+                            row.replay(tx, (entitlements.as_ref(), *rules_limit))
+                                .await?;
+                        }
                     }
                 }
             }
@@ -450,7 +507,11 @@ impl KnowledgeVersionErasure {
         Ok(id)
     }
 
-    async fn replay(&self, tx: &DatabaseTransaction, rules_limit: u64) -> anyhow::Result<()> {
+    async fn replay(
+        &self,
+        tx: &DatabaseTransaction,
+        (entitlements, rules_limit): (&dyn Entitlements, u64),
+    ) -> anyhow::Result<()> {
         for &id in &self.proposals {
             super::knowledge_proposal_erase::ProposalTextErasure::new(
                 self.tenant,
@@ -459,7 +520,7 @@ impl KnowledgeVersionErasure {
                 self.by,
                 self.at.fixed_offset(),
             )
-            .apply(tx)
+            .apply(tx, entitlements)
             .await?;
         }
         let Some(version) = version::Entity::find_by_id(self.version).one(tx).await? else {
@@ -471,7 +532,7 @@ impl KnowledgeVersionErasure {
         else {
             return Ok(());
         };
-        replay_version_proposals(tx, &version, self.at).await?;
+        replay_version_proposals(tx, &version, (entitlements, self.by), self.at).await?;
         match super::knowledge_erase_version::erase_version_rows(
             tx,
             &version,
@@ -489,7 +550,7 @@ impl KnowledgeVersionErasure {
                     .lock_existing(entry.tenant_id, entry.space_id)
                     .await?;
                 super::pins::remove_entry_pins(tx, &entry).await?;
-                rows.remove(tx).await?;
+                rows.remove(tx, entitlements).await?;
                 lorebay_storage::record_replay_erasures(rows.erasures(&entry))?;
             }
             Err(error) => return Err(error.into()),
@@ -501,8 +562,9 @@ impl KnowledgeVersionErasure {
 async fn replay_version_proposals(
     tx: &DatabaseTransaction,
     version: &version::Model,
+    (entitlements, by): (&dyn Entitlements, Uuid),
     at: DateTime<Utc>,
-) -> Result<(), DbErr> {
+) -> anyhow::Result<()> {
     let children = proposal::Entity::find()
         .filter(proposal::Column::TenantId.eq(version.tenant_id))
         .filter(proposal::Column::KnowledgeId.eq(version.knowledge_id))
@@ -528,8 +590,10 @@ async fn replay_version_proposals(
     let pending = children
         .iter()
         .filter(|child| child.status == "pending")
-        .map(|child| child.id)
+        .cloned()
         .collect::<Vec<_>>();
+    end_replayed_proposal_files(tx, entitlements, &pending, (by, at.fixed_offset())).await?;
+    let pending = pending.iter().map(|child| child.id).collect::<Vec<_>>();
     KnowledgeProposalRepository::builder()
         .connection(tx)
         .build()

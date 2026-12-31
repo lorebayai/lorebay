@@ -331,7 +331,7 @@ function ScopedConfirmation({
               {t("web.goals.confirmAchieved.notYetAction")}
             </Button>
           )}
-          <Cancel phone={phone} onClick={onClose} />
+          {!(phone && mayDefer) && <Cancel phone={phone} onClick={onClose} />}
         </>
       }
     >

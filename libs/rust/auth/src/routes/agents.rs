@@ -108,6 +108,9 @@ pub(crate) struct JoinDecision {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct OkAgentWaitingResponse {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interval: Option<u64>,
     outcome: WriteOutcome,
     waiting_on: String,
     destination: String,
@@ -2166,6 +2169,7 @@ async fn ok_pending(
             .await
             .map_err(|error| named_problem(error.into()))?;
         return Ok(OkDecision::Waiting(OkAgentWaitingResponse {
+            interval: Some(lorebay_core::APPROVAL_POLL_INTERVAL_SECONDS),
             outcome: WriteOutcome::Waiting,
             waiting_on: handoff.waiting_on,
             destination: handoff.destination,

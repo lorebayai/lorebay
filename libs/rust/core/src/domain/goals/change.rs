@@ -49,7 +49,7 @@ use crate::{
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct Draft {
+pub(in crate::domain) struct Draft {
     #[serde(with = "draft_serde::Terms")]
     pub terms: space_goal_terms::Model,
     #[serde(with = "draft_serde::checks")]
@@ -261,7 +261,7 @@ pub(super) fn require_revision(
     Ok(())
 }
 
-pub(super) async fn require_state(
+pub(in crate::domain) async fn require_state(
     write: &Write<'_>,
     row: &space_goal::Model,
 ) -> Result<(), GoalError> {
@@ -1081,6 +1081,20 @@ async fn gate_person(
         })
 }
 
+pub(super) fn check_meaning_changed(
+    old: &space_goal_term_check::Model,
+    new: &space_goal_term_check::Model,
+) -> bool {
+    text_words(&old.wording).ok() != text_words(&new.wording).ok()
+        || old.kind != new.kind
+        || old.target_name != new.target_name
+        || old.target_unit != new.target_unit
+        || old.target_direction != new.target_direction
+        || old.target_baseline != new.target_baseline
+        || old.target_value != new.target_value
+        || old.decider_person_id != new.decider_person_id
+}
+
 pub(super) fn preserve_check(
     current: &space_goal_term_check::Model,
     row: &mut space_goal_term_check::Model,
@@ -1101,14 +1115,7 @@ pub(super) fn preserve_check(
     {
         row.evidence_needed.clone_from(&current.evidence_needed);
     }
-    let mut comparable = row.clone();
-    comparable.wording_version = current.wording_version;
-    comparable.version = current.version;
-    comparable.position = current.position;
-    comparable
-        .evidence_needed
-        .clone_from(&current.evidence_needed);
-    if &comparable == current {
+    if !check_meaning_changed(current, row) {
         row.wording_version = current.wording_version;
     }
     Ok(())

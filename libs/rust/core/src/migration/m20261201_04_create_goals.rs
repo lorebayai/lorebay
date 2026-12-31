@@ -909,6 +909,9 @@ fn period() -> TableCreateStatement {
         .col(text_null(FinishState))
         .col(uuid_null(FinishedByPersonId))
         .col(text_null(FinishReason))
+        .col(big_integer_null(TasksDone))
+        .col(big_integer_null(TasksFailed))
+        .col(big_integer_null(TasksOpen))
         .col(text_null(Health))
         .col(text_null(HealthReason))
         .col(timestamp_with_time_zone(CreatedAt))
@@ -919,10 +922,6 @@ fn period() -> TableCreateStatement {
                 .col(GoalId)
                 .col(Number),
         )
-        .check((
-            "space_goal_period_result_check",
-            Expr::col(Result).is_in(["held", "failed", "update_missing"]),
-        ))
         .check(("space_goal_period_number_check", Expr::col(Number).gte(1)))
         .check((
             "space_goal_period_due_day_check",
@@ -948,13 +947,17 @@ fn period() -> TableCreateStatement {
             ]),
         ))
         .to_owned();
-    period_references(&mut table);
+    period_constraints(&mut table);
     table
 }
 
-fn period_references(table: &mut TableCreateStatement) {
+fn period_constraints(table: &mut TableCreateStatement) {
     use SpaceGoalPeriod::*;
     table
+        .check((
+            "space_goal_period_result_check",
+            Expr::col(Result).is_in(["held", "failed", "update_missing"]),
+        ))
         .foreign_key(&mut composite_fk(
             "space_goal_period_tenant_id_goal_id_fkey",
             Table,

@@ -39,6 +39,37 @@ impl<C: ConnectionTrait> GoalRoundDecisionRepository<'_, C> {
             .await
     }
 
+    pub async fn for_goals(&self, goals: &[Uuid]) -> Result<Vec<(Uuid, Model)>, DbErr> {
+        let goals = super::unique_uuids(goals);
+        if goals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Entity::find()
+            .filter(space_goal_round::Column::GoalId.is_in(goals))
+            .order_by_asc(Column::Number)
+            .find_also_related(space_goal_round::Entity)
+            .all(self.connection)
+            .await
+            .map(|rows| {
+                rows.into_iter()
+                    .filter_map(|(decision, round)| round.map(|r| (r.goal_id, decision)))
+                    .collect()
+            })
+    }
+
+    pub async fn for_goal_by_number(
+        &self,
+        goal: Uuid,
+        number: i64,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .join(JoinType::InnerJoin, Relation::SpaceGoalRound.def())
+            .filter(space_goal_round::Column::GoalId.eq(goal))
+            .filter(Column::Number.eq(number))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn insert_many(&self, rows: Vec<ActiveModel>) -> Result<(), DbErr> {
         insert_batched::<Entity, _>(self.connection, rows).await
     }

@@ -273,7 +273,7 @@ async fn erase_matched_proposals(
             by,
             at.fixed_offset(),
         )
-        .apply(write.transaction())
+        .apply(write.transaction(), write.entitlements())
         .await?;
     }
     Ok(proposals)
@@ -383,7 +383,7 @@ pub(super) async fn erase_version_rows(
         .await?
         .ok_or(KnowledgeError::NotFound)?;
     let notice = if entry.deleted_at.is_none() && entry.latest_version == Some(selected.version) {
-        bring_back(tx, entry, remaining, rules_limit).await?
+        bring_back(tx, entry, (selected, remaining), rules_limit).await?
     } else {
         None
     };
@@ -399,7 +399,7 @@ pub(super) async fn erase_version_rows(
 async fn bring_back(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
-    remaining: version::Model,
+    (erased, remaining): (&version::Model, version::Model),
     rules_limit: u64,
 ) -> Result<Option<Message>, KnowledgeError> {
     let body = remaining
@@ -440,5 +440,9 @@ async fn bring_back(
         .build()
         .update(model)
         .await?;
+    // Erasure takes text, never files: the version back in force lists the entry's current ones.
+    let mut restored = remaining.into_active_model();
+    restored.file_ids = Set(erased.file_ids.clone());
+    restored.update(tx).await?;
     Ok(notice)
 }

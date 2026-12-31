@@ -22,6 +22,7 @@ use crate::entity::{
 use crate::messages;
 use crate::repository::{
     CheckStanding, GoalFindingRepository, GoalTermCheckRepository, GoalTermsRepository,
+    PersonRequestRepository,
 };
 use crate::{GOAL_HEALTH_CHANGED, RecordRef, Refs, Write, WriteOperation};
 
@@ -472,12 +473,7 @@ async fn load_facts_with(
     let periods = load_periods(tx, &ids).await?;
     let updates = load_updates(tx, &ids, now, period).await?;
     let reset_times = check_reset_times(tx, &pairs).await?;
-    let rests = if historical {
-        super::requests::rest_until_at(tx, &terms, &ids, now).await?
-    } else {
-        super::requests::rest_until(tx, &ids, now).await?
-    };
-    let blocked = rests.keys().copied().collect();
+    let (rests, blocked) = load_goal_blocks(tx, &terms, &ids, (now, historical)).await?;
     Ok(LoadedFacts {
         inputs: if historical {
             super::health_inputs::RuleInputs::load_at((tx, write.state()), goals, now).await?
@@ -515,6 +511,28 @@ async fn load_periods(
         periods.entry(period.goal_id).or_default().push(period);
     }
     Ok(periods)
+}
+
+async fn load_goal_blocks(
+    tx: &sea_orm::DatabaseTransaction,
+    terms: &HashMap<Uuid, space_goal_terms::Model>,
+    ids: &[Uuid],
+    (now, historical): (DateTime<Utc>, bool),
+) -> Result<(HashMap<Uuid, DateTime<Utc>>, BTreeSet<Uuid>), DbErr> {
+    // Past periods ignore acknowledgments: Blocked outranks Update missing, so stored health is the same.
+    if historical {
+        let rests = super::requests::rest_until_at(tx, terms, ids, now).await?;
+        let blocked = rests.keys().copied().collect();
+        return Ok((rests, blocked));
+    }
+    let blocks = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .open_blocks(ids, now)
+        .await?;
+    let rests = super::requests::block_rest_until(&blocks)?;
+    let blocked = blocks.iter().map(|row| row.goal_id).collect();
+    Ok((rests, blocked))
 }
 
 async fn load_updates(

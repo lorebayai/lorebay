@@ -11,7 +11,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{SearchNameRepository, reader_active_spaces};
+use super::{SearchNameRepository, reader_spaces_within};
 use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::stored::stored_id;
 use crate::entity::space_goal::{ActiveModel, Column, Entity, Model};
@@ -22,6 +22,8 @@ use crate::entity::space_person_request as request;
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -269,7 +271,7 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .distinct()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::OwnerPersonId.eq(person))
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(person, self.token_space)))
             .into_tuple()
             .all(self.connection)
             .await

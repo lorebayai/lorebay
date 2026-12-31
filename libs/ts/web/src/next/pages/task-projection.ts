@@ -1,6 +1,7 @@
 import type { WritesClosed } from "../../api/space-settings";
 import { agentName } from "../../agent-name";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
+import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
 import type {
@@ -434,7 +435,7 @@ function isPersonFile(file: TaskFile) {
 export function taskFile(
   file: TaskFile,
   task: TaskDetail,
-  { fileHref, fileThumbnail, downloadUrl }: TaskFileOptions = {},
+  { fileHref, fileThumbnail, downloadUrl, t, clock }: TaskFileOptions = {},
 ): FileRecord {
   const record = {
     id: file.id,
@@ -442,7 +443,11 @@ export function taskFile(
     taskId: task.task_id,
   };
   if ("link" in file) {
-    const { address, title } = file.link;
+    const { address, title, reports } = file.link;
+    const cantOpenNotice =
+      t && clock
+        ? formatLinkReports(t, formats(clock.locale, clock.timeZone), reports)
+        : undefined;
     return {
       ...record,
       title: title ?? address.replace(/^https?:[/\\]*/iu, ""),
@@ -451,6 +456,7 @@ export function taskFile(
       summary: file.summary ?? "",
       host: URL.parse(address)?.host,
       url: address,
+      cantOpenNotice,
     };
   }
   const kind = fileNameKind(file.file_name);
@@ -525,13 +531,30 @@ function plainLine(text: string): string {
 function formatDeliverable(
   t: Translate,
   item: Exclude<TaskResult["deliverables"][number], { tombstone: string }>,
+  clock?: TaskClock,
 ): string {
-  if (item.link)
+  if (item.link) {
+    const cantOpen = clock
+      ? formatLinkReports(
+          t,
+          formats(clock.locale, clock.timeZone),
+          item.link.reports,
+        )
+      : undefined;
+    if (cantOpen) {
+      return t("web.tasks.taskPage.deliverableLinkReported", {
+        key: item.key,
+        title: item.title,
+        address: item.link.address,
+        notice: cantOpen,
+      });
+    }
     return t("web.tasks.taskPage.deliverableLink", {
       key: item.key,
       title: item.title,
       address: item.link.address,
     });
+  }
   return t("web.tasks.taskPage.deliverableFile", {
     key: item.key,
     title: item.title,
@@ -629,7 +652,7 @@ function resultText(
   for (const [heading, files] of fileSections) {
     if (files.length === 0) continue;
     sections.push(
-      `## ${heading}\n\n${files.map((item) => formatDeliverable(t, item)).join("\n")}`,
+      `## ${heading}\n\n${files.map((item) => formatDeliverable(t, item, clock)).join("\n")}`,
     );
   }
   if (result.decisions.length > 0) {
@@ -920,14 +943,17 @@ function taskContent(
             .filter((file) => !isPersonFile(file))
             .map((file) => {
               const record = taskFile(file, task, fileOptions);
-              const { id, title, kind, size, host, url, href } = record;
-              const unscanned = Boolean(fileWarning(t, record));
+              const { id, title, kind, size, host, url, href, cantOpenNotice } =
+                record;
+              const unscanned =
+                record.kind !== "link" && Boolean(fileWarning(t, record));
               return {
                 id,
                 label: title,
                 kind,
                 size,
                 unscanned,
+                cantOpenNotice,
                 host,
                 ...(url !== undefined
                   ? { url }
@@ -1290,6 +1316,8 @@ export function projectTask(
     downloadUrl,
     hiddenRuns,
     unavailableHidden,
+    t,
+    clock,
   };
 
   if (completed) {
@@ -1661,7 +1689,15 @@ export function deliverableFiles(
       };
     }
     if ("link" in item && item.link) {
-      const { address, title } = item.link;
+      const { address, title, reports } = item.link;
+      const cantOpenNotice =
+        options.t && options.clock
+          ? formatLinkReports(
+              options.t,
+              formats(options.clock.locale, options.clock.timeZone),
+              reports,
+            )
+          : undefined;
       return {
         id: item.id,
         spaceId: task.space.id,
@@ -1672,6 +1708,7 @@ export function deliverableFiles(
         summary: item.summary ?? "",
         host: URL.parse(address)?.host,
         url: address,
+        cantOpenNotice,
       };
     }
     const kind = fileNameKind(item.title);

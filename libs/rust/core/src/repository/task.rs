@@ -18,7 +18,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::folded_condition;
-use super::member::{readable_spaces_subquery, reader_active_spaces};
+use super::member::{readable_spaces_subquery, reader_spaces_within};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
     held_void_scope,
@@ -27,7 +27,7 @@ use super::space::addressable_space;
 use super::task_snapshot::{SnapshotTimes, holding_from, not_superseded_not_me};
 use super::{
     DepartureSpaces, NameKind, RESULT_BATCH, SearchNameRepository, TaskBlockerRepository,
-    TaskKnowledgeRepository,
+    TaskGoalHistoryRepository, TaskKnowledgeRepository,
 };
 use crate::StoredReason;
 use crate::domain::id::decode_task_id;
@@ -59,6 +59,8 @@ pub(crate) struct NamespaceTaskAfter {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct NamespaceTaskQuery<'a> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub tenant_id: &'a str,
     pub person_id: &'a str,
     pub agent_id: Option<Uuid>,
@@ -87,6 +89,8 @@ pub(crate) struct NewsTasks<'a> {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct TaskRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
     #[builder(default = None)]
     pub snapshot: Option<TaskSnapshot>,
@@ -787,6 +791,13 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .await
     }
 
+    pub async fn by_random_ids_in_tenants(&self, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.query()
+            .filter(Column::RandomId.is_in(ids.iter().copied()))
+            .all(self.connection)
+            .await
+    }
+
     pub async fn by_random_ids(&self, space: &str, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
         let ids = super::unique_uuids(ids);
         let space = stored_id(space);
@@ -1374,6 +1385,12 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
             .build()
             .delete_for_task(id)
             .await?;
+        TaskGoalHistoryRepository::builder()
+            .connection(self.connection)
+            .tenant_id(tenant_id)
+            .build()
+            .delete_for_task(id)
+            .await?;
         TaskKnowledgeRepository::builder()
             .connection(self.connection)
             .tenant_id(tenant_id)
@@ -1407,7 +1424,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         let Some(random_id) = decode_task_id(task_id) else {
             return Ok(None);
         };
-        let row = visible_task_query(tenant, reader)
+        let row = visible_task_query(tenant, reader, self.token_space)
             .filter(Column::RandomId.eq(random_id))
             .one(self.connection)
             .await?;
@@ -1420,7 +1437,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         reader: Uuid,
         number: i64,
     ) -> Result<Vec<(Model, space::Model)>, DbErr> {
-        let rows = visible_task_query(tenant, reader)
+        let rows = visible_task_query(tenant, reader, self.token_space)
             .filter(Column::Number.eq(number))
             .limit(2)
             .all(self.connection)
@@ -1440,7 +1457,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         if agents.is_empty() {
             return Ok(HashMap::new());
         }
-        let rows = visible_task_query(tenant, reader)
+        let rows = visible_task_query(tenant, reader, self.token_space)
             .filter(
                 Condition::any()
                     .add(Column::Holder.is_in(agents.iter().copied()))
@@ -1470,7 +1487,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         reader: Uuid,
         agent: Uuid,
     ) -> Result<Option<(Model, space::Model)>, DbErr> {
-        let row = visible_task_query(tenant, reader)
+        let row = visible_task_query(tenant, reader, self.token_space)
             .filter(agent_task_condition(agent))
             .filter(Column::State.is_in(["working", "waiting"]))
             .order_by_desc(Column::LastActivityAt)
@@ -1493,7 +1510,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
                 1,
             )
             .finally(0);
-        let row = visible_task_query(tenant, reader)
+        let row = visible_task_query(tenant, reader, self.token_space)
             .filter(agent_task_condition(agent))
             .filter(Column::State.is_in(["working", "waiting", "done", "failed", "canceled"]))
             .order_by(
@@ -1512,11 +1529,15 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 }
 
-fn visible_task_query(tenant: Uuid, reader: Uuid) -> sea_orm::SelectTwo<Entity, space::Entity> {
+fn visible_task_query(
+    tenant: Uuid,
+    reader: Uuid,
+    token_space: Option<Uuid>,
+) -> sea_orm::SelectTwo<Entity, space::Entity> {
     Entity::find()
         .find_also_related(space::Entity)
         .filter(space::Column::TenantId.eq(tenant))
-        .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+        .filter(Column::SpaceId.in_subquery(reader_spaces_within(reader, token_space)))
 }
 
 fn agent_task_condition(agent: Uuid) -> Condition {
@@ -1821,9 +1842,11 @@ fn namespace_query(select: Select<Entity>, query: &NamespaceTaskQuery<'_>) -> Se
     let select = select
         .join(JoinType::InnerJoin, Relation::Space.def())
         .filter(space::Column::TenantId.eq(stored_id(query.tenant_id)))
-        .filter(
-            Column::SpaceId.in_subquery(readable_spaces_subquery(query.person_id, query.agent_id)),
-        )
+        .filter(Column::SpaceId.in_subquery(readable_spaces_subquery(
+            query.person_id,
+            query.agent_id,
+            query.token_space,
+        )))
         .filter(Column::PersonId.eq(stored_id(query.person_id)));
     let mut open = Condition::all().add(Column::State.is_in(["working", "waiting"]));
     if let Some(holder) = query.holder {
@@ -2004,6 +2027,17 @@ fn group_expression() -> SimpleExpr {
     )
     .finally(Expr::col(Column::State))
     .into()
+}
+
+impl<C: ConnectionTrait> TaskRepository<'_, C> {
+    pub async fn under_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        self.query()
+            .filter(Column::GoalId.eq(goal))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
 }
 
 struct WebGroupCtx<'a> {

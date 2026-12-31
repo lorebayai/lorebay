@@ -473,7 +473,7 @@ async fn preview_lowered_space(
             write,
             tenant,
             (person_id, readable),
-            (space_id, AgentMembershipEffect::Keep),
+            (space_id, AgentMembershipEffect::Keep, None),
             now,
         )
         .await

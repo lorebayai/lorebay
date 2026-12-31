@@ -16,6 +16,7 @@ pub struct Model {
     pub space_id: Uuid,
     pub task_id: Option<Uuid>,
     pub goal_id: Option<Uuid>,
+    pub knowledge_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_agent_file_version_file_id_version_number_key")]
     pub file_id: Uuid,
     #[sea_orm(unique_key = "space_agent_file_version_file_id_version_number_key")]
@@ -48,6 +49,8 @@ pub struct Model {
     pub created_at: Option<DateTimeWithTimeZone>,
     pub completed_at: Option<DateTimeWithTimeZone>,
     pub refused_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub chosen_name: Option<String>,
     pub scanned: Option<bool>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub text_storage_key: Option<String>,
@@ -78,6 +81,14 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
+    SpaceAgentFile3,
+    #[sea_orm(
+        belongs_to = "super::space_agent_file::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::KnowledgeId, Column::FileId)",
+        to = "(super::space_agent_file::Column::TenantId, super::space_agent_file::Column::SpaceId, super::space_agent_file::Column::KnowledgeId, super::space_agent_file::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
     SpaceAgentFile2,
     #[sea_orm(
         belongs_to = "super::space_agent_file::Entity",
@@ -89,6 +100,14 @@ pub enum Relation {
     SpaceAgentFile1,
     #[sea_orm(has_many = "super::space_file_text::Entity")]
     SpaceFileText,
+    #[sea_orm(
+        belongs_to = "super::space_knowledge::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::KnowledgeId)",
+        to = "(super::space_knowledge::Column::TenantId, super::space_knowledge::Column::SpaceId, super::space_knowledge::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceKnowledge,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::DeletedBy)",
@@ -118,6 +137,12 @@ pub enum Relation {
 impl Related<super::space_file_text::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceFileText.def()
+    }
+}
+
+impl Related<super::space_knowledge::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledge.def()
     }
 }
 

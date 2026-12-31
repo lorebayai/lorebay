@@ -173,6 +173,15 @@
   background: var(--color-surface-raised);
 }
 
+.overlay
+  .footer:has(> :is(button, a) + :is(button, a)):not(
+    :has(> :is(button, a) ~ :is(button, a) ~ :is(button, a))
+  )
+  > :is(button, a) {
+  flex: 1 1 0;
+  min-inline-size: 0;
+}
+
 .body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

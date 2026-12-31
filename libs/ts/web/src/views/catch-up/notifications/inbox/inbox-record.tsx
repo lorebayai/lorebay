@@ -439,6 +439,8 @@ export function InboxRecord({
           {current.fold.map((child) => {
             const outcome = view.outcomes[child.id];
             const error = view.errors?.[child.id];
+            const phoneLine =
+              (phone && error && view.shortErrors?.[child.id]) || error;
             return (
               <QueueRow
                 key={child.id}
@@ -449,7 +451,7 @@ export function InboxRecord({
                 when={child.age}
                 words={requestWords(t, child, undefined, phone)}
                 detail={
-                  error ??
+                  phoneLine ??
                   (outcome ? (
                     t("web.catchUp.inbox.outcomeSpaced", {
                       verb: verbLabel(t, outcome.verb),

@@ -51,6 +51,8 @@ export interface DiffViewProps {
   headingLevel?: 1 | 2 | 3;
   /** `legend` leaves the path, title and byline to the text around the diff. */
   header?: "full" | "legend";
+  /** Draws changed summary inline as the first line in the band instead of in the fields table. */
+  inlineSummary?: boolean;
   className?: string;
 }
 
@@ -150,6 +152,7 @@ export function DiffView({
   surface = "card",
   headingLevel = 1,
   header = "full",
+  inlineSummary = false,
   className,
 }: DiffViewProps) {
   const t = useTranslations();
@@ -174,9 +177,12 @@ export function DiffView({
   );
   const canStepEarlier = index > 0;
   const canStepLater = index + 1 < changes.length;
+  const showInlineSummary = Boolean(
+    inlineSummary && summary && summary.before !== summary.after,
+  );
   const fields = [
     ...(change.fields ?? []),
-    ...(summary
+    ...(summary && !showInlineSummary
       ? [{ label: t("ui.diffView.diffView.summary"), ...summary }]
       : []),
   ].filter((field) => field.before !== field.after);
@@ -222,21 +228,13 @@ export function DiffView({
     headingLevel === 1 ? 2 : headingLevel === 2 ? 3 : 4;
   const content = (
     <div className={styles.content}>
-      {layout !== "stacked" && (
+      {layout !== "stacked" && (header === "full" || notice) && (
         <header className={styles.header}>
-          <div className={styles.top} data-variant={header}>
-            {header === "full" && <p className={styles.path}>{path}</p>}
-            <span className={styles.legend} aria-hidden="true">
-              <span className={styles.addition}>
-                {t("ui.diffView.diffView.addedLabel")}
-              </span>
-              <span className={styles.removal}>
-                {t("ui.diffView.diffView.removedLabel")}
-              </span>
-            </span>
-          </div>
           {header === "full" && (
             <>
+              <div className={styles.top} data-variant={header}>
+                <p className={styles.path}>{path}</p>
+              </div>
               <div className={styles.title}>
                 <Heading>{title}</Heading>
                 {labels}
@@ -291,6 +289,15 @@ export function DiffView({
             </p>
           )}
         </header>
+      )}
+      {showInlineSummary && summary && (
+        <p className={styles.inlineSummary} dir="auto">
+          <FieldValue
+            label={t("ui.diffView.diffView.summary")}
+            before={summary.before}
+            after={summary.after}
+          />
+        </p>
       )}
       {fields.length > 0 && (
         <Fields

@@ -812,7 +812,8 @@ async fn insert_result_request(
     reviewer_id: Uuid,
     now: i64,
 ) -> Result<space_person_request::Model, TaskError> {
-    let row = new_result_request(write, caller, task, reviewer_id, now).await?;
+    let identifiers = next_identifiers(write, &task.space_id.to_string()).await?;
+    let row = new_result_request(caller, task, reviewer_id, now, identifiers)?;
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -821,14 +822,13 @@ async fn insert_result_request(
     Ok(row)
 }
 
-async fn new_result_request(
-    write: &Write<'_>,
+fn new_result_request(
     caller: &Caller,
     task: &space_task::Model,
     reviewer_id: Uuid,
     now: i64,
+    (number, link_token): (i64, String),
 ) -> Result<space_person_request::Model, TaskError> {
-    let (number, link_token) = next_identifiers(write, &task.space_id.to_string()).await?;
     Ok(space_person_request::Model {
         text_folded: String::new(),
         id: primary_key(),
@@ -878,6 +878,8 @@ async fn new_result_request(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         host_kind: None,
         host_target: None,
         host_target_kind: None,

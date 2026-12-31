@@ -4,14 +4,16 @@ use utoipa::openapi::OpenApi as Document;
 
 use super::{
     accounts, agents, authorization, bot_checks, cli_steps, confirmation_links, device_sign_in,
-    email_changes, people, person_sign_in, recovery_links, server_accounts, sessions, setup_links,
-    sign_in_attempts, step_ups, username, users,
+    email_changes, people, person_sign_in, personal_tokens, recovery_links, server_accounts,
+    sessions, setup_links, sign_in_attempts, step_ups, username, users,
 };
 use crate::me::{self, namespaces};
 
 #[derive(OpenApi)]
 #[openapi(
     paths(
+        personal_tokens::create,
+        personal_tokens::revoke,
         namespaces::list,
         users::list,
         setup_links::accept,
