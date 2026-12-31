@@ -7106,7 +7106,7 @@ class HookLimitsTest(unittest.TestCase):
         _test_server_urls.clear()
 
     def test_claim_lease_three_minutes_renews_every_30s_for_20_minutes(self):
-        t0 = 1_800_000_000.0
+        t0 = 2_000_000_000.0
         mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_3m", "sign_in_id": "sign-in-1", "generation": 1})
         renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapsed": False}})
         disc = lambda api, _c: (200, {"bases": {"api": api}, "limits": {"claim_lease": "3m"}})
@@ -7136,7 +7136,7 @@ class HookLimitsTest(unittest.TestCase):
             self.assertIn("t-1", _read_settled_state(sessions_path)["sessions"]["s1"]["tasks"])
 
     def test_hook_limits_pace_refresh_and_circuit(self):
-        t0 = 1_800_000_000.0
+        t0 = 2_000_000_000.0
         fail_mode = [False]
         limits = {"claim_lease": "30m", "hook": {"reminder_every": "10m", "pause_after_failure": "15s", "refresh_every": "5m"}}
         disc = lambda api, _c: (200, {"bases": {"api": api}, "limits": limits})
@@ -7173,7 +7173,7 @@ class HookLimitsTest(unittest.TestCase):
             self.assertEqual(len(server.state["arrivals_requests"]), arrivals_after_fail + 1)
 
     def test_hook_limits_pace_stop_and_keep_other_server_cooldown(self):
-        t0 = 1_800_000_000.0
+        t0 = 2_000_000_000.0
         limits = {"hook": {"reminder_every": "10m", "pause_after_failure": "15s", "refresh_every": "5m"}}
         disc = lambda api, _c: (200, {"bases": {"api": api}, "limits": limits})
         with _fake_server_ctx(lambda *_: (200, {}), discovery_responder=disc) as server, _hook_tmpdir() as tmp:
@@ -7198,8 +7198,8 @@ class HookLimitsTest(unittest.TestCase):
             reminders = _read_settled_state(sessions_path)["stop_reminders"]
             self.assertEqual(reminders.get(f"{other_url}|t-other"), t0 - 700.0)
 
-    def test_legacy_cache_discovery_only_pass_and_missing_limits(self):
-        t0 = 1_800_000_000.0
+    def test_legacy_cache_discovery_only_pass(self):
+        t0 = 2_000_000_000.0
         mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_leg", "sign_in_id": "sign-in-1", "generation": 1})
         renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapsed": False}})
         release = threading.Event()
@@ -7237,7 +7237,7 @@ class HookLimitsTest(unittest.TestCase):
             self.assertEqual(len(server.state["discovery_requests"]), 1)
 
     def test_missing_or_zero_limits_and_oauth_fallback_keep_defaults(self):
-        t0 = 1_800_000_000.0
+        t0 = 2_000_000_000.0
         mint = lambda _a, _b, _c: (200, {"renewal_token": "lbr_def", "sign_in_id": "sign-in-1", "generation": 1})
         renew = lambda _a, body, _h, _c: (200, {"task_id": body["task_id"], "state": "working", "claim": {"lapsed": False}})
         mode = ["none"]
