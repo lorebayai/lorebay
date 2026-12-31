@@ -1150,7 +1150,7 @@ export function FocusedReview({
         >
           <Cover
             variant="entry"
-            title=""
+            title={typeof title === "string" ? title : entryTitle}
             titleNode={<Heading {...headingProps}>{title}</Heading>}
             hue={hue}
             phoneBack={phoneBack}
