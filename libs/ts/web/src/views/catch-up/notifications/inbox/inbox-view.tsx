@@ -1780,6 +1780,8 @@ function InboxContent(projection: InboxViewProps) {
               id: key,
               text,
               title:
+                loading ||
+                listError ||
                 (view.closed?.id === requestId &&
                   view.closed.reason === "no-access") ||
                 (spaceId && view.canReadSpace?.({ id: spaceId }) === false)

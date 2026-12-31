@@ -1363,10 +1363,12 @@ export function InboxClient({
     (focusedRelayed?.item.not_me?.operation === "not_me_request"
       ? focusedRelayed.item.not_me.request.id
       : undefined);
+  // The frame's spaces are only as new as the page; an Inbox read can learn of a lost one first.
   const canReadSpace = (space: { id: string } | null) =>
     space === null ||
     (permissions.has("read_content") &&
-      (!spacesComplete || frame.spaces.some(({ id }) => id === space.id)));
+      (!spacesComplete || frame.spaces.some(({ id }) => id === space.id)) &&
+      (current.readableSpaces?.includes(space.id) ?? true));
   const latestHold = (requestId: string) =>
     Object.values(holds).reduce<HoldRecord | undefined>(
       (best, e) =>

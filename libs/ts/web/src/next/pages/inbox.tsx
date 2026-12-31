@@ -16,7 +16,11 @@ import {
 } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
-import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
+import {
+  readAllSpaces,
+  readFrameProjection,
+  readFrameTimeZone,
+} from "../../server/frame";
 import { isInboxScopeDenial, readInboxAccess } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import {
@@ -130,6 +134,11 @@ async function inboxPage(query: Search) {
     readFrameProjection(),
     readFrameTimeZone(),
   ]);
+  // Without the frame's spaces, only this list says which one the reader has lost.
+  const readableSpaces =
+    !spacesComplete && namespace.permissions.has("read_content")
+      ? (await readAllSpaces(namespace.id)).map(({ id }) => id)
+      : undefined;
   return {
     kind: "ready" as const,
     scope: {
@@ -138,7 +147,7 @@ async function inboxPage(query: Search) {
       viewer: viewer.userId,
     },
     reader: namespace.person_id,
-    data,
+    data: { ...data, readableSpaces },
     frame,
     spacesComplete,
     displayTimeZone,
