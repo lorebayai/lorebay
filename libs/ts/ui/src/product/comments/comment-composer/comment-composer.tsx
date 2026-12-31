@@ -705,7 +705,7 @@ export function ComposerForm({
                 }}
                 placeholder={fieldPlaceholder}
                 aria-label={basePlaceholder}
-                aria-describedby={hintId}
+                aria-describedby={showFooter || error ? hintId : undefined}
                 onFocus={() => {
                   setFocused(true);
                 }}
@@ -929,9 +929,6 @@ export function ComposerForm({
               </Button>
             )}
         </div>
-      )}
-      {!showFooter && (
-        <VisuallyHidden id={hintId}>{basePlaceholder}</VisuallyHidden>
       )}
       <VisuallyHidden role="status">
         {status === "sent"

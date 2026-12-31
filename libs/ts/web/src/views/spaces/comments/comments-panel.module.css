@@ -154,11 +154,6 @@
   overscroll-behavior: contain;
 }
 
-.phoneClose.phoneClose {
-  min-inline-size: var(--space-target-touch);
-  min-block-size: var(--space-target-touch);
-}
-
 .stateStream {
   min-inline-size: 0;
   overflow-y: auto;

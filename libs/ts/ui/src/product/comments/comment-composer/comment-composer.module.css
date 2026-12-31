@@ -114,6 +114,12 @@
   border-color: var(--color-danger);
 }
 
+.box[data-invalid]:focus-within {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 var(--input-focus-size)
+    var(--textarea-invalid-focus-background-color);
+}
+
 .box[data-readonly] {
   border-color: var(--color-outline-strong);
   border-style: dashed;
@@ -175,6 +181,10 @@
 
 .box .field:focus {
   border-color: transparent;
+  box-shadow: none;
+}
+
+.box .field[aria-invalid="true"]:focus {
   box-shadow: none;
 }
 
@@ -571,6 +581,10 @@
   padding-block: 10px;
   font: var(--type-body-lg);
   line-height: 1.45;
+}
+
+.composer[data-variant="docked"] .box .mirror {
+  padding-block: 9px;
 }
 
 .mentionPill {

@@ -1158,10 +1158,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   const hasEndSpace = endRows.length > 0;
   const hasJoinPrompt = Boolean(joinRow);
 
-  const quietRow = thresholdRows.find(
-    (row) =>
-      typeof row.label === "string" && /quiet|silence|risk/iu.test(row.label),
-  );
+  const quietRow = thresholdRows.find((row) => row.id === "silence");
   const summaryRow = quietRow ?? thresholdRows[0];
   const goalSummary =
     summaryRow &&

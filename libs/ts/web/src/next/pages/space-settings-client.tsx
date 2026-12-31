@@ -428,7 +428,7 @@ export function SpaceSettingsClient({
       ...patch,
     });
     setPending({ kind: mode, id: rowId });
-    if (mode === "edit") {
+    if (mode === "edit" || edit === rowId) {
       setEditError(undefined);
     }
     setRefusal(undefined);
