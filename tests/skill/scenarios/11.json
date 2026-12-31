@@ -1,7 +1,7 @@
 {
   "number": 11,
   "name": "Propose only after confirmation",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

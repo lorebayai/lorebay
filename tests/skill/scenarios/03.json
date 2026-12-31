@@ -1,7 +1,7 @@
 {
   "number": 3,
   "name": "A held task stays with its agent",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner",
     "same_person": "Other harness acting for that same person"
