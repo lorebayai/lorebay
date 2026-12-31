@@ -87,6 +87,10 @@
   column-gap: var(--space-sm);
 }
 
+.title[data-with-face] > span:last-child {
+  align-self: center;
+}
+
 .face {
   display: inline-flex;
   width: var(--confirm-dialog-question-size);
@@ -941,6 +945,16 @@
     min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 *
       var(--space-gutter-phone)
   );
+}
+
+.content[data-loss-rows][data-presentation="sheet"]::before {
+  margin-block-end: var(--space-lg);
+}
+
+.content[data-loss-rows][data-presentation="sheet"]
+  > .sheetDetailsTrigger
+  ~ .actions {
+  margin-block-start: var(--space-xs);
 }
 
 .content[data-loss-rows] > .details {
