@@ -1,3 +1,5 @@
+import { expect, waitFor } from "storybook/test";
+
 import { requiredFixture } from "./required-fixture";
 
 export async function readToEnd(view: {
@@ -7,11 +9,15 @@ export async function readToEnd(view: {
   ) => Promise<HTMLElement>;
 }) {
   const label = await view.findByText("End of the text", { exact: true });
-  requiredFixture(
+  const marker = requiredFixture(
     label.closest('[role="note"]'),
     "End of the text",
-  ).scrollIntoView({
-    block: "center",
-    behavior: "instant",
-  });
+  );
+  marker.scrollIntoView({ block: "center", behavior: "instant" });
+  await waitFor(
+    async () => {
+      await expect(marker).toHaveAttribute("data-read-state", "read");
+    },
+    { timeout: 60_000 },
+  );
 }

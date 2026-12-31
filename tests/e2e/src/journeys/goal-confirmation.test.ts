@@ -174,7 +174,7 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
       ...inSpace,
     ),
   );
-  await inbox.revealAndDecide("Approve");
+  if (!test.needs("surface.live")) await inbox.revealAndDecide("Approve");
   await expect(
     pane.getByText(`Out of date · ${goal.key} is at terms v3`, {
       exact: true,

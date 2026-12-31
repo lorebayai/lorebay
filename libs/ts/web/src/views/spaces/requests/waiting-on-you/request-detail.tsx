@@ -809,8 +809,15 @@ export function RequestDetail({
     );
   // An Approval's action is approved as written, so a long value in it wraps.
   const wrapValues = Boolean(request.approval);
+  const showOfferNote = Boolean(
+    isQuestionCard &&
+    !closed &&
+    !(phone && isTrueAnswer && outcome) &&
+    request.optionOnly &&
+    request.why,
+  );
   const why = request.why && (
-    <p className={css.subdued} dir="auto">
+    <p className={showOfferNote ? css.offerNote : css.subdued} dir="auto">
       {isolateValues(request.why)}
     </p>
   );
@@ -835,7 +842,7 @@ export function RequestDetail({
         <LtrValue>{currentReceipt?.when ?? request.age}</LtrValue>
         {request.note && ` · ${request.note}`}
       </p>
-      {why}
+      {!showOfferNote && why}
       {isQuestionCard && !receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
           {request.ifNoAnswerBy
@@ -1110,6 +1117,7 @@ export function RequestDetail({
           ) : (
             <>
               {request.movedReason && <Notice>{request.movedReason}</Notice>}
+              {showOfferNote && why}
               {isQuestionCard && detailsDisclosure}
               {inlineDesktopQuestionActions && (
                 <div className={css.inlineQuestionActions}>

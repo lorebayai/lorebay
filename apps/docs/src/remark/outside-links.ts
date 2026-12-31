@@ -8,7 +8,7 @@ export interface OutsideLinksOptions {
   githubBaseUrl: string;
 }
 
-const SCHEME_OR_ROOT_RE = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|\/|#)/;
+export const SCHEME_OR_ROOT_RE = /^(?:[a-zA-Z][a-zA-Z0-9+.-]*:|\/\/|\/|#)/;
 
 /** Rewrites a relative Markdown URL that leaves `docsDir` to its GitHub URL, or returns `null`. */
 export function rewriteOutsideUrl(

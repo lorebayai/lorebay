@@ -628,6 +628,7 @@ function resultText(
   t: Translate,
   result: TaskResult | null,
   clock?: TaskClock,
+  checks: "full" | "summary" = "full",
 ) {
   if (!result) return undefined;
   const sections: string[] = [];
@@ -660,11 +661,22 @@ function resultText(
       `## ${t("web.tasks.taskPage.sectionDecisions")}\n\n${result.decisions.map((item) => formatDecision(t, item)).join("\n")}`,
     );
   }
-  const verified = result.verified.filter((item) => !item.evidence_tombstone);
+  const verified =
+    checks === "summary"
+      ? result.verified
+      : result.verified.filter((item) => !item.evidence_tombstone);
   if (verified.length > 0) {
     const count = result.verified_count ? `${result.verified_count}\n\n` : "";
+    const lines = verified.map((item) =>
+      checks === "summary"
+        ? t("web.tasks.taskPage.verifiedItemSummary", {
+            what: item.what,
+            stateLine: item.state_line,
+          })
+        : formatVerified(t, item, clock),
+    );
     sections.push(
-      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${verified.map((item) => formatVerified(t, item, clock)).join("\n")}`,
+      `## ${t("web.tasks.taskPage.sectionVerified")}\n\n${count}${lines.join("\n")}`,
     );
   }
   if (result.open.length > 0) {
@@ -725,10 +737,10 @@ function deliveredText(
       deliverables: result.deliverables.filter(
         (item) => "link" in item && Boolean(item.link),
       ),
-      verified: result.verified.filter((item) => !item.evidence_tombstone),
       open: result.open.filter((_, index) => !placedNotes?.has(index)),
     },
     clock,
+    "summary",
   );
 }
 
@@ -737,7 +749,7 @@ function deliveredNotices(
   result: TaskResult,
   clock: TaskClock,
 ): string[] {
-  const deliverables = result.deliverables
+  return result.deliverables
     .filter(
       (item): item is Extract<typeof item, { tombstone: string }> =>
         "tombstone" in item && item.role === "link",
@@ -747,10 +759,6 @@ function deliveredNotices(
         `${item.key} ${item.name} — ${fileTombstoneText(t, item, clock)}`,
       ),
     );
-  const verified = result.verified
-    .filter((item) => Boolean(item.evidence_tombstone))
-    .map((item) => formatVerified(t, item, clock).replace(/^- /u, ""));
-  return [...deliverables, ...verified];
 }
 
 /** Where a task's linked records live; a record with no address is drawn without one. */

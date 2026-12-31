@@ -20,6 +20,11 @@ function extractText(node: PhrasingContent | RootContent): string {
   return "";
 }
 
+/** Parses `markdown` as CommonMark with GFM. */
+export function parseMarkdown(markdown: string): Root {
+  return parser.parse(markdown);
+}
+
 /** Returns true when `node` is a paragraph opening with strong text `Applies to:`. */
 export function isAppliesToParagraph(node: RootContent): boolean {
   if (node.type !== "paragraph") return false;
@@ -28,9 +33,24 @@ export function isAppliesToParagraph(node: RootContent): boolean {
   return extractText(first).trim() === "Applies to:";
 }
 
+/** Returns the trimmed `**Applies to:**` text when present, or `undefined`. */
+export function appliesTo(source: string | Root): string | undefined {
+  const tree = typeof source === "string" ? parser.parse(source) : source;
+  for (const node of tree.children) {
+    if (!isAppliesToParagraph(node)) continue;
+    const value = extractText(node)
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice("Applies to:".length)
+      .trim();
+    return value || undefined;
+  }
+  return undefined;
+}
+
 /** Returns the first sentence of the first body paragraph after `# Heading`, skipping Applies-to. */
-export function firstSentence(markdown: string): string | undefined {
-  const tree: Root = parser.parse(markdown);
+export function firstSentence(source: string | Root): string | undefined {
+  const tree = typeof source === "string" ? parser.parse(source) : source;
   const h1Index = tree.children.findIndex(
     (node) => node.type === "heading" && node.depth === 1,
   );

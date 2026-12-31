@@ -491,7 +491,11 @@ export const ClosedWithdrawnNamed: Story = {
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, false);
     await expect(
-      await canvas.findByText(/Harbor withdrew this question\./i),
+      await canvas.findByText(
+        (_content, element) =>
+          element?.getAttribute("role") === "status" &&
+          /Harbor withdrew this question\./i.test(element.textContent),
+      ),
     ).toBeVisible();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
@@ -509,7 +513,11 @@ export const ClosedWithdrawnNamedPhone: Story = {
   play: async ({ canvasElement, canvas }) => {
     await typeThenClose(canvasElement, true);
     await expect(
-      await canvas.findByText(/Harbor withdrew this question\./i),
+      await canvas.findByText(
+        (_content, element) =>
+          element?.getAttribute("role") === "status" &&
+          /Harbor withdrew this question\./i.test(element.textContent),
+      ),
     ).toBeVisible();
     await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
   },

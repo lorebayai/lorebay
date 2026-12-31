@@ -180,7 +180,7 @@ export function WaitingList({
       >
         {control ? (
           <div className={css.resolvedHeadRow}>
-            <AccordionHeader>
+            <AccordionHeader render={<h2 />}>
               <AccordionTrigger className={css.resolvedHead}>
                 {title}
                 {count !== undefined && (
@@ -191,7 +191,7 @@ export function WaitingList({
             {control}
           </div>
         ) : (
-          <AccordionHeader>
+          <AccordionHeader render={<h2 />}>
             <AccordionTrigger className={css.resolvedHead}>
               {title}
               <span className={css.headCount}>{count}</span>

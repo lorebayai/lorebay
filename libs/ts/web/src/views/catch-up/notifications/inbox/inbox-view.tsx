@@ -254,6 +254,7 @@ type Written = {
   text: string;
   proposalId?: string;
   selectedId: string | null;
+  spaceId?: string;
   /** While its send or retry is open, it may still be recorded. */
   sent?: boolean;
 };
@@ -627,7 +628,10 @@ function InboxContent(projection: InboxViewProps) {
   const sendOpen = (requestId: string, proposalId: string) =>
     busy.has(viewStateKey(requestId, proposalId)) ||
     projection.lostReplies?.has(requestId);
-  const declineReasons = (requestId: string): DeclineReasons => ({
+  const declineReasons = ({
+    id: requestId,
+    target: { spaceId },
+  }: Request): DeclineReasons => ({
     entries: Object.entries(written).flatMap(
       ([key, { proposalId, selectedId, text, sent, ...entry }]) =>
         proposalId && entry.requestId === requestId
@@ -652,7 +656,7 @@ function InboxContent(projection: InboxViewProps) {
         projection.onSelect(projection.selected);
       setWritten((prior) => ({
         ...prior,
-        [key]: { ...value, requestId, proposalId },
+        [key]: { ...value, requestId, proposalId, spaceId },
       }));
       setWrittenTitles((prior) => ({ ...prior, [key]: title }));
     },
@@ -1563,14 +1567,19 @@ function InboxContent(projection: InboxViewProps) {
               section: tab === "all" ? "all" : "queue",
             },
           );
-        setWritten((prior) => ({
-          ...prior,
-          [id]: { requestId: id, selectedId: null, text },
-        }));
         const source =
           current?.id === id
             ? current
             : current?.fold?.find((child) => child.id === id);
+        setWritten((prior) => ({
+          ...prior,
+          [id]: {
+            requestId: id,
+            selectedId: null,
+            text,
+            spaceId: source?.target.spaceId,
+          },
+        }));
         if (text.trim() && source) {
           const label = requestWords(t, source);
           if (label)
@@ -1705,6 +1714,12 @@ function InboxContent(projection: InboxViewProps) {
       : undefined;
   const closedPane =
     view.closed && view.closed.id === currentId ? view.closed : undefined;
+  // A card that left the list stays beside it; a phone's may sit behind a shut sheet.
+  const keptBeside =
+    !phone &&
+    view.selected?.section === "queue" &&
+    !selectedRow &&
+    currentId !== undefined;
   const pane = currentId && (
     <InboxPane
       phone={phone}
@@ -1760,11 +1775,10 @@ function InboxContent(projection: InboxViewProps) {
       allRows.flatMap(({ request }) => (request ? [request] : [])),
     ),
   ]);
-  const authorizedIds = new Set(inboxRequests(view).map(({ id }) => id));
   // An activity's record shows no words, so only the request's own record takes them off this list.
   const paneRequestId = paneRecordId && paneRequest?.id;
   const leftList = Object.entries(written).flatMap(
-    ([key, { requestId, proposalId, sent, text }]) =>
+    ([key, { requestId, proposalId, spaceId, sent, text }]) =>
       text.trim() &&
       !openIds.has(requestId) &&
       paneRequestId !== requestId &&
@@ -1777,9 +1791,13 @@ function InboxContent(projection: InboxViewProps) {
               id: key,
               text,
               title:
-                authorizedIds.has(requestId) && view.closed?.id !== requestId
-                  ? writtenTitles[key]
-                  : undefined,
+                loading ||
+                listError ||
+                (view.closed?.id === requestId &&
+                  view.closed.reason === "no-access") ||
+                (spaceId && view.canReadSpace?.({ id: spaceId }) === false)
+                  ? undefined
+                  : writtenTitles[key],
             },
           ]
         : [],
@@ -2180,10 +2198,11 @@ function InboxContent(projection: InboxViewProps) {
                             ) : view.count ? null : view.emptyCard &&
                               !(view.emptyCardIsOffer && also.length) &&
                               !(
-                                pickedAlso && view.emptyCardSaysNothingWaiting
+                                (pickedAlso || keptBeside) &&
+                                view.emptyCardSaysNothingWaiting
                               ) ? (
                               view.emptyCard
-                            ) : showEmptyState ? (
+                            ) : showEmptyState && !keptBeside ? (
                               <div className={css.emptyCenter}>
                                 {emptyBlock}
                               </div>

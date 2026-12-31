@@ -22,7 +22,7 @@ under `ext/tenants/<tenant_id>/`. The Host authorizes access and owns the file m
 `run()` parses `serve`, `allowlist add|remove <address>`,
 `rotate-signing-key`, `restore hold|status|release <hold_id>`,
 `account export|close`, `email test --to <address>`, `message send`,
-`org owner` or `act finish|cancel|list`
+`org owner|delete` or `act finish|cancel|list`
 ([operator commands](../../../docs/operator.md)) unless
 `.command(ServerCommand)` is set. `try_parse_from` returns clap errors.
 `sign_in.advanced.operator_wait` sets the wait for every waiting operator act.
