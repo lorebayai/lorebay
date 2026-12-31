@@ -202,6 +202,11 @@ export const ComposingAtNameLimit: Story = {
       fireEvent.input(name, { target: { value: prefix + "研究" } }),
     ]);
     await expect(name).toHaveValue(prefix + "研");
+
+    const shorter = "𠀀".repeat(98);
+    await fireEvent.input(name, { target: { value: shorter + "👩👨" } });
+    await fireEvent.input(name, { target: { value: shorter + "👩‍👨" } });
+    await expect(name).toHaveValue(shorter + "👩👨");
   },
 };
 
