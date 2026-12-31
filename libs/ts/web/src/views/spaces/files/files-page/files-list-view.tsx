@@ -1101,7 +1101,9 @@ export function FilesListView(props: FilesListViewProps) {
                   {item.toReview ? (
                     <StatusMarks toReview warnings={[]} />
                   ) : (
-                    <span className={css.statusLine}>{item.age}</span>
+                    !item.cantOpen && (
+                      <span className={css.statusLine}>{item.age}</span>
+                    )
                   )}
                 </span>
                 {(Boolean(item.cantOpen) || item.warnings.length > 0) && (
