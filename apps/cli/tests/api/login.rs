@@ -229,7 +229,12 @@ async fn login_ends_only_replaced_sign_in() {
         .collect();
     assert_eq!(deletes.len(), 1);
     assert_eq!(
-        deletes[0].headers.get("authorization").unwrap().to_str().unwrap(),
+        deletes[0]
+            .headers
+            .get("authorization")
+            .unwrap()
+            .to_str()
+            .unwrap(),
         "Bearer fake-access-token"
     );
     let saved: Value =
@@ -237,7 +242,11 @@ async fn login_ends_only_replaced_sign_in() {
             .unwrap();
     let sign_ins = saved["sign_ins"].as_array().unwrap();
     assert_eq!(sign_ins.len(), 2);
-    assert!(sign_ins.iter().any(|entry| entry["access_token"] == "personal-access-token"));
+    assert!(
+        sign_ins
+            .iter()
+            .any(|entry| entry["access_token"] == "personal-access-token")
+    );
 }
 
 #[tokio::test]

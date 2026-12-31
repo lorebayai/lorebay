@@ -4,7 +4,7 @@ use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
@@ -136,7 +136,7 @@ async fn knowledge_approve_applies_edits_to_a_reviewed_proposal() {
         .and(path(format!(
             "{ns_path}/spaces/{space}/knowledge/proposals/{prop_id}/approve"
         )))
-        .and(wiremock::matchers::body_partial_json(
+        .and(body_partial_json(
             json!({"edit": {"content": "Deployment checklist"}, "hash": "hash-1"}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))

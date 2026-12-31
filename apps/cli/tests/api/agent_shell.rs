@@ -9,7 +9,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command as TokioCommand;
 use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, header, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
@@ -551,14 +551,13 @@ async fn agent_shell_records_write_as_agent_when_person_is_signed_in() {
     );
     Mock::given(method("POST"))
         .and(path(format!("{space_path}/personal-context/proposals")))
-        .and(wiremock::matchers::header("authorization", "Bearer agent-tok"))
-        .and(wiremock::matchers::body_partial_json(
+        .and(header("authorization", "Bearer agent-tok"))
+        .and(body_partial_json(
             json!({"text": "Agent note", "revision": rev1}),
         ))
-        .respond_with(
-            ResponseTemplate::new(201)
-                .set_body_json(json!({"outcome": "done", "id": Uuid::now_v7(), "writer": {"name": "Harbor"}})),
-        )
+        .respond_with(ResponseTemplate::new(201).set_body_json(
+            json!({"outcome": "done", "id": Uuid::now_v7(), "writer": {"name": "Harbor"}}),
+        ))
         .expect(1)
         .mount(&fake.server)
         .await;

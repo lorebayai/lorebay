@@ -337,12 +337,19 @@ async fn agent_shell_token_create_waits_and_request_approve_prints_step_up_line(
         .mount(&fake.server)
         .await;
 
-    let asked = run_shell(&fake.home, &env, &["token", "create", "release-script", "--json"]).await;
+    let asked = run_shell(
+        &fake.home,
+        &env,
+        &["token", "create", "release-script", "--json"],
+    )
+    .await;
     assert_eq!(asked.status.code(), Some(5), "{asked:?}");
     assert_eq!(body(&asked)["outcome"], "waiting");
     assert_eq!(body(&asked)["request_id"], req_id);
 
-    let approve = fake.run(&["request", "approve", &req_id, "--no-wait"]).await;
+    let approve = fake
+        .run(&["request", "approve", &req_id, "--no-wait"])
+        .await;
     assert_eq!(approve.status.code(), Some(5), "{approve:?}");
     let stderr = String::from_utf8_lossy(&approve.stderr);
     assert!(stderr.contains(&step_up_detail), "{stderr}");

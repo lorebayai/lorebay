@@ -285,6 +285,27 @@ async fn context_json_error_includes_removed_and_never_echoes_secret() {
     );
 }
 
+async fn mount_context_replay_mock(fake: &FakeServer, ctx_path: &str, rev1: &str) {
+    let seen_keys = Arc::new(Mutex::new(HashSet::new()));
+    let rev1 = rev1.to_owned();
+    Mock::given(method("POST"))
+        .and(path(ctx_path))
+        .respond_with(move |req: &wiremock::Request| {
+            let key = req
+                .headers
+                .get("idempotency-key")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            let replayed = !key.is_empty() && !seen_keys.lock().unwrap().insert(key);
+            ResponseTemplate::new(200).set_body_json(json!({
+                "outcome": "done", "replayed": replayed, "revision": rev1, "text": "Private secret-marker-xyz"
+            }))
+        })
+        .mount(&fake.server)
+        .await;
+}
+
 #[tokio::test]
 async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
     let proxy = Proxy::start().await;
@@ -303,23 +324,7 @@ async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
             json!({"revision": rev1, "text": "Changed rerun"}),
         )
         .await;
-    let seen_keys = Arc::new(Mutex::new(HashSet::new()));
-    Mock::given(method("POST"))
-        .and(path(&ctx_path))
-        .respond_with(move |req: &wiremock::Request| {
-            let key = req
-                .headers
-                .get("idempotency-key")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or_default()
-                .to_owned();
-            let replayed = !key.is_empty() && !seen_keys.lock().unwrap().insert(key);
-            ResponseTemplate::new(200).set_body_json(json!({
-                "outcome": "done", "replayed": replayed, "revision": rev1, "text": "Private secret-marker-xyz"
-            }))
-        })
-        .mount(&proxy.server.server)
-        .await;
+    mount_context_replay_mock(&proxy.server, &ctx_path, &rev1).await;
 
     let secret_text = "Private secret-marker-xyz";
     let file_path = proxy.server.home.directory.path().join("secret-path.txt");
@@ -356,7 +361,7 @@ async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
     .await;
     let requests = proxy.requests.lock().await;
     assert_eq!(requests.len(), 6);
-    for pair in requests.chunks_exact(2) {
+    for pair in requests.as_chunks::<2>().0 {
         assert!(!pair[0]["key"].as_str().unwrap().is_empty());
         assert_eq!(pair[0]["key"], pair[1]["key"]);
     }

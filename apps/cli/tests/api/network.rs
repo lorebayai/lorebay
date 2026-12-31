@@ -15,7 +15,7 @@ use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
@@ -1653,7 +1653,12 @@ async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
     assert_eq!(requests.len(), 2);
     assert!(!requests[0]["key"].as_str().unwrap().is_empty());
     assert_eq!(requests[0]["key"], requests[1]["key"]);
-    assert!(requests[0]["body"].as_str().unwrap().contains("Final draft"));
+    assert!(
+        requests[0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("Final draft")
+    );
 }
 
 async fn mount_edited_proposal_approval(fake: &FakeServer) {
@@ -1673,13 +1678,12 @@ async fn mount_edited_proposal_approval(fake: &FakeServer) {
         .and(path(format!(
             "{space_path}/knowledge/proposals/{proposal_id}/approve"
         )))
-        .and(wiremock::matchers::body_partial_json(
+        .and(body_partial_json(
             json!({"edit": {"content": "Final draft"}, "hash": "hash-1"}),
         ))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"outcome": "done", "applied": {"edited_by": {"name": fake.username}}})),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"outcome": "done", "applied": {"edited_by": {"name": fake.username}}}),
+        ))
         .mount(&fake.server)
         .await;
 }

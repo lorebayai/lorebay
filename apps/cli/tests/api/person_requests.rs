@@ -4,7 +4,7 @@ use std::process::Stdio;
 use serde_json::{Value, json};
 use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
@@ -440,9 +440,7 @@ async fn mount_resolved_approval_reads(
     }
 }
 
-#[tokio::test]
-async fn decline_accepts_duplicate_short_link() {
-    let fake = FakeServer::start().await;
+async fn mount_duplicate_short_link(fake: &FakeServer) -> (String, String) {
     let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
     let (space_id, entry_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
     let short_link = format!("{}/k/abcd1234", fake.url);
@@ -471,6 +469,13 @@ async fn decline_accepts_duplicate_short_link() {
         }),
     )
     .await;
+    (ns_path, short_link)
+}
+
+#[tokio::test]
+async fn decline_accepts_duplicate_short_link() {
+    let fake = FakeServer::start().await;
+    let (ns_path, short_link) = mount_duplicate_short_link(&fake).await;
 
     for (target, expected_dup) in [
         (short_link.as_str(), "K-1"),
@@ -480,8 +485,10 @@ async fn decline_accepts_duplicate_short_link() {
         let prop_id = Uuid::now_v7().to_string();
         let hash = format!("hash-{prop_id}");
         Mock::given(method("POST"))
-            .and(path(format!("{ns_path}/spaces/team/knowledge/proposals/{prop_id}/decline")))
-            .and(wiremock::matchers::body_partial_json(
+            .and(path(format!(
+                "{ns_path}/spaces/team/knowledge/proposals/{prop_id}/decline"
+            )))
+            .and(body_partial_json(
                 json!({"hash": hash, "reason": "duplicate", "duplicate_of": expected_dup}),
             ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
@@ -494,11 +501,24 @@ async fn decline_accepts_duplicate_short_link() {
 
         let declined = fake
             .run(&[
-                "knowledge", "decline", &prop_id, "--space", "team", "--hash", &hash,
-                "--reason", "duplicate", "--duplicate-of", target, "--json",
+                "knowledge",
+                "decline",
+                &prop_id,
+                "--space",
+                "team",
+                "--hash",
+                &hash,
+                "--reason",
+                "duplicate",
+                "--duplicate-of",
+                target,
+                "--json",
             ])
             .await;
         assert_success(&declined);
-        assert_eq!(body(&declined)["proposals"][0]["decline_duplicate_of"]["key"], "K-1");
+        assert_eq!(
+            body(&declined)["proposals"][0]["decline_duplicate_of"]["key"],
+            "K-1"
+        );
     }
 }

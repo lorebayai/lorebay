@@ -3,6 +3,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Output;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -121,8 +123,7 @@ async fn run_writes_as_its_agent_and_saves_no_secret() {
 async fn person_only_commands_are_refused_for_run() {
     let fake = FakeServer::start().await;
     let payload = serde_json::to_string(&json!({"tenant_id": fake.namespace_id})).unwrap();
-    let claims =
-        base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, payload.as_bytes());
+    let claims = URL_SAFE_NO_PAD.encode(payload.as_bytes());
     fake.mount_json(
         "POST",
         "/api/oauth/token",

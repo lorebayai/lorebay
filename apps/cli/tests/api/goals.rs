@@ -4,7 +4,7 @@ use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
@@ -260,14 +260,13 @@ async fn goal_change_relay_infers_version_without_decision_controls() {
     )
     .await;
     Mock::given(method("POST"))
-        .and(path(format!("{ns_path}/spaces/team/goals/{goal_id}/approve")))
-        .and(wiremock::matchers::body_partial_json(
-            json!({"version": 1, "request": req_id}),
+        .and(path(format!(
+            "{ns_path}/spaces/team/goals/{goal_id}/approve"
+        )))
+        .and(body_partial_json(json!({"version": 1, "request": req_id})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"outcome": "done", "terms": {"version": 2}, "title": "Small launch"}),
         ))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"outcome": "done", "terms": {"version": 2}, "title": "Small launch"})),
-        )
         .expect(1)
         .mount(&fake.server)
         .await;
@@ -285,20 +284,15 @@ async fn goal_change_relay_infers_version_without_decision_controls() {
     assert_eq!(body(&approved)["title"], "Small launch");
 }
 
-#[tokio::test]
-async fn goal_decline_infers_change_version_while_offer_waits_on_another_member() {
-    let fake = FakeServer::start().await;
+async fn mount_goal_decline_offer(fake: &FakeServer) -> String {
     let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
-    let goal_id = Uuid::now_v7().to_string();
-    let req_id = Uuid::now_v7().to_string();
+    let (goal_id, req_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
     fake.mount_json(
         "GET",
         &format!("{ns_path}/spaces/team/goals/G-1"),
         200,
         json!({
-            "id": goal_id,
-            "key": "G-1",
-            "terms": {"version": 1},
+            "id": goal_id, "key": "G-1", "terms": {"version": 1},
             "waiting": [
                 {"kind": "ownership", "request": {"id": Uuid::now_v7(), "key": "R-1"}},
                 {"kind": "proposal", "request": {"id": req_id, "key": "R-2"}},
@@ -311,26 +305,31 @@ async fn goal_decline_infers_change_version_while_offer_waits_on_another_member(
         &format!("{ns_path}/spaces/team/requests/{req_id}"),
         200,
         json!({
-            "id": req_id,
-            "key": "R-2",
-            "kind": "proposal",
-            "status": "pending",
+            "id": req_id, "key": "R-2", "kind": "proposal", "status": "pending",
             "target": {"kind": "goal", "id": goal_id, "key": "G-1", "version": 1},
         }),
     )
     .await;
     Mock::given(method("POST"))
-        .and(path(format!("{ns_path}/spaces/team/goals/{goal_id}/decline")))
-        .and(wiremock::matchers::body_partial_json(
+        .and(path(format!(
+            "{ns_path}/spaces/team/goals/{goal_id}/decline"
+        )))
+        .and(body_partial_json(
             json!({"version": 1, "request": req_id, "reason": "Keep the current scope"}),
         ))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"outcome": "done", "changes_waiting": null, "waiting": [{"kind": "ownership"}]})),
-        )
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"outcome": "done", "changes_waiting": null, "waiting": [{"kind": "ownership"}]}),
+        ))
         .expect(1)
         .mount(&fake.server)
         .await;
+    req_id
+}
+
+#[tokio::test]
+async fn goal_decline_infers_change_version_while_offer_waits_on_another_member() {
+    let fake = FakeServer::start().await;
+    let req_id = mount_goal_decline_offer(&fake).await;
 
     assert_success(
         &fake
@@ -587,10 +586,10 @@ async fn goal_approval_refuses_a_replacement_with_the_same_version() {
     let fake = FakeServer::start().await;
     let (ns_path, goal_id, _req1, req2) = mount_replaced_goal_proposal(&fake).await;
     Mock::given(method("POST"))
-        .and(path(format!("{ns_path}/spaces/team/goals/{goal_id}/approve")))
-        .and(wiremock::matchers::body_partial_json(
-            json!({"version": 1, "request": req2}),
-        ))
+        .and(path(format!(
+            "{ns_path}/spaces/team/goals/{goal_id}/approve"
+        )))
+        .and(body_partial_json(json!({"version": 1, "request": req2})))
         .respond_with(
             ResponseTemplate::new(200)
                 .set_body_json(json!({"outcome": "done", "terms": {"version": 2}})),
@@ -605,14 +604,31 @@ async fn goal_approval_refuses_a_replacement_with_the_same_version() {
             .await,
     );
     let refused = fake
-        .run(&["goal", "approve", "G-1", "--space", "team", "--version", "1", "--json"])
+        .run(&[
+            "goal",
+            "approve",
+            "G-1",
+            "--space",
+            "team",
+            "--version",
+            "1",
+            "--json",
+        ])
         .await;
     assert_eq!(refused.status.code(), Some(2));
     let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
     let mark = problem["preview"]["approval_version"].as_str().unwrap();
     assert_success(
         &fake
-            .run(&["request", "approve", &req2, "--space", "team", "--version", mark])
+            .run(&[
+                "request",
+                "approve",
+                &req2,
+                "--space",
+                "team",
+                "--version",
+                mark,
+            ])
             .await,
     );
 }
