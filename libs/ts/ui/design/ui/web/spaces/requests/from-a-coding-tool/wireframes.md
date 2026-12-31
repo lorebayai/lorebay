@@ -440,13 +440,15 @@ Stories in Storybook, under Goal decision step-up
 ## Goal decision step-up: editing before approving
 
 When editing a pending goal proposal or proposed change, `Edit, then approve`
-sits inside the stacked sheet actions beside `Approve` and `Decline`. Editing
-opens the single-column edit form for the proposal fields; `Review edits` asks
-the server for the resulting difference, effects, terms and health preview, and
-`Approve with your edits` stays unavailable until the exact current draft has
-been reviewed. When edits are carried from off-page, a notice explains that
-they are pending and offers `Discard edits`, which restores the live unedited
-proposal without changing it.
+sits as a quiet link below the two-button `Approve` and `Decline` footer.
+Editing opens a compact single-column edit form with core fields visible first
+and secondary/unchanged sections (`Constraints`, `Budget`, `Checks`,
+`Ask-first gates`) folded behind disclosures with counts; `Review edits` asks
+the server for the resulting difference, effects, terms, title, and health
+preview, and `Approve with your edits` stays unavailable until the exact
+current draft has been reviewed. When edits are carried from off-page, a notice
+explains that they are pending and offers `Discard edits`, which restores the
+live unedited proposal without changing it.
 
 Stories in Storybook, under Goal decision step-up
 
@@ -454,8 +456,12 @@ Stories in Storybook, under Goal decision step-up
 - Carried edit clears step-up
 - Editing proposed change
 - Editing proposed change on a phone
+- Editing checks and gates open
+- Editing validation error
+- Edits discarded
 - Reviewed edit clears step-up
 - Reviewed edit requires step-up
+- Reviewed proposed goal edit
 - Editing proposed goal
 
 ## Request result changes, agent gone

@@ -246,6 +246,7 @@ export const sampleGoalCarriedEditClearsStepUp: GoalDecisionStepUpModel = {
 };
 
 export const sampleGoalEditClearsReview: StepUpEditReview = {
+  title: reviewRequests.goalChange.review.change.title,
   difference: ["Deadline: 2026-12-10 → 2026-12-20 · makes it easier"],
   effects: [],
   preview: {
@@ -265,7 +266,28 @@ export const sampleGoalEditClearsReview: StepUpEditReview = {
   edit_hash: "edit-clears-hash",
 };
 
+export const sampleGoalProposalEditReview: StepUpEditReview = {
+  title: "Q4 customer stories and FAQ",
+  difference: ["Title: Q4 customer stories and FAQ", "Due: 2026-12-20"],
+  effects: [],
+  preview: {
+    health: "proposed",
+    reason: "Waiting on approval",
+  },
+  terms: {
+    ...sampleProposalTerms,
+    deadline: "2026-12-20",
+    checks: sampleProposalTerms.checks.map((check) => ({
+      ...check,
+      state: "not_checked",
+    })),
+  },
+  requires_step_up: false,
+  edit_hash: "proposal-edit-hash",
+};
+
 export const sampleGoalEditRequiresReview: StepUpEditReview = {
+  title: reviewRequests.goalChange.review.change.title,
   difference: [
     "Deadline: 2026-12-10 → 2026-12-17 · makes it easier",
     "C-2: Every published quote matches the interview → Every published quote matches the signed interview notes · reworded · review it as making it easier",

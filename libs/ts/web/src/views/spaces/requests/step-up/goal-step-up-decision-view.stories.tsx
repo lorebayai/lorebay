@@ -14,6 +14,7 @@ import {
   sampleGoalDropStepUp,
   sampleGoalEditClearsReview,
   sampleGoalEditRequiresReview,
+  sampleGoalProposalEditReview,
   sampleGoalProposalStepUp,
   sampleGoalReversalStepUp,
 } from "../../../../sample/goal-step-up";
@@ -409,6 +410,70 @@ export const EditProofMismatchRefusal: Story = {
   play: async ({ canvas }) => {
     await expect(
       canvas.getByText(/changed since you opened it/i),
+    ).toBeVisible();
+  },
+};
+
+export const EditingChecksAndGatesOpen: Story = {
+  name: "Editing checks and gates open",
+  args: {
+    model: sampleGoalChangeStepUp,
+    initialEditing: {
+      draft: dirtyEditDraft,
+      openSections: { checks: true, gates: true },
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Check 1")).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Add gate" }),
+    ).toBeVisible();
+  },
+};
+
+export const EditingInvalidError: Story = {
+  name: "Editing validation error",
+  args: {
+    model: sampleGoalChangeStepUp,
+    initialEditing: {
+      draft: dirtyEditDraft,
+      error: "Enter a valid target number.",
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("Enter a valid target number."),
+    ).toBeVisible();
+  },
+};
+
+export const EditsDiscarded: Story = {
+  name: "Edits discarded",
+  args: {
+    model: sampleGoalChangeStepUp,
+    editsDiscarded: true,
+  },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("Edits discarded. The live proposal was not changed."),
+    ).toBeVisible();
+  },
+};
+
+export const EditingReviewedProposal: Story = {
+  name: "Reviewed proposed goal edit",
+  args: {
+    model: sampleGoalProposalStepUp,
+    initialEditing: {
+      draft: dirtyProposalDraft
+        ? { ...dirtyProposalDraft, title: "Q4 customer stories and FAQ" }
+        : undefined,
+      review: sampleGoalProposalEditReview,
+    },
+  },
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("Title: Q4 customer stories and FAQ"),
     ).toBeVisible();
   },
 };

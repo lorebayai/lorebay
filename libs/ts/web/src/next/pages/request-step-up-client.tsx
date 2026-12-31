@@ -83,6 +83,7 @@ export function RequestStepUpClient({
   viewerId: string;
   normalHref?: string;
 }) {
+  const t = useTranslations();
   const phone = usePhone();
   const [model, setModel] = useState<RequestStepUpModel>(initial);
   const [passes, setPasses] = useState<ReadonlySet<string>>(new Set());
@@ -761,7 +762,7 @@ export function RequestStepUpClient({
     if (!result.ok) {
       return {
         kind: "invalid",
-        detail: result.detail ?? "",
+        detail: result.detail || t("web.goalStepUp.editPreviewFailed"),
       };
     }
     const outcome = result.value;

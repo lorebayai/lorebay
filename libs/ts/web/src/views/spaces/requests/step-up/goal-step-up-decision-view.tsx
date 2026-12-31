@@ -27,7 +27,10 @@ import {
   createGoalEditDraft,
   goalEditsSignature,
   GoalStepUpEditForm,
+  reconcileGoalEditDraft,
+  validateGoalEditDraft,
   type GoalEditDraft,
+  type GoalEditOpenSections,
 } from "./goal-step-up-edit-form";
 import type {
   GoalDecisionStepUpModel,
@@ -55,6 +58,7 @@ export type GoalStepUpInitialEditing = {
   draft?: GoalEditDraft;
   review?: StepUpEditReview;
   error?: string;
+  openSections?: GoalEditOpenSections;
 };
 
 function titleFor(t: Translate, model: GoalDecisionStepUpModel): string {
@@ -136,7 +140,7 @@ export function GoalStepUpDecisionView({
   onRetryOnline?: () => void;
   onReload?: () => void;
 }) {
-  const editResetKey = `${model.requestId}:${String(model.proposalVersion)}:${model.readOnly ? "ro" : "rw"}:${model.hasCarriedEdit ? (model.editHash ?? "") : ""}`;
+  const editResetKey = `${model.requestId}:${String(model.proposalVersion)}:${model.status}:${model.canApprove ? "1" : "0"}:${model.readOnly ? "ro" : "rw"}:${model.hasCarriedEdit ? (model.editHash ?? "") : ""}`;
   return (
     <GoalStepUpDecisionInner
       key={editResetKey}
@@ -236,7 +240,9 @@ function GoalStepUpDecisionInner({
     initialEditing?.draft
       ? initialEditing.draft
       : initialEditing && seedSource
-        ? createGoalEditDraft(seedSource)
+        ? model.baseEditSource
+          ? reconcileGoalEditDraft(model.baseEditSource, seedSource)
+          : createGoalEditDraft(seedSource)
         : undefined,
   );
   const [reviewed, setReviewed] = useState<{
@@ -360,6 +366,18 @@ function GoalStepUpDecisionInner({
 
   async function runReview() {
     if (!onReviewEdits || !draft || !diffBase || reviewState.reviewing) return;
+    const validationError = validateGoalEditDraft(draft);
+    if (validationError) {
+      setReviewed(undefined);
+      const message =
+        validationError === "budgetAmount"
+          ? t("web.goalStepUp.invalidBudgetAmount")
+          : validationError === "targetBaseline"
+            ? t("web.goalStepUp.invalidTargetBaseline")
+            : t("web.goalStepUp.invalidTargetValue");
+      setReviewState({ reviewing: false, error: message });
+      return;
+    }
     setReviewState({ reviewing: true, error: undefined });
     const edits = buildGoalEdits(diffBase, draft);
     const sig = goalEditsSignature(edits);
@@ -367,9 +385,11 @@ function GoalStepUpDecisionInner({
     if (outcome.kind === "ok") {
       setReviewed({ signature: sig, review: outcome.review });
       setReviewState({ reviewing: false, error: undefined });
+      if (card.needsPassword || card.refusal) onMode("idle");
     } else if (outcome.kind === "invalid") {
       setReviewed(undefined);
       setReviewState({ reviewing: false, error: outcome.detail });
+      if (card.needsPassword || card.refusal) onMode("idle");
     } else {
       setReviewState({ reviewing: false, error: undefined });
     }
@@ -377,7 +397,11 @@ function GoalStepUpDecisionInner({
 
   function enterEdit() {
     if (!seedSource) return;
-    setDraft(createGoalEditDraft(seedSource));
+    setDraft(
+      model.baseEditSource
+        ? reconcileGoalEditDraft(model.baseEditSource, seedSource)
+        : createGoalEditDraft(seedSource),
+    );
     setReviewed(undefined);
     setReviewState({ reviewing: false, error: undefined });
     setEditing(true);
@@ -432,7 +456,7 @@ function GoalStepUpDecisionInner({
               {t("web.requestStepUp.dialog.heldEditNotice")}
             </Notice>
           )}
-          {editing && draft && diffBase ? (
+          {canEdit && editing && draft && diffBase ? (
             <>
               <GoalStepUpEditForm
                 source={diffBase}
@@ -441,11 +465,13 @@ function GoalStepUpDecisionInner({
                 phone={phone}
                 disabled={disabled}
                 error={reviewState.error}
+                initialOpen={initialEditing?.openSections}
                 onChange={(next) => {
                   setDraft(next);
                   setReviewState((current) =>
                     current.error ? { ...current, error: undefined } : current,
                   );
+                  if (card.needsPassword || card.refusal) onMode("idle");
                 }}
               />
               {reviewedEdit && (
@@ -467,6 +493,15 @@ function GoalStepUpDecisionInner({
                       {t("web.goalStepUp.editClearsStepUpNotice")}
                     </Notice>
                   ) : null}
+                  {model.kind === "goal-proposal" &&
+                    reviewedEdit.title &&
+                    reviewedEdit.title !== model.target.title && (
+                      <p className={cardCss.batchFollows}>
+                        {t("web.goalStepUp.reviewedTitle", {
+                          title: reviewedEdit.title,
+                        })}
+                      </p>
+                    )}
                   {reviewedProposal && (
                     <GoalProposal
                       review={reviewedProposal}
@@ -548,7 +583,7 @@ function GoalStepUpDecisionInner({
                 {model.reason || undefined}
               </Notice>
             )
-          ) : model.readOnly || refreshFailed ? null : editing ? (
+          ) : model.readOnly || refreshFailed ? null : canEdit && editing ? (
             <form
               className={cardCss.confirmForm}
               onSubmit={(event) => {
@@ -661,70 +696,74 @@ function GoalStepUpDecisionInner({
                 <StepUpPassword value={card.password} onChange={onPassword} />
               )}
               {(model.canApprove || model.canDecline) && (
-                <SheetActions>
-                  {model.canApprove && (
-                    <ReadFirstButton
-                      textKey={readKey}
-                      type="submit"
-                      variant="primary"
-                      size="page-action"
-                      disabled={disabled}
-                      focusableWhenDisabled
-                      data-continue-action=""
-                    >
-                      {t("web.goalStepUp.approve")}
-                    </ReadFirstButton>
-                  )}
-                  {canEdit && !card.needsPassword && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="page-action"
-                      disabled={disabled}
-                      onClick={enterEdit}
-                    >
-                      {t("web.goalStepUp.editThenApprove")}
-                    </Button>
-                  )}
-                  {card.needsPassword ? (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="page-action"
-                      disabled={card.pending}
-                      onClick={() => {
-                        move("continue");
-                        onMode("idle");
-                      }}
-                    >
-                      {t("web.stepUp.back")}
-                    </Button>
-                  ) : (
-                    model.canDecline && (
+                <>
+                  <SheetActions>
+                    {card.needsPassword ? (
                       <Button
                         type="button"
                         variant="secondary"
                         size="page-action"
-                        disabled={disabled}
-                        data-decline-action=""
+                        disabled={card.pending}
                         onClick={() => {
-                          if (model.isReversal) {
-                            move("settled");
-                            onDecline();
-                          } else {
-                            onMode("declining");
-                          }
+                          move("continue");
+                          onMode("idle");
                         }}
                       >
-                        {t(
-                          model.isReversal
-                            ? "web.goalStepUp.dismiss"
-                            : "web.goalStepUp.decline",
-                        )}
+                        {t("web.stepUp.back")}
                       </Button>
-                    )
+                    ) : (
+                      model.canDecline && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="page-action"
+                          disabled={disabled}
+                          data-decline-action=""
+                          onClick={() => {
+                            if (model.isReversal) {
+                              move("settled");
+                              onDecline();
+                            } else {
+                              onMode("declining");
+                            }
+                          }}
+                        >
+                          {t(
+                            model.isReversal
+                              ? "web.goalStepUp.dismiss"
+                              : "web.goalStepUp.decline",
+                          )}
+                        </Button>
+                      )
+                    )}
+                    {model.canApprove && (
+                      <ReadFirstButton
+                        textKey={readKey}
+                        type="submit"
+                        variant="primary"
+                        size="page-action"
+                        disabled={disabled}
+                        focusableWhenDisabled
+                        data-continue-action=""
+                      >
+                        {t("web.goalStepUp.approve")}
+                      </ReadFirstButton>
+                    )}
+                  </SheetActions>
+                  {canEdit && !card.needsPassword && (
+                    <div className={cardCss.editLinkRow}>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={disabled}
+                        onClick={enterEdit}
+                      >
+                        {t("web.goalStepUp.editThenApprove")}
+                      </Button>
+                    </div>
                   )}
-                </SheetActions>
+                </>
               )}
             </form>
           )}

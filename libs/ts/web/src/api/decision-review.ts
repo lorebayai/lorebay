@@ -475,6 +475,7 @@ export const goalEdits = z.strictObject({
 export type GoalEdits = z.output<typeof goalEdits>;
 
 export const stepUpEditReview = z.object({
+  title: z.string().optional(),
   difference: lines,
   effects: lines,
   preview: selectedGoalChange.shape.preview
