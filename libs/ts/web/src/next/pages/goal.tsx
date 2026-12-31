@@ -130,6 +130,7 @@ async function GoalPage({ params }: { params: Promise<GoalParams> }) {
         webBase={host.bases.web}
         reader={namespace.person_id}
         space={{ role: space.role, closed }}
+        spaceName={space.name}
         goal={goal}
         stepUpToken={stepUpToken}
         inboxNoticeHref={inboxNoticeHref}
@@ -144,6 +145,7 @@ export default withAreas(
     "web.goalPages",
     "web.goals",
     "web.requestReview",
+    "ui.goals",
     "ui.goalChecks",
     "ui.charts",
     "ui.agentWidgets",

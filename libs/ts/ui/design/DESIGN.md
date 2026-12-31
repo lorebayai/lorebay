@@ -320,8 +320,8 @@ page's question, never a row of numbers.
   questions, approvals, results to check or sheets (arrow or handle instead); foot buttons sit above
   it. Path shows only one level deeper than the menu (`‹ Tasks`); none inside Knowledge.
 - **Sizes (centered):** 28px title on every computer page (Home too); body ≥14px (16px reading text
-  and phone fields). Widths: 640px one thing (goal, or task below 1000px), settings and Search (not
-  a dialog); task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
+  and phone fields). Widths: 640px one thing (below 1000px), settings and Search (not
+  a dialog); goal and task pages from 1000px use two columns (740px main, 64px gap, 304px side column;
   1108px total, outer path aligned to both edges); 880px lists of people, agents, spaces or records,
   up to 1120px on wide pages; 1080px Home and Overview; up to 1120px centered for Tasks and Goals
   lists; full width Files and Knowledge; 400px side panel always over the page. List rows: 44px on
@@ -590,8 +590,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
 
   | Page | Width |
   | --- | --- |
-  | One thing (goal, or task below 1000px) and settings | 640px |
-  | Task page from 1000px (740px + 64px + 304px) | 1108px |
+  | One thing (goal or task below 1000px) and settings | 640px |
+  | Goal and task pages from 1000px (740px + 64px + 304px) | 1108px |
   | List of people, agents, spaces or records | 880px, up to 1120px on wide pages |
   | Home and Space Overview | 1080px |
   | Tasks and Goals lists | Up to 1120px centered |

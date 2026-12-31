@@ -55,6 +55,7 @@ import {
   projectGoalChecks,
   projectGoalClaimText,
   projectGoalDetails,
+  projectGoalSpendLines,
   projectGoalStatus,
   projectGoalUpdates,
   projectGoalWork,
@@ -80,6 +81,7 @@ export interface GoalClientProps {
   webBase: string;
   reader: string | undefined;
   space: TaskSpaceAccess;
+  spaceName?: string;
   goal: GoalRead;
   stepUpToken?: string;
   inboxNoticeHref?: string;
@@ -131,6 +133,7 @@ export function GoalClient({
   webBase,
   reader,
   space,
+  spaceName,
   goal,
   stepUpToken,
   inboxNoticeHref,
@@ -408,6 +411,9 @@ export function GoalClient({
         name={doneReport.agent.name}
         harness={doneReport.agent.vendor}
         provenance="declared"
+        badge="corner"
+        size="lg"
+        hideName
       />
     ) : undefined;
     waiting = {
@@ -537,13 +543,6 @@ export function GoalClient({
         }
       : undefined;
 
-  const checkTabLabel =
-    ready ||
-    goal.state === "achieved" ||
-    goal.state === "dropped" ||
-    goal.kind === "standing"
-      ? t("web.goalPages.page.tabChecksLabel")
-      : undefined;
   const finalStep =
     goal.state !== "active" || goal.kind !== "finite" || (ready && canAct)
       ? undefined
@@ -593,17 +592,42 @@ export function GoalClient({
         ? savedNotYetOutcome
         : undefined;
 
+  const readyInfo =
+    canAct && confirmable && currentHasWait
+      ? {
+          agent: goal.latest_update?.done
+            ? goal.latest_update.agent.name
+            : goal.pursuer?.agent.name,
+          checkedCount: goal.checks.filter((c) => c.state === "passed").length,
+          claimCount: claimedCount,
+          totalCount: goal.checks.length,
+        }
+      : undefined;
+  const tasksCount =
+    goal.work.counts.planned +
+    goal.work.counts.working +
+    goal.work.counts.waiting +
+    goal.work.counts.done +
+    goal.work.counts.failed +
+    goal.work.counts.canceled;
+  const liveSpendLines = projectGoalSpendLines(t, goal);
+
   return (
     <>
       <GoalPageView
         {...scene}
         webBase={webBase}
+        spaceName={spaceName}
+        backHref={sceneRouteHref(webBase, scene, "goals")}
         goalKey={goal.key}
         goalId={goal.id}
         record={{ id: goal.id, key: goal.key, spaceId: goal.space.id }}
         phone={phone}
         now={clock.now}
         title={goal.title}
+        tasksCount={tasksCount}
+        readyInfo={readyInfo}
+        liveSpendLines={liveSpendLines.length > 0 ? liveSpendLines : undefined}
         status={projectGoalStatus(t, goal, clock.locale, clock.timeZone, {
           onCheckAgain: notYetPresent
             ? () => {
@@ -615,6 +639,14 @@ export function GoalClient({
         due={
           goal.terms.deadline
             ? { date: goal.terms.deadline, started: goal.created_at }
+            : undefined
+        }
+        dateLabel={
+          !goal.terms.deadline && goal.terms.period
+            ? t("web.goalPages.page.everyPeriod", {
+                code: goal.terms.period,
+                value: goal.terms.period,
+              })
             : undefined
         }
         spend={primarySpend}
@@ -629,7 +661,6 @@ export function GoalClient({
           if (next) openDialog(next);
           else closeDialog();
         }}
-        checkTabLabel={checkTabLabel}
         checks={{
           checks: projectGoalChecks(t, goal, clock.locale, clock.timeZone),
           openCheck,
