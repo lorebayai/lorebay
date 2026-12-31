@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
     AskQuestion, DecisionInput, GoalAnswer, GoalBlock, GoalChanges, GoalError, GoalHealthValue,
@@ -15,6 +17,7 @@ use super::pursuit::{at, drop_key, release};
 use super::rounds::{goal_parent, round_input, send_round};
 use super::updates::{report, send};
 use crate::helpers::{Gates, SPACE};
+use crate::request_reads::RequestReadExt;
 
 #[tokio::test]
 async fn text_has_two_chapters_and_identical_words_for_every_reader() {
@@ -111,9 +114,7 @@ async fn text_due_dates_follow_projected_and_stored_period_zones() {
             .unwrap();
         let mut state = f.state_with(Gates {
             clock: Some(clock.clone()),
-            person_time_zones: Some(std::sync::Arc::new(super::updates::Zone(
-                "America/New_York",
-            ))),
+            person_time_zones: Some(Arc::new(super::updates::Zone("America/New_York"))),
             ..Gates::default()
         });
         for stored in [false, true] {
@@ -122,9 +123,7 @@ async fn text_due_dates_follow_projected_and_stored_period_zones() {
                 super::health::tick(&state).await;
                 state = f.state_with(Gates {
                     clock: Some(clock.clone()),
-                    person_time_zones: Some(std::sync::Arc::new(super::updates::Zone(
-                        "Asia/Tokyo",
-                    ))),
+                    person_time_zones: Some(Arc::new(super::updates::Zone("Asia/Tokyo"))),
                     ..Gates::default()
                 });
             }
@@ -591,6 +590,46 @@ async fn long_goal_block_in_closed_chapter_keeps_rounds_in_whole_outline() {
             .unwrap();
         let ch_text = read_all_parts(&t, &t.ana, selector, &ch).await;
         assert!(ch_text.contains(&needs) && ch_text.contains(&answer));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ownership_offer_keeps_ask_in_outline_and_selected_chapter() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let offer = lorebay_core::GoalOffer {
+            to: t.ana.person_id().into(),
+            quote: None,
+        };
+        let goal = t
+            .state
+            .run_write(async |w| lorebay_core::offer_goal(w, &f.person, at("G-1"), offer).await)
+            .await
+            .unwrap();
+        let request = goal
+            .waiting
+            .iter()
+            .map(RequestReadExt::expect_full)
+            .find(|r| r.kind == "ownership")
+            .unwrap();
+        let request =
+            lorebay_core::read_person_request(&t.state, &t.ana, SPACE, &request.request.key)
+                .await
+                .unwrap();
+        let request = serde_json::to_value(request).unwrap();
+        let ask = request["words"]["ask"].as_str().unwrap();
+        for selector in [
+            Input::default(),
+            Input::builder().chapter(Some(Json(json!(1)))).build(),
+        ] {
+            let first = outline(&t.state, &t.ana, at("G-1"), selector.clone())
+                .await
+                .unwrap();
+            let text = read_all_parts(&t, &t.ana, selector, &first).await;
+            assert!(text.contains(ask), "Missing {ask}: {text}");
+        }
     })
     .await;
 }

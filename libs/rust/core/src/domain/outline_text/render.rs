@@ -78,6 +78,7 @@ pub(in crate::domain) fn format_waiting_request_whole(
             lines.extend(a.meanwhile.as_ref().map(|m| format!("  Meanwhile: {m}")));
         }
         Some(RequestWords::BlockedGoal { needs }) => lines.push(format!("  Needs: {needs}")),
+        Some(RequestWords::Ownership { ask, .. }) => lines.push(format!("  {ask}")),
         Some(RequestWords::Achievement(a)) => {
             lines.push(format!("  Confirm achievement: {}", a.wordings()))
         }
@@ -126,6 +127,7 @@ fn asked_request_summary(req: &PersonRequest, max_summary: Option<usize>) -> Str
         Some(RequestWords::Approval(a)) => format!("Approval: {}", a.action),
         Some(RequestWords::Result(r)) => format!("Result review v{}: {}", r.version, r.headline),
         Some(RequestWords::BlockedGoal { needs }) => format!("Needs: {needs}"),
+        Some(RequestWords::Ownership { ask, .. }) => ask.clone(),
         Some(RequestWords::Proposal(p))
             if p.proposals.iter().any(|item| item.target.kind == "goal") =>
         {
