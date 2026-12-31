@@ -195,16 +195,15 @@ test("web/account/accounts: Open a sign-up link that can't finish", async ({
   await expect
     .poll(() => (hostRun.backend.calls.at(-1) as { form: object }).form)
     .toEqual({ step: "confirm_link", code: "good", kind });
-  // Nothing stands between the title and the button where there is nothing to add.
   await expect(
-    page
-      .getByRole("heading", {
-        name: "This link has ended",
-      })
-      .locator(
-        "xpath=ancestor-or-self::*[following-sibling::*][1]/following-sibling::*[1]",
-      ),
-  ).toContainText("Send a new link");
+    page.getByRole("heading", { name: "This link has ended" }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("It works once, for a short time."),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Send a new link" }),
+  ).toBeVisible();
 });
 
 test("web/account/accounts: Sign up again in a browser whose account was deleted", async ({
