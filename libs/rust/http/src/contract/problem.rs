@@ -466,7 +466,7 @@ fn log_refusal(problem: &Problem) {
         .iter()
         .filter_map(|error| error.detail.id())
         .collect();
-    tracing::info!(
+    tracing::debug!(
         code = problem.code.code,
         message_id = problem.detail.id(),
         ?field_message_ids,

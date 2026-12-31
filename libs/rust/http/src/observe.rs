@@ -1,11 +1,16 @@
 use std::borrow::Cow;
-use std::time::Instant;
+use std::fmt;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::extract::{MatchedPath, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::header::HeaderName;
+use axum::http::{HeaderValue, Method, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::Response;
+use ipnet::IpNet;
 use opentelemetry::metrics::{Histogram, UpDownCounter};
 use opentelemetry::trace::TraceContextExt;
 use opentelemetry::{KeyValue, global};
@@ -17,12 +22,37 @@ use uuid::Uuid;
 use crate::ListenerKind;
 use crate::contract::problem_code;
 
+/// Header name carrying the request correlation ID.
+pub const REQUEST_ID_HEADER: &str = "x-request-id";
+
 /// A matched route template or a bounded fallback label, carried with a response.
 #[derive(Clone, Debug)]
 pub struct HttpRoute(Cow<'static, str>);
 
 impl HttpRoute {
     pub const WEB: Self = Self(Cow::Borrowed("_web"));
+}
+
+/// Request correlation ID kept from a trusted peer or generated as a UUIDv7.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RequestId(HeaderValue);
+
+impl RequestId {
+    /// Returns the header value as sent or generated.
+    pub fn as_header_value(&self) -> &HeaderValue {
+        &self.0
+    }
+
+    /// Returns the request ID as a string slice.
+    pub fn as_str(&self) -> &str {
+        self.0.to_str().unwrap_or_default()
+    }
+}
+
+impl fmt::Display for RequestId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// Preserves matched templates on responses, including requests refused before dispatch.
@@ -39,8 +69,12 @@ pub fn mark_route<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router
     }))
 }
 
-/// Logs one summary and measures time to the response head; merge health probes outside it.
-pub fn observe_requests(router: Router, kind: ListenerKind) -> Router {
+/// Logs one summary, propagates `RequestId`, and measures time to the response head; merge health probes outside it.
+pub fn observe_requests(
+    router: Router,
+    kind: ListenerKind,
+    trusted_proxies: Arc<[IpNet]>,
+) -> Router {
     let meter = global::meter("lorebay-http");
     let duration = meter
         .f64_histogram("http.server.request.duration")
@@ -50,8 +84,25 @@ pub fn observe_requests(router: Router, kind: ListenerKind) -> Router {
         .i64_up_down_counter("http.server.active_requests")
         .with_unit("{request}")
         .build();
-    router.layer(from_fn_with_state((kind, duration, active), observe))
+    let state = ObserveState {
+        kind,
+        duration,
+        active,
+        trusted: trusted_proxies,
+    };
+    router.layer(from_fn_with_state(state, observe))
 }
+
+#[derive(Clone, Debug)]
+struct ObserveState {
+    kind: ListenerKind,
+    duration: Histogram<f64>,
+    active: UpDownCounter<i64>,
+    trusted: Arc<[IpNet]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SlowAfter(pub(crate) Duration);
 
 #[derive(Debug)]
 pub(crate) struct ActiveCount {
@@ -78,17 +129,32 @@ impl Drop for ActiveCount {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RequestLog {
-    http_request_id: Uuid,
+    http_request_id: RequestId,
     trace_ids: Option<(String, String)>,
     method: &'static str,
     route: HttpRoute,
     status: StatusCode,
-    duration_ms: f64,
+    duration: Duration,
+    slow_after: Option<Duration>,
     listener: &'static str,
     error_code: Option<&'static str>,
 }
 
 impl RequestLog {
+    fn finish(self, histogram: &Histogram<f64>, request_method: &Method, kind: ListenerKind) {
+        histogram.record(
+            self.duration.as_secs_f64(),
+            &request_attributes(
+                request_method,
+                Some(&self.route),
+                self.status,
+                self.error_code,
+                kind,
+            ),
+        );
+        self.emit();
+    }
+
     fn emit(self) {
         macro_rules! finished {
             ($level:expr) => {{
@@ -100,28 +166,28 @@ impl RequestLog {
                     method = self.method,
                     "http.route" = self.route.0.as_ref(),
                     status = self.status.as_u16(),
-                    duration_ms = self.duration_ms,
+                    duration_ms = self.duration.as_secs_f64() * 1000.0,
                     listener = self.listener,
                     error_code = self.error_code,
                     "request finished"
                 );
             }};
         }
+        let slow = self
+            .slow_after
+            .is_some_and(|threshold| self.duration > threshold);
         match self.status {
             StatusCode::SERVICE_UNAVAILABLE => finished!(Level::WARN),
             status if status.is_server_error() && status != StatusCode::NOT_IMPLEMENTED => {
                 finished!(Level::ERROR)
             }
+            _ if slow => finished!(Level::WARN),
             _ => finished!(Level::INFO),
         }
     }
 }
 
-async fn observe(
-    State((kind, duration, active)): State<(ListenerKind, Histogram<f64>, UpDownCounter<i64>)>,
-    request: Request,
-    next: Next,
-) -> Response {
+async fn observe(State(state): State<ObserveState>, mut request: Request, next: Next) -> Response {
     let started = Instant::now();
     let request_method = request.method().clone();
     let method = bounded_method(&request_method);
@@ -129,16 +195,23 @@ async fn observe(
         .extensions()
         .get::<MatchedPath>()
         .map(|route| HttpRoute(route.as_str().to_owned().into()));
-    let http_request_id = Uuid::now_v7();
-    let span = info_span!("http.request", %http_request_id, method, "http.route" = field::Empty, listener = kind.label());
+    let http_request_id = resolve_request_id(&request, state.kind, &state.trusted);
+    request.extensions_mut().insert(http_request_id.clone());
+    let span = info_span!(
+        "http.request",
+        %http_request_id,
+        method,
+        "http.route" = field::Empty,
+        listener = state.kind.label()
+    );
     let active = ActiveCount::new(
-        active,
+        state.active,
         vec![
             KeyValue::new("http.request.method", method),
-            KeyValue::new("listener", kind.label()),
+            KeyValue::new("listener", state.kind.label()),
         ],
     );
-    let response = next.run(request).instrument(span.clone()).await;
+    let mut response = next.run(request).instrument(span.clone()).await;
     let elapsed = started.elapsed();
     drop(active);
     let route = response
@@ -147,19 +220,14 @@ async fn observe(
         .cloned()
         .or(captured)
         .unwrap_or(HttpRoute(Cow::Borrowed("_unmatched")));
+    let slow_after = response.extensions().get::<SlowAfter>().map(|slow| slow.0);
     span.record("http.route", route.0.as_ref());
     let trace_ids = trace_ids(&span);
     drop(span);
     let error_code = problem_code(&response);
-    duration.record(
-        elapsed.as_secs_f64(),
-        &request_attributes(
-            &request_method,
-            Some(&route),
-            response.status(),
-            error_code,
-            kind,
-        ),
+    response.headers_mut().insert(
+        HeaderName::from_static(REQUEST_ID_HEADER),
+        http_request_id.0.clone(),
     );
     RequestLog {
         http_request_id,
@@ -167,12 +235,45 @@ async fn observe(
         method,
         route,
         status: response.status(),
-        duration_ms: elapsed.as_secs_f64() * 1000.0,
-        listener: kind.label(),
+        duration: elapsed,
+        slow_after,
+        listener: state.kind.label(),
         error_code,
     }
-    .emit();
+    .finish(&state.duration, &request_method, state.kind);
     response
+}
+
+fn resolve_request_id(request: &Request, kind: ListenerKind, trusted: &[IpNet]) -> RequestId {
+    let trusted_peer = request
+        .extensions()
+        .get::<SocketAddr>()
+        .is_some_and(|peer| trusted.iter().any(|network| network.contains(&peer.ip())));
+    let mut inbound_ids = request.headers().get_all(REQUEST_ID_HEADER).iter();
+    let inbound = inbound_ids.next().filter(|_| inbound_ids.next().is_none());
+    request_id(kind, trusted_peer, inbound)
+}
+
+fn request_id(kind: ListenerKind, trusted_peer: bool, inbound: Option<&HeaderValue>) -> RequestId {
+    let trusted = match kind {
+        ListenerKind::Internal => true,
+        ListenerKind::Public => trusted_peer,
+        ListenerKind::Render => false,
+    };
+    if trusted
+        && let Some(value) = inbound
+        && value
+            .to_str()
+            .ok()
+            .is_some_and(|text| Uuid::parse_str(text).is_ok())
+    {
+        return RequestId(value.clone());
+    }
+    let mut buffer = Uuid::encode_buffer();
+    let text = Uuid::now_v7().hyphenated().encode_lower(&mut buffer);
+    let value = HeaderValue::from_bytes(text.as_bytes())
+        .unwrap_or_else(|_| HeaderValue::from_static("00000000-0000-0000-0000-000000000000"));
+    RequestId(value)
 }
 
 fn bounded_method(method: &Method) -> &'static str {
@@ -231,12 +332,38 @@ fn trace_ids(span: &Span) -> Option<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    use axum::http::{Request, StatusCode};
+    use axum::http::{HeaderValue, Request, StatusCode};
     use opentelemetry::KeyValue;
-    use uuid::Uuid;
+    use uuid::{Uuid, Version};
 
-    use super::{HttpRoute, request_attributes};
+    use super::{HttpRoute, request_attributes, request_id};
     use crate::ListenerKind;
+
+    #[test]
+    fn request_id_keeps_only_trusted_uuid_values() {
+        let hyphenated = "0193a5a5-0000-7000-8000-000000000001";
+        let hex_32 = "0193a5a5000070008000000000000001";
+        for (kind, trusted_peer, inbound, keep_as_sent) in [
+            (ListenerKind::Internal, false, Some(hyphenated), true),
+            (ListenerKind::Public, true, Some(hex_32), true),
+            (ListenerKind::Public, false, Some(hyphenated), false),
+            (ListenerKind::Public, true, Some("not-a-uuid"), false),
+            (ListenerKind::Public, true, None, false),
+            (ListenerKind::Render, true, Some(hyphenated), false),
+        ] {
+            let header = inbound.map(|value| HeaderValue::from_str(value).unwrap());
+            let actual = request_id(kind, trusted_peer, header.as_ref());
+            if keep_as_sent {
+                assert_eq!(actual.as_str(), inbound.unwrap());
+            } else {
+                if let Some(sent) = inbound {
+                    assert_ne!(actual.as_str(), sent);
+                }
+                let parsed = Uuid::parse_str(actual.as_str()).unwrap();
+                assert_eq!(parsed.get_version(), Some(Version::SortRand));
+            }
+        }
+    }
 
     #[test]
     fn request_attributes_bound_caller_values() {

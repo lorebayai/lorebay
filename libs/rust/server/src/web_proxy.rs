@@ -18,7 +18,8 @@ use hyper_rustls::{HttpsConnectorBuilder, MaybeHttpsStream};
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use lorebay_http::{
-    Config, HttpLimits, HttpRoute, ProblemResponse, public_client_address, server_internal,
+    Config, HttpLimits, HttpRoute, ProblemResponse, REQUEST_ID_HEADER, RequestId,
+    public_client_address, server_internal,
 };
 use lorebay_types::Bases;
 use rustls::crypto::aws_lc_rs;
@@ -97,11 +98,17 @@ impl WebProxy {
         let client = parts.extensions.get::<SocketAddr>().map(|peer| {
             public_client_address(&parts.headers, peer.ip(), &self.http.trusted_proxies)
         });
+        let request_id = parts.extensions.get::<RequestId>().cloned();
         strip_headers(&mut parts.headers);
         if let Some(client) = client {
             parts
                 .headers
                 .insert("x-forwarded-for", client.to_string().parse()?);
+        }
+        if let Some(request_id) = request_id {
+            parts
+                .headers
+                .insert(REQUEST_ID_HEADER, request_id.as_header_value().clone());
         }
         parts.headers.insert(HOST, self.authority.clone());
         let idle = self.limits.body_idle;
@@ -162,10 +169,15 @@ async fn dispatch(State(proxy): State<WebProxy>, request: Request, next: Next) -
     {
         return next.run(request).await;
     }
+    let http_request_id = request
+        .extensions()
+        .get::<RequestId>()
+        .map(|id| id.as_str().to_owned());
     let mut response = match proxy.forward(request).await {
         Ok(response) => response,
         Err(error) => {
             tracing::error!(
+                http_request_id = http_request_id.as_deref(),
                 error = format_args!("{error:#}"),
                 "web process request failed"
             );
@@ -204,6 +216,7 @@ fn strip_headers(headers: &mut HeaderMap) {
         "upgrade",
         "forwarded",
         "x-real-ip",
+        REQUEST_ID_HEADER,
         "lorebay-client-address",
     ] {
         headers.remove(name);
