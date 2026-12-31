@@ -912,14 +912,19 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {props.receipt && <p role="status">{props.receipt}</p>}
       {props.phone && !editing ? (
         (() => {
+          const hasWaiting = Boolean(waiting || line);
           const hasAgentsRow = displayedItems.some(
             ({ kind }) =>
               kind === "agents" &&
               !widgets.agents?.retry &&
               !widgets.agents?.loading,
           );
+          const showLeadingFailed =
+            hasFailed &&
+            Boolean(failedHref && props.failedTasks) &&
+            (!hasWaiting || !hasAgentsRow);
           const leadingFailedRow =
-            hasFailed && failedHref && props.failedTasks && !hasAgentsRow ? (
+            showLeadingFailed && failedHref && props.failedTasks ? (
               <CardSummaryRow
                 key="agents-failed"
                 icon={Bot}
@@ -975,7 +980,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   factTone = "success";
                 }
               } else if (content.type === "agents") {
-                if (hasFailed && props.failedTasks) {
+                if (!showLeadingFailed && hasFailed && props.failedTasks) {
                   fact = t("web.spaceOverview.overview.failedCount", {
                     count: props.failedTasks.count,
                   });
@@ -1004,7 +1009,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             const target = (() => {
               if (widget.retry)
                 return { kind: "action" as const, onClick: widget.retry };
-              if (content.type === "agents" && hasFailed && failedHref)
+              if (
+                content.type === "agents" &&
+                !showLeadingFailed &&
+                hasFailed &&
+                failedHref
+              )
                 return { kind: "href" as const, href: failedHref };
               if (widget.open)
                 return { kind: "action" as const, onClick: widget.open };
