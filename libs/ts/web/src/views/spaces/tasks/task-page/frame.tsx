@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Link, type LinkProps } from "@lorebay/ui/link";
@@ -57,8 +58,9 @@ export function Mark({
 }) {
   const actor = useTaskActor(name);
   const isAgent = bareName !== undefined || actor?.agent;
-  const initial = (
-    Array.from(bareName ?? actor?.initials ?? name)[0] ?? ""
+  const initial = personInitials(
+    bareName ?? actor?.initials ?? name,
+    1,
   ).toUpperCase();
   const baseSize = size === "xl" ? "lg" : size;
   const shape = isAgent ? (

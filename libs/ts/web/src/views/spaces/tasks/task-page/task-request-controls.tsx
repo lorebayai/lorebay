@@ -504,6 +504,7 @@ function ScopedApproval({
         <ApprovalReceipt view={view} ask={ask} />
       ) : declining && (view.canDeclinePayment || view.approvalPending) ? (
         <form
+          noValidate
           className={css.form}
           onSubmit={(event) => {
             event.preventDefault();

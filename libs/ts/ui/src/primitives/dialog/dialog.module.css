@@ -284,6 +284,12 @@
   overscroll-behavior: contain;
 }
 
+.body > .description {
+  min-height: auto;
+  overflow: visible;
+  border-block: 0;
+}
+
 .content:is([data-layout="divided"], [data-layout="full"])[data-presentation] {
   --dialog-section-left: var(--space-lg);
   --dialog-section-right: var(--space-lg);
@@ -476,6 +482,10 @@
   gap: var(--space-md);
   margin: calc(-1 * var(--space-2xs)) calc(-1 * var(--space-3xs)) 0;
   padding: var(--space-2xs) var(--space-3xs) 0;
+}
+
+.content[data-layout="form"] > .body[data-scroll-fade] {
+  padding-block-end: var(--space-sm);
 }
 
 .content[data-layout="form"] > .footer {

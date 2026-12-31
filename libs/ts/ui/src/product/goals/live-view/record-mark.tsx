@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import {
   Avatar,
   AvatarFallback,
@@ -16,7 +17,6 @@ import {
   HarnessLogo,
   resolveHarness,
 } from "../../../product/agents/harness-logo";
-import { personInitials } from "../../../product/shared/person-initials";
 import { cx } from "../../../styles/cx";
 import type { CSSProperties } from "react";
 import styles from "./record-mark.module.css";
@@ -48,7 +48,7 @@ export function RecordMark({
     <Tile
       className={styles.tile}
       size={size}
-      letter={Array.from(initials)[0] ?? ""}
+      letter={personInitials(initials, 1)}
       tone={tileTones[actor.tint ?? 1]}
       aria-hidden={badge ? true : undefined}
     />
@@ -109,9 +109,7 @@ export function CanvasActorTile({
     <Tile
       className={styles.tile}
       style={{ "--actor-edge": `${String(size)}px` } as CSSProperties}
-      letter={
-        Array.from(actor.initials ?? actor.bareName ?? actor.name)[0] ?? ""
-      }
+      letter={personInitials(actor.initials ?? actor.bareName ?? actor.name, 1)}
       label={announce ? actor.name : undefined}
       tone={tileTones[actor.tint ?? 1]}
     />

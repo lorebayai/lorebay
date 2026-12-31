@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useLocale, useTranslations } from "#translator";
 import type {
   CommentComposerDraft,
@@ -39,7 +40,7 @@ import { useReadOnReturn } from "./use-read-on-return";
 const tokenPattern =
   /(?<![\p{L}\p{M}\p{N}_@])@\{person:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\}/giu;
 
-const firstName = (name: string) => name.trim().split(/\s+/u)[0] ?? "";
+const firstName = (name: string) => personFirstName(name);
 
 function normalizedFirst(name: string) {
   return firstName(name).normalize("NFKC").toLowerCase();

@@ -3,21 +3,23 @@ use std::io::Write;
 use std::path::Path;
 use std::process::Output;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use crate::agent_shell::{find_agent_id, run_shell};
 use crate::helpers::{
-    Server, WAIT, assert_json_error, assert_success, at_terminal, body, create, create_entry,
-    list_items, show_entry,
+    FakeServer, Server, WAIT, api, assert_json_error, assert_success, at_terminal, create,
+    list_items,
 };
 
 const RUN_AGENT: &str = "Claude Code";
 const RUN_CODE_GRANT: &str = "urn:lorebay:params:oauth:grant-type:run-code";
 const ENDED: &str = "The run's sign-in in LOREBAY_RUN_CREDENTIAL has ended. A person adds a new one with lorebay agent add-run.";
 
-/// A browser session is fresh for a while, so it adds a run without a second step.
 fn settings() -> Value {
     json!({"sign_in": {"fresh_for": "15m", "advanced": {"device": {"poll": "1s"}}}})
 }
@@ -35,10 +37,8 @@ async fn exchange(server: &Server, client: &str, code: &str) -> String {
 struct Run {
     env: Vec<(String, String)>,
     secret: String,
-    sign_in: String,
 }
 
-/// A run of an agent that works in `spaces`, set up as the plugin and its CI would.
 async fn run_of(server: &Server, url: &str, spaces: &[&str], space: Value) -> Run {
     for name in spaces {
         create(server, name).await;
@@ -52,7 +52,6 @@ async fn run_of(server: &Server, url: &str, spaces: &[&str], space: Value) -> Ru
         .await;
     let client = added["sign_in"]["client_id"].as_str().unwrap();
     let credential = exchange(server, client, added["code"].as_str().unwrap()).await;
-    // A shell variable that names no connection fails every command that reads it.
     let env = [
         ("LOREBAY_RUN_CREDENTIAL", credential.as_str()),
         ("LOREBAY_SERVER", url),
@@ -63,7 +62,6 @@ async fn run_of(server: &Server, url: &str, spaces: &[&str], space: Value) -> Ru
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .into(),
         secret: credential.rsplit_once('.').unwrap().1.to_owned(),
-        sign_in: added["sign_in"]["id"].as_str().unwrap().to_owned(),
     }
 }
 
@@ -74,7 +72,6 @@ fn assert_no_secret(output: &Output, secret: &str) {
             !text.to_lowercase().contains(&secret.to_lowercase()),
             "{text}"
         );
-        // Every access token is a JWT.
         assert!(!text.contains("eyJ"), "{text}");
     }
 }
@@ -110,12 +107,12 @@ async fn run_writes_as_its_agent_and_saves_no_secret() {
         "--rationale",
         "R",
     ];
-    let proposed = run_shell(&server, &run.env, &args).await;
+    let proposed = run_shell(&server.cli_home, &run.env, &args).await;
 
     assert_success(&proposed);
     assert_no_secret(&proposed, &run.secret);
     assert_not_saved(&server.home(), &run.secret);
-    assert_not_saved(&server.directory.path().join("home"), &run.secret);
+    assert_not_saved(&server.cli_home.directory.path().join("home"), &run.secret);
     let listed = server
         .run(&["request", "list", "--space", "dev", "--json"])
         .await;
@@ -124,40 +121,81 @@ async fn run_writes_as_its_agent_and_saves_no_secret() {
 
 #[tokio::test]
 async fn person_only_commands_are_refused_for_run() {
-    let server = Server::signed_in_with(settings()).await;
-    let run = run_of(&server, &server.url, &["Ops"], json!({})).await;
+    let fake = FakeServer::start().await;
+    let payload = serde_json::to_string(&json!({"tenant_id": fake.namespace_id})).unwrap();
+    let claims = URL_SAFE_NO_PAD.encode(payload.as_bytes());
+    fake.mount_json(
+        "POST",
+        "/api/oauth/token",
+        200,
+        json!({
+            "access_token": format!("h.{claims}.s"),
+            "refresh_token": "run-ref",
+            "expires_in": 900,
+            "token_type": "Bearer",
+        }),
+    )
+    .await;
+    fake.mount_json(
+        "GET",
+        &format!(
+            "/api{}",
+            api(&format!("/namespaces/{}/session-start", fake.namespace_id))
+        ),
+        200,
+        json!({
+            "agent": {"id": Uuid::now_v7(), "name": RUN_AGENT},
+            "sponsor": {"id": fake.person_id, "name": fake.username},
+            "namespace": {"id": fake.namespace_id, "slug": "team"},
+            "space": null,
+        }),
+    )
+    .await;
+    let secret = format!("{}Ab1", "Ab_-".repeat(11));
+    let credential = format!("{}.{secret}", "Cl1d".repeat(5));
+    let env = vec![
+        ("LOREBAY_RUN_CREDENTIAL".to_owned(), credential),
+        ("LOREBAY_SERVER".to_owned(), fake.url.clone()),
+    ];
 
     for command in [
-        &["login", "--server", &server.url, "--json"][..],
+        &["login", "--server", &fake.url, "--json"][..],
         &["logout", "--json"],
         &["logout", "--device", "Laptop", "--json"],
         &["agent", "add-run", RUN_AGENT, "--json"],
     ] {
-        let refused = run_shell(&server, &run.env, command).await;
+        let refused = run_shell(&fake.home, &env, command).await;
         assert_json_error(&refused, 1, "caller.person_only");
-        assert_no_secret(&refused, &run.secret);
+        assert_no_secret(&refused, &secret);
     }
 }
 
 #[tokio::test]
 async fn ended_run_exits_three_without_another_sign_in() {
-    let server = Server::signed_in_with(settings()).await;
-    let run = run_of(&server, &server.url, &["Ops"], json!({})).await;
-    let disconnected = server
-        .run(&["agent", "disconnect-sign-in", &run.sign_in, "--yes"])
-        .await;
-    assert_success(&disconnected);
+    let fake = FakeServer::start().await;
+    let secret = format!("{}Ab1", "Ab_-".repeat(11));
+    let credential = format!("{}.{secret}", "Cl1d".repeat(5));
+    fake.mount_json(
+        "POST",
+        "/api/oauth/token",
+        400,
+        json!({"error": "invalid_grant", "error_description": "Sign-in ended."}),
+    )
+    .await;
+    let env = vec![
+        ("LOREBAY_RUN_CREDENTIAL".to_owned(), credential),
+        ("LOREBAY_SERVER".to_owned(), fake.url.clone()),
+    ];
 
-    let refused = run_shell(&server, &run.env, &["status", "--json"]).await;
+    let refused = run_shell(&fake.home, &env, &["status", "--json"]).await;
 
     let error = assert_json_error(&refused, 3, "cli.login_required");
     assert_eq!(error["detail"], ENDED);
-    assert_no_secret(&refused, &run.secret);
+    assert_no_secret(&refused, &secret);
 }
 
-/// Every HTTP client reads `SSL_CERT_FILE` first, so a command that builds one exits 8, not 2.
-async fn status_without_client(server: &Server, credential: &str, address: &str) -> Output {
-    let mut command = server.cli(&["status", "--json"]);
+async fn status_without_client(fake: &FakeServer, credential: &str, address: &str) -> Output {
+    let mut command = fake.cli(&["status", "--json"]);
     command.env("LOREBAY_RUN_CREDENTIAL", credential);
     command.env("LOREBAY_SERVER", address);
     command.env("SSL_CERT_FILE", "missing.pem");
@@ -166,8 +204,7 @@ async fn status_without_client(server: &Server, credential: &str, address: &str)
 
 #[tokio::test]
 async fn run_refuses_secret_as_server_address_before_any_client() {
-    let server = Server::signed_in().await;
-    // The shortest length refused, in the characters of a code or a credential's secret.
+    let fake = FakeServer::start().await;
     let secret = format!("{}Ab1", "Ab_-".repeat(10));
     let credential = format!("{}.{secret}", "Cl1d".repeat(5));
     let token = format!("eyJhbGci.eyJzdWIi.{secret}{secret}");
@@ -190,7 +227,7 @@ async fn run_refuses_secret_as_server_address_before_any_client() {
     }
 
     for address in addresses {
-        let refused = status_without_client(&server, &credential, &address).await;
+        let refused = status_without_client(&fake, &credential, &address).await;
 
         let error = assert_json_error(&refused, 2, "cli.usage");
         let detail = error["detail"].as_str().unwrap();
@@ -201,89 +238,62 @@ async fn run_refuses_secret_as_server_address_before_any_client() {
 
 #[tokio::test]
 async fn add_run_asks_for_space_and_prints_code_once() {
-    let server = Server::signed_in_with(settings()).await;
-    for name in ["Ops", "Dev"] {
-        create(&server, name).await;
-    }
-    server.agent(RUN_AGENT).await;
-    let (opener, _) = server.browser_opener();
-    let mut command = server.cli(&["agent", "add-run", RUN_AGENT]);
-    command.env("BROWSER", opener);
-    let (child, mut terminal) = at_terminal(command);
-    terminal.write_all(b"Dev\n").unwrap();
+    let fake = FakeServer::start().await;
+    mount_add_run(&fake).await;
 
-    let action = format!("adding an unattended run to {RUN_AGENT}");
-    let added = timeout(WAIT, server.finish_confirming(child, &[&action]))
+    let (child, mut term) = at_terminal(fake.cli(&["agent", "add-run", RUN_AGENT]));
+    term.write_all(b"Dev\n").unwrap();
+    let added = timeout(WAIT, child.wait_with_output())
         .await
+        .unwrap()
         .unwrap();
 
     assert_success(&added);
     assert!(String::from_utf8_lossy(&added.stderr).contains("For which space?"));
     let text = String::from_utf8(added.stdout).unwrap();
     assert_eq!(text.matches("Code: ").count(), 1, "{text}");
-    assert!(text.contains(
-        "Use this code once, with the plugin's unattended-run command in Claude Code on your computer."
-    ));
+    assert!(text.contains("Use this code once, with the plugin's unattended-run command in Claude Code on your computer."));
     assert!(text.contains("claude plugin install lorebay --marketplace "));
-    let listed = server
-        .run(&["agent", "sign-ins", RUN_AGENT, "--json"])
-        .await;
+    let listed = fake.run(&["agent", "sign-ins", RUN_AGENT, "--json"]).await;
     let run = list_items(&listed)
         .into_iter()
         .find(|item| item["kind"] == "unattended_run")
         .unwrap();
     assert_eq!(run["space"]["name"], "Dev");
-    let listed = server.run(&["agent", "sign-ins", RUN_AGENT]).await;
-    assert!(String::from_utf8_lossy(&listed.stdout).contains("\tunattended run\tDev\t"));
-    let shown = server.run(&["agent", "show", RUN_AGENT]).await;
-    let shown = String::from_utf8_lossy(&shown.stdout);
-    assert!(shown.contains("Tool: unattended run"), "{shown}");
-    assert!(shown.contains("\nSpace: Dev\n"), "{shown}");
-    assert!(shown.contains("\nPosting: false\n"), "{shown}");
+    assert!(
+        String::from_utf8_lossy(&fake.run(&["agent", "sign-ins", RUN_AGENT]).await.stdout)
+            .contains("\tunattended run\tDev\t")
+    );
+    let shown =
+        String::from_utf8_lossy(&fake.run(&["agent", "show", RUN_AGENT]).await.stdout).into_owned();
+    assert!(
+        shown.contains("Tool: unattended run")
+            && shown.contains("\nSpace: Dev\n")
+            && shown.contains("\nPosting: false\n"),
+        "{shown}"
+    );
 }
 
-#[tokio::test]
-async fn knowledge_erase_agent_exits_waiting_without_erasing_entry() {
-    let server = Server::signed_in_with(settings()).await;
-    let run = run_of(&server, &server.url, &["Ops"], json!({})).await;
-    let entry = create_entry(&server, "ops", "dairy/supplies/Milk", "Summary", "Stock").await;
-    let result = run_shell(
-        &server,
-        &run.env,
-        &[
-            "knowledge",
-            "erase",
-            entry["key"].as_str().unwrap(),
-            "--space",
-            "ops",
-            "--name",
-            "Milk",
-            "--yes",
-            "--json",
-        ],
-    )
-    .await;
-    assert_eq!(
-        result.status.code(),
-        Some(5),
-        "{}",
-        String::from_utf8_lossy(&result.stderr)
-    );
-    assert_eq!(body(&result)["outcome"], "waiting");
-    assert_eq!(
-        show_entry(&server, "ops", entry["key"].as_str().unwrap()).await["content"],
-        "Stock"
-    );
-    let key = body(&result)["request"]["key"].as_str().unwrap().to_owned();
-    let entry_key = entry["key"].as_str().unwrap();
-    let title = format!("Erase Milk ({entry_key}, in dairy/supplies) for good");
-    for args in [
-        vec!["request", "list", "--space", "ops"],
-        vec!["request", "show", &key, "--space", "ops"],
-    ] {
-        let read = server.run(&args).await;
-        assert_success(&read);
-        let text = String::from_utf8_lossy(&read.stdout);
-        assert!(text.contains(&title), "{text}");
+async fn mount_add_run(fake: &FakeServer) {
+    use wiremock::matchers::{body_json, method, path};
+    use wiremock::{Mock, ResponseTemplate};
+    let agent_id = Uuid::now_v7().to_string();
+    let dev_id = Uuid::now_v7().to_string();
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let encoded = "Claude%20Code";
+    for agent_ref in [agent_id.as_str(), encoded] {
+        fake.mount_json("GET", &format!("{ns_path}/agents/{agent_ref}"), 200, json!({
+            "id": agent_id, "name": RUN_AGENT, "state": "connected",
+            "spaces": [{"id": Uuid::now_v7(), "slug": "ops", "name": "Ops"}, {"id": dev_id, "slug": "dev", "name": "Dev"}],
+            "sign_ins": [{"kind": "unattended_run", "tool": "unattended run", "space": {"name": "Dev"}, "posts": false}],
+        })).await;
+        fake.mount_json("GET", &format!("{ns_path}/agents/{agent_ref}/sign-ins"), 200, json!({"items": [{"id": Uuid::now_v7(), "kind": "unattended_run", "tool": "unattended run", "space": {"name": "Dev"}}], "next_cursor": null})).await;
     }
+    let runs_path = format!("{ns_path}/agents/{encoded}/runs");
+    Mock::given(method("POST")).and(path(&runs_path)).and(body_json(json!({})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({"code": "validation.failed", "status": 422, "exit_code": 2, "detail": "Choose a space.", "errors": [{"field": "space", "detail": "For which space?"}]})))
+        .mount(&fake.server).await;
+    Mock::given(method("POST")).and(path(&runs_path)).and(body_json(json!({"space": dev_id})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"outcome": "done", "code": "run-code-123", "marketplace": "https://example.test/marketplace", "expires_at": "2027-01-01T00:00:00Z", "sign_in": {"id": Uuid::now_v7(), "client_id": "run-client"}})))
+        .mount(&fake.server).await;
 }

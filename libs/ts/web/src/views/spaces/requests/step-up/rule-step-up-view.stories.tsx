@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
@@ -41,12 +42,14 @@ type Story = StoryObj<typeof meta>;
 
 const phoneViewport = { viewport: { value: "phone", isRotated: false } };
 
-const passwordCard: Record<string, RuleStepUpCardState> = {
-  [sampleRuleOpenChange.id]: {
-    ...initialCardState,
-    mode: "confirming",
-    needsPassword: true,
-  },
+const passwordState: RuleStepUpCardState = {
+  ...initialCardState,
+  mode: "confirming",
+  needsPassword: true,
+};
+
+const passwordCard = {
+  [sampleRuleOpenChange.id]: passwordState,
 };
 
 const wrongPasswordCard: Record<string, RuleStepUpCardState> = {
@@ -100,9 +103,27 @@ const decliningCard: Record<string, RuleStepUpCardState> = {
 
 export const PasswordStep: Story = {
   args: { cards: passwordCard },
+  render: function PasswordEntry(args) {
+    const [password, setPassword] = useState("");
+    return (
+      <RuleStepUpView
+        {...args}
+        cards={{
+          [sampleRuleOpenChange.id]: {
+            ...passwordState,
+            password,
+          },
+        }}
+        onPasswordChange={(_, value) => {
+          setPassword(value);
+        }}
+      />
+    );
+  },
 };
 
 export const PasswordStepPhone: Story = {
+  ...PasswordStep,
   globals: phoneViewport,
   args: { cards: passwordCard, phone: true },
 };
@@ -350,20 +371,123 @@ export const LongTextPhone: Story = {
   args: { model: sampleRuleStepUp.longText, phone: true },
 };
 
+const longChangeId =
+  sampleRuleStepUp.longText.changes[0]?.id ?? sampleRuleOpenChange.id;
+
+const unreadRefreshModel = {
+  ...sampleRuleStepUp.twoChanges,
+  changes: [
+    sampleRuleStepUp.longText.changes[0] ?? sampleRuleOpenChange,
+    sampleRuleStepUp.twoChanges.changes[1] ?? sampleRuleOpenChange,
+  ],
+};
+
+const longPasswordState: RuleStepUpCardState = {
+  ...initialCardState,
+  mode: "confirming",
+  needsPassword: true,
+};
+
 const longPasswordCard: Record<string, RuleStepUpCardState> = {
-  [sampleRuleStepUp.longText.changes[0]?.id ?? sampleRuleOpenChange.id]: {
-    ...initialCardState,
-    mode: "confirming",
-    needsPassword: true,
-  },
+  [longChangeId]: longPasswordState,
 };
 
 export const PasswordEnterBlocked: Story = {
   globals: phoneViewport,
   args: {
+    model: unreadRefreshModel,
+    cards: longPasswordCard,
+    phone: true,
+    online: true,
+    onApprove: fn(),
+  },
+  render: function LongPasswordEntry(args) {
+    const [password, setPassword] = useState("");
+    const [revision, setRevision] = useState(1);
+    const first = args.model.changes[0];
+    const nextHash = (hash: string) => `${hash}-rev-${String(revision)}`;
+    const model =
+      first?.kind === "open"
+        ? {
+            ...args.model,
+            changes: [
+              {
+                ...first,
+                hash: nextHash(first.hash),
+                proposal: {
+                  ...first.proposal,
+                  change: {
+                    ...first.proposal.change,
+                    hash: nextHash(first.proposal.change.hash),
+                  },
+                },
+              },
+              ...args.model.changes.slice(1),
+            ],
+          }
+        : args.model;
+    return (
+      <div style={{ paddingBottom: "100vh" }}>
+        <RuleStepUpView
+          {...args}
+          model={model}
+          cards={{
+            [longChangeId]: {
+              ...longPasswordState,
+              password,
+            },
+          }}
+          onPasswordChange={(_, value) => {
+            setPassword(value);
+          }}
+        />
+        {revision === 1 && (
+          <button
+            type="button"
+            data-refresh-rule=""
+            onClick={() => {
+              setRevision((n) => n + 1);
+            }}
+          >
+            Refresh rule
+          </button>
+        )}
+      </div>
+    );
+  },
+  async play({ canvasElement, args }) {
+    const canvas = within(canvasElement);
+    const input = await canvas.findByLabelText(/password/i, {
+      selector: "input",
+    });
+    input.scrollIntoView({ block: "start", behavior: "instant" });
+    input.focus({ preventScroll: true });
+    const refresh = canvasElement.querySelector<HTMLButtonElement>(
+      "[data-refresh-rule]",
+    );
+    if (!refresh) throw new Error("Expected the refresh trigger.");
+    refresh.click();
+    const form = input.closest("form");
+    if (!form) throw new Error("Expected the password confirmation form.");
+    await waitFor(async () => {
+      await expect(
+        within(form).getByRole("button", { name: "Show the rest" }),
+      ).toBeVisible();
+    });
+    await userEvent.keyboard("example-pass{Enter}");
+    await expect(input).toHaveValue("example-pass");
+    await expect(input).not.toHaveAccessibleDescription("Enter your password.");
+    await expect(args.onApprove).not.toHaveBeenCalled();
+  },
+};
+
+export const PasswordOfflineBlocked: Story = {
+  globals: phoneViewport,
+  args: {
     model: sampleRuleStepUp.longText,
     cards: longPasswordCard,
     phone: true,
+    online: false,
     onApprove: fn(),
   },
   async play({ canvasElement, args }) {
@@ -371,7 +495,11 @@ export const PasswordEnterBlocked: Story = {
     const input = await canvas.findByLabelText(/password/i, {
       selector: "input",
     });
-    await userEvent.type(input, "example-pass{Enter}");
+    await userEvent.type(input, "{Enter}");
+    const form = input.closest("form");
+    if (!form) throw new Error("Expected the password confirmation form.");
+    form.requestSubmit();
+    await expect(input).not.toHaveAccessibleDescription("Enter your password.");
     await expect(args.onApprove).not.toHaveBeenCalled();
   },
 };

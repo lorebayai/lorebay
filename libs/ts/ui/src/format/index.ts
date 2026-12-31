@@ -18,3 +18,8 @@ export {
   slugFromName,
 } from "./search-text";
 export { useFormats } from "./use-formats";
+export {
+  clipToScalars,
+  preserveEdgesWithinLimit,
+  scalarLength,
+} from "./text-length";

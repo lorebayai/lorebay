@@ -17,7 +17,7 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { useRef, type ReactNode } from "react";
 import { stylesFor } from "../tasks-list/task-appearance";
 import { DetailsTab } from "./details-tab";
-import { StandingVerdictLine } from "./task-header";
+import { sameReason, StandingVerdictLine } from "./task-header";
 import { Facts } from "./task-facts";
 import { AsksCount, resultHasSummaryTab } from "./result-page";
 import { TaskFilesTab } from "./task-files-tab";
@@ -73,7 +73,7 @@ function StandingVerdictBlock({
         ) : (
           <>
             {scene.why}
-            {recordedReason && (
+            {recordedReason && !sameReason(scene.why, recordedReason) && (
               <>
                 {" · "}
                 <q>{recordedReason}</q>
@@ -149,16 +149,14 @@ function DetailsBody({
           <DeliveredActs view={view} />
           <AcceptanceAuthorityNotice view={view} />
           {view.scene.ask &&
-            (view.scene.ask.meanwhile ||
-              view.scene.ask.chatHint ||
-              view.scene.ask.from) && (
+            (view.scene.ask.meanwhile || view.scene.ask.from) && (
               <div className={css.verdictBlock}>
                 {view.scene.ask.meanwhile && (
                   <p className={css.verdictText} dir="auto">
                     {view.scene.ask.meanwhile}
                   </p>
                 )}
-                {view.scene.ask.chatHint && (
+                {view.scene.ask.meanwhile && view.scene.ask.chatHint && (
                   <p className={css.verdictText} dir="auto">
                     {view.scene.ask.chatHint}
                   </p>
@@ -188,7 +186,7 @@ function DetailsBody({
           onRetry={versionPage.onRetry}
         />
       )}
-      <Facts view={view} />
+      <Facts view={view} omitIds={["goal"]} showKeys />
       <TaskStateDetails view={view} />
       <DetailsTab view={view} />
       {!view.phone && <TaskFiles view={view} />}
@@ -220,7 +218,7 @@ export function DetailsDrawer({
           presentation="record"
           title={t("web.tasks.taskPage.detailsTab")}
           context={view.scene.title}
-          initialFocus={focusStandingNotMe ? () => notMeRef.current : undefined}
+          initialFocus={focusStandingNotMe ? () => notMeRef.current : "content"}
           detail={<DetailsBody view={view} extra={extra} notMeRef={notMeRef} />}
         >
           {null}

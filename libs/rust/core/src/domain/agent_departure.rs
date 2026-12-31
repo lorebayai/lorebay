@@ -32,7 +32,6 @@ use super::task_leases::{
 use super::task_links::queue_upstream_canceled;
 use super::task_state::record_goal_states;
 use super::tenants::namespace_name;
-use crate::StoredReason;
 use crate::entity::{
     member, space, space_agent_approval, space_goal, space_goal_pursuit, space_person,
     space_person_request, space_request_hold, space_task,
@@ -53,6 +52,7 @@ use crate::{
     SpaceAccessError, SpaceEntry, SpaceReference, States, TARGET_PUBLIC_ID, TenantError,
     WorkTransition, Write, WriteOperation, lock_tenant_for_write, read_role,
 };
+use crate::{StoredReason, grapheme_prefix};
 
 pub(super) const SPACE_ARCHIVED_REASON: &str = "work_end.space_archived";
 
@@ -432,17 +432,18 @@ pub fn agent_work_reason(name: &str, space: Option<&str>, limit: usize) -> Store
 }
 
 pub(in crate::domain) fn bounded_reason_name(name: &str, limit: usize) -> String {
-    let mut chars = name.chars().map(|ch| {
-        if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
-            ' '
-        } else {
-            ch
-        }
-    });
-    let mut result = chars.by_ref().take(limit).collect::<String>();
-    if chars.next().is_some() {
-        result.pop();
-        result.push('…');
+    let result: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    if result.chars().count() > limit {
+        return format!("{}…", grapheme_prefix(&result, limit.saturating_sub(1)));
     }
     result
 }

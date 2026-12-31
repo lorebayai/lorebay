@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use lorebay_core::{Event, TargetKind};
+use lorebay_core::{Event, TargetKind, grapheme_prefix};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -828,8 +828,8 @@ pub(super) fn cut(words: &str, limit: usize) -> String {
 }
 
 pub(crate) fn format_email_quote(text: &str, limit: usize) -> String {
-    if text.chars().count() > limit {
-        let kept = text.chars().take(limit).collect::<String>();
+    let kept = grapheme_prefix(text, limit);
+    if kept.len() < text.len() {
         format!("{}…", kept.trim_end())
     } else {
         text.to_owned()

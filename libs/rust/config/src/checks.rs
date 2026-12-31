@@ -171,6 +171,20 @@ impl Group<'_> {
         self.number(key, written, default, allowed)
     }
 
+    /// Checks a written ratio against `0` to `1`, returning `default` when unset, non-finite or out of range.
+    pub fn ratio(&mut self, key: &str, written: Option<f64>, default: f64) -> Checked<f64> {
+        let Some(value) = written else {
+            return self.unset_checked(key, default);
+        };
+        let valid = value.is_finite() && (0.0..=1.0).contains(&value);
+        let written = Written {
+            value: valid.then_some(value),
+            text: value.to_string(),
+            quoted: false,
+        };
+        self.record_checked(key, written, default, || "0 to 1".to_owned())
+    }
+
     /// Refuses `number` not above `limit`, naming both; does nothing if either already failed.
     pub fn more_than<T: PartialOrd>(&mut self, number: &Checked<T>, limit: &Checked<T>) {
         if number.value <= limit.value {
@@ -249,36 +263,46 @@ impl Group<'_> {
         default: T,
         allowed: impl RangeBounds<T>,
     ) -> Checked<T> {
-        let path = self.child_path(key);
-        let Some(Written {
-            value,
-            text,
-            quoted,
-        }) = written
-        else {
-            return Checked {
-                value: default,
-                path,
-                text: default.to_string(),
-                quoted: false,
-                failed: false,
-            };
+        let Some(mut written) = written else {
+            return self.unset_checked(key, default);
         };
-        self.checks.set.push((path.clone(), text.clone()));
-        let value = value.filter(|value| allowed.contains(value));
+        written.value = written.value.filter(|value| allowed.contains(value));
+        self.record_checked(key, written, default, || format_range(&allowed))
+    }
+
+    fn unset_checked<T: Display>(&self, key: &str, default: T) -> Checked<T> {
+        Checked {
+            path: self.child_path(key),
+            text: default.to_string(),
+            value: default,
+            quoted: false,
+            failed: false,
+        }
+    }
+
+    fn record_checked<T>(
+        &mut self,
+        key: &str,
+        written: Written<T>,
+        default: T,
+        allowed: impl FnOnce() -> String,
+    ) -> Checked<T> {
+        let path = self.child_path(key);
+        self.checks.set.push((path.clone(), written.text.clone()));
+        let failed = written.value.is_none();
         let checked = Checked {
-            value: value.unwrap_or(default),
+            value: written.value.unwrap_or(default),
             path,
-            text,
-            quoted,
-            failed: value.is_none(),
+            text: written.text,
+            quoted: written.quoted,
+            failed,
         };
         if checked.failed {
             self.checks.problems.push(Problem {
                 key: checked.path.clone(),
                 kind: ProblemKind::Number {
                     text: checked.shown(),
-                    allowed: format_range(&allowed),
+                    allowed: allowed(),
                     because: Vec::new(),
                 },
             });

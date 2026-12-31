@@ -41,7 +41,7 @@ import { Receipt } from "./step-up-view";
 import {
   resolveDeclineError,
   SheetActions,
-  StepUpPassword,
+  StepUpConfirmationForm,
   StepUpRefusal,
   StepUpShell,
   useRequestFactRows,
@@ -588,19 +588,27 @@ function GoalStepUpDecisionInner({
               </Notice>
             )
           ) : model.readOnly || refreshFailed ? null : canEdit && editing ? (
-            <form
+            <StepUpConfirmationForm
               className={cardCss.confirmForm}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (disabled || !model.canApprove) return;
+              password={
+                needsPasswordForEdit
+                  ? { value: card.password, onChange: onPassword }
+                  : undefined
+              }
+              canConfirm={() => {
+                if (disabled || !model.canApprove) return false;
                 if (!reviewedEdit) {
                   void runReview();
-                  return;
+                  return false;
                 }
                 if (!isTextRead(readKey)) {
                   showRest(readKey);
-                  return;
+                  return false;
                 }
+                return true;
+              }}
+              onConfirm={() => {
+                if (!reviewedEdit) return;
                 move("settled");
                 const editToSend =
                   reviewedEdit.edit_hash !== null ? currentEdits : undefined;
@@ -611,9 +619,6 @@ function GoalStepUpDecisionInner({
                 }
               }}
             >
-              {needsPasswordForEdit && (
-                <StepUpPassword value={card.password} onChange={onPassword} />
-              )}
               <SheetActions>
                 {reviewedEdit ? (
                   <ReadFirstButton
@@ -656,7 +661,7 @@ function GoalStepUpDecisionInner({
                   {t("web.goalStepUp.cancelEdits")}
                 </Button>
               </SheetActions>
-            </form>
+            </StepUpConfirmationForm>
           ) : card.mode === "declining" && !model.isReversal ? (
             <ReasonForm
               form={{
@@ -683,22 +688,26 @@ function GoalStepUpDecisionInner({
               }}
             />
           ) : (
-            <form
+            <StepUpConfirmationForm
               className={cardCss.confirmForm}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (disabled || !model.canApprove) return;
+              password={
+                card.needsPassword
+                  ? { value: card.password, onChange: onPassword }
+                  : undefined
+              }
+              canConfirm={() => {
+                if (disabled || !model.canApprove) return false;
                 if (!isTextRead(readKey)) {
                   showRest(readKey);
-                  return;
+                  return false;
                 }
+                return true;
+              }}
+              onConfirm={() => {
                 move("settled");
                 onApprove();
               }}
             >
-              {card.needsPassword && (
-                <StepUpPassword value={card.password} onChange={onPassword} />
-              )}
               {(model.canApprove || model.canDecline) && (
                 <>
                   <SheetActions>
@@ -769,7 +778,7 @@ function GoalStepUpDecisionInner({
                   )}
                 </>
               )}
-            </form>
+            </StepUpConfirmationForm>
           )}
         </div>
       )}

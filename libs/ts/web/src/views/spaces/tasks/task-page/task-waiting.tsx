@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -237,7 +238,7 @@ export function readOnlyRequest(
       ask?.kind !== "verdict")
   )
     return undefined;
-  const first = ask.answerer?.split(" ")[0];
+  const first = personFirstName(ask.answerer ?? "") || undefined;
   const question = ask.kind === "answer";
   const forReader = isAskForReader(ask, viewer);
   const elsewhere = Boolean(ask.answerer && !forReader);
@@ -314,9 +315,9 @@ export function readOnlyRequest(
     lead: t.rich("web.tasks.taskPage.askLeadLine", {
       kind: ask.kind,
       verb: ask.verb,
-      hasOrigin: !unavailableReason && (ask.requestKey || age) ? "yes" : "no",
-      hasReq: ask.requestKey && ask.requestHref ? "yes" : "no",
-      hasAfterReq: age ? "yes" : "no",
+      hasOrigin: !unavailableReason && age ? "yes" : "no",
+      hasReq: "no",
+      hasAfterReq: "no",
       hasFrom: "no",
       hasAge: age ? "yes" : "no",
       age: age ?? "",
@@ -426,7 +427,7 @@ export function currentAction(
       ? (view.waitingOnReviewer ??
         (!view.canAnswer && ask.answerer
           ? t("web.tasks.taskReview.waitingOnPersonAlsoDecide", {
-              name: ask.answerer.split(" ")[0] ?? ask.answerer,
+              name: personFirstName(ask.answerer),
             })
           : undefined))
       : ask.kind === "verdict" && (!view.canAccept || !view.canAnswer)
@@ -466,9 +467,9 @@ export function currentAction(
           ? ask.kind
           : "other",
       verb: ask.verb,
-      hasOrigin: ask.requestKey || ask.from || age ? "yes" : "no",
-      hasReq: ask.requestKey && ask.requestHref ? "yes" : "no",
-      hasAfterReq: ask.from || age ? "yes" : "no",
+      hasOrigin: ask.from || age ? "yes" : "no",
+      hasReq: "no",
+      hasAfterReq: "no",
       hasFrom: ask.from ? "yes" : "no",
       hasAge: age ? "yes" : "no",
       age: age ?? "",

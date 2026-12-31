@@ -11,6 +11,9 @@ use url::Url;
 #[serde(default)]
 #[builder(field_defaults(setter(into)))]
 pub struct Config {
+    /// The deployment environment reported as `deployment.environment.name`; `production` by default.
+    #[builder(default = DEFAULT_ENVIRONMENT.into())]
+    pub environment: String,
     /// Tracing filter directives for logs and exported spans.
     #[builder(default = DEFAULT_LOG_FILTER.into())]
     pub log_filter: String,
@@ -23,6 +26,9 @@ pub struct Config {
     /// The time between exports of buffered data, `1s` to `3650d`; `10s` by default.
     #[builder(default = None)]
     pub export_every: Option<DurationText>,
+    /// The fraction of root traces to sample, `0` to `1`; `1.0` by default.
+    #[builder(default = None)]
+    pub trace_sample_ratio: Option<f64>,
 }
 
 /// The log format serialized as `json` or `text` in configuration.
@@ -44,28 +50,32 @@ pub struct ServiceInfo {
     pub name: String,
     /// The running service's version.
     pub version: String,
-    /// The deployment environment, reported as `deployment.environment.name`.
-    pub environment: String,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
+            environment: DEFAULT_ENVIRONMENT.into(),
             log_filter: DEFAULT_LOG_FILTER.into(),
             log_format: LogFormat::default(),
             otlp_endpoint: None,
             export_every: None,
+            trace_sample_ratio: None,
         }
     }
 }
 
 impl Config {
-    /// Checks `log_filter` and `export_every` through `group`.
+    /// Checks `log_filter`, `environment`, `export_every` and `trace_sample_ratio` through `group`.
     pub fn check(&self, group: &mut Group<'_>) {
         if EnvFilter::try_new(&self.log_filter).is_err() {
             group.refuse("log_filter", "a valid tracing filter directive");
         }
+        if self.environment.trim().is_empty() {
+            group.refuse("environment", "a nonempty environment name");
+        }
         self.export_every(group);
+        self.trace_sample_ratio(group);
     }
 
     /// Reads `export_every` through `group`.
@@ -79,10 +89,23 @@ impl Config {
             )
             .value
     }
+
+    /// Reads `trace_sample_ratio` through `group`.
+    pub(crate) fn trace_sample_ratio(&self, group: &mut Group<'_>) -> f64 {
+        group
+            .ratio(
+                "trace_sample_ratio",
+                self.trace_sample_ratio,
+                DEFAULT_TRACE_SAMPLE_RATIO,
+            )
+            .value
+    }
 }
 
+const DEFAULT_ENVIRONMENT: &str = "production";
 const DEFAULT_EXPORT_EVERY: Duration = Duration::from_secs(10);
 const DEFAULT_LOG_FILTER: &str = "info";
+const DEFAULT_TRACE_SAMPLE_RATIO: f64 = 1.0;
 
 #[cfg(test)]
 mod tests {

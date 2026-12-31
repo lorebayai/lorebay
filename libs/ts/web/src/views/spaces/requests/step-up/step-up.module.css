@@ -6,6 +6,10 @@
   margin-block-start: var(--space-xs);
 }
 
+.confirmationForm [data-slot="field-error"] {
+  font: var(--type-body-md);
+}
+
 .decision {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

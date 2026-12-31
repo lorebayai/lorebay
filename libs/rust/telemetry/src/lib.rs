@@ -5,3 +5,4 @@ pub use otlp::*;
 
 mod config;
 mod otlp;
+mod trace_ids;

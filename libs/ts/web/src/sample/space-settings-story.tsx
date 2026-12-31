@@ -534,7 +534,7 @@ function SpaceSettingsScenario({
                   ? "ops"
                   : space[key],
               hint,
-              maxLength: key === "about" ? 120 : undefined,
+              maxLength: { name: 100, slug: undefined, about: 120 }[key],
               optional: key === "about",
             },
             error:
