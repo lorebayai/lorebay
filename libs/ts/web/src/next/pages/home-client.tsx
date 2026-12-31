@@ -13,6 +13,7 @@ import {
 } from "react";
 
 import type { Home, HomeLayoutAnswer, HomeWidgetAnswer } from "../../api/home";
+import { isReleased } from "../../capabilities";
 import { matchRoute, type HintKind } from "../../routes";
 import { FrameContext } from "../../shell/frame-context";
 import { rebase } from "../../shell/layout-rebase";
@@ -332,6 +333,7 @@ export function HomeClient({
     id: string;
     after: number;
   }>();
+  const answerFeedAfter = useRef<number | undefined>(undefined);
   const {
     answers,
     unanswered,
@@ -346,6 +348,19 @@ export function HomeClient({
     ),
     `${locale} ${timeZone ?? "UTC"}`,
   );
+  // Let the answer's server refresh finish before asking for indexed activity.
+  const onAnswerRefresh = useEffectEvent(() => {
+    if (
+      answerFeedAfter.current === undefined ||
+      answerFeedAfter.current === data.asOf
+    )
+      return;
+    answerFeedAfter.current = undefined;
+    reread(["feed"]);
+  });
+  useEffect(() => {
+    onAnswerRefresh();
+  }, [data.asOf]);
   const onHint = useEffectEvent(({ kind }: PageHint) => {
     if (kind === "members" || kind === "spaces") {
       rereadAll();
@@ -1008,6 +1023,8 @@ export function HomeClient({
             after: waitingTargetRef.current,
           });
           reread(["waiting", "agents"]);
+          if (!isReleased("live", frame.released))
+            answerFeedAfter.current = data.asOf;
           refresh();
           return true;
         },
