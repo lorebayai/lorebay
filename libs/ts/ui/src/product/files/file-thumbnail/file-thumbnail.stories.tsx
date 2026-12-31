@@ -2,10 +2,12 @@
 
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
+  AudioLines,
   FileArchive,
   FileCode,
   FileText,
   Files,
+  Film,
   GitPullRequest,
   Image,
   Presentation,
@@ -416,6 +418,206 @@ function Gallery({
     </div>
   );
 }
+
+const sampleStillDataUri =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='144' viewBox='0 0 240 144'%3E%3Crect width='240' height='144' fill='%23ffffff'/%3E%3Crect x='24' y='18' width='192' height='108' rx='6' fill='%23f1eee9' stroke='%23d8d3cb'/%3E%3Crect x='40' y='36' width='96' height='10' rx='5' fill='%2310262c'/%3E%3Crect x='40' y='58' width='160' height='6' rx='3' fill='%23898279'/%3E%3Crect x='40' y='72' width='132' height='6' rx='3' fill='%23898279'/%3E%3Crect x='40' y='92' width='72' height='18' rx='4' fill='%231f6f78'/%3E%3C/svg%3E";
+
+const previewStates: readonly Specimen[] = [
+  {
+    name: "tidewater-invoice-oct.pdf",
+    title: "Still",
+    caption: "scaled preview image",
+    preview: {
+      kind: "still",
+      src: sampleStillDataUri,
+      fallback: {
+        icon: FileText,
+        extension: ".pdf",
+        size: fileSize("tidewater-invoice-oct.pdf"),
+      },
+    },
+    worst: {
+      name: "2026-11-20 Tidewater Print invoice October (final, signed, v3).pdf",
+      preview: {
+        kind: "still",
+        src: sampleStillDataUri,
+        fallback: {
+          icon: FileText,
+          extension: ".pdf",
+          size: "18.4 MB",
+        },
+      },
+    },
+  },
+  {
+    name: "rowanfield-logo.png",
+    title: "Still fallback",
+    caption: "kind fallback after error",
+    preview: {
+      kind: "still",
+      src: "data:image/png;base64,invalid",
+      fallback: {
+        icon: Image,
+        extension: ".png",
+        size: fileSize("rowanfield-logo.png"),
+      },
+      onRenew: () => Promise.resolve("refused"),
+    },
+    worst: {
+      name: "northwind-industries-holdings-international-logo-final-2400x2400.png",
+      preview: {
+        kind: "still",
+        src: "data:image/png;base64,invalid",
+        fallback: {
+          icon: Image,
+          extension: ".png",
+          size: "24.8 MB",
+        },
+        onRenew: () => Promise.resolve("refused"),
+      },
+    },
+  },
+  {
+    name: "checkout-walkthrough.mp4",
+    title: "Video poster",
+    caption: "static frame and duration",
+    preview: {
+      kind: "still",
+      src: sampleStillDataUri,
+      video: true,
+      duration: "2:14",
+      fallback: {
+        icon: Film,
+        extension: ".mp4",
+        size: "38 MB",
+      },
+    },
+    worst: {
+      name: "2026-11-20-checkout-walkthrough-partner-orders-outside-eu-final-v3.mp4",
+      preview: {
+        kind: "still",
+        src: sampleStillDataUri,
+        video: true,
+        duration: "1:12:08",
+        fallback: {
+          icon: Film,
+          extension: ".mp4",
+          size: "1.4 GB",
+        },
+      },
+    },
+  },
+  {
+    name: "pricing-sheet.csv",
+    title: "Sheet counts",
+    caption: "grid glyph with row and column counts",
+    preview: {
+      kind: "sheet",
+      rows: 1240,
+      cols: 9,
+    },
+    worst: {
+      name: "pricing-every-plan-every-region-2019-2026 (export, do not edit).csv",
+      preview: {
+        kind: "sheet",
+        rows: 1284000,
+        cols: 312,
+      },
+    },
+  },
+  {
+    name: "customer-call.m4a",
+    title: "Audio",
+    caption: "duration glyph and length",
+    preview: {
+      kind: "audio",
+      icon: AudioLines,
+      duration: "14:08",
+    },
+    worst: {
+      name: "rowanfield-onboarding-call-full-recording-final.m4a",
+      preview: {
+        kind: "audio",
+        icon: AudioLines,
+        duration: "1:42:55",
+      },
+    },
+  },
+  {
+    name: "brand-kit.zip",
+    title: "Archive",
+    caption: "kind glyph with entry count",
+    preview: {
+      kind: "archive",
+      icon: FileArchive,
+      entries: 14,
+    },
+    worst: {
+      name: "partner-kit-final-final-REVIEWED-2026-11-20.zip",
+      preview: {
+        kind: "archive",
+        icon: FileArchive,
+        entries: 1284,
+      },
+    },
+  },
+  {
+    name: "Q4-forecast.xlsx",
+    title: "Preparing",
+    caption: "never a blank tile",
+    preview: { kind: "preparing", icon: Sheet },
+    worst: {
+      name: "Q4-forecast-all-regions-all-plans (Dana's copy).xlsx",
+      preview: { kind: "preparing", icon: Sheet },
+    },
+  },
+];
+
+export const PreviewStates: Story = {
+  tags: ["rtl"],
+  render: () => (
+    <div className={styles.stage}>
+      <div className={styles.gallery} data-width="240">
+        {previewStates.map((specimen) => (
+          <figure className={styles.item} key={specimen.title}>
+            <FileThumbnail
+              preview={specimen.preview}
+              aria-label={`${specimen.title} thumbnail of ${specimen.name}`}
+            />
+            <figcaption className={styles.caption}>
+              <span>
+                <strong>{specimen.title}</strong>
+                <span className={styles.how}> · {specimen.caption}</span>
+              </span>
+              <Filename name={specimen.name} />
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </div>
+  ),
+};
+
+export const PreviewStatesCompact: Story = {
+  render: () => (
+    <div className={styles.stage}>
+      <div className={styles.gallery} data-width="32">
+        {previewStates.map((specimen) => (
+          <figure className={styles.item} key={specimen.title}>
+            <FileThumbnail
+              preview={specimen.preview}
+              size="xs"
+              aria-label={`${specimen.title} thumbnail of ${specimen.name}`}
+            />
+            <figcaption className={styles.caption}>
+              <strong>{specimen.title}</strong>
+            </figcaption>
+          </figure>
+        ))}
+      </div>
+    </div>
+  ),
+};
 
 export const RenderedMiniatures: Story = { render: () => <Gallery /> };
 export const Compact: Story = { render: () => <Gallery initialWidth="120" /> };

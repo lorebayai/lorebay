@@ -12,7 +12,11 @@ import {
   MenuItem,
   MenuTrigger,
 } from "../../../primitives/menu";
-import { FileThumbnail, type FileCoverPreview } from "../file-thumbnail";
+import {
+  FileThumbnail,
+  type FileCoverPreview,
+  type FileThumbnailPreview,
+} from "../file-thumbnail";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import css from "./file-list-row.module.css";
 
@@ -45,6 +49,7 @@ export interface FileListRowProps {
   description: ReactNode;
   reviewAge?: string;
   cover: FileCoverPreview;
+  thumbnail?: FileThumbnailPreview;
   mark?: string;
   markTone?: FileStatusTone;
   warning?: boolean;
@@ -61,6 +66,7 @@ export function FileListRow({
   description,
   reviewAge,
   cover,
+  thumbnail,
   mark,
   markTone,
   warning,
@@ -133,12 +139,16 @@ export function FileListRow({
         {reviewAge ? (
           <span className={css.reviewCover}>
             <FileThumbnail
-              preview={{ kind: "cover", file: cover }}
+              preview={thumbnail ?? { kind: "cover", file: cover }}
+              draft={cover.draft}
               fit="wide"
             />
           </span>
         ) : (
-          <FileThumbnail preview={{ kind: "cover", file: cover }} />
+          <FileThumbnail
+            preview={thumbnail ?? { kind: "cover", file: cover }}
+            draft={cover.draft}
+          />
         )}
         <span className={css.copy} id={words}>
           <InlineOverflow as="span" className={css.title}>

@@ -6,11 +6,12 @@ import {
   type PartProps,
   renderElement,
 } from "@ui-sdk/react/primitive";
-import { Download, Play, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Download, Play, Sheet, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
+import { LtrValue } from "../../../primitives/ltr-value";
 import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
 import { FileCover, type FileCoverPreview } from "./cover";
@@ -39,7 +40,7 @@ export type FileThumbnailPreview =
       kind: "sheet";
       rows: number;
       cols: number;
-      cells: readonly (readonly string[])[];
+      cells?: readonly (readonly string[])[];
     }
   | {
       kind: "code";
@@ -51,8 +52,22 @@ export type FileThumbnailPreview =
   | ({ kind: "svg" } & (
       { src: string } | { title: string; bars: readonly number[] }
     ))
+  | {
+      kind: "still";
+      src: string;
+      srcSet?: string;
+      sizes?: string;
+      video?: boolean;
+      duration?: string;
+      fallback: KindDetails;
+      onRenew?: (
+        signal: AbortSignal,
+      ) => Promise<"renewed" | "refused" | "fault">;
+    }
   | { kind: "link"; icon: LucideIcon; title: string; host: string }
-  | { kind: "video"; duration: string; posterSrc?: string }
+  | { kind: "video"; duration: string; posterSrc?: string; glyph?: LucideIcon }
+  | { kind: "audio"; icon: LucideIcon; duration: string }
+  | { kind: "archive"; icon: LucideIcon; entries: number }
   | { kind: "preparing"; icon: LucideIcon }
   | ({ kind: "none"; label: string; reason: string } & KindDetails)
   | ({ kind: "kind" } & KindDetails);
@@ -160,17 +175,123 @@ function Page({ preview }: { preview: PagePreview }) {
   }
 }
 
+function KindFallback({ details }: { details: KindDetails }) {
+  return (
+    <span className={styles.kind}>
+      <Glyph icon={details.icon} />
+      <span className={styles.kindDetails}>
+        {details.extension && (
+          <Text className={cx(styles.extension, styles.keep)}>
+            <LtrValue>{details.extension}</LtrValue>
+          </Text>
+        )}
+        {details.size && (
+          <Text className={cx(styles.size, styles.keep)}>
+            <Figures text={details.size} className={styles.mono} />
+          </Text>
+        )}
+      </span>
+    </span>
+  );
+}
+
+type StillPreview = Extract<FileThumbnailPreview, { kind: "still" }>;
+
+function StillImageInner({ preview }: { preview: StillPreview }) {
+  const [phase, setPhase] = useState<
+    "loading" | "renewing" | "retrying" | "failed"
+  >("loading");
+  const [attempt, setAttempt] = useState(0);
+  const controllerRef = useRef<AbortController | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      controllerRef.current?.abort();
+    },
+    [],
+  );
+
+  function handleError() {
+    if (phase === "retrying" || !preview.onRenew) {
+      setPhase("failed");
+      return;
+    }
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setPhase("renewing");
+    void preview.onRenew(controller.signal).then(
+      (outcome) => {
+        if (controller.signal.aborted) return;
+        if (outcome === "renewed") {
+          setAttempt((value) => value + 1);
+          setPhase("retrying");
+        } else {
+          setPhase("failed");
+        }
+      },
+      () => {
+        if (!controller.signal.aborted) setPhase("failed");
+      },
+    );
+  }
+
+  if (phase === "renewing" || phase === "failed") {
+    return <KindFallback details={preview.fallback} />;
+  }
+
+  const image = (
+    <img
+      key={attempt}
+      className={styles.image}
+      src={preview.src}
+      srcSet={preview.srcSet}
+      sizes={preview.sizes}
+      alt=""
+      onError={handleError}
+    />
+  );
+
+  if (preview.video || preview.duration) {
+    return (
+      <span className={styles.poster}>
+        {image}
+        {preview.video && (
+          <span className={styles.play}>
+            <Icon icon={Play} />
+          </span>
+        )}
+        {preview.duration && (
+          <span className={styles.duration}>
+            <LtrValue>{preview.duration}</LtrValue>
+          </span>
+        )}
+      </span>
+    );
+  }
+
+  return image;
+}
+
+function StillImage({ preview }: { preview: StillPreview }) {
+  return <StillImageInner key={preview.src} preview={preview} />;
+}
+
 function Video({
   duration,
   posterSrc,
+  glyph,
 }: {
   duration: string;
   posterSrc?: string;
+  glyph?: LucideIcon;
 }) {
   return (
     <span className={styles.poster}>
       {posterSrc ? (
         <img className={styles.image} src={posterSrc} alt="" />
+      ) : glyph ? (
+        <Glyph icon={glyph} />
       ) : (
         <span className={styles.screen}>
           <span className={styles.screenHeading} />
@@ -181,10 +302,14 @@ function Video({
           <span className={styles.screenButton} />
         </span>
       )}
-      <span className={styles.play}>
-        <Icon icon={Play} />
+      {!glyph && (
+        <span className={styles.play}>
+          <Icon icon={Play} />
+        </span>
+      )}
+      <span className={styles.duration}>
+        <LtrValue>{duration}</LtrValue>
       </span>
-      <span className={styles.duration}>{duration}</span>
     </span>
   );
 }
@@ -237,7 +362,20 @@ function Preview({
           ))}
         </span>
       );
-    case "sheet":
+    case "sheet": {
+      const sheetCount = t.rich("ui.files.fileThumbnail.sheetSize", {
+        rows: preview.rows,
+        cols: preview.cols,
+        more: (chunks) => <span className={styles.more}>{chunks}</span>,
+      });
+      if (!preview.cells?.length) {
+        return (
+          <span className={styles.factTile} data-fact="sheet">
+            <Glyph icon={Sheet} />
+            <Text className={cx(styles.count, styles.keep)}>{sheetCount}</Text>
+          </span>
+        );
+      }
       return (
         <span className={styles.content}>
           <span className={styles.grid}>
@@ -259,15 +397,10 @@ function Preview({
               }),
             )}
           </span>
-          <Text className={cx(styles.count, styles.keep)}>
-            {t.rich("ui.files.fileThumbnail.sheetSize", {
-              rows: preview.rows,
-              cols: preview.cols,
-              more: (chunks) => <span className={styles.more}>{chunks}</span>,
-            })}
-          </Text>
+          <Text className={cx(styles.count, styles.keep)}>{sheetCount}</Text>
         </span>
       );
+    }
     case "svg":
       return "src" in preview ? (
         <img className={styles.image} src={preview.src} alt="" />
@@ -294,6 +427,8 @@ function Preview({
           <span className={styles.logoTile}>{preview.initial}</span>
         </span>
       );
+    case "still":
+      return <StillImage preview={preview} />;
     case "link":
       return (
         <span className={styles.link}>
@@ -306,7 +441,31 @@ function Preview({
       );
     case "video":
       return (
-        <Video duration={preview.duration} posterSrc={preview.posterSrc} />
+        <Video
+          duration={preview.duration}
+          posterSrc={preview.posterSrc}
+          glyph={preview.glyph}
+        />
+      );
+    case "audio":
+      return (
+        <span className={styles.factTile}>
+          <Glyph icon={preview.icon} />
+          <Text className={cx(styles.factValue, styles.mono, styles.keep)}>
+            <LtrValue>{preview.duration}</LtrValue>
+          </Text>
+        </span>
+      );
+    case "archive":
+      return (
+        <span className={styles.factTile}>
+          <Glyph icon={preview.icon} />
+          <Text className={cx(styles.count, styles.keep)}>
+            {t("ui.files.fileThumbnail.archiveEntries", {
+              count: preview.entries,
+            })}
+          </Text>
+        </span>
       );
     case "preparing":
       return (
@@ -322,9 +481,11 @@ function Preview({
       return (
         <span className={styles.unavailable}>
           <Glyph icon={preview.icon} />
-          <Text className={cx(styles.extension, styles.keep)}>
-            {preview.extension}
-          </Text>
+          {preview.extension && (
+            <Text className={cx(styles.extension, styles.keep)}>
+              <LtrValue>{preview.extension}</LtrValue>
+            </Text>
+          )}
           <Text className={cx(styles.size, styles.keep)}>
             {preview.label} ·{" "}
             <Figures text={preview.size} className={styles.mono} />
@@ -351,19 +512,7 @@ function Preview({
         </span>
       );
     case "kind":
-      return (
-        <span className={styles.kind}>
-          <Glyph icon={preview.icon} />
-          <span className={styles.kindDetails}>
-            <Text className={cx(styles.extension, styles.keep)}>
-              {preview.extension}
-            </Text>
-            <Text className={cx(styles.size, styles.keep)}>
-              <Figures text={preview.size} className={styles.mono} />
-            </Text>
-          </span>
-        </span>
-      );
+      return <KindFallback details={preview} />;
   }
 }
 

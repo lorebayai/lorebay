@@ -8,6 +8,10 @@ import { widgetTint } from "@lorebay/ui/widget-content";
 import { type CSSProperties } from "react";
 
 import {
+  FileThumbnail,
+  type FileThumbnailPreview,
+} from "../../files/file-thumbnail";
+import {
   Empty,
   Pages,
   inScope,
@@ -46,6 +50,7 @@ export type ResultCard = {
   file: string;
   version?: string;
   cantOpenNotice?: string;
+  preview?: FileThumbnailPreview;
 };
 
 const isolate = (text: string) => `\u2068${text}\u2069`;
@@ -218,7 +223,17 @@ export function HomeLatestResults({
             record.spaceId;
           const body = (
             <>
-              <ResultCover kind={record.cover} />
+              {record.preview ? (
+                <span
+                  className={css.resultCover}
+                  data-has-preview=""
+                  aria-hidden="true"
+                >
+                  <FileThumbnail preview={record.preview} fit="wide" />
+                </span>
+              ) : (
+                <ResultCover kind={record.cover} />
+              )}
               <strong className={css.resultTitle}>{record.title}</strong>
               <ResultByline
                 name={record.agent}

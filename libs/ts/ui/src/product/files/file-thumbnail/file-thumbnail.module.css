@@ -38,7 +38,9 @@
     var(--color-agent-tint-1)
   );
 }
-.thumbnail[data-variant="kind"] {
+.thumbnail[data-variant="kind"],
+.thumbnail[data-variant="audio"],
+.thumbnail[data-variant="archive"] {
   --thumbnail-fill: light-dark(
     var(--color-surface),
     var(--color-surface-overlay)
@@ -356,6 +358,27 @@
   font: 500 clamp(8px, 4.6cqw, 12px)/1.35 var(--font-ibm-plex-mono);
 }
 
+.factTile {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2.4cqw;
+  padding: 6cqw 8cqw;
+  text-align: center;
+}
+.factTile .count {
+  margin-top: 0;
+  max-width: 100%;
+}
+.factValue {
+  max-width: 100%;
+  color: var(--color-on-surface-muted);
+  font-size: clamp(9px, 5cqw, 13px);
+}
 .preparing {
   position: absolute;
   inset: 0;
@@ -543,6 +566,7 @@
   }
   .duration,
   .count,
+  .factValue,
   .wait,
   .size,
   .extension,
@@ -554,13 +578,16 @@
   .link,
   .unavailable,
   .kind,
-  .preparing {
+  .preparing,
+  .factTile {
     align-items: center;
     justify-content: center;
     padding: 0;
   }
   .link .glyph,
-  .unavailable .glyph {
+  .unavailable .glyph,
+  .poster .glyph,
+  .factTile .glyph {
     width: 62cqw;
     background: none;
     box-shadow: none;
@@ -617,19 +644,49 @@
 .coverFrame[data-fit="wide"] {
   block-size: 100%;
   aspect-ratio: auto;
-  border-radius: var(--radius-sm);
+  border-radius: var(--thumbnail-radius, var(--radius-sm));
 }
 
-.thumbnail[data-fit="wide"] :is(.unavailable, .kind) {
-  padding: clamp(10px, 3.5cqw, 14px) clamp(12px, 4.5cqw, 18px);
-}
+@container file-thumbnail (width > 72px) {
+  .thumbnail[data-fit="wide"] :is(.unavailable, .kind) {
+    padding: clamp(10px, 3.5cqw, 14px) clamp(12px, 4.5cqw, 18px);
+  }
 
-.thumbnail[data-fit="wide"] .kind .glyph {
-  width: 22px;
-  height: 22px;
-  flex: none;
-}
+  .thumbnail[data-fit="wide"] .kind .glyph {
+    width: 22px;
+    height: 22px;
+    flex: none;
+  }
 
-.thumbnail[data-fit="wide"] .kind .extension {
-  font-size: clamp(13px, 5cqw, 18px);
+  .thumbnail[data-fit="wide"] .kind .extension {
+    font-size: clamp(13px, 5cqw, 18px);
+  }
+
+  .thumbnail[data-fit="wide"] .preparing {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .thumbnail[data-fit="wide"] .preparing .lines {
+    display: none;
+  }
+
+  .thumbnail[data-fit="wide"] .preparing .wait {
+    margin-top: 0;
+  }
+
+  .thumbnail[data-fit="wide"] .factTile {
+    flex-direction: row;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+  }
+
+  .thumbnail[data-fit="wide"] :is(.preparing, .factTile) .glyph {
+    width: 22px;
+    height: 22px;
+    flex: none;
+  }
 }
