@@ -158,7 +158,10 @@ function correctedStory(phone = false): Story {
       } else {
         await userEvent.click(
           await page.findByRole("button", {
-            name: new RegExp(`^${t("web.goalOutlines.live.planLabel")}`, "u"),
+            name: new RegExp(
+              `^${t("web.goalOutlines.live.planLabel")}\\s+\\d+$`,
+              "u",
+            ),
           }),
         );
       }

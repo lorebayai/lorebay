@@ -141,8 +141,12 @@ export const EditMovedPhone: Story = {
       name: "Edit layout",
     });
     const grip = await within(dialog).findByRole("button", {
-      name: "Reorder Waiting on you",
+      name: "Reorder \u2068Waiting on you\u2069",
     });
+    // The sheet moves focus in after it opens and would take it off the grip.
+    await waitFor(() =>
+      expect(dialog.contains(dialog.ownerDocument.activeElement)).toBe(true),
+    );
     grip.focus();
     await userEvent.keyboard(" {ArrowDown} ");
     await expect(dialog).toBeVisible();
@@ -932,12 +936,15 @@ export const StorageByGoal: Story = {
       homeData.goals.find(({ key }) => key === "G-1"),
       "Crew launch goal",
     );
-    const rows = canvas.getAllByRole("listitem");
-    await expect(rows).toHaveLength(4);
+    const card = requiredFixture(
+      canvas.getByRole("heading", { name: "Storage" }).closest("section"),
+      "Storage card",
+    );
+    const rows = within(card).getAllByRole("listitem");
+    await expect(rows).toHaveLength(3);
     await expect(rows[0]).toHaveTextContent(`${goal.name}26 GB`);
-    await expect(rows[1]).toHaveTextContent("Crew launch webinar16 GB");
-    await expect(rows[2]).toHaveTextContent("Files outside a goal11 GB");
-    await expect(rows[3]).toHaveTextContent("Other spaces147 GB");
+    await expect(rows[1]).toHaveTextContent("2 more27 GB");
+    await expect(rows[2]).toHaveTextContent("Other spaces147 GB");
   },
 };
 
@@ -1028,8 +1035,14 @@ export const HomeCrewResultFiles: Story = {
   render: () => <HomeResultFilesSession />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
+    const heading = await page.findByRole("heading", {
+      name: "Latest results",
+    });
+    const results = within(
+      requiredFixture(heading.closest("section"), "Latest results card"),
+    );
     await userEvent.click(
-      await page.findByRole("button", { name: /Crew FAQ and emails/u }),
+      await results.findByRole("button", { name: /Crew FAQ and emails/u }),
     );
     await expect(
       await page.findByRole("heading", { name: "Files" }),
