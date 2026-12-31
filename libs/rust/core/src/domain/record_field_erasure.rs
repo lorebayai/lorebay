@@ -18,8 +18,10 @@ use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::operator_record::OperatorRecord;
-use super::record_field_catalogue::{FieldRows, SelectedField, apply_rows, select_field};
-use super::record_field_copies::{copy_rows, rewrite_names};
+use super::record_field_catalogue::{
+    FieldRows, SelectedField, apply_rows, logical_field_rows, select_field,
+};
+use super::record_field_copies::{derived_copies, rewrite_names};
 use crate::entity::space_task;
 use crate::messages;
 use crate::operation::object_refs;
@@ -84,8 +86,6 @@ pub async fn erase_record_field(
         writer_person,
         writer_agent,
     } = select_field(tx, record, field).await?;
-    let mut copies = copy_rows(tx, record, &rows).await?;
-    copies.insert(0, rows);
     let part = RecordFieldPart {
         tenant: record.tenant_id,
         space: record.space_id,
@@ -93,7 +93,7 @@ pub async fn erase_record_field(
         id: record.db_id,
         outermost: record.outermost_id,
         field: field.into(),
-        rows: copies,
+        rows: vec![rows],
         erased_at_millis: erased_at,
         act,
     };
@@ -240,6 +240,21 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
     .english();
     for rows in &part.rows {
         apply_rows(tx, part.tenant, rows, &text).await?;
+    }
+    let record = OperatorRecord {
+        kind: part.kind.clone(),
+        db_id: part.id,
+        public_id: String::new(),
+        tenant_id: part.tenant,
+        space_id: part.space,
+        outermost_id: part.outermost,
+        key: String::new(),
+    };
+    if let Some(logical) = logical_field_rows(tx, &record, &part.field).await? {
+        apply_rows(tx, part.tenant, &logical, &text).await?;
+    }
+    for copy in derived_copies(tx, &record, &part.field, &part.rows).await? {
+        apply_rows(tx, part.tenant, &copy, &text).await?;
     }
     if part.kind == "task" && part.field == "title" {
         rewrite_names(tx, part.tenant, part.outermost, &text).await?;

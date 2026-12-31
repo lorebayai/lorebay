@@ -142,6 +142,34 @@ pub(super) async fn select_field(
     })
 }
 
+pub(super) async fn logical_field_rows(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    field: &str,
+) -> Result<Option<FieldRows>> {
+    use FieldColumn as C;
+    use FieldTable as T;
+    let (table, column, mut query) = catalogue(record, field)?;
+    if !matches!(
+        table,
+        T::Decision | T::OpenNote | T::Verified | T::Outcome | T::Verdict
+    ) {
+        return Ok(None);
+    }
+    if matches!(table, T::Outcome) {
+        query.and_where(
+            Expr::col(C::VerifiedItemId).in_subquery(verified_items(&[record.db_id], field)?),
+        );
+    }
+    let ids = tx
+        .query_all(&query)
+        .await?
+        .into_iter()
+        .map(|r| r.try_get::<Uuid>("", "id"))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((!ids.is_empty()).then_some(FieldRows { table, column, ids }))
+}
+
 fn earlier_versions(
     tenant: Uuid,
     table: FieldTable,

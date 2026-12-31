@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
@@ -16,66 +16,100 @@ use crate::entity::{
 };
 use crate::repository::NameKind;
 
-pub(super) async fn copy_rows(
+pub(super) async fn derived_copies(
     tx: &DatabaseTransaction,
     record: &OperatorRecord,
-    rows: &FieldRows,
+    field: &str,
+    rows: &[FieldRows],
 ) -> Result<Vec<FieldRows>> {
-    let mut copies = Vec::new();
-    if record.kind == "checkpoint" && matches!(rows.column, FieldColumn::Headline) {
-        let checkpoint = checkpoint::Entity::find_by_id(record.db_id)
-            .one(tx)
-            .await?
-            .context("checkpoint not found")?;
-        let task = task::Entity::find_by_id(record.outermost_id)
-            .one(tx)
-            .await?
-            .context("task not found")?;
-        if task.latest_checkpoint_at == Some(checkpoint.created_at) {
-            copies.push(FieldRows {
-                table: FieldTable::Task,
-                column: FieldColumn::LatestCheckpointHeadline,
-                ids: vec![task.id],
-            });
-        }
+    if record.kind == "checkpoint" && field == "headline" {
+        return checkpoint_headline_copies(tx, record).await;
     }
-    if record.kind == "result" && matches!(rows.column, FieldColumn::Headline) {
-        let result = result::Entity::find_by_id(record.db_id)
-            .one(tx)
-            .await?
-            .context("result not found")?;
-        let ids = task::Entity::find()
-            .select_only()
-            .column(task::Column::Id)
-            .filter(task::Column::Id.eq(record.outermost_id))
-            .filter(task::Column::ResultVersion.lte(result.version))
-            .into_tuple()
-            .all(tx)
-            .await?;
-        if !ids.is_empty() {
-            copies.push(FieldRows {
-                table: FieldTable::Task,
-                column: FieldColumn::ResultHeadline,
-                ids,
-            });
-        }
-        let ids = request::Entity::find()
-            .select_only()
-            .column(request::Column::Id)
-            .filter(request::Column::TenantId.eq(record.tenant_id))
-            .filter(request::Column::FromTaskId.eq(record.outermost_id))
-            .filter(request::Column::Kind.eq("result"))
-            .filter(request::Column::TargetVersion.lte(result.version))
-            .into_tuple()
-            .all(tx)
-            .await?;
-        if !ids.is_empty() {
-            copies.push(FieldRows {
-                table: FieldTable::Request,
-                column: FieldColumn::Prompt,
-                ids,
-            });
-        }
+    if record.kind == "result" && field == "headline" {
+        return result_headline_copies(tx, record, rows).await;
+    }
+    Ok(Vec::new())
+}
+
+async fn checkpoint_headline_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+) -> Result<Vec<FieldRows>> {
+    let Some(checkpoint) = checkpoint::Entity::find_by_id(record.db_id).one(tx).await? else {
+        return Ok(Vec::new());
+    };
+    let Some(task) = task::Entity::find_by_id(record.outermost_id)
+        .one(tx)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    if task.latest_checkpoint_at != Some(checkpoint.created_at) {
+        return Ok(Vec::new());
+    }
+    Ok(vec![FieldRows {
+        table: FieldTable::Task,
+        column: FieldColumn::LatestCheckpointHeadline,
+        ids: vec![task.id],
+    }])
+}
+
+async fn result_headline_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    rows: &[FieldRows],
+) -> Result<Vec<FieldRows>> {
+    let result_ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|r| matches!(r.table, FieldTable::Result))
+        .flat_map(|r| r.ids.iter().copied())
+        .collect();
+    if result_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(max_version) = result::Entity::find()
+        .filter(result::Column::TenantId.eq(record.tenant_id))
+        .filter(result::Column::Id.is_in(result_ids))
+        .all(tx)
+        .await?
+        .into_iter()
+        .map(|r| r.version)
+        .max()
+    else {
+        return Ok(Vec::new());
+    };
+    let mut copies = Vec::new();
+    let ids = task::Entity::find()
+        .select_only()
+        .column(task::Column::Id)
+        .filter(task::Column::Id.eq(record.outermost_id))
+        .filter(task::Column::ResultVersion.lte(max_version))
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if !ids.is_empty() {
+        copies.push(FieldRows {
+            table: FieldTable::Task,
+            column: FieldColumn::ResultHeadline,
+            ids,
+        });
+    }
+    let ids = request::Entity::find()
+        .select_only()
+        .column(request::Column::Id)
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::FromTaskId.eq(record.outermost_id))
+        .filter(request::Column::Kind.eq("result"))
+        .filter(request::Column::TargetVersion.lte(max_version))
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if !ids.is_empty() {
+        copies.push(FieldRows {
+            table: FieldTable::Request,
+            column: FieldColumn::Prompt,
+            ids,
+        });
     }
     Ok(copies)
 }

@@ -1,15 +1,16 @@
 use std::env;
 
 use lorebay_core::{
-    ExportScope, TaskChanges, TaskTitle, change_task, erase_record_field, read_export_content,
-    read_task_by_id, resolve_operator_record,
+    DecisionInput, ExportScope, TaskChanges, TaskEnding, TaskFinishInput, TaskOutlineContent,
+    TaskOutlineInput, TaskResultDraft, TaskResultInput, TaskTitle, change_task, erase_record_field,
+    finish_task, read_export_content, read_task_by_id, read_task_outline, resolve_operator_record,
 };
 use uuid::Uuid;
 
 use super::Snaps;
 use crate::agent_file_stores::support::StoreFixture;
 use crate::exports::{build_export, fresh_state};
-use crate::helpers::{Gates, SPACE, admit, new_task, target, with_local_blob_stores};
+use crate::helpers::{Gates, SPACE, admit, append, new_task, target, with_local_blob_stores};
 
 #[tokio::test]
 async fn backup_restore_replays_record_field_without_overwriting_later_edits() {
@@ -17,6 +18,165 @@ async fn backup_restore_replays_record_field_without_overwriting_later_edits() {
         return;
     }
     with_local_blob_stores(async |store| scenario(store).await).await;
+}
+
+#[tokio::test]
+async fn backup_restore_replays_derived_checkpoint_headline_when_later_checkpoint_exists() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_local_blob_stores(async |store| scenario_checkpoint_copy(store).await).await;
+}
+
+#[tokio::test]
+async fn backup_restore_replays_replaced_draft_result_sections() {
+    if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") {
+        return;
+    }
+    with_local_blob_stores(async |store| scenario_replaced_draft_children(store).await).await;
+}
+
+async fn scenario_checkpoint_copy(store: &StoreFixture) {
+    let f = &store.fixture;
+    f.space().await;
+    let (h, mut snaps) = Snaps::setup(f);
+    admit(&h.state, &f.agent, SPACE).await;
+    let task = new_task(&h.state, &f.agent, "Task with checkpoints").await;
+    let cp_a = append(&h.state, &f.agent, &task, "Secret checkpoint A").await;
+    let (between, restored) = snaps.take(&f.database).await;
+    let _cp_b = append(&h.state, &f.agent, &task, "Clean checkpoint B").await;
+    let record = resolve_operator_record(&f.database, &cp_a.checkpoint.id)
+        .await
+        .unwrap();
+    h.state
+        .run_write(async |w| {
+            erase_record_field(
+                w,
+                &record,
+                "headline",
+                (Uuid::now_v7(), lorebay_types::now_millis()?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(snaps.replay(&between).await, 1);
+    let read = read_task_by_id(&restored, &f.person, task.task_id.expose(), None)
+        .await
+        .unwrap();
+    assert!(
+        read.task
+            .latest_checkpoint
+            .unwrap()
+            .headline
+            .starts_with("Erased by the server's operator")
+    );
+}
+
+async fn draft_decision(
+    state: &lorebay_core::LibraryState,
+    f: &crate::helpers::Fixture,
+    task: &lorebay_core::CreatedTask,
+    next: Option<&str>,
+) {
+    let draft = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .decisions(vec![
+                DecisionInput::builder()
+                    .choice("Secret draft choice")
+                    .build(),
+            ])
+            .next(next.map(str::to_owned))
+            .build(),
+    )
+    .unwrap();
+    state
+        .run_write(async |w| {
+            change_task(
+                w,
+                &f.agent,
+                target(task),
+                TaskChanges::builder().result(Some(draft)).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+}
+
+async fn scenario_replaced_draft_children(store: &StoreFixture) {
+    let f = &store.fixture;
+    f.space().await;
+    let (h, mut snaps) = Snaps::setup(f);
+    admit(&h.state, &f.agent, SPACE).await;
+    let task = new_task(&h.state, &f.agent, "Task with draft").await;
+    draft_decision(&h.state, f, &task, None).await;
+    let (before_replace, restored) = snaps.take(&f.database).await;
+    draft_decision(&h.state, f, &task, Some("Follow up")).await;
+    let done = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Finished".to_owned()))
+            .decisions(vec![
+                DecisionInput::builder()
+                    .choice("Secret draft choice")
+                    .build(),
+            ])
+            .build(),
+    )
+    .unwrap();
+    h.state
+        .run_write(async |w| {
+            finish_task(
+                w,
+                &f.agent,
+                target(&task),
+                TaskFinishInput::builder()
+                    .result(done)
+                    .ending(TaskEnding::Done)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let outline = read_task_outline(
+        &h.state,
+        &f.person,
+        SPACE,
+        &task.key,
+        TaskOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let result_id = outline
+        .objects
+        .iter()
+        .find_map(|o| matches!(o.content, TaskOutlineContent::Result(_)).then_some(o.id.as_str()))
+        .unwrap();
+    let record = resolve_operator_record(&f.database, result_id)
+        .await
+        .unwrap();
+    h.state
+        .run_write(async |w| {
+            erase_record_field(
+                w,
+                &record,
+                "decisions.1.choice",
+                (Uuid::now_v7(), lorebay_types::now_millis()?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    assert_eq!(snaps.replay(&before_replace).await, 1);
+    let read = read_task_by_id(&restored, &f.person, task.task_id.expose(), None)
+        .await
+        .unwrap();
+    assert!(
+        read.task.result.unwrap().decisions[0]
+            .choice
+            .starts_with("Erased by the server's operator")
+    );
 }
 
 async fn scenario(store: &StoreFixture) {
