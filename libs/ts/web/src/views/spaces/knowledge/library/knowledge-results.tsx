@@ -16,7 +16,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { useLayoutEffect, useRef } from "react";
 
 import type { KnowledgeSearchHit } from "../../../../api/knowledge-search";
-import { NoListMatches } from "../../../../shell/state-view";
+import { PageListState } from "../../../../shell/state-view";
 import { trailEntry, type ColumnOptions } from "./knowledge-column";
 import { entriesIn, type Folder } from "./model";
 import styles from "./knowledge-view.module.css";
@@ -56,9 +56,11 @@ export function KnowledgeResults(props: KnowledgeResultsProps) {
   const t = useTranslations();
   const { search, limit } = props;
   const found = search.state === "ready" ? search : undefined;
+  const empty = found && found.hits.length === 0 && found.page === 1;
   return (
     <section
       className={styles.results}
+      data-empty={empty || undefined}
       aria-label={t("web.library.view.searchResults")}
     >
       {limit !== undefined && (
@@ -66,7 +68,10 @@ export function KnowledgeResults(props: KnowledgeResultsProps) {
           {t("web.library.view.searchCut", { limit })}
         </p>
       )}
-      <div aria-busy={search.state === "loading" || Boolean(found?.busy)}>
+      <div
+        className={styles.resultBody}
+        aria-busy={search.state === "loading" || Boolean(found?.busy)}
+      >
         {search.state === "loading" ? (
           <Delayed className={styles.resultsLoading}>
             <Skeleton />
@@ -116,18 +121,31 @@ function Found({
   if (!hits.length && page === 1)
     return (
       <div className={styles.resultEmpty}>
-        <NoListMatches
-          message={t("web.library.view.noMatch", {
+        <PageListState
+          pose="not-found"
+          title={t("web.library.view.noMatchTitle", {
             words: isolate(found.words),
-            place: isolate(place),
           })}
-          onClear={onClear}
-          action={
-            folder && onSearchAll ? (
-              <Button variant="ghost" size="sm" onClick={onSearchAll}>
-                {t("web.library.view.searchAll")}
+          line={t("web.library.view.noMatchLine")}
+          actionContent={
+            <div className={styles.resultActions}>
+              <Button
+                variant="secondary"
+                size={phone ? "touch" : "lg"}
+                onClick={onClear}
+              >
+                {t("web.library.view.clearSearch")}
               </Button>
-            ) : undefined
+              {folder && onSearchAll && (
+                <Button
+                  variant="ghost"
+                  size={phone ? "touch" : "md"}
+                  onClick={onSearchAll}
+                >
+                  {t("web.library.view.searchAll")}
+                </Button>
+              )}
+            </div>
           }
         />
       </div>

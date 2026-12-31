@@ -725,6 +725,7 @@ function KnowledgeScenario({
           <KnowledgeView
             {...scopedNavigation}
             root={root}
+            activity={state !== "activity-hidden"}
             location={location}
             query={query}
             search={{

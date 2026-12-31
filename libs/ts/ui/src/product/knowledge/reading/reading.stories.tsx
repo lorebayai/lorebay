@@ -212,3 +212,16 @@ export const WorstCase: Story = {
   globals: narrowViewport,
   decorators: [narrowFrame, enlargedFrame],
 };
+
+export const LongContentsPhone: Story = {
+  args: {
+    ...args,
+    phone: true,
+    body: [body, ...world.knowledge.map(({ title }) => `## ${title}`)].join(
+      "\n\n",
+    ),
+  },
+  parameters: narrowOptions,
+  globals: narrowViewport,
+  decorators: [narrowFrame],
+};
