@@ -453,6 +453,8 @@ pub struct PersonDeparturePreview {
     pub private_space_owners: Option<PrivateSpaceOwnersPreview>,
     /// A digest of who takes over each space and goal that is only counted here.
     pub private_handoffs: String,
+    /// A digest of each private space and the person its requests pass to, with how many.
+    pub private_request_handoffs: BTreeMap<String, u64>,
 }
 
 /// A goal in a space the reader can see that passes to another owner.
@@ -559,8 +561,7 @@ async fn departure_preview(
     person: &str,
     (approval, now): (Option<Uuid>, DateTime<Utc>),
 ) -> anyhow::Result<PersonDeparturePreview> {
-    let tenant = &caller.tenant_id;
-    let person_id = require_stored_id(person)?;
+    let (tenant, person_id) = (&caller.tenant_id, require_stored_id(person)?);
     let mut sponsored = preview_org_sponsored_agent_departures(
         state,
         transaction,
@@ -577,9 +578,8 @@ async fn departure_preview(
     )
     .await?;
     let (memberships, all_spaces) = departure_memberships(transaction, tenant, person).await?;
-    let owned_goals = GoalRepository::builder()
-        .connection(transaction)
-        .build()
+    let goals = GoalRepository::builder().connection(transaction).build();
+    let owned_goals = goals
         .owned_in_spaces_read(&all_spaces, &[person_id])
         .await?;
     let handoffs = preview_handoffs(
@@ -592,7 +592,7 @@ async fn departure_preview(
     let affected = affected_space_ids(&listed, &handoffs, &owned_goals);
     let visible = departure_space_names(transaction, tenant, caller.person_id(), &affected).await?;
     let withdrawn_requests = render_withdrawals(&mut sponsored, &listed, &handoffs, &visible);
-    let (passing_requests, private_requests) =
+    let (passing_requests, private_requests, private_request_handoffs) =
         render_handoffs(transaction, tenant, handoffs, &visible).await?;
     let mut pairs = PrivatePairs::new();
     let (passing_goals, private_goals, space_owners, private_space_owners) =
@@ -616,6 +616,7 @@ async fn departure_preview(
         space_owners,
         private_space_owners,
         private_handoffs: pairs_digest(&pairs),
+        private_request_handoffs,
     })
 }
 
@@ -1083,9 +1084,11 @@ async fn render_handoffs(
 ) -> anyhow::Result<(
     Vec<SpacePassingRequestsPreview>,
     Option<PrivateRequestsPreview>,
+    BTreeMap<String, u64>,
 )> {
     let mut visible = Vec::new();
     let mut private = PrivateRequestsPreview::default();
+    let mut private_request_handoffs = BTreeMap::new();
     for (id, counts) in handoffs {
         let passing = counts.assigned.values().sum::<u64>();
         if passing == 0 && counts.unassigned == 0 {
@@ -1097,6 +1100,10 @@ async fn render_handoffs(
             private.count += passing;
             private.unassigned += counts.unassigned;
             private.spaces += 1;
+            for (recipient, count) in counts.assigned {
+                private_request_handoffs
+                    .insert(sha256_hex(&format!("request {id} {recipient}")), count);
+            }
         }
     }
     visible.sort_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)));
@@ -1119,7 +1126,11 @@ async fn render_handoffs(
             passing.push(passing_preview(id, name, counts.unassigned, None));
         }
     }
-    Ok((passing, (private.spaces > 0).then_some(private)))
+    Ok((
+        passing,
+        (private.spaces > 0).then_some(private),
+        private_request_handoffs,
+    ))
 }
 
 fn owner_roles(
