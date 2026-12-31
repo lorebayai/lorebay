@@ -392,6 +392,18 @@ function AgentSetup({
       </section>
     );
   }
+  if (empty?.connect && !viewerOnly) {
+    return (
+      <section
+        className={styles.setup}
+        aria-label={t("web.agents.myAgents.setUpAgent")}
+        tabIndex={-1}
+      >
+        {empty.connect}
+        {createSpace}
+      </section>
+    );
+  }
   if (hasSpaces) {
     return (
       <EmptyState
@@ -419,18 +431,6 @@ function AgentSetup({
       >
         {setupCardLine}
       </EmptyState>
-    );
-  }
-  if (empty?.connect && !empty.accountJoin) {
-    return (
-      <section
-        className={styles.setup}
-        aria-label={t("web.agents.myAgents.setUpAgent")}
-        tabIndex={-1}
-      >
-        {empty.connect}
-        {createSpace}
-      </section>
     );
   }
   return (

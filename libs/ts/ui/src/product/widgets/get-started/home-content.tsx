@@ -1,13 +1,18 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronRight, Plug, Target } from "lucide-react";
+import { ChevronRight, Ellipsis, Plug, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
-import { Button } from "../../../primitives/button";
+import { IconButton } from "../../../primitives/icon-button";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "../../../primitives/menu";
 import { setupWords } from "../../spaces/setup-card";
 import { Rows } from "../widget-content";
-import css from "./get-started.module.css";
 
 type Props = {
   preview?: boolean;
@@ -73,14 +78,14 @@ export function HomeGetStarted({
         </div>
       )}
       {onHide && !preview && (
-        <Button
-          className={css.homeHide}
-          variant="ghost"
-          size="sm"
-          onClick={onHide}
-        >
-          {words.hide}
-        </Button>
+        <Menu>
+          <MenuTrigger
+            render={<IconButton icon={Ellipsis} label={words.menu} />}
+          />
+          <MenuContent aria-label={words.menu}>
+            <MenuItem onSelect={onHide}>{words.hide}</MenuItem>
+          </MenuContent>
+        </Menu>
       )}
     </>
   );

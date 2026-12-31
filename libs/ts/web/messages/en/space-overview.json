@@ -1,9 +1,11 @@
 {
   "overview": {
+    "emptySpaceSentence": "This space is empty. Connect your AI to start.",
+    "setupPhoneHint": "It is easiest on your computer.",
+    "hideSetup": "Hide",
     "seeAllInFeed": "See all in Feed",
     "loading": "Loading Overview",
     "backToSpaces": "Back to Spaces",
-    "setGoal": "Set a goal",
     "inviteTeam": "Invite your team",
     "spaceMenu": "Space menu",
     "dismissForEveryone": "Dismiss for everyone",
@@ -29,8 +31,6 @@
     "seeTheirs": "See theirs",
     "saveMine": "Save mine",
     "open": "Open",
-    "sampleTitle": "Sample",
-    "sampleGoalNote": "Goal · {health}",
     "waitingOnYou": "Waiting on you",
     "answer": "Answer",
     "overviewLabel": "Overview",
@@ -109,10 +109,10 @@
   "setupCard": {
     "undo": "Undo",
     "dismiss": "Dismiss",
-    "showFailed": "Couldn't show Get started. Try again.",
-    "hideFailed": "Couldn't hide Get started. Try again.",
-    "dismissed": "Get started is gone for everyone in <v>{space}</v>.",
-    "hidden": "Get started is hidden.",
+    "showFailed": "Couldn't show Setup steps. Try again.",
+    "hideFailed": "Couldn't hide Setup steps. Try again.",
+    "dismissed": "Setup steps is gone for everyone in <v>{space}</v>.",
+    "hidden": "Setup steps is hidden.",
     "joined": "<aName>{agent}</aName> joined <sName>{space}</sName>.",
     "yourTool": "your tool",
     "yourAgent": "Your agent"

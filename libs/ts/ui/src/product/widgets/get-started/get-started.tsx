@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronRight, ListChecks } from "lucide-react";
+import { ChevronRight, Ellipsis, ListChecks } from "lucide-react";
 import {
   useEffect,
   useImperativeHandle,
@@ -15,7 +15,13 @@ import {
   type WidgetFrameProps,
   type WidgetFrameState,
 } from "../../../patterns/widget-frame";
-import { Button } from "../../../primitives/button";
+import { IconButton } from "../../../primitives/icon-button";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "../../../primitives/menu";
 import { Link } from "../../../primitives/link";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
@@ -184,8 +190,6 @@ function SetupBody({
         setAnnouncement(
           t("ui.homeOnlyWidgets.getStarted.toolConnected", {
             tool: `\u2068${data.tool}\u2069`,
-            next: 2,
-            total: 2,
           }),
         );
       }
@@ -294,11 +298,6 @@ function GetStartedFrame({
     visibility?.hide(keyboard, restore);
   }
 
-  const done = step === "connect" ? 0 : step === "join" ? 1 : undefined;
-  const title =
-    setupReady && done !== undefined && !hidden
-      ? words.titleProgress(done)
-      : words.title;
   const frameState: WidgetFrameState = hidden
     ? { kind: "ready" }
     : state.kind === "loading"
@@ -309,7 +308,7 @@ function GetStartedFrame({
   return (
     <WidgetFrame
       {...frame}
-      title={title}
+      title={words.title}
       icon={ListChecks}
       size={size}
       inert={preview}
@@ -321,27 +320,32 @@ function GetStartedFrame({
       menu={preview ? undefined : menu}
       scope={preview ? undefined : scope}
       headerActions={
-        !editing && setupReady ? (
+        !preview && (
           <>
-            {!preview && headerActions}
-            <Button
-              ref={active ? visibility?.hideRef : undefined}
-              variant="ghost"
-              size="sm"
-              className={styles.hide}
-              onClick={
-                active
-                  ? (event) => {
-                      hide(event.detail === 0);
+            {headerActions}
+            {active && setupReady && !hidden && (
+              <Menu presentation={size === "phone" ? "sheet" : undefined}>
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      ref={visibility?.hideRef}
+                      icon={Ellipsis}
+                      label={words.menu}
+                    />
+                  }
+                />
+                <MenuContent aria-label={words.menu} align="end">
+                  <MenuItem
+                    onSelect={(_, details) =>
+                      hide(details.source === "keyboard")
                     }
-                  : undefined
-              }
-            >
-              {words.hide}
-            </Button>
+                  >
+                    {words.hide}
+                  </MenuItem>
+                </MenuContent>
+              </Menu>
+            )}
           </>
-        ) : preview ? undefined : (
-          headerActions
         )
       }
     >

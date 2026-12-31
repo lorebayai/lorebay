@@ -477,15 +477,6 @@ button.requestLine:hover {
   text-decoration-color: currentcolor;
 }
 
-.shellTitle {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-sm);
-  max-inline-size: var(--home-page-width);
-  margin-inline: auto;
-}
-
 .homeCard {
   display: flex;
   flex-direction: column;

@@ -10,7 +10,6 @@ import {
   type WidgetFrameProps,
   type WidgetFrameSeeAll,
 } from "../../../patterns/widget-frame";
-import type { WidgetGridFeedback } from "../../../patterns/widget-grid";
 import { createToaster, ToastRegion } from "../../../primitives/toast";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
@@ -57,7 +56,7 @@ export type ConnectedToolsProps = Omit<
     record: ConnectedToolRecord,
     signal: AbortSignal,
   ) => void | Promise<void>;
-  feedback?: Pick<WidgetGridFeedback, "toaster">;
+  feedback?: { toaster: ReturnType<typeof createToaster> };
 };
 
 const ready = { kind: "ready" } as const;

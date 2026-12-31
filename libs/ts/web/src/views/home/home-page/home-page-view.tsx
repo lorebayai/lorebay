@@ -248,8 +248,13 @@ export interface HomePageViewProps {
   hostWidget?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
   homeEmpty?: ReactNode;
-  /** In place of the page's own next step: of Get started, once the person has a space. */
+  /** The connection offer shown alongside other Home content. */
   emptyCard?: ReactNode;
+  firstSteps?: (props: {
+    title: ReactNode;
+    description: ReactNode;
+    phone: boolean;
+  }) => ReactNode;
   /** The Host's banner, such as a waiting invitation, above the page's content. */
   inboxBanner?: ReactNode;
   /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
@@ -316,7 +321,7 @@ function PagedRows<T>({
 
 const connectSlot = "connect-ai";
 
-/** Puts the card where Get started stands, below what waits on the person. */
+/** Puts the card where First steps stands, below what waits on the person. */
 function withConnectCard(
   items: readonly LayoutItem[],
   waits: boolean,
@@ -633,7 +638,6 @@ function useEditFocus(editing: boolean) {
 export { SaveRefused };
 
 export function HomePageView(props: HomePageViewProps) {
-  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   useEditFocus(Boolean(props.edit));
@@ -669,12 +673,6 @@ export function HomePageView(props: HomePageViewProps) {
       props.onOpenAddress ?? suppliedNavigation.onNavigate ?? frame?.onNavigate,
   };
   if (!routeIsVisible(navigation, "home")) return null;
-  const startEdit =
-    mode === "ready" &&
-    (props.state ?? "ready") === "ready" &&
-    props.canEdit &&
-    !props.edit &&
-    startEditing;
   function content(compact: boolean) {
     return (
       <HomePageContent
@@ -700,14 +698,6 @@ export function HomePageView(props: HomePageViewProps) {
               released={navigation.released}
               restrictedTo={navigation.restrictedTo}
               breadcrumb={undefined}
-              title={
-                mode === "unknown" || mode === "no-access" ? undefined : (
-                  <div className={css.shellTitle}>
-                    <span>{t("web.home.view.title")}</span>
-                    {startEdit && <EditLayoutButton onStartEdit={startEdit} />}
-                  </div>
-                )
-              }
               onNavigate={navigation.onNavigate ?? frame.onNavigate}
               phoneWorkspaceFooter={
                 mode === "personal" ? undefined : frame.phoneWorkspaceFooter
@@ -726,7 +716,6 @@ export function HomePageView(props: HomePageViewProps) {
 }
 
 function HomePageContent({
-  embedded,
   spaceWidgets,
   frame,
   navigation,
@@ -789,6 +778,7 @@ function HomePageContent({
   setupCardLine,
   homeEmpty,
   emptyCard,
+  firstSteps,
   inboxBanner,
   hasBanner,
   offered,
@@ -2620,6 +2610,31 @@ function HomePageContent({
       </div>
     ) : undefined;
 
+  const setupPage = firstSteps?.({
+    title: t.rich("web.home.sentence.welcome", {
+      name: firstName,
+      person: (chunks) => <bdi>{chunks}</bdi>,
+    }),
+    description: phone
+      ? t("web.home.sentence.firstStepsPhone")
+      : t("web.home.sentence.firstSteps"),
+    phone: Boolean(phone),
+  });
+  const soloSetup =
+    filled(setupPage) &&
+    !viewer &&
+    !editing &&
+    !hadWaiting &&
+    !hasBanner &&
+    !filled(inboxBanner) &&
+    !filled(homeEmpty) &&
+    !saveNotice &&
+    !mandatoryReadNotice &&
+    goals.length === 0 &&
+    roster.length === 0 &&
+    recentChanges.length === 0 &&
+    (noSpace || (ready && renderItems.every(({ kind }) => kind === "start")));
+
   return (
     <>
       <div
@@ -2646,9 +2661,15 @@ function HomePageContent({
             webBase={base}
             homeEmpty={homeEmpty}
             emptyCard={emptyCard}
+            firstSteps={setupPage}
             inboxBanner={inboxBanner}
             hasBanner={hasBanner}
           />
+        ) : soloSetup ? (
+          <>
+            {offline && <OfflineNotice onRetry={onRefresh} />}
+            {setupPage}
+          </>
         ) : failed ? (
           <>
             <PageHeader title={t("web.home.view.title")} />
@@ -2688,8 +2709,7 @@ function HomePageContent({
                     {renderHomeSentence(t, sentence, navigation.onNavigate)}
                   </span>
                 </h1>
-                {(!frame || embedded) &&
-                  !phoneHeaderMenu &&
+                {!phoneHeaderMenu &&
                   ready &&
                   canEdit &&
                   !activeEdit &&

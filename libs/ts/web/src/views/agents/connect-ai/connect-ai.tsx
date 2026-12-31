@@ -18,6 +18,7 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { SetupCard } from "@lorebay/ui/setup-card";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Check, X } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
@@ -43,58 +44,82 @@ export function ConnectAiCard({
   tools,
   phone,
   address,
-  offline = false,
+  offline,
   onChoose,
   line,
+  solo,
+  headingLevel,
+  title,
+  description,
+  prompt,
+  space,
+  goalHref,
+  next,
 }: {
-  /** Named in the title where the namespace is an org. */
   organization?: string;
   tools: readonly ConnectTool[];
   phone: boolean;
-  /** This page's address, shown on a phone to open on a computer. */
   address: string;
   offline?: boolean;
   onChoose: (id: string) => void;
-  /** A server's own line under the card. */
   line?: ReactNode;
+  solo?: boolean;
+  headingLevel?: 1 | 2;
+  title?: ReactNode;
+  description?: ReactNode;
+  prompt?: string;
+  space?: string;
+  goalHref?: string;
+  next?: Parameters<typeof ConnectedNextStep>[0];
 }) {
   const t = useTranslations();
-  const heading = useId();
+  const addressCopy = phone && (
+    <CopyValue
+      value={address}
+      label={t("web.connectAi.join.copyAddress")}
+      phone
+      offline={offline}
+    />
+  );
   return (
-    <div className={styles.wrap}>
-      <Card
-        render={<section />}
-        className={styles.card}
-        aria-labelledby={heading}
-      >
-        <h2 className={styles.title} id={heading}>
-          {t.rich("web.connectAi.card.title", {
-            hasOrg: organization !== undefined ? "yes" : "no",
-            organization: organization ?? "",
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })}
-        </h2>
-        <p>{t("web.connectAi.card.body")}</p>
-        {phone && (
+    <SetupCard
+      solo={solo}
+      headingLevel={headingLevel ?? 2}
+      size={phone ? "S" : "M"}
+      title={
+        title ??
+        t.rich("web.connectAi.card.title", {
+          hasOrg: organization !== undefined ? "yes" : "no",
+          organization: organization ?? "",
+          v: (chunks) => <bdi>{chunks}</bdi>,
+        })
+      }
+      description={
+        description ??
+        (phone ? (
           <>
-            <p className={styles.hint}>{t("web.connectAi.card.phoneHint")}</p>
-            <CopyValue
-              value={address}
-              label={t("web.connectAi.join.copyAddress")}
-              phone
-            />
+            {t("web.connectAi.card.phoneHint")}
+            {!solo && addressCopy}
           </>
-        )}
-        <ToolList
-          tools={tools}
-          phone={phone}
-          rows={phone}
-          offline={offline}
-          onToolChange={onChoose}
-        />
-      </Card>
-      {line}
-    </div>
+        ) : (
+          t("web.connectAi.card.body")
+        ))
+      }
+      step={next ? "join" : "connect"}
+      data={{
+        tool: next?.label ?? t("web.connectAi.card.yourAi"),
+        space: next ? "" : (space ?? ""),
+        agent: "",
+      }}
+      tools={tools}
+      onSelectTool={onChoose}
+      joinPrompt={prompt}
+      joinContent={next && <ConnectedNextStep {...next} />}
+      offline={offline}
+      goalHref={goalHref}
+      moreContent={solo ? addressCopy : undefined}
+      setupCardLine={line}
+    />
   );
 }
 
@@ -288,9 +313,11 @@ export function ConnectAiSteps({
 /** A read of the chosen tool that failed, with its retry. */
 export function ConnectAiFailed({
   phone,
+  offline,
   onRetry,
 }: {
   phone: boolean;
+  offline?: boolean;
   onRetry: () => void;
 }) {
   const t = useTranslations();
@@ -299,7 +326,11 @@ export function ConnectAiFailed({
       <p role="alert">
         {t("web.connectAi.control.readError", { brand: t("brand") })}
       </p>
-      <Button size={phone ? "touch" : "lg"} onClick={onRetry}>
+      <Button
+        size={phone ? "touch" : "lg"}
+        disabled={offline}
+        onClick={onRetry}
+      >
         {t("web.connectAi.status.tryAgain")}
       </Button>
     </div>

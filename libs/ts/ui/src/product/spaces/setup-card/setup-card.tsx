@@ -1,11 +1,12 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Flag } from "lucide-react";
 import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useId,
+  type ReactNode,
   useRef,
   useState,
 } from "react";
@@ -14,10 +15,10 @@ import { Card } from "../../../primitives/card";
 import { CopyButton } from "../../../primitives/copy-button";
 import { ClipboardCompletion } from "../../../primitives/copy-button/clipboard-completion";
 import { Spinner } from "../../../primitives/spinner";
-import { Tray, TrayHeader } from "../../../primitives/tray";
+import { Seal } from "../../../brand/seal";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import {
-  SetupStepsContent,
+  SetupSteps,
   type SetupActivity,
   type SetupStepsProps,
 } from "./setup-steps";
@@ -31,6 +32,11 @@ export type SetupCardProps = Pick<
   | "connected"
   | "setupCardLine"
   | "defaultBringYourOwnOpen"
+  | "tools"
+  | "onSelectTool"
+  | "moreContent"
+  | "onSetGoal"
+  | "offline"
 > & {
   /** Pass the current step from the reader's setup records. */
   step: "connect" | "join" | "optional";
@@ -44,10 +50,11 @@ export type SetupCardProps = Pick<
   onRetry?: () => void;
   onConnect?: () => void | Promise<void>;
   onJoinPromptCopied?: () => void;
-  /** Draws Hide in the header. */
-  onHide?: () => void;
-  hiding?: boolean;
-  headingLevel?: 2 | 3 | 4 | 5 | 6;
+  solo?: boolean;
+  title?: ReactNode;
+  description?: ReactNode;
+  joinContent?: ReactNode;
+  headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
 };
 
 export function SetupCard({
@@ -63,9 +70,12 @@ export function SetupCard({
   connectHref = "",
   onConnect,
   onJoinPromptCopied,
-  onHide,
-  hiding,
-  headingLevel = 2,
+  solo,
+  title,
+  description,
+  joinContent,
+  offline,
+  headingLevel = solo ? 1 : 2,
   plain = false,
   ...steps
 }: SetupCardProps) {
@@ -178,38 +188,30 @@ export function SetupCard({
       });
   }
 
-  const count = step === "join" ? 1 : 0;
-  const heading =
-    plain || step === "optional"
-      ? t("ui.spaces.setup.title")
-      : t("ui.spaces.setup.titleProgress", { done: count });
+  const headingId = useId();
   const Heading = `h${String(headingLevel)}` as `h${typeof headingLevel}`;
 
   return (
     <>
-      <Tray aria-label={t("ui.spaces.setup.title")} className={styles.tray}>
-        <TrayHeader
-          icon={Flag}
-          heading={<Heading className={styles.heading}>{heading}</Heading>}
-          actions={
-            !plain &&
-            onHide && (
-              <Button
-                variant="ghost"
-                size="sm"
-                loading={hiding}
-                onClick={onHide}
-              >
-                {t("ui.spaces.setup.hide")}
-              </Button>
-            )
-          }
-        />
-        <Card>
-          <SetupStepsContent
+      <section
+        className={styles.setup}
+        data-solo={solo || undefined}
+        data-phone={size === "S" || undefined}
+        aria-labelledby={headingId}
+      >
+        {solo && <Seal pose="welcome" className={styles.seal} />}
+        <Heading className={styles.heading} id={headingId} dir="auto">
+          {title ??
+            (solo
+              ? t("ui.spaces.setup.connectTool")
+              : t("ui.spaces.setup.title"))}
+        </Heading>
+        {description && <p className={styles.description}>{description}</p>}
+        <Card className={styles.card}>
+          <SetupSteps
             {...steps}
             size={size}
-            card={size !== undefined}
+            offline={offline}
             goalHref={goalHref}
             connectHref={connectHref}
             plain={plain}
@@ -223,12 +225,14 @@ export function SetupCard({
                   }
             }
             joinAction={
-              error ? (
+              joinContent ??
+              (error ? (
                 onRetry && retryLabel ? (
                   <Button
                     ref={actionRef}
                     variant="secondary"
                     size={size ? "sm" : undefined}
+                    disabled={offline}
                     onClick={onRetry}
                   >
                     {retryLabel}
@@ -255,6 +259,7 @@ export function SetupCard({
                     }
                     failedLabel={t("ui.spaces.setup.copyPrompt")}
                     disabled={
+                      offline ||
                       !joinPrompt ||
                       activity === "copying" ||
                       activity === "copied"
@@ -275,7 +280,7 @@ export function SetupCard({
                     }}
                   />
                 </ClipboardCompletion>
-              )
+              ))
             }
             actionRef={actionRef}
             message={error ?? message}
@@ -286,7 +291,7 @@ export function SetupCard({
             }
           />
         </Card>
-      </Tray>
+      </section>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
     </>
   );

@@ -33,7 +33,7 @@ export const SetupAgentIdlePhone: Story = {
 };
 
 export const SetupJoin: Story = {
-  name: "Get started, one of two steps done",
+  name: "Tool connected",
   args: {
     state: "setup-join",
     setupCardLine: <SlotPlaceholder name="setupCardLine" layout="block" />,
@@ -47,7 +47,7 @@ export const SetupJoinPhone: Story = {
 };
 
 export const SetupPersonal: Story = {
-  name: "Get started, none of two steps done",
+  name: "Connect your AI",
   args: { state: "setup-personal" },
 };
 
@@ -80,19 +80,19 @@ export const SetupWithRequestPhone: Story = {
 };
 
 export const NoRequiredStep: Story = {
-  name: "Get started, no required step",
+  name: "Optional first steps",
   args: { state: "new-space" },
   tags: ["rtl"],
 };
 
 export const NoRequiredStepPhone: Story = {
-  name: "Get started on a phone",
+  name: "First steps on a phone",
   args: { state: "phone-new-space", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
   tags: ["rtl"],
 };
 
 export const GetStarted: Story = {
-  name: "Get started",
-  args: { state: "new-space" },
+  name: "First steps",
+  args: { state: "setup-personal" },
 };

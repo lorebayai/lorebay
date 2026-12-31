@@ -467,7 +467,7 @@ const hideSetup = fn();
 const setupProps = {
   onConnect: () => {
     shared.onOpen(
-      "Connect your tool",
+      "Connect your AI",
       "Paste the join prompt",
       storyGetStartedHome.connectHref,
     );
@@ -480,14 +480,14 @@ const setupProps = {
 
 export const GetStarted: Story = {
   render: () => (
-    <Surface title="Get started">
+    <Surface title="First steps">
       <HomeGetStarted {...setupProps} />
     </Surface>
   ),
 };
 export const GetStartedWithSetupCardLine: Story = {
   render: () => (
-    <Surface title="Get started">
+    <Surface title="First steps">
       <HomeGetStarted
         {...setupProps}
         setupCardLine={<SlotPlaceholder name="setupCardLine" />}
@@ -497,7 +497,7 @@ export const GetStartedWithSetupCardLine: Story = {
 };
 export const GetStartedPreview: Story = {
   render: () => (
-    <Surface title="Get started" preview>
+    <Surface title="First steps" preview>
       <HomeGetStarted {...setupProps} preview />
     </Surface>
   ),

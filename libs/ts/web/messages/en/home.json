@@ -83,7 +83,7 @@
         "description": "Goals, entries and live views you open often."
       },
       "start": {
-        "title": "Get started",
+        "title": "First steps",
         "description": "Bring your agent or set a goal."
       },
       "tools": {
@@ -214,6 +214,9 @@
     }
   },
   "sentence": {
+    "welcome": "Hello, <person>{name}</person>",
+    "firstSteps": "Your agents’ questions and results will show here.",
+    "firstStepsPhone": "Connect your AI. It is easiest on your computer.",
     "noSpace": "You’re in no spaces yet",
     "phoneMoreInInbox": "{count, plural, one {# more in your Inbox} other {# more in your Inbox}}",
     "greeting": "Hello, <person>{name}</person>.",
@@ -259,7 +262,7 @@
     "unpin": "Unpin",
     "pinnedGoalNote": "<spaceMark>{space}</spaceMark> · {state}",
     "goalFallback": "Goal",
-    "connectTitle": "Connect your tool",
+    "connectTitle": "Connect your AI",
     "connectDetail": "Paste the join prompt",
     "setGoalTitle": "Set a goal",
     "setGoalDetail": "Choose a space for your goal",

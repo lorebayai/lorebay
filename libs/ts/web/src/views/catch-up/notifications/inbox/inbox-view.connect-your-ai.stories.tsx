@@ -161,6 +161,8 @@ function Empty({ state, phone }: { state: State; phone: boolean }) {
   return (
     <>
       <ConnectAiCard
+        solo={!state.startsWith("invited")}
+        prompt={firstSpace.prompt}
         organization={state === "organization" ? world.org.name : undefined}
         tools={tools}
         phone={phone}

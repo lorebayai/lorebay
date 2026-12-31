@@ -324,6 +324,7 @@ export const MyAgentsInAnEmptyAccountPhone: Story = {
 };
 const connectCard = (phone: boolean) => (
   <ConnectAiCard
+    solo
     organization={world.org.name}
     tools={joinTools(agentServer)}
     phone={phone}

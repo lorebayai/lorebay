@@ -8,6 +8,7 @@
 }
 
 .page {
+  position: relative;
   inline-size: 100%;
   max-inline-size: var(--overview-page-width);
   margin-inline: auto;
@@ -247,4 +248,14 @@
 
 .phoneSummaryList {
   min-inline-size: 0;
+}
+
+.setupMenu {
+  position: absolute;
+  inset-block-start: var(--space-sm);
+  inset-inline-end: var(--space-xs);
+}
+
+.setup[data-solo] {
+  justify-items: center;
 }

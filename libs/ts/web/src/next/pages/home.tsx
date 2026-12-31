@@ -243,6 +243,7 @@ export default withAreas(
     "ui.charts",
     "comments",
     "web.connectAi",
+    "ui.spaces",
     "ui.diffView",
     "ui.files",
     "web.home",

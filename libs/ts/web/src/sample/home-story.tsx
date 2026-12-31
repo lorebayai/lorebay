@@ -666,6 +666,28 @@ function HomeScenario({
           <SlotPlaceholder name="homeEmpty" layout="block" />
         )
       }
+      firstSteps={
+        state === "first-setup"
+          ? ({ title, description, phone }) => (
+              <ConnectAiCard
+                solo
+                headingLevel={1}
+                title={title}
+                description={description}
+                tools={joinTools(agentServer)}
+                phone={phone}
+                address={agentServer}
+                prompt={firstSpace.prompt}
+                space={world.spaces.find(({ id }) => id === "research")?.name}
+                goalHref={routePath("goals", {
+                  namespace: world.org.slug,
+                  space: "research",
+                })}
+                onChoose={() => undefined}
+              />
+            )
+          : undefined
+      }
       emptyCard={
         state === "invited-connected" ? (
           <ConnectedNextCard
