@@ -99,7 +99,6 @@ function SummaryDiff({
         surface="embedded"
         context="full"
         header="legend"
-        inlineSummary
       />
     </div>
   );

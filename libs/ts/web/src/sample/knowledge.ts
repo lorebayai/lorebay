@@ -1626,9 +1626,9 @@ const mixed: ReviewProposal = {
 export const reviewOptions = {
   review: "Review · by batch",
   "review-folder": "Review · by folder",
-  focused: "R-34 · 1 of 3 seen",
-  "review-unread": "R-34 · 0 of 3 seen",
-  "review-ready": "R-34 · 3 of 3 seen",
+  focused: "R-34 · 1 of 3 viewed",
+  "review-unread": "R-34 · 0 of 3 viewed",
+  "review-ready": "R-34 · 3 of 3 viewed",
   "review-preview": "R-34 · preview as approved",
   "review-edit": "R-34 · edit",
   "review-decline": "R-34 · decline",

@@ -280,7 +280,21 @@
 }
 
 .reading[data-phone] .waiting > :is(a, button) {
-  min-block-size: 36px;
+  min-block-size: var(--space-control-lg);
+}
+
+@media (pointer: coarse) {
+  .waiting > :is(a, button),
+  .reading[data-phone] .waiting > :is(a, button) {
+    position: relative;
+    min-block-size: var(--space-target-touch);
+  }
+
+  .waitingQuietLink {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--space-target-touch);
+  }
 }
 
 @container (inline-size < 19rem) {

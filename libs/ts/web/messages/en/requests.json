@@ -104,7 +104,7 @@
     "declineChange": "Decline change",
     "approve": "Approve",
     "markViewed": "Mark viewed",
-    "progress": "{totalNumber, plural, other {{seen} of {total} seen}}",
+    "progress": "{totalNumber, plural, other {{seen} of {total} viewed}}",
     "approveAll": "{countNumber, plural, other {Approve all {count}}}",
     "approveOther": "{countNumber, plural, other {Approve the other {count}}}",
     "approveLastOne": "Approve the last one",

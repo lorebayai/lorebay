@@ -1294,16 +1294,11 @@ here.
   Rows are 40px with a mouse (44px on touch), one line, ending in `…`, with
   only a word and dot at the end ("Review" or "Fix"). Past 60 entries, group by
   letter with "Show more".
-- **Knowledge change review.** Mounts inside the raised sheet with the 44px
-  `Knowledge` spine, 276px queue column (320px from 1600px, `To review` with
-  a `Display` menu for batch/folder grouping, `From you`, and plain count
-  lines for other waits), and folder-colored `Cover` head over the pane.
-  Shows why, every changed paragraph whole in inline redline, every effect
-  (warning when something breaks), and "The whole entry" closed, above
-  "Decline" and "Approve" (on phones, what breaks stays in sight, the two
-  buttons stack, and the end-of-batch view says `All seen` with `Decide one by
-  one`). Rule changes ask for a fresh sign-in. Empty and erased requests show
-  a centered state inside the sheet.
+- **Knowledge change review.** Shows why, every changed paragraph whole, every
+  effect (warning when something breaks), and "The whole entry" closed, above
+  "Decline" and "Approve" (on phones, what breaks stays in sight and the
+  reason/whole entry sit behind the closed line under the buttons). Rule
+  changes ask for a fresh sign-in.
 - **Waiting change.** While a change waits, a band in the folder's color
   mixed lightly into the sheet sits above the Byline: the actor's mark and
   short words (`<name> wants to change this`) when known, then `Review` (or a

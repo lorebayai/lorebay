@@ -294,7 +294,7 @@ export function ReviewChangeActions({
   const decline = (
     <Button
       ref={declineTrigger}
-      variant="secondary"
+      variant={ownParty ? "ghost" : "secondary"}
       size={actionSize}
       disabled={held}
       onClick={() => {
