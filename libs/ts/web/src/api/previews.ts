@@ -115,6 +115,18 @@ export type PreviewGrant = z.output<typeof grant>;
 export type FilePreviewText = z.output<typeof text>;
 export type FilePreviewListing = z.output<typeof listing>;
 
+export type TilePreviewEntry =
+  | { kind: "grant"; grant: PreviewGrant }
+  | { kind: "purpose_not_offered"; preview: FilePreview }
+  | { kind: "missing" }
+  | { kind: "fault" };
+
+export type TilePreviewMap = {
+  previewsReleased: boolean;
+  ok: boolean;
+  entries: Record<string, TilePreviewEntry>;
+};
+
 const namespace = z.union([z.uuid(), liveSlug]);
 const grantPath = "/v1/namespaces/{namespace}/preview-grants";
 
