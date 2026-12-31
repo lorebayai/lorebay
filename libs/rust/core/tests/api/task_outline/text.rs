@@ -5,14 +5,14 @@ use chrono::DateTime;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AddressSuggestionInput, AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask,
-    LibraryState, NewCheckpoint, NewKnowledgeEntry, OfferTask, PageArgument, PersonRequestContent,
-    PersonRequestSource, PersonRequestTarget, PersonTimeZones, REQUEST_CREATED, REQUEST_RESOLVED,
-    REQUEST_WITHDRAWN, RequestAnswer, SUGGESTION_SENT, SUGGESTIONS_SURFACE, SuggestTaskInput,
-    SuggestionAnchorInput, SuggestionTarget, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_UNCLAIMED,
-    TaskChanges, TaskError, TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput,
-    TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, VerifiedAgentOutcome,
-    VerifiedItemInput, add_checkpoint, address_suggestion, answer_request, approve_person_request,
-    ask_question, change_task, deliver_ordinary_arrivals, offer_task,
+    LibraryState, MEMBER_ADDED, NewCheckpoint, NewKnowledgeEntry, OfferTask, PageArgument,
+    PersonRequestContent, PersonRequestSource, PersonRequestTarget, PersonTimeZones,
+    REQUEST_CREATED, REQUEST_RESOLVED, REQUEST_WITHDRAWN, RequestAnswer, SUGGESTION_SENT,
+    SUGGESTIONS_SURFACE, SuggestTaskInput, SuggestionAnchorInput, SuggestionTarget, TASK_CHANGED,
+    TASK_CHECKPOINT_ADDED, TASK_UNCLAIMED, TaskChanges, TaskError, TaskOutlineChapterState,
+    TaskOutlineText, TaskOutlineTextInput, TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle,
+    VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint, address_suggestion, answer_request,
+    approve_person_request, ask_question, change_task, deliver_ordinary_arrivals, offer_task,
     read_person_request_by_proposal_id, read_task_outline_text, record_agent_call,
     submit_person_request, suggest_task, withdraw_person_request,
 };
@@ -774,6 +774,7 @@ async fn assert_unclaim_resets_suggestion_parts(
 ) {
     let resolver = TestCallerResolver::default();
     let (_, sam_id) = org_member(state, &resolver, &fixture.person, "sam", &[SPACE]).await;
+    wait_kind(fixture, 1, MEMBER_ADDED.name).await;
     let rev = read_parts_as(state, &fixture.agent, task, (None, None)).await[0]
         .revision
         .clone();
