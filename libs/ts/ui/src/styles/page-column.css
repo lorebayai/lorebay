@@ -75,7 +75,8 @@
       [data-page-frame]:has(
         :is([data-page-column="task"], [data-page-column="task-result"]):not(
           aside *,
-          [data-page-column] *
+          [data-page-column] *,
+          [data-replaying]
         )
       )
     )

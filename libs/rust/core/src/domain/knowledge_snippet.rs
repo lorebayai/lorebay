@@ -3,7 +3,8 @@ use std::ops::Range;
 
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
-use crate::fold_letters;
+use crate::text_length::grapheme_ends;
+use crate::{fold_letters, grapheme_prefix};
 
 /// The passage of `content` around `word`, already folded, with `…` where text is left out.
 pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> Option<String> {
@@ -63,10 +64,22 @@ fn format_snippet(line: &str, span: Range<usize>, characters: usize) -> String {
     // A long match leaves less room, or none, for the words before it.
     let lead = (characters / 4).min(characters.saturating_sub(length));
     let from = before.saturating_sub(lead);
-    let taken: String = line.chars().skip(from).take(characters).collect();
-    let start = if from > 0 { "…" } else { "" };
-    let cut = line.chars().nth(from + characters).is_some();
-    let end = if cut { "…" } else { "" };
+    let search_start = line
+        .char_indices()
+        .nth(from)
+        .map_or(line.len(), |(index, _)| index);
+    let start_byte = if search_start == 0 {
+        0
+    } else {
+        grapheme_ends(line)
+            .take_while(|&end| end <= search_start)
+            .last()
+            .unwrap_or(0)
+    };
+    let rest = &line[start_byte..];
+    let taken = grapheme_prefix(rest, characters);
+    let start = if start_byte > 0 { "…" } else { "" };
+    let end = if taken.len() < rest.len() { "…" } else { "" };
     format!("{start}{}{end}", taken.trim())
 }
 
@@ -138,6 +151,10 @@ mod tests {
             let snippet = matching_snippet(content, &fold_letters(&typed), 40);
             assert_eq!(snippet, Some(expected), "{typed}");
         }
+        assert_eq!(
+            matching_snippet("开始 望\u{E0100} 后续", "开始", 4).as_deref(),
+            Some("开始…"),
+        );
         assert_eq!(matching_snippet("Nothing here", "refund", 40), None);
     }
 }

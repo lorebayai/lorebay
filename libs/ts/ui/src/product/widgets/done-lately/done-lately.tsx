@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import { CheckCheck, FileText } from "lucide-react";
@@ -180,7 +181,7 @@ function AcceptedResult({ result }: { result: DoneLatelyResult }) {
   const t = useTranslations();
   const format = useFormats();
   const { title, agent, file, acceptedBy, acceptedOn } = result;
-  const reviewer = acceptedBy.trim().split(/\s+/u)[0] ?? "";
+  const reviewer = personFirstName(acceptedBy);
   return (
     <div className={styles.result}>
       <FileThumbnail

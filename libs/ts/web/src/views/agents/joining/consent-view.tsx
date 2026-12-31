@@ -834,7 +834,7 @@ function Permissions({
     <RadioGroup
       aria-label={t("web.accountAccess.consent.prompt.wherePosts")}
       value={posting.value}
-      required
+      aria-required
       readOnly={busy}
       onValueChange={pickPosting}
     >
@@ -1158,6 +1158,7 @@ function Prompt({
     >
       {form && (
         <form
+          noValidate
           id={form.id}
           action={form.action}
           onSubmit={form.onSubmit}

@@ -213,18 +213,18 @@
 }
 
 .document {
+  display: flex;
+  flex-direction: column;
   min-inline-size: 0;
-  overflow: auto;
+  overflow: hidden;
   background: var(--color-surface-raised);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sheet);
 }
 
 .documentBar {
-  position: sticky;
-  z-index: 1;
-  inset-block-start: 0;
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   gap: var(--space-xs);
   align-items: center;
@@ -235,6 +235,18 @@
   font: var(--type-body-sm);
   background: var(--color-surface-raised);
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.documentBody {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.documentBody:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
 }
 
 .documentBar strong {
@@ -300,7 +312,7 @@
 }
 
 .followUp {
-  justify-self: start;
+  inline-size: 100%;
   max-inline-size: 100%;
   white-space: normal;
 }

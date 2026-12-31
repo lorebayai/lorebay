@@ -53,7 +53,7 @@ export type EntryRowProps = EntryRowLink & {
 
 function EntryActor({ actor }: { actor: EntryRowActor }) {
   const t = useTranslations();
-  const initial = Array.from(actor.name.trim())[0] ?? "";
+  const initial = personInitials(actor.name, 1);
   const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
 
   return actor.kind === "agent" ? (

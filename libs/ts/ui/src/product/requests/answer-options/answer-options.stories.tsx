@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useRef, useState } from "react";
+import { expect, userEvent, within } from "storybook/test";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
 import {
@@ -408,4 +409,37 @@ export const ShortScreen: Story = {
   parameters: { viewport: { options: phoneSizes } },
   globals: { viewport: { value: "phoneShort", isRotated: false } },
   render: () => <NarrowOptions nine phone />,
+};
+
+const emptyOwnOption = {
+  id: "own",
+  label: "Write another answer",
+  own: true as const,
+};
+
+export const EmptyWrittenAnswer: Story = {
+  render: () => (
+    <div className={styles.stage}>
+      <Card className={styles.card}>
+        <AnswerOptions
+          asker="Harbor"
+          options={[emptyOwnOption]}
+          variant="stacked"
+          initialState={{ kind: "editor", option: emptyOwnOption }}
+        />
+      </Card>
+    </div>
+  ),
+  async play({ canvasElement }) {
+    const canvas = within(canvasElement);
+    const send = canvas.getByRole("button", { name: "Send" });
+    const box = canvas.getByRole("textbox");
+    await expect(send).toBeDisabled();
+    await userEvent.type(box, "   {Enter}");
+    await expect(box).toBeVisible();
+    await expect(send).toBeDisabled();
+    await userEvent.clear(box);
+    await userEvent.type(box, "Keep the wording.");
+    await expect(send).toBeEnabled();
+  },
 };

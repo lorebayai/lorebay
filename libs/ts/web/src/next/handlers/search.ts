@@ -1,3 +1,4 @@
+import { scalarLength } from "@lorebay/ui/format";
 import { z } from "zod";
 
 import { listKnowledge } from "../../api/knowledge";
@@ -21,7 +22,11 @@ import { busyResponse, emptyResponse } from "./response";
 const querySchema = z.object({
   namespace: liveSlug,
   space: z.uuid().optional(),
-  q: z.string().trim().min(1).max(200),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((value) => scalarLength(value) <= 200),
 });
 
 const recentBatchMax = 25;

@@ -100,8 +100,9 @@ function face(actor: ProvenanceActor, size: "sm" | "md" = "md") {
       </Avatar>
     );
   }
-  const first = (
-    Array.from(actor.initials || (actor.bareName ?? actor.name))[0] ?? ""
+  const first = personInitials(
+    actor.initials || (actor.bareName ?? actor.name),
+    1,
   ).toUpperCase();
   return (
     <Tile

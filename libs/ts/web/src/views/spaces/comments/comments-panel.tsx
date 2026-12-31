@@ -463,6 +463,7 @@ export function CommentsPanel({
         if (
           dismissAndClose &&
           event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
           !event.defaultPrevented
         ) {
           event.stopPropagation();

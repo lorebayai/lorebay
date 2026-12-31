@@ -351,6 +351,7 @@ export function RequestManagementForm({
   const asker = request.askerLabel ?? request.asker;
   const fields = (
     <form
+      noValidate
       id={id}
       ref={(element) => {
         form.current = element;
@@ -394,7 +395,7 @@ export function RequestManagementForm({
           <label className={css.field}>
             {t("web.requestPages.handOff.why")}
             <Textarea
-              required
+              aria-required
               rows={2}
               value={reason}
               onChange={(event) => {

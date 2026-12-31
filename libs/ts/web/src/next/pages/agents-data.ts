@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import type { Formats } from "@lorebay/ui/format";
 import { resolveHarness } from "@lorebay/ui/harness-logo";
 import type { Translate } from "@lorebay/ui/messages";
@@ -1088,15 +1089,7 @@ function formatJoinedDate(iso: string, nowMs: number, format: Formats): string {
 }
 
 function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/u).filter(Boolean);
-  const first = parts[0];
-  if (!first) return "?";
-  const last = parts[parts.length - 1];
-  if (parts.length === 1 || !last)
-    return Array.from(first)[0]?.toUpperCase() ?? "?";
-  return (
-    (Array.from(first)[0] ?? "") + (Array.from(last)[0] ?? "")
-  ).toUpperCase();
+  return personInitials(name) || "?";
 }
 
 function signInPostsLine(

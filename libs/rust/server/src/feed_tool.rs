@@ -8,7 +8,7 @@ use lorebay_auth::AuthState;
 use lorebay_core::{
     ACTIVITY_SURFACE, Caller, FEED_SURFACE, FeedCard, FeedError, FeedFilters, FeedLine, FeedPage,
     FeedPeriod, FeedPeriodError, FeedPeriodRange, FeedPosition, FeedRecord, SpaceAccessError,
-    TenantError, has_other_spaces, list_feed, people_names, space_address,
+    TenantError, grapheme_prefix, has_other_spaces, list_feed, people_names, space_address,
 };
 use lorebay_http::{ApiTime, CALLER_BROWSER_ONLY, NOT_FOUND_GENERIC};
 use lorebay_mcp::{McpTool, McpToolFailure, ToolOrigin};
@@ -532,12 +532,11 @@ fn item_link(card: &FeedCard, space_link: &str, activity_released: bool) -> Stri
 }
 
 fn truncate_chars(text: &str, limit: usize) -> String {
-    let mut chars = text.chars();
-    let head: String = chars.by_ref().take(limit).collect();
-    if chars.next().is_some() {
+    let head = grapheme_prefix(text, limit);
+    if head.len() < text.len() {
         format!("{head}…")
     } else {
-        head
+        head.to_owned()
     }
 }
 

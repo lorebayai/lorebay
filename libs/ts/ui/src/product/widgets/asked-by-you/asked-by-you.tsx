@@ -26,7 +26,7 @@ import { Tile } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
 import { HarnessLogo } from "../../agents/harness-logo";
 import type { ActorIdentity } from "../../shared/actor-mark";
-import { personInitials } from "../../shared/person-initials";
+import { personFirstName, personInitials } from "../../shared/person-initials";
 import { StatusLabel } from "../../shared/status-label";
 import styles from "./asked-by-you.module.css";
 
@@ -133,7 +133,7 @@ function verbCounts(): Counts {
 }
 
 function firstName(name: string) {
-  return name.trim().split(/\s+/u)[0];
+  return personFirstName(name);
 }
 
 function summarize(records: readonly AskedByYouRecord[], format: Formats) {

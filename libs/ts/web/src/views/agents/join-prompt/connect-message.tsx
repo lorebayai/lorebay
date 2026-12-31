@@ -162,6 +162,7 @@ export function ConnectMessage({
                 key={manualAttempt}
                 value={message}
                 label={t("web.connectAi.join.textToCopyByHand")}
+                hideFailurePrefix
               />
             ) : (
               <p className={styles.hint} role="status">

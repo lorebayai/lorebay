@@ -1,3 +1,4 @@
+import { personInitials } from "../../shared/person-initials";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Icon } from "../../../icon";
 import { Mark } from "../../../brand/mark";
@@ -68,7 +69,7 @@ export type KindMarkProps = Omit<PartProps<"span">, "children"> & {
 function ActorTile({ actor }: { actor: KindActor }) {
   const { name, initial, type, tint, logo } = actor;
   const trimmed = name.trim();
-  const letter = initial ?? Array.from(trimmed)[0] ?? "";
+  const letter = initial ?? personInitials(trimmed, 1);
   if (type === "org") {
     if (logo) {
       return (

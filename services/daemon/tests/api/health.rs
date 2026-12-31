@@ -167,7 +167,7 @@ async fn startup_creates_data_directory_private_to_its_user() {
             fs::set_permissions(&data, Permissions::from_mode(directory_mode)).unwrap();
             fs::set_permissions(&database, Permissions::from_mode(database_mode)).unwrap();
         }
-        let (mut child, _) = start_executable(&config).await;
+        let (mut child, _, _) = start_executable(&config).await;
         for (path, expected) in [
             (data.clone(), directory_mode),
             (database.clone(), database_mode),
@@ -420,7 +420,7 @@ pub(crate) async fn executable_config(
     config
 }
 
-async fn start_executable(config: &Path) -> (Child, Vec<Value>) {
+pub(crate) async fn start_executable(config: &Path) -> (Child, String, Vec<Value>) {
     let mut child = Command::new("/bin/sh")
         .args(["-c", "umask 022; exec \"$0\" --config \"$1\""])
         .arg(env!("CARGO_BIN_EXE_lorebayd"))
@@ -465,10 +465,10 @@ async fn start_executable(config: &Path) -> (Child, Vec<Value>) {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    (child, logs)
+    (child, address, logs)
 }
 
-async fn stop_executable(child: &mut Child) {
+pub(crate) async fn stop_executable(child: &mut Child) {
     let status = Command::new("/bin/kill")
         .arg("-TERM")
         .arg(child.id().unwrap().to_string())
@@ -605,7 +605,7 @@ async fn startup_refuses_users_file_without_bootstrap_org() {
     assert!(!data.exists());
     settings.as_object_mut().unwrap().remove("users_file");
     fs::write(&config, settings.to_string()).unwrap();
-    let (mut child, _) = start_executable(&config).await;
+    let (mut child, _, _) = start_executable(&config).await;
     stop_executable(&mut child).await;
 }
 
