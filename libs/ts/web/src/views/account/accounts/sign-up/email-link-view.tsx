@@ -485,6 +485,7 @@ export function ExpiredEmailLinkView({
 }: ExpiredEmailLinkViewProps) {
   const t = useTranslations();
   const lines = [
+    t("web.account.emailLink.expiredLead"),
     newerEmail && t("web.account.emailLink.newerEmail"),
     setupLink && t("web.account.emailLink.setupLinkAgain"),
   ].filter(Boolean) as string[];

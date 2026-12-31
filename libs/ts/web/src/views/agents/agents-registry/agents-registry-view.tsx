@@ -122,6 +122,8 @@ export type AgentsRegistryViewProps = {
   };
   navigation: RouteNavigation;
   agentRegistryTop?: ReactNode;
+  membersAction?: ReactNode;
+  membersWaiting?: ReactNode;
   /** Where "Add an agent" goes, to the join steps; without it the empty page offers no button. */
   bringInHref?: string;
   agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
@@ -267,7 +269,6 @@ function RegistryRow({
         agent={{ name: agent.name, harness: harness(agent), tone: agent.tone }}
         sponsor={sponsor.name}
         vendor={vendor.name}
-        accessibleLabel={called !== agent.name ? called : undefined}
         onOpen={onSelect ? undefined : onOpen}
         selected={selected}
         status={
@@ -311,7 +312,9 @@ function RegistryRow({
                 name: `⁨${called}⁩`,
               })}
               checked={selected}
-              onCheckedChange={(checked) => onSelect(checked === true)}
+              onCheckedChange={(checked) => {
+                onSelect(checked === true);
+              }}
             >
               <CheckboxIndicator />
             </Checkbox>
@@ -392,6 +395,8 @@ function RegistryScope({
   disconnect,
   navigation,
   agentRegistryTop,
+  membersAction,
+  membersWaiting,
   activePeopleCount,
   renderFrame,
   onOpenAgent,
@@ -640,7 +645,7 @@ function RegistryScope({
           : undefined
       }
       actions={
-        <>
+        selected.length > 0 && (
           <BulkAction
             ref={trigger}
             disabled={stale}
@@ -650,7 +655,7 @@ function RegistryScope({
           >
             {t("web.agents.registry.disconnect")}
           </BulkAction>
-        </>
+        )
       }
     />
   ) : null;
@@ -684,7 +689,7 @@ function RegistryScope({
 
   function renderRows(records: readonly RegistryAgentRecord[]) {
     const rows = (
-      <ul className={styles.rows}>
+      <ul className={styles.rows} role="list">
         {records.map((agent) => {
           const checked = selected.some(({ id }) => id === agent.id);
           const called = shared.has(agent.id)
@@ -708,7 +713,9 @@ function RegistryScope({
               end={agentRegistryRowEnd?.[agent.id]}
               onOpen={
                 !selecting && onOpenAgent
-                  ? () => onOpenAgent(agent.id)
+                  ? () => {
+                      onOpenAgent(agent.id);
+                    }
                   : undefined
               }
               onSelect={
@@ -733,7 +740,7 @@ function RegistryScope({
 
   const canSelect = Boolean(disconnect && (liveTotal || selected.length));
   const headingActions = shown && !noAgents && (
-    <>
+    <div className={styles.headActions}>
       <DisplayMenu
         presentation={phone ? "sheet" : "popover"}
         open={displayOpen}
@@ -742,7 +749,9 @@ function RegistryScope({
         triggerLabel={t("web.agents.myAgents.display")}
         facts={displayFacts}
         changed={displayFacts.some(({ shown }) => shown)}
-        onFactChange={(id, shown) => updateDisplay({ facts: { [id]: shown } })}
+        onFactChange={(id, shown) => {
+          updateDisplay({ facts: { [id]: shown } });
+        }}
         onReset={resetDisplay}
       />
       {selecting ? (
@@ -768,7 +777,11 @@ function RegistryScope({
             />
             <MenuContent>
               {phone && (
-                <MenuItem onSelect={() => setDisplayOpen(true)}>
+                <MenuItem
+                  onSelect={() => {
+                    setDisplayOpen(true);
+                  }}
+                >
                   {t("web.agents.myAgents.display")}
                 </MenuItem>
               )}
@@ -787,7 +800,8 @@ function RegistryScope({
           </Menu>
         )
       )}
-    </>
+      {membersAction}
+    </div>
   );
 
   return renderFrame(
@@ -796,6 +810,7 @@ function RegistryScope({
       aria-label={t("web.agents.registry.membersLabel")}
     >
       {agentRegistryTop}
+      {membersWaiting}
       {stale ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
       {membersHref && (
         <SegmentedControl
@@ -837,6 +852,7 @@ function RegistryScope({
             <FilterBar
               variant={phone ? "staged" : "menu"}
               triggerLabel={t("web.agents.myAgents.filter")}
+              {...(phone ? {} : { clearInMenu: true })}
               fields={filterFields}
               value={Object.fromEntries(
                 Object.entries(filters).map(([key, value]) => [
@@ -844,7 +860,7 @@ function RegistryScope({
                   value ? [value] : [],
                 ]),
               )}
-              onValueChange={(value) =>
+              onValueChange={(value) => {
                 changeFilters(
                   Object.fromEntries(
                     Object.entries(value).map(([key, values]) => [
@@ -852,8 +868,8 @@ function RegistryScope({
                       values[0],
                     ]),
                   ),
-                )
-              }
+                );
+              }}
             />
           )}
         </div>
@@ -1037,7 +1053,6 @@ function RegistryScope({
           }}
           onClose={() => {
             setReview(undefined);
-            setDisconnected(0);
           }}
           onConfirm={() => confirm(currentReview)}
         />
@@ -1048,6 +1063,6 @@ function RegistryScope({
         </PhoneWorkspaceFooter>
       )}
     </section>,
-    headingActions,
+    headingActions || membersAction,
   );
 }

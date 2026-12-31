@@ -184,8 +184,7 @@ export function matchingRegistryAgents(
       (!filters.sponsor || agent.sponsor.id === filters.sponsor) &&
       (!filters.vendor || registryVendor(agent) === filters.vendor) &&
       (!filters.space || agent.spaces.some(({ id }) => id === filters.space)) &&
-      (!filters.status ||
-        (!agent.disconnected && agent.status === filters.status)) &&
+      (!filters.status || agent.status === filters.status) &&
       (!filters.connection || registryConnection(agent) === filters.connection),
   );
 }

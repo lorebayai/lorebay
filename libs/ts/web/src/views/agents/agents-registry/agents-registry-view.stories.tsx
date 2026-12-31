@@ -43,6 +43,8 @@ import {
 type StoryProps = Pick<
   AgentsRegistryViewProps,
   | "agentRegistryTop"
+  | "membersAction"
+  | "membersWaiting"
   | "agentRegistryRowEnd"
   | "availability"
   | "initialSelection"
@@ -218,10 +220,16 @@ type Story = StoryObj<typeof meta>;
 
 export const Registry: Story = {
   name: "Agents registry",
+};
+
+export const RegistryWithSlots: Story = {
+  name: "Agents registry with organization controls",
   args: {
     agentRegistryTop: (
       <SlotPlaceholder name="agentRegistryTop" layout="block" />
     ),
+    membersAction: <SlotPlaceholder name="membersAction" />,
+    membersWaiting: <SlotPlaceholder name="membersWaiting" layout="block" />,
     agentRegistryRowEnd: {
       quill: <SlotPlaceholder name="agentRegistryRowEnd" />,
     },
@@ -301,9 +309,8 @@ export const RegistryFiltersOnAPhone: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: /^Filter$/u }));
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByRole("dialog", { name: "Filters" }),
-    ).toBeVisible();
+    const sheet = await page.findByRole("dialog", { name: "Filters" });
+    await waitFor(() => expect(sheet).toBeVisible());
   },
 };
 
@@ -398,7 +405,7 @@ export const SelectionMode: Story = {
     await expect(cancel).toBeVisible();
     await context.userEvent.click(cancel);
     await expect(
-      context.canvas.queryByRole("checkbox", { name: /Select Quill/u }),
+      context.canvas.queryByRole("checkbox", { name: /Select.*Quill/u }),
     ).toBeNull();
   },
 };
@@ -412,11 +419,30 @@ export const DisplayOpen: Story = {
   name: "Display open",
   play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: "Display" }));
-    await expect(
-      await within(canvasElement.ownerDocument.body).findByRole("menu", {
+    const menu = await within(canvasElement.ownerDocument.body).findByRole(
+      "menu",
+      {
         name: "Display",
-      }),
-    ).toBeVisible();
+      },
+    );
+    await waitFor(() => expect(menu).toBeVisible());
+  },
+};
+
+export const DisplayOpenOnPhone: Story = {
+  name: "Display open on a phone",
+  args: { phone: true },
+  globals: RegistryOnAPhone.globals,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "More agent actions" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Display" }),
+    );
+    const display = await page.findByRole("dialog", { name: "Display" });
+    await waitFor(() => expect(display).toBeVisible());
   },
 };
 

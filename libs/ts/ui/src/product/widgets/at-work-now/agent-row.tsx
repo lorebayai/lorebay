@@ -130,7 +130,6 @@ type AgentRowProps = {
       action?: ReactNode;
       statusNote?: string;
       linkedStatus?: ReactNode;
-      accessibleLabel?: string;
       trailing?: ReactNode;
       selection?: ReactNode;
     }
@@ -215,7 +214,6 @@ export function AgentRow(props: AgentRowProps) {
     action,
     statusNote,
     linkedStatus,
-    accessibleLabel,
     trailing,
     selection,
   } = props;
@@ -240,7 +238,12 @@ export function AgentRow(props: AgentRowProps) {
             {linkedStatus ? <span id={nameId}>{agent.name}</span> : agent.name}
           </span>
           {sponsor && (
-            <span className={styles.quietSponsor} dir="auto" title={sponsor}>
+            <span
+              className={styles.quietSponsor}
+              id={`${nameId}-sponsor`}
+              dir="auto"
+              title={sponsor}
+            >
               {sponsor}
             </span>
           )}
@@ -289,7 +292,6 @@ export function AgentRow(props: AgentRowProps) {
     const quietOpener = {
       type: "button" as const,
       id: openerId,
-      "aria-label": accessibleLabel,
       "aria-description":
         vendor && !harnessNamedBy(agent.name, agent.harness ?? vendor)
           ? vendor
@@ -304,7 +306,7 @@ export function AgentRow(props: AgentRowProps) {
           {...nativeFocusOriginProps}
           {...quietOpener}
           className={styles.rowOpener}
-          aria-labelledby={accessibleLabel ? undefined : nameId}
+          aria-labelledby={sponsor ? `${nameId} ${nameId}-sponsor` : nameId}
           title={line}
         />
       </div>

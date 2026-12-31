@@ -186,7 +186,7 @@ export class EmailLinkPage {
   }
 
   private expired() {
-    return this.page.getByText("This link expired, or was used already", {
+    return this.page.getByText("This link has ended", {
       exact: true,
     });
   }

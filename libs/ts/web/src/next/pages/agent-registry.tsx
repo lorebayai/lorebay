@@ -99,6 +99,8 @@ async function loadRegistry(address: string, search: Search) {
       people: people.map(({ id, name }) => ({ id, name })),
       spaces: memberSpaces.map(({ id, slug, name }) => ({ id, slug, name })),
       agentRegistryTop: filled(top) ? top : undefined,
+      membersAction: host.slots.membersAction?.(ctx),
+      membersWaiting: host.slots.membersWaiting?.(ctx),
       agentRegistryRowEnd,
     } as const;
   });
@@ -151,6 +153,8 @@ async function AgentRegistryPage({
         people={data.people}
         spaces={data.spaces}
         agentRegistryTop={data.agentRegistryTop}
+        membersAction={data.membersAction}
+        membersWaiting={data.membersWaiting}
         agentRegistryRowEnd={
           Object.keys(data.agentRegistryRowEnd).length > 0
             ? data.agentRegistryRowEnd

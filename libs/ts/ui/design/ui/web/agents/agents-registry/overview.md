@@ -5,8 +5,10 @@ The Agents side of Members, for people who manage the organization’s agents.
 States in the [wireframes](wireframes.md).
 
 - [Agents registry](wireframes.md#agents-registry-1)
+- [Agents registry with organization controls](wireframes.md#agents-registry-with-organization-controls)
 - [Agents registry on a phone](wireframes.md#agents-registry-on-a-phone)
 - [Display open](wireframes.md#display-open)
+- [Display open on a phone](wireframes.md#display-open-on-a-phone)
 - [Filter open](wireframes.md#filter-open)
 - [Agents registry filters on a phone](wireframes.md#agents-registry-filters-on-a-phone)
 - [Agents registry narrowed on a phone](wireframes.md#agents-registry-narrowed-on-a-phone)

@@ -242,5 +242,5 @@ export const registryFull = rosterSponsors.flatMap((sponsor, index) =>
 export const registryFullDetails = Object.fromEntries(
   registryFull
     .filter(({ status }) => status === "waiting_on")
-    .map(({ id }) => [id, { who: registryViewer.name }]),
+    .map(({ id }) => [id, { who: world.me.name }]),
 );

@@ -11,6 +11,12 @@ reader is orange and waiting on somebody else is gray. The row opens
 the agent panel. The server can fill `agentRegistryTop` above the switch
 and `agentRegistryRowEnd` beside a row. An empty place leaves no gap.
 
+## Agents registry with organization controls
+
+The server may show invitations above the switch and its Invite action
+in the heading. The registry uses the same places for the server's own
+rules and row actions.
+
 ## Agents registry on a phone
 
 Rows stay one line. Opening a row shows the agent panel over the whole
@@ -22,6 +28,11 @@ and sign-in details are available on the agent panel.
 Work, Tool, Spaces, Last seen and Disconnected start off. Display
 remembers each person's choices. Spaces lists the spaces the reader can
 see. The agent's Spaces disclosure has the full list and private count.
+
+## Display open on a phone
+
+The overflow opens Display as a sheet. Disconnected can be shown
+without changing the list's search or filters.
 
 ## Filter open
 

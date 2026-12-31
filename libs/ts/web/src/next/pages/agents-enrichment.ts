@@ -171,7 +171,7 @@ export async function runBounded<T, R>(
 }
 
 export async function readAgentTasks(
-  namespaceSlug: string,
+  namespace: string,
   items: readonly ListedAgent[],
 ): Promise<{
   taskTitles: Record<string, string>;
@@ -183,7 +183,7 @@ export async function readAgentTasks(
   const taskDetails = new Map<string, TaskDetail>();
   const uniqueTasks = new Map<
     string,
-    { cacheKey: string; spaceSlug: string; key: string }
+    { cacheKey: string; spaceId: string; key: string }
   >();
   for (const item of items) {
     if (!item.current_task) continue;
@@ -194,7 +194,7 @@ export async function readAgentTasks(
     if (!uniqueTasks.has(cacheKey)) {
       uniqueTasks.set(cacheKey, {
         cacheKey,
-        spaceSlug: item.current_task.space.slug,
+        spaceId: item.current_task.space.id,
         key: item.current_task.key,
       });
     }
@@ -205,8 +205,8 @@ export async function readAgentTasks(
     async (entry) => {
       try {
         const detail = await call(readTask, {
-          namespace: namespaceSlug,
-          space: entry.spaceSlug,
+          namespace: namespace,
+          space: entry.spaceId,
           task: entry.key,
         });
         return { entry, detail };
@@ -461,7 +461,7 @@ export async function withRegistryDisconnections(
   page: AgentListPage,
   query: RegistryQuery,
 ): Promise<AgentListPage> {
-  if (!page.next_cursor || query.connection || query.status) return page;
+  if (!page.next_cursor || query.connection) return page;
   const items = page.items.filter(({ disconnected }) => !disconnected);
   let cursor: string | undefined;
   do {

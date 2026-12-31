@@ -199,7 +199,7 @@ test("web/account/accounts: Open a sign-up link that can't finish", async ({
   await expect(
     page
       .getByRole("heading", {
-        name: "This link expired, or was used already",
+        name: "This link has ended",
       })
       .locator(
         "xpath=ancestor-or-self::*[following-sibling::*][1]/following-sibling::*[1]",

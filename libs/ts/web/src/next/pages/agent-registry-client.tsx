@@ -61,6 +61,8 @@ export function AgentRegistryClient({
   people,
   spaces,
   agentRegistryTop,
+  membersAction,
+  membersWaiting,
   agentRegistryRowEnd,
 }: {
   namespace: { id: string; slug: string; name: string };
@@ -78,6 +80,8 @@ export function AgentRegistryClient({
   people: readonly SponsorPerson[];
   spaces: readonly RegistrySpaceOption[];
   agentRegistryTop?: ReactNode;
+  membersAction?: ReactNode;
+  membersWaiting?: ReactNode;
   agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
 }) {
   const t = useTranslations();
@@ -280,6 +284,8 @@ export function AgentRegistryClient({
       }}
       disconnect={disconnect}
       agentRegistryTop={agentRegistryTop}
+      membersAction={membersAction}
+      membersWaiting={membersWaiting}
       bringInHref={myAgentsHref ? `${myAgentsHref}?${joinQuery}` : undefined}
       agentRegistryRowEnd={agentRegistryRowEnd}
       navigation={navigation}

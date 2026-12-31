@@ -5,6 +5,14 @@
   min-inline-size: 0;
 }
 
+.headActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: var(--space-xs);
+}
+
 .switch {
   justify-self: start;
 }
