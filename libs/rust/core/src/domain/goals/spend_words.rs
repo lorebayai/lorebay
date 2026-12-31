@@ -102,7 +102,8 @@ pub(super) async fn read_cached(
         .filter(|r| r.period_number.is_some())
         .cloned()
         .collect();
-    let bare_names = qualifies_for_caller(caller).then(|| cache.agent_names_for(caller.person_id()));
+    let bare_names =
+        (qualifies_for_caller(caller) && !pursuers.is_empty()).then(|| cache.agent_names());
     let prompts = sponsored_live_prompts(tx, caller, &pursuers).await?;
     assemble_spend(
         (state, caller),
