@@ -66,6 +66,7 @@ export function HomeAtWork<T extends WidgetRequest>({
   limit = 3,
   compact = false,
   detail = false,
+  hideFailedTally = false,
   onBring,
   shownRequest,
 }: {
@@ -78,6 +79,7 @@ export function HomeAtWork<T extends WidgetRequest>({
   limit?: number;
   compact?: boolean;
   detail?: boolean;
+  hideFailedTally?: boolean;
   onBring?: () => void;
   shownRequest?: string;
 }) {
@@ -110,9 +112,12 @@ export function HomeAtWork<T extends WidgetRequest>({
   return (
     <>
       {(phone && tallies.length > 0) ||
-      (failed > 0 && compact) ||
-      failed > limit ? (
-        <p className={css.agentTally}>
+      (!hideFailedTally && ((failed > 0 && compact) || failed > limit)) ? (
+        <p
+          className={
+            !phone && failed > 0 ? css.agentTallyFailed : css.agentTally
+          }
+        >
           {phone && tallies.length > 0
             ? tallies.join(" · ")
             : t("ui.widgets.atWorkNow.tallyFailed", { count: failed })}
@@ -139,7 +144,7 @@ export function HomeAtWork<T extends WidgetRequest>({
           return (
             <li key={item.id}>
               <AgentRow
-                variant="home"
+                variant={compact && !phone ? "work-summary" : "home"}
                 agent={{
                   name: item.name,
                   harness: item.harness,
@@ -155,31 +160,35 @@ export function HomeAtWork<T extends WidgetRequest>({
                         : "neutral",
                 }}
                 work={
-                  (taskName || update || work) && (
-                    <span className={css.agentWork}>
-                      {!compact && update && (
-                        <span className={css.agentQuote} dir="auto">
-                          {t.rich("ui.widgets.atWorkNow.quoted", {
-                            text: update,
-                            v: (chunks) => <bdi>{chunks}</bdi>,
-                          })}
+                  compact && !phone
+                    ? taskName || update
+                      ? (taskName ?? update)
+                      : undefined
+                    : (taskName || update || work) && (
+                        <span className={css.agentWork}>
+                          {!compact && update && (
+                            <span className={css.agentQuote} dir="auto">
+                              {t.rich("ui.widgets.atWorkNow.quoted", {
+                                text: update,
+                                v: (chunks) => <bdi>{chunks}</bdi>,
+                              })}
+                            </span>
+                          )}
+                          {taskName && (
+                            <span className={css.agentTask}>{taskName}</span>
+                          )}
+                          {!compact && work && work.total > 0 && (
+                            <TaskSteps current={work.step} total={work.total} />
+                          )}
+                          {detail && (
+                            <span className={css.agentTask}>
+                              {spaces.find(({ id }) => id === item.space)
+                                ?.name ?? item.space}
+                              {item.spendLabel && ` · ${item.spendLabel}`}
+                            </span>
+                          )}
                         </span>
-                      )}
-                      {taskName && (
-                        <span className={css.agentTask}>{taskName}</span>
-                      )}
-                      {!compact && work && work.total > 0 && (
-                        <TaskSteps current={work.step} total={work.total} />
-                      )}
-                      {detail && (
-                        <span className={css.agentTask}>
-                          {spaces.find(({ id }) => id === item.space)?.name ??
-                            item.space}
-                          {item.spendLabel && ` · ${item.spendLabel}`}
-                        </span>
-                      )}
-                    </span>
-                  )
+                      )
                 }
                 onOpen={
                   onOpen &&

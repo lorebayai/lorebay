@@ -229,39 +229,43 @@ export function HomeLatestResults({
                 <ResultCover kind={record.cover} />
               )}
               <strong className={css.resultTitle}>{record.title}</strong>
-              <ResultByline
-                name={record.agent}
-                bareName={record.agentBareName}
-                agentId={record.agentId}
-                harness={record.harness}
-                contributors={contributors}
-              />
-              <span className={css.resultStateRow}>
-                <span className={css.resultState} data-review={state}>
-                  {stateLabel(state)}
-                </span>
-                {record.cantOpenNotice && (
-                  <StatusLabel
-                    className={css.resultCantOpenMark}
-                    object="file"
-                    state="cant-open"
-                    title={phone ? record.cantOpenNotice : undefined}
+              {(fullList || phone) && (
+                <>
+                  <ResultByline
+                    name={record.agent}
+                    bareName={record.agentBareName}
+                    agentId={record.agentId}
+                    harness={record.harness}
+                    contributors={contributors}
                   />
-                )}
-                {!fullList && !phone && record.cantOpenNotice && (
-                  <span
-                    className={[
-                      css.resultCantOpenNotice,
-                      css.resultCantOpenWrap,
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  >
-                    <Icon icon={Link2Off} />
-                    <span>{record.cantOpenNotice}</span>
+                  <span className={css.resultStateRow}>
+                    <span className={css.resultState} data-review={state}>
+                      {stateLabel(state)}
+                    </span>
+                    {record.cantOpenNotice && (
+                      <StatusLabel
+                        className={css.resultCantOpenMark}
+                        object="file"
+                        state="cant-open"
+                        title={phone ? record.cantOpenNotice : undefined}
+                      />
+                    )}
                   </span>
-                )}
-              </span>
+                </>
+              )}
+              {!fullList && !phone && record.cantOpenNotice && (
+                <span
+                  className={[
+                    css.resultCantOpenNotice,
+                    css.resultCantOpenWrap,
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  <Icon icon={Link2Off} />
+                  <span>{record.cantOpenNotice}</span>
+                </span>
+              )}
               {fullList && (
                 <span className={css.resultDetails}>
                   <span>

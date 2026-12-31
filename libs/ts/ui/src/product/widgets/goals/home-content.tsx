@@ -265,6 +265,16 @@ export function HomeGoals({
           variant !== "check-progress" &&
           goal.due && <DateLeft due={goal.due} day={day} />
         );
+        const shortDue = goal.due
+          ? Number.isFinite(Date.parse(goal.due))
+            ? format.monthDay(new Date(Date.parse(goal.due)))
+            : goal.due
+          : undefined;
+        const isFeatured = Boolean(featureFirst && index === 0 && !phone);
+        const isCompactSecondary = Boolean(featureFirst && index > 0 && !phone);
+        const isHomeSummary = Boolean(
+          !phone && !detail && variant !== "check-progress",
+        );
         const body = phone ? (
           <>
             <span className={css.goalText}>
@@ -272,6 +282,173 @@ export function HomeGoals({
               {phoneLine && <span className={css.goalFacts}>{phoneLine}</span>}
             </span>
             {word && <PhoneState state={goal.state} word={word} />}
+          </>
+        ) : isFeatured ? (
+          <>
+            <span className={css.goalTop}>
+              <span className={css.goalTopLead}>
+                <strong dir="auto">{goal.name}</strong>
+                {word && <DotWord state={goal.state}>{word}</DotWord>}
+              </span>
+              {shortDue && (
+                <span className={css.goalDue} dir="auto">
+                  {shortDue}
+                </span>
+              )}
+            </span>
+            {showChecks &&
+              (states ? (
+                <span
+                  className={css.checkFigure}
+                  role="img"
+                  aria-label={t(
+                    "ui.homeWidgets.homeGoals.checksPassedSummary",
+                    {
+                      passed,
+                      total,
+                      checks: checksLabel,
+                    },
+                  )}
+                  title={checksLabel}
+                >
+                  <span className={css.checkCountLine}>
+                    <bdi className={css.checkCountNumber}>
+                      {t("ui.homeWidgets.homeGoals.checksFraction", {
+                        passed,
+                        total,
+                      })}
+                    </bdi>
+                    <span className={css.checkUnit}>
+                      {t("ui.homeWidgets.homeGoals.checksPassedUnit", {
+                        total,
+                      })}
+                    </span>
+                  </span>
+                  <CheckPipsBar states={states} aria-hidden />
+                </span>
+              ) : (
+                <span className={css.checkFigure}>
+                  <span className={css.checkCountLine}>
+                    <bdi className={css.checkCountNumber}>
+                      {t("ui.homeWidgets.homeGoals.checksFraction", {
+                        passed,
+                        total,
+                      })}
+                    </bdi>
+                    <span className={css.checkUnit}>
+                      {t("ui.homeWidgets.homeGoals.checksPassedUnit", {
+                        total,
+                      })}
+                    </span>
+                  </span>
+                </span>
+              ))}
+            {goal.reason && (
+              <span className={css.goalFailedLine} dir="auto">
+                <i aria-hidden="true" />
+                <span>{goal.reason}</span>
+              </span>
+            )}
+          </>
+        ) : isCompactSecondary ? (
+          <span className={css.goalSecondaryRow}>
+            <strong dir="auto">{goal.name}</strong>
+            {showChecks &&
+              (states ? (
+                <span
+                  className={css.checkFigure}
+                  role="img"
+                  aria-label={t(
+                    "ui.homeWidgets.homeGoals.checksPassedSummary",
+                    {
+                      passed,
+                      total,
+                      checks: checksLabel,
+                    },
+                  )}
+                  title={checksLabel}
+                >
+                  <CheckPipsTrack
+                    variant="pips"
+                    name={t("ui.homeWidgets.homeGoals.checksLabel")}
+                    items={states.map((state, pipIndex) => ({
+                      key: String(pipIndex + 1),
+                      label: t("ui.homeWidgets.homeGoals.checkState", {
+                        number: pipIndex + 1,
+                        state: pipWord(t, state),
+                      }),
+                      state,
+                    }))}
+                  />
+                  <span className={css.checkFractionSmall}>
+                    <bdi>
+                      {t("ui.homeWidgets.homeGoals.checksFraction", {
+                        passed,
+                        total,
+                      })}
+                    </bdi>
+                  </span>
+                </span>
+              ) : (
+                <span className={css.checkFractionSmall}>
+                  <bdi>
+                    {t("ui.homeWidgets.homeGoals.checksFraction", {
+                      passed,
+                      total,
+                    })}
+                  </bdi>
+                </span>
+              ))}
+          </span>
+        ) : isHomeSummary ? (
+          <>
+            <span className={css.goalTop}>
+              <span className={css.goalTopLead}>
+                <strong dir="auto">{goal.name}</strong>
+                {word && <DotWord state={goal.state}>{word}</DotWord>}
+              </span>
+              {shortDue && (
+                <span className={css.goalDue} dir="auto">
+                  {shortDue}
+                </span>
+              )}
+            </span>
+            {showChecks &&
+              (states ? (
+                <span
+                  className={css.checkBarRow}
+                  role="img"
+                  aria-label={t(
+                    "ui.homeWidgets.homeGoals.checksPassedSummary",
+                    {
+                      passed,
+                      total,
+                      checks: checksLabel,
+                    },
+                  )}
+                  title={checksLabel}
+                >
+                  <CheckPipsBar states={states} aria-hidden />
+                  <span className={css.checkFractionSmall}>
+                    <bdi>
+                      {t("ui.homeWidgets.homeGoals.checksFraction", {
+                        passed,
+                        total,
+                      })}
+                    </bdi>
+                  </span>
+                </span>
+              ) : (
+                <span className={css.checkFractionSmall}>
+                  <bdi>
+                    {t("ui.homeWidgets.homeGoals.checksPassedSummary", {
+                      passed,
+                      total,
+                      checks: "",
+                    }).trim()}
+                  </bdi>
+                </span>
+              ))}
           </>
         ) : (
           <>

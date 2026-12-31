@@ -110,6 +110,7 @@ export function WidgetCard({
   kind,
   spaces,
   title: suppliedTitle,
+  headingNote,
   children,
   onOpen,
   href,
@@ -127,6 +128,7 @@ export function WidgetCard({
   kind: WidgetKind;
   spaces: readonly HomeSpace[];
   title?: string;
+  headingNote?: ReactNode;
   children: ReactNode;
   onOpen?: () => void;
   href?: string;
@@ -151,11 +153,14 @@ export function WidgetCard({
   if (onRetry && failure !== "current") setFailure("current");
   if (!onRetry && !loading && failure === "current") setFailure("recovered");
   const showFailure = Boolean(onRetry) || (loading && failure === "current");
+  const showAction =
+    !preview && !loading && !showFailure && Boolean(href || onOpen);
   const heading = (
     <h2
       ref={titled}
       tabIndex={-1}
       className={css.widgetTitle}
+      data-has-note={headingNote ? "" : undefined}
       aria-label={kind === "pinned" && onOpen && !preview ? title : undefined}
     >
       {href && !preview && !loading && !showFailure ? (
@@ -166,7 +171,10 @@ export function WidgetCard({
             followRouteLink(event, href, onNavigate);
           }}
         >
-          {title} <Icon icon={ChevronRight} className={css.headArrow} />
+          <span>{title}</span>
+          {!headingNote && (
+            <Icon icon={ChevronRight} className={css.headArrow} />
+          )}
         </a>
       ) : onOpen && !preview && !loading && !showFailure ? (
         <button
@@ -179,7 +187,10 @@ export function WidgetCard({
           }
           onClick={onOpen}
         >
-          {title} <Icon icon={ChevronRight} className={css.headArrow} />
+          <span>{title}</span>
+          {!headingNote && (
+            <Icon icon={ChevronRight} className={css.headArrow} />
+          )}
         </button>
       ) : (
         <span>{title}</span>
@@ -268,6 +279,19 @@ export function WidgetCard({
         {!hideHeader && (
           <header className={css.raisedHead}>
             {heading}
+            {headingNote}
+            {headingNote && showAction && href && (
+              <a
+                className={css.headArrowLink}
+                href={href}
+                aria-label={title}
+                onClick={(event) => {
+                  followRouteLink(event, href, onNavigate);
+                }}
+              >
+                <Icon icon={ChevronRight} className={css.headArrow} />
+              </a>
+            )}
             {menu}
           </header>
         )}

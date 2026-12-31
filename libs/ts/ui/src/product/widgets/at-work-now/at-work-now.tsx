@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { Activity, FileText } from "lucide-react";
+import { Activity, ChevronRight, FileText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Translate } from "../../../../messages";
 import { useFormats, type Formats } from "../../../format";
@@ -196,6 +196,7 @@ function WorkStatus({
 function WorkRow({
   record,
   compact,
+  singleLine = false,
   showStatus = !compact,
   namesGoal,
   viewer,
@@ -203,6 +204,7 @@ function WorkRow({
 }: {
   record: AtWorkNowRecord;
   compact: boolean;
+  singleLine?: boolean;
   showStatus?: boolean;
   namesGoal: boolean;
   viewer: AtWorkNowProps["viewer"];
@@ -217,14 +219,43 @@ function WorkRow({
         {record.file}
       </Tag>
     ) : record.headline ? (
-      <span className={styles.quote} dir="auto">
-        {t.rich("ui.widgets.atWorkNow.quoted", {
-          text: record.headline,
-          v: (chunks) => <bdi>{chunks}</bdi>,
-        })}
-      </span>
+      singleLine ? (
+        <span className={styles.inlineTask} dir="auto">
+          {record.headline}
+        </span>
+      ) : (
+        <span className={styles.quote} dir="auto">
+          {t.rich("ui.widgets.atWorkNow.quoted", {
+            text: record.headline,
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </span>
+      )
     ) : null;
-  const contents = (
+  const contents = singleLine ? (
+    <>
+      <Tile
+        aria-hidden="true"
+        letter={Array.from(agent.bareName ?? agent.name)[0] ?? ""}
+        tone={agent.tone}
+        size="sm"
+      />
+      <span className={styles.singleLineBody}>
+        <span className={styles.agent}>
+          <strong>{agent.name}</strong>
+          {agent.harness && (
+            <HarnessLogo
+              harness={agent.harness}
+              namedBy={agent.bareName ?? agent.name}
+              presentation={onOpen ? "nested" : undefined}
+            />
+          )}
+        </span>
+        {update && <span className={styles.singleLineTask}>{update}</span>}
+        <span className={styles.singleLineStatus}>{status}</span>
+      </span>
+    </>
+  ) : (
     <>
       <Tile
         aria-hidden="true"
@@ -460,6 +491,7 @@ export function AtWorkNow({
       key={record.id}
       record={record}
       compact={compact}
+      singleLine={Boolean(frameProps.plainHeading)}
       showStatus={frameProps.plainHeading || !compact}
       namesGoal={namesGoal}
       viewer={viewer}
@@ -509,13 +541,25 @@ export function AtWorkNow({
         {frameProps.plainHeading &&
           !headerNotice &&
           !atLeast &&
-          failedRows.length > 0 && (
+          failedRows.length > 0 &&
+          (seeAll?.href ? (
+            <a className={styles.failedLink} href={seeAll.href}>
+              <span className={styles.failedLabel}>
+                <span className={styles.failedDot} aria-hidden="true" />
+                {t("ui.widgets.atWorkNow.tallyFailed", {
+                  count: failedRows.length,
+                })}
+              </span>
+              <ChevronRight className={styles.failedChevron} aria-hidden="true" />
+            </a>
+          ) : (
             <p className={styles.failedCount}>
+              <span className={styles.failedDot} aria-hidden="true" />
               {t("ui.widgets.atWorkNow.tallyFailed", {
                 count: failedRows.length,
               })}
             </p>
-          )}
+          ))}
         {scopedRecords.length > 0 && !frameProps.plainHeading && (
           <div className={styles.summary}>
             {(!atLeast || agentCount > 0) && (
@@ -636,10 +680,12 @@ export function AtWorkNow({
           : undefined
       }
       seeAll={
-        seeAll && {
-          ...seeAll,
-          label: seeAllLabel ?? t("ui.widgets.seeAllOnBoard"),
-        }
+        !frameProps.plainHeading && seeAll
+          ? {
+              ...seeAll,
+              label: seeAllLabel ?? t("ui.widgets.seeAllOnBoard"),
+            }
+          : undefined
       }
       loadingPlaceholder={
         state?.kind === "loading" && (scopedRecords.length || quiet.length)

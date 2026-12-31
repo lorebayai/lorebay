@@ -17,6 +17,7 @@
     "ownNoGoals": "You own no goals yet",
     "checkState": "Check {number, number}: {state}",
     "checksPassedSummary": "{total, plural, one {{passed, number} of # check passed. {checks}} other {{passed, number} of # checks passed. {checks}}}",
+    "checksPassedUnit": "{total, plural, one {check passed} other {checks passed}}",
     "checksFraction": "{total, plural, one {{passed, number} of #} other {{passed, number} of #}}",
     "openSummary": "{state} · {reason}",
     "checksLabel": "Checks",

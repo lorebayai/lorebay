@@ -1321,7 +1321,6 @@ function HomePageContent({
       ? [
           ...baseItems.filter(
             ({ kind }) =>
-              !firstVisit ||
               layout.id !== "balanced" ||
               baseItems[0]?.kind !== "changes" ||
               kind !== "results",
@@ -1689,6 +1688,7 @@ function HomePageContent({
         onAsk={!canAnswer || offline ? undefined : openRequest}
         limit={phone ? 1 : 3}
         compact
+        hideFailedTally={!phone && !preview}
         detail={false}
         shownRequest={preview ? undefined : first?.id}
         onBring={
@@ -1765,15 +1765,43 @@ function HomePageContent({
     const headerHref =
       kind === "waiting"
         ? inboxHref
-        : kind === "feed" || (kind === "changes" && !current)
-          ? scopes.length === 1
-            ? (activityHref(scopes[0]) ?? feedHref)
-            : feedHref
-          : kind === "cant-open"
-            ? spaceRoute(scopes[0], "files")
-            : current
-              ? spaceRoute(current, "goals", undefined, "?sort=health")
-              : undefined;
+        : kind === "agents" || kind === "tools"
+          ? agentsHref
+          : kind === "results" && subjectSpaceId
+            ? spaceRoute(subjectSpaceId, "files")
+            : kind === "feed" || (kind === "changes" && !current)
+              ? scopes.length === 1
+                ? (activityHref(scopes[0]) ?? feedHref)
+                : feedHref
+              : kind === "cant-open"
+                ? spaceRoute(scopes[0], "files")
+                : current
+                  ? spaceRoute(current, "goals", undefined, "?sort=health")
+                  : undefined;
+    const agentFailedCount =
+      kind === "agents"
+        ? sortedAgents.filter((agent) => agent.state === "Failed").length
+        : 0;
+    const headingNote =
+      kind === "agents" && !phone && !preview && agentFailedCount > 0 ? (
+        agentsHref ? (
+          <a
+            className={css.headFailedLink}
+            href={agentsHref}
+            onClick={(event) => {
+              followRouteLink(event, agentsHref, navigation.onNavigate);
+            }}
+          >
+            <span className={css.headFailedDot} aria-hidden="true" />
+            {t("web.home.view.phoneFailedCount", { count: agentFailedCount })}
+          </a>
+        ) : (
+          <span className={css.headFailedLink}>
+            <span className={css.headFailedDot} aria-hidden="true" />
+            {t("web.home.view.phoneFailedCount", { count: agentFailedCount })}
+          </span>
+        )
+      ) : undefined;
     return (
       <div
         className={css.widgetSlot}
@@ -1784,6 +1812,7 @@ function HomePageContent({
           kind={kind}
           spaces={spaces}
           title={title}
+          headingNote={headingNote}
           waiting={kind === "waiting" && !!open.length}
           hideHeader={kind === "waiting" && !!open.length && !preview}
           preview={preview}

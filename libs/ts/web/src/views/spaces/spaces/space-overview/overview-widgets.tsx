@@ -680,23 +680,44 @@ function WaitingOnPeople({ data }: { data: Waiting }) {
     readerId === undefined && whoId === undefined
       ? who === reader
       : readerId !== undefined && whoId === readerId;
-  const people = new Map<string, { who: string; count: number }>();
+  const people = new Map<
+    string,
+    { who: string; count: number; blocking: number }
+  >();
+  let ownBlocking = 0;
   for (const other of others) {
-    if (isReader(other)) continue;
+    const blocks = other.request?.blocking ? 1 : 0;
+    if (isReader(other)) {
+      ownBlocking += blocks;
+      continue;
+    }
     const key = other.whoId ?? other.who;
-    const count = (people.get(key)?.count ?? 0) + 1;
-    people.set(key, { who: other.who, count });
+    const current = people.get(key);
+    people.set(key, {
+      who: other.who,
+      count: (current?.count ?? 0) + 1,
+      blocking: (current?.blocking ?? 0) + blocks,
+    });
   }
   const peopleRows = [
     ...(ownCount > 0
-      ? [{ key: "you", name: reader, count: ownCount, self: true }]
+      ? [
+          {
+            key: "you",
+            name: reader,
+            count: ownCount,
+            blocking: ownBlocking,
+            self: true,
+          },
+        ]
       : []),
     ...Array.from(people)
       .sort(([, a], [, b]) => format.compare(a.who, b.who))
-      .map(([key, { who, count }]) => ({
+      .map(([key, { who, count, blocking }]) => ({
         key,
         name: who,
         count,
+        blocking,
         self: false,
       })),
   ].slice(0, 4);
@@ -720,13 +741,20 @@ function WaitingOnPeople({ data }: { data: Waiting }) {
         )}
       </p>
       <ul>
-        {peopleRows.map(({ key, name, count, self }) => (
+        {peopleRows.map(({ key, name, count, blocking, self }) => (
           <li key={key}>
             <PersonFace name={name} />
             <span dir="auto">
               {self ? t("web.spaceOverview.client.you") : name}
             </span>
-            <strong>{format.number(count)}</strong>
+            <strong>
+              {blocking > 0
+                ? t("web.spaceOverview.overview.waitingPersonBlocking", {
+                    count: format.number(count),
+                    blocking,
+                  })
+                : format.number(count)}
+            </strong>
           </li>
         ))}
       </ul>

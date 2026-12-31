@@ -198,7 +198,13 @@ function fallbackPreview(file: LatestResult["file"]): FileThumbnailPreview {
   );
 }
 
-function ResultCard({ result }: { result: LatestResult }) {
+function ResultCard({
+  result,
+  compact = false,
+}: {
+  result: LatestResult;
+  compact?: boolean;
+}) {
   const t = useTranslations();
   const { title, file, agent, age, review, goal, href, cantOpenNotice } =
     result;
@@ -217,27 +223,39 @@ function ResultCard({ result }: { result: LatestResult }) {
       <b className={styles.resultTitle} dir="auto" aria-hidden="true">
         {title}
       </b>
-      <span className={styles.facts}>
-        {file.kind} · {file.facts}
-      </span>
-      <span className={styles.byline}>
-        <AgentMark className={styles.agent} {...agent} nested />
-        <span className={styles.resultAge}>
-          {" "}
-          · <bdi>{age}</bdi>
-        </span>
-      </span>
-      <span className={styles.tags}>
-        <StatusLabel className={styles.review} object="review" state={review} />
-        {cantOpenNotice && (
-          <StatusLabel object="file" state="cant-open" title={cantOpenNotice} />
-        )}
-        {goal && (
-          <Tag variant="plain" className={styles.goal} title={goal}>
-            {goal}
-          </Tag>
-        )}
-      </span>
+      {!compact && (
+        <>
+          <span className={styles.facts}>
+            {file.kind} · {file.facts}
+          </span>
+          <span className={styles.byline}>
+            <AgentMark className={styles.agent} {...agent} nested />
+            <span className={styles.resultAge}>
+              {" "}
+              · <bdi>{age}</bdi>
+            </span>
+          </span>
+          <span className={styles.tags}>
+            <StatusLabel
+              className={styles.review}
+              object="review"
+              state={review}
+            />
+            {cantOpenNotice && (
+              <StatusLabel
+                object="file"
+                state="cant-open"
+                title={cantOpenNotice}
+              />
+            )}
+            {goal && (
+              <Tag variant="plain" className={styles.goal} title={goal}>
+                {goal}
+              </Tag>
+            )}
+          </span>
+        </>
+      )}
       {cantOpenNotice && (
         <span className={styles.cantOpenNotice}>
           <Icon icon={Link2Off} />
@@ -543,23 +561,22 @@ export function LatestResults({
       )}
       {ready && variant !== "cover-shelf" && (
         <>
-          {!(atLeast && reviewCount === 0) &&
-            (!frameProps.plainHeading || reviewCount > 0) && (
-              <p className={styles.lead} dir="auto">
-                {t(
-                  atLeast
-                    ? "ui.widgets.latestResults.toReviewAtLeast"
-                    : "ui.widgets.latestResults.toReview",
-                  { count: reviewCount },
-                )}
-                {waiting && (
-                  <>
-                    {" "}
-                    <span>{waiting}</span>
-                  </>
-                )}
-              </p>
-            )}
+          {!frameProps.plainHeading && !(atLeast && reviewCount === 0) && (
+            <p className={styles.lead} dir="auto">
+              {t(
+                atLeast
+                  ? "ui.widgets.latestResults.toReviewAtLeast"
+                  : "ui.widgets.latestResults.toReview",
+                { count: reviewCount },
+              )}
+              {waiting && (
+                <>
+                  {" "}
+                  <span>{waiting}</span>
+                </>
+              )}
+            </p>
+          )}
           <div className={isLarge ? styles.large : undefined}>
             {hasCards && (
               <ul
@@ -570,7 +587,10 @@ export function LatestResults({
               >
                 {displayed.map((result) => (
                   <li key={result.id}>
-                    <ResultCard result={result} />
+                    <ResultCard
+                      result={result}
+                      compact={Boolean(frameProps.plainHeading)}
+                    />
                   </li>
                 ))}
               </ul>

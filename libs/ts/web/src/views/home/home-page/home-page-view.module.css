@@ -594,6 +594,44 @@ button.requestLine:hover {
   flex: 1;
 }
 
+.raisedHead > .widgetTitle[data-has-note] {
+  flex: 0 1 auto;
+}
+
+.headFailedLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-danger);
+  font: var(--type-label-sm);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  a.headFailedLink:hover {
+    text-decoration: underline;
+  }
+}
+
+.headFailedDot {
+  flex: none;
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-dot-danger);
+}
+
+.headArrowLink {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  margin-inline-start: auto;
+  color: inherit;
+}
+
 .raisedHead > svg {
   flex: none;
   inline-size: 16px;
