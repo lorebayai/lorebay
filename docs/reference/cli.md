@@ -1458,6 +1458,7 @@ Usage: `lorebay member change [OPTIONS] --role <ROLE> <MEMBER>`
 | `--sponsor <SPONSOR>` | No | Username or ID of the agent's sponsor |
 | `--role <ROLE>` | Yes | New space role for the member [possible values: admin, contributor, owner, viewer] |
 | `--yes` | No | Confirm making a person a Viewer without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview when making a member a Viewer |
 
 ### `lorebay member list`
 
@@ -1481,6 +1482,7 @@ Usage: `lorebay member remove [OPTIONS] <USERNAME>`
 | `<USERNAME>` | Yes | Username of the person to remove |
 | `--space <SPACE>` | No | Space to remove the person from |
 | `--yes` | No | Confirm removal without prompting |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ## `lorebay namespace`
 
@@ -1649,7 +1651,7 @@ Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content
 | `--decided-by <decided-by>` | No | Person deciding the preceding check |
 | `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
 | `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
-| `--version <VERSION>` | No | Approval version printed by request show for a Knowledge proposal |
+| `--version <VERSION>` | No | Approval version printed by request show for a proposal |
 | `--hash <HASH>` | No | Proposal hash you read |
 | `--path <PATH>` | No | New entry path |
 | `--name <NAME>` | No | New display name |
@@ -1969,6 +1971,7 @@ Usage: `lorebay space archive [OPTIONS] <SPACE>`
 | --- | --- | --- |
 | `<SPACE>` | Yes | Space to archive |
 | `--yes` | No | Confirm the archive without a prompt |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay space change`
 
@@ -2060,6 +2063,7 @@ Repeatability: `--goal <GOAL=PERSON>` may be repeated.
 | `--goal <GOAL=PERSON>` | No | Goal ID or key and the person ID or username to take it |
 | `--requests <REQUESTS>` | No | Person ID or username to take your open requests |
 | `--yes` | No | Confirm after printing the preview |
+| `--confirmation <VALUE>` | No | Confirm with the value shown in the preview |
 
 ### `lorebay space list`
 
