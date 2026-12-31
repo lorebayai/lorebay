@@ -71,7 +71,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Bot, Ellipsis, LayoutGrid, Tag } from "lucide-react";
+import { Ellipsis, LayoutGrid, Tag, XCircle } from "lucide-react";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
 import css from "./space-overview-view.module.css";
 
@@ -912,8 +912,13 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {props.receipt && <p role="status">{props.receipt}</p>}
       {props.phone && !editing ? (
         (() => {
+          const phoneItems = draftItems.filter((item) => {
+            const widget = widgets[item.kind];
+            if (!widget) return false;
+            return widget.loading || widget.retry || !widget.empty;
+          });
           const hasWaiting = Boolean(waiting || line);
-          const hasAgentsRow = displayedItems.some(
+          const hasAgentsRow = phoneItems.some(
             ({ kind }) =>
               kind === "agents" &&
               !widgets.agents?.retry &&
@@ -927,8 +932,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             showLeadingFailed && failedHref && props.failedTasks ? (
               <CardSummaryRow
                 key="agents-failed"
-                icon={Bot}
-                label={t("web.spaceOverview.client.atWorkNow")}
+                icon={XCircle}
+                label={t("web.spaceOverview.overview.phoneFailedTasks")}
                 fact={t("web.spaceOverview.overview.failedCount", {
                   count: props.failedTasks.count,
                 })}
@@ -947,7 +952,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             risk: 2,
             missing: 3,
           };
-          const rows = displayedItems.map((item) => {
+          const rows = phoneItems.map((item) => {
             const widget = widgets[item.kind];
             if (!widget) return null;
             const content = widget.content;

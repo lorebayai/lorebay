@@ -41,10 +41,13 @@ applicable). When a request waits, the waiting card stands first with Answer
 becomes one flat 56 px row: 32 px rounded icon tile, name, one short fact,
 arrow, with label-aligned dividers and no outer borders. Goals shows the worst
 troubled goal's name with its state word and status dot (or "Goals · On track"
-with a green dot when every goal is on track, omitting the fact otherwise). At
-work now shows "N failed" with a red dot or "N working" with a green dot when
-tasks are running, staying visible as a leading failed row whenever the card
-is off, loading, or retrying. Waiting on people shows its muted total count,
+with a green dot when every goal is on track, omitting the fact otherwise). When
+nothing waits or no healthy At work now row is shown, failed tasks appear as a
+leading `Failed tasks` row (`XCircle`) with "N failed" and a red dot (without
+forcing an off or empty At work now row). Otherwise At work now shows "N
+failed" with a red dot, or "N working" with a green dot when tasks are running
+(including below a leading `Failed tasks` row when nothing waits). Waiting on
+people shows its muted total count,
 opening the panel. Latest results omits any count the page does not read.
 Tapping a row retries a failed card or opens the card's panel or destination
 route.

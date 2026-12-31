@@ -10,6 +10,7 @@
     "waitingOnYouCount": "{count, plural, one {# waiting on you} other {# waiting on you}}",
     "moreWaitingOnYou": "{count, plural, one {# more waiting on you} other {# more waiting on you}}",
     "failedCount": "{count, plural, one {# failed} other {# failed}}",
+    "phoneFailedTasks": "Failed tasks",
     "phoneGoalsOnTrack": "On track",
     "phoneWorkingCount": "{count, plural, one {# working} other {# working}}",
     "phoneLoadFailed": "Couldn’t load",
