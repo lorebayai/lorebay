@@ -334,7 +334,19 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/read-back",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/correct",
     ),
     (
         "POST",
@@ -1144,6 +1156,10 @@ fn namespace_payload(
             .body(Vec::new())
     } else if *method == Method::POST && template.ends_with("/tokens") {
         request.json(&json!({"name":"foreign-token"}))
+    } else if template.ends_with("/suggestions/{suggestion}/read-back") {
+        request.json(&json!({"as":"Restate the suggestion"}))
+    } else if template.ends_with("/suggestions/{suggestion}/correct") {
+        request.json(&json!({"words":"Clarify the first step"}))
     } else if *method == Method::POST && template.ends_with("/suggestions") {
         request.json(&json!({"words":"Consider a smaller change"}))
     } else if *method == Method::POST && template.ends_with("/exports") {

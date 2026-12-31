@@ -198,6 +198,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::ChangeTask
         | WriteOperation::ClaimTask
         | WriteOperation::ConfirmGoal
+        | WriteOperation::CorrectSuggestion
         | WriteOperation::CreateKnowledgeEntry
         | WriteOperation::CreateTask
         | WriteOperation::DeclineGoal
@@ -228,6 +229,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::PursueGoal
+        | WriteOperation::ReadBackSuggestion
         | WriteOperation::RecordRequestPickup
         | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordSuggestionPickup
@@ -247,6 +249,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::SetGoal
         | WriteOperation::StartTask
         | WriteOperation::SubmitPersonRequest
+        | WriteOperation::SuggestGoal
         | WriteOperation::SuggestTask
         | WriteOperation::UpToDateKnowledge
         | WriteOperation::VerifyTask

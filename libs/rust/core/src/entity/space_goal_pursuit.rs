@@ -46,6 +46,8 @@ pub enum Relation {
     SpaceGoalRound,
     #[sea_orm(has_many = "super::space_goal_update::Entity")]
     SpaceGoalUpdate,
+    #[sea_orm(has_many = "super::space_member_suggestion::Entity")]
+    SpaceMemberSuggestion,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::SponsorPersonId)",
@@ -71,6 +73,12 @@ impl Related<super::space_goal_round::Entity> for Entity {
 impl Related<super::space_goal_update::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalUpdate.def()
+    }
+}
+
+impl Related<super::space_member_suggestion::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceMemberSuggestion.def()
     }
 }
 

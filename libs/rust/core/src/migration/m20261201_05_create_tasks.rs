@@ -1712,6 +1712,13 @@ async fn create_member_suggestions(manager: &SchemaManager<'_>) -> Result<(), Db
         ))
         .await?;
     manager
+        .create_index(index(
+            "space_member_suggestion_tenant_id_space_id_goal_id_number_idx",
+            S::Table,
+            [S::TenantId, S::SpaceId, S::GoalId, S::Number],
+        ))
+        .await?;
+    manager
         .create_index(
             index(
                 "space_member_suggestion_unanswered_task_idx",
@@ -1740,25 +1747,78 @@ fn member_suggestion() -> TableCreateStatement {
         .col(uuid(S::SpaceId))
         .col(big_integer(S::Number))
         .col(text_uniq(S::LinkToken))
-        .col(uuid(S::TaskId))
+        .col(uuid_null(S::TaskId))
+        .col(uuid_null(S::GoalId))
         .col(uuid(S::AuthorPersonId))
         .col(uuid_null(S::RelayedByAgentId))
         .col(uuid_null(S::RecipientAgentId))
+        .col(uuid_null(S::RecipientPursuitId))
         .col(text(S::Words))
         .col(timestamp_with_time_zone(S::CreatedAt))
         .col(timestamp_with_time_zone(S::UpdatedAt))
         .col(timestamp_with_time_zone(S::SentAt))
         .col(timestamp_with_time_zone_null(S::PickedUpAt))
         .col(timestamp_with_time_zone_null(S::WithdrawnAt))
+        .col(timestamp_with_time_zone_null(S::ReadBackAt))
+        .col(text_null(S::ReadBackLine))
+        .col(uuid_null(S::CorrectsId))
         .col(timestamp_with_time_zone_null(S::AddressedAt))
+        .col(uuid_null(S::AnsweringAgentId))
         .col(timestamp_with_time_zone_null(S::DeclinedAt))
         .col(text_null(S::AddressedByKind))
         .col(uuid_null(S::AddressedById))
         .col(big_integer_null(S::AddressedByNumber))
         .col(text_null(S::DeclineReason))
+        .to_owned();
+    member_suggestion_indexes(&mut table);
+    member_suggestion_answer_checks(&mut table);
+    member_suggestion_anchor_fks(&mut table);
+    table
+}
+
+fn member_suggestion_indexes(table: &mut TableCreateStatement) {
+    use SpaceMemberSuggestion as S;
+    table
         .check((
             "space_member_suggestion_words_check",
             length(S::Words).between(1, 2000),
+        ))
+        .check((
+            "space_member_suggestion_target_check",
+            Expr::col(S::TaskId)
+                .is_not_null()
+                .and(Expr::col(S::GoalId).is_null())
+                .or(Expr::col(S::TaskId)
+                    .is_null()
+                    .and(Expr::col(S::GoalId).is_not_null())),
+        ))
+        .check((
+            "space_member_suggestion_goal_pursuit_check",
+            Expr::col(S::GoalId)
+                .is_null()
+                .or(Expr::col(S::RecipientPursuitId).is_not_null()),
+        ))
+        .check((
+            "space_member_suggestion_read_back_pair_check",
+            Expr::col(S::ReadBackAt)
+                .is_null()
+                .eq(Expr::col(S::ReadBackLine).is_null()),
+        ))
+        .check((
+            "space_member_suggestion_read_back_line_check",
+            Expr::col(S::ReadBackLine)
+                .is_null()
+                .or(length(S::ReadBackLine).between(1, 2000)),
+        ))
+        .check((
+            "space_member_suggestion_goal_only_fields_check",
+            Expr::col(S::GoalId)
+                .is_not_null()
+                .or(Expr::col(S::RecipientPursuitId)
+                    .is_null()
+                    .and(Expr::col(S::ReadBackAt).is_null())
+                    .and(Expr::col(S::ReadBackLine).is_null())
+                    .and(Expr::col(S::CorrectsId).is_null())),
         ))
         .index(
             Index::create()
@@ -1773,7 +1833,12 @@ fn member_suggestion() -> TableCreateStatement {
                 .col(S::TenantId)
                 .col(S::Id)
                 .unique(),
-        )
+        );
+}
+
+fn member_suggestion_anchor_fks(table: &mut TableCreateStatement) {
+    use SpaceMemberSuggestion as S;
+    table
         .foreign_key(&mut composite_fk(
             "space_member_suggestion_task_id_fkey",
             S::Table,
@@ -1782,15 +1847,33 @@ fn member_suggestion() -> TableCreateStatement {
             (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
         ))
         .foreign_key(&mut composite_fk(
+            "space_member_suggestion_goal_id_fkey",
+            S::Table,
+            (S::TenantId, S::SpaceId, S::GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_recipient_pursuit_id_fkey",
+            S::Table,
+            (S::TenantId, S::RecipientPursuitId),
+            SpaceGoalPursuit::Table,
+            (SpaceGoalPursuit::TenantId, SpaceGoalPursuit::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_corrects_id_fkey",
+            S::Table,
+            (S::TenantId, S::CorrectsId),
+            S::Table,
+            (S::TenantId, S::Id),
+        ))
+        .foreign_key(&mut composite_fk(
             "space_member_suggestion_author_person_id_fkey",
             S::Table,
             (S::TenantId, S::AuthorPersonId),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
-        ))
-        .to_owned();
-    member_suggestion_answer_checks(&mut table);
-    table
+        ));
 }
 
 fn member_suggestion_answer_checks(table: &mut TableCreateStatement) {
@@ -1806,7 +1889,11 @@ fn member_suggestion_answer_checks(table: &mut TableCreateStatement) {
             "space_member_suggestion_addressed_by_kind_check",
             Expr::col(S::AddressedByKind)
                 .is_null()
-                .or(Expr::col(S::AddressedByKind).is_in(["checkpoint", "decision"])),
+                .or(Expr::col(S::AddressedByKind).is_in([
+                    "checkpoint",
+                    "decision",
+                    "plan_revision",
+                ])),
         ))
         .check((
             "space_member_suggestion_addressed_by_check",
@@ -1903,6 +1990,10 @@ fn member_suggestion_anchor_checks(table: &mut TableCreateStatement) {
                 "decision",
                 "verified_item",
                 "request",
+                "goal",
+                "check",
+                "milestone",
+                "round",
             ]),
         ));
 }

@@ -78,7 +78,12 @@ pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
     name: "suggestion.picked_up",
     version: 1,
 };
-/// Records a member sending a suggestion to a task's agent.
+/// Records an agent reading back a member's goal suggestion.
+pub const SUGGESTION_READ_BACK: EventKind = EventKind {
+    name: "suggestion.read_back",
+    version: 1,
+};
+/// Records a member sending a suggestion to a task's or goal's agent.
 pub const SUGGESTION_SENT: EventKind = EventKind {
     name: "suggestion.sent",
     version: 1,
@@ -775,6 +780,7 @@ const CORE_KINDS: &[EventKind] = &[
     SUGGESTION_ADDRESSED,
     SUGGESTION_DECLINED,
     SUGGESTION_PICKED_UP,
+    SUGGESTION_READ_BACK,
     SUGGESTION_SENT,
     SUGGESTION_WITHDRAWN,
     SPACE_ARCHIVED,
@@ -834,8 +840,11 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RecordKeyOutcome => "RecordKeyOutcome",
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
         WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
+        WriteOperation::SuggestGoal => "SuggestGoal",
         WriteOperation::SuggestTask => "SuggestTask",
         WriteOperation::WithdrawSuggestion => "WithdrawSuggestion",
+        WriteOperation::ReadBackSuggestion => "ReadBackSuggestion",
+        WriteOperation::CorrectSuggestion => "CorrectSuggestion",
         WriteOperation::AddressSuggestion => "AddressSuggestion",
         WriteOperation::DeclineSuggestion => "DeclineSuggestion",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
@@ -1026,7 +1035,10 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordKeyOutcome => None,
         WriteOperation::RecordKnowledgeReads => None,
         WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
-        WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
+        WriteOperation::CorrectSuggestion
+        | WriteOperation::SuggestGoal
+        | WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
+        WriteOperation::ReadBackSuggestion => Some(SUGGESTION_READ_BACK),
         WriteOperation::WithdrawSuggestion => Some(SUGGESTION_WITHDRAWN),
         WriteOperation::AddressSuggestion => Some(SUGGESTION_ADDRESSED),
         WriteOperation::DeclineSuggestion => Some(SUGGESTION_DECLINED),
@@ -1462,6 +1474,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::CorrectSuggestion
+        | WriteOperation::ReadBackSuggestion
+        | WriteOperation::SuggestGoal
         | WriteOperation::SuggestTask
         | WriteOperation::WithdrawSuggestion
         | WriteOperation::AddressSuggestion

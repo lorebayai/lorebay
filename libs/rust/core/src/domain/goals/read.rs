@@ -34,6 +34,7 @@ use crate::domain::space_access::{
     read_operation_allowed,
 };
 use crate::domain::stored::require_stored_id;
+use crate::domain::suggestions::suggestions_for_goal;
 use crate::domain::task_list;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
@@ -262,6 +263,7 @@ pub(super) async fn read_record(
     .await?;
     let doing_now = doing_now(tx, state, &row, &goal).await?;
     let latest_update = super::update_reads::latest((tx, state, caller), &row, &goal).await?;
+    let suggestions = suggestions_for_goal(state, tx, caller, &row, &authorized.slug).await?;
     Ok(GoalRead {
         checks: goal.terms.checks.clone(),
         goal,
@@ -269,6 +271,7 @@ pub(super) async fn read_record(
         work,
         latest_update,
         doing_now,
+        suggestions,
     })
 }
 

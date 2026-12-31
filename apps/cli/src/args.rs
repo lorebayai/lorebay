@@ -331,6 +331,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Mark a picked-up goal suggestion addressed by a plan revision ID or D-<n> round decision.
+    Address {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Plan revision ID or D-<n> round decision key")]
+        by: String,
+    },
     /// Answer a blocked goal as its named person.
     Answer {
         #[command(flatten)]
@@ -397,6 +406,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Send a correcting follow-up to an unanswered, read-back goal suggestion.
+    Correct {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Correction words; omit to read standard input")]
+        words: Option<String>,
+    },
     /// Read a part of the goal's dead ends.
     DeadEnds {
         #[command(flatten)]
@@ -414,6 +432,15 @@ pub(crate) enum GoalCommand {
         reason: String,
         #[arg(long, value_name = "TEXT", help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Decline a picked-up goal suggestion with a reason.
+    DeclineSuggestion {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long, help = "Why the suggestion was not taken up")]
+        reason: String,
     },
     /// Read the goal's current done condition.
     DoneCondition(GoalReference),
@@ -478,6 +505,15 @@ pub(crate) enum GoalCommand {
     Propose(Box<GoalPropose>),
     /// Start working on a goal, as the agent in this shell.
     Pursue(GoalReference),
+    /// Restate a picked-up suggestion in one line before acting on or answering it.
+    ReadBack {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+        #[arg(long = "as", help = "One-line restatement")]
+        as_line: String,
+    },
     /// Take the pursuing agent off a goal.
     Release {
         #[command(flatten)]
@@ -511,8 +547,34 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = "Per-period budget, such as 400 usd or $400")]
         budget: Option<String>,
     },
+    /// Relay your person's suggestion to the pursuing agent.
+    Suggest(GoalSuggestOptions),
     /// Post a periodic update as the goal's pursuing agent
     Update(GoalUpdateOptions),
+    /// Withdraw an unpicked-up suggestion sent on a goal.
+    Withdraw {
+        #[arg(long, help = SPACE_HELP)]
+        space: Option<String>,
+        #[arg(help = "Suggestion key, ID or short link")]
+        suggestion: String,
+    },
+}
+
+#[derive(Clone, Debug, Args, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalSuggestOptions {
+    #[arg(long, help = "Space containing the goal")]
+    pub space: Option<String>,
+    #[arg(help = "Goal key, ID, text reference, address or short link")]
+    pub goal: String,
+    #[arg(
+        long,
+        value_name = "KEY[@REV]",
+        help = "Record key or ID, optionally at its revision; repeat to select several"
+    )]
+    pub on: Vec<String>,
+    #[arg(long, help = "Suggestion words; omit to read standard input")]
+    pub words: Option<String>,
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

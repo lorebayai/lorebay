@@ -74,8 +74,6 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
                 "/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
                 post(writes::ack::<S>),
             )
-            .route(spend::SPEND_ROUTE, post(spend::add::<S>))
-            .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
             .route(GOALS_ROUTE, get(list::<S>).post(set::<S>))
             .route(
                 "/namespaces/{namespace}/spaces/{space}/goals/propose",
@@ -102,6 +100,10 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
                 "/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
                 post(writes::edit_review::<S>),
             )
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions",
+                post(writes::suggest::<S>),
+            )
             .merge(goal_action_routes()),
         sizes.goal,
     )
@@ -122,6 +124,8 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
 
 fn goal_action_routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(spend::SPEND_ROUTE, post(spend::add::<S>))
+        .route(updates::UPDATES_ROUTE, post(updates::add::<S>))
         .route(
             "/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve",
             post(writes::approve::<S>),
