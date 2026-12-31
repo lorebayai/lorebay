@@ -96,6 +96,7 @@ async fn request_list_marks_only_outdated_proposals() {
     prepare_outdated_proposal(&server, &space).await;
     create_person_request(&server, &space, "Available", "Current", "Content").await;
     create_person_request(&server, &space, "Decided", "Withdrawn", "Content").await;
+    person_request_json(&server, &["show", &request_key(3), "--space", &space]).await;
     person_request_json(
         &server,
         &[

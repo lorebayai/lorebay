@@ -527,7 +527,7 @@ async fn request_approve_waits_for_the_step_up() {
         step_up_line(&request)
     );
     let receipt = format!(
-        "{key} approved by {} on the step-up page · ",
+        "{key} approved · Knowledge K-1 revision 1 by {} on the step-up page · ",
         server.username
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -1142,6 +1142,42 @@ async fn request_show_names_the_agent_that_revised() {
     assert_success(&shown);
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(text.contains("\nRevised by: Harbor\n"), "{text}");
+}
+
+#[tokio::test]
+async fn request_decline_refuses_a_revised_knowledge_proposal() {
+    let (server, space, _, env) = setup_rationale_agent("decline-revised").await;
+    let [create, ..] = rationale_commands(&space, "K-1", "a.md", Some("Why"));
+    assert_success(&run_shell(&server, &env, &create).await);
+    let reviewed = person_request_json(&server, &["show", "R-1", "--space", &space]).await;
+    let proposal = reviewed["proposals"][0]["id"].as_str().unwrap();
+    let revise = [
+        "request",
+        "revise",
+        "R-1",
+        "--proposal-id",
+        proposal,
+        "--content",
+        "C2",
+        "--json",
+    ];
+    assert_success(&run_shell(&server, &env, &revise).await);
+    let refused = server
+        .run(&[
+            "request",
+            "decline",
+            "R-1",
+            "--space",
+            &space,
+            "--reason",
+            "not_needed",
+            "--json",
+        ])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    let current = show_person_request(&server, &space, "R-1").await;
+    assert_eq!(current["status"], "pending");
+    assert_eq!(current["proposals"][0]["new_content"], "C2");
 }
 
 #[tokio::test]
