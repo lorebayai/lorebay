@@ -103,9 +103,9 @@ const steps = {
     typeDraft,
     async (canvasElement) => {
       const page = inPage(canvasElement);
-      await userEvent.click(
-        await page.findByRole("button", { name: "Close comments" }),
-      );
+      const close = page.queryByRole("button", { name: "Close comments" });
+      if (close) await userEvent.click(close);
+      else await userEvent.keyboard("{Escape}");
       await waitFor(() => {
         if (canvasElement.ownerDocument.querySelector("[data-comments-panel]"))
           throw new Error("Comments did not close");

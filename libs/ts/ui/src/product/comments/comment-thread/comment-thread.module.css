@@ -70,6 +70,8 @@
 }
 
 .comment[data-selected] {
+  --avatar-background-color: var(--color-surface-raised);
+
   background: var(--color-primary-subtle);
 }
 
@@ -167,15 +169,6 @@
   margin-block: var(--space-3xs) 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--space-2xs);
-  margin-block-start: var(--space-3xs);
-  margin-inline-start: -6px;
 }
 
 .earlier,
@@ -518,15 +511,30 @@
 
 .meta {
   display: flex;
-  align-items: start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2xs);
 }
 
-.more {
+.more.more {
+  position: relative;
   flex: none;
+  inline-size: var(--space-control-sm);
+  block-size: var(--space-control-sm);
   margin-block: calc(-1 * var(--space-2xs));
   margin-inline-end: calc(-1 * var(--space-2xs));
+}
+
+@media (pointer: coarse) {
+  .more.more::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+  }
 }
 
 .ownerActions.ownerActions {

@@ -145,6 +145,9 @@ test("core/cli/cli: Return to an archived space and keep Personal context in han
       const settings = at(web, `${org.slug}/${space.slug}/settings`);
       await owners.page.goto(settings.href);
       await owners.page
+        .getByRole("button", { name: "Open End this space", exact: true })
+        .click();
+      await owners.page
         .getByRole("button", { name: "Delete…", exact: true })
         .click();
       const dialog = owners.page.getByRole("alertdialog");

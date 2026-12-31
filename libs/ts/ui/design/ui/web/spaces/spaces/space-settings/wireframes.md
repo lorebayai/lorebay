@@ -75,9 +75,9 @@ Stories in Storybook
 
 ## Export · none running
 
-Only a space's Owners see the Export row in the Danger zone, above Archive
-and Delete. Admins, Contributors and Viewers see no Export row. Exporting is
-allowed on active, archived and read-only held spaces.
+Only a space's Owners see the Export row in `Advanced` (and inside the
+Delete dialog). Admins, Contributors and Viewers see no Export row. Exporting
+is allowed on active, archived and read-only held spaces.
 
 Starting an export opens a confirmation dialog (`Export <space>?`) explaining
 that a fresh sign-in may be asked for, progress shows here, and Download asks

@@ -37,12 +37,7 @@ import {
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
 import { PointerSheetSurface } from "../../../primitives/dialog/form-sheet";
-import {
-  Drawer,
-  DrawerHandle,
-  DrawerTitle,
-  DrawerTrigger,
-} from "../../../primitives/drawer";
+import { Drawer, DrawerTitle, DrawerTrigger } from "../../../primitives/drawer";
 import { IconButton } from "../../../primitives/icon-button";
 import { prefersReducedMotion } from "../../../primitives/sheet-motion/use-sheet-motion";
 import {
@@ -345,7 +340,7 @@ function CommentActionsMenu({
       className={styles.more}
       icon={Ellipsis}
       variant="ghost"
-      size={phone ? "touch" : "md"}
+      size="sm"
       label={t("ui.comments.thread.moreFor", { name })}
     />
   );
@@ -386,9 +381,6 @@ function CommentActionsMenu({
     >
       <DrawerTrigger render={trigger} />
       <PointerSheetSurface className={styles.ownerActions}>
-        <DrawerHandle
-          aria-label={t("ui.comments.thread.actionsFor", { name })}
-        />
         <VisuallyHidden render={<DrawerTitle render={<h1 />} />}>
           {t("ui.comments.thread.actionsFor", { name })}
         </VisuallyHidden>
@@ -585,16 +577,16 @@ function CommentItem({
       data-arriving={arriving || undefined}
       data-highlighted={highlighted || undefined}
       data-selected={selected || undefined}
-      data-selectable={onSelectThread ? "" : undefined}
+      data-selectable={onSelectThread && !editing ? "" : undefined}
       tabIndex={-1}
       onClick={
-        onSelectThread
+        onSelectThread && !editing
           ? (event) => {
               const target = event.target;
               if (
                 !(target instanceof Element) ||
                 target.closest(
-                  'button, a, input, textarea, [role="menuitem"], [role="menu"]',
+                  'button, a, input, textarea, form, [role="menuitem"], [role="menu"]',
                 )
               ) {
                 return;

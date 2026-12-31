@@ -359,12 +359,13 @@ export function CommentsPanel({
       <Drawer
         side={phone ? "bottom" : "end"}
         open={open}
+        modal={phone}
         onOpenChangeComplete={onOpenChangeComplete}
         onOpenChange={(next) => {
           if (!next) onClose?.();
         }}
       >
-        <DrawerBackdrop />
+        {phone && <DrawerBackdrop />}
         <DrawerContent
           inert={!open}
           className={phone ? css.sheet : css.sidePanel}
@@ -389,12 +390,12 @@ export function CommentsPanel({
           )}
           <div className={css.drawerHeader}>
             <DrawerTitle>{t("web.comments.panel.title")}</DrawerTitle>
-            <DrawerClose
-              aria-label={t("web.comments.panel.close")}
-              className={[css.drawerClose, phone && css.phoneClose]
-                .filter(Boolean)
-                .join(" ")}
-            />
+            {!phone && (
+              <DrawerClose
+                aria-label={t("web.comments.panel.close")}
+                className={css.drawerClose}
+              />
+            )}
           </div>
           {body}
           {foot}

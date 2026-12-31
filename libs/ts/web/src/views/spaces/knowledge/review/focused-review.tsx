@@ -730,11 +730,21 @@ export function FocusedReview({
     else activeHeading.current?.focus();
   }, [decisions, proposal.condition, proposal.changes]);
 
+  const [paneScrolls, setPaneScrolls] = useState(false);
   useLayoutEffect(() => {
-    // The pane can end below the fold; the review actions stay in view beside the thread.
-    if (commentsOpen && !phone)
-      paneFoot.current?.scrollIntoView({ block: "nearest" });
-  }, [commentsOpen, phone]);
+    const element = paneBody.current;
+    if (!element || phone) return;
+    const update = () => {
+      setPaneScrolls(element.scrollHeight > element.clientHeight + 1);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    return () => {
+      observer.disconnect();
+    };
+  }, [phone, open, current?.id, commentsOpen]);
 
   useLayoutEffect(() => {
     if (commentsOpen || !restoreComments.current) return;
@@ -1031,7 +1041,7 @@ export function FocusedReview({
         <div
           className={css.paneBody}
           ref={paneBody}
-          tabIndex={0}
+          tabIndex={phone || paneScrolls ? 0 : undefined}
           role={phone ? "region" : undefined}
           aria-label={
             phone

@@ -464,7 +464,7 @@ export function SpaceSettingsClient({
               ? { ...current, error: detail }
               : current,
           );
-        } else if (mode === "edit") {
+        } else if (mode === "edit" || edit === rowId) {
           setEditError(detail);
         } else {
           setRefusal(detail);
@@ -496,7 +496,7 @@ export function SpaceSettingsClient({
               ? "contributor"
               : space.agentRole,
       });
-      if (mode === "edit") {
+      if (mode === "edit" || edit === rowId) {
         setEdit(undefined);
         setEditError(undefined);
       }
@@ -1651,7 +1651,7 @@ export function SpaceSettingsClient({
                   }
                   return undefined;
                 },
-                rows: [joiningRow, addersRow],
+                rows: [addersRow, joiningRow],
               }
         }
         visibilityConfirmNotice={visibilityConfirmNotice}

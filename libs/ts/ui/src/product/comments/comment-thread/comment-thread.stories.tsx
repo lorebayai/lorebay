@@ -613,10 +613,11 @@ export const OwnerConfirmationOnPhone = ownerStory("confirm", true);
 export const OwnerRemoved = ownerStory("removed");
 
 async function openMenuItem(
-  scope: ReturnType<typeof within>,
+  container: HTMLElement,
   name: string | RegExp,
   triggerIndex = 0,
-) {
+): Promise<HTMLElement> {
+  const scope = within(container);
   const triggers = await scope.findAllByRole("button", {
     name: /More for .*’s comment/u,
   });
@@ -631,7 +632,9 @@ export const DeleteConfirmation: Story = {
   render: () => <FlatSelector initial="Replies" />,
   async play({ canvasElement }) {
     const scope = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await openMenuItem(scope, "Delete", -1));
+    await userEvent.click(
+      await openMenuItem(canvasElement.ownerDocument.body, "Delete", -1),
+    );
     await waitFor(() =>
       scope.getByRole("alertdialog", { name: "Delete this comment?" }),
     );
@@ -742,7 +745,11 @@ export const AuthorActionsWithoutPosting: Story = {
     await scope.findByText("Viewers can't comment.");
     if (scope.queryByRole("button", { name: /^(Reply|Post comment)$/u }))
       throw new Error("Posting actions rendered without a send handler");
-    const editItem = await openMenuItem(scope, /^Edit$/u, -1);
+    const editItem = await openMenuItem(
+      canvasElement.ownerDocument.body,
+      /^Edit$/u,
+      -1,
+    );
     await scope.findByRole("menuitem", { name: /^Delete$/u });
     if (scope.queryByRole("menuitem", { name: /^Reply$/u }))
       throw new Error("Reply rendered without a send handler");
@@ -784,7 +791,11 @@ export const DeleteRemovedComment: Story = {
         element?.tagName === "P" &&
         element.textContent === "removed by Dana · Nov 19",
     );
-    const deleteItem = await openMenuItem(scope, /^Delete$/u, 0);
+    const deleteItem = await openMenuItem(
+      canvasElement.ownerDocument.body,
+      /^Delete$/u,
+      0,
+    );
     if (scope.queryByRole("menuitem", { name: "Edit" }))
       throw new Error("Removed text cannot be edited");
     await userEvent.click(deleteItem);
@@ -1041,7 +1052,9 @@ export const WriteEndedWithEditDraft: Story = {
   render: () => <WriteEndedThread />,
   async play({ canvasElement }) {
     const scope = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await openMenuItem(scope, /^Edit$/u, -1));
+    await userEvent.click(
+      await openMenuItem(canvasElement.ownerDocument.body, /^Edit$/u, -1),
+    );
     const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Edit your comment",
     });

@@ -136,6 +136,9 @@ test("core/shell/addresses: Rename an org, keeping old addresses and what I'm wr
       await reopened.goto(
         at(web, `${renamed.slug}/${space.slug}/settings`).href,
       );
+      await reopened
+        .getByRole("button", { name: "Open Advanced", exact: true })
+        .click();
       await reopened.getByRole("button", { name: "Edit Address" }).click();
       await reopened.getByRole("textbox", { name: "Address" }).fill(movedSpace);
       const confirm = writing.tab

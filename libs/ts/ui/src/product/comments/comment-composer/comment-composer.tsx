@@ -14,7 +14,7 @@ import {
   type TextEditorAdapter,
   type TriggerMenuDataItem,
 } from "@ui-sdk/react/trigger-menu";
-import { Bell, Lock, X } from "lucide-react";
+import { ArrowUp, Bell, Lock, X } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -498,11 +498,58 @@ export function ComposerForm({
     );
   }
 
+  const showFooter =
+    editPurpose ||
+    Boolean(error) ||
+    isBlocked ||
+    pending ||
+    (status === "failed" && !hasOutcome) ||
+    recipients.length > 0 ||
+    Boolean(text.trim());
+  const replyPill = replyTo && (
+    <div className={styles.replyPillRow}>
+      <span className={styles.replyPill}>
+        <span>
+          {t.rich("ui.comments.composer.replyingTo", {
+            name: firstName(replyTo),
+            v: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </span>
+        {onCancelReply && (
+          <button
+            type="button"
+            disabled={pending}
+            className={styles.cancelReply}
+            aria-label={t("ui.comments.composer.cancelReply")}
+            onClick={onCancelReply}
+          >
+            <Icon icon={X} className={styles.cancelReplyIcon} />
+          </button>
+        )}
+      </span>
+    </div>
+  );
+  const inlineSend = !editPurpose && (
+    <Button
+      type="submit"
+      className={styles.inlineSend}
+      variant={submitVariant}
+      size="sm"
+      disabled={pending || isBlocked || !onSend || !text.trim()}
+      focusableWhenDisabled
+      aria-busy={pending || undefined}
+      aria-label={pending ? pendingLabel : t("ui.comments.composer.post")}
+    >
+      {pending ? <Spinner /> : <Icon icon={ArrowUp} />}
+    </Button>
+  );
+
   return (
     <form
       ref={form}
       className={cx(styles.composer, className)}
       data-variant={variant}
+      data-purpose={purpose}
       onKeyDown={(event) => {
         if (
           event.key !== "Escape" ||
@@ -520,244 +567,240 @@ export function ComposerForm({
         void submit();
       }}
     >
-      {replyTo && (
-        <div className={styles.replyPillRow}>
-          <span className={styles.replyPill}>
-            <span>
-              {t.rich("ui.comments.composer.replyingTo", {
-                name: firstName(replyTo),
-                v: (chunks) => <bdi>{chunks}</bdi>,
-              })}
-            </span>
-            {onCancelReply && (
-              <button
-                type="button"
-                disabled={pending}
-                className={styles.cancelReply}
-                aria-label={t("ui.comments.composer.cancelReply")}
-                onClick={onCancelReply}
-              >
-                <Icon icon={X} className={styles.cancelReplyIcon} />
-              </button>
-            )}
-          </span>
-        </div>
-      )}
-      <div className={styles.fieldArea} ref={setAnchor}>
-        {hasMentions && (
-          <div className={styles.mirror} ref={mirror} aria-hidden="true">
-            <div>
-              {mentionContent(text, visibleMentions, styles.mentionPill)}
-              {"\u200b"}
-            </div>
-          </div>
-        )}
-        <TriggerMenu
-          controller={menu}
-          editor={editor}
-          onOpenChange={(_, { source, reason }) => {
-            // The text adapter reports caret moves without the originating event.
-            const instant =
-              source === "keyboard" ||
-              reason === "input-change" ||
-              (reason === "caret-move" &&
-                source === "programmatic" &&
-                keyboardCaretMove.current);
-            keyboardCaretMove.current = false;
-            // ui-sdk reads transition styles before the next React render.
-            suggestionsPopup.current?.toggleAttribute("data-instant", instant);
-          }}
-          triggers={[
-            {
-              char: "@",
-              pattern: /[\p{L}\p{M}\p{N}_.'’-]/u,
-              filter: (item, query) =>
-                matchesComboboxQuery(item.label, query) ||
-                (item.keywords?.some((keyword) =>
-                  matchesComboboxQuery(keyword, query),
-                ) ??
-                  false),
-              items: Array.from(
-                memberById.values(),
-                ({ id, name, handle }) => ({
-                  value: id,
-                  label: name,
-                  keywords: [
-                    ...name.split(/\s+/u),
-                    ...(handle ? [handle.replace(/^@/u, "")] : []),
-                  ],
-                }),
-              ),
-            },
-          ]}
-          onSelect={(id, { match, insert }) => {
-            const member = memberById.get(id);
-            if (!member) return;
-            const alias = `@${firstName(member.name)}`;
-            const insertion = `${alias} `;
-            const previous = draft.current;
-            const text =
-              previous.text.slice(0, match.start) +
-              insertion +
-              previous.text.slice(match.end);
-            update({
-              text,
-              mentions: [
-                ...moveMentions(
-                  previous.mentions,
-                  match.start,
-                  match.end,
-                  text.length - previous.text.length,
-                ),
-                { id, start: match.start, end: match.start + alias.length },
-              ],
-            });
-            insert(insertion);
-          }}
-        >
-          <Textarea
-            {...nativeFocusOriginProps}
-            ref={setTextarea}
-            dir="auto"
-            autoResize
-            submitShortcut="mod+enter"
-            rows={1}
-            value={text}
-            onValueChange={(text, details) => {
-              edit(text, details.event);
-            }}
-            onScroll={syncMirror}
-            onKeyDownCapture={(event) => {
-              nativeFocusOriginProps.onKeyDownCapture?.(event);
-              keyboardCaretMove.current =
-                menu.isOpen() &&
-                event.nativeEvent.isTrusted &&
-                !event.nativeEvent.isComposing;
-            }}
-            onPointerDownCapture={(event) => {
-              nativeFocusOriginProps.onPointerDownCapture?.(event);
-              keyboardCaretMove.current = false;
-            }}
-            onKeyDown={(event) => {
-              const field = event.currentTarget;
-              if (
-                event.key !== "Backspace" ||
-                event.nativeEvent.isComposing ||
-                field.selectionStart !== field.selectionEnd
-              )
-                return;
-              const caret = field.selectionStart;
-              const beforeCaret = visibleMentions.find(
-                ({ id, end }) =>
-                  id &&
-                  (end === caret || (end + 1 === caret && text[end] === " ")),
-              );
-              if (!beforeCaret) return;
-              event.preventDefault();
-              field.setSelectionRange(beforeCaret.start, beforeCaret.end);
-            }}
-            onClick={(event) => {
-              const field = event.currentTarget;
-              if (
-                !menu.isOpen() &&
-                field.selectionStart === field.selectionEnd &&
-                /(?:^|\s)@[\p{L}\p{M}\p{N}_.'’-]*$/u.test(
-                  field.value.slice(0, field.selectionStart),
-                )
-              ) {
-                void menu.open({ trigger: "@" });
-              }
-            }}
-            placeholder={fieldPlaceholder}
-            aria-label={basePlaceholder}
-            aria-describedby={hintId}
-            onFocus={() => {
-              setFocused(true);
-            }}
-            onBlur={() => {
-              setFocused(false);
-            }}
-            readOnly={pending}
-            data-mentions={hasMentions || undefined}
-            aria-invalid={Boolean(error) || undefined}
-          />
-          <VisuallyHidden render={<div />}>
-            <TriggerMenuStatus />
-          </VisuallyHidden>
-          <TriggerMenuContent
-            ref={suggestionsPopup}
-            anchor={anchor}
-            keepMounted
-            side="top"
-            sideOffset={6}
-            className={styles.popup}
-            data-variant={variant}
-          >
-            <div
-              className={styles.scrollRegion}
-              role="region"
-              aria-label={t("ui.comments.composer.memberSuggestions")}
-              tabIndex={0}
-            >
-              <div className={styles.caption} aria-hidden="true">
-                {t("ui.comments.composer.members")}
+      <div
+        className={editPurpose ? styles.editBox : styles.box}
+        data-invalid={Boolean(error) || undefined}
+        data-readonly={pending || undefined}
+      >
+        {replyPill}
+        <div className={styles.fieldRow}>
+          <div className={styles.fieldArea} ref={setAnchor}>
+            {hasMentions && (
+              <div className={styles.mirror} ref={mirror} aria-hidden="true">
+                <div>
+                  {mentionContent(text, visibleMentions, styles.mentionPill)}
+                  {"\u200b"}
+                </div>
               </div>
-              <TriggerMenuList
-                aria-label={t("ui.comments.composer.peopleToTell")}
-                className={styles.list}
+            )}
+            <TriggerMenu
+              controller={menu}
+              editor={editor}
+              onOpenChange={(_, { source, reason }) => {
+                // The text adapter reports caret moves without the originating event.
+                const instant =
+                  source === "keyboard" ||
+                  reason === "input-change" ||
+                  (reason === "caret-move" &&
+                    source === "programmatic" &&
+                    keyboardCaretMove.current);
+                keyboardCaretMove.current = false;
+                // ui-sdk reads transition styles before the next React render.
+                suggestionsPopup.current?.toggleAttribute(
+                  "data-instant",
+                  instant,
+                );
+              }}
+              triggers={[
+                {
+                  char: "@",
+                  pattern: /[\p{L}\p{M}\p{N}_.'’-]/u,
+                  filter: (item, query) =>
+                    matchesComboboxQuery(item.label, query) ||
+                    (item.keywords?.some((keyword) =>
+                      matchesComboboxQuery(keyword, query),
+                    ) ??
+                      false),
+                  items: Array.from(
+                    memberById.values(),
+                    ({ id, name, handle }) => ({
+                      value: id,
+                      label: name,
+                      keywords: [
+                        ...name.split(/\s+/u),
+                        ...(handle ? [handle.replace(/^@/u, "")] : []),
+                      ],
+                    }),
+                  ),
+                },
+              ]}
+              onSelect={(id, { match, insert }) => {
+                const member = memberById.get(id);
+                if (!member) return;
+                const alias = `@${firstName(member.name)}`;
+                const insertion = `${alias} `;
+                const previous = draft.current;
+                const text =
+                  previous.text.slice(0, match.start) +
+                  insertion +
+                  previous.text.slice(match.end);
+                update({
+                  text,
+                  mentions: [
+                    ...moveMentions(
+                      previous.mentions,
+                      match.start,
+                      match.end,
+                      text.length - previous.text.length,
+                    ),
+                    { id, start: match.start, end: match.start + alias.length },
+                  ],
+                });
+                insert(insertion);
+              }}
+            >
+              <Textarea
+                {...nativeFocusOriginProps}
+                ref={setTextarea}
+                dir="auto"
+                autoResize
+                submitShortcut="mod+enter"
+                rows={1}
+                value={text}
+                onValueChange={(text, details) => {
+                  edit(text, details.event);
+                }}
+                onScroll={syncMirror}
+                onKeyDownCapture={(event) => {
+                  nativeFocusOriginProps.onKeyDownCapture?.(event);
+                  keyboardCaretMove.current =
+                    menu.isOpen() &&
+                    event.nativeEvent.isTrusted &&
+                    !event.nativeEvent.isComposing;
+                }}
+                onPointerDownCapture={(event) => {
+                  nativeFocusOriginProps.onPointerDownCapture?.(event);
+                  keyboardCaretMove.current = false;
+                }}
+                onKeyDown={(event) => {
+                  const field = event.currentTarget;
+                  if (
+                    event.key !== "Backspace" ||
+                    event.nativeEvent.isComposing ||
+                    field.selectionStart !== field.selectionEnd
+                  )
+                    return;
+                  const caret = field.selectionStart;
+                  const beforeCaret = visibleMentions.find(
+                    ({ id, end }) =>
+                      id &&
+                      (end === caret ||
+                        (end + 1 === caret && text[end] === " ")),
+                  );
+                  if (!beforeCaret) return;
+                  event.preventDefault();
+                  field.setSelectionRange(beforeCaret.start, beforeCaret.end);
+                }}
+                onClick={(event) => {
+                  const field = event.currentTarget;
+                  if (
+                    !menu.isOpen() &&
+                    field.selectionStart === field.selectionEnd &&
+                    /(?:^|\s)@[\p{L}\p{M}\p{N}_.'’-]*$/u.test(
+                      field.value.slice(0, field.selectionStart),
+                    )
+                  ) {
+                    void menu.open({ trigger: "@" });
+                  }
+                }}
+                placeholder={fieldPlaceholder}
+                aria-label={basePlaceholder}
+                aria-describedby={hintId}
+                onFocus={() => {
+                  setFocused(true);
+                }}
+                onBlur={() => {
+                  setFocused(false);
+                }}
+                readOnly={pending}
+                data-mentions={hasMentions || undefined}
+                aria-invalid={Boolean(error) || undefined}
+              />
+              <VisuallyHidden render={<div />}>
+                <TriggerMenuStatus />
+              </VisuallyHidden>
+              <TriggerMenuContent
+                ref={suggestionsPopup}
+                anchor={anchor}
+                keepMounted
+                side="top"
+                sideOffset={6}
+                className={styles.popup}
+                data-variant={variant}
               >
-                {({ items }) =>
-                  (items as TriggerMenuDataItem[]).map(({ value, label }) => {
-                    const member = memberById.get(value);
-                    return (
-                      member && (
-                        <TriggerMenuItem
-                          key={value}
-                          value={value}
-                          label={label}
-                          className={styles.option}
-                        >
-                          <Avatar size="xs" aria-hidden="true">
-                            {member.imageUrl && (
-                              <AvatarImage src={member.imageUrl} alt="" />
-                            )}
-                            <AvatarFallback>
-                              {personInitials(member.name, 1)}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className={styles.qualifiedName}>
-                            {member.name}
-                            {member.handle && (
-                              <span className={styles.detail}>
-                                @{member.handle.replace(/^@/u, "")}
-                              </span>
-                            )}
-                            {member.detail && (
-                              <span className={styles.detail}>
-                                {member.detail}
-                              </span>
-                            )}
-                          </span>
-                          <span className={styles.role} title={member.role}>
-                            {member.role}
-                          </span>
-                        </TriggerMenuItem>
+                <div
+                  className={styles.scrollRegion}
+                  role="region"
+                  aria-label={t("ui.comments.composer.memberSuggestions")}
+                  tabIndex={0}
+                >
+                  <div className={styles.caption} aria-hidden="true">
+                    {t("ui.comments.composer.members")}
+                  </div>
+                  <TriggerMenuList
+                    aria-label={t("ui.comments.composer.peopleToTell")}
+                    className={styles.list}
+                  >
+                    {({ items }) =>
+                      (items as TriggerMenuDataItem[]).map(
+                        ({ value, label }) => {
+                          const member = memberById.get(value);
+                          return (
+                            member && (
+                              <TriggerMenuItem
+                                key={value}
+                                value={value}
+                                label={label}
+                                className={styles.option}
+                              >
+                                <Avatar size="xs" aria-hidden="true">
+                                  {member.imageUrl && (
+                                    <AvatarImage src={member.imageUrl} alt="" />
+                                  )}
+                                  <AvatarFallback>
+                                    {personInitials(member.name, 1)}
+                                  </AvatarFallback>
+                                </Avatar>
+                                <span className={styles.qualifiedName}>
+                                  {member.name}
+                                  {member.handle && (
+                                    <span className={styles.detail}>
+                                      @{member.handle.replace(/^@/u, "")}
+                                    </span>
+                                  )}
+                                  {member.detail && (
+                                    <span className={styles.detail}>
+                                      {member.detail}
+                                    </span>
+                                  )}
+                                </span>
+                                <span
+                                  className={styles.role}
+                                  title={member.role}
+                                >
+                                  {member.role}
+                                </span>
+                              </TriggerMenuItem>
+                            )
+                          );
+                        },
                       )
-                    );
-                  })
-                }
-              </TriggerMenuList>
-              <TriggerMenuEmpty className={styles.empty}>
-                {({ query }) =>
-                  t.rich("ui.comments.composer.noMatches", {
-                    query,
-                    q: (chunks) => <bdi>{chunks}</bdi>,
-                  })
-                }
-              </TriggerMenuEmpty>
-            </div>
-          </TriggerMenuContent>
-        </TriggerMenu>
+                    }
+                  </TriggerMenuList>
+                  <TriggerMenuEmpty className={styles.empty}>
+                    {({ query }) =>
+                      t.rich("ui.comments.composer.noMatches", {
+                        query,
+                        q: (chunks) => <bdi>{chunks}</bdi>,
+                      })
+                    }
+                  </TriggerMenuEmpty>
+                </div>
+              </TriggerMenuContent>
+            </TriggerMenu>
+          </div>
+          {inlineSend}
+        </div>
       </div>
       {error && (
         <Notice tone="danger" id={hintId} className={styles.refusal}>
@@ -770,121 +813,126 @@ export function ComposerForm({
         hidden={Boolean(error)}
         className={styles.refusal}
       />
-      <div className={styles.footer} data-error={error ? "" : undefined}>
-        {!error && (
-          <p id={hintId} className={styles.hint}>
-            {isBlocked ? (
-              <span>
-                {blocked ||
-                  t.rich("ui.comments.composer.readOnly", {
-                    b: (chunks) => <b>{chunks}</b>,
-                  })}
-              </span>
-            ) : pending ? (
-              pendingLabel
-            ) : status === "failed" && !hasOutcome ? (
-              failedLabel
-            ) : recipients.length ? (
-              <span className={styles.recipients}>
-                <Icon icon={Bell} />
+      {showFooter && (
+        <div className={styles.footer} data-error={error ? "" : undefined}>
+          {!error && (
+            <p id={hintId} className={styles.hint}>
+              {isBlocked ? (
                 <span>
-                  {t.rich("ui.comments.composer.willBeTold", {
-                    recipients: () =>
-                      format.list(
-                        recipientNames(members, recipients, memberById).map(
-                          ({ id, label, role, detail }) => (
-                            <Fragment key={id}>
-                              {detail && role ? (
-                                t.rich(
-                                  "ui.comments.composer.recipientWithDetail",
-                                  {
-                                    name: label,
-                                    role,
-                                    detail,
-                                    v: (chunks) => <bdi>{chunks}</bdi>,
-                                    r: (chunks) => <bdi>{chunks}</bdi>,
-                                    d: (chunks) => <bdi>{chunks}</bdi>,
-                                  },
-                                )
-                              ) : role ? (
-                                t.rich(
-                                  "ui.comments.composer.recipientWithRole",
-                                  {
-                                    name: label,
-                                    role,
-                                    v: (chunks) => <bdi>{chunks}</bdi>,
-                                    r: (chunks) => <bdi>{chunks}</bdi>,
-                                  },
-                                )
-                              ) : (
-                                <bdi>{label}</bdi>
-                              )}
-                            </Fragment>
+                  {blocked ||
+                    t.rich("ui.comments.composer.readOnly", {
+                      b: (chunks) => <b>{chunks}</b>,
+                    })}
+                </span>
+              ) : pending ? (
+                pendingLabel
+              ) : status === "failed" && !hasOutcome ? (
+                failedLabel
+              ) : recipients.length ? (
+                <span className={styles.recipients}>
+                  <Icon icon={Bell} />
+                  <span>
+                    {t.rich("ui.comments.composer.willBeTold", {
+                      recipients: () =>
+                        format.list(
+                          recipientNames(members, recipients, memberById).map(
+                            ({ id, label, role, detail }) => (
+                              <Fragment key={id}>
+                                {detail && role ? (
+                                  t.rich(
+                                    "ui.comments.composer.recipientWithDetail",
+                                    {
+                                      name: label,
+                                      role,
+                                      detail,
+                                      v: (chunks) => <bdi>{chunks}</bdi>,
+                                      r: (chunks) => <bdi>{chunks}</bdi>,
+                                      d: (chunks) => <bdi>{chunks}</bdi>,
+                                    },
+                                  )
+                                ) : role ? (
+                                  t.rich(
+                                    "ui.comments.composer.recipientWithRole",
+                                    {
+                                      name: label,
+                                      role,
+                                      v: (chunks) => <bdi>{chunks}</bdi>,
+                                      r: (chunks) => <bdi>{chunks}</bdi>,
+                                    },
+                                  )
+                                ) : (
+                                  <bdi>{label}</bdi>
+                                )}
+                              </Fragment>
+                            ),
                           ),
+                          "and",
                         ),
-                        "and",
-                      ),
+                    })}
+                  </span>
+                </span>
+              ) : text.trim() ? (
+                <span>
+                  {t.rich("ui.comments.composer.shortcutHint", {
+                    purpose: editPurpose ? "edit" : "post",
+                    mod: () => (
+                      <Kbd
+                        label={
+                          shortcut === "⌘"
+                            ? t("ui.comments.composer.shortcutCommand")
+                            : undefined
+                        }
+                      >
+                        {shortcut}
+                      </Kbd>
+                    ),
+                    enter: (chunks) => <Kbd>{chunks}</Kbd>,
                   })}
                 </span>
-              </span>
-            ) : text.trim() ? (
-              <span>
-                {t.rich("ui.comments.composer.shortcutHint", {
-                  purpose: editPurpose ? "edit" : "post",
-                  mod: () => (
-                    <Kbd
-                      label={
-                        shortcut === "⌘"
-                          ? t("ui.comments.composer.shortcutCommand")
-                          : undefined
-                      }
-                    >
-                      {shortcut}
-                    </Kbd>
-                  ),
-                  enter: (chunks) => <Kbd>{chunks}</Kbd>,
-                })}
-              </span>
-            ) : null}
-          </p>
-        )}
-        {(!docked || error) && secondaryAction}
-        <Button
-          type="submit"
-          className={styles.send}
-          variant={submitVariant}
-          size={variant === "docked" ? "page-action" : "sm"}
-          disabled={pending || isBlocked || !onSend || !text.trim()}
-          focusableWhenDisabled
-          aria-busy={pending || undefined}
-        >
-          {pending ? (
-            <span className={styles.sending}>
-              <Spinner />
-              {pendingLabel}
-            </span>
-          ) : editPurpose ? (
-            t("ui.comments.composer.save")
-          ) : (
-            t("ui.comments.composer.post")
+              ) : null}
+            </p>
           )}
-        </Button>
-        {docked && !error && secondaryAction}
-        {status === "failed" &&
-          !error &&
-          !hasOutcome &&
-          !isBlocked &&
-          Boolean(onSend) && (
+          {editPurpose && (!docked || error) && secondaryAction}
+          {editPurpose && (
             <Button
               type="submit"
+              className={styles.send}
+              variant={submitVariant}
               size={variant === "docked" ? "page-action" : "sm"}
-              variant="ghost"
-              className={styles.retry}
+              disabled={pending || isBlocked || !onSend || !text.trim()}
+              focusableWhenDisabled
+              aria-busy={pending || undefined}
             >
-              {t("ui.comments.composer.retry")}
+              {pending ? (
+                <span className={styles.sending}>
+                  <Spinner />
+                  {pendingLabel}
+                </span>
+              ) : (
+                t("ui.comments.composer.save")
+              )}
             </Button>
           )}
-      </div>
+          {editPurpose && docked && !error && secondaryAction}
+          {status === "failed" &&
+            !error &&
+            !hasOutcome &&
+            !isBlocked &&
+            Boolean(onSend) && (
+              <Button
+                type="submit"
+                size={variant === "docked" ? "page-action" : "sm"}
+                variant="ghost"
+                className={styles.retry}
+              >
+                {t("ui.comments.composer.retry")}
+              </Button>
+            )}
+        </div>
+      )}
+      {!showFooter && (
+        <VisuallyHidden id={hintId}>{basePlaceholder}</VisuallyHidden>
+      )}
       <VisuallyHidden role="status">
         {status === "sent"
           ? editPurpose

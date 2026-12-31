@@ -90,8 +90,105 @@
 }
 
 .cancelReplyIcon[data-size] {
-  inline-size: var(--space-icon-xs);
-  block-size: var(--space-icon-xs);
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.box {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) 10px;
+  background: var(--color-surface-raised);
+}
+
+.box:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 var(--space-focus-ring)
+    color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
+
+.box[data-invalid] {
+  border-color: var(--color-danger);
+}
+
+.box[data-readonly] {
+  border-color: var(--color-outline-strong);
+  border-style: dashed;
+  background: var(--color-surface-sunken);
+}
+
+.editBox {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.editBox .fieldRow {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.inlineSend.inlineSend {
+  --button-padding: 0px;
+
+  flex: none;
+  inline-size: var(--space-control-md);
+  block-size: var(--space-control-md);
+  min-inline-size: var(--space-control-md);
+  min-block-size: var(--space-control-md);
+  border-radius: var(--radius-md);
+  padding: 0;
+}
+
+.inlineSend.inlineSend svg {
+  display: block;
+  margin-inline: auto;
+}
+
+@media (pointer: coarse) {
+  .inlineSend.inlineSend {
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    min-inline-size: var(--space-target-touch);
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.box .field {
+  min-block-size: var(--space-control-md);
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-2xs) 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.box .field:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.box .field[readonly] {
+  border: 0;
+  background: transparent;
+}
+
+.box .field:disabled {
+  background: transparent;
+}
+
+.box .mirror {
+  padding: var(--space-2xs) 0;
 }
 
 .fieldArea {
@@ -421,7 +518,11 @@
   .cancelReply::before {
     content: "";
     position: absolute;
-    inset: calc(-1 * var(--space-xs));
+    top: 50%;
+    left: 50%;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
   }
 }
 

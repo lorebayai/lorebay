@@ -637,7 +637,7 @@ function SpaceSettingsScenario({
         text("about", "About", "About", "One line, up to 120 characters."),
         {
           id: "color",
-          label: "Icon and color",
+          label: "Look",
           value: (
             <span className={css.actor}>
               <Tile
@@ -651,10 +651,10 @@ function SpaceSettingsScenario({
           saved: saved === "color",
           edit: writable
             ? {
-                label: "Edit icon and color",
+                label: "Edit look",
                 field: {
                   kind: "select",
-                  label: "Icon and color",
+                  label: "Look",
                   initial: `${space.icon} · ${space.color}`,
                   choices: choices(
                     Object.keys(glyphs).flatMap((icon) =>
@@ -681,50 +681,10 @@ function SpaceSettingsScenario({
       icon: Lock,
       rows: [
         {
-          id: "personRole",
-          label: "New people can",
-          value:
-            space.personRole === "Viewer"
-              ? "Only read"
-              : "Add and change things",
-          defaultValue: "Add and change things",
-          hint: "Space roles set what people can do here.",
-          saved: saved === "personRole",
-          edit: writable
-            ? {
-                label: "Edit what new people can do",
-                field: {
-                  kind: "radio",
-                  label: "New people can",
-                  initial: space.personRole,
-                  choices: [
-                    {
-                      value: "Contributor",
-                      label: "Add and change things",
-                      description: "Contributor",
-                    },
-                    {
-                      value: "Viewer",
-                      label: "Only read",
-                      description: "Viewer",
-                    },
-                  ],
-                  hint: "Space roles set what people can do here.",
-                },
-                onSave: (value) => {
-                  update({ personRole: value });
-                  finish("personRole");
-                  return undefined;
-                },
-              }
-            : undefined,
-        },
-        {
           id: "invites",
           label: "Who adds people",
           value: space.invites,
           defaultValue: "Owners and Admins",
-          hint: "Contributors add people as Contributor or Viewer.",
           saved: saved === "invites",
           edit: writable
             ? {
@@ -756,6 +716,44 @@ function SpaceSettingsScenario({
               }
             : undefined,
         },
+        {
+          id: "personRole",
+          label: "New people can",
+          value:
+            space.personRole === "Viewer"
+              ? "Only read"
+              : "Add and change things",
+          defaultValue: "Add and change things",
+          saved: saved === "personRole",
+          edit: writable
+            ? {
+                label: "Edit what new people can do",
+                field: {
+                  kind: "radio",
+                  label: "New people can",
+                  initial: space.personRole,
+                  choices: [
+                    {
+                      value: "Contributor",
+                      label: "Add and change things",
+                      description: "Contributor",
+                    },
+                    {
+                      value: "Viewer",
+                      label: "Only read",
+                      description: "Viewer",
+                    },
+                  ],
+                  hint: "Space roles set what people can do here.",
+                },
+                onSave: (value) => {
+                  update({ personRole: value });
+                  finish("personRole");
+                  return undefined;
+                },
+              }
+            : undefined,
+        },
       ],
     },
     {
@@ -767,7 +765,9 @@ function SpaceSettingsScenario({
           label: "Join prompt",
           value: mayCopyJoin ? (
             <Disclosure>
-              <DisclosureTrigger>Show join prompt</DisclosureTrigger>
+              <DisclosureTrigger variant="inline">
+                Show join prompt
+              </DisclosureTrigger>
               <DisclosurePanel>{joinText}</DisclosurePanel>
             </Disclosure>
           ) : (

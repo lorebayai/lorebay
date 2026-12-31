@@ -5,7 +5,6 @@ import { Card } from "@lorebay/ui/card";
 import { SettingsLayout } from "@lorebay/ui/settings-layout";
 import { SettingsRows } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
-import { Tray } from "@lorebay/ui/tray";
 
 import css from "./space-settings-view.module.css";
 
@@ -41,8 +40,12 @@ export function SpaceSettingsLoading({ phone }: { phone: boolean }) {
             { rows: 5, headed: true },
             { rows: 4, headed: true },
           ].map(({ rows, headed }, group) => (
-            <Tray key={group}>
-              {headed && <Skeleton className={css.placeholderTitle} />}
+            <section className={css.group} key={group}>
+              {headed && (
+                <div className={css.groupHeader}>
+                  <Skeleton className={css.placeholderTitle} />
+                </div>
+              )}
               <Card size="tight" className={css.rows}>
                 <SettingsRows>
                   {Array.from({ length: rows }, (_, row) => (
@@ -53,7 +56,7 @@ export function SpaceSettingsLoading({ phone }: { phone: boolean }) {
                   ))}
                 </SettingsRows>
               </Card>
-            </Tray>
+            </section>
           ))
         )}
       </div>

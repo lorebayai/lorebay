@@ -328,10 +328,6 @@ function buildAgentRoleRow(
     id: "agent-role",
     label: t("web.spaceManage.spaceSettings.newAgentsCan"),
     value: shown(setting.value),
-    hint: t("web.spaceManage.spaceSettings.defaultWithNote", {
-      value: shownDefault,
-      description: t("web.spaceManage.spaceSettings.newAgentsCanNote"),
-    }),
     saved: setting.saved,
     reset: setting.onReset,
     defaultValue: shownDefault,
@@ -341,6 +337,7 @@ function buildAgentRoleRow(
         kind: "radio",
         label: t("web.spaceManage.spaceSettings.newAgentsCan"),
         initial: setting.value,
+        hint: t("web.spaceManage.spaceSettings.newAgentsCanNote"),
         choices: [
           {
             value: "Contributor",
@@ -380,9 +377,6 @@ function buildAgentApprovalRow(
     id: "agent-approval",
     label: t("web.spaceManage.spaceSettings.newAgentsWait"),
     value: rowValue(setting.value),
-    hint: t("web.spaceManage.spaceSettings.defaultHint", {
-      value: shownDefault,
-    }),
     saved: setting.saved,
     reset: setting.onReset,
     defaultValue: shownDefault,
@@ -532,6 +526,8 @@ function rowEditable(
   },
 ) {
   if (rowId === "visibility") return gates.editable || gates.mayOpenHeld;
+  if (rowId === "goal-limits" || rowId === "advanced" || rowId === "end-space")
+    return true;
   if (rowId === "export") return gates.mayExport;
   if (rowId === "archive") return gates.mayArchive;
   if (rowId === "delete") return gates.mayDelete;
@@ -886,7 +882,16 @@ function SettingsCard({
               <SettingsRow
                 key={row.id}
                 ref={(element) => {
-                  registerTrigger(row.id, element);
+                  if (activate) {
+                    registerTrigger(
+                      row.id,
+                      element?.querySelector<HTMLElement>(
+                        '[data-slot="settings-row-content"]',
+                      ) ?? null,
+                    );
+                  } else if (!row.edit && row.id === "visibility") {
+                    registerTrigger(row.id, element);
+                  }
                 }}
                 tabIndex={row.id === "visibility" ? -1 : undefined}
                 variant="profile"
@@ -906,7 +911,7 @@ function SettingsCard({
                       {!row.action && row.edit && (
                         <Button
                           ref={(element) => {
-                            if (element) registerTrigger(row.id, element);
+                            registerTrigger(row.id, element);
                           }}
                           variant="ghost"
                           size={compact ? "touch" : "page-action"}
@@ -1153,9 +1158,22 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   const hasEndSpace = endRows.length > 0;
   const hasJoinPrompt = Boolean(joinRow);
 
-  const goalSummary = thresholdRows[0]
-    ? `${typeof thresholdRows[0].label === "string" ? thresholdRows[0].label : ""} ${typeof thresholdRows[0].value === "string" ? thresholdRows[0].value : ""}`.trim()
-    : "";
+  const quietRow = thresholdRows.find(
+    (row) =>
+      typeof row.label === "string" && /quiet|silence|risk/iu.test(row.label),
+  );
+  const summaryRow = quietRow ?? thresholdRows[0];
+  const goalSummary =
+    summaryRow &&
+    typeof summaryRow.label === "string" &&
+    typeof summaryRow.value === "string"
+      ? t("web.spaceManage.spaceSettings.goalLimitsSummary", {
+          label: summaryRow.label,
+          value: summaryRow.value,
+        })
+      : t("web.spaceManage.spaceSettings.goalLimitsCount", {
+          count: thresholdRows.length,
+        });
 
   function openSubview(id: SpaceSettingsSectionId) {
     props.onEdit();
@@ -1180,13 +1198,13 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   );
 
   const moreRows: SpaceSetting[] = [
-    ...(joinRow
+    ...(joinRow && editable && joinRow.action
       ? [
           {
             id: "join",
             label: joinRow.label,
             value: "",
-            action: editable ? joinRow.action : undefined,
+            action: joinRow.action,
           },
         ]
       : []),
