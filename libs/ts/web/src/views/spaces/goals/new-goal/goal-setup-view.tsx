@@ -1261,7 +1261,7 @@ export function GoalSetupView({
                           id={`${id}-due`}
                           type="button"
                           className={layout.dateTrigger}
-                          size={phone ? "touch" : "md"}
+                          size="touch"
                           {...errorProps("due")}
                         />
                       }
