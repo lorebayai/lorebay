@@ -2321,3 +2321,67 @@ async fn org_delete_refused_where_entitlements_refuse_at_start_and_in_deleting_w
     fixture.close().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn org_delete_finish_deletes_abandoned_org_with_no_recipients() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    configure_org_delete(&mut cfg, &stub, false)?;
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, _, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let bob = create_db_account(&auth, "bob", "bob@example.com").await?;
+    let created = create_org(
+        &auth,
+        NewOrg::builder()
+            .details(TenantDetails::new(
+                "Acme".to_owned(),
+                TenantSlug::try_from("acme".to_owned())?,
+            )?)
+            .creator(bob)
+            .channel(ActorChannel::Web)
+            .build(),
+    )
+    .await?;
+    let org = Uuid::parse_str(&created.tenant.id)?;
+    let close_act = start_close_act(&auth, bob, &clock).await?;
+    clock.advance(Duration::from_secs(7 * 86_400));
+    run_cmd_clock(cfg.clone(), finish_cmd(close_act, "ops", "close"), &clock).await?;
+    wait_until("creator account removal", || async {
+        let row = auth
+            .database
+            .connection()
+            .query_one(&qeq("account", "id", "id", bob))
+            .await?;
+        Ok(row.is_none().then_some(()))
+    })
+    .await?;
+    serving.abort();
+    let _ = serving.await;
+
+    run_cmd_clock(cfg.clone(), delete_cmd(&org.to_string())?, &clock).await?;
+    let act = org_delete_act(&auth, org).await?;
+    let waiting = run_act_list(&fixture, &cfg)?;
+    let waiting_line = waiting
+        .lines()
+        .find(|line| line.contains(&act.to_string()))
+        .context("missing org_delete act in act list")?;
+    assert!(waiting_line.contains("wait_started="), "{waiting_line}");
+    let early = run_cmd_clock(cfg.clone(), finish_cmd(act, "ops", "early"), &clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{early:#}").contains("wait"), "{early:#}");
+
+    clock.advance(Duration::from_secs(7 * 86_400));
+    run_cmd_clock(cfg.clone(), finish_cmd(act, "finisher", "elapsed"), &clock).await?;
+    let listed = run_act_list(&fixture, &cfg)?;
+    assert!(
+        listed.contains("finished org_delete") && listed.contains(&format!("org={org}")),
+        "{listed}"
+    );
+    fixture.close().await;
+    Ok(())
+}

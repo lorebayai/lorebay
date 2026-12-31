@@ -308,7 +308,7 @@ async fn start_org_owner_in(
             unmailed: vec![],
         });
     }
-    let (recipients, unmailed) = collect_org_recipients(
+    let collected = collect_org_recipients(
         state,
         tx,
         OperatorCommand::OrgOwner,
@@ -327,8 +327,9 @@ async fn start_org_owner_in(
             proof_two: Some(input.proof_two),
             by_name: input.by_name,
             reason: input.reason,
+            start_wait: false,
         },
-        &recipients,
+        &collected.recipients,
         input.now,
     )
     .await?;
@@ -336,8 +337,8 @@ async fn start_org_owner_in(
         act: map_act(row),
         created: true,
         org_name: tenant_name,
-        recipients,
-        unmailed,
+        recipients: collected.recipients,
+        unmailed: collected.unmailed,
     })
 }
 
@@ -386,9 +387,10 @@ async fn start_org_delete_in(
             unmailed: vec![],
         });
     }
-    let (recipients, unmailed) =
+    let collected =
         collect_org_recipients(state, tx, OperatorCommand::OrgDelete, input.tenant_id, None)
             .await?;
+    let start_wait = collected.recipients.is_empty() && !collected.has_objectors;
     let row = record_org_act(
         tx,
         NewOrgAct {
@@ -400,8 +402,9 @@ async fn start_org_delete_in(
             proof_two: None,
             by_name: input.by_name,
             reason: input.reason,
+            start_wait,
         },
-        &recipients,
+        &collected.recipients,
         input.now,
     )
     .await?;
@@ -410,8 +413,8 @@ async fn start_org_delete_in(
         created: true,
         org_name: tenant.name,
         preview,
-        recipients,
-        unmailed,
+        recipients: collected.recipients,
+        unmailed: collected.unmailed,
     })
 }
 
@@ -456,6 +459,7 @@ struct NewOrgAct {
     proof_two: Option<String>,
     by_name: String,
     reason: String,
+    start_wait: bool,
 }
 
 async fn record_org_act(
@@ -479,7 +483,7 @@ async fn record_org_act(
             by_name: Set(new_act.by_name),
             reason: Set(new_act.reason),
             state: Set(OperatorActState::Waiting.to_value()),
-            wait_started_at: Set(None),
+            wait_started_at: Set(new_act.start_wait.then_some(now)),
             used_at: Set(None),
             decided_by_name: Set(None),
             decided_reason: Set(None),
@@ -718,19 +722,26 @@ pub(super) async fn require_objectors_mailed(
     Ok(())
 }
 
+struct CollectedRecipients {
+    recipients: Vec<OperatorRecipient>,
+    unmailed: Vec<Uuid>,
+    has_objectors: bool,
+}
+
 async fn collect_org_recipients(
     state: &AuthState,
     tx: &DatabaseTransaction,
     command: OperatorCommand,
     tenant: Uuid,
     target: Option<&account::Model>,
-) -> Result<(Vec<OperatorRecipient>, Vec<Uuid>)> {
+) -> Result<CollectedRecipients> {
     let members = AccountPersonRepository::builder()
         .connection(tx)
         .build()
         .active_org_accounts(tenant, None)
         .await?;
     let objectors = org_objectors_in(state.org_objectors.as_ref(), tx, command, tenant).await?;
+    let has_objectors = !objectors.is_empty();
     let missing: Vec<_> = objectors
         .iter()
         .filter(|id| !members.iter().any(|r| &r.account_id == *id && !r.deleting))
@@ -754,7 +765,11 @@ async fn collect_org_recipients(
     unmailed.extend(missing);
     unmailed.sort_unstable();
     unmailed.dedup();
-    Ok((recipients, unmailed))
+    Ok(CollectedRecipients {
+        recipients,
+        unmailed,
+        has_objectors,
+    })
 }
 
 async fn lock_owner_target(
