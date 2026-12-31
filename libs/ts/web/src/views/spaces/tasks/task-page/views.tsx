@@ -1400,6 +1400,7 @@ export function FailedView({
               text={prompt.text}
               label={t("web.tasks.taskReview.copyPromptShort")}
               copiedLabel={t("web.tasks.taskPage.copied")}
+              persistFailure
               failureAnnouncement=""
               onResult={(result) => {
                 setManual(result === "failed" ? prompt.text : undefined);
@@ -1414,6 +1415,7 @@ export function FailedView({
               key={manualAttempt}
               label={t("web.tasks.taskPage.taskPromptCopyFallback")}
               value={prompt.text}
+              hideFailurePrefix
             />
           )}
         </section>
@@ -1749,6 +1751,7 @@ export function CanceledView({
             text={followUp}
             label={t("web.tasks.taskPage.copyFollowUpPrompt")}
             copiedLabel={t("web.tasks.taskPage.copied")}
+            persistFailure
             failureAnnouncement=""
             onResult={(result) => {
               if (result === "failed")
@@ -1761,6 +1764,7 @@ export function CanceledView({
               key={manualFollowUpAttempt}
               label={t("web.tasks.taskPage.followUpPromptCopyFallback")}
               value={manualFollowUp}
+              hideFailurePrefix
             />
           )}
         </>

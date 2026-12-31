@@ -8,3 +8,4 @@ export {
   type ScrollAreaProps,
   type ScrollAreaViewportProps,
 } from "./scroll-area";
+export { scrollFadeClass, useBlockScrollFade } from "./scroll-fade";
