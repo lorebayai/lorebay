@@ -204,6 +204,11 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       );
       await expect(signedIn.getByRole("main")).toHaveCount(1);
       await signedIn.goto(orgUrl.href);
+      const searchToggle = signedIn.getByRole("button", {
+        name: "Search spaces",
+        exact: true,
+      });
+      if (await searchToggle.isVisible()) await searchToggle.click();
       await signedIn
         .getByRole("searchbox", { name: "Search spaces", exact: true })
         .fill(spaceName);

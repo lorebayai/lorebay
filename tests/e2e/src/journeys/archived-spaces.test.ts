@@ -112,16 +112,22 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
     await expectLinkNotice(owner.page);
     return;
   }
-  const select = (name: string) =>
-    owner.page.getByRole("combobox", { name, exact: true });
-  const choose = async (from: string, to: string) => {
-    await select(from).click();
-    await owner.page.getByRole("option", { name: to, exact: true }).click();
+  const chooseVisibility = async (label: string) => {
+    await owner.page.getByRole("button", { name: /^Display/u }).click();
+    await owner.page.getByRole("menuitem", { name: /^Visibility/u }).click();
+    await owner.page
+      .getByRole("menuitemradio", { name: label, exact: true })
+      .click();
+    await owner.page.keyboard.press("Escape");
   };
-  await choose("All visibility", "Archived");
+  await chooseVisibility("Archived");
   await expect(owner.page).toHaveURL(/visibility=archived/u);
   await owner.page.reload();
-  await expect(select("Archived visibility")).toBeVisible();
+  await expect(owner.page).toHaveURL(/visibility=archived/u);
+  const searchButton = owner.page.getByRole("button", {
+    name: "Search spaces",
+  });
+  if (await searchButton.isVisible()) await searchButton.click();
   await owner.page.getByRole("searchbox", { name: "Search spaces" }).fill(name);
   const pages = test.needs("surface.space_pages");
   const settings = test.needs("surface.space_settings");
@@ -147,7 +153,7 @@ test("web/spaces/spaces: Find and restore an archived space from the directory",
   }
   await restore.click();
   await expect(record).toBeHidden();
-  await choose("Archived visibility", "All visibility");
+  await chooseVisibility("All");
   await expect(row).toBeVisible();
 });
 
