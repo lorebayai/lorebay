@@ -65,7 +65,6 @@ async fn serve() -> Result<()> {
         &ServiceInfo::builder()
             .name(env!("CARGO_PKG_NAME"))
             .version(env!("CARGO_PKG_VERSION"))
-            .environment("production")
             .build(),
         &TelemetryConfig::default(),
     )?;
