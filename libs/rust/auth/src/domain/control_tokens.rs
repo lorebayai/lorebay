@@ -8,11 +8,12 @@ use lorebay_core::{
     Allowance, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading, ControlOperation,
     ControlRequest, PersonRequestEntry, PersonRequestError, ReadingLine, ResolveAsk, ResolvedAsk,
     SpaceAccessError, SpaceRole, TenantError, TextSanitizer, TokenGrant, Verdict, Write,
-    WriteOperation, YieldedSecret, change_holds, check_personal_token_space_membership,
-    live_personal_token_space_name, live_space_exists, lock_personal_token_space_roster,
-    lock_token_hold, person_by_id, read_role, tenants_by_id,
+    WriteOperation, YieldedSecret, agent_active_in_space, change_holds,
+    check_personal_token_space_membership, live_personal_token_space_name, live_space_exists,
+    lock_personal_token_space_roster, lock_token_hold, person_by_id, read_role, tenants_by_id,
 };
 use lorebay_messages::{Value as MessageValue, message};
+use lorebay_problem::{ErrorCode, Problem};
 use lorebay_types::{Clock, Parts, Surface, unix_millis};
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -31,6 +32,13 @@ use crate::messages;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::personal_token::PersonalTokenRepository;
 use crate::routes::personal_tokens::{token_problem, token_records_in};
+
+const TOKEN_ENDED: ErrorCode = ErrorCode {
+    code: "token.ended",
+    status: 409,
+    title: "Token ended",
+    exit_code: 1,
+};
 
 /// The personal-token operations auth owns, assembled before the library is opened.
 pub fn token_control_operations(parts: &Parts) -> anyhow::Result<Vec<Arc<dyn ControlOperation>>> {
@@ -264,15 +272,23 @@ impl CreateTokenOperation {
         write: &Write<'_>,
         ask: ResolveAsk<'_>,
     ) -> Result<ResolvedAsk, PersonRequestError> {
+        let asker = ask
+            .asker
+            .ok_or_else(|| anyhow::anyhow!("Missing asking caller"))?;
         let input: NewToken = parse_arguments(ask.arguments)?;
         let days = validate(&input, self.token_name_length).map_err(token_request_error)?;
+        let (space_id, space_name) = resolve_token_space(
+            write,
+            (asker, ask.approver),
+            input.space.as_deref(),
+            input.can,
+        )
+        .await?;
         check_token_life(write.state(), write.transaction(), ask.approver, days)
             .await
             .map_err(token_request_error)?;
         let owner = approver_owner(ask.approver)?;
         check_org_viewer_grant(write.transaction(), ask.approver, input.can).await?;
-        let (space_id, space_name) =
-            resolve_token_space(write, ask.approver, input.space.as_deref(), input.can).await?;
         let now = stored_time(unix_millis(self.clock.now()).map_err(anyhow::Error::from)?)?;
         if PersonalTokenRepository::builder()
             .connection(write.transaction())
@@ -367,8 +383,13 @@ impl CreateTokenOperation {
         else {
             return Ok(gone());
         };
-        if let Some(verdict) =
-            check_space_verdict(tx, &person_key, stored.space, stored.can).await?
+        if let Some(verdict) = check_space_verdict(
+            tx,
+            (person_id, row.requester_agent_id),
+            stored.space,
+            stored.can,
+        )
+        .await?
         {
             return Ok(verdict);
         }
@@ -647,7 +668,15 @@ impl RevokeTokenOperation {
         match self.check(write.transaction(), &request).await? {
             Verdict::Refused(error) => return Err(error),
             Verdict::Gone { .. } => return Err(PersonRequestError::NotFound),
-            Verdict::AlreadyHolds(_) | Verdict::Ready(_) => {}
+            Verdict::AlreadyHolds(reason) => {
+                return Err(PersonRequestError::Problem(Box::new(
+                    Problem::builder()
+                        .code(TOKEN_ENDED)
+                        .detail(reason.message(&write.state().settings().catalogs))
+                        .build(),
+                )));
+            }
+            Verdict::Ready(_) => {}
         }
         let values = vec![
             ApprovalValue::builder()
@@ -716,13 +745,16 @@ async fn check_org_viewer_grant(
 
 async fn resolve_token_space(
     write: &Write<'_>,
-    approver: &Caller,
+    (asker, approver): (&Caller, &Caller),
     space: Option<&str>,
     can: TokenGrant,
 ) -> Result<(Option<Uuid>, Option<String>), PersonRequestError> {
     let Some(reference) = space else {
         return Ok((None, None));
     };
+    check_personal_token_space_membership(write, asker, reference)
+        .await
+        .map_err(|error| token_request_error(error.into()))?;
     let (id, role, name) = check_personal_token_space_membership(write, approver, reference)
         .await
         .map_err(|error| token_request_error(error.into()))?;
@@ -734,7 +766,7 @@ async fn resolve_token_space(
 
 async fn check_space_verdict(
     tx: &DatabaseTransaction,
-    person_id: &str,
+    (person_id, agent_id): (Uuid, Option<Uuid>),
     space: Option<Uuid>,
     can: TokenGrant,
 ) -> Result<Option<Verdict>, PersonRequestError> {
@@ -744,7 +776,12 @@ async fn check_space_verdict(
     if !live_space_exists(tx, space_id).await? {
         return Ok(Some(gone()));
     }
-    let role = read_role(tx, person_id, &space_id.to_string()).await?;
+    if let Some(agent) = agent_id
+        && !agent_active_in_space(tx, space_id, person_id, agent).await?
+    {
+        return Ok(Some(Verdict::Refused(SpaceAccessError::NotFound.into())));
+    }
+    let role = read_role(tx, &person_id.to_string(), &space_id.to_string()).await?;
     Ok(match role {
         None => Some(Verdict::Refused(SpaceAccessError::NotFound.into())),
         Some(SpaceRole::Viewer) if can == TokenGrant::ReadWrite => Some(Verdict::Refused(

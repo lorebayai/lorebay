@@ -686,6 +686,7 @@ async fn control_approval(
         .tenant_kind(caller.tenant_kind)
         .space(space_id)
         .space_name(place.as_str())
+        .asker(Some(caller))
         .approver(&approver)
         .arguments(input.arguments)
         .build();
