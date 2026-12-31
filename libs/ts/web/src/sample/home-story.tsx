@@ -14,7 +14,7 @@ import {
 
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import { widget, widgetKind } from "../views/home/home-page/catalog";
-import type { LayoutItem } from "../views/home/home-page/edit";
+import type { LayoutItem } from "../views/home/home-page/layout";
 import {
   HomePageView,
   type HomePageViewProps,

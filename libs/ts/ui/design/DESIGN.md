@@ -1376,6 +1376,23 @@ here.
   (`LayoutList` in a popover or phone sheet): toggle a card on or off, drag or
   use arrow keys to reorder, optionally limit Home cards by space, and preview
   ready-made sets before applying. Files has no page of cards before its list.
+- **Phone card rows.** On phones, Home and Space Overview keep only the
+  waiting card raised; every other active card becomes a flat single-line row
+  (`CardSummaryRow` inside `CardSummaryList`) at 56px minimum height
+  (`card-summary-row-height`): a 32px subtle rounded icon tile
+  (`surface-sunken`), one-line label with `dir="auto"` and
+  `unicode-bidi: plaintext`, optional short fact, and navigation chevron
+  mirrored once by `Icon` in RTL. Hairline dividers between rows align to the
+  label edge with no outer top or bottom borders. Hover applies only on fine
+  hover pointers; press shows opacity without tap highlight. Status facts show
+  a 6px dot (`dot-danger` with foreground text for failed, off-track, blocked,
+  or load-failed; `dot-success` with muted text for working or on track); plain
+  counts and at-risk stay muted with no dot. Omit facts the page does not read
+  (and while loading). Failed tasks stay visible at the top as a `Failed tasks`
+  row (`XCircle`) when nothing waits or when no shown `At work now` row covers
+  them. Rows accept an optional `id` for anchor links such as `#my-goals`. At
+  200% text on narrow viewports, the fact and chevron wrap to inline-end with
+  no sideways scroll.
 - **Since you looked.** Figure card showing counts by space (Home) or by goal
   (Overview), ordered worst health first on first visit.
 - **Latest results.** Result previews with file cover, agent (with tool mark)
@@ -2145,6 +2162,7 @@ components:
   overview-page: {width: 1080px}
   card-grid: {height: 272px}
   card-grid-gap: {size: 20px}
+  card-summary-row: {height: 56px}
   layout-list: {width: 348px}
   layout-list-scope: {width: 136px}
   layout-list-space-menu: {width: 240px}
@@ -2292,25 +2310,11 @@ components:
   token-input-editor-phone: {height: "{spacing.control-lg}", size: 96px}
   token-input-story: {width: 792px, height: 316px}
   token-input-story-phone: {width: 338px, height: 564px}
-  widget-grid-edit-bar: {width: 260px, rounded: "{spacing.sm}"}
-  widget-grid-conflict: {width: 240px}
-  widget-grid-gap: {size: 1.5px, height: 96px}
-  widget-grid-motion: {size: 200ms}
   widget-grid-enter: {size: 220ms}
-  widget-grid-preview: {width: 136px, size: 92px}
-  widget-grid-preview-icon: {size: 14px}
-  widget-grid-preview-row: {height: 30px, rounded: "{spacing.xs}"}
-  widget-grid-preview-number: {width: 10px}
-  widget-grid-device: {rounded: 18px}
-  widget-grid-device-speaker: {width: 30px}
-  widget-grid-gallery: {width: 340px}
-  widget-grid-feedback: {size: 10000ms}
   widget-grid-reset: {width: 300px}
   widget-grid-story: {width: 1162px}
   widget-grid-story-narrow: {width: 310px}
   widget-grid-story-phone: {width: 358px}
-  widget-grid-story-shell: {height: 760px}
-  widget-grid-space-mark: {size: 34px}
   widget-gallery: {rounded: 14px, padding: 14px}
   widget-gallery-offset: {size: 92px, height: 110px}
   widget-gallery-gap: {size: 18px}

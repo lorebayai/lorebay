@@ -17,7 +17,7 @@ import {
   Target,
   Users,
 } from "lucide-react";
-import type { LayoutItem, TemplateOption } from "./edit";
+import type { LayoutItem, TemplateOption } from "./layout";
 
 export type WidgetGroup =
   | "attention"
