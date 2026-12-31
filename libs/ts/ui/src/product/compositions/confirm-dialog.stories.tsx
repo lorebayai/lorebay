@@ -248,10 +248,18 @@ function Removal({
   const first = firstName(name);
   const [refusal, setRefusal] = useState(false);
   const people = (
-    long ? world.people.filter(({ id }) => id !== subject.id) : [jordan]
+    long
+      ? [
+          jordan,
+          sample(person("miles")),
+          ...world.people.filter(
+            ({ id }) => id !== jordan.id && id !== "miles" && id !== subject.id,
+          ),
+        ]
+      : [jordan]
   ).map(({ id, name }) => ({
     id,
-    face: <Face name={name} />,
+    face: narrow ? <Face name={name} /> : undefined,
     text: rtl
       ? `${rtlRecipient} يتولى هدفين`
       : `${firstName(name)} takes over 2 goals`,
@@ -287,8 +295,8 @@ function Removal({
           face: <Face name={name} />,
           items: [
             counted("spaces", long ? 14 : 3, "spaces closed"),
-            { id: "tools", text: "1 terminal signed out" },
-            { id: "connections", text: "1 token and 1 webhook end" },
+            counted("tools", 1, "terminal signed out"),
+            counted("connections", 1, "token and 1 webhook end"),
           ],
         },
         {
@@ -314,7 +322,12 @@ function Removal({
           id: "retained-work",
           heading: `${first}’s work stays`,
           muted: true,
-          items: [{ id: "work", text: "Everyone who could see it still can." }],
+          items: [
+            {
+              id: "work",
+              text: "Everyone still sees it, as a former member’s.",
+            },
+          ],
         },
       ]}
     />
@@ -336,7 +349,6 @@ function Removal({
       <ConfirmDialog
         presentation={presentation}
         defaultOpen
-        trigger={<Button>{rtl ? "مراجعة الإزالة" : "Review removal"}</Button>}
         title={
           rtl ? (
             `إزالة ${name}؟`

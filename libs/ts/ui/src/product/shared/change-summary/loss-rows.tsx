@@ -33,14 +33,25 @@ function Count({ count, sentence }: CountedFact) {
   );
 }
 
-export function LossRows({ items }: { items: readonly LossRowItem[] }) {
+export function LossRows({
+  items,
+  compact,
+}: {
+  items: readonly LossRowItem[];
+  compact?: boolean;
+}) {
   const rows = items.filter(({ count }) => count !== 0);
   if (!rows.length) return null;
 
   return (
-    <ul className={styles.rows} role="list">
+    <ul className={styles.rows} role="list" data-compact={compact || undefined}>
       {rows.map(({ id, text, count, sentence, tone, action }) => (
-        <li key={id} className={styles.row} data-tone={tone}>
+        <li
+          key={id}
+          className={styles.row}
+          data-tone={tone}
+          data-counted={count !== undefined ? "" : undefined}
+        >
           {count !== undefined && <Count count={count} sentence={sentence} />}
           <span
             className={styles.text}

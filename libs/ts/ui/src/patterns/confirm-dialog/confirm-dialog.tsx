@@ -113,7 +113,7 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   width?: "question" | "reading";
   facts?: readonly ConfirmDialogRow[];
   details?: readonly ConfirmDialogSection[];
-  /** Replaces the facts on desktop and opens a separate details view on a sheet. */
+  /** Repeats critical summary facts when it replaces them on desktop or opens the phone details view. */
   changes?: ReactNode;
   consequences?: ReactNode;
   secondaryAction?: ReactNode;
@@ -850,15 +850,6 @@ function ConfirmDialogBody(
         {children}
       </div>
       {desktopChanges && confirmationField}
-      {notice != null && (
-        <div
-          id={`${id}-notice`}
-          className={styles.notice}
-          data-drawer-no-drag=""
-        >
-          {notice}
-        </div>
-      )}
       {showDetailsView && (
         <DialogFooter
           className={styles.actions}
@@ -895,6 +886,15 @@ function ConfirmDialogBody(
           <Icon icon={ChevronRight} className={styles.sheetDetailsChevron} />
         </button>
       )}
+      {notice != null && (
+        <div
+          id={`${id}-notice`}
+          className={styles.notice}
+          data-drawer-no-drag=""
+        >
+          {notice}
+        </div>
+      )}
       <DialogFooter
         className={styles.actions}
         data-column={stacked || undefined}
@@ -904,7 +904,11 @@ function ConfirmDialogBody(
         {cancelAction}
         {confirmAction}
         {thirdAnswer != null && (
-          <span className={styles.thirdAnswer} data-dialog-footer-aside="">
+          <span
+            className={styles.thirdAnswer}
+            data-dialog-footer-aside=""
+            inert={confirmLoading || undefined}
+          >
             {thirdAnswer}
           </span>
         )}

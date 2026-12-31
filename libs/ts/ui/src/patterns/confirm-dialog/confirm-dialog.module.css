@@ -31,10 +31,7 @@
 
 .content[data-presentation="dialog"] {
   width: var(--confirm-dialog-width);
-  transition-duration: var(
-    --confirm-dialog-motion,
-    var(--confirm-dialog-duration-size)
-  );
+  transition-duration: var(--confirm-dialog-duration-size);
 }
 
 .content[data-presentation="dialog"]:is(
@@ -45,9 +42,7 @@
 }
 
 .content[data-presentation="dialog"][data-ending-style] {
-  transition-duration: calc(
-    var(--confirm-dialog-motion, var(--confirm-dialog-duration-size)) * 0.75
-  );
+  transition-duration: calc(var(--confirm-dialog-duration-size) * 0.75);
 }
 
 .content[data-presentation="sheet"] {
@@ -69,6 +64,7 @@
   width: var(--confirm-dialog-handle-width);
   height: var(--confirm-dialog-handle-height);
   margin-block-end: var(--confirm-dialog-section-gap-size);
+  background: var(--color-outline);
 }
 
 .title[data-slot] {
@@ -77,6 +73,11 @@
   font: var(--confirm-dialog-question-typography);
   font-variation-settings: var(--type-headline-lg-variation);
   overflow-wrap: anywhere;
+}
+
+.content[data-presentation="sheet"] .title[data-slot] {
+  font: var(--confirm-dialog-sheet-question-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
 }
 
 .title[data-with-face] {
@@ -95,6 +96,26 @@
 .face > * {
   width: 100%;
   height: 100%;
+}
+
+.content[data-loss-rows] {
+  container: confirm-question / inline-size;
+}
+
+@container confirm-question (width <= 15rem) {
+  .title[data-with-face] {
+    display: flow-root;
+  }
+
+  .face {
+    float: inline-start;
+    margin-inline-end: var(--space-sm);
+  }
+
+  .face > [data-slot="avatar"] {
+    font-size: min(1rem, var(--space-lg));
+    white-space: nowrap;
+  }
 }
 
 .lossSummary {
@@ -924,4 +945,10 @@
 
 .content[data-loss-rows] > .details {
   margin-block-start: var(--space-sm);
+}
+
+.content[data-presentation][data-crowded] > :is(.details, .detailsView) {
+  flex: none;
+  overflow: visible;
+  mask-image: none;
 }

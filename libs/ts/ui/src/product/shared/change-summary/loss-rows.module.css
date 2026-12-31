@@ -1,6 +1,7 @@
 .rows {
   display: grid;
-  grid-template-columns: minmax(2rem, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(var(--space-2xl), max-content) minmax(0, 1fr);
+  column-gap: var(--space-sm);
   list-style: none;
   margin: 0;
   padding: 0;
@@ -11,7 +12,6 @@
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
   align-items: center;
-  column-gap: var(--space-sm);
   min-inline-size: 0;
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
   padding-block: var(--confirm-dialog-loss-before-padding)
@@ -22,6 +22,8 @@
 }
 
 .count {
+  grid-column: 1;
+  grid-row: 1;
   max-inline-size: min(10ch, 45vi);
   font: var(--confirm-dialog-loss-number-typography);
   font-variation-settings: var(--type-headline-lg-variation);
@@ -42,6 +44,8 @@
 }
 
 .face {
+  grid-column: 1;
+  grid-row: 1;
   display: inline-flex;
   inline-size: var(--space-xl);
   block-size: var(--space-xl);
@@ -54,4 +58,39 @@
 
 .rows[data-takeover] .row {
   min-block-size: var(--confirm-dialog-takeover-height);
+}
+
+.rows[data-takeover] .row:last-child {
+  border-block-end: 0;
+}
+
+.rows[data-compact] {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-2xs);
+}
+
+.rows[data-compact] .row {
+  border: 0;
+  padding-block: var(--space-3xs);
+  color: inherit;
+  font: var(--type-body-md);
+}
+
+.rows[data-compact] .count {
+  font: inherit;
+  font-weight: 600;
+}
+
+.rows[data-compact] .row:not([data-counted]) .text {
+  grid-column: 1 / -1;
+}
+
+@container confirm-question (width <= 15rem) {
+  .rows:not([data-compact]) .row {
+    display: block;
+  }
+
+  .rows:not([data-compact]) :is(.count, .face) {
+    margin-inline-end: var(--space-sm);
+  }
 }

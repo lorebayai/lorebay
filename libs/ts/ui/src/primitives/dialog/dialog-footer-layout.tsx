@@ -54,13 +54,15 @@ function observeFooter(
   )
     ? footer.parentElement
     : null;
-  function markCrowded(hasActions: boolean) {
-    const header = Array.from(dialog?.children ?? []).find(
+  const currentHeader = () =>
+    Array.from(dialog?.children ?? []).find(
       (child): child is HTMLElement =>
         child instanceof HTMLElement &&
         child.offsetHeight > 0 &&
         getComputedStyle(child).position !== "absolute",
     );
+  function markCrowded(hasActions: boolean) {
+    const header = currentHeader();
     if (!header || header === footer) return;
     dialog?.toggleAttribute(
       "data-crowded",

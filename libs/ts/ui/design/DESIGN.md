@@ -383,9 +383,9 @@ page's question, never a row of numbers.
   others, verb on questions ("Quill asks"); never "needs you", "waits for you", "waits on you".
   "Needs a look" for failed, blocked, quiet or others' waits; never "Stuck". Actions: "Looks good"
   / "Ask for changes" (result); "Decline" / "Approve" (approval); "That's right" / "Not me" (relayed
-  answer); act / "Cancel" (other). Fixed names: "Add an agent", "Connect your AI", "Edit", "Members". Copy uses "Copy the message"
-  for a tool that has yet to connect, and "Copy prompt" for an agent that is connected. Failed/quiet/canceled tasks offer "Copy a prompt for `<agent>`" (or "Ask
-  `<name>`"). Agent approvals stay unambiguous ("After you approve, `<agent>` can go ahead. Lorebay itself does nothing." when the server confirms it does not act itself). Sheets,
+  answer); act / "Cancel" (other). Fixed names: "Add an agent", "Connect your AI", "Edit", "Members". Use “Copy the message” to connect a tool and “Copy prompt”
+  for a connected agent. Failed, quiet or canceled tasks offer “Copy a prompt for
+  `<agent>`” or “Ask `<name>`”. Agent approvals stay unambiguous ("After you approve, `<agent>` can go ahead. Lorebay itself does nothing." when the server confirms it does not act itself). Sheets,
   dialogs, small pages and one-field editors: bottom row, two equal buttons edge to edge, "Cancel"
   first, main last; lone button full width; stack main-first if a label wraps; 1–3 words; never small
   buttons at start edge under a field. Immediate choices omit Save unless they incur a cost. Rows,
@@ -1900,7 +1900,7 @@ here.
   no keyboard footer.
   Nothing found shows no seal: "Nothing found for “<query>”" and "Try another word."
 - **ConfirmDialog.** A centered 460px box with 16px corners, widening to 560px
-  to read details. The question is 32px serif, with one 48px face when it
+  to read details. The question is 32px serif on a computer and 27px on a phone, with one 48px face when it
   concerns a person or agent. A face and a long name leave room for the name to
   wrap. Loss rows use a 34px figure and 17px words, with 11px above, 12px below
   and one hairline between them. Red means something stops or is lost, ink
@@ -3307,7 +3307,7 @@ components:
   sheet-read: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
-  phone-sheet: {rounded: 18px, padding: 18px}
+  phone-sheet: {rounded: 20px, padding: 18px}
   phone-sheet-grip: {width: "{spacing.row-table}", height: 5px}
   phone-sheet-object-title: {typography: "600 1.0625rem/1.3 var(--font-instrument-sans)"}
   phone-sheet-question-title: {typography: "600 1.1875rem/1.3 var(--font-instrument-sans)"}
@@ -3555,6 +3555,7 @@ components:
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
   confirm-dialog-question: {size: "{spacing.2xl}", typography: "600 2rem/1.1 var(--font-fraunces)"}
+  confirm-dialog-sheet-question: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
   confirm-dialog-loss-number: {typography: "600 2.125rem/1.05 var(--font-fraunces)"}
   confirm-dialog-loss-text: {typography: "400 1.0625rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-loss-before: {padding: 11px}

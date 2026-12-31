@@ -205,7 +205,7 @@ export function ChangeSummary(props: ChangeSummaryProps) {
               )}
               <Heading>{heading}</Heading>
             </div>
-            <LossRows items={items} />
+            <LossRows items={items} compact />
           </section>
         ))}
       </div>
