@@ -314,15 +314,15 @@ async fn lock_offers(
 
 async fn emit_pending_returns(
     write: &mut Write<'_>,
-    tenant: &str,
-    pending: Option<(Uuid, Vec<Uuid>)>,
+    _tenant: &str,
+    pending: Option<(String, Uuid, Vec<Uuid>)>,
     added: &[Uuid],
 ) -> Result<bool, DbErr> {
-    let Some((person_id, mut spaces)) = pending else {
+    let Some((tenant, person_id, mut spaces)) = pending else {
         return Ok(false);
     };
     spaces.retain(|space_id| !added.contains(space_id));
-    emit_former_owner_returns(write, tenant, person_id, &spaces).await
+    emit_former_owner_returns(write, &tenant, person_id, &spaces).await
 }
 
 /// An offered space the person isn't in and may be given.

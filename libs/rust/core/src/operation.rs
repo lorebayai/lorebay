@@ -47,8 +47,8 @@ use crate::domain::live_database_now;
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{
-    ArchiveRule, NewArrival, archive_rule, arrival_active_model, live_archived_space,
-    reads_archive_target,
+    ArchiveRule, NewArrival, archive_rule, arrival_active_model, emit_former_owner_returns,
+    live_archived_space, reads_archive_target,
 };
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
@@ -1465,6 +1465,10 @@ impl LibraryState {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
         }
+        if let Err(error) = boxed(|| flush_former_owner_returns(&mut context)).await {
+            context.abandon_rate_limit_savepoint().await;
+            return Err(error.into());
+        }
         Ok(WriteOutcome {
             value,
             erasure_records: context.erasure_records,
@@ -1949,7 +1953,7 @@ pub struct Write<'a> {
     /// The person the caller policy approved to accept a setup link in this write.
     // Boxed: every write future carries `Write`, and a second whole `Caller` overflows its stack.
     setup_link_joiner: Option<Box<Caller>>,
-    former_owner_returns: Option<(Uuid, Vec<Uuid>)>,
+    former_owner_returns: Option<(String, Uuid, Vec<Uuid>)>,
     person_removal_allowed: Option<(Caller, String)>,
     tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
@@ -2009,6 +2013,14 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
         return ArrivalRoute::Task;
     }
     ArrivalRoute::Agent
+}
+
+async fn flush_former_owner_returns(write: &mut Write<'_>) -> InterfaceResult<()> {
+    let Some((tenant, person_id, spaces)) = write.take_former_owner_returns() else {
+        return Ok(());
+    };
+    emit_former_owner_returns(write, &tenant, person_id, &spaces).await?;
+    Ok(())
 }
 
 async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
@@ -3031,11 +3043,16 @@ impl<'a> Write<'a> {
             .context("A setup link's spaces need the caller policy's approval of that link")
     }
 
-    pub(crate) fn set_former_owner_returns(&mut self, person_id: Uuid, spaces: Vec<Uuid>) {
-        self.former_owner_returns = (!spaces.is_empty()).then_some((person_id, spaces));
+    pub(crate) fn set_former_owner_returns(
+        &mut self,
+        tenant: String,
+        person_id: Uuid,
+        spaces: Vec<Uuid>,
+    ) {
+        self.former_owner_returns = (!spaces.is_empty()).then_some((tenant, person_id, spaces));
     }
 
-    pub(crate) fn take_former_owner_returns(&mut self) -> Option<(Uuid, Vec<Uuid>)> {
+    pub(crate) fn take_former_owner_returns(&mut self) -> Option<(String, Uuid, Vec<Uuid>)> {
         self.former_owner_returns.take()
     }
 

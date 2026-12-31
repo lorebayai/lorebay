@@ -3747,10 +3747,7 @@ async fn goal_proposal_and_change_feed_omit_prompt_when_goal_title_withheld() {
             texts.iter().all(|t| !t.contains("Secret prompt")),
             "{texts:?}"
         );
-        assert!(
-            texts.iter().any(|t| *t == "Took back decline (Not me)"),
-            "{texts:?}"
-        );
+        assert!(texts.contains(&"Took back decline (Not me)"), "{texts:?}");
     })
     .await;
 }

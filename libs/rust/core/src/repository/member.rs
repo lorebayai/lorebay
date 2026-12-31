@@ -922,9 +922,13 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
     pub async fn active_owner_ids(
         &self,
         tenant: Uuid,
-        space_id: Uuid,
+        spaces: &[Uuid],
         exclude: Uuid,
-    ) -> Result<Vec<Uuid>, DbErr> {
+    ) -> Result<BTreeMap<Uuid, Vec<Uuid>>, DbErr> {
+        let unique: BTreeSet<Uuid> = spaces.iter().copied().collect();
+        if unique.is_empty() {
+            return Ok(BTreeMap::new());
+        }
         let active_people = space_person::Entity::find()
             .select_only()
             .column(space_person::Column::Id)
@@ -932,22 +936,29 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .filter(space_person::Column::RemovedAt.is_null())
             .filter(space_person::Column::Left.eq(false))
             .into_query();
-        let mut owners: Vec<Uuid> = Entity::find()
+        let rows: Vec<(Uuid, Uuid)> = Entity::find()
             .select_only()
-            .column(Column::AccountId)
+            .columns([Column::SpaceId, Column::AccountId])
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::SpaceId.is_in(unique))
             .filter(Column::AgentId.is_null())
             .filter(Column::State.eq("active"))
             .filter(Column::Role.eq("owner"))
             .filter(Column::AccountId.ne(exclude))
             .filter(Column::AccountId.in_subquery(active_people))
+            .order_by_asc(Column::SpaceId)
             .order_by_asc(Column::AccountId)
             .into_tuple()
             .all(self.connection)
             .await?;
-        owners.dedup();
-        Ok(owners)
+        let mut by_space: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+        for (space_id, account_id) in rows {
+            by_space.entry(space_id).or_default().push(account_id);
+        }
+        for owners in by_space.values_mut() {
+            owners.dedup();
+        }
+        Ok(by_space)
     }
 
     pub async fn active_space_people_matching(

@@ -1103,7 +1103,7 @@ async fn add_existing_person(
         .take_former_private_owner_spaces(model.tenant_id, model.id)
         .await?;
     if setup_link.is_some() {
-        write.set_former_owner_returns(model.id, spaces);
+        write.set_former_owner_returns(tenant, model.id, spaces);
     } else {
         emit_former_owner_returns(write, &tenant, model.id, &spaces).await?;
     }
@@ -1119,20 +1119,13 @@ pub(crate) async fn emit_former_owner_returns(
     let Ok(tenant_id) = require_stored_id(tenant) else {
         return Ok(false);
     };
-    let mut notices = Vec::new();
-    let members = MemberRepository::builder()
+    let by_space = MemberRepository::builder()
         .connection(write.transaction())
-        .build();
-    for &space_id in spaces {
-        let owners = members
-            .active_owner_ids(tenant_id, space_id, person_id)
-            .await?;
-        if !owners.is_empty() {
-            notices.push((space_id, owners));
-        }
-    }
-    let emitted = !notices.is_empty();
-    for (space_id, owners) in notices {
+        .build()
+        .active_owner_ids(tenant_id, spaces, person_id)
+        .await?;
+    let emitted = !by_space.is_empty();
+    for (space_id, owners) in by_space {
         write
             .mark_space_open(space_id)
             .map_err(|error| DbErr::Custom(error.to_string()))?;

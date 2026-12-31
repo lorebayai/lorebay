@@ -4,9 +4,9 @@ use std::sync::{Arc, PoisonError};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, FixedOffset};
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event, RecordRef};
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
 use lorebay_database::Database;
-use lorebay_notifications::{EmailRule, TypeRegistry, core_types, list_deliveries};
+use lorebay_notifications::{TypeRegistry, core_types, list_deliveries};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
 use serde_json::{Value, json};
@@ -770,47 +770,16 @@ fn assert_check_error<T: Debug>(result: Result<T, DbErr>, constraint: &str) {
 }
 
 #[test]
-fn former_owner_returned_renders_two_lines_and_members_link() -> Result<()> {
-    let (registry, context, tenant, actor, person, space) = returned_setup()?;
-    let notice = registry
-        .types_for("member.former_owner_returned", 1)
-        .context("missing")?;
-    let mut ev = tenancy_moment(
-        "member.former_owner_returned",
-        "AddMember",
-        tenant,
-        Some(actor),
-        json!({}),
-    )?;
-    ev.refs.space_id = Some(space);
-    ev.refs.record = Some(RecordRef::builder().kind("person").id(person).build());
-    ev.recipients = vec![actor];
-    let fields = notice.handler.fields(&ev).context("fields")?;
-    let out = in_english(
-        registry
-            .render(&notice.key, &fields, &context)
-            .context("render")?,
-    );
-    assert_eq!(
-        out.lines,
-        [
-            verbatim("Ana Ruiz is back"),
-            verbatim("They owned Annual plans before they left.")
-        ]
-    );
-    let link = out.action.and_then(|a| a.link).context("link")?;
-    assert_eq!(
-        link.url.as_str(),
-        "https://lorebay.example.com/acme/annual-plans/members"
-    );
-    assert_eq!(link.label.english(), "Open Members");
-    assert!(matches!(notice.email, EmailRule::Never));
-    Ok(())
-}
-
-#[test]
 fn org_rejoined_uses_generic_line_and_skips_setup_link() -> Result<()> {
-    let (registry, context, tenant, actor, person, _) = returned_setup()?;
+    let (tenant, actor, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let mut context = render_context()?;
+    context.web_base = Some(Url::parse("https://lorebay.example.com")?);
+    context.names = BTreeMap::from([
+        (tenant, named("Acme")),
+        (actor, named("Sam")),
+        (person, named("Ana Ruiz")),
+    ]);
+    let registry = TypeRegistry::new(core_types())?;
     let added = registry.types_for("person.added", 1).context("missing")?;
     let mut ev = tenancy_moment(
         "person.added",
@@ -843,37 +812,4 @@ fn org_rejoined_uses_generic_line_and_skips_setup_link() -> Result<()> {
     );
     assert!(added.handler.fields(&ev).is_none());
     Ok(())
-}
-
-fn returned_setup() -> Result<(
-    TypeRegistry,
-    lorebay_notifications::RenderContext,
-    Uuid,
-    Uuid,
-    Uuid,
-    Uuid,
-)> {
-    let (tenant, actor, person, space) = (
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-        Uuid::now_v7(),
-    );
-    let mut ctx = render_context()?;
-    ctx.web_base = Some(Url::parse("https://lorebay.example.com")?);
-    ctx.space_paths.insert(space, "acme/annual-plans".into());
-    ctx.names = BTreeMap::from([
-        (tenant, named("Acme")),
-        (actor, named("Sam")),
-        (person, named("Ana Ruiz")),
-        (space, named("Annual plans")),
-    ]);
-    Ok((
-        TypeRegistry::new(core_types())?,
-        ctx,
-        tenant,
-        actor,
-        person,
-        space,
-    ))
 }

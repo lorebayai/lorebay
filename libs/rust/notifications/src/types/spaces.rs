@@ -304,7 +304,7 @@ pub(crate) type Named = (Uuid, MessageValue);
 fn render_former_owner_returned(
     fields: &Fields,
     context: &RenderContext,
-    (space_id, space): (Uuid, MessageValue),
+    (_space_id, space): (Uuid, MessageValue),
 ) -> Option<RenderedText> {
     let missing = message!(messages, "notifications-former-member");
     let person = context.name_or(fields.uuid(PERSON_ID), missing);
@@ -318,16 +318,12 @@ fn render_former_owner_returned(
         "notifications-space-former-owner-returned-line",
         space = space,
     );
-    let link = context.space_page(
-        space_id,
-        "/members",
-        message!(messages, "notifications-open-members"),
-    );
     Some(RenderedText {
         subject: subject.clone(),
         preheader: None,
         lines: vec![subject, detail],
-        action: Action::button(link),
+        // Inbox detail builds the /members action itself and this notice sends no email.
+        action: None,
     })
 }
 
