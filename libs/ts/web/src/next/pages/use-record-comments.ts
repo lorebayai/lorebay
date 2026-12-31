@@ -113,6 +113,17 @@ function isUnknownOutcome(code: string) {
   return code === "unavailable" || code === "idempotency.in_progress";
 }
 
+// Survives view remounts (for example on tab return) while keeping only one pending key per draft slot.
+const pendingWriteKeys = new Map<string, { payloadKey: string; key: string }>();
+
+function getWriteKey(slotKey: string, payloadKey: string): string {
+  const existing = pendingWriteKeys.get(slotKey);
+  if (existing?.payloadKey === payloadKey) return existing.key;
+  const key = newIdempotencyKey();
+  pendingWriteKeys.set(slotKey, { payloadKey, key });
+  return key;
+}
+
 function mergeItems(
   existing: readonly CommentItem[],
   incoming: readonly CommentItem[],
@@ -219,7 +230,6 @@ export function useRecordComments(
   const requestSeq = useRef(0);
   const readAbort = useRef<AbortController | undefined>(undefined);
   const membersAbort = useRef<AbortController | undefined>(undefined);
-  const keysRef = useRef(new Map<string, string>());
   const loadedRef = useRef<LoadedState | undefined>(undefined);
   const pagingLinkRef = useRef<string | undefined>(undefined);
   const lastRefreshKey = useRef<string | undefined>(undefined);
@@ -232,7 +242,6 @@ export function useRecordComments(
   useEffect(() => {
     if (activeScopeRef.current === scopeKey) return;
     activeScopeRef.current = scopeKey;
-    keysRef.current.clear();
     pagingLinkRef.current = undefined;
     lastRefreshKey.current = undefined;
   }, [scopeKey]);
@@ -265,7 +274,12 @@ export function useRecordComments(
   );
 
   const readPages = useCallback(
-    async (minCount: number, clock: number) => {
+    async (
+      minCount: number,
+      clock: number,
+      untilId?: string,
+      fallback?: CommentItem,
+    ) => {
       if (!enabled || offline) return;
       readAbort.current?.abort();
       const controller = new AbortController();
@@ -288,7 +302,10 @@ export function useRecordComments(
           }
           seenCursors.add(next);
           cursor = next;
-        } while (items.length < minCount);
+        } while (
+          items.length < minCount ||
+          (untilId !== undefined && !items.some((item) => item.id === untilId))
+        );
         setLoaded({
           scopeKey,
           items,
@@ -302,35 +319,59 @@ export function useRecordComments(
         if (controller.signal.aborted || seq !== requestSeq.current) return;
         const notFound =
           error instanceof CommentsReadError && error.status === 404;
-        setLoaded((current) =>
-          current?.scopeKey === scopeKey &&
-          current.status === "ready" &&
-          !notFound
-            ? current
-            : {
-                scopeKey,
-                items: [],
-                totalCount: 0,
-                nextCursor: null,
-                status: "error",
-                notFound,
-                readAt: clock,
-              },
-        );
+        setLoaded((current) => {
+          if (
+            current?.scopeKey === scopeKey &&
+            current.status === "ready" &&
+            !notFound
+          ) {
+            if (!fallback) return current;
+            const items = mergeItems(current.items, [fallback]);
+            return {
+              ...current,
+              items,
+              totalCount: Math.max(current.totalCount, items.length),
+            };
+          }
+          if (fallback && !notFound) {
+            return {
+              scopeKey,
+              items: [fallback],
+              totalCount: 1,
+              nextCursor: null,
+              status: "ready",
+              notFound: false,
+              readAt: clock,
+            };
+          }
+          return {
+            scopeKey,
+            items: [],
+            totalCount: 0,
+            nextCursor: null,
+            status: "error",
+            notFound,
+            readAt: clock,
+          };
+        });
       }
     },
     [enabled, fetchPage, offline, scopeKey],
   );
 
   useEffect(() => {
-    if (!enabled || offline) return;
+    if (!enabled) return;
+    if (offline) {
+      lastRefreshKey.current = undefined;
+      return;
+    }
     const key = JSON.stringify([scopeKey, readAt]);
     if (lastRefreshKey.current === key) return;
     const sameScope = loadedRef.current?.scopeKey === scopeKey;
     if (sameScope && loadedRef.current?.notFound) return;
-    lastRefreshKey.current = key;
     const minCount = sameScope ? (loadedRef.current?.items.length ?? 0) : 0;
     const timer = window.setTimeout(() => {
+      lastRefreshKey.current = key;
       void readPages(minCount, readAt);
     }, 0);
     return () => {
@@ -440,14 +481,6 @@ export function useRecordComments(
     [scopeKey],
   );
 
-  const getKey = useCallback((cacheId: string) => {
-    const existing = keysRef.current.get(cacheId);
-    if (existing) return existing;
-    const created = newIdempotencyKey();
-    keysRef.current.set(cacheId, created);
-    return created;
-  }, []);
-
   const onReadMore = useCallback(async () => {
     const current = loadedRef.current;
     const cursor = current?.nextCursor;
@@ -494,8 +527,8 @@ export function useRecordComments(
       return;
     const marker = `${scopeKey}:${linkParam}:${currentLoaded.nextCursor}`;
     if (pagingLinkRef.current === marker) return;
-    pagingLinkRef.current = marker;
     const timer = window.setTimeout(() => {
+      pagingLinkRef.current = marker;
       void onReadMore().catch(() => {
         pagingLinkRef.current = undefined;
       });
@@ -593,8 +626,13 @@ export function useRecordComments(
         throw new Error(fallback);
       }
       const body = serializeCommentBody(message.text, message.mentions);
-      const cacheId = JSON.stringify(["add", message.replyToId ?? null, body]);
-      const idempotencyKey = getKey(cacheId);
+      const slotKey = JSON.stringify([
+        scopeKey,
+        "add",
+        message.replyToId ?? null,
+      ]);
+      const payloadKey = JSON.stringify([currentVersion ?? null, body]);
+      const idempotencyKey = getWriteKey(slotKey, payloadKey);
       const result = await networkResult(() =>
         addCommentAction({
           namespace: namespaceId,
@@ -610,7 +648,7 @@ export function useRecordComments(
       );
       if (!result.ok) {
         const unknown = isUnknownOutcome(result.code);
-        if (!unknown) keysRef.current.delete(cacheId);
+        if (!unknown) pendingWriteKeys.delete(slotKey);
         const text =
           refusalText(t, result) ?? t("web.comments.panel.unavailable");
         setOutcome(message.replyToId, {
@@ -619,7 +657,7 @@ export function useRecordComments(
         });
         throw new Error(text);
       }
-      keysRef.current.delete(cacheId);
+      pendingWriteKeys.delete(slotKey);
       setOutcome(message.replyToId, undefined);
       const createdId = result.value.comment.id;
       setSanitized(
@@ -631,18 +669,20 @@ export function useRecordComments(
       await readPages(
         Math.max(loadedRef.current?.items.length ?? 0, 1),
         readAt,
+        createdId,
+        result.value.comment,
       );
       return createdId;
     },
     [
       currentVersion,
-      getKey,
       namespaceId,
       numberById,
       readAt,
       readPages,
       recordKind,
       recordRef,
+      scopeKey,
       setOutcome,
       setSanitized,
       spaceId,
@@ -656,8 +696,8 @@ export function useRecordComments(
       const comment = numberById.get(id);
       if (!comment) throw new Error(t("web.comments.panel.unavailable"));
       const body = serializeCommentBody(text, metadata?.mentions);
-      const cacheId = JSON.stringify(["edit", id, body]);
-      const idempotencyKey = getKey(cacheId);
+      const slotKey = JSON.stringify([scopeKey, "edit", id]);
+      const idempotencyKey = getWriteKey(slotKey, body);
       const result = await networkResult(() =>
         editCommentAction({
           namespace: namespaceId,
@@ -671,28 +711,33 @@ export function useRecordComments(
         }),
       );
       if (!result.ok) {
-        if (!isUnknownOutcome(result.code)) keysRef.current.delete(cacheId);
+        if (!isUnknownOutcome(result.code)) pendingWriteKeys.delete(slotKey);
         throw new Error(
           refusalText(t, result) ?? t("web.comments.panel.unavailable"),
         );
       }
-      keysRef.current.delete(cacheId);
+      pendingWriteKeys.delete(slotKey);
       setSanitized(
         id,
         result.value.removed.length
           ? result.value.removed.join(" ")
           : undefined,
       );
-      await readPages(loadedRef.current?.items.length ?? 0, readAt);
+      await readPages(
+        loadedRef.current?.items.length ?? 0,
+        readAt,
+        undefined,
+        result.value.comment,
+      );
     },
     [
-      getKey,
       namespaceId,
       numberById,
       readAt,
       readPages,
       recordKind,
       recordRef,
+      scopeKey,
       setSanitized,
       spaceId,
       t,
@@ -704,8 +749,8 @@ export function useRecordComments(
     async (id) => {
       const comment = numberById.get(id);
       if (!comment) throw new Error(t("web.comments.panel.unavailable"));
-      const cacheId = JSON.stringify(["delete", id]);
-      const idempotencyKey = getKey(cacheId);
+      const slotKey = JSON.stringify([scopeKey, "delete", id]);
+      const idempotencyKey = getWriteKey(slotKey, "");
       const result = await networkResult(() =>
         deleteCommentAction({
           namespace: namespaceId,
@@ -718,23 +763,23 @@ export function useRecordComments(
         }),
       );
       if (!result.ok) {
-        if (!isUnknownOutcome(result.code)) keysRef.current.delete(cacheId);
+        if (!isUnknownOutcome(result.code)) pendingWriteKeys.delete(slotKey);
         throw new Error(
           refusalText(t, result) ?? t("web.comments.panel.unavailable"),
         );
       }
-      keysRef.current.delete(cacheId);
+      pendingWriteKeys.delete(slotKey);
       setSanitized(id, undefined);
       await readPages(loadedRef.current?.items.length ?? 0, readAt);
     },
     [
-      getKey,
       namespaceId,
       numberById,
       readAt,
       readPages,
       recordKind,
       recordRef,
+      scopeKey,
       setSanitized,
       spaceId,
       t,
@@ -746,8 +791,8 @@ export function useRecordComments(
     async (id) => {
       const comment = numberById.get(id);
       if (!comment) throw new Error(t("web.comments.panel.unavailable"));
-      const cacheId = JSON.stringify(["remove", id]);
-      const idempotencyKey = getKey(cacheId);
+      const slotKey = JSON.stringify([scopeKey, "remove", id]);
+      const idempotencyKey = getWriteKey(slotKey, "");
       const result = await networkResult(() =>
         removeCommentTextAction({
           namespace: namespaceId,
@@ -761,23 +806,28 @@ export function useRecordComments(
         }),
       );
       if (!result.ok) {
-        if (!isUnknownOutcome(result.code)) keysRef.current.delete(cacheId);
+        if (!isUnknownOutcome(result.code)) pendingWriteKeys.delete(slotKey);
         throw new Error(
           refusalText(t, result) ?? t("web.comments.panel.unavailable"),
         );
       }
-      keysRef.current.delete(cacheId);
+      pendingWriteKeys.delete(slotKey);
       setSanitized(id, undefined);
-      await readPages(loadedRef.current?.items.length ?? 0, readAt);
+      await readPages(
+        loadedRef.current?.items.length ?? 0,
+        readAt,
+        undefined,
+        result.value.comment,
+      );
     },
     [
-      getKey,
       namespaceId,
       numberById,
       readAt,
       readPages,
       recordKind,
       recordRef,
+      scopeKey,
       setSanitized,
       spaceId,
       t,
@@ -815,7 +865,7 @@ export function useRecordComments(
         ? t("web.comments.panel.readOnlyArchived")
         : space.closed === "held"
           ? t("web.comments.panel.readOnlyHeld")
-          : !space.role
+          : !space.role || !canWriteContent
             ? t("web.comments.panel.readOnly")
             : undefined;
 

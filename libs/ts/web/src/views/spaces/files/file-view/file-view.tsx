@@ -1245,8 +1245,7 @@ function FileRecordView({
           readOnlyReason:
             (!opening ? t("web.files.fileView.readOnlyComment") : undefined) ??
             attachedComments?.readOnlyReason ??
-            blockedReason ??
-            (!canWrite ? t("web.files.fileView.readOnlyComment") : undefined),
+            blockedReason,
           onSend: canWriteComments
             ? attachedComments
               ? attachedComments.onSend
