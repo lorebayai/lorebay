@@ -623,6 +623,10 @@ async fn request_show_names_the_agent_that_withdrew_its_request() {
         )
         .await;
 
+    let refused = server
+        .run(&["request", "decline", key, "--space", &space, "--json"])
+        .await;
+    assert_json_error(&refused, 1, "request.already_withdrawn");
     let shown = server
         .run(&["request", "show", key, "--space", &space])
         .await;

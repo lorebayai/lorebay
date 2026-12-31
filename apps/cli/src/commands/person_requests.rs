@@ -1822,14 +1822,20 @@ pub(super) async fn verify_proposal_read(
         return verify_goal_proposal_read(session, current, version, (action, mode)).await;
     }
     let Some(child) = single_proposal(current) else {
-        return if version.is_none() && hash.is_none() {
-            Ok(None)
-        } else {
-            Err(Failure::Usage(
+        if version.is_some() || hash.is_some() {
+            return Err(Failure::Usage(
                 "--version and --hash apply to a single Knowledge proposal.".into(),
-            ))
-        };
+            ));
+        }
+        return Ok(None);
     };
+    if action == "decline"
+        && (session.store.agent.is_some()
+            || current["status"] != "pending"
+            || child["status"] != "pending")
+    {
+        return Ok(None);
+    }
     let (request, proposal) = proposal_review(current).ok_or_else(invalid_response)?;
     let seen = session
         .store
@@ -1841,12 +1847,11 @@ pub(super) async fn verify_proposal_read(
         })?;
     let mark = proposal.mark(request);
     let seen_here = seen.as_ref() == Some(&proposal);
-    let verified = match (version, hash) {
+    if match (version, hash) {
         (Some(version), _) => version == mark,
         (_, Some(hash)) => hash == proposal.hash && (seen_here || Uuid::parse_str(key).is_ok()),
         _ => seen_here,
-    };
-    if verified {
+    } {
         return Ok(None);
     }
     if action == "approve" && !can_approve(current, child) {
@@ -1858,8 +1863,8 @@ pub(super) async fn verify_proposal_read(
         "This proposal changed since you read it. Review the current proposal, then run approve again."
     } else {
         "Review this proposal, then run approve again."
-    };
-    let detail = detail.replace("run approve again", &format!("run {action} again"));
+    }
+    .replace("run approve again", &format!("run {action} again"));
     let mut preview = current.clone();
     preview[APPROVAL_VERSION] = json!(mark);
     if matches!(mode, OutputMode::Human) {
