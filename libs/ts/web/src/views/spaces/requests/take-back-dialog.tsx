@@ -18,6 +18,7 @@ export function useNotMeMessages() {
     notMe: t("web.requests.notMe.notMe"),
     takenBack: t("web.requests.notMe.takenBack"),
     undo: t("web.requests.notMe.undo"),
+    lateUndo: t("web.requests.heldAnswer.lateNotMe", { brand: t("brand") }),
     takenBackBy: (name: string) =>
       t("web.requests.notMe.takenBackBy", { name: `\u2068${name}\u2069` }),
     said: (name: string, quote: string) =>

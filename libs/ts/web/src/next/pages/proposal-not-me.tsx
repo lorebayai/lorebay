@@ -87,8 +87,6 @@ export function useProposalNotMe({
                             answer ?? {
                               ok: false as const,
                               code: "hold.ended",
-                              messageKey:
-                                "web.requests.heldAnswer.lateNotMe" as const,
                             },
                         ),
                     )
@@ -96,7 +94,9 @@ export function useProposalNotMe({
                 : (await answerResult(send)).result;
             if (!result.ok) {
               refresh();
-              return refusalText(t, result) ?? words.unavailable;
+              return result.code === "hold.ended"
+                ? words.lateUndo
+                : refusalText(t, result) ?? words.unavailable;
             }
             if (result.value.kind === "preview")
               setPreview({
