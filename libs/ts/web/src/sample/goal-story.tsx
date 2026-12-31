@@ -853,13 +853,9 @@ function GoalRecordStory({
               const selector = releasePursuit
                 ? "[data-goal-actions]"
                 : "[data-decline-proposal]";
-              const opener = document.querySelector<HTMLElement>(selector);
-              (
-                opener ??
-                document.querySelector<HTMLElement>(
-                  "[data-decision-dock-button]",
-                )
-              )?.focus({ preventScroll: true });
+              document.querySelector<HTMLElement>(selector)?.focus({
+                preventScroll: true,
+              });
             });
           }}
           onSend={(reason) => {
@@ -983,15 +979,23 @@ function GoalRecordStory({
       id: "proposal",
       heading: "Waiting on you",
       title: "Make this a goal?",
-      detail: "Outcome, checks and budget are below.",
+      detail: (
+        <>
+          <p>Outcome, checks and budget are in Details.</p>
+          <Button variant="ghost" size="sm" onClick={show("edit")}>
+            Edit
+          </Button>
+        </>
+      ),
       short: "Proposed goal",
       openLabel: "Review",
       actor: actor(visible.agent, phone ? "md" : "sm"),
       lead: <>{requesterName} proposes a goal</>,
-      actions: (
+      actions: phone ? (
         <>
           <Button
             variant="primary"
+            size="touch"
             onClick={() => {
               setDraft(
                 (previous) =>
@@ -1009,14 +1013,46 @@ function GoalRecordStory({
           >
             Approve
           </Button>
-          <Button onClick={show("edit")}>Edit</Button>
           <Button
+            size="touch"
             data-decline-proposal=""
             onClick={() => {
               setWaitingForm("proposal");
             }}
           >
             Decline…
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            size="lg"
+            data-decline-proposal=""
+            onClick={() => {
+              setWaitingForm("proposal");
+            }}
+          >
+            Decline…
+          </Button>
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={() => {
+              setDraft(
+                (previous) =>
+                  previous && {
+                    ...previous,
+                    savedChecks: approvedProposalChecks(
+                      previous.savedChecks,
+                      previous,
+                    ),
+                  },
+              );
+              setCurrentState("new");
+              setTab("checks");
+            }}
+          >
+            Approve
           </Button>
         </>
       ),
@@ -1629,6 +1665,7 @@ function GoalRecordStory({
       }
 
       spacePageLayout
+      phonePage={phone ? "full" : undefined}
       scrollPhoneWorkspace={phone}
       singleKeyShortcuts={shortcuts}
       onSingleKeyShortcutsChange={setShortcuts}
@@ -1684,6 +1721,22 @@ function GoalRecordStory({
             goalId={goalId}
             goalKey={visible.key}
             record={{ id: goalId, key: visible.key, spaceId: scope.spaceId }}
+            spaceName={currentSpace?.name}
+            periods={details.periods}
+            readyInfo={
+              waiting?.id === "confirm"
+                ? {
+                    agent: visible.agent,
+                    checkedCount: visible.checks.filter(
+                      ({ state }) => state === "passed",
+                    ).length,
+                    claimCount: visible.checks.filter(
+                      ({ state }) => state === "claimed" || state === "says",
+                    ).length,
+                    totalCount: visible.checks.length,
+                  }
+                : undefined
+            }
             pin={pin}
 
             phone={phone}

@@ -178,7 +178,7 @@ export function waitingConfirmation(
         {t.rich("web.goalPages.waiting.reportsDone", {
           who: () => <bdi>{byline}</bdi>,
         })}
-        {age && (
+        {age && hideFigure && (
           <>
             <br />
             {t.rich("web.goalPages.waiting.ageAgo", { age, v: bdi })}
@@ -211,6 +211,11 @@ export function waitingConfirmation(
     openLabel: t("web.goalPages.waiting.review"),
     actions: (
       <>
+        {!phone && (
+          <Button data-opens-decision="" size={size} onClick={onNotYet}>
+            {t("web.goalPages.waiting.notYet")}
+          </Button>
+        )}
         <Button
           data-opens-decision=""
           size={size}
@@ -221,9 +226,11 @@ export function waitingConfirmation(
             ? t("web.goalPages.waiting.reviewChecksAndConfirm")
             : t("web.goalPages.waiting.confirmAchieved")}
         </Button>
-        <Button data-opens-decision="" size={size} onClick={onNotYet}>
-          {t("web.goalPages.waiting.notYet")}
-        </Button>
+        {phone && (
+          <Button data-opens-decision="" size={size} onClick={onNotYet}>
+            {t("web.goalPages.waiting.notYet")}
+          </Button>
+        )}
       </>
     ),
   };
