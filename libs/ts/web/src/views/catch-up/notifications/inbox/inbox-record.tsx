@@ -273,7 +273,9 @@ export function InboxRecord({
     );
 
   const error = detailId && view.errors?.[detailId];
-  const heldNote = view.heldNotes?.[foldChild?.id ?? detailId ?? ""];
+  const outcome = current ? view.outcomes[current.id] : undefined;
+  const note = view.heldNotes?.[foldChild?.id ?? detailId ?? ""];
+  const heldNote = note?.kind === "accepted" && outcome ? undefined : note;
   if (!current)
     return (
       activity && (
@@ -325,7 +327,6 @@ export function InboxRecord({
     href: targetSpace.href,
     label: targetSpace.name,
   };
-  const outcome = view.outcomes[id];
   const held = view.heldPicks[id];
   const undoHold = undo(current);
   const callbacks = view.decisions?.[id];

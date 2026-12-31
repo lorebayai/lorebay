@@ -571,7 +571,9 @@ function RosterDecision({
         request={request}
         navigation={inline ? navigation : { ...navigation, restrictedTo: [] }}
       />
-      <WriteLine outcome={note} />
+      <WriteLine
+        outcome={outcome && note?.kind === "accepted" ? undefined : note}
+      />
       {outcome ? (
         <div className={styles.outcome} data-phone={phone || undefined}>
           <Check size={18} aria-hidden="true" />
@@ -694,7 +696,9 @@ function WaitingAttentionCard({
             {space && <span>{space.name}</span>}
           </div>
         </div>
-        <WriteLine outcome={note} />
+        <WriteLine
+          outcome={outcome && note?.kind === "accepted" ? undefined : note}
+        />
         {outcome ? (
           <Receipt
             receipt={{

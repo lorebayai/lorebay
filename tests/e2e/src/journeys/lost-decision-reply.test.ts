@@ -69,6 +69,9 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
   await expect(
     record.getByRole("button", { name: "Undo", exact: true }),
   ).toBeVisible();
+  await expect(
+    record.getByText("Your decision was recorded.", { exact: true }),
+  ).toHaveCount(0);
   await expect(record.getByRole("button", { name: "Try again" })).toHaveCount(
     0,
   );

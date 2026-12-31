@@ -745,7 +745,9 @@ export function FocusedRequestClient({
 
   const note = heldNotes.outcome(currentModel.id);
   const locked = heldNotes.locked(currentModel.id);
-  const recovery = note && <OutcomeLine outcome={note} />;
+  const recovery = note && (note.kind !== "accepted" || !outcome) && (
+    <OutcomeLine outcome={note} />
+  );
 
   const renderedError = showClientError(t, error);
   const displayedError =
