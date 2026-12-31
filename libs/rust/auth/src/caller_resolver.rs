@@ -1056,7 +1056,7 @@ fn map_transaction_caller(
     }
 }
 
-async fn load_agent_vendor_marks(
+pub(crate) async fn load_agent_vendor_marks(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     agent_ids: &[Uuid],

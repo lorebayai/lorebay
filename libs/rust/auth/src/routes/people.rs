@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::PathRejection;
@@ -5,8 +7,8 @@ use axum::extract::{DefaultBodyLimit, FromRequest, Path, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
-    CallerError, Person, PrivateGoalsPreview, SpaceOwnersPreview, SpacePassingGoalPreview,
-    TenantKind, read_namespace,
+    CallerError, KnowledgeProposalVendor, Person, PrivateGoalsPreview, SpaceOwnersPreview,
+    SpacePassingGoalPreview, TenantKind, read_namespace,
 };
 use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteOutcome;
@@ -192,7 +194,7 @@ pub(crate) struct RemovePersonRequest {
         (status = 409, description = "goal.owner_required; person.membership_changed; person.users_file; tenant.personal_namespace; a refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed includes a preview when a person omits confirmation, or names Idempotency-Key when required; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed includes a preview (with each agent's vendor) when a person omits confirmation, or names Idempotency-Key when required; idempotency.key_expired; idempotency.key_reused", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress. The release gate's verifier returns type, title, status, code, and errors. Typed problems from this server return type, title, status, code, detail, and exit_code. They include errors when there are field errors.", body = Object, content_type = "application/problem+json"),
@@ -330,38 +332,25 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
     let mut items = vec![PreviewItem::Line(preview.access_line())];
     let PersonRemovalPreview {
         departure,
+        vendors,
         cli_sign_ins,
         server,
         ..
     } = preview;
-    items.extend(departure.agents.into_iter().map(agent_preview));
+    items.extend(
+        departure
+            .agents
+            .into_iter()
+            .map(|agent| agent_preview(agent, &vendors)),
+    );
     if let Some(work) = departure.private_work {
         items.push(private_work_preview(work));
     }
-    items.extend(departure.withdrawn_requests.into_iter().map(|group| {
-        record(
-            "withdrawn_requests",
-            [
-                ("space_id", json!(group.space_id)),
-                ("space_name", json!(group.space_name)),
-                ("count", json!(group.count)),
-            ],
-        )
-    }));
-    items.extend(departure.passing_requests.into_iter().map(|group| record("requests", [
-        ("space_id", json!(group.space_id)), ("space_name", json!(group.space_name)), ("count", json!(group.count)),
-        ("recipient", json!(group.recipient.map(|person| json!({"id": person.id, "username": person.username, "name": person.name})))),
-    ])));
-    if let Some(requests) = departure.private_requests {
-        items.push(record(
-            "private_requests",
-            [
-                ("count", json!(requests.count)),
-                ("unassigned", json!(requests.unassigned)),
-                ("spaces", json!(requests.spaces)),
-            ],
-        ));
-    }
+    items.extend(request_preview_items(
+        departure.withdrawn_requests,
+        departure.passing_requests,
+        departure.private_requests,
+    ));
     items.extend(goal_preview_items(
         departure.passing_goals,
         departure.private_goals,
@@ -385,6 +374,55 @@ fn render_removal_preview(preview: PersonRemovalPreview) -> Vec<PreviewItem> {
     items.extend(server.lines.into_iter().map(PreviewItem::Line));
     if let Some(refusal) = server.refusal {
         items.push(refusal.preview_item());
+    }
+    items
+}
+
+fn request_preview_items(
+    withdrawn: Vec<lorebay_core::SpaceWithdrawnRequestsPreview>,
+    passing: Vec<lorebay_core::SpacePassingRequestsPreview>,
+    private: Option<lorebay_core::PrivateRequestsPreview>,
+) -> Vec<PreviewItem> {
+    let mut items: Vec<_> = withdrawn
+        .into_iter()
+        .map(|group| {
+            record(
+                "withdrawn_requests",
+                [
+                    ("space_id", json!(group.space_id)),
+                    ("space_name", json!(group.space_name)),
+                    ("count", json!(group.count)),
+                ],
+            )
+        })
+        .collect();
+    items.extend(passing.into_iter().map(|group| {
+        record(
+            "requests",
+            [
+                ("space_id", json!(group.space_id)),
+                ("space_name", json!(group.space_name)),
+                ("count", json!(group.count)),
+                (
+                    "recipient",
+                    json!(group.recipient.map(|person| json!({
+                        "id": person.id,
+                        "username": person.username,
+                        "name": person.name,
+                    }))),
+                ),
+            ],
+        )
+    }));
+    if let Some(requests) = private {
+        items.push(record(
+            "private_requests",
+            [
+                ("count", json!(requests.count)),
+                ("unassigned", json!(requests.unassigned)),
+                ("spaces", json!(requests.spaces)),
+            ],
+        ));
     }
     items
 }
@@ -447,12 +485,17 @@ fn space_owners_preview(space: SpaceOwnersPreview) -> PreviewItem {
     )
 }
 
-fn agent_preview(agent: lorebay_core::AgentRemovalPreview) -> PreviewItem {
+fn agent_preview(
+    agent: lorebay_core::AgentRemovalPreview,
+    vendors: &BTreeMap<String, KnowledgeProposalVendor>,
+) -> PreviewItem {
+    let vendor = vendors.get(&agent.agent_id);
     record(
         "agent",
         [
             ("agent_id", json!(agent.agent_id)),
             ("agent_name", json!(agent.agent_name)),
+            ("vendor", json!(vendor)),
             ("tasks_canceled", json!(agent.tasks_canceled)),
             (
                 "planned_tasks_returned",

@@ -376,11 +376,19 @@ fn describe(item: &Value) -> Option<String> {
         None => output::safe(item.as_str()?),
         Some("agent") => {
             let agent = output::safe(item["agent_name"].as_str().unwrap_or_default());
+            let vendor = item["vendor"]["name"]
+                .as_str()
+                .map(output::safe)
+                .filter(|name| !name.is_empty());
+            let label = match vendor {
+                Some(vendor) => format!("{agent} ({vendor})"),
+                None => agent,
+            };
             let work = work(item, ["loses it", "lose it"]);
             if work.is_empty() {
-                format!("{agent} disconnected")
+                format!("{label} disconnected")
             } else {
-                format!("{agent} disconnected: {work}")
+                format!("{label} disconnected: {work}")
             }
         }
         Some("private_tasks") => {
