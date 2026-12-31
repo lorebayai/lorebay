@@ -229,7 +229,7 @@ pub(super) async fn complete_knowledge_file(
     candidate: stored::Model,
     (reported_at, content, fence): (i64, Option<PreparedVersion>, Option<ExtractFence>),
 ) -> Result<Result<CompletedUpload, CompleteUploadError>, CompleteUploadError> {
-    let siblings = begin_knowledge_complete(write, caller, &candidate, fence).await?;
+    let (files, siblings) = begin_knowledge_complete(write, caller, &candidate, fence).await?;
     let access = knowledge_report_access(write, caller, &candidate).await;
     let (parent, row) = lock_knowledge_upload(write.transaction(), caller, &candidate).await?;
     if row.refused_at.is_some() {
@@ -267,7 +267,7 @@ pub(super) async fn complete_knowledge_file(
         caller,
         (parent, row),
         (reported_at, content, fence),
-        siblings,
+        (files, siblings),
     )
     .await?;
     Ok(Ok(CompletedUpload::Knowledge(Box::new(
@@ -280,7 +280,7 @@ async fn begin_knowledge_complete(
     caller: &Caller,
     candidate: &stored::Model,
     fence: Option<ExtractFence>,
-) -> Result<Vec<stored::Model>, CompleteUploadError> {
+) -> Result<(HashMap<Uuid, file::Model>, Vec<stored::Model>), CompleteUploadError> {
     check_store_owner_pub(caller, candidate)?;
     let space = candidate.space_id.to_string();
     if fence.is_none() {
@@ -363,7 +363,7 @@ async fn publish_call_files(
     caller: &Caller,
     (parent, row): (file::Model, stored::Model),
     current: (i64, PreparedVersion, Option<ExtractFence>),
-    siblings: Vec<stored::Model>,
+    (mut files, siblings): (HashMap<Uuid, file::Model>, Vec<stored::Model>),
 ) -> Result<(file::Model, stored::Model), CompleteUploadError> {
     if siblings.is_empty() {
         return Ok(publish_person_attachment(write, (parent, row), current).await?);
@@ -372,12 +372,9 @@ async fn publish_call_files(
     let mut answer = None;
     // Publishing each store settles its own Host reservation and creates its own preview jobs.
     for sibling in siblings {
-        let parent = file_parent(
-            write.transaction(),
-            (sibling.tenant_id, sibling.file_id),
-            None,
-        )
-        .await?;
+        let parent = files
+            .remove(&sibling.file_id)
+            .ok_or(AgentFileError::NotFound)?;
         let prepared = if sibling.id == row.id {
             current.take().ok_or(AgentFileError::StoreEnded)?
         } else {

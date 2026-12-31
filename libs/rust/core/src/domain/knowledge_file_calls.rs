@@ -18,7 +18,7 @@ use super::knowledge_input::KnowledgeFileChanges;
 use super::knowledge_rebase::EntrySnapshot;
 use super::knowledge_rules::check_rules_limit;
 use super::request_decide::database_now;
-use crate::entity::space_agent_file_version as version;
+use crate::entity::{space_agent_file as file, space_agent_file_version as version};
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, KnowledgeRepository, MemberRepository,
     RenderJobRepository,
@@ -234,10 +234,10 @@ pub(super) fn is_staged(row: &version::Model) -> bool {
 pub(super) async fn lock_call_rows(
     tx: &DatabaseTransaction,
     row: &version::Model,
-) -> Result<Vec<version::Model>, AgentFileError> {
+) -> Result<(HashMap<Uuid, file::Model>, Vec<version::Model>), AgentFileError> {
     let ids = call_stores(row)?;
     if ids.is_empty() {
-        return Ok(Vec::new());
+        return Ok((HashMap::new(), Vec::new()));
     }
     crate::lock_tenant_for_write(tx, &row.tenant_id.to_string())
         .await
@@ -267,20 +267,25 @@ pub(super) async fn lock_call_rows(
     {
         return Err(AgentFileError::NotFound);
     }
-    AgentFileRepository::builder()
+    let files = AgentFileRepository::builder()
         .connection(tx)
         .build()
         .lock_by_ids_asc(&candidates.iter().map(|row| row.file_id).collect::<Vec<_>>())
-        .await?;
+        .await?
+        .into_iter()
+        .map(|file| (file.id, file))
+        .collect();
     let mut rows: HashMap<_, _> = versions
         .lock_ids(ids.clone())
         .await?
         .into_iter()
         .map(|row| (row.id, row))
         .collect();
-    ids.into_iter()
+    let ordered = ids
+        .into_iter()
         .map(|id| rows.remove(&id).ok_or(AgentFileError::NotFound))
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((files, ordered))
 }
 
 pub(super) async fn stage_store(
@@ -316,7 +321,7 @@ pub(super) async fn end_knowledge_call_stores(
     refusal: (&str, Option<Value>),
     operation: WriteOperation,
 ) -> Result<bool, AgentFileError> {
-    let rows = lock_call_rows(write.transaction(), row).await?;
+    let (_, rows) = lock_call_rows(write.transaction(), row).await?;
     if rows.is_empty() {
         return Ok(false);
     }
