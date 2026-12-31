@@ -19,7 +19,7 @@ use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::request_decide::{HoldAction, settle_or_take_back, withdraw_offer_rows};
 use crate::domain::request_relays::{RelayAct, RelayContext, RelayTarget, relay_context};
 use crate::domain::request_routing::pass_goal_owner_requests;
-use crate::domain::space_access::AuthorizedSpace;
+use crate::domain::space_access::{AuthorizedSpace, WRITE_ROLES, check_space_membership};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{space_goal, space_person_request};
 use crate::operation::object_refs;
@@ -62,6 +62,34 @@ pub async fn offer_goal(
         None,
     )
     .await
+}
+
+/// Opens an Ownership offer inside an already-locked space write without taking new locks.
+pub(crate) async fn offer_goal_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal_id: Uuid,
+    to: Uuid,
+) -> Result<(), GoalError> {
+    let goal = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(&goal_id.to_string())
+        .await?
+        .ok_or(GoalError::NotFound)?;
+    let space = check_space_membership(
+        write.access(),
+        caller,
+        &goal.space_id.to_string(),
+        WRITE_ROLES,
+        false,
+    )
+    .await?;
+    let input = GoalOffer {
+        to: to.to_string(),
+        quote: None,
+    };
+    open_offer(write, caller, (&space, &goal), input).await
 }
 
 pub(super) fn require_offerer(

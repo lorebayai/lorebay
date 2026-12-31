@@ -55,6 +55,7 @@ pub(in crate::domain) use not_me_change::{
 };
 pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
 pub(in crate::domain) use offer::not_me_offer;
+pub(crate) use offer::offer_goal_in;
 pub use offer::{GoalAccept, GoalOffer, accept_goal, offer_goal};
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
