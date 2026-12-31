@@ -1382,25 +1382,6 @@ async fn agent_list_refuses_redirect_to_another_server() {
             json!({"items": [], "next_cursor": null}),
         )
         .await;
-    let race_space_id = Uuid::now_v7().to_string();
-    proxy
-        .server
-        .mount_json(
-            "GET",
-            &format!("{ns_path}/spaces/race-team/knowledge/K-1"),
-            200,
-            json!({"id": Uuid::now_v7(), "key": "K-1", "space": {"id": race_space_id}}),
-        )
-        .await;
-    proxy
-        .server
-        .mount_json(
-            "POST",
-            &format!("{ns_path}/spaces/{race_space_id}/knowledge/K-1/comments"),
-            201,
-            json!({"comment": {"number": 1}, "body": "Race"}),
-        )
-        .await;
     let trap = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = trap.local_addr().unwrap();
     let saved = proxy.server.credentials();
