@@ -655,11 +655,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
             return socket.write_all(&failed).await;
         }
     }
-    if is_request_answer(&headers) && take_fault(&state.fault, LOSE_REFUSED_ANSWER) {
-        state.fault.store(REFUSED_ANSWER_OUTCOME, Ordering::SeqCst);
-        return Ok(());
-    }
-    if is_task_not_me_write(&headers) && take_fault(&state.fault, DROP_TASK_NOT_ME) {
+    if drop_decision(&state, &headers) {
         return Ok(());
     }
     if headers.starts_with("GET ")
@@ -683,6 +679,14 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
         return Ok(());
     }
     write_response(&mut socket, &state, &headers, &response).await
+}
+
+fn drop_decision(state: &ProxyState, headers: &str) -> bool {
+    if is_request_answer(headers) && take_fault(&state.fault, LOSE_REFUSED_ANSWER) {
+        state.fault.store(REFUSED_ANSWER_OUTCOME, Ordering::SeqCst);
+        return true;
+    }
+    is_task_not_me_write(headers) && take_fault(&state.fault, DROP_TASK_NOT_ME)
 }
 
 fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
