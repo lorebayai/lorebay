@@ -19,6 +19,11 @@ overrides:
   # One copy, so that the provider and every component share one context.
   use-intl: "catalog:"
 
+hoistPattern:
+  # Keep Docusaurus's webpack out of .pnpm/node_modules, or Next's standalone trace copies it into @lorebay/app.
+  - "*"
+  - "!webpack"
+
 permissions:
   # Approving this skill makes pnpm rewrite the tracked links in .agents/skills and .claude/skills.
   "@ui-sdk/core":
