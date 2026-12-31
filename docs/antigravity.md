@@ -67,14 +67,21 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
   repository's entry unless an entry for a folder covers them. A conversation
   with no folder keeps its choice to itself.
 - While the agent uses tools, the tasks it holds are renewed at most once every
-  5 minutes, without delaying a tool.
+  sixth of the server's `tasks.claim_lease` (5 minutes by default), without
+  delaying a tool.
 - A stop is held when a task the session works on has no checkpoint, once per
-  task every 30 minutes.
+  task every `agents.advanced.hook.reminder_every` (30 minutes by default).
 - A hook gives Lorebay requests a 5-second budget, within its 10-second limit.
-  After a timeout it makes no call for 60 seconds, and the agent works on.
+  After a timeout or failed call it makes no call for
+  `agents.advanced.hook.pause_after_failure` (60 seconds by default), and the
+  agent works on.
 - A `lorebay` command the agent runs in a shell outside `agy`'s sandbox acts as
   the agent, a subagent's included. There, in a new conversation with no
   `lorebay` connection, it refuses rather than running as you.
+
+The plugin reads its renewal, reminder and pause intervals from the server's
+discovery limits and refreshes them every `agents.advanced.hook.refresh_every`
+(1 hour by default; see [configuration.md](configuration.md)).
 
 `agy` runs no session start when a conversation is resumed or compacted. If the
 agent doesn't fetch it then, ask it to call `get_session_start`.
