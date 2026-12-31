@@ -125,6 +125,12 @@ export interface KnowledgeViewProps extends SceneNavigation {
   versionCount?: number;
   entryComments?: { entryId: string; record: RecordComments };
   entryActions?: readonly { id: string; label: string; disabled?: boolean }[];
+  role?: "owner" | "admin" | "contributor" | "viewer" | null;
+  liveEntry?: boolean;
+  markPending?: boolean;
+  onMarkUpToDate?: (entry: Entry) => void;
+  onReviewDate?: (entry: Entry) => void;
+  onNotMeMark?: (entry: Entry, mark: string) => void;
   pin?: RecordPinControls;
   readOnlyNotice?: React.ReactNode;
   spaceBanner?: React.ReactNode;
@@ -672,6 +678,14 @@ function KnowledgeLibrary(
           ),
           spaceName,
           canFix: canFix && canWrite,
+          canEdit: canEdit && canWrite,
+          canWrite,
+          liveEntry: props.liveEntry ?? true,
+          role: props.role,
+          onMarkUpToDate: props.onMarkUpToDate,
+          onReviewDate: props.onReviewDate,
+          onNotMeMark: props.onNotMeMark,
+          markPending: props.markPending,
           provenanceOpen: props.provenanceOpen,
         }}
       />

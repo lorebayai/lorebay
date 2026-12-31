@@ -185,19 +185,20 @@ export {
   type AuditLogExportProps,
 } from "./people/audit-log/audit-log-export";
 export {
-  AuditLogPager,
   AuditLogView,
-  type AuditLogPagerProps,
   type AuditLogViewProps,
 } from "./people/audit-log/audit-log-view";
 export type {
   AuditActorRecord,
   AuditAgent,
+  AuditAgentTarget,
+  AuditDayGroup,
   AuditEvent,
   AuditFilterChoice,
   AuditFilters,
   AuditHidden,
   AuditPerson,
+  AuditSpace,
   AuditTarget,
 } from "./people/audit-log/model";
 export {

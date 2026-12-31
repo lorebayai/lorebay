@@ -14,6 +14,14 @@ use super::{Ledger, record, text};
 pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ask-sponsor",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/offer",
     ),
     (
@@ -27,6 +35,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
     ),
     (
         "DELETE",
@@ -43,6 +55,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
+    ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline",
     ),
     (
         "GET",
@@ -71,6 +87,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/drop",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/make-standing",
     ),
     (
         "POST",
@@ -310,6 +330,30 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/read-back",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/correct",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline",
+    ),
     ("GET", "/v1/namespaces/{namespace}/requests"),
     ("GET", "/v1/namespaces/{namespace}/requests/{request}"),
     ("GET", "/v1/namespaces/{namespace}/spaces"),
@@ -355,6 +399,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/versions/{version}",
+    ),
+    (
+        "DELETE",
+        "/v1/namespaces/{namespace}/spaces/{space}/files/versions",
     ),
     ("GET", "/v1/namespaces/{namespace}/spaces/{space}/knowledge"),
     (
@@ -423,6 +471,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ("POST", "/v1/namespaces/{namespace}/agents/{agent}/decline"),
     (
         "POST",
+        "/v1/namespaces/{namespace}/write-keys/{write_key}/outcome",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/sign-ins/current/claim-renewals",
     ),
     (
@@ -456,6 +508,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/attach",
     ),
     (
         "POST",
@@ -685,6 +741,7 @@ pub struct Target {
     pub agent: TokenHandle,
     pub space: Value,
     pub task: Value,
+    pub suggestion: Value,
     pub entry: Value,
     pub goal: Value,
     pub request: Value,
@@ -720,8 +777,16 @@ impl Target {
             .replace("{sign_in}", &self.sign_in_id)
             .replace("{cli_sign_in}", "019b0200-0000-7000-8000-000000000099")
             .replace("{export}", "019b0200-0000-7000-8000-000000000099")
+            .replace("{write_key}", "019b0200-0000-7000-8000-000000000099")
             .replace("{update}", "up_7k2m")
-            .replace("{suggestion}", "setup_line")
+            .replace(
+                "{suggestion}",
+                if template.contains("/home/suggestions/") {
+                    "setup_line"
+                } else {
+                    text(&self.suggestion, "key")?
+                },
+            )
             .replace("{view}", "live_view"))
     }
 
@@ -803,19 +868,11 @@ pub(super) async fn provision_named(
         namespace.slug,
         text(&space, "slug")?
     );
-    let entry = created(server.request(Method::POST, &format!("{base}/knowledge"), Some(&owner.browser))
-        .json(&json!({"path":"private.md", "summary":"private knowledge", "content":"tenant-private-marker"})).send().await?).await?;
-    let request = tool(
-        server,
-        namespace,
-        &agent,
-        "propose_knowledge",
-        json!({"rationale":"Improve the guide","task_id":task["task_id"], "action":"create", "path":"proposed.md",
-            "summary":"private proposal", "content":"tenant-private-marker"}),
-    )
-    .await?;
+    let (entry, request) =
+        provision_knowledge(server, (owner, namespace, &agent), &base, &task).await?;
     let goal = provision_goal(server, &owner.browser, &base).await?;
     let (file, store) = provision_files(server, namespace, &agent, &task).await?;
+    let suggestion = provision_suggestion(server, owner, &base, &task).await?;
     let agent_id = text(&joined["agent"], "id")?;
     let (person_id, sign_in_id) = identifiers(server, owner, namespace, agent_id).await?;
     let target = Target::builder()
@@ -824,6 +881,7 @@ pub(super) async fn provision_named(
         .agent(agent)
         .space(space)
         .task(task)
+        .suggestion(suggestion)
         .entry(entry)
         .goal(goal)
         .request(request)
@@ -844,6 +902,52 @@ pub(super) async fn provision_named(
     )
     .await?;
     Ok(target)
+}
+
+async fn provision_knowledge(
+    server: &RunningServer,
+    (owner, namespace, agent): (&PersonHandle, &OrgHandle, &TokenHandle),
+    base: &str,
+    task: &Value,
+) -> Result<(Value, Value)> {
+    let entry = created(
+        server
+            .request(Method::POST, &format!("{base}/knowledge"), Some(&owner.browser))
+            .json(&json!({"path":"private.md", "summary":"private knowledge", "content":"tenant-private-marker"}))
+            .send()
+            .await?,
+    )
+    .await?;
+    let request = tool(
+        server,
+        namespace,
+        agent,
+        "propose_knowledge",
+        json!({"rationale":"Improve the guide","task_id":task["task_id"], "action":"create", "path":"proposed.md",
+            "summary":"private proposal", "content":"tenant-private-marker"}),
+    )
+    .await?;
+    Ok((entry, request))
+}
+
+async fn provision_suggestion(
+    server: &RunningServer,
+    owner: &PersonHandle,
+    base: &str,
+    task: &Value,
+) -> Result<Value> {
+    created(
+        server
+            .request(
+                Method::POST,
+                &format!("{base}/tasks/{}/suggestions", text(task, "key")?),
+                Some(&owner.browser),
+            )
+            .json(&json!({"words":"tenant-private-marker"}))
+            .send()
+            .await?,
+    )
+    .await
 }
 
 async fn seed_comments(server: &RunningServer, target: &Target) -> Result<()> {
@@ -917,6 +1021,9 @@ async fn check_route<'a>(
     }
     if template.ends_with("/search") {
         path.push_str("?q=Private");
+    }
+    if template.ends_with("/files/versions") {
+        path.push_str("?superseded=true");
     }
     if template.ends_with("/files/{file}/compare") {
         path.push_str("?from=1&to=1");
@@ -1037,12 +1144,18 @@ fn namespace_payload(
     template: &str,
     target: &Target,
 ) -> reqwest::RequestBuilder {
-    if template.ends_with("/files/{file}/versions/{version}") {
+    if template.ends_with("/files/versions") {
+        request.json(&json!({"reason":"foreign trim", "confirm":true, "plan":"019b0200-0000-7000-8000-000000000099"}))
+    } else if template.ends_with("/files/{file}/versions/{version}") {
         request.json(&json!({"reason":"foreign delete", "confirm":true}))
     } else if template.ends_with("/files/{file}/upload") {
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())
+    } else if template.ends_with("/suggestions/{suggestion}/read-back") {
+        request.json(&json!({"as":"Restate the suggestion"}))
+    } else if template.ends_with("/suggestions/{suggestion}/correct") {
+        request.json(&json!({"words":"Clarify the first step"}))
     } else if *method == Method::POST && template.ends_with("/suggestions") {
         request.json(&json!({"words":"Consider a smaller change"}))
     } else if *method == Method::POST && template.ends_with("/exports") {
@@ -1057,6 +1170,8 @@ fn namespace_payload(
         && (template.ends_with("/ok") || template.ends_with("/decline"))
     {
         request.json(&json!({"space":target.space["id"]}))
+    } else if template.ends_with("/knowledge/{entry}/attach") {
+        request.json(&json!({"version":1,"name":"evidence.txt","size":1}))
     } else if template.ends_with("/knowledge/{entry}/not-me") {
         request.json(&json!({"version":1}))
     } else if template.ends_with("/not-me") {
@@ -1115,6 +1230,8 @@ fn namespace_payload(
         request.json(&round_body())
     } else if *method == Method::POST && template.ends_with("/goals/propose") {
         request.json(&proposal_body())
+    } else if *method == Method::POST && template.ends_with("/goals/{goal}/edit-review") {
+        request.json(&json!({"request":target.request["key"],"version":1}))
     } else if *method == Method::POST && template.ends_with("/goals/{goal}/changes") {
         request.json(&json!({"version":1,"title":"Updated launch","rationale":"The scope changed"}))
     } else if *method == Method::POST
@@ -1130,10 +1247,14 @@ fn namespace_payload(
         request.json(&json!({"target":target.entry["key"]}))
     } else if *method == Method::POST && template.ends_with("/pins/{record}/move") {
         request.json(&json!({"place":1}))
+    } else if template.ends_with("/goals/{goal}/ask-sponsor") {
+        request.json(&json!({"agent":target.agent_id,"words":"Is work continuing?"}))
     } else if template.ends_with("/ask-sponsor") {
         request.json(&json!({"words":"Is work continuing?"}))
     } else if template.ends_with("/comments/{comment}/text") {
         request.json(&json!({"confirm":true}))
+    } else if template.ends_with("/write-keys/{write_key}/outcome") {
+        request
     } else if template.contains("/comments") && matches!(*method, Method::POST | Method::PATCH) {
         request.json(&json!({"body":"Review the foreign record."}))
     } else if matches!(*method, Method::POST | Method::PATCH | Method::PUT) {

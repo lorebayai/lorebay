@@ -11,9 +11,7 @@ use super::{GoalError, words};
 use crate::domain::people::people_with_former;
 use crate::domain::request_reads::conceals_request_details;
 use crate::entity::{space_goal, space_goal_period, space_goal_pursuit, space_goal_terms};
-use crate::repository::{
-    GoalPeriodRepository, GoalPursuitRepository, GoalTermsRepository, unique_uuids,
-};
+use crate::repository::{GoalTermsRepository, unique_uuids};
 use crate::{Caller, LibraryState};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -54,6 +52,7 @@ pub(super) async fn load(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
     goals: &[space_goal::Model],
     inputs: &RuleInputs,
+    now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
     if goals.is_empty() {
         return Ok(HashMap::new());
@@ -68,7 +67,7 @@ pub(super) async fn load(
                 .collect::<Vec<_>>(),
         )
         .await?;
-    load_with_terms((tx, state, caller), goals, inputs, &terms).await
+    load_with_terms((tx, state, caller), goals, inputs, &terms, now).await
 }
 
 pub(super) async fn load_with_terms(
@@ -76,18 +75,11 @@ pub(super) async fn load_with_terms(
     goals: &[space_goal::Model],
     inputs: &RuleInputs,
     terms: &[space_goal_terms::Model],
+    now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, HealthRead>, GoalError> {
     let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
-    let periods = GoalPeriodRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goals(&ids)
-        .await?;
-    let pursuits = GoalPursuitRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_for(&ids)
-        .await?;
+    let periods = super::periods::health_rows(tx, &ids, now).await?;
+    let pursuits = super::pursuit::latest_at(tx, &ids, now).await?;
     let (agents, people) = reason_names((tx, state, caller), goals, (&pursuits, inputs)).await?;
     let redacted = match caller {
         Some(caller) => conceals_request_details(state, tx, caller).await?,
@@ -112,10 +104,10 @@ pub(super) async fn load_with_terms(
             pursuit,
             agent,
             people: &people,
-            now: state.read_time(),
+            now,
             redacted,
         };
-        let ready = ready_at(&periods, goal, state.read_time());
+        let ready = ready_at(&periods, goal, now);
         let reasons = render_reasons(&context, &state.settings().core.tasks)?;
         reads.insert(goal.id, HealthRead { ready, reasons });
     }

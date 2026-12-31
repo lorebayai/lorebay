@@ -81,6 +81,7 @@ const goalCheck = z.object({
     .nullable(),
   state: z.string(),
   state_line: z.string(),
+  state_finding: z.string().nullable(),
   reset: z.string().nullable(),
   findings: z.array(goalFinding),
 });

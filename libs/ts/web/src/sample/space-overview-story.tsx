@@ -1636,6 +1636,7 @@ function OverviewStory({
                   ...request,
                   answerVersion: request.answerVersion ?? 1,
                   hold: {
+                    id: "01940000-0000-7000-8000-000000000001",
                     state: "held",
                     optionId: held.optionId,
                     optionLabel: held.outcome.answer,

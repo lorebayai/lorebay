@@ -12,8 +12,8 @@ use uuid::Uuid;
 
 use crate::addressing::{Space, is_knowledge_key, resolve_sign_in};
 use crate::args::{
-    ContentOptions, DeclineReason, KnowledgeApprovalChanges, KnowledgeChanges, OutputMode, Page,
-    PersonRequestCommand, PersonRequestStatus,
+    ContentOptions, DeclineReason, GoalEditOptions, KnowledgeApprovalChanges, KnowledgeChanges,
+    OutputMode, Page, PersonRequestCommand, PersonRequestStatus,
 };
 use crate::constants::{
     AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
@@ -63,6 +63,7 @@ pub(super) async fn run(
     command: PersonRequestCommand,
     store: &Store,
     mode: OutputMode,
+    matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Accept {
@@ -77,6 +78,7 @@ pub(super) async fn run(
             option,
         } => answer(store, (space, person_request), (text, option)).await,
         PersonRequestCommand::Approve {
+            edit,
             space,
             person_request,
             no_wait,
@@ -88,8 +90,8 @@ pub(super) async fn run(
                 store,
                 (space, person_request),
                 (version.as_deref(), hash.as_deref()),
-                no_wait,
-                (mode, changes),
+                (no_wait, mode, changes),
+                (&edit, subcommand_matches(matches)?),
             )
             .await
         }
@@ -118,16 +120,38 @@ pub(super) async fn run(
             ..
         } => list(store, &space, page, (status, keyword)).await,
         PersonRequestCommand::List { page, .. } => waiting_on_you(store, page, mode).await,
-        other => run_rest(other, store, mode).await,
+        other => run_rest(other, store, mode, matches).await,
     }
+}
+
+async fn acknowledge(
+    store: &Store,
+    (space, reference): (Option<String>, String),
+    (by, quote): (String, Option<String>),
+) -> Result<Outcome> {
+    let (space, goal, id) = asked_goal(
+        store,
+        space.as_deref(),
+        &reference,
+        ("blocked_goal", "acknowledge"),
+    )
+    .await?;
+    goals::acknowledge((&space, &goal), (Some(&id), &by, quote.as_deref())).await
 }
 
 async fn run_rest(
     command: PersonRequestCommand,
     store: &Store,
     mode: OutputMode,
+    matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::Ack {
+            space,
+            person_request,
+            by,
+            quote,
+        } => acknowledge(store, (space, person_request), (by, quote)).await,
         PersonRequestCommand::NotMe {
             space,
             person_request,
@@ -177,11 +201,15 @@ async fn run_rest(
             space,
             person_request,
         } => withdraw(store, space.as_deref(), &person_request).await,
-        other => run_proposal_write(other, store).await,
+        other => run_proposal_write(other, store, matches).await,
     }
 }
 
-async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Result<Outcome> {
+async fn run_proposal_write(
+    command: PersonRequestCommand,
+    store: &Store,
+    matches: &clap::ArgMatches,
+) -> Result<Outcome> {
     match command {
         PersonRequestCommand::Change {
             space,
@@ -214,6 +242,7 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             rationale,
         } => delete(store, (space, entry), version, rationale).await,
         PersonRequestCommand::Revise {
+            edit,
             space,
             person_request,
             proposal_id,
@@ -223,13 +252,22 @@ async fn run_proposal_write(command: PersonRequestCommand, store: &Store) -> Res
             revise(
                 store,
                 (space, person_request),
-                &proposal_id,
+                proposal_id.as_deref(),
                 (changes, rationale),
+                (&edit, subcommand_matches(matches)?),
             )
             .await
         }
         _ => Err(Failure::Usage("Unexpected request subcommand.".into())),
     }
+}
+
+fn subcommand_matches(matches: &clap::ArgMatches) -> Result<&clap::ArgMatches> {
+    matches
+        .subcommand_matches("request")
+        .and_then(|m| m.subcommand())
+        .map(|(_, m)| m)
+        .ok_or_else(invalid_response)
 }
 
 /// Where a request is served: in its space, or by ID in the signed-in namespace.
@@ -331,23 +369,8 @@ async fn decline(
         Some(current) => current,
         None => place.read(&key).await?,
     };
-    if current["target"]["kind"] == "goal" && current["kind"] == "ownership" {
-        let goal = current["target"]["id"]
-            .as_str()
-            .ok_or_else(invalid_response)?;
-        let RequestPlace::Space(space) = place else {
-            return Err(invalid_response());
-        };
-        let reason = input["text"]
-            .as_str()
-            .or_else(|| input["reason"].as_str())
-            .unwrap_or_default();
-        return goals::block_action(
-            (&space, goal),
-            "decline",
-            json!({"request":current["id"],"reason":reason}),
-        )
-        .await;
+    if let Some(outcome) = decline_goal_request(&place, &current, &input).await? {
+        return Ok(outcome);
     }
     if let (RequestPlace::Space(space), Some(duplicate_of)) =
         (&place, input["duplicate_of"].as_str().map(str::to_owned))
@@ -357,31 +380,61 @@ async fn decline(
                 .await?;
         input["duplicate_of"] = json!(resolved);
     }
-    if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
-        let goal = current["target"]["id"]
-            .as_str()
-            .ok_or_else(|| Failure::local(CLI_USAGE, "The request names no goal."))?;
-        let RequestPlace::Space(space) = place else {
-            return Err(Failure::local(CLI_USAGE, "The goal has no space."));
-        };
-        let reason = input["text"]
-            .as_str()
-            .or_else(|| input["reason"].as_str())
-            .filter(|text| !text.trim().is_empty())
-            .ok_or_else(|| Failure::local(CLI_USAGE, "Give a decline reason with --text."))?;
-        return goals::decide_proposal(
-            (&space, goal),
-            current["id"].as_str(),
-            (
-                "decline",
-                current["target"]["version"].as_i64(),
-                Some(reason),
-                None,
-            ),
-        )
-        .await;
-    }
     decide_request(store, (&place, &key), "decline", input, Some(current)).await
+}
+
+async fn decline_goal_request(
+    place: &RequestPlace,
+    current: &Value,
+    input: &Value,
+) -> Result<Option<Outcome>> {
+    if current["target"]["kind"] != "goal" {
+        return Ok(None);
+    }
+    let reason = input["text"].as_str().or_else(|| input["reason"].as_str());
+    match current["kind"].as_str() {
+        Some("ownership") => {
+            let goal = current["target"]["id"]
+                .as_str()
+                .ok_or_else(invalid_response)?;
+            let RequestPlace::Space(space) = place else {
+                return Err(invalid_response());
+            };
+            goals::block_action(
+                (space, goal),
+                "decline",
+                json!({"request": current["id"], "reason": reason.unwrap_or_default()}),
+            )
+            .await
+            .map(Some)
+        }
+        Some("proposal") => {
+            let goal = current["target"]["id"]
+                .as_str()
+                .ok_or_else(|| Failure::local(CLI_USAGE, "The request names no goal."))?;
+            let RequestPlace::Space(space) = place else {
+                return Err(Failure::local(CLI_USAGE, "The goal has no space."));
+            };
+            let reason = reason
+                .filter(|text| !text.trim().is_empty())
+                .ok_or_else(|| Failure::local(CLI_USAGE, "Give a decline reason with --text."))?;
+            goals::decide_proposal(
+                (space, goal),
+                current["id"].as_str(),
+                (
+                    "decline",
+                    current["target"]["version"].as_i64(),
+                    Some(reason),
+                    None,
+                    false,
+                ),
+                None,
+            )
+            .await
+            .map(Some)
+        }
+        _ => Ok(None),
+    }
 }
 
 async fn confirm_asked(
@@ -482,16 +535,12 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
         ("Requested by", "requested_by"),
         ("Source task", "from_task_key"),
         ("Created at", "created_at"),
-        ("Decided by", "decided_by"),
-        ("Decided at", "decided_at"),
-        ("Decisions", "decisions"),
     ]
     .into_iter()
-    .filter(|(_, field)| show_request_field(body, field))
+    .filter(|(_, field)| *field != "waits_on" || body["status"] == "pending")
     .map(|(label, field)| {
         let value = match field {
             "key" => request_label(body).unwrap_or_default().to_owned(),
-            "decisions" => decision_line(body, unapprovable),
             _ => person_request_field(body, field),
         };
         Field::SingleLine(label, value)
@@ -499,6 +548,13 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     .collect::<Vec<_>>();
     let words = space_field(body).into_iter().chain(words_fields(body));
     values.splice(1..1, words);
+    values.extend(decision_fields(body));
+    if body["proposals"][0].is_null() {
+        values.push(Field::SingleLine(
+            "Decisions",
+            decision_line(body, unapprovable),
+        ));
+    }
     values.extend(assignment_fields(body));
     values.extend(answer_fields(body).chain(taken_back_fields(body)));
     for proposal in body["proposals"].as_array().into_iter().flatten() {
@@ -521,12 +577,32 @@ pub(super) fn request_outcome(response: Value) -> Outcome {
     Outcome::new(response, Fields::builder().values(values).build())
 }
 
-fn show_request_field(body: &Value, field: &str) -> bool {
-    match field {
-        "decisions" => body["proposals"][0].is_null(),
-        "waits_on" => body["status"] == "pending",
-        _ => true,
-    }
+fn decision_fields(record: &Value) -> impl Iterator<Item = Field> {
+    let status = record["status"].as_str();
+    let (actor, time) = match status {
+        Some("withdrawn") => (
+            record["decided_by"].as_str().map(|_| "Withdrawn by"),
+            "Withdrawn at",
+        ),
+        Some("stale") => (None, "Closed at"),
+        _ => (Some("Decided by"), "Decided at"),
+    };
+    let reason = match status {
+        Some("withdrawn" | "stale") if special_status(record).is_none() => record["reason"]
+            .as_str()
+            .filter(|reason| !reason.trim().is_empty()),
+        _ => None,
+    };
+    [
+        actor.map(|label| Field::SingleLine(label, person_request_field(record, "decided_by"))),
+        Some(Field::SingleLine(
+            time,
+            person_request_field(record, "decided_at"),
+        )),
+        reason.map(|reason| Field::Multiline("Reason", multiline_indent(reason))),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 fn answer_fields(request: &Value) -> impl Iterator<Item = Field> {
@@ -672,8 +748,9 @@ async fn delete(
 async fn revise(
     store: &Store,
     (supplied, person_request): (Option<String>, String),
-    proposal_id: &str,
+    proposal_id: Option<&str>,
     (changes, rationale): (KnowledgeChanges, Option<String>),
+    (edit, matches): (&GoalEditOptions, &clap::ArgMatches),
 ) -> Result<Outcome> {
     let named = records::named(
         store,
@@ -686,7 +763,13 @@ async fn revise(
     let (space, key) =
         Space::item(store, named.space.as_deref(), &named.item, REQUEST_GROUP).await?;
     let (mut fields, digest) = content::knowledge_fields(changes)?;
-    fields.insert("proposal_id".into(), json!(proposal_id));
+    if let Some(proposal_id) = proposal_id {
+        fields.insert("proposal_id".into(), json!(proposal_id));
+    }
+    if let Some(mut edit) = goals::edit_body(&space, edit, matches).await? {
+        goals::mark_proposal(&mut edit);
+        fields.extend(edit.as_object().ok_or_else(invalid_response)?.clone());
+    }
     if let Some(rationale) = rationale {
         fields.insert("rationale".into(), json!(rationale));
     }
@@ -1076,7 +1159,10 @@ fn person_request_field(request: &Value, field: &str) -> String {
         ),
         "waits_on" if request["status"] != "pending" => "Nobody".to_owned(),
         "waits_on" if request["waits_on"].is_null() => "Unassigned".to_owned(),
-        "waits_on" => display_value(&request["waits_on"]["name"]),
+        "waits_on" => person_name(
+            &request["waits_on"]["name"],
+            request["waits_on"]["former"] == true,
+        ),
         // Core records an agent's revision under its sponsor too.
         "revised_by" if request["reviser_agent_name"].is_string() => {
             display_value(&request["reviser_agent_name"])
@@ -1241,21 +1327,33 @@ fn proposal_rationale(proposal: &Value) -> String {
         .unwrap_or_default()
 }
 
+fn hand_off_person(person: &Value) -> String {
+    if person.is_null() {
+        "Unassigned".to_owned()
+    } else {
+        person_name(&person["name"], person["former"] == true)
+    }
+}
+
 fn assignment_fields(request: &Value) -> Vec<Field> {
-    request["assignments"]
+    let items = request["hand_offs"]
         .as_array()
+        .filter(|list| !list.is_empty())
+        .or_else(|| request["assignments"].as_array());
+    items
         .into_iter()
         .flatten()
-        .map(|assignment| {
-            let from = assignment["from"]["name"].as_str().unwrap_or("Unassigned");
-            let to = assignment["to"]["name"].as_str().unwrap_or("Unassigned");
+        .map(|entry| {
+            let from = hand_off_person(&entry["from"]);
+            let to = hand_off_person(&entry["to"]);
+            let reason = if entry["reason"].is_string() {
+                display_value(&entry["reason"])
+            } else {
+                display_value(&entry["cause"])
+            };
             Field::SingleLine(
                 "Assignment",
-                format!(
-                    "{from} -> {to}: {} at {}",
-                    display_value(&assignment["cause"]),
-                    display_time(&assignment["at"])
-                ),
+                format!("{from} -> {to}: {reason} at {}", display_time(&entry["at"])),
             )
         })
         .collect()
@@ -1504,8 +1602,8 @@ async fn approve(
     store: &Store,
     (supplied, key): (Option<String>, String),
     review: (Option<&str>, Option<&str>),
-    no_wait: bool,
-    (mode, changes): (OutputMode, KnowledgeApprovalChanges),
+    (no_wait, mode, changes): (bool, OutputMode, KnowledgeApprovalChanges),
+    (edit, matches): (&GoalEditOptions, &clap::ArgMatches),
 ) -> Result<Outcome> {
     let named = records::named(store, supplied.as_deref(), &key, RecordKind::Request).await?;
     let store = &named.store;
@@ -1514,6 +1612,13 @@ async fn approve(
         Some(current) => current,
         None => place.read(&key).await?,
     };
+    if edit != &GoalEditOptions::default()
+        && !(current["target"]["kind"] == "goal" && current["kind"] == "proposal")
+    {
+        return Err(Failure::Usage(
+            "Goal edit flags apply only to goal proposals.".into(),
+        ));
+    }
     if changes.has_edits() {
         return approve_with_edits((&place, &key), current, review, changes, (no_wait, mode)).await;
     }
@@ -1532,7 +1637,14 @@ async fn approve(
         return goals::decide_proposal(
             (&space, goal),
             current["id"].as_str(),
-            ("approve", current["target"]["version"].as_i64(), None, None),
+            (
+                "approve",
+                current["target"]["version"].as_i64(),
+                None,
+                None,
+                no_wait,
+            ),
+            goals::edit_body(&space, edit, matches).await?,
         )
         .await;
     }
@@ -2052,10 +2164,16 @@ fn receipt_line(body: &Value, action: &str) -> String {
         return say.to_owned();
     }
     let verb = match body["resolution"]["decision"].as_str() {
-        Some("ok_agent") => "approved",
+        Some("approve_goal" | "ok_agent") => "approved",
         Some("confirm_goal") => "confirmed",
         Some("not_yet_goal") => "answered not yet",
-        Some("decline_agent") => "declined",
+        Some("decline_goal")
+            if body["asker"]["kind"] == "person"
+                || body["resolution"]["outcome"] == "Dismissed" =>
+        {
+            "dismissed"
+        }
+        Some("decline_agent" | "decline_goal") => "declined",
         Some("decline_request") if body["kind"] == "question" => "dismissed",
         _ => match action {
             "answer" => "answered",
@@ -2090,7 +2208,11 @@ fn receipt_line(body: &Value, action: &str) -> String {
         }
         line.push_str(&format!(" · {at}"));
     }
-    if (matches!(action, "answer" | "decline") || resolution["decision"] == "not_yet_goal")
+    if (matches!(action, "answer" | "decline")
+        || matches!(
+            resolution["decision"].as_str(),
+            Some("not_yet_goal" | "decline_goal")
+        ))
         && let Some(reason) = reason.filter(|text| !text.is_empty())
     {
         line.push_str(&format!(": {reason}"));
@@ -2098,7 +2220,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
     line
 }
 
-/// One change's receipt: its request may stay open, and records its last decision's channel alone.
+/// One change's receipt, even while its request stays open.
 fn change_receipt(body: &Value, change: &Value) -> String {
     let verb = match change["status"].as_str() {
         Some("approved") => "approved",
@@ -2117,7 +2239,15 @@ fn change_receipt(body: &Value, change: &Value) -> String {
             .into_iter()
             .flatten()
             .any(|other| other["decided_at"].as_str().is_some_and(|other| other > at));
-        if !decided_since && let Some(channel) = body["resolution"]["channel"].as_str() {
+        let channel = change["relayed"]["channel"]
+            .as_str()
+            .or_else(|| change["channel"].as_str())
+            .or_else(|| {
+                (!decided_since)
+                    .then(|| body["resolution"]["channel"].as_str())
+                    .flatten()
+            });
+        if let Some(channel) = channel.filter(|channel| !channel.is_empty()) {
             append_channel(&mut line, channel);
         }
         line.push_str(&format!(" · {time}"));
@@ -2147,7 +2277,7 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
     if proposal["erased"].is_object() {
         return erased_proposal_fields(proposal);
     }
-    [
+    let mut fields: Vec<_> = [
         ("Proposal", "id"),
         ("Action", "action"),
         ("Status", "status"),
@@ -2169,27 +2299,11 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
         ("Rationale", "rationale"),
         ("Revised by", "revised_by"),
         ("Revised at", "revised_at"),
-        ("Decided by", "decided_by"),
-        ("Decided at", "decided_at"),
-        ("Decline reason", "reject_reason"),
-        ("Decisions", "decisions"),
     ]
     .into_iter()
     .filter(|(_, field)| *field != "new_rule" || !proposal["new_rule"].is_null())
     .flat_map(|(label, field)| {
-        let value = match field {
-            "decisions" => {
-                let decisions = decision_line(proposal, unapprovable);
-                if decisions.is_empty() {
-                    return [None, None];
-                }
-                format!(
-                    "{}: {decisions}",
-                    display_value(&proposal["proposed_title"])
-                )
-            }
-            _ => person_request_field(proposal, field),
-        };
+        let value = person_request_field(proposal, field);
         if field == "new_content" {
             let content = Field::Multiline(label, multiline_indent(&value));
             [Some(content), change_field(words, proposal)]
@@ -2198,7 +2312,43 @@ fn proposal_fields(words: &Value, proposal: &Value, unapprovable: bool) -> Vec<F
         }
     })
     .flatten()
-    .collect()
+    .collect();
+    fields.extend(decision_fields(proposal));
+    fields.extend(proposal_channel_fields(proposal));
+    fields.push(Field::SingleLine(
+        "Decline reason",
+        person_request_field(proposal, "reject_reason"),
+    ));
+    let decisions = decision_line(proposal, unapprovable);
+    if !decisions.is_empty() {
+        let title = display_value(&proposal["proposed_title"]);
+        fields.push(Field::SingleLine(
+            "Decisions",
+            format!("{title}: {decisions}"),
+        ));
+    }
+    fields
+}
+
+fn proposal_channel_fields(proposal: &Value) -> impl Iterator<Item = Field> {
+    let relayed = &proposal["relayed"];
+    let channel = relayed["channel"]
+        .as_str()
+        .or_else(|| proposal["channel"].as_str());
+    let taken_back = proposal["taken_back_by"].as_str();
+    [
+        channel.map(|text| Field::SingleLine("Channel", one_line(text.to_owned()))),
+        relayed["relay"]["quote"]
+            .as_str()
+            .map(|text| Field::Multiline("Quoted words", multiline_indent(text))),
+        relayed["not_me_command"]
+            .as_str()
+            .map(|text| Field::SingleLine("Not me", one_line(text.to_owned()))),
+        taken_back
+            .map(|name| Field::SingleLine("Taken back", one_line(format!("by {name} (Not me)")))),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 fn erased_proposal(proposal: &Value) -> String {
@@ -2215,11 +2365,13 @@ fn erased_proposal_fields(proposal: &Value) -> Vec<Field> {
             ("Action", "action"),
             ("Status", "status"),
             ("Submitting agent", "requester_agent_name"),
-            ("Decided by", "decided_by"),
-            ("Decided at", "decided_at"),
-            ("Decline reason", "reject_reason"),
         ]
         .map(|(label, field)| Field::SingleLine(label, person_request_field(proposal, field))),
     );
+    fields.extend(decision_fields(proposal));
+    fields.push(Field::SingleLine(
+        "Decline reason",
+        person_request_field(proposal, "reject_reason"),
+    ));
     fields
 }

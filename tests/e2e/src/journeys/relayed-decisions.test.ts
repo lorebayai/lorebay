@@ -63,6 +63,7 @@ test("web/catch-up/inbox: Recorded by agents filter, agent links, reload, and No
     const agentUrl = new URL(`/agents/${encodeURIComponent("Relay")}`, web);
     agentUrl.searchParams.set("namespace", org.slug);
     await tab.goto(agentUrl.href);
+    await tab.getByRole("button", { name: "Details" }).click();
     await expect(
       tab.getByRole("link", { name: "Recorded by Relay", exact: true }),
     ).toHaveAttribute("href", relayedQuery);

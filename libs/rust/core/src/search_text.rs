@@ -22,6 +22,9 @@ pub(crate) fn folded_text<'a>(fields: impl IntoIterator<Item = Option<&'a str>>)
 /// Text as filters and lists compare it: case, accents, typed variants and invisible
 /// characters don't count. Punctuation and spaces stay.
 pub fn fold_letters(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
     let composed = text
         .nfkd()
         .filter(|&character| !is_optional_mark(character) && !is_invisible(character))

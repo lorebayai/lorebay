@@ -69,6 +69,8 @@ impl AgentSignInTimers {
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AuthState {
+    #[builder(default = None)]
+    pub org_objectors: Option<crate::OrgObjectorsHook>,
     pub org_tenant: OrgTenant,
     pub database: Database,
     pub library: LibraryState,
@@ -114,6 +116,7 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
     let identity = parts.get::<Arc<Identity>>().context("missing Identity")?;
     let database_account_library = parts.get::<Arc<LibraryState>>();
     Ok(AuthState::builder()
+        .org_objectors(parts.get::<crate::OrgObjectorsHook>())
         .org_tenant(parts.get::<OrgTenant>().context("missing OrgTenant")?)
         .database(parts.get::<Database>().context("missing Database")?)
         .library(

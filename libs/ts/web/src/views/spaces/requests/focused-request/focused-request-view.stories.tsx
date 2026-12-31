@@ -3,6 +3,7 @@ import { useState, type ComponentProps } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   focusedCrewSpace,
+  focusedGateApproval,
   focusedHarbor,
   focusedBatchWithRefusal,
   focusedKnowledgeBatch,
@@ -11,6 +12,7 @@ import {
   lateKnowledgeChange,
   focusedLongApproval,
   focusedOpsSpace,
+  focusedPassedOnQuestion,
   focusedQuill,
   focusedRecoverySample,
   focusedRelayedReceipt,
@@ -274,6 +276,19 @@ export const ApprovalPagePhone: Story = {
     ...ApprovalPage.args,
     phone: true,
   },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const GateApprovalPage: Story = {
+  tags: ["rtl"],
+  name: "Standalone request page · gate Approval",
+  args: { ...ApprovalPage.args, request: focusedGateApproval },
+};
+
+export const GateApprovalPagePhone: Story = {
+  tags: ["rtl"],
+  name: "Phone · standalone gate Approval page",
+  args: { ...GateApprovalPage.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -936,6 +951,27 @@ export const KnowledgeBatchRevisedWhileDeclining: Story = {
       canvasElement.ownerDocument.querySelector("[data-decline-remaining]"),
     ).toBeEnabled();
   },
+};
+
+export const PassedOnPage: Story = {
+  name: "Standalone request page · passed on after departure",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedPassedOnQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+  },
+};
+
+export const PassedOnPagePhone: Story = {
+  name: "Phone · standalone passed on after departure",
+  args: {
+    ...PassedOnPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 export const LongApprovalPageJaPhone: Story = {

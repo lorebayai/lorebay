@@ -4,6 +4,7 @@ use sea_orm::{DatabaseTransaction, DbErr};
 use serde_json::json;
 use uuid::Uuid;
 
+use super::person_roles::returning_role;
 use super::rules::{person_member, save_person_member};
 use super::{PersonMemberRoles, SpaceMember, SpaceMemberError, parse_role};
 use crate::domain::{
@@ -180,12 +181,14 @@ pub(crate) async fn save_joining_person(
     person: &space_person::Model,
     existing: Option<member::Model>,
 ) -> Result<PersonMemberRoles, DbErr> {
-    let roles = PersonMemberRoles::of(person, stored_joining_role(&space.joining_role)?)?;
+    let role = returning_role(stored_joining_role(&space.joining_role)?, existing.as_ref())?;
+    let roles = PersonMemberRoles::of(person, role)?;
     save_person_member(
         write,
         existing,
         (space.tenant_id, space.id, person.id),
         roles,
+        false,
     )
     .await?;
     Ok(roles)

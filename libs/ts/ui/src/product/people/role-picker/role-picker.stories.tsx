@@ -192,7 +192,7 @@ export const ServerRole: Story = {
   render: () => <MenuExample subject={people.priya} serverRole />,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
-      await canvas.findByRole("menuitemradio", { name: /^Reader\b/u }),
+      await canvas.findByRole("menuitemradio", { name: /^Viewer\b/u }),
     );
   },
 };
@@ -432,6 +432,6 @@ export const ServerRoleOnPhone: Story = {
   ...OnPhone,
   render: () => <PhoneExample serverRole />,
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(await canvas.findByRole("radio", { name: "Reader" }));
+    await userEvent.click(await canvas.findByRole("radio", { name: "Viewer" }));
   },
 };

@@ -167,7 +167,14 @@ function storyResult(input: StoryResultData) {
   };
 }
 
-export const storyLatestResults = deliveredResults.map(storyResult);
+export const storyLatestResults = deliveredResults.map((result, index) => ({
+  ...storyResult(result),
+  ...(index === 1 && world.people[0]
+    ? {
+        cantOpenNotice: `${world.people[0].name} can’t open this · Nov 18`,
+      }
+    : {}),
+}));
 export const storyLatestResultsMany = [0, 1].flatMap((round) =>
   storyLatestResults.map((result) => ({
     ...result,

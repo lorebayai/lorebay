@@ -26,6 +26,7 @@ use crate::{
 /// It answers from rows only: it writes nothing, makes no outside call, and locks nothing
 /// except in `removal_needs_fresh_sign_in`, which may lock its own rows on the removal's transaction.
 /// Namespace All marks have an early policy check. Each `MarkSeen` space check runs under the caller, space and member locks.
+/// `JoinSpace` preflight and write pass the requested target before resolving the space; direct agent `CreateSpace` asks `CallerPolicy` as the sponsor and `Entitlements::allow` with the acting agent.
 pub trait CallerPolicy: Send + Sync {
     /// Answers the namespace permissions in the read transaction, including any Host permissions.
     fn permissions<'a>(
@@ -154,6 +155,7 @@ pub enum TargetKind {
     KnowledgeEntry,
     KnowledgeProposal,
     Request,
+    Suggestion,
     Task,
 }
 
@@ -269,8 +271,15 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskSponsor
             | WriteOperation::DeclineRequest
             | WriteOperation::HandOffRequest
+            | WriteOperation::RecordKeyOutcome
             | WriteOperation::RecordSuggestionPickup
+            | WriteOperation::CorrectSuggestion
+            | WriteOperation::ReadBackSuggestion
+            | WriteOperation::SuggestGoal
             | WriteOperation::SuggestTask
+            | WriteOperation::WithdrawSuggestion
+            | WriteOperation::AddressSuggestion
+            | WriteOperation::DeclineSuggestion
             | WriteOperation::RecordRequestPickup
             | WriteOperation::MarkRequestOpened
             | WriteOperation::RecordSpaceContextDelivery
@@ -307,6 +316,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ApprovePersonalContextProposal
             | WriteOperation::ChangeAppearance
             | WriteOperation::ChangeKnowledgeEntry
+            | WriteOperation::AttachKnowledge
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
             | WriteOperation::ChangePersonGrants
@@ -325,16 +335,19 @@ impl Entitlements for AllowAll {
             | WriteOperation::AddComment
             | WriteOperation::AddPin
             | WriteOperation::ChangeGoal
+            | WriteOperation::MakeGoalStanding
             | WriteOperation::ChangeGoalGates
             | WriteOperation::AddFileTexts
             | WriteOperation::AddRenditions
             | WriteOperation::ChangeGoalHealth
+            | WriteOperation::AddGoalPeriods
             | WriteOperation::DropGoal
             | WriteOperation::ApproveGoal
             | WriteOperation::DeclineGoal
             | WriteOperation::ProposeGoal
             | WriteOperation::ProposeGoalChange
             | WriteOperation::ConfirmGoal
+            | WriteOperation::AckGoal
             | WriteOperation::AnswerGoal
             | WriteOperation::AcceptGoal
             | WriteOperation::OfferGoal
@@ -615,6 +628,13 @@ async fn target_object_space_id(
             .await?
             .filter(|goal| Some(goal.tenant_id) == stored_id(tenant))
             .map(|goal| goal.space_id),
+        TargetKind::Suggestion => {
+            crate::repository::MemberSuggestionRepository::builder()
+                .connection(transaction)
+                .build()
+                .space_of(tenant, id)
+                .await?
+        }
         TargetKind::Task => TaskRepository::builder()
             .connection(transaction)
             .build()

@@ -59,7 +59,7 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
     Ok(people_with_former(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
 }
 
-fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
+pub(in crate::domain) fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
     match value {
         Value::Array(values) => {
             for value in values {
@@ -267,6 +267,7 @@ pub(super) fn checks(
                 decider: None,
                 state: String::new(),
                 state_line: String::new(),
+                state_finding: None,
                 reset: None,
                 findings: Vec::new(),
             };
@@ -315,12 +316,15 @@ pub(super) fn terms(
             let person_id =
                 serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
             Ok(GoalGate {
+                approvals: Vec::new(),
+                approvals_more: 0,
                 id,
                 wording: text(&gate["wording"], names)?,
                 person: person(names, person_id)?,
             })
         })
         .collect::<Result<_, GoalError>>()?;
+    let author = person(names, row.made_by_person_id)?;
     Ok(GoalTerms {
         version: row.version,
         outcome: text(&row.outcome, names)?,
@@ -336,11 +340,18 @@ pub(super) fn terms(
         budget: budget(row, names)?,
         gates,
         made: GoalMade {
-            by: person(names, row.made_by_person_id)?,
+            by: author.clone(),
             at: api_time(row.made_at),
             channel: row.made_channel.clone(),
             relayed: None,
-            edited: None,
+            edited: row.edited.then(|| {
+                lorebay_messages::message!(
+                    messages,
+                    "goal-edited-before-approving",
+                    owner = lorebay_messages::Value::Text(author.name.clone())
+                )
+                .english()
+            }),
             taken_back: None,
         },
     })
@@ -593,10 +604,13 @@ fn question_reason(request: Uuid, context: &super::health_reads::ReasonContext<'
 fn spend_ahead_reason(context: &super::health_reads::ReasonContext<'_>) -> String {
     let goal = context.goal;
     let terms = context.terms;
-    let share = super::health_inputs::span(goal, terms).map_or(0.0, |span| {
-        (context.now - goal.active_since.to_utc()).num_milliseconds() as f64
-            / span.num_milliseconds() as f64
-            * 100.0
+    let period = context.inputs.periods.get(&goal.id);
+    let start = period.map_or(goal.active_since.to_utc(), |c| c.current.starts_at.to_utc());
+    let span = period
+        .map(|c| c.current.due_at.to_utc() - start)
+        .or_else(|| super::health_inputs::span(goal, terms));
+    let share = span.map_or(0.0, |span| {
+        (context.now - start).num_milliseconds() as f64 / span.num_milliseconds() as f64 * 100.0
     });
     let spent = terms.budget_unit.as_ref().map_or(0.0, |unit| {
         context

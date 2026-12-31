@@ -373,10 +373,11 @@ async fn load_mark_for_take_back(
         .await?;
     let relay_row = match relay_row {
         Some(relay)
-            if relay.operation == "up_to_date_knowledge"
-                && relay.person_id == person_id
-                && relay.voided_at.is_none() =>
+            if relay.operation == "up_to_date_knowledge" && relay.person_id == person_id =>
         {
+            if relay.voided_at.is_some() {
+                return Err(PersonRequestError::AlreadyVoided);
+            }
             relay
         }
         None if mark_row.marked_by == person_id => {
@@ -807,6 +808,7 @@ async fn restore_in_force(
 ) -> Result<(entry::Model, request::Model), PersonRequestError> {
     let locked = &context.locked;
     let before = EntrySnapshot::read(write.transaction(), &locked.entry).await?;
+    super::knowledge_files::unpublish_proposal_files(write, &locked.proposal).await?;
     let changes = if context.removes_entry() {
         None
     } else {
@@ -981,6 +983,8 @@ fn reversal_proposal(
     proposal.new_rule = None;
     proposal.new_summary = None;
     proposal.new_content = None;
+    proposal.attached_file_ids = None;
+    proposal.removed_file_ids = None;
     proposal.rationale = None;
     proposal.revision = 1;
     proposal.revised_at = None;
@@ -1001,6 +1005,7 @@ fn fill_reversal_content(
     context: &TakeBackContext,
 ) -> Result<(), PersonRequestError> {
     let original = &context.locked.proposal;
+    proposal.removed_file_ids = original.attached_file_ids.clone();
     let previous = context
         .previous
         .as_ref()
@@ -1025,6 +1030,7 @@ fn fill_reversal_content(
         && proposal.new_path.is_none()
         && proposal.new_display_name.is_none()
         && !proposal.clear_display_name
+        && proposal.removed_file_ids.is_none()
     {
         proposal.new_summary = previous.summary.clone();
     }
@@ -1069,10 +1075,10 @@ async fn observed_approval(
         .into_iter()
         .next();
     let relay = match relay {
-        Some(relay)
-            if Some(relay.person_id) == super::stored::stored_id(caller.person_id())
-                && relay.voided_at.is_none() =>
-        {
+        Some(relay) if Some(relay.person_id) == super::stored::stored_id(caller.person_id()) => {
+            if relay.voided_at.is_some() {
+                return Err(PersonRequestError::AlreadyVoided);
+            }
             relay
         }
         None if Some(version.applied_by) == super::stored::stored_id(caller.person_id()) => {
@@ -1114,8 +1120,11 @@ async fn lock_approval_target(
         .build()
         .locked(request_id, relay.id)
         .await?
-        .filter(|row| row.voided_at.is_none() && row.person_id == relay.person_id)
+        .filter(|row| row.person_id == relay.person_id)
         .ok_or(PersonRequestError::NotFound)?;
+    if relay.voided_at.is_some() {
+        return Err(PersonRequestError::AlreadyVoided);
+    }
     if locked.proposal.erased_at.is_some()
         || locked.proposal.status != "approved"
         || locked.proposal.decision_id != Some(relay.id)
@@ -1197,6 +1206,7 @@ fn reversal_snapshot(context: &TakeBackContext) -> EntrySnapshot {
                 .as_ref()
                 .and_then(|row| row.content.clone())
         }),
+        file_ids: context.version.file_ids.clone(),
         rule: context.version.rule,
     }
 }

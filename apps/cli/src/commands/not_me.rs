@@ -208,7 +208,11 @@ async fn offered(
     let RequestPlace::Space(space) = place else {
         return Err(decision.map_or_else(nothing, |_| Failure::not_found()));
     };
-    let not_me = &current["resolution"]["not_me"];
+    let not_me = if current["resolution"].is_null() {
+        &current["acknowledged"]["not_me"]
+    } else {
+        &current["resolution"]["not_me"]
+    };
     let available = matches!(not_me["state"].as_str(), Some("available" | "held"));
     if available && decision.is_none() && not_me["operation"] == "not_me_knowledge" {
         let entry = &not_me["entry"];
@@ -282,15 +286,22 @@ async fn by_id(space: Space, record: &Value) -> Result<Space> {
 }
 
 fn noun(request: &Value) -> &'static str {
+    if request["resolution"].is_null() && !request["acknowledged"].is_null() {
+        return "acknowledgment";
+    }
     match request["resolution"]["decision"].as_str() {
-        Some("accept_task") => "acceptance",
+        Some("accept_task" | "accept_goal") => "acceptance",
         Some("answer_request" | "answer_goal") => "answer",
-        Some("approve_request" | "approve_knowledge") => "approval",
+        Some("approve_request" | "approve_knowledge" | "approve_goal") => "approval",
         Some("confirm_goal") => "confirmation",
         Some("not_yet_goal") => "Not yet",
         Some("return_task") => "request for changes",
         Some("decline_request") if request["kind"] == "question" => "dismissal",
-        _ => "decline",
+        Some("dismiss_knowledge") => "dismissal",
+        Some("decline_request" | "decline_task" | "decline_goal" | "decline_knowledge") => {
+            "decline"
+        }
+        _ => "decision",
     }
 }
 
@@ -413,12 +424,29 @@ fn receipt(body: Value, target: &WriteTarget) -> Outcome {
     } else if target.mark.is_some() {
         vec![format!("The mark on {label} was taken back.")]
     } else {
-        let mut lines = vec![format!("{label} was taken back.")];
+        let mut lines = vec![request_receipt_line(&body, target.id, label)];
         lines.extend(standing(&body));
         lines
     };
     let lines: Vec<_> = lines.iter().map(|line| output::safe(line)).collect();
     Outcome::text(body, lines.join("\n"))
+}
+
+fn request_receipt_line(body: &Value, decision: Uuid, label: &str) -> String {
+    // A relayed goal dismissal can have a free-text reason in the request's resolution.
+    if let Some(key) = body["key"].as_str()
+        && label == format!("{key}'s decline")
+    {
+        let id = decision.to_string();
+        let dismissed = body["taken_back_decisions"].as_array().is_some_and(|rows| {
+            rows.iter()
+                .any(|row| row["id"] == id && row["outcome"] == "Dismissed")
+        });
+        if dismissed {
+            return format!("{key}'s dismissal was taken back.");
+        }
+    }
+    format!("{label} was taken back.")
 }
 
 fn task_receipt(body: &Value, decision: Uuid) -> Vec<String> {

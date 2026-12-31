@@ -166,35 +166,6 @@ pub async fn delete(server: &Server, owner: &Value, path: &str) -> Value {
     .await
 }
 
-pub async fn keyword_pages(
-    server: &Server,
-    owner: &Value,
-    keyword: &str,
-    expected: usize,
-) -> Vec<Value> {
-    let mut rows = Vec::new();
-    let mut cursor: Option<String> = None;
-    loop {
-        let mut query = vec![("keyword", keyword), ("limit", "1")];
-        if let Some(cursor) = &cursor {
-            query.push(("cursor", cursor));
-        }
-        let page = list_page(server, owner, &knowledge_path(), &query).await;
-        let items = page["items"].as_array().unwrap();
-        assert!(items.len() <= 1);
-        rows.extend(items.iter().cloned());
-        assert!(rows.len() <= expected);
-        let Some(next) = page["next_cursor"].as_str() else {
-            break;
-        };
-        assert_eq!(items.len(), 1);
-        assert_ne!(cursor.as_deref(), Some(next));
-        cursor = Some(next.to_owned());
-    }
-    assert_eq!(rows.len(), expected);
-    rows
-}
-
 pub async fn unicode_level(server: &Server, owner: &Value, prefix: &str) {
     let entry = seed(server, owner, &format!("{prefix}/Next/entry")).await;
     let page = list_page(server, owner, &knowledge_path(), &[("prefix", prefix)]).await;

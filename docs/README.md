@@ -34,8 +34,8 @@ written.
 - [MCP tool reference](reference/mcp.md): generated from the MCP tool catalog.
 - [Web API reference](reference/web-api.md): generated from OpenAPI route
   definitions.
-- [Connect agents](agents.md): one message into your agent's chat, consent,
-  the MCP address per namespace, join prompts and manual commands.
+- [Connect agents](connect-agents.md): one message into your agent's chat,
+  consent, the MCP address per namespace, join prompts and manual commands.
 - Web guide: not written yet. <!-- TODO(#358) -->
 - [Extending Lorebay](extending.md): ports, registries, hooks, capabilities,
   release gates and the reference host.

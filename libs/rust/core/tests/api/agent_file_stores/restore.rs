@@ -1,10 +1,13 @@
 use lorebay_core::archive_space;
 use lorebay_core::{
-    AgentFileCompleted, CompareFile, FileAt, FileVersion, FileVersionState, SpaceHoldScope,
-    compare_file, prepare_file_restore, resolve_file_restore, restore_file,
+    AgentFileCompleted, CompareFile, FileAt, FileDetailBody, FileTrimStart, FileVersion,
+    FileVersionState, SpaceHoldScope, TRIM_SURFACE, compare_file, plan_file_trim,
+    prepare_file_restore, read_space_file_detail, resolve_file_restore, restore_file,
+    start_file_trim,
 };
 use lorebay_storage::{Scope, ScopeKind};
 use serde_json::json;
+use uuid::Uuid;
 
 use super::{
     AgentFileStore, CreatedTask, SPACE, StoreFixture, bytes, download, erase_scope,
@@ -49,6 +52,56 @@ async fn restore_keeps_copy_after_source_erasure() {
         let latest = download(store, &first, None).await.unwrap();
         assert_eq!(restored.agent_file.version, Some(3));
         assert_eq!(bytes(latest).await, b"First draft\n");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn trim_keeps_earlier_restored_final_version() {
+    with_local_blob_stores(async |store| {
+        let (task, first) = two_versions(store).await;
+        let f = &store.fixture;
+        finish_with_deliverables(f, &task).await;
+        let restored = restore(store, &first).await;
+        restore(store, &first).await;
+        let state = f.state_with(Gates {
+            surfaces: vec![TRIM_SURFACE],
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
+            ..Default::default()
+        });
+        let mut caller = signed_in_person(f);
+        caller.account_id = Some(Uuid::now_v7().to_string());
+        let plan = state
+            .run_write(async |write| plan_file_trim(write, &caller, SPACE, "Old drafts").await)
+            .await
+            .unwrap();
+        let run = state
+            .run_write(async |write| {
+                start_file_trim(
+                    write,
+                    &caller,
+                    SPACE,
+                    FileTrimStart {
+                        plan: plan.plan,
+                        reason: "Old drafts".into(),
+                        batch: state.settings().core.files.trim.batch,
+                    },
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let earlier = read_space_file_detail(
+            &state,
+            &caller,
+            at(&first),
+            restored.agent_file.version.map(|number| number as i64),
+        )
+        .await
+        .unwrap();
+        assert!(matches!(earlier, FileDetailBody::Live(_)));
+        assert_eq!(plan.versions, 1);
+        assert_eq!((run.versions_deleted, run.state.as_str()), (1, "done"));
     })
     .await;
 }

@@ -5,15 +5,15 @@ use std::time::SystemTime;
 use anyhow::Context as _;
 use lorebay_core::{
     AllowAll, ApproveRequestOutcome, AskQuestion, Caller, Event, ExportScope, FeedFilters,
-    FeedPosition, LibraryState, PageOptions, PersonDetails, PersonRequestError,
+    FeedPosition, LibraryState, NewTask, PageOptions, PersonDetails, PersonRequestError,
     PersonRequestFilters, PersonRequestListItem, PersonRequestStatus, PersonRequestTarget,
     RemovalConfirmation, RequestDecline, SpaceChanges, SpaceHoldScope, SpaceMemberError, SpaceRole,
     WaitingRequestFilters, add_space_member, archive_space, ask_question, change_agent_member_role,
-    change_person, change_space, decide_agent_join, decline_request, get_goal, list_feed,
-    list_person_requests, list_waiting_requests, read_agent_admissions, read_export_content,
-    read_person_request, read_person_request_by_id, read_space, read_space_agent_member,
-    read_space_member, remove_agent, remove_space_member, resolve_tenant_person_id, restore_space,
-    set_goal, withdraw_person_request,
+    change_person, change_space, claim_task, decide_agent_join, decline_request, get_goal,
+    list_feed, list_person_requests, list_waiting_requests, plan_task, read_agent_admissions,
+    read_export_content, read_person_request, read_person_request_by_id, read_space,
+    read_space_agent_member, read_space_member, remove_agent, remove_space_member,
+    resolve_tenant_person_id, restore_space, set_goal, withdraw_person_request,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -22,18 +22,19 @@ use uuid::Uuid;
 use zip::ZipArchive;
 
 use super::super::agent_file_stores::support::{StoreFixture, bytes};
-use super::super::catch_up::index_feed;
+use super::super::catch_up::{flat_lines, index_feed};
 use super::super::exports::{build_export, fresh_state};
 use super::super::goals;
 use super::super::helpers::{
     Fixture, Gates, Pause, SPACE, TENANT_ID, browser, change_space_member_role, new_task, next_pid,
-    notification_reads, rm_person, wait_for_events, with_local_blob_stores, with_postgres,
-    with_sqlite,
+    notification_reads, rm_person, target, title, wait_for_events, with_local_blob_stores,
+    with_postgres, with_sqlite,
 };
 use super::super::space_hold::hold_for_review;
 use super::super::task_claims::StepClock;
 use super::control_changes::{
-    OneMore, approve, ask_on, assert_resolved, disconnect, lead_with_agent, request,
+    OneMore, approve, approve_as_read, ask_on, assert_resolved, disconnect, lead_with_agent,
+    read_preview, request,
 };
 use super::writes::{member, person};
 
@@ -135,6 +136,24 @@ async fn reads_reason(store: &StoreFixture) -> anyhow::Result<()> {
     decline(fixture, &fixture.person, &id, Some(DECLINE_REASON)).await?;
     index_feed(fixture, 2, |record| record.kind == "request").await;
     let state = fresh_state(store, Gates::default());
+
+    let feed = list_feed(
+        &fixture.state,
+        &fixture.person,
+        SPACE,
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await?;
+    let expected =
+        format!("Declined “A change only the people it concerns can see” · {DECLINE_REASON}");
+    assert!(
+        feed.items
+            .iter()
+            .flat_map(|card| flat_lines(&card.lines))
+            .any(|line| line.text == expected),
+        "{feed:?}"
+    );
 
     for party in [&fixture.person, &fixture.agent] {
         assert!(
@@ -424,6 +443,47 @@ async fn row(fixture: &Fixture, id: &str, name: &str) -> anyhow::Result<Value> {
 }
 
 #[tokio::test]
+async fn read_request_leaves_itself_out_of_requests_to_withdraw() {
+    with_postgres(async |fixture| leaves_itself_out(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| leaves_itself_out(fixture).await.unwrap()).await;
+}
+
+async fn leaves_itself_out(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let agent = fixture.agent_named(&fixture.person, "Bookkeeper").await;
+    let asked = ("remove_agent", json!({"agent": "Bookkeeper"}));
+    let removal = ask_on(&fixture.state, &agent, SPACE, asked).await?;
+    assert_eq!(
+        row(fixture, &removal.request.details.id, "Effects").await?,
+        "1 spaces, 0 goals released, 0 tasks canceled, 0 planned tasks returned, \
+         0 requests withdrawn."
+    );
+    let archive = ask(fixture, "archive_space", json!({})).await?;
+    // The removal is still waiting, so archiving would withdraw it and nothing else.
+    assert_eq!(row(fixture, &archive, "Requests to withdraw").await?, "1");
+    let lowering = json!({"member": "Bookkeeper", "sponsor": "alice", "role": "viewer"});
+    let lowering = ask_on(&fixture.state, &agent, SPACE, ("change_member", lowering)).await?;
+    assert_eq!(
+        row(fixture, &lowering.request.details.id, "Agent Bookkeeper").await?,
+        "0 goals released, 0 tasks canceled, 0 planned tasks returned, 1 requests withdrawn."
+    );
+    person(fixture, "olive").await?;
+    member(fixture, "olive", SpaceRole::Owner).await?;
+    let leaving = ("remove_member", json!({"member": "alice"}));
+    let leaving = ask_on(&fixture.state, &agent, SPACE, leaving).await?;
+    assert_eq!(
+        row(
+            fixture,
+            &leaving.request.details.id,
+            "Agent Bookkeeper leaves"
+        )
+        .await?,
+        "0 goals released, 0 tasks canceled, 0 planned tasks returned, 2 requests withdrawn."
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn return_request_keeps_removal_date_after_interrupted_returns() {
     with_postgres(async |fixture| keeps_date(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| keeps_date(fixture).await.unwrap()).await;
@@ -543,6 +603,96 @@ async fn two_additions(fixture: &Fixture) -> anyhow::Result<[String; 2]> {
     let first = ask(fixture, "add_member", json!({"person": "lee"})).await?;
     let second = ask(fixture, "add_member", json!({"person": "sam"})).await?;
     Ok([first, second])
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_account_renamed_since_read() {
+    with_postgres(async |fixture| refuses_new_name(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_name(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_name(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let lee = person(fixture, "lee").await?;
+    member(fixture, "lee", SpaceRole::Contributor).await?;
+    let wanted = json!({"member": "lee", "role": "admin"});
+    let id = ask(fixture, "change_member", wanted).await?;
+    let approver = browser(&fixture.person);
+    let preview = read_preview(&fixture.state, &approver, &id).await;
+    let renamed = PersonDetails::new("old-lee".into(), "old-lee".into())?;
+    fixture
+        .state
+        .run_write(async |w| change_person(w, TENANT_ID, &lee.person_id, renamed).await)
+        .await?;
+
+    let error = approve_as_read(&fixture.state, &approver, (&id, preview))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("old-lee (@old-lee)"), "{error}");
+    assert_eq!(
+        role_of(fixture, "old-lee").await?,
+        Some(SpaceRole::Contributor)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_request_counts_lowered_agents_work_alone() {
+    with_postgres(async |fixture| counts_one_agent(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| counts_one_agent(fixture).await.unwrap()).await;
+}
+
+async fn counts_one_agent(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let lowered = fixture.agent_named(&fixture.person, "Bookkeeper").await;
+    let parent = fixture.task("Close quarter").await;
+    let input = NewTask::builder().title(title("Send report")).build();
+    let under = parent.task_id.expose();
+    let child = fixture
+        .state
+        .run_write(async |w| plan_task(w, &fixture.agent, SPACE, under, input).await)
+        .await?;
+    fixture
+        .state
+        .run_write(async |w| claim_task(w, &lowered, target(&child)).await)
+        .await?;
+    let wanted = json!({"member": "Bookkeeper", "sponsor": "alice", "role": "viewer"});
+    let id = ask(fixture, "change_member", wanted).await?;
+
+    // Lowering this agent alone returns the claimed subtask; its parent stays with the other.
+    assert_eq!(
+        row(fixture, &id, "Agent Bookkeeper").await?,
+        "0 goals released, 0 tasks canceled, 1 planned tasks returned, 0 requests withdrawn."
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_agent_was_replaced_under_same_name() {
+    with_postgres(async |fixture| refuses_new_agent(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_agent(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_agent(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (lee, old) = lead_with_agent(fixture, "lee").await?;
+    let id = ask(fixture, "remove_member", json!({"member": "lee"})).await?;
+    let approver = browser(&fixture.person);
+    let preview = read_preview(&fixture.state, &approver, &id).await;
+    remove_agent(&fixture.state, &fixture.person, SPACE, old.agent()?, true).await?;
+    fixture.agent_named(&lee, "lee agent").await;
+
+    let error = approve_as_read(&fixture.state, &approver, (&id, preview))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(
+        error.to_string().contains("Agent lee agent leaves"),
+        "{error}"
+    );
+    assert!(role_of(fixture, "lee").await?.is_some());
+    Ok(())
 }
 
 #[tokio::test]

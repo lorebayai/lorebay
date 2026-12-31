@@ -546,7 +546,7 @@ fn number(item: &Value, field: &str) -> u64 {
     item[field].as_u64().unwrap_or_default()
 }
 
-fn many(count: u64, noun: &str) -> String {
+pub(super) fn many(count: u64, noun: &str) -> String {
     let ending = if count == 1 { "" } else { "s" };
     format!("{count} {noun}{ending}")
 }

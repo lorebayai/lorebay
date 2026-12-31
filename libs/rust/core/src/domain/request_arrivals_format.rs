@@ -1,3 +1,4 @@
+use super::agent_departure::bounded_reason_name;
 use std::collections::HashMap;
 
 use chrono::Utc;
@@ -10,8 +11,8 @@ use uuid::Uuid;
 use crate::StoredReason;
 use crate::entity::{
     agent_arrival, space_agent_file, space_goal, space_goal_finding, space_goal_plan,
-    space_goal_pursuit, space_knowledge_proposal, space_person_request, space_request_assignment,
-    space_request_relay, space_task, space_task_verdict,
+    space_goal_pursuit, space_knowledge_proposal, space_member_suggestion, space_person_request,
+    space_request_assignment, space_request_relay, space_task, space_task_verdict,
 };
 use crate::messages;
 use crate::{GoalAgent, LibrarySettings, RequestAudience, ServerWordsInput};
@@ -42,6 +43,7 @@ pub(super) struct FlippedCheck {
 
 pub(super) struct ArrivalLookups<'a> {
     pub suggestions: &'a HashMap<Uuid, super::Suggestion>,
+    pub suggestion_rows: &'a HashMap<Uuid, space_member_suggestion::Model>,
     pub settings: &'a LibrarySettings,
     pub names: &'a HashMap<String, String>,
     pub space_slugs: &'a HashMap<Uuid, String>,
@@ -73,20 +75,7 @@ pub(super) fn format_suggestion(
     lookups: &ArrivalLookups<'_>,
 ) -> Option<ArrivalItem> {
     if lookups.audience == RequestAudience::SharedChannel {
-        let task = lookups.tasks.get(&row.task_id?)?;
-        let key = format_key(KeyKind::Task, task.number);
-        let address = task_web_address(lookups, task.space_id, &key);
-        let waiting = matches!(task.state.as_str(), "working" | "waiting");
-        return Some(
-            ArrivalItem::builder()
-                .id(row.id.to_string())
-                .kind("suggestion")
-                .task_id(Some(encode_task_id(task.random_id)))
-                .words(Some(generic_suggestion_notice(&address, waiting)))
-                .address(Some(address))
-                .at(ApiTime(row.created_at.to_utc()))
-                .build(),
-        );
+        return format_shared_suggestion(row, lookups);
     }
     let suggestion = lookups.suggestions.get(&row.source_id?)?;
     let relay = suggestion
@@ -95,6 +84,19 @@ pub(super) fn format_suggestion(
         .map_or_else(String::new, |agent| {
             format!(" (relayed by {} ({}))", agent.name, suggestion.author.name)
         });
+    let goal_target = suggestion
+        .goal_id
+        .as_deref()
+        .and_then(|id| Uuid::parse_str(id).ok())
+        .and_then(|id| lookups.goals.get(&id))
+        .map_or_else(String::new, |goal| {
+            format!(
+                " on {} (goal ID: {}; suggestion ID: {})",
+                format_key(KeyKind::Goal, goal.number),
+                goal.id,
+                suggestion.id
+            )
+        });
     let anchors = suggestion
         .on
         .iter()
@@ -102,7 +104,7 @@ pub(super) fn format_suggestion(
         .collect::<Vec<_>>()
         .join("; ");
     let words = format!(
-        "Suggestion from {}{relay}: {}{}",
+        "Suggestion from {}{relay}{goal_target}: {}{}",
         suggestion.author.name,
         suggestion.words,
         if anchors.is_empty() {
@@ -115,10 +117,55 @@ pub(super) fn format_suggestion(
         ArrivalItem::builder()
             .id(row.id.to_string())
             .kind("suggestion")
-            .task_id(Some(suggestion.task_id.clone()))
+            .task_id(suggestion.task_id.clone())
             .key(Some(suggestion.key.clone()))
             .short_link(suggestion.short_link.clone())
             .words(Some(words))
+            .at(ApiTime(row.created_at.to_utc()))
+            .build(),
+    )
+}
+
+fn format_shared_suggestion(
+    row: &agent_arrival::Model,
+    lookups: &ArrivalLookups<'_>,
+) -> Option<ArrivalItem> {
+    let s = row
+        .source_id
+        .and_then(|id| lookups.suggestion_rows.get(&id))?;
+    let ended_on_suggestion =
+        s.withdrawn_at.is_some() || s.addressed_at.is_some() || s.declined_at.is_some();
+    if let Some(task_id) = s.task_id {
+        let task = lookups.tasks.get(&task_id)?;
+        let key = format_key(KeyKind::Task, task.number);
+        let address = task_web_address(lookups, task.space_id, &key);
+        let waiting = matches!(task.state.as_str(), "working" | "waiting") && !ended_on_suggestion;
+        return Some(
+            ArrivalItem::builder()
+                .id(row.id.to_string())
+                .kind("suggestion")
+                .task_id(Some(encode_task_id(task.random_id)))
+                .words(Some(generic_suggestion_notice(&address, waiting)))
+                .address(Some(address))
+                .at(ApiTime(row.created_at.to_utc()))
+                .build(),
+        );
+    }
+    let goal = lookups.goals.get(&s.goal_id?)?;
+    let key = format_key(KeyKind::Goal, goal.number);
+    let address = goal_web_address(lookups, goal.space_id, &key);
+    let pursuit_open = s
+        .recipient_pursuit_id
+        .and_then(|id| lookups.pursuits.get(&id))
+        .is_some_and(|p| p.ended_at.is_none());
+    let waiting = goal.state == "active" && pursuit_open && !ended_on_suggestion;
+    Some(
+        ArrivalItem::builder()
+            .id(row.id.to_string())
+            .kind("suggestion")
+            .task_id(None)
+            .words(Some(generic_suggestion_notice(&address, waiting)))
+            .address(Some(address))
             .at(ApiTime(row.created_at.to_utc()))
             .build(),
     )
@@ -521,6 +568,7 @@ pub(super) fn format_plan_result(
             .get(&task.id)
             .map(String::as_str)
             .unwrap_or(&task.title);
+        let summary = bounded_reason_name(summary, lookups.settings.core.texts.cut_title);
         format!("{key} is done: '{summary}'. Name it in your next round if you use it.")
     };
     Some(
@@ -621,7 +669,7 @@ pub(super) fn format_acceptance(
         let verdict = super::task_verdicts::format_verdict_words(
             super::TaskReviewState::Accepted,
             row.version?,
-            &actor,
+            (&actor, &actor),
             false,
             (None, None),
         );
@@ -859,6 +907,7 @@ pub(super) fn format_goal_notice(
             "goal_changed" => "A goal changed",
             "goal_reopened" => "A goal was reopened",
             "goal_not_yet" => "A goal isn't achieved yet",
+            "goal_acknowledged" => "A blocked goal was acknowledged",
             "goal_answered" => "A blocked goal received a reply",
             "goal_ready" => "A goal is ready to confirm",
             _ => "A goal was dropped",
@@ -908,6 +957,10 @@ fn private_goal_notice_words(
                 .is_some_and(|pursuit| pursuit.ended_at.is_some());
             reopened_words((goal_key, task_key), &actor, (version, ended_pursuer))
         }
+        "goal_acknowledged" => {
+            let request = lookups.requests.get(&row.request_id?)?;
+            acknowledged_goal_words(row, request, &actor)?
+        }
         "goal_answered" => {
             let request = lookups.requests.get(&row.request_id?)?;
             if request.status == "pending" {
@@ -939,6 +992,25 @@ fn private_goal_notice_words(
         _ => dropped_words(goal, goal_key, task_key, &actor),
     };
     Some(words)
+}
+
+fn acknowledged_goal_words(
+    row: &agent_arrival::Model,
+    request: &space_person_request::Model,
+    actor: &str,
+) -> Option<String> {
+    let key = format!("R-{}", request.number?);
+    match request
+        .acknowledged_for
+        .filter(|_| request.waits_on == row.actor_person_id)
+    {
+        Some(by) => format!(
+            "{actor} has seen {key} and expects to answer by {}.",
+            agent_time(by.to_utc(), &TimeZone::UTC, TimeStyle::DateClock)
+        ),
+        None => format!("{actor} has seen {key}."),
+    }
+    .into()
 }
 
 fn changed_words(goal_key: &str, task_key: Option<&str>, actor: &str, version: i64) -> String {
@@ -1065,16 +1137,36 @@ pub(super) fn format_unreadable_request(row: &agent_arrival::Model, count: u64) 
         .build()
 }
 
-pub(super) fn cause_sentence(cause: &str) -> &str {
-    match cause {
-        "role_changed" => "their space role changed",
-        "goal_accepted" => "they no longer own the goal",
-        "member_removed" => "they were removed from the space",
-        "member_left" => "they left the space",
-        "person_removed" => "they were removed from the org",
-        "person_left" => "they left the org",
-        _ => cause,
-    }
+pub(super) fn passed_reason_message(
+    cause: &str,
+) -> Option<(&'static str, lorebay_messages::Message)> {
+    Some(match cause {
+        "role_changed" => (
+            "request_passed.role_changed",
+            message!(messages, "request-passed-role-changed"),
+        ),
+        "goal_accepted" => (
+            "request_passed.goal_accepted",
+            message!(messages, "request-passed-goal-accepted"),
+        ),
+        "member_removed" => (
+            "request_passed.member_removed",
+            message!(messages, "request-passed-member-removed"),
+        ),
+        "member_left" => (
+            "request_passed.member_left",
+            message!(messages, "request-passed-member-left"),
+        ),
+        "person_removed" => (
+            "request_passed.person_removed",
+            message!(messages, "request-passed-person-removed"),
+        ),
+        "person_left" => (
+            "request_passed.person_left",
+            message!(messages, "request-passed-person-left"),
+        ),
+        _ => return None,
+    })
 }
 
 pub(super) fn passing_words(
@@ -1094,7 +1186,8 @@ pub(super) fn passing_words(
         return format!("{key} was handed to {} by {actor}: '{why}'.", person.name);
     }
     let previous = from.map_or("the previous waiter", |person| person.name.as_str());
-    let reason = cause_sentence(cause);
+    let reason =
+        passed_reason_message(cause).map_or_else(|| cause.to_owned(), |(_, msg)| msg.english());
     if let Some(person) = to {
         format!(
             "{key} passed to {} from {previous}: {reason}. It now waits on {}.",
@@ -1316,6 +1409,12 @@ fn approval_answer_words(
     label: &str,
     lookups: &ArrivalLookups<'_>,
 ) -> String {
+    if request.status == "stale" {
+        let reason = StoredReason::request(request)
+            .map(|reason| reason.message(&lookups.settings.catalogs).english())
+            .unwrap_or_default();
+        return format!("{label} went stale: {reason}.");
+    }
     let decided_by = request.decided_by.or(row.actor_person_id);
     let decided_at = request.decided_at.unwrap_or(row.created_at);
     let time = arrival_time(decided_at, lookups);
@@ -1664,6 +1763,7 @@ mod tests {
         let (headlines, agents, plan_agents) = Default::default();
         let lookups = ArrivalLookups {
             suggestions: &HashMap::new(),
+            suggestion_rows: &HashMap::new(),
             settings: &settings,
             names: &names,
             space_slugs: &space_slugs,

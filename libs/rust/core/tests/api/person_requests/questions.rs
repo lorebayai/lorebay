@@ -1064,18 +1064,19 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     let error = answer(fixture, &holder, id, json!({"option":option,"hold":true}))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "validation.failed");
+    assert_eq!(error.code(), "request.held_changed");
     let scope = lorebay_core::SpaceHoldScope::Tenant;
     hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
+    let hold_id = held.request.details.hold.as_ref().unwrap().id.clone();
     assert_eq!(
-        answer(fixture, &holder, id, json!({"undo":true}))
+        answer(fixture, &holder, id, json!({"undo":true,"held":hold_id}))
             .await
             .unwrap_err()
             .code(),
         "space.held"
     );
     lorebay_core::change_space_hold(&fixture.state, &holder.tenant_id, scope, None).await?;
-    let undone = answer(fixture, &holder, id, json!({"undo":true})).await?;
+    let undone = answer(fixture, &holder, id, json!({"undo":true,"held":hold_id})).await?;
     assert_eq!(
         undone.request.details.hold.as_ref().unwrap().state,
         "taken_back"
@@ -1088,12 +1089,13 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
             .as_str(),
         "waiting"
     );
-    answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    let reheld = answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    let held_id = reheld.request.details.hold.as_ref().unwrap().id.clone();
     let beaten = answer(
         fixture,
         &fixture.person,
         id,
-        json!({"text":"Immediate choice"}),
+        json!({"text":"Immediate choice","held":held_id}),
     )
     .await?;
     assert_eq!(
@@ -1676,8 +1678,9 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let words = serde_json::to_value(first.request.details.words.as_ref().unwrap())?;
     let id = &first.request.details.id;
     let pick = json!({"option":words["options"][0]["id"],"hold":true});
-    answer(fixture, &holder, id, pick.clone()).await?;
-    answer(fixture, &holder, id, json!({"undo":true})).await?;
+    let picked = answer(fixture, &holder, id, pick.clone()).await?;
+    let hold_id = picked.request.details.hold.as_ref().unwrap().id.clone();
+    answer(fixture, &holder, id, json!({"undo":true,"held":hold_id})).await?;
     let skewed = fixture.state_with(Gates {
         clock: Some(Arc::new(StepClock::at(
             (Utc::now() + Duration::minutes(1)).into(),

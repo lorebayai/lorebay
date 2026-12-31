@@ -893,6 +893,7 @@ async fn lock_rename_memberships(
     Ok(member_ids)
 }
 
+/// Owners and Admins decide pending joins (including returns after removal); the assigned lead keeps waits and notices, and Host approvals are independent with at most one OK per person.
 pub async fn decide_agent_join(
     state: &LibraryState,
     caller: &Caller,
@@ -2098,6 +2099,7 @@ fn build_host_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: None,
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
@@ -2130,6 +2132,8 @@ fn build_host_request_model(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         prompt: Some(format!("Allow {} to join", identity.name)),
         why: None,
         meanwhile: None,
@@ -2321,6 +2325,7 @@ fn join_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: None,
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
@@ -2353,6 +2358,8 @@ fn join_request_model(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         prompt: None,
         why: None,
         meanwhile: None,
@@ -2942,6 +2949,8 @@ async fn save_agent_membership(
             returning.map_or_else(|| role.as_str().into(), |member| member.own_role.clone())
         ),
         through_reach: Set(false),
+        lowered_role: Set(None),
+        lowered_at: Set(None),
         state: Set(state.into()),
         created_at: Set(existing.as_ref().map_or(now, |member| member.created_at)),
         updated_at: Set(now),

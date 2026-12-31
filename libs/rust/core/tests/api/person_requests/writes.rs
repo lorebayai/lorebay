@@ -646,6 +646,7 @@ async fn selected_revision(fixture: &Fixture) -> anyhow::Result<()> {
                 SPACE,
                 &parent.details.id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: submitted.proposal_ids[1].clone(),
                     changes: Some(lorebay_core::KnowledgeChanges::new(
                         None,
@@ -697,6 +698,7 @@ async fn refuse_stale_and_wrong_child(
                 SPACE,
                 &other.person_request.details.id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: submitted.proposal_ids[1].clone(),
                     changes: None,
                     rationale: None,
@@ -796,6 +798,7 @@ async fn revised_twice(fixture: &Fixture) -> anyhow::Result<(String, String)> {
             .state
             .run_write(async |write| {
                 let revision = PersonRequestRevision {
+                    goal: None,
                     proposal_id: proposal.clone(),
                     changes,
                     rationale: rationale.map(str::to_owned),
@@ -845,6 +848,7 @@ async fn reason_revision(fixture: &Fixture) -> anyhow::Result<()> {
     let id = &submitted.person_request.details.id;
     let seen = submitted.person_request.details.proposals[0].hash.clone();
     let revision = PersonRequestRevision {
+        goal: None,
         proposal_id: submitted.proposal_ids[0].clone(),
         changes: None,
         rationale: Some("Another reason".into()),
@@ -895,6 +899,7 @@ async fn call_revise(
 ) -> Result<RevisedPersonRequest, PersonRequestError> {
     let id = &submitted.person_request.details.id;
     let revision = PersonRequestRevision {
+        goal: None,
         proposal_id: submitted.proposal_ids[0].clone(),
         changes,
         rationale: None,
@@ -1426,6 +1431,7 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
     .await?;
     assert_eq!(handed.details.waits_on.as_ref().unwrap().id, dave.person_id);
     assert_eq!(handed.details.assignments.len(), 3);
+    assert_last_hand_off(&handed.details, &carol.person_id, &dave.person_id);
     let events = committed_request_events(fixture, "member.added", 4).await?;
     let added: Vec<_> = events
         .iter()
@@ -1438,6 +1444,20 @@ async fn takers_take_over(fixture: &Fixture) -> anyhow::Result<()> {
         .collect();
     assert_eq!(ids, [bob.person_id, carol.person_id, dave.person_id].into());
     Ok(())
+}
+
+fn assert_last_hand_off(details: &lorebay_core::PersonRequestListItem, from: &str, to: &str) {
+    assert_eq!(details.hand_offs.len(), 3);
+    let last_move = details.hand_offs.last().unwrap();
+    assert_eq!(last_move.from.as_ref().unwrap().id, from);
+    assert!(last_move.from.as_ref().unwrap().former);
+    assert_eq!(last_move.to.as_ref().unwrap().id, to);
+    assert_eq!(last_move.reason, "they were removed from the org");
+    assert_eq!(
+        last_move.reason_code.as_deref(),
+        Some("request_passed.person_removed")
+    );
+    assert_eq!(last_move.reason_values, Some(serde_json::json!({})));
 }
 
 async fn succession_boundary(fixture: &Fixture) -> anyhow::Result<LibraryState> {
@@ -2690,6 +2710,7 @@ async fn assert_withdrawn_proposal(
                     SPACE,
                     parent,
                     PersonRequestRevision {
+                        goal: None,
                         proposal_id: proposal.to_owned(),
                         changes: None,
                         rationale: None,
@@ -2911,6 +2932,7 @@ async fn proposer_only_revision(
                     SPACE,
                     &before.details.id,
                     PersonRequestRevision {
+                        goal: None,
                         proposal_id: submitted.proposal_ids[0].clone(),
                         changes: None,
                         rationale: None,
@@ -2946,6 +2968,7 @@ async fn person_proposer_only(fixture: &Fixture) -> anyhow::Result<()> {
                 SPACE,
                 &personal.person_request.details.id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: personal.proposal_ids[0].clone(),
                     changes: None,
                     rationale: None,

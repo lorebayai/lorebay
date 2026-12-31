@@ -32,6 +32,7 @@ type RoadStoryProps = {
   enlarged?: boolean;
   forceCanvas?: boolean;
   stepTotal?: number;
+  reportedLink?: boolean;
   view?: "loading" | "waiting" | "other" | "held" | "standard" | "document";
 };
 
@@ -47,6 +48,7 @@ function TaskRoadStory({
   enlarged,
   forceCanvas,
   stepTotal = 7,
+  reportedLink,
   view,
 }: RoadStoryProps) {
   const [level, setLevel] = useState(zoom);
@@ -121,9 +123,12 @@ function TaskRoadStory({
       }}
     />
   );
+  const shelfFiles = reportedLink
+    ? [files[0], files[3], files[2]].filter((file) => file !== undefined)
+    : files.slice(0, filesShown);
   const shelf = (
     <LatestFilesShelf
-      files={files.slice(0, filesShown)}
+      files={shelfFiles}
       supporting={filesShown >= 3 ? supportingFiles : 0}
       empty={`${actor.name}’s files will appear here.`}
       outline={outlined}
@@ -369,4 +374,11 @@ export const HundredSteps: Story = {
 };
 export const LargeSteps: Story = {
   args: { stepTotal: 101 },
+};
+export const ReportedLink: Story = {
+  args: { reportedLink: true },
+};
+export const ReportedLinkPhone: Story = {
+  args: { reportedLink: true, outline: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

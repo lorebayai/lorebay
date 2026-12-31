@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::mem::take;
 use std::time::Duration;
 
 use rmcp::model::{JsonObject, Tool};
@@ -50,10 +51,10 @@ pub(crate) struct Arguments {
 }
 
 impl Arguments {
-    pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
+    pub fn ask_input_with_goal<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
         let mut values = self.values.clone();
         values.remove("space_id");
-        values.remove("goal_id");
+        values.remove("request_id");
         values.remove("idempotency_key");
         values.remove("agent_id");
         values.remove("session_id");
@@ -87,6 +88,45 @@ impl Arguments {
         serde_json::from_value(Value::Object(values)).map_err(|error| {
             ToolError::validation_field("arguments", "invalid", &error.to_string())
         })
+    }
+
+    pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
+        let mut arguments = self.clone();
+        arguments.values.remove("goal_id");
+        arguments.ask_input_with_goal()
+    }
+
+    pub fn approval_input(&self) -> Result<lorebay_core::AskApproval, ToolError> {
+        let goal = self
+            .values
+            .get("goal_id")
+            .map(|value| parse_goal_id(value, false))
+            .transpose()?;
+        let mut input: lorebay_core::AskApproval = self.ask_input()?;
+        input.goal = goal;
+        Ok(input)
+    }
+
+    pub fn goal_revision_fields(&self) -> Result<lorebay_core::ProposedGoalFields, ToolError> {
+        let mut value = self.ask_input::<Value>()?;
+        if let Some(fields) = value.as_object_mut() {
+            for name in [
+                "rationale",
+                "proposal_id",
+                "path",
+                "name",
+                "summary",
+                "content",
+                "rule",
+            ] {
+                fields.remove(name);
+            }
+        }
+        let mut fields = serde_json::from_value(value).map_err(|error| {
+            ToolError::validation_field("arguments", "invalid", &error.to_string())
+        })?;
+        goal_field_ids(&mut fields);
+        Ok(fields)
     }
 
     pub fn parse(
@@ -163,6 +203,29 @@ impl Arguments {
                 "on",
                 "invalid",
                 "Pass record IDs, not keys.",
+            ));
+        }
+        Ok(lorebay_core::SuggestTaskInput { words, on })
+    }
+
+    pub fn goal_suggestion(&self) -> Result<lorebay_core::SuggestTaskInput, ToolError> {
+        let words = self.string("words")?;
+        let on: Vec<lorebay_core::SuggestionAnchorInput> = self
+            .values
+            .get("on")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| ToolError::validation_field("on", "invalid", &error.to_string()))?
+            .unwrap_or_default();
+        if on
+            .iter()
+            .any(|anchor| !is_goal_anchor_id_or_key(&anchor.record))
+        {
+            return Err(ToolError::validation_field(
+                "on",
+                "invalid",
+                "Pass record IDs, or M<n> / D-<n> keys.",
             ));
         }
         Ok(lorebay_core::SuggestTaskInput { words, on })
@@ -1370,6 +1433,15 @@ pub(crate) fn id_only(value: String) -> String {
     }
 }
 
+pub(crate) fn goal_field_ids(fields: &mut lorebay_core::ProposedGoalFields) {
+    for check in &mut fields.checks {
+        check.decider = check.decider.take().map(id_only);
+    }
+    if let Some(gate) = &mut fields.gate {
+        gate.person = id_only(take(&mut gate.person));
+    }
+}
+
 pub(crate) fn task_id_only(value: String) -> String {
     if decode_task_id(&value).is_some() {
         value
@@ -1563,4 +1635,17 @@ fn refuse_goal_key(value: &str) -> Result<(), ToolError> {
 
 fn optional_field(object: &JsonObject, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn is_goal_anchor_id_or_key(raw: &str) -> bool {
+    canonical_uuid(raw).is_some()
+        || lorebay_core::decode_task_id(raw).is_some()
+        || raw
+            .strip_prefix('M')
+            .and_then(|rest| rest.parse::<i64>().ok())
+            .is_some_and(|n| n >= 1)
+        || raw
+            .strip_prefix("D-")
+            .and_then(|rest| rest.parse::<i64>().ok())
+            .is_some_and(|n| n >= 1)
 }

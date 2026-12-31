@@ -1,3 +1,5 @@
+use serde_json::Value;
+
 use crate::helpers::{Server, assert_success};
 
 #[tokio::test]
@@ -24,11 +26,24 @@ async fn lorebay_search_prints_the_key_group_first() {
         assert_success(&goal);
     }
 
+    let json = server
+        .run(&["search", "G-1", "--space", "beta", "--json"])
+        .await;
+    assert_success(&json);
+    let body: Value = serde_json::from_slice(&json.stdout).unwrap();
+    let [beta, alpha, space] = [
+        &body["groups"][0]["items"][0],
+        &body["groups"][0]["items"][1],
+        &body["groups"][1]["items"][0],
+    ]
+    .map(|hit| hit["short_link"].as_str().unwrap());
     let output = server.run(&["search", "G-1", "--space", "beta"]).await;
     assert_success(&output);
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
-        "Goals\n  G-1  Launch partners  beta\n  G-1  Launch partners  alpha\nSpaces\n  G 1  g-1\n"
+        format!(
+            "Goals\n  G-1  Launch partners  beta  {beta}\n  G-1  Launch partners  alpha  {alpha}\nSpaces\n  G 1  g-1  {space}\n"
+        )
     );
 
     let none = server.run(&["search", "payroll"]).await;
