@@ -129,6 +129,7 @@ pub(super) async fn task_answers(
             return Ok(HashMap::new());
         }
     }
+    rows.sort_by_key(|row| (row.decided_at, row.created_at, row.id));
     let ids = rows
         .iter()
         .filter_map(|row| row.decided_by)
