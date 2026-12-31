@@ -22,6 +22,8 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     EraseConfirm(super::EraseKnowledgePreview),
     #[error(transparent)]
+    File(#[from] super::AgentFileError),
+    #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
@@ -85,6 +87,7 @@ impl KnowledgeError {
             Self::Database(_) | Self::Internal(_) => Message::default(),
             Self::EntryRemoved => message!(messages, "knowledge-entry-removed"),
             Self::EraseConfirm(preview) => preview.confirm_message(),
+            Self::File(error) => error.message(),
             Self::ProposalOpen { proposal } => proposal_open_message(proposal),
             Self::ConfirmMismatch => message!(messages, "knowledge-confirm-mismatch"),
             Self::Input(error) => error.message(),
@@ -144,6 +147,7 @@ impl KnowledgeError {
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::File(error) => error.code(),
             Self::Input(_) => "request.invalid_body",
             Self::EraseConfirm(_) => "validation.failed",
             Self::ConfirmMismatch => "knowledge.confirm_mismatch",

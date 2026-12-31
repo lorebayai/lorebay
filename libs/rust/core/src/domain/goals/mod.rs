@@ -15,11 +15,14 @@ use super::person_request_apply::StepUpWait;
 use super::task_result_sections::DecisionInput;
 use crate::{CallerError, RequestRead, SpaceAccessError, TenantError, messages};
 
+pub(in crate::domain) use ack::not_me_ack;
+pub use ack::{GoalAcknowledgement, ack_goal};
 pub use bearings::{
     GoalBearings, GoalDeadEnds, GoalDoneCondition, get_goal_bearings, get_goal_dead_ends,
     get_goal_done_condition,
 };
 pub use block::{GoalAnswer, GoalBlock, answer_goal, block_goal};
+pub(in crate::domain) use change::Draft;
 pub(crate) use change::authorize_owner_repeat;
 pub(in crate::domain) use change::text_words as gate_wording;
 pub use change::{change_goal, change_goal_gates};
@@ -69,8 +72,11 @@ pub use propose_change::{
 pub use pursuit::{
     BoundGoal, PursuitTarget, bind_goal, pursue_goal, read_bound_goal, read_pursuit, release_goal,
 };
-pub(super) use pursuit::{end_departed_pursuits, named_agents};
-pub(in crate::domain) use pursuit::{refresh_goals, refresh_request_goals, refresh_task_goals};
+pub(in crate::domain) use pursuit::{
+    Pursuit, end_departed_pursuits, enter as enter_goal_pursuit, latest_pursuit,
+    lock_and_authorize_goal, named_agents, refresh_goals, refresh_request_goals,
+    refresh_task_goals,
+};
 pub use read::{get_goal, get_goal_by_id, list_goals, list_namespace_goals};
 pub(in crate::domain) use requests::reopen as reopen_goal_request;
 pub use rounds::{add_round, read_round};
@@ -89,9 +95,16 @@ pub(in crate::domain) use plan::compute_diff;
 pub(in crate::domain) use read::summaries_with_updates;
 pub(in crate::domain) use revise::revise as revise_goal_request;
 
+mod ack;
 mod bearings;
 mod block;
 mod change;
+pub(in crate::domain) use change::require_state as require_goal_state;
+mod outline;
+pub use outline::{
+    GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
+    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, get_goal_outline,
+};
 mod gates;
 pub(in crate::domain) use gates::{
     approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
@@ -484,10 +497,26 @@ pub struct NewRound {
     #[builder(default = Vec::new())]
     #[serde(default)]
     pub used: Vec<NewRoundUsed>,
+    /// Goal suggestions read back in one line during this round.
+    #[builder(default = Vec::new())]
+    #[serde(default)]
+    pub read_backs: Vec<NewRoundReadBack>,
+}
+
+/// One suggestion read-back inside a round.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+pub struct NewRoundReadBack {
+    /// Suggestion key or ID (MCP takes the suggestion ID).
+    pub suggestion: String,
+    /// One-line restatement of what the suggestion asks for.
+    #[serde(rename = "as")]
+    pub as_line: String,
 }
 
 /// Something found during a round, with an optional evidence link.
-#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct NewRoundFound {
     /// What was found.
@@ -552,6 +581,10 @@ pub struct NewPlanRevision {
     #[builder(default = Vec::new())]
     #[serde(default)]
     pub items: Vec<NewPlanItem>,
+    /// Picked-up goal suggestion this revision addresses.
+    #[builder(default = None)]
+    #[serde(default)]
+    pub addresses: Option<String>,
 }
 
 /// One milestone in a plan revision.
@@ -1112,6 +1145,8 @@ pub struct GoalWaiting {
     pub since: ApiTime,
     /// What the person needs to supply for a blocked goal; null for other kinds.
     pub needs: Option<String>,
+    /// A Seen label with the promised answer time.
+    pub seen: Option<String>,
 }
 
 /// A request identity.
@@ -1554,6 +1589,8 @@ pub struct GoalRead {
     /// The pursuing agent's current work and its age, or null.
     #[schema(required = true)]
     pub doing_now: Option<GoalDoingNow>,
+    /// Suggestions sent to the pursuing agent.
+    pub suggestions: Vec<RequestRead<crate::Suggestion>>,
 }
 
 /// The attributed parts of a goal text field.
@@ -1748,6 +1785,8 @@ pub enum GoalError {
         detail: Message,
     },
     #[error(transparent)]
+    Suggestion(#[from] Box<crate::SuggestionError>),
+    #[error(transparent)]
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
     UnitMismatch {
@@ -1791,6 +1830,7 @@ impl GoalError {
             Self::ChangeStale { goal, current } => change_stale_message(goal, *current),
             Self::NotTargetCheck { check } => not_target_msg(*check),
             Self::RoundFinding { source, .. } => source.message(),
+            Self::Suggestion(error) => error.message(),
             Self::Tenant(error) => error.message(),
             _ => Message::default(),
         }

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, TryGetableMany,
 };
@@ -24,7 +25,7 @@ use crate::entity::{
     member, space, space_agent_file, space_goal, space_knowledge, space_person, space_task,
     space_tenant,
 };
-use crate::repository::{MemberRepository, SpaceRepository};
+use crate::repository::{MemberRepository, SpaceRepository, published_attachment_condition};
 use crate::{
     Caller, OperationWriteRecord, SpaceAccessError, SpaceRole, TASK_ACCEPTED, TASK_DECLINED,
     TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED,
@@ -34,13 +35,18 @@ use crate::{
 // Rows read once for all of a write's events. Members and roles are keyed by space, then by the
 // agent or person.
 type Members = BTreeMap<(Uuid, Uuid), (Uuid, Option<String>)>;
-type Names = BTreeMap<&'static str, BTreeMap<Uuid, String>>;
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Names {
+    records: BTreeMap<&'static str, BTreeMap<Uuid, String>>,
+    files: BTreeMap<(Uuid, Uuid), String>,
+}
 type Roles = BTreeMap<(Uuid, Uuid), SpaceRole>;
 type Tasks = BTreeMap<Uuid, TaskRow>;
 // ID, random ID, agent, planner, person and title.
 type TaskRow = (Uuid, Uuid, Option<Uuid>, Option<Uuid>, Uuid, String);
-// ID, file name, link title and link address.
-type FileRow = (Uuid, Option<String>, Option<String>, Option<String>);
+// Tenant ID, file ID, file name, link title and link address.
+type FileRow = (Uuid, Uuid, Option<String>, Option<String>, Option<String>);
 
 /// Where a drafted event's moment gets its names.
 enum Source<'a> {
@@ -72,7 +78,12 @@ pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
     name: "suggestion.picked_up",
     version: 1,
 };
-/// Records a member sending a suggestion to a task's agent.
+/// Records an agent reading back a member's goal suggestion.
+pub const SUGGESTION_READ_BACK: EventKind = EventKind {
+    name: "suggestion.read_back",
+    version: 1,
+};
+/// Records a member sending a suggestion to a task's or goal's agent.
 pub const SUGGESTION_SENT: EventKind = EventKind {
     name: "suggestion.sent",
     version: 1,
@@ -364,6 +375,11 @@ pub const KNOWLEDGE_ERASED: EventKind = EventKind {
     name: "knowledge.erased",
     version: 1,
 };
+/// A person's file attachment added a Knowledge version.
+pub const KNOWLEDGE_FILE_ATTACHED: EventKind = EventKind {
+    name: "knowledge.file_attached",
+    version: 1,
+};
 /// A direct path move or rename.
 pub const KNOWLEDGE_MOVED: EventKind = EventKind {
     name: "knowledge.moved",
@@ -505,6 +521,12 @@ pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
     version: 1,
 };
+/// Names a still-open request's promised answer time and optional relay.
+pub const REQUEST_ACKNOWLEDGED: EventKind = EventKind {
+    name: "request.acknowledged",
+    version: 1,
+};
+
 /// `MarkRequestOpened`: the first opening by the person a request waits on.
 pub const REQUEST_OPENED: EventKind = EventKind {
     name: "request.opened",
@@ -727,6 +749,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
     KNOWLEDGE_ERASED,
+    KNOWLEDGE_FILE_ATTACHED,
     KNOWLEDGE_PROPOSAL_ERASED,
     KNOWLEDGE_MOVED,
     KNOWLEDGE_OUT_OF_DATE,
@@ -747,6 +770,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
     PERSON_SETUP_LINK_GIVEN,
+    REQUEST_ACKNOWLEDGED,
     REQUEST_ANSWER_NOT_SENT,
     REQUEST_CREATED,
     REQUEST_DECISION_VOIDED,
@@ -763,6 +787,7 @@ const CORE_KINDS: &[EventKind] = &[
     SUGGESTION_ADDRESSED,
     SUGGESTION_DECLINED,
     SUGGESTION_PICKED_UP,
+    SUGGESTION_READ_BACK,
     SUGGESTION_SENT,
     SUGGESTION_WITHDRAWN,
     SPACE_ARCHIVED,
@@ -822,8 +847,11 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::RecordKeyOutcome => "RecordKeyOutcome",
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
         WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
+        WriteOperation::SuggestGoal => "SuggestGoal",
         WriteOperation::SuggestTask => "SuggestTask",
         WriteOperation::WithdrawSuggestion => "WithdrawSuggestion",
+        WriteOperation::ReadBackSuggestion => "ReadBackSuggestion",
+        WriteOperation::CorrectSuggestion => "CorrectSuggestion",
         WriteOperation::AddressSuggestion => "AddressSuggestion",
         WriteOperation::DeclineSuggestion => "DeclineSuggestion",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
@@ -844,6 +872,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ProposeGoal => "ProposeGoal",
         WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
+        WriteOperation::AckGoal => "AckGoal",
         WriteOperation::AnswerGoal => "AnswerGoal",
         WriteOperation::AcceptGoal => "AcceptGoal",
         WriteOperation::OfferGoal => "OfferGoal",
@@ -878,6 +907,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeQuietFlags => "ChangeQuietFlags",
         WriteOperation::ChangeAppearance => "ChangeAppearance",
         WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
+        WriteOperation::AttachKnowledge => "AttachKnowledge",
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
         WriteOperation::ChangePersonGrants => "ChangePersonGrants",
@@ -1011,7 +1041,10 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::RecordKeyOutcome => None,
         WriteOperation::RecordKnowledgeReads => None,
         WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
-        WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
+        WriteOperation::CorrectSuggestion
+        | WriteOperation::SuggestGoal
+        | WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
+        WriteOperation::ReadBackSuggestion => Some(SUGGESTION_READ_BACK),
         WriteOperation::WithdrawSuggestion => Some(SUGGESTION_WITHDRAWN),
         WriteOperation::AddressSuggestion => Some(SUGGESTION_ADDRESSED),
         WriteOperation::DeclineSuggestion => Some(SUGGESTION_DECLINED),
@@ -1030,6 +1063,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AckGoal => None,
         WriteOperation::AcceptGoal => None,
         WriteOperation::OfferGoal => Some(GOAL_OFFERED),
         WriteOperation::AnswerGoal => Some(EventKind {
@@ -1069,6 +1103,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeLapsedClaims | WriteOperation::ChangeQuietFlags => None,
         WriteOperation::ChangeAppearance => None,
         WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
+        WriteOperation::AttachKnowledge => Some(KNOWLEDGE_FILE_ATTACHED),
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),
         WriteOperation::ChangePersonGrants => Some(PERSON_GRANTS_CHANGED),
@@ -1309,6 +1344,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AckGoal
         | WriteOperation::AnswerGoal
         | WriteOperation::AcceptGoal
         | WriteOperation::OfferGoal
@@ -1351,6 +1387,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeAccountStop
         | WriteOperation::ChangeAppearance
         | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | WriteOperation::ChangeLapsedClaims
         | WriteOperation::ChangeMember
         | WriteOperation::ChangeNotificationSettings
@@ -1437,6 +1474,9 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::CorrectSuggestion
+        | WriteOperation::ReadBackSuggestion
+        | WriteOperation::SuggestGoal
         | WriteOperation::SuggestTask
         | WriteOperation::WithdrawSuggestion
         | WriteOperation::AddressSuggestion
@@ -1828,7 +1868,7 @@ fn keep_names(
     keep_scope_names(rows, event, &mut names);
     if let Some(outermost) = &event.refs.outermost {
         let scopes = reference_scopes(event, outermost, None);
-        keep_reference_name(rows.0, outermost, scopes, &mut names);
+        keep_reference_name(rows.0, (event.tenant_id, outermost), scopes, &mut names);
     }
     // A proposal notice names its entry only as Core does at the read, so no title is kept for one.
     let notice = [
@@ -1840,7 +1880,7 @@ fn keep_names(
         && !notice.contains(&event.kind.as_str())
     {
         let scopes = reference_scopes(event, record, event.refs.outermost.as_ref());
-        keep_reference_name(rows.0, record, scopes, &mut names);
+        keep_reference_name(rows.0, (event.tenant_id, record), scopes, &mut names);
     }
     for (id, name) in fact_names {
         let kept = names.entry(*id).or_insert_with(|| name.clone());
@@ -1959,17 +1999,22 @@ fn reference_scopes(
 
 fn keep_reference_name(
     found: &Names,
-    reference: &super::RecordRef,
+    (tenant, reference): (Option<Uuid>, &super::RecordRef),
     scopes: Vec<Scope>,
     names: &mut BTreeMap<Uuid, FactName>,
 ) {
-    if let Some(name) = find_name(found, &reference.kind, reference.id) {
+    let name = if reference.kind == "file" {
+        tenant.and_then(|tenant| found.files.get(&(tenant, reference.id)).cloned())
+    } else {
+        find_name(found, &reference.kind, reference.id)
+    };
+    if let Some(name) = name {
         names.insert(reference.id, FactName { name, scopes });
     }
 }
 
 fn find_name(names: &Names, kind: &str, id: Uuid) -> Option<String> {
-    names.get(kind)?.get(&id).cloned()
+    names.records.get(kind)?.get(&id).cloned()
 }
 
 fn agent_subject(event: &Event) -> Option<Uuid> {
@@ -2004,7 +2049,8 @@ fn take_owner(event: &mut Event) -> Result<()> {
 fn recorded_for_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if matches!(
         kind,
-        REQUEST_RESOLVED
+        REQUEST_ACKNOWLEDGED
+            | REQUEST_RESOLVED
             | TASK_ACCEPTED
             | TASK_DECLINED
             | TASK_RETURNED
@@ -2127,7 +2173,6 @@ fn collect_name_ids(events: &[Event]) -> BTreeMap<&'static str, BTreeSet<Uuid>> 
             .flatten()
         {
             let kind = match target.kind.as_str() {
-                "file" => "file",
                 "goal" => "goal",
                 "knowledge" => "knowledge",
                 "person" => "person",
@@ -2166,10 +2211,6 @@ async fn load_names(
         [space_person::Column::Id, space_person::Column::Name],
     )
     .await?;
-    use space_agent_file::Column as File;
-    let columns = [File::Id, File::FileName, File::LinkTitle, File::LinkAddress];
-    let files: Vec<FileRow> =
-        find_rows::<space_agent_file::Entity, _, 4>(transaction, ids.get("file"), columns).await?;
     use space_goal::Column as Goal;
     let goals: Vec<(Uuid, String)> = find_rows::<space_goal::Entity, _, 2>(
         transaction,
@@ -2177,20 +2218,67 @@ async fn load_names(
         [Goal::Id, Goal::Title],
     )
     .await?;
-    let files = files
-        .into_iter()
-        .filter_map(|(id, file_name, title, address)| Some((id, file_name.or(title).or(address)?)));
+    let files = load_file_names(transaction, events).await?;
     let entries = load_knowledge_names(transaction, ids.get("knowledge")).await?;
     let tasks = tasks.values().map(|task| (task.0, task.5.clone()));
-    Ok(BTreeMap::from([
-        ("file", files.collect()),
-        ("goal", goals.into_iter().collect()),
-        ("knowledge", entries),
-        ("person", people.into_iter().collect()),
-        ("space", spaces.into_iter().collect()),
-        ("task", tasks.collect()),
-        ("tenant", tenants.into_iter().collect()),
-    ]))
+    Ok(Names {
+        records: BTreeMap::from([
+            ("goal", goals.into_iter().collect()),
+            ("knowledge", entries),
+            ("person", people.into_iter().collect()),
+            ("space", spaces.into_iter().collect()),
+            ("task", tasks.collect()),
+            ("tenant", tenants.into_iter().collect()),
+        ]),
+        files,
+    })
+}
+
+async fn load_file_names(
+    tx: &DatabaseTransaction,
+    events: &[Event],
+) -> Result<BTreeMap<(Uuid, Uuid), String>> {
+    use space_agent_file::Column as File;
+    let pairs = events
+        .iter()
+        .filter_map(|event| Some((event.tenant_id?, &event.refs)))
+        .flat_map(|(tenant, refs)| {
+            [&refs.outermost, &refs.record]
+                .into_iter()
+                .flatten()
+                .filter(|target| target.kind == "file")
+                .map(move |target| (tenant, target.id))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut names = BTreeMap::new();
+    for chunk in pairs.chunks(READ_CHUNK) {
+        let rows: Vec<FileRow> = space_agent_file::Entity::find()
+            .select_only()
+            .columns([
+                File::TenantId,
+                File::Id,
+                File::FileName,
+                File::LinkTitle,
+                File::LinkAddress,
+            ])
+            .filter(
+                Expr::tuple([Expr::col(File::TenantId), Expr::col(File::Id)])
+                    .in_tuples(chunk.iter().copied()),
+            )
+            .filter(published_attachment_condition())
+            .into_tuple()
+            .all(tx)
+            .await?;
+        names.extend(
+            rows.into_iter()
+                .filter_map(|(tenant, id, name, title, address)| {
+                    Some(((tenant, id), name.or(title).or(address)?))
+                }),
+        );
+    }
+    Ok(names)
 }
 
 async fn load_knowledge_names(

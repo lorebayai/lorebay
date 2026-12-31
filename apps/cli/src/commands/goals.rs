@@ -1,7 +1,7 @@
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 
-use chrono::DateTime;
+use chrono::{DateTime, SecondsFormat, Utc};
 use clap::ArgMatches;
 use lorebay_types::{target_sentence, tool_beside};
 use reqwest::Method;
@@ -13,8 +13,8 @@ use crate::addressing::{Space, resolve_sign_in, valid_username};
 use crate::agent_shell::read_names;
 use crate::args::{
     GoalChange, GoalCheck, GoalCommand, GoalEditOptions, GoalFilters, GoalGate, GoalPlan,
-    GoalPropose, GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalUpdateOptions,
-    OutputMode, Page,
+    GoalPropose, GoalReference, GoalRound, GoalSet, GoalSpendOptions, GoalSuggestOptions,
+    GoalUpdateOptions, OutputMode, Page,
 };
 use crate::constants::{
     CLI_USAGE, GOAL_GROUP, GOAL_STATE_INVALID, NAMESPACES, OUTCOME_WAITING, USAGE_EXIT,
@@ -40,12 +40,9 @@ pub(super) async fn run(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::AskSponsor {
-            target,
-            agent,
-            words,
-        } => ask_sponsor(store, &target, (&agent, &words)).await,
-        command @ (GoalCommand::Block { .. }
+        command @ (GoalCommand::AskSponsor { .. }
+        | GoalCommand::Ack { .. }
+        | GoalCommand::Block { .. }
         | GoalCommand::Answer { .. }
         | GoalCommand::Offer { .. }
         | GoalCommand::Accept { .. }) => block_command(command, store).await,
@@ -56,13 +53,14 @@ pub(super) async fn run(
             edit,
             target,
             version,
+            no_wait,
             quote,
         } => {
             let (space, goal) = goal_named(store, &target).await?;
             decide_proposal(
                 (&space, &goal),
                 None,
-                ("approve", version, None, quote.as_deref()),
+                ("approve", version, None, quote.as_deref(), no_wait),
                 edit_body(&space, &edit, goal_matches(matches, "approve")?).await?,
             )
             .await
@@ -86,13 +84,67 @@ pub(super) async fn run(
         GoalCommand::DeadEnds { target, part } => {
             context_read(store, &target, "dead-ends", part).await
         }
-        GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
+        command @ (GoalCommand::Suggest(_)
+        | GoalCommand::ReadBack { .. }
+        | GoalCommand::Correct { .. }
+        | GoalCommand::Withdraw { .. }
+        | GoalCommand::Address { .. }
+        | GoalCommand::DeclineSuggestion { .. }) => run_suggestion(command, store).await,
         GoalCommand::Standing {
             target,
             period,
             budget,
         } => make_standing(store, &target, &period, budget.as_deref()).await,
         command => run_existing(command, store, mode, matches).await,
+    }
+}
+
+async fn run_suggestion(command: GoalCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        GoalCommand::Suggest(options) => suggest(store, options).await,
+        GoalCommand::ReadBack {
+            space,
+            suggestion,
+            as_line,
+        } => {
+            super::tasks::run_suggestion_action(
+                store,
+                space.as_deref(),
+                &suggestion,
+                "read-back",
+                Some(&json!({"as": as_line})),
+            )
+            .await
+        }
+        GoalCommand::Correct {
+            space,
+            suggestion,
+            words,
+        } => {
+            let words = super::tasks::read_suggestion_words(words)?;
+            super::tasks::run_suggestion_action(
+                store,
+                space.as_deref(),
+                &suggestion,
+                "correct",
+                Some(&json!({"words": words})),
+            )
+            .await
+        }
+        GoalCommand::Withdraw { space, suggestion } => {
+            super::tasks::withdraw_suggestion(store, space.as_deref(), &suggestion).await
+        }
+        GoalCommand::Address {
+            space,
+            suggestion,
+            by,
+        } => super::tasks::address_suggestion(store, space.as_deref(), &suggestion, &by).await,
+        GoalCommand::DeclineSuggestion {
+            space,
+            suggestion,
+            reason,
+        } => super::tasks::decline_suggestion(store, space.as_deref(), &suggestion, &reason).await,
+        _ => Err(usage("Choose a supported goal command.")),
     }
 }
 
@@ -317,7 +369,13 @@ async fn decline_named(
     decide_proposal(
         (&space, &goal),
         None,
-        ("decline", version, Some(reason.as_str()), quote.as_deref()),
+        (
+            "decline",
+            version,
+            Some(reason.as_str()),
+            quote.as_deref(),
+            false,
+        ),
         None,
     )
     .await
@@ -325,6 +383,20 @@ async fn decline_named(
 
 async fn block_command(command: GoalCommand, store: &Store) -> Result<Outcome> {
     match command {
+        GoalCommand::AskSponsor {
+            target,
+            agent,
+            words,
+        } => ask_sponsor(store, &target, (&agent, &words)).await,
+        GoalCommand::Ack {
+            target,
+            request,
+            by,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            acknowledge((&space, &goal), (request.as_deref(), &by, quote.as_deref())).await
+        }
         GoalCommand::Offer { target, to, quote } => {
             let (space, goal) = goal_named(store, &target).await?;
             block_action((&space, &goal), "offer", json!({"to":to,"quote":quote})).await
@@ -371,7 +443,8 @@ async fn run_existing(
     matches: &ArgMatches,
 ) -> Result<Outcome> {
     match command {
-        GoalCommand::Block { .. }
+        GoalCommand::Ack { .. }
+        | GoalCommand::Block { .. }
         | GoalCommand::Offer { .. }
         | GoalCommand::Accept { .. }
         | GoalCommand::Answer { .. }
@@ -383,11 +456,17 @@ async fn run_existing(
         | GoalCommand::Bearings(_)
         | GoalCommand::DoneCondition(_)
         | GoalCommand::DeadEnds { .. }
-        | GoalCommand::Bind { .. }
+        | GoalCommand::Suggest(_)
+        | GoalCommand::ReadBack { .. }
+        | GoalCommand::Correct { .. }
+        | GoalCommand::Withdraw { .. }
+        | GoalCommand::Address { .. }
+        | GoalCommand::DeclineSuggestion { .. }
         | GoalCommand::Standing { .. } => Err(usage("Choose a supported goal command.")),
         GoalCommand::Change(options) => {
             change(store, *options, goal_matches(matches, "change")?).await
         }
+        GoalCommand::Bind { target, goal_mode } => bind_mode(store, &target, &goal_mode).await,
         GoalCommand::Check(options) => check(store, options, mode).await,
         command @ (GoalCommand::Confirm { .. }
         | GoalCommand::NotYet { .. }
@@ -403,6 +482,14 @@ async fn run_existing(
         GoalCommand::Round(options) => round(store, options).await,
         GoalCommand::Spend(options) => spend(store, options).await,
         GoalCommand::Update(options) => update(store, options).await,
+        GoalCommand::List { .. } | GoalCommand::Set(_) | GoalCommand::Show { .. } => {
+            run_catalog(command, store, matches).await
+        }
+    }
+}
+
+async fn run_catalog(command: GoalCommand, store: &Store, matches: &ArgMatches) -> Result<Outcome> {
+    match command {
         GoalCommand::List {
             space,
             filters,
@@ -414,6 +501,7 @@ async fn run_existing(
             space,
             version,
         } => show(store, space.as_deref(), &goal, version).await,
+        _ => Err(usage("Choose a supported goal command.")),
     }
 }
 
@@ -2021,9 +2109,7 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
         lines.push(format!("Due {due}"));
     }
     lines.push(format!("Cadence {}", display_value(&terms["cadence"])));
-    if let Some(spend) = body["spend"]["words"].as_str() {
-        lines.push(spend.to_owned());
-    }
+    lines.extend(body["spend"]["words"].as_str().map(str::to_owned));
     if !terms["budget"].is_null() {
         lines.push(attributed_text(&terms["budget"]["words"]));
     }
@@ -2036,6 +2122,14 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
     for fired in body["health"]["fired"].as_array().into_iter().flatten() {
         lines.push(health_line(fired));
     }
+    lines.extend(
+        body["waiting"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["seen"].as_str())
+            .map(str::to_owned),
+    );
     lines.extend(not_yet_line(body));
     lines.extend(pursuit_line(body));
     if !body["doing_now"].is_null() {
@@ -2061,7 +2155,36 @@ pub(super) fn goal_lines(body: &Value) -> Vec<String> {
         }
     }
     lines.extend(work_lines(&body["work"]));
+    for suggestion in body["suggestions"].as_array().into_iter().flatten() {
+        lines.push(super::tasks::suggestion_line(suggestion));
+    }
     lines
+}
+
+async fn suggest(store: &Store, options: GoalSuggestOptions) -> Result<Outcome> {
+    let words = super::tasks::read_suggestion_words(options.words)?;
+    let anchors = super::tasks::parse_suggestion_anchors(options.on)?;
+    let (space, goal) = goal_named(
+        store,
+        &GoalReference {
+            goal: options.goal,
+            space: options.space,
+        },
+    )
+    .await?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[GOALS, &goal, "suggestions"])?,
+            Some(&json!({"words": words, "on": anchors})),
+        )
+        .await?;
+    let line = super::tasks::suggestion_line(&body);
+    Ok(Outcome::new(
+        body,
+        GoalLines::builder().lines(vec![line]).build(),
+    ))
 }
 
 fn work_lines(work: &Value) -> Vec<String> {
@@ -2178,7 +2301,13 @@ fn mark_field(value: &mut Value) {
 pub(super) async fn decide_proposal(
     (space, goal): (&Space, &str),
     request: Option<&str>,
-    (action, version, reason, quote): (&str, Option<i64>, Option<&str>, Option<&str>),
+    (action, version, reason, quote, no_wait): (
+        &str,
+        Option<i64>,
+        Option<&str>,
+        Option<&str>,
+        bool,
+    ),
     edit: Option<Value>,
 ) -> Result<Outcome> {
     let store = &space.session.store;
@@ -2198,13 +2327,35 @@ pub(super) async fn decide_proposal(
         let answer = Http::new()?
             .authorized_write(&space.session, (Method::POST, &path), &body, &write)
             .await?;
+        if answer["outcome"] == OUTCOME_WAITING {
+            return Ok(Outcome::sentence(answer, String::new()));
+        }
         Ok(terms_outcome(answer, None))
     }
     .await;
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    result
+    let outcome = result?;
+    if outcome.body["outcome"] == OUTCOME_WAITING {
+        if action == "approve"
+            && outcome.body["destination"].is_string()
+            && outcome.body["needs_click"] != true
+        {
+            return super::person_requests::hand_off_goal_step_up(
+                &space.session,
+                outcome.body,
+                no_wait,
+            )
+            .await;
+        }
+        let line = outcome.body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return Ok(Outcome::sentence(outcome.body, line));
+    }
+    Ok(outcome)
 }
 
 fn escape_markers(text: &str) -> String {
@@ -2553,6 +2704,22 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
         body,
         GoalLines::builder().lines(lines).build(),
     ))
+}
+
+pub(super) async fn acknowledge(
+    target: (&Space, &str),
+    (request, by, quote): (Option<&str>, &str, Option<&str>),
+) -> Result<Outcome> {
+    let by = DateTime::parse_from_rfc3339(by)
+        .map_err(|_| usage("Give an RFC 3339 answer time with its time zone."))?
+        .with_timezone(&Utc)
+        .to_rfc3339_opts(SecondsFormat::Millis, true);
+    block_action(
+        target,
+        "ack",
+        json!({"request":request,"by":by,"quote":quote}),
+    )
+    .await
 }
 
 pub(super) async fn edit_body(

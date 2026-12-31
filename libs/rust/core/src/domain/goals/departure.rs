@@ -9,7 +9,7 @@ use crate::domain::key::{KeyKind, format_key};
 use crate::domain::request_routing::{PlannedRoster, preview_recipients};
 use crate::domain::stored::stored_time;
 use crate::entity::{member, space_goal};
-use crate::members::goal_departure_roster;
+use crate::members::{goal_departure_roster, goal_departure_roster_in};
 use crate::operation::object_refs;
 use crate::repository::GoalRepository;
 use crate::{GOAL_OWNER_CHANGED, PassingGoalPreview, SpaceAccessError, Write, WriteOperation};
@@ -142,19 +142,23 @@ pub(crate) async fn preview_passing_goals_with_targets(
 ) -> Result<Vec<PassingGoalPreview>, SpaceAccessError> {
     let transaction = write.transaction();
     let planned = (None, Some((person, change)));
-    let roster =
-        goal_departure_roster(write.state(), transaction, tenant, &[space], planned).await?;
+    let roster = goal_departure_roster_in(write, tenant, &[space], planned).await?;
     if roster
         .iter()
         .any(|member| member.account_id == person && member.role != "viewer")
     {
         return Ok(Vec::new());
     }
-    let goals = GoalRepository::builder()
-        .connection(transaction)
-        .build()
-        .owned_in_spaces(&[space], from_ref(&person))
-        .await?;
+    let repository = GoalRepository::builder().connection(transaction).build();
+    let goals = if write.is_preview() {
+        repository
+            .owned_in_spaces_read(&[space], from_ref(&person))
+            .await?
+    } else {
+        repository
+            .owned_in_spaces(&[space], from_ref(&person))
+            .await?
+    };
     if goals.is_empty() {
         return Ok(Vec::new());
     }

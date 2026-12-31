@@ -801,9 +801,72 @@ async fn seed_round(f: &Fixture, at: PursuitTarget<'_>) {
         }],
         used: Vec::new(),
         plan_read_back: None,
+        read_backs: Vec::new(),
     };
     f.state
         .run_write(async |write| add_round(write, &f.agent, at, round).await)
+        .await
+        .unwrap();
+    seed_goal_suggestions(f, at).await;
+}
+
+async fn seed_goal_suggestions(f: &Fixture, at: PursuitTarget<'_>) {
+    lorebay_core::record_agent_call(&f.state, &f.agent)
+        .await
+        .unwrap();
+    let suggestions = f.state_with(Gates {
+        surfaces: vec![lorebay_core::SUGGESTIONS_SURFACE],
+        ..Gates::default()
+    });
+    let sent = suggestions
+        .run_write(async |write| {
+            lorebay_core::suggest_goal(
+                write,
+                &f.person,
+                at,
+                lorebay_core::SuggestTaskInput::builder()
+                    .words("Include smoke evidence")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    lorebay_core::deliver_ordinary_arrivals(&suggestions, &f.agent)
+        .await
+        .unwrap();
+    suggestions
+        .run_write(async |write| {
+            lorebay_core::read_back_suggestion(
+                write,
+                &f.agent,
+                lorebay_core::SuggestionTarget {
+                    path_space: Some(SPACE),
+                    suggestion_id: &sent.id,
+                },
+                lorebay_core::ReadBackSuggestionInput::builder()
+                    .as_line("Include smoke evidence")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    suggestions
+        .run_write(async |write| {
+            lorebay_core::correct_suggestion(
+                write,
+                &f.person,
+                lorebay_core::SuggestionTarget {
+                    path_space: Some(SPACE),
+                    suggestion_id: &sent.id,
+                },
+                lorebay_core::CorrectSuggestionInput::builder()
+                    .words("Include final smoke evidence")
+                    .build(),
+            )
+            .await
+        })
         .await
         .unwrap();
 }
@@ -813,6 +876,7 @@ async fn seed_plan(f: &Fixture, at: PursuitTarget<'_>) {
         base: 0,
         reason: "Initial plan before deletion".into(),
         round_cap: Some(5),
+        addresses: None,
         milestones: vec![NewPlanMilestone {
             key: None,
             name: "Milestone 1".into(),
@@ -838,6 +902,7 @@ async fn seed_plan(f: &Fixture, at: PursuitTarget<'_>) {
         base: 1,
         reason: "Seed drop row before deletion".into(),
         round_cap: None,
+        addresses: None,
         milestones: Vec::new(),
         items: vec![NewPlanItem {
             task: Some(rev1.created[0].key.clone()),

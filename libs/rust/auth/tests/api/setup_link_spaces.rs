@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
@@ -8,9 +9,10 @@ use lorebay_auth::{
     create_setup_link, live_setup_link_ids_in, read_setup_link_in, setup_link_offers_in,
 };
 use lorebay_core::{
-    ActorChannel, Caller, NewSpace, OperationWriteRecord, OrgRole, SetupLinkSpace,
-    SetupLinkSpaceOffer, SpaceChanges, SpaceRole, SpaceVisibility, add_space_member, archive_space,
-    change_space, create_space_as_owner,
+    ActorChannel, Caller, LeaveRecipients, NewSpace, OperationWriteRecord, OrgRole,
+    RemovalConfirmation, SetupLinkSpace, SetupLinkSpaceOffer, SpaceChanges, SpaceRole,
+    SpaceVisibility, add_space_member, archive_space, change_space, create_space_as_owner,
+    join_space_in, leave_space,
 };
 use lorebay_database::begin_read;
 use serde_json::{Value, json};
@@ -390,4 +392,57 @@ fn held(spaces: &[SetupLinkSpace]) -> Vec<(&str, SpaceRole)> {
         .iter()
         .map(|space| (space.slug.as_str(), space.role))
         .collect()
+}
+
+#[tokio::test]
+async fn setup_link_gives_lowered_role_until_a_lead_offers_after_lowering() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let design = team
+            .space("design", &[("bob", SpaceRole::Contributor)])
+            .await?;
+        let launch = team
+            .space("launch", &[("bob", SpaceRole::Contributor)])
+            .await?;
+        let bob = caller(&team.state, "bob").await?;
+        let library = &team.state.library;
+        for slug in ["design", "launch"] {
+            change_space_member_role(library, &team.alice, slug, "bob", SpaceRole::Viewer).await?;
+            leave_space(
+                library,
+                &bob,
+                slug,
+                &LeaveRecipients::default(),
+                RemovalConfirmation::Confirmed,
+            )
+            .await?;
+        }
+        let alice = team.person("alice").await?;
+        let older = offer(design, SpaceRole::Contributor, Some(alice));
+        let mut newer = offer(launch, SpaceRole::Contributor, Some(alice));
+        newer.given_at = Some((team.state.clock.now() + Duration::from_secs(60)).into());
+        let link = team.give(&[older, newer]).await?;
+        let accepted = team.accept("bob", &link).await?;
+        assert_eq!(
+            held(&accepted.spaces),
+            [
+                ("design", SpaceRole::Viewer),
+                ("launch", SpaceRole::Contributor)
+            ]
+        );
+        leave_space(
+            library,
+            &bob,
+            "launch",
+            &LeaveRecipients::default(),
+            RemovalConfirmation::Confirmed,
+        )
+        .await?;
+        let joined = library
+            .run_retrying_write(async |write| join_space_in(write, &bob, "launch").await)
+            .await?;
+        assert_eq!(joined.role, SpaceRole::Contributor);
+        Ok(())
+    })
+    .await
 }

@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{TimeStyle, Value as MessageValue, message};
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use uuid::Uuid;
 
@@ -18,10 +18,10 @@ use crate::domain::request_not_me::apply_due_void;
 use crate::domain::request_reads::waiting_notice_parts;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::{space_goal, space_goal_terms, space_person_request};
-use crate::repository::{GoalRepository, PersonRequestRepository};
+use crate::repository::{GoalRepository, OpenGoalBlock, PersonRequestRepository};
 use crate::{
     Caller, PersonRequestError, PersonRequestStatus, RequestRead, ServerWordsInput, StoredReason,
-    Write, messages,
+    Write, WriteOperation, messages,
 };
 
 pub(super) fn first_pending(
@@ -149,7 +149,12 @@ pub(super) async fn tell_pursuer(
         .await?
         .filter(|row| row.ended_at.is_none())
     {
-        let arrival = NewArrival::goal_answered(
+        let notice = if write.current_operation() == Some(WriteOperation::AckGoal) {
+            NewArrival::goal_acknowledged
+        } else {
+            NewArrival::goal_answered
+        };
+        let arrival = notice(
             (goal.space_id, pursuit.agent_id),
             (pursuit.id, request),
             require_stored_id(actor)?,
@@ -203,7 +208,17 @@ pub(super) async fn rest_until(
         .build()
         .open_blocks(goals, now)
         .await?;
-    rest_deadlines(rows)
+    block_rest_until(&rows)
+}
+
+pub(super) fn block_rest_until(
+    rows: &[OpenGoalBlock],
+) -> Result<HashMap<Uuid, DateTime<Utc>>, DbErr> {
+    rest_deadlines(
+        rows.iter()
+            .filter(|row| row.acknowledged_for.is_none())
+            .map(|row| (row.goal_id, row.created_at, row.cadence.clone())),
+    )
 }
 
 /// Loads blocks open at a past time `at` using `terms` for each goal's cadence.
@@ -416,5 +431,17 @@ pub(super) fn waiting_row(
         waits_on: super::words::person(names, on)?,
         since: super::words::api_time(row.created_at),
         needs: (row.kind == "blocked_goal").then_some(row.prompt.unwrap_or_default()),
+        seen: row.acknowledged_for.map(|at| {
+            message!(
+                messages,
+                "goal-block-seen",
+                by = MessageValue::Time {
+                    at: at.to_utc(),
+                    zone: None,
+                    style: TimeStyle::DateClock
+                }
+            )
+            .english()
+        }),
     })
 }

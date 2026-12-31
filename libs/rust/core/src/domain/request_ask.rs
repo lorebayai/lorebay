@@ -1933,6 +1933,8 @@ fn new_request(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         host_kind: None,
         host_target: None,
         host_target_kind: None,

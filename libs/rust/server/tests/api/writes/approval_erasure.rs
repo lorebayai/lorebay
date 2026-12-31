@@ -8,7 +8,7 @@ use lorebay_storage::{ErasureRecord, ErasureRegistry};
 use sea_orm::DatabaseTransaction;
 
 use super::*;
-use crate::helpers::test_interfaces;
+use crate::helpers::{approval_of, test_interfaces};
 
 struct FailingJournal {
     registry: ErasureRegistry,
@@ -57,13 +57,23 @@ async fn approve_request_journals_erasure_before_repeat_answers() {
     let (space, request) = removal_with_context(&library, &alice, &bob).await;
     let resolver = Arc::new(BrowserCaller(alice));
     let router = test_web_api_router(library, resolver, streams);
-    let path = format!("/namespaces/team/spaces/{space}/requests/{request}/approve");
+    let shown = format!("/namespaces/team/spaces/{space}/requests/{request}");
+    let read = expect_json(
+        &router,
+        (Method::GET, &shown),
+        None,
+        (None, None),
+        StatusCode::OK,
+    )
+    .await;
+    let approval = approval_of(&read);
+    let path = format!("{shown}/approve");
     let key = Uuid::now_v7().to_string();
     journal.fail.store(true, Ordering::SeqCst);
     expect_problem(
         &router,
         (Method::POST, &path),
-        Some(json!({})),
+        Some(approval.clone()),
         (None, Some(&key)),
         (StatusCode::INTERNAL_SERVER_ERROR, "server.internal"),
     )
@@ -76,7 +86,7 @@ async fn approve_request_journals_erasure_before_repeat_answers() {
     let repeated = expect_json(
         &router,
         (Method::POST, &path),
-        Some(json!({})),
+        Some(approval.clone()),
         (None, Some(&key)),
         StatusCode::OK,
     )

@@ -808,6 +808,7 @@ async fn restore_in_force(
 ) -> Result<(entry::Model, request::Model), PersonRequestError> {
     let locked = &context.locked;
     let before = EntrySnapshot::read(write.transaction(), &locked.entry).await?;
+    super::knowledge_files::unpublish_proposal_files(write, &locked.proposal).await?;
     let changes = if context.removes_entry() {
         None
     } else {
@@ -982,6 +983,8 @@ fn reversal_proposal(
     proposal.new_rule = None;
     proposal.new_summary = None;
     proposal.new_content = None;
+    proposal.attached_file_ids = None;
+    proposal.removed_file_ids = None;
     proposal.rationale = None;
     proposal.revision = 1;
     proposal.revised_at = None;
@@ -1002,6 +1005,7 @@ fn fill_reversal_content(
     context: &TakeBackContext,
 ) -> Result<(), PersonRequestError> {
     let original = &context.locked.proposal;
+    proposal.removed_file_ids = original.attached_file_ids.clone();
     let previous = context
         .previous
         .as_ref()
@@ -1026,6 +1030,7 @@ fn fill_reversal_content(
         && proposal.new_path.is_none()
         && proposal.new_display_name.is_none()
         && !proposal.clear_display_name
+        && proposal.removed_file_ids.is_none()
     {
         proposal.new_summary = previous.summary.clone();
     }
@@ -1201,6 +1206,7 @@ fn reversal_snapshot(context: &TakeBackContext) -> EntrySnapshot {
                 .as_ref()
                 .and_then(|row| row.content.clone())
         }),
+        file_ids: context.version.file_ids.clone(),
         rule: context.version.rule,
     }
 }

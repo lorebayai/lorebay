@@ -30,6 +30,7 @@ use super::person_requests::writes::{member, person};
 mod erase;
 pub(crate) mod erase_proposal;
 mod erase_version;
+pub(crate) mod files;
 mod rules_limit;
 mod search;
 

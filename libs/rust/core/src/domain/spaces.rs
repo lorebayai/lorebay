@@ -2159,27 +2159,28 @@ fn repeat_roles(
         ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
         ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
         ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
-        ChangeViewChoice, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant,
-        DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineSuggestion,
-        DeclineTask, DeleteAccount, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
-        DeleteExpiredAuthorizationCodes, DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs,
-        DeleteExpiredSignIns, DeleteFile, DeleteKnowledgeEntry, DeletePersonalContext,
-        DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask,
-        DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge,
-        DismissSetupCard, EditComment, EndAbandonedStores, EraseKnowledge, EraseRecordField,
-        FinishTask, HandOffRequest, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace,
-        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
-        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent,
-        PassPersonRequest, ProposePersonalContext, PursueGoal, RecordKeyOutcome,
+        ChangeViewChoice, ClaimTask, CompleteAgentFile, CorrectSuggestion, CreateAccount,
+        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
+        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateStepUp,
+        CreateTask, CreateTenant, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest,
+        DeclineSuggestion, DeclineTask, DeleteAccount, DeleteCliSignIn, DeleteComment,
+        DeleteExpiredAccountLinks, DeleteExpiredAuthorizationCodes,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs, DeleteExpiredSignIns, DeleteFile,
+        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
+        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
+        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
+        EditComment, EndAbandonedStores, EraseKnowledge, EraseRecordField, FinishTask, HandOffRequest,
+        HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
+        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
+        NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
+        ProposePersonalContext, PursueGoal, ReadBackSuggestion, RecordKeyOutcome,
         RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
         RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
         ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
         ReportFile, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask,
         ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports,
         RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
-        StartTask, SubmitPersonRequest, SuggestTask, UpToDateKnowledge, VerifyTask,
+        StartTask, SubmitPersonRequest, SuggestGoal, SuggestTask, UpToDateKnowledge, VerifyTask,
         WithdrawPersonRequest, WithdrawReport, WithdrawRequest, WithdrawSuggestion,
     };
     match operation {
@@ -2191,6 +2192,7 @@ fn repeat_roles(
         WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AckGoal
         | WriteOperation::AnswerGoal
         | WriteOperation::AcceptGoal
         | WriteOperation::OfferGoal
@@ -2230,10 +2232,13 @@ fn repeat_roles(
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
-        SuggestTask
+        CorrectSuggestion
+        | SuggestGoal
+        | SuggestTask
         | AddComment
         | DismissKnowledge
         | ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent
@@ -2284,8 +2289,8 @@ fn repeat_roles(
             Ok(RepeatAccess::Leave)
         }
         // An approval's own change can leave its approver a Viewer, who still reads its outcome.
-        ApproveRequest | WithdrawRequest | WithdrawSuggestion | AddressSuggestion
-        | DeclineSuggestion => Ok(RepeatAccess::Roles(READ_ROLES)),
+        ApproveRequest | WithdrawRequest | WithdrawSuggestion | ReadBackSuggestion
+        | AddressSuggestion | DeclineSuggestion => Ok(RepeatAccess::Roles(READ_ROLES)),
         ApprovePersonalContextProposal => Ok(RepeatAccess::PersonalContext(
             PersonalContextAction::ApproveProposal,
         )),

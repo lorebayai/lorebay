@@ -26,8 +26,8 @@ use lorebay_storage::{
 use lorebay_types::shown_characters;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, PaginatorTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Set,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select, Set,
     sea_query::{Expr, SelectStatement},
 };
 use serde::Serialize;
@@ -675,7 +675,7 @@ async fn count_entries(
     .await?;
     let files = grouped_space_counts(
         tx,
-        live_versions().filter(version::Column::SpaceId.in_subquery(spaces)),
+        export_file_versions(tenant).filter(version::Column::SpaceId.in_subquery(spaces)),
         version::Column::SpaceId,
         version::Column::Id,
     )
@@ -1617,7 +1617,7 @@ async fn read_batch(
             )
             .await
         }
-        Contents::Files => read_files(tx, scope, after, limit).await,
+        Contents::Files => read_files(tx, (tenant, scope), after, limit).await,
     }
 }
 
@@ -1728,6 +1728,7 @@ async fn read_goals(
         entries.push(Entry::Text(Box::new(TextEntry {
             scopes: once(goal.id)
                 .chain(rendered.tasks)
+                .chain(rendered.requests)
                 .map(|id| (ScopeKind::Record, id).into())
                 .collect(),
             parts,
@@ -1877,11 +1878,11 @@ fn knowledge_entry(
 
 async fn read_files(
     tx: &DatabaseTransaction,
-    space: Uuid,
+    (tenant, space): (Uuid, Uuid),
     after: Option<Uuid>,
     limit: u64,
 ) -> Result<(Vec<Entry>, Option<Uuid>)> {
-    let query = live_versions().filter(version::Column::SpaceId.eq(space));
+    let query = export_file_versions(tenant).filter(version::Column::SpaceId.eq(space));
     let rows = page(query, version::Column::Id, after, limit)
         .all(tx)
         .await?;
@@ -1894,7 +1895,7 @@ async fn read_files(
     let parents: HashMap<_, _> = AgentFileRepository::builder()
         .connection(tx)
         .build()
-        .by_ids(&ids)
+        .in_tenant(tenant, &ids)
         .await?
         .into_iter()
         .map(|row| (row.id, row))
@@ -1915,6 +1916,16 @@ async fn read_files(
         })
         .collect();
     Ok((entries, next))
+}
+
+fn export_file_versions(tenant: Uuid) -> Select<version::Entity> {
+    live_versions()
+        .filter(version::Column::TenantId.eq(tenant))
+        .filter(
+            Condition::any()
+                .add(version::Column::TaskId.is_not_null())
+                .add(version::Column::GoalId.is_not_null()),
+        )
 }
 
 /// Each confirmed or waiting goal's key and title, which head its request's title.

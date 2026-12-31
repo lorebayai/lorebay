@@ -640,7 +640,7 @@ entry logs an error and disables category unsubscribes.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `file_search`, `comments`, `personal_spaces`). |
+| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `comments`, `personal_spaces`). |
 
 ### TLS
 

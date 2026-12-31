@@ -49,7 +49,7 @@ use crate::{
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct Draft {
+pub(in crate::domain) struct Draft {
     #[serde(with = "draft_serde::Terms")]
     pub terms: space_goal_terms::Model,
     #[serde(with = "draft_serde::checks")]
@@ -261,7 +261,7 @@ pub(super) fn require_revision(
     Ok(())
 }
 
-pub(super) async fn require_state(
+pub(in crate::domain) async fn require_state(
     write: &Write<'_>,
     row: &space_goal::Model,
 ) -> Result<(), GoalError> {

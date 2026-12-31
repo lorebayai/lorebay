@@ -1,5 +1,7 @@
+import { Link2Off } from "lucide-react";
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "../../../format";
+import { Icon } from "../../../icon";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
 import { widgetTint } from "@lorebay/ui/widget-content";
@@ -19,7 +21,10 @@ import {
   type LatestResultsHistoricalArrival,
 } from "./latest-results";
 import { DotValues } from "../../../primitives/ltr-value";
-import { resolveStatusLabel } from "../../shared/status-label/status-label";
+import {
+  StatusLabel,
+  resolveStatusLabel,
+} from "../../shared/status-label/status-label";
 type CoverKind = "page" | "letter" | "slide" | "grid";
 
 export type ResultCard = {
@@ -40,6 +45,7 @@ export type ResultCard = {
   goal?: string;
   file: string;
   version?: string;
+  cantOpenNotice?: string;
 };
 
 const isolate = (text: string) => `\u2068${text}\u2069`;
@@ -221,8 +227,31 @@ export function HomeLatestResults({
                 harness={record.harness}
                 contributors={contributors}
               />
-              <span className={css.resultState} data-review={state}>
-                {stateLabel(state)}
+              <span className={css.resultStateRow}>
+                <span className={css.resultState} data-review={state}>
+                  {stateLabel(state)}
+                </span>
+                {record.cantOpenNotice && (
+                  <StatusLabel
+                    className={css.resultCantOpenMark}
+                    object="file"
+                    state="cant-open"
+                    title={phone ? record.cantOpenNotice : undefined}
+                  />
+                )}
+                {!fullList && !phone && record.cantOpenNotice && (
+                  <span
+                    className={[
+                      css.resultCantOpenNotice,
+                      css.resultCantOpenWrap,
+                    ]
+                      .filter(Boolean)
+                      .join(" ")}
+                  >
+                    <Icon icon={Link2Off} />
+                    <span>{record.cantOpenNotice}</span>
+                  </span>
+                )}
               </span>
               {fullList && (
                 <span className={css.resultDetails}>
@@ -232,6 +261,12 @@ export function HomeLatestResults({
                   <span>
                     <DotValues values={[record.file, record.version]} />
                   </span>
+                  {record.cantOpenNotice && (
+                    <span className={css.resultCantOpenNotice}>
+                      <Icon icon={Link2Off} />
+                      <span>{record.cantOpenNotice}</span>
+                    </span>
+                  )}
                 </span>
               )}
             </>
@@ -253,6 +288,9 @@ export function HomeLatestResults({
                         `${record.file}${record.version ? ` ${record.version}` : ""}`,
                         isolate(record.agent),
                         stateLabel(state),
+                        ...(record.cantOpenNotice
+                          ? [record.cantOpenNotice]
+                          : []),
                         t("ui.widgets.latestResults.deliveredAgo", {
                           age: record.age,
                         }),

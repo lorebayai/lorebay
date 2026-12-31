@@ -34,9 +34,10 @@ pub use file_text_index::FILE_SEARCH_SURFACE;
 pub(crate) use file_text_index::IndexFileTextsJob;
 mod comment_notification_reads;
 mod control_files;
-pub use change_reading::{ChangeReading, change_holds};
+pub use change_reading::{ChangeReading, ReadingLine, change_holds};
 mod change_reading;
 mod control_members;
+pub use control_members::departing_agent_line;
 mod control_operations;
 pub use control_operations::{
     ControlOperation, ControlOperations, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,
@@ -44,7 +45,9 @@ pub use control_operations::{
 };
 mod control_agents;
 mod decision_channel;
+mod request_forms;
 pub use decision_notifications::*;
+pub use request_forms::*;
 mod decision_notifications;
 pub use comments::*;
 mod agent_spend;
@@ -80,6 +83,8 @@ mod knowledge_diff;
 pub use knowledge_erase::*;
 pub use knowledge_erasure::knowledge_erasure_purge_functions;
 pub use knowledge_error::*;
+mod knowledge_files;
+pub use knowledge_files::*;
 pub use knowledge_flags::*;
 pub use knowledge_health::*;
 pub use knowledge_history::*;

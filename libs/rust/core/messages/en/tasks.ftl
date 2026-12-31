@@ -251,6 +251,28 @@ work-end-wont-do = { $agent } won't do this
 
 core-feed-former-member = { $name } · former member
 
+core-feed-task-work-named = { $state ->
+    [task_started] Started working on { $title }
+   *[task_ended] Stopped working on { $title }
+}
+core-feed-task-ended-named = { $state ->
+    [task_failed] Failed { $title }
+   *[task_canceled] Canceled { $title }
+}{ $has_reason ->
+    [yes] { " · " }{ $reason }
+   *[no] { "" }
+}
+core-feed-task-delivered-named = { $has_headline ->
+    [yes] Delivered { $headline } on { $title }
+   *[no] Delivered a result on { $title }
+}
+core-feed-task-verdict-named = { $verb } v{ $version } of { $title }{ $has_reason ->
+    [yes] { " · " }{ $reason }
+   *[no] { "" }
+}
+core-feed-task-review-opened-named = Asked for review of v{ $version } of { $title }{ $suffix }
+core-feed-task-review-answered-named = { $answer } v{ $version } of { $title }
+
 export-task-agent = Agent: { $agent } (for { $person })
 export-task-canceled = Canceled: { $reason }
 export-task-created = Created: { $at }
@@ -295,22 +317,37 @@ core-suggestion-not-found = Suggestion not found
 core-suggestion-already-picked-up = { $suggestion } was picked up at { $at }, so it can't be withdrawn.
 core-suggestion-not-recipient = { $suggestion } went to { $agent }.
 core-suggestion-not-recipient-holder = { $suggestion } is on { $task }, now with { $agent }.
+core-suggestion-not-recipient-goal = { $suggestion } is on { $goal }, now pursued by { $agent }.
+core-suggestion-not-pursuer = Only { $goal }'s pursuing agent can answer { $suggestion }.
 core-suggestion-state-invalid = { $suggestion } can't be answered in its current state.
 core-suggestion-state-invalid-unpicked = { $suggestion } hasn't been picked up yet.
 core-suggestion-state-invalid-withdrawn = { $suggestion } was withdrawn.
 core-suggestion-state-invalid-answered = { $suggestion } was already answered.
+core-suggestion-state-invalid-read-back = { $suggestion } was already read back.
+core-suggestion-state-invalid-not-read-back = { $suggestion } hasn't been read back yet.
+core-suggestion-state-invalid-task-read-back = { $suggestion } is on a task and doesn't need a read-back.
+core-suggestion-state-invalid-task-correct = { $suggestion } is on a task and can't be corrected this way.
 core-suggestion-by-invalid = Choose a checkpoint or result decision of this task by ID.
+core-suggestion-goal-by-invalid = Choose a plan revision ID or D-key decision of this goal.
 core-suggestion-reason-invalid = Write a reason of 1 to { $limit } characters.
+core-suggestion-read-back-invalid = Write a one-line read-back of 1 to { $limit } characters.
 core-suggestion-next-step = { $suggestion } ({ $id }) from { $author } is picked up and unanswered. Call address_suggestion or decline_suggestion.
 core-suggestion-words-invalid = Write a suggestion of 1 to { $limit } characters.
 core-suggestion-anchor-invalid = Choose a record on this task, at its current revision or an earlier one.
+core-suggestion-goal-anchor-invalid = Choose a record on this goal, at its current revision or an earlier one.
+core-suggestion-goal-no-pursuer = No agent is working on this yet.
+core-suggestion-no-read-back = { $agent } didn't restate it first
 core-suggestion-default-agent = The agent
 core-suggestion-ended = not picked up · { $task } ended
+core-suggestion-goal-ended = not picked up · { $agent } stopped pursuing { $goal }
 core-suggestion-waiting-no-call = not picked up · { $hours } h · { $agent } hasn't called yet
 core-suggestion-waiting = not picked up · { $hours } h · { $agent }'s last call { $last } h ago
 core-suggestion-checkpoint = checkpoint { $number }
+core-suggestion-round = round { $number }
 core-suggestion-target-checkpoint = checkpoint
 core-suggestion-target-decision = decision
+core-suggestion-target-plan = Plan changed: { $diff }
+core-suggestion-target-plan-revision = plan revision
 core-suggestion-decision = the { $number } decision of v{ $version }
 core-suggestion-decision-draft = the { $number } decision so far
 core-suggestion-anchor-outdated = { $label } · outdated
