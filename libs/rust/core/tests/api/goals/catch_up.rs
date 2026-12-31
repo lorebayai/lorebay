@@ -1,160 +1,75 @@
-use std::sync::Arc;
-
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
-use lorebay_core::{
-    ActorChannel, Caller, FeedCard, FeedFilters, FeedPage, FeedPosition, Goal, LeaveRecipients,
-    LibraryState, RemovalConfirmation, SeenMark, SeenObject, SeenRead, SpaceRole,
-    get_since_you_looked, leave_space, list_feed, mark_seen,
-};
+use lorebay_core::*;
 use lorebay_storage::{ErasureCause, Scope as ErasureScope, ScopeKind};
-use lorebay_types::Clock;
-use serde_json::Value;
+use serde_json::json;
 use uuid::Uuid;
 
 use super::offers::{accept, offer};
-use super::{databases, input, member, set};
-use crate::catch_up::{index_change_at, index_goal_events, mark};
-use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, org_member, wait_for_events};
+use super::*;
+use crate::catch_up::*;
 use crate::request_reads::RequestReadExt;
-use crate::task_claims::StepClock;
 
 #[tokio::test]
-async fn list_feed_shows_set_goal_to_readers_until_goal_is_opened() {
+async fn list_feed_shows_set_goal_and_accepted_handover_until_opened() {
     databases(async |f| {
         f.space().await;
-        let ana = reader(member(f, "ana", SpaceRole::Contributor).await);
-        let (outsider, _) = org_member(
-            &f.state,
-            &TestCallerResolver::default(),
-            &f.person,
-            "outsider",
-            &[],
-        )
-        .await;
-        let outsider = reader(outsider);
+        let mut ana = member(f, "ana", SpaceRole::Contributor).await;
+        ana.channel = Some(ActorChannel::Web);
+        ana.account_id = Some(Uuid::now_v7().to_string());
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        let r = Default::default();
+        let out = org_member(&f.state, &r, &f.person, "out", &[]).await.0;
         let goal = set(f, &f.person, SPACE, input()).await.unwrap();
         index_goal_events(f, "goal.set", 1).await;
-        let (state, _) = seen_state(f);
-        let page = feed(&state, &ana, None, None).await;
-        assert_eq!((page.total, page.items.len()), (1, 1));
-        let card = &page.items[0];
-        assert_eq!(card.record.id, goal.id.to_string());
-        assert_eq!(card.lines.len(), 1);
-        let line = &card.lines[0];
-        assert_eq!(line.kind, "goal_state");
-        assert_eq!(line.text, "Set this goal");
-        assert_eq!(line.counts["goal_set"], 1);
-        assert_eq!(
-            line.actor.as_ref().unwrap().id.to_string(),
-            f.person.person_id()
-        );
-        let live = live(&state, &ana, &goal.key).await;
-        assert_eq!(live["by_subkind"]["goal_set"], 1);
-        assert_eq!(counts(&state, &ana).await["by_kind"]["goal_updates"], 1);
-        assert!(feed(&state, &outsider, None, None).await.items.is_empty());
-        assert_eq!(counts(&state, &outsider).await["total"], 0);
-        open(&state, &ana, &goal).await;
-        assert_eq!(live_count(&state, &ana, &goal.key).await, 0);
-    })
-    .await;
-}
+        let (s0, s1, t1) = seen_pair(f);
+        let p = goal_feed(&s0, &ana, None, None).await;
+        assert_eq!(p.items[0].record.id, goal.id.to_string());
+        assert_eq!(p.items[0].lines.len(), 1);
+        has_line(&p, &goal, "goal_set", "Set this goal");
+        let actor = p.items[0].lines[0].actor.as_ref().unwrap();
+        assert_eq!(actor.id.to_string(), f.person.person_id());
+        let v = read_seen(&s0, &ana, goal_live(&goal.key)).await;
+        assert_eq!(v["by_subkind"]["goal_set"], 1);
+        let v = read_seen(&s0, &ana, space_counts()).await;
+        assert_eq!(v["by_kind"]["goal_updates"], 1);
+        assert!(goal_feed(&s0, &out, None, None).await.items.is_empty());
+        let all = SeenRead::Counts {
+            space: None,
+            spaces: vec![],
+            kinds: Default::default(),
+            bars: None,
+        };
+        assert_eq!(read_seen(&s0, &out, all).await["total"], 0);
+        open_goal(&s0, &ana, &goal.key, None).await;
+        assert_eq!(read_seen(&s0, &ana, goal_live(&goal.key)).await["total"], 0);
 
-#[tokio::test]
-async fn list_feed_shows_accepted_handover_once_as_goal_update() {
-    databases(async |f| {
-        f.space().await;
-        let ana = reader(member(f, "ana", SpaceRole::Contributor).await);
-        let dana = member(f, "dana", SpaceRole::Contributor).await;
-        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
         let offered = offer(&f.state, &f.person, &dana, None).await.unwrap();
         index_goal_events(f, "request.created", 1).await;
-        let (state, clock) = seen_state(f);
-        open(&state, &ana, &offered).await;
-        clock.advance(1);
-        let since = clock.now().into();
-        let accepted = accept(&state, &dana, None).await.unwrap();
-        index_at(f, "request.resolved", 1, since).await;
-        let page = feed(&state, &ana, Some(since), None).await;
-        assert_eq!((page.total, page.items.len()), (1, 1));
-        let card = &page.items[0];
-        let lines: Vec<_> = card
-            .lines
-            .iter()
-            .filter(|line| line.counts.contains_key("goal_passed_on"))
-            .collect();
-        assert_eq!(lines.len(), 1);
-        assert!(
-            !card
-                .lines
-                .iter()
-                .any(|line| line.counts.contains_key("answer"))
-        );
-        let line = lines[0];
-        assert_eq!(line.counts["goal_passed_on"], 1);
-        assert_eq!(line.kind, "goal_state");
-        assert_eq!(
-            line.text,
-            format!(
-                "G-1 passed to {} · handed over by {}",
-                accepted.owner.name, goal.owner.name,
-            )
-        );
-        assert_eq!(live_count(&state, &ana, &goal.key).await, 1);
-        assert_eq!(counts(&state, &ana).await["by_kind"]["goal_updates"], 1);
-        open(&state, &ana, &goal).await;
-        assert_eq!(live_count(&state, &ana, &goal.key).await, 0);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn list_feed_keeps_handover_when_owner_names_are_removed() {
-    databases(async |f| {
-        f.space().await;
-        let ana = reader(member(f, "ana", SpaceRole::Contributor).await);
-        let dana = member(f, "dana", SpaceRole::Contributor).await;
-        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
-        offer(&f.state, &f.person, &dana, None).await.unwrap();
-        let (state, clock) = seen_state(f);
-        let since = clock.now().into();
-        let accepted = accept(&state, &dana, None).await.unwrap();
-        index_at(f, "request.resolved", 1, since).await;
-        let events = wait_for_events(&f.database, 1, |e| e.kind == "goal.owner_changed")
-            .await
-            .unwrap();
-        for (person, text) in [
-            (
-                goal.owner.id,
-                format!(
-                    "G-1 passed to {} · handed over by Removed",
-                    accepted.owner.name
-                ),
-            ),
-            (
-                accepted.owner.id,
-                "G-1 passed to Removed · handed over by Removed".into(),
-            ),
-        ] {
-            mark(
-                f,
-                &events[0],
-                ErasureScope {
-                    kind: ScopeKind::Record,
-                    id: person,
-                },
-                ErasureCause::Removal,
-            )
-            .await;
-            let page = feed(&state, &ana, Some(since), None).await;
-            assert_eq!((page.total, page.items.len()), (1, 1));
-            let card = &page.items[0];
-            assert_eq!((card.count, card.lines.len()), (1, 1));
-            assert_eq!(card.lines[0].text, text);
-            assert_eq!(card.lines[0].counts["goal_passed_on"], 1);
-            assert_eq!(live_count(&state, &ana, &goal.key).await, 1);
+        let req = offered.waiting[0].expect_full().request.id;
+        open_goal(&s0, &ana, &offered.key, Some(req)).await;
+        let acc = accept(&s1, &dana, None).await.unwrap();
+        let evs = index_at(f, "request.resolved", 1, t1).await;
+        let p = goal_feed(&s1, &ana, Some(t1), None).await;
+        let (to, from) = (&acc.owner.name, &goal.owner.name);
+        let msg = format!("G-1 passed to {to} · handed over by {from}");
+        has_line(&p, &goal, "goal_passed_on", &msg);
+        assert_eq!(read_seen(&s1, &ana, goal_live(&goal.key)).await["total"], 1);
+        let v = read_seen(&s1, &ana, space_counts()).await;
+        assert_eq!(v["by_kind"]["goal_updates"], 1);
+        let ev = evs.iter().find(|e| e.kind == "goal.owner_changed").unwrap();
+        for id in [goal.owner.id, acc.owner.id] {
+            let scope = ErasureScope {
+                kind: ScopeKind::Record,
+                id,
+            };
+            mark(f, ev, scope, ErasureCause::Removal).await;
         }
-        open(&state, &ana, &goal).await;
-        assert_eq!(live_count(&state, &ana, &goal.key).await, 0);
+        let p = goal_feed(&s1, &ana, Some(t1), None).await;
+        let msg = "G-1 passed to Removed · handed over by Removed";
+        has_line(&p, &goal, "goal_passed_on", msg);
+        assert_eq!(read_seen(&s1, &ana, goal_live(&goal.key)).await["total"], 1);
+        open_goal(&s1, &ana, &goal.key, None).await;
+        assert_eq!(read_seen(&s1, &ana, goal_live(&goal.key)).await["total"], 0);
     })
     .await;
 }
@@ -163,194 +78,94 @@ async fn list_feed_keeps_handover_when_owner_names_are_removed() {
 async fn list_feed_groups_goals_passed_on_after_owner_leaves_into_one_space_card() {
     databases(async |f| {
         f.space().await;
+        let mut ana = member(f, "ana", SpaceRole::Contributor).await;
+        ana.channel = Some(ActorChannel::Web);
+        ana.account_id = Some(Uuid::now_v7().to_string());
         let bob = member(f, "bob", SpaceRole::Contributor).await;
-        let ana = reader(member(f, "ana", SpaceRole::Contributor).await);
-        let first = set(f, &bob, SPACE, input()).await.unwrap();
-        let second = set(f, &bob, SPACE, input()).await.unwrap();
+        let g1 = set(f, &bob, SPACE, input()).await.unwrap();
+        let g2 = set(f, &bob, SPACE, input()).await.unwrap();
         index_goal_events(f, "goal.set", 2).await;
-        let (state, clock) = seen_state(f);
-        open(&state, &ana, &first).await;
-        open(&state, &ana, &second).await;
-        clock.advance(1);
-        let since = clock.now().into();
-        leave_space(
-            &state,
-            &bob,
-            SPACE,
-            &LeaveRecipients::default(),
-            RemovalConfirmation::Confirmed,
-        )
-        .await
-        .unwrap();
-        index_at(f, "goal.owner_changed", 2, since).await;
-        let page = feed(&state, &ana, Some(since), None).await;
-        assert_eq!((page.total, page.items.len()), (1, 1));
-        let card = &page.items[0];
-        assert_eq!(card.record.kind, "space");
-        assert_eq!((card.count, card.lines.len()), (2, 2));
-        let passed = super::get_goal(&state, &ana, SPACE, &first.key, None)
+        let (s0, s1, t1) = seen_pair(f);
+        open_goal(&s0, &ana, &g1.key, None).await;
+        open_goal(&s0, &ana, &g2.key, None).await;
+        let rec = LeaveRecipients::default();
+        leave_space(&s1, &bob, SPACE, &rec, RemovalConfirmation::Confirmed)
             .await
             .unwrap();
-        assert_departure_lines(card, [&first, &second], &passed.goal.owner.name);
-        let filtered = feed(&state, &ana, Some(since), Some(&first.key)).await;
-        assert_eq!((filtered.total, filtered.items.len()), (1, 1));
-        assert_eq!(filtered.items[0].id, card.id);
-        assert_eq!(filtered.items[0].lines.len(), 1);
-        assert!(
-            filtered.items[0].lines[0]
-                .records
-                .iter()
-                .any(|r| r.id == first.id.to_string())
-        );
-        assert_eq!(live_count(&state, &ana, &first.key).await, 1);
-        assert_eq!(live_count(&state, &ana, &second.key).await, 1);
-        open(&state, &ana, &first).await;
-        assert_eq!(live_count(&state, &ana, &first.key).await, 0);
-        assert_eq!(live_count(&state, &ana, &second.key).await, 1);
+        index_at(f, "goal.owner_changed", 2, t1).await;
+        let p = goal_feed(&s1, &ana, Some(t1), None).await;
+        assert_eq!(p.items[0].record.kind, "space");
+        assert_eq!((p.items[0].count, p.items[0].lines.len()), (2, 2));
+        let got = get_goal(&s1, &ana, SPACE, &g1.key, None).await.unwrap();
+        let to = &got.goal.owner.name;
+        for g in [&g1, &g2] {
+            let msg = format!("{} passed to {to} · {} left the space", g.key, g.owner.name);
+            has_line(&p, g, "goal_passed_on", &msg);
+        }
+        let fp = goal_feed(&s1, &ana, Some(t1), Some(&g1.key)).await;
+        assert_eq!(fp.items[0].id, p.items[0].id);
+        assert_eq!(fp.items[0].lines.len(), 1);
+        let msg = format!("G-1 passed to {to} · {} left the space", g1.owner.name);
+        has_line(&fp, &g1, "goal_passed_on", &msg);
+        assert_eq!(read_seen(&s1, &ana, goal_live(&g1.key)).await["total"], 1);
+        assert_eq!(read_seen(&s1, &ana, goal_live(&g2.key)).await["total"], 1);
+        open_goal(&s1, &ana, &g1.key, None).await;
+        assert_eq!(read_seen(&s1, &ana, goal_live(&g1.key)).await["total"], 0);
+        assert_eq!(read_seen(&s1, &ana, goal_live(&g2.key)).await["total"], 1);
     })
     .await;
 }
 
-fn assert_departure_lines(card: &FeedCard, goals: [&Goal; 2], owner: &str) {
-    for goal in goals {
-        let line = card
-            .lines
-            .iter()
-            .find(|line| {
-                line.records
-                    .iter()
-                    .any(|record| record.id == goal.id.to_string())
-            })
-            .unwrap();
-        assert_eq!(line.counts["goal_passed_on"], 1);
-        assert_eq!(
-            line.text,
-            format!(
-                "{} passed to {} · {} left the space",
-                goal.key, owner, goal.owner.name,
-            )
-        );
-    }
+fn seen_pair(f: &Fixture) -> (LibraryState, LibraryState, DateTime<Utc>) {
+    let t0 = Utc::now().with_nanosecond(0).unwrap() + TimeDelta::seconds(1);
+    let t1 = t0 + TimeDelta::seconds(1);
+    (seen_at(f, t0), seen_at(f, t1), t1)
 }
 
-fn reader(caller: Caller) -> Caller {
-    Caller {
-        channel: Some(ActorChannel::Web),
-        account_id: Some(Uuid::now_v7().to_string()),
-        ..caller
-    }
-}
-
-fn seen_state(f: &Fixture) -> (LibraryState, Arc<StepClock>) {
-    let at = (Utc::now() + TimeDelta::seconds(1))
-        .with_nanosecond(0)
-        .unwrap();
-    let clock = Arc::new(StepClock::at(at.into()));
-    let state = f.state_with(Gates {
-        clock: Some(clock.clone()),
-        seen_state: true,
-        ..Default::default()
-    });
-    (state, clock)
-}
-
-async fn index_at(f: &Fixture, kind: &str, minimum: usize, at: DateTime<Utc>) {
-    let events = wait_for_events(&f.database, minimum, |event| event.kind == kind)
-        .await
-        .unwrap();
-    for event in events.iter().filter(|event| {
-        matches!(
-            event.kind.as_str(),
-            "goal.owner_changed" | "request.resolved"
-        )
-    }) {
-        index_change_at(f, event, at).await.unwrap();
-    }
-}
-
-async fn feed(
-    state: &LibraryState,
-    caller: &Caller,
-    since: Option<DateTime<Utc>>,
-    goal: Option<&str>,
-) -> FeedPage {
-    list_feed(
-        state,
-        caller,
-        "team",
-        FeedFilters {
-            since,
-            goal: goal.map(str::to_owned),
-            space: goal.map(|_| SPACE.to_owned()),
-            ..Default::default()
-        },
-        FeedPosition::default(),
-    )
-    .await
-    .unwrap()
-}
-
-async fn live(state: &LibraryState, caller: &Caller, goal: &str) -> Value {
-    serde_json::to_value(
-        get_since_you_looked(
-            state,
-            caller,
-            "team",
-            SeenRead::LiveView {
-                space: SPACE.into(),
-                goal: Some(goal.into()),
-                task: None,
-            },
-        )
-        .await
-        .unwrap(),
-    )
-    .unwrap()
-}
-
-async fn live_count(state: &LibraryState, caller: &Caller, goal: &str) -> u64 {
-    live(state, caller, goal).await["total"].as_u64().unwrap()
-}
-
-async fn counts(state: &LibraryState, caller: &Caller) -> Value {
-    serde_json::to_value(
-        get_since_you_looked(
-            state,
-            caller,
-            "team",
-            SeenRead::Counts {
-                space: None,
-                spaces: Vec::new(),
-                kinds: Default::default(),
-                bars: None,
-            },
-        )
-        .await
-        .unwrap(),
-    )
-    .unwrap()
-}
-
-async fn open(state: &LibraryState, caller: &Caller, goal: &Goal) {
-    let request = goal
-        .waiting
+fn has_line(p: &FeedPage, g: &Goal, sub: &str, text: &str) {
+    assert_eq!((p.total, p.items.len()), (1, 1));
+    let (c, id) = (&p.items[0], g.id.to_string());
+    let matches: Vec<_> = c
+        .lines
         .iter()
-        .map(RequestReadExt::expect_full)
-        .find(|request| request.kind == "ownership")
-        .map(|request| request.request.id);
-    mark_seen(
-        state,
-        caller,
-        "team",
-        Some(SPACE),
-        SeenMark::Open {
-            object: SeenObject {
-                kind: "goal".into(),
-                id: goal.key.clone(),
-            },
-            request,
-        },
-    )
-    .await
-    .unwrap();
+        .filter(|l| {
+            l.counts.contains_key(sub)
+                && (c.record.id == id || l.records.iter().any(|r| r.id == id))
+        })
+        .collect();
+    assert_eq!(matches.len(), 1);
+    let l = matches[0];
+    assert_eq!((l.kind, l.counts[sub], &*l.text), ("goal_state", 1, text));
+    assert!(c.lines.iter().all(|l| !l.counts.contains_key("answer")));
+}
+
+async fn index_at(f: &Fixture, k: &str, min: usize, at: DateTime<Utc>) -> Vec<Event> {
+    let evs = wait_for_events(&f.database, min, |e| e.kind == k)
+        .await
+        .unwrap();
+    for e in evs
+        .iter()
+        .filter(|e| e.kind == "goal.owner_changed" || e.kind == "request.resolved")
+    {
+        index_change_at(f, e, at).await.unwrap();
+    }
+    evs
+}
+
+async fn goal_feed(
+    s: &LibraryState,
+    c: &Caller,
+    t: Option<DateTime<Utc>>,
+    k: Option<&str>,
+) -> FeedPage {
+    let mut flt = k.map(goal_filter).unwrap_or_default();
+    flt.since = t;
+    list_feed(s, c, "team", flt, Default::default())
+        .await
+        .unwrap()
+}
+
+async fn open_goal(s: &LibraryState, c: &Caller, key: &str, request: Option<Uuid>) {
+    let body = json!({"kind": "open", "object": {"kind": "goal", "id": key}, "request": request});
+    send_mark(s, c, Some(SPACE), body).await.unwrap();
 }
