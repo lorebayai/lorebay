@@ -53,29 +53,9 @@ pub(super) async fn run(
         GoalCommand::Propose(options) => {
             propose(store, *options, goal_matches(matches, "propose")?).await
         }
-        GoalCommand::Approve {
-            edit,
-            target,
-            version,
-            no_wait,
-            quote,
-        } => {
-            let (space, goal) = goal_named(store, &target).await?;
-            let edit = edit_body(&space, &edit, goal_matches(matches, "approve")?).await?;
-            decide_proposal(
-                (&space, &goal),
-                (None, None),
-                ("approve", version, None, quote.as_deref()),
-                (edit, (mode, no_wait)),
-            )
-            .await
+        command @ (GoalCommand::Approve { .. } | GoalCommand::Decline { .. }) => {
+            proposal_command(command, store, mode, matches).await
         }
-        GoalCommand::Decline {
-            target,
-            version,
-            reason,
-            quote,
-        } => decline_named(store, &target, (version, reason, quote), mode).await,
         GoalCommand::History {
             target,
             chapter,
@@ -278,6 +258,40 @@ async fn make_standing(
 ) -> Result<Outcome> {
     let body = json!({"period": period, "budget": budget.map(parse_budget).transpose()?});
     pursuit_write(store, target, "make-standing", Some(&body)).await
+}
+
+async fn proposal_command(
+    command: GoalCommand,
+    store: &Store,
+    mode: OutputMode,
+    matches: &ArgMatches,
+) -> Result<Outcome> {
+    match command {
+        GoalCommand::Approve {
+            edit,
+            target,
+            version,
+            no_wait,
+            quote,
+        } => {
+            let (space, goal) = goal_named(store, &target).await?;
+            let edit = edit_body(&space, &edit, goal_matches(matches, "approve")?).await?;
+            decide_proposal(
+                (&space, &goal),
+                (None, None),
+                ("approve", version, None, quote.as_deref()),
+                (edit, (mode, no_wait)),
+            )
+            .await
+        }
+        GoalCommand::Decline {
+            target,
+            version,
+            reason,
+            quote,
+        } => decline_named(store, &target, (version, reason, quote), mode).await,
+        _ => Err(usage("Choose a supported goal command.")),
+    }
 }
 
 async fn decline_named(
