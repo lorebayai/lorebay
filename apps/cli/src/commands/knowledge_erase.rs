@@ -19,14 +19,9 @@ pub(super) async fn erase(
     (version, name): (Option<i64>, Option<String>),
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
-    let http = Http::new()?;
-    let (space, path, entry) = erase_path(
-        &http,
-        store,
-        supplied.as_deref(),
-        (entry, proposal, version),
-    )
-    .await?;
+    let (space, path, entry) =
+        erase_path(store, supplied.as_deref(), (entry, proposal, version)).await?;
+    let http = Http::for_session(&space.session)?;
     let is_proposal = entry.is_none();
     let (target, completion) = if is_proposal {
         ("proposal's target", "Proposal text erased.")
@@ -102,10 +97,11 @@ async fn resolve_erase_name(
 }
 
 // Another person can reuse the path while the prompt is open, so preview and erase name IDs.
-async fn pinned(http: &Http, space: &Space, entry: &str) -> Result<(Space, String)> {
+async fn pinned(space: &Space, entry: &str) -> Result<(Space, String)> {
     let current = super::knowledge::read(space, entry, None).await?.body;
     let space_id = required_text(&current["space"], "id")?;
-    let space = super::knowledge_health::space_by_ids(http, space, space_id).await?;
+    let http = Http::for_session(&space.session)?;
+    let space = super::knowledge_health::space_by_ids(&http, space, space_id).await?;
     Ok((space, required_text(&current, "id")?.to_owned()))
 }
 
@@ -157,7 +153,6 @@ fn needs_confirmation() -> Failure {
 }
 
 async fn erase_path(
-    http: &Http,
     store: &Store,
     supplied: Option<&str>,
     (entry, proposal, version): (Option<String>, Option<String>, Option<i64>),
@@ -180,7 +175,7 @@ async fn erase_path(
     let (space, entry) = if store.agent.is_some() {
         (space, entry)
     } else {
-        pinned(http, &space, &entry).await?
+        pinned(&space, &entry).await?
     };
     let suffix = version.map_or_else(|| "history".to_owned(), |n| format!("versions/{n}"));
     let path = space.knowledge_path(&entry, Some(&suffix))?;

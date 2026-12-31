@@ -66,7 +66,7 @@ pub(crate) async fn list_page_with_total(
     mode: OutputMode,
     listing: Listing,
 ) -> Result<Outcome> {
-    let http = Http::new()?;
+    let http = Http::for_session(session)?;
     let body = get_page(&http, session, &listing, page.after.as_deref(), None).await?;
     let outcome = page_outcome(&listing, &body)?;
     if !matches!(mode, OutputMode::Human)
@@ -99,7 +99,14 @@ pub(crate) fn shown_of_total(group: Option<&str>, shown: usize, total: u64) -> S
 }
 
 pub(crate) async fn read_page(session: &Session, page: &Page, listing: &Listing) -> Result<Value> {
-    get_page(&Http::new()?, session, listing, page.after.as_deref(), None).await
+    get_page(
+        &Http::for_session(session)?,
+        session,
+        listing,
+        page.after.as_deref(),
+        None,
+    )
+    .await
 }
 
 pub(crate) fn page_outcome(listing: &Listing, body: &Value) -> Result<Outcome> {

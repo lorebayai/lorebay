@@ -16,7 +16,7 @@ pub(super) async fn run(store: &Store, input: &str) -> Result<Outcome> {
         return agent_shell::refuse_person_only(store, agent, "space use", None).await;
     }
     let space = Space::resolve(store, input, SPACE_GROUP).await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
     // A space the person can see but not open answers without a role.

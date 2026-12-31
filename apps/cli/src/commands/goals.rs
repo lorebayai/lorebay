@@ -360,7 +360,7 @@ async fn decline_named(
     mode: OutputMode,
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
-    let read = Http::new()?
+    let read = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,
@@ -617,7 +617,7 @@ pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Res
         }
         path.push_str(&format!("?v={version}"));
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
     let mut lines = goal_lines(&body);
@@ -628,7 +628,7 @@ pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Res
         .and_then(|id| Uuid::parse_str(id).ok())
         .zip(proposed["version"].as_i64());
     if review.is_some() && version.is_some() {
-        let latest = Http::new()?
+        let latest = Http::for_session(&space.session)?
             .authorized(
                 &space.session,
                 Method::GET,
@@ -653,7 +653,6 @@ pub(super) async fn read(space: &Space, goal: &str, version: Option<i64>) -> Res
 
 const GOALS: &str = "goals";
 const MEMBERS: &str = "members";
-const TITLE_LIMIT: usize = 200;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -743,7 +742,7 @@ async fn change(store: &Store, options: GoalChange, matches: &ArgMatches) -> Res
     )
     .await?;
     request["checks"] = json!(checks);
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let body = if let Some(version) = options.version {
         request["version"] = json!(version);
         http.authorized(
@@ -771,7 +770,7 @@ async fn terms_before(space: &Space, goal: &str, changed: &Value) -> Result<Valu
         .as_i64()
         .ok_or_else(invalid_response)?;
     let path = space.path(&[GOALS, goal])?;
-    Http::new()?
+    Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,
@@ -838,7 +837,7 @@ async fn change_current(
     (method, suffix): (Method, Option<&str>),
 ) -> Result<Value> {
     let store = &space.session.store;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
         let target = match write.target(store).await? {
@@ -993,7 +992,7 @@ async fn change_gates(store: &Store, options: GoalGate, matches: &ArgMatches) ->
     if !request["add"].is_null() && request["add"]["person"].is_null() {
         return Err(usage("Give --person after --add."));
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::PATCH,
@@ -1016,7 +1015,7 @@ async fn change_gates(store: &Store, options: GoalGate, matches: &ArgMatches) ->
 async fn reopen(store: &Store, target: &GoalReference) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
     let path = space.path(&[GOALS, &goal, "reopen"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::POST, &path, None)
         .await?;
     Ok(terms_outcome(body, None))
@@ -1077,7 +1076,7 @@ async fn drop_goal(
     (reason, yes, mode, revision): (&str, bool, OutputMode, Option<i64>),
 ) -> Result<Outcome> {
     let store = &space.session.store;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let (space, target) = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => (space.clone(), target),
         None => observe_drop_target(&http, (space, goal), (reason, yes, mode, revision)).await?,
@@ -1190,7 +1189,7 @@ async fn confirm_bound(
     (yes, quote, mode): (bool, Option<&str>, OutputMode),
 ) -> Result<Outcome> {
     let store = &space.session.store;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let mut space = space.clone();
     let target = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => target,
@@ -1366,7 +1365,7 @@ pub(super) async fn not_yet(
     (reason, quote, revision): (&str, Option<&str>, Option<i64>),
 ) -> Result<Outcome> {
     let store = &space.session.store;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let (space, target) = match WriteKey::saved_target(store, &space.session.sign_in).await? {
         Some(target) => (space.clone(), target),
         None => observe_goal_revision(&http, space, (goal, "not-yet"), (revision, request)).await?,
@@ -1380,7 +1379,7 @@ pub(super) async fn not_yet_saved(
     target: WriteTarget,
     (reason, quote): (&str, Option<&str>),
 ) -> Result<Outcome> {
-    let http = Http::new()?;
+    let http = Http::for_session(session)?;
     let space = Space {
         session: session.clone(),
         slug: String::new(),
@@ -1449,7 +1448,7 @@ async fn pursuit_write(
 ) -> Result<Outcome> {
     let (space, goal) = goal_named(store, target).await?;
     let path = space.path(&[GOALS, &goal, verb])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::POST, &path, request)
         .await?;
     if verb == "bind" {
@@ -1518,7 +1517,7 @@ async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Ou
         )
         .await?
     } else {
-        Http::new()?
+        Http::for_session(&space.session)?
             .authorized(&space.session, Method::POST, &path, Some(&request))
             .await?
     };
@@ -1541,7 +1540,7 @@ async fn check_with_file(
 ) -> Result<Value> {
     let upload = super::uploads::read_inline_upload(file_path)?;
     request["file"] = upload.body;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write =
         WriteKey::begin_with_target_and_digest(store, &space.session.sign_in, Some(&upload.digest))
             .await?;
@@ -1669,7 +1668,7 @@ async fn plan(store: &Store, options: GoalPlan) -> Result<Outcome> {
     request.insert("reason".to_owned(), json!(options.reason));
     let (space, goal) = goal_named(store, &options.target).await?;
     let path = space.path(&[GOALS, &goal, "plan", "revisions"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -1786,7 +1785,7 @@ async fn list(
     };
     let session = match &space {
         Some(space) => space.session.clone(),
-        None => resolve_sign_in(store, GOAL_GROUP)?,
+        None => resolve_sign_in(store, GOAL_GROUP).await?,
     };
     let query = list_query(space.as_ref(), filters).await?;
     let mut command = format!(
@@ -1890,9 +1889,11 @@ async fn set_goal_input(
     let mut gates = gates(matches)?;
     bind_people(&space, &mut people, &mut gates, "person").await?;
     let generated_title = options.title.is_none();
+    space.session.sign_in.ensure_limits(store).await?;
+    let title_limit = space.session.sign_in.limits().title_max_chars;
     let title = options
         .title
-        .unwrap_or_else(|| outcome_title(&options.outcome));
+        .unwrap_or_else(|| outcome_title(&options.outcome, title_limit));
     let mut request = json!({"title": title, "outcome": options.outcome, "due": options.due,
         "constraints": options.constraints, "cadence": options.cadence, "budget": budget,
         "checks": checks, "gates": gates});
@@ -1903,19 +1904,15 @@ async fn set_goal_input(
         request["offer_to"] = json!(people.resolve(&space, &to).await?);
     }
     if let GoalCreation::Proposed(inferred) = &creation {
-        prepare_proposal(&mut request, inferred, generated_title)?;
+        prepare_proposal(&mut request, inferred, generated_title, title_limit)?;
     }
-    let body = Http::new()?
-        .authorized(
-            &space.session,
-            Method::POST,
-            &space.path(if matches!(creation, GoalCreation::Proposed(_)) {
-                &[GOALS, "propose"]
-            } else {
-                &[GOALS]
-            })?,
-            Some(&request),
-        )
+    let path = space.path(if matches!(creation, GoalCreation::Proposed(_)) {
+        &[GOALS, "propose"]
+    } else {
+        &[GOALS]
+    })?;
+    let body = Http::for_session(&space.session)?
+        .authorized(&space.session, Method::POST, &path, Some(&request))
         .await?;
     let slug = body["space"]["slug"].as_str().unwrap_or(&space.slug);
     let mut lines = vec![
@@ -2091,13 +2088,13 @@ fn measurement(text: &str) -> Result<(f64, &str)> {
     Ok((finite(number)?, unit.trim()))
 }
 
-fn outcome_title(text: &str) -> String {
+fn outcome_title(text: &str, max_chars: usize) -> String {
     let text = text.trim();
-    let mut title: String = text.chars().take(TITLE_LIMIT).collect();
-    if text.chars().count() > TITLE_LIMIT
+    let mut title: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars
         && text
             .chars()
-            .nth(TITLE_LIMIT)
+            .nth(max_chars)
             .is_some_and(|ch| !ch.is_whitespace())
         && let Some(boundary) = title.rfind(char::is_whitespace)
     {
@@ -2228,7 +2225,7 @@ async fn suggest(store: &Store, options: GoalSuggestOptions) -> Result<Outcome> 
         },
     )
     .await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -2394,7 +2391,7 @@ pub(super) async fn decide_proposal(
             body["reason"] = json!(reason);
         }
         let path = space.path(&[GOALS, &target.id.to_string(), action])?;
-        let answer = Http::new()?
+        let answer = Http::for_session(&space.session)?
             .authorized_write(&space.session, (Method::POST, &path), &body, &write)
             .await?;
         if answer["outcome"] == OUTCOME_WAITING {
@@ -2519,7 +2516,12 @@ fn mark_inferred(body: &mut Value, field: &str) -> Result<()> {
     Ok(())
 }
 
-fn prepare_proposal(request: &mut Value, inferred: &[String], generated_title: bool) -> Result<()> {
+fn prepare_proposal(
+    request: &mut Value,
+    inferred: &[String],
+    generated_title: bool,
+    title_limit: usize,
+) -> Result<()> {
     mark_proposal(request);
     for field in inferred {
         mark_inferred(request, field)?;
@@ -2531,7 +2533,7 @@ fn prepare_proposal(request: &mut Value, inferred: &[String], generated_title: b
             .flatten()
             .filter_map(|p| p["quoted"].as_str().or_else(|| p["inferred"].as_str()))
             .collect::<String>();
-        request["title"] = json!(outcome_title(&words));
+        request["title"] = json!(outcome_title(&words, title_limit));
     }
     Ok(())
 }
@@ -2564,7 +2566,7 @@ async fn context_read(
     if let Some(part) = part {
         path.push_str(&format!("?part={part}"));
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
     let text = display_value(&body["text"]);
@@ -2679,7 +2681,7 @@ async fn propose_change(
     }
     let body = if let Some(version) = options.version {
         request["version"] = json!(version);
-        Http::new()?
+        Http::for_session(&space.session)?
             .authorized(
                 &space.session,
                 Method::POST,
@@ -2718,7 +2720,7 @@ fn change_from_proposal(options: &GoalPropose, target: GoalReference) -> GoalCha
 }
 
 async fn proposal_request(space: &Space, goal: &str, request: Option<&str>) -> Result<Value> {
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let request = match request {
         Some(request) => request.to_owned(),
         None => {
@@ -2860,7 +2862,7 @@ pub(super) async fn block_action(
     input: Value,
 ) -> Result<Outcome> {
     let path = space.path(&[GOALS, goal, action])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::POST, &path, Some(&input))
         .await?;
     if body["outcome"] == OUTCOME_WAITING {
@@ -2950,7 +2952,7 @@ async fn outline(
         }
     }
     let path = space.path(&[GOALS, &goal, "outline"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,

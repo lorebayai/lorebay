@@ -1,14 +1,16 @@
-use std::fs;
+use std::collections::VecDeque;
+use std::fs::{self, OpenOptions};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::time::Duration;
 
+use reqwest::Method;
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep, timeout};
 use typed_builder::TypedBuilder;
@@ -16,10 +18,10 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_json_error, assert_signed_out, assert_success, assert_usage, body,
-    create, create_person_request, create_task, done_body, knowledge_json, list_items,
-    next_command, oauth, output_args, path_commands, run_list_hint, show_entry,
-    show_person_request,
+    agents_path, api, approve_on_step_up_page, assert_json_error, assert_signed_out,
+    assert_success, assert_usage, body, create, create_entry, create_person_request, create_task,
+    done_body, expected_device_name, knowledge_json, list_items, next_command, oauth, output_args,
+    path_commands, run_list_hint, show_entry, show_person_request, space_path,
 };
 
 #[tokio::test]
@@ -388,15 +390,34 @@ const LOSE_GOAL_APPROVAL: u8 = 86;
 pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
 pub(super) const LOSE_FILE_TRIM: u8 = 83;
 pub(super) const REFUSE_ENCODED_SLASH: u8 = 85;
+const HOLD_AGENTS_50S: u8 = 87;
+const STREAM_CHUNKS: u8 = 88;
+const LOSE_COMMENT_ADD: u8 = 89;
+const WRITE_IN_PROGRESS_5S: u8 = 90;
+
+#[derive(Debug, Default)]
+struct DiscoveryOverride {
+    strip_limits: bool,
+    fail_once: bool,
+    limits_patch: Option<Value>,
+    gate: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+}
 
 pub(super) struct Proxy {
     pub(super) server: Server,
     pub(super) url: String,
     pub(super) fault: Arc<AtomicU8>,
     pub(super) calls: Arc<AtomicUsize>,
+    pub(super) discovery_calls: Arc<AtomicUsize>,
     pub(super) refreshes: Arc<AtomicUsize>,
     pub(super) requests: Arc<Mutex<Vec<Value>>>,
     pub(super) record_space_gets: Arc<AtomicBool>,
+    record_device_requests: Arc<AtomicBool>,
+    record_polls: Arc<AtomicBool>,
+    strip_interval: Arc<AtomicBool>,
+    discovery_override: Arc<Mutex<DiscoveryOverride>>,
+    poll_intervals: Arc<Mutex<VecDeque<Option<u64>>>>,
+    last_poll: Arc<Mutex<Option<Instant>>>,
     task: JoinHandle<()>,
 }
 
@@ -407,9 +428,15 @@ struct ProxyState {
     team_id: String,
     fault: Arc<AtomicU8>,
     calls: Arc<AtomicUsize>,
+    discovery_calls: Arc<AtomicUsize>,
     refreshes: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<Value>>>,
     record_space_gets: Arc<AtomicBool>,
+    record_device_requests: Arc<AtomicBool>,
+    record_polls: Arc<AtomicBool>,
+    strip_interval: Arc<AtomicBool>,
+    discovery_override: Arc<Mutex<DiscoveryOverride>>,
+    poll_intervals: Arc<Mutex<VecDeque<Option<u64>>>>,
     redirect_path: PathBuf,
     last_poll: Arc<Mutex<Option<Instant>>>,
 }
@@ -425,51 +452,64 @@ impl Proxy {
         Self::configured(json!({})).await
     }
 
+    pub(super) async fn configured(settings: Value) -> Self {
+        Self::with_timeout(settings, WAIT).await
+    }
+
     #[expect(
         clippy::unwrap_used,
         reason = "The scenario fails immediately when its proxy cannot start."
     )]
-    pub(super) async fn configured(mut settings: Value) -> Self {
+    pub(super) async fn with_timeout(mut settings: Value, connection_timeout: Duration) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         settings["bases"]["web"] = json!(url);
         let server = Server::configured(settings).await;
         let fault = Arc::new(AtomicU8::new(0));
         let calls = Arc::new(AtomicUsize::new(0));
+        let discovery_calls = Arc::new(AtomicUsize::new(0));
         let refreshes = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let record_space_gets = Arc::new(AtomicBool::new(false));
+        let record_device_requests = Arc::new(AtomicBool::new(false));
+        let record_polls = Arc::new(AtomicBool::new(false));
+        let strip_interval = Arc::new(AtomicBool::new(false));
+        let discovery_override = Arc::new(Mutex::new(DiscoveryOverride::default()));
+        let poll_intervals = Arc::new(Mutex::new(VecDeque::new()));
+        let last_poll = Arc::new(Mutex::new(None));
         let state = ProxyState::builder()
             .upstream(server.url.clone())
             .team_id(server.team_id().await)
             .fault(fault.clone())
             .calls(calls.clone())
+            .discovery_calls(discovery_calls.clone())
             .refreshes(refreshes.clone())
             .requests(requests.clone())
             .record_space_gets(record_space_gets.clone())
+            .record_device_requests(record_device_requests.clone())
+            .record_polls(record_polls.clone())
+            .strip_interval(strip_interval.clone())
+            .discovery_override(discovery_override.clone())
+            .poll_intervals(poll_intervals.clone())
             .redirect_path(server.directory.path().join("redirect"))
-            .last_poll(Arc::new(Mutex::new(None)))
+            .last_poll(last_poll.clone())
             .build();
-        let task = tokio::spawn(async move {
-            let mut connections = JoinSet::new();
-            loop {
-                tokio::select! {
-                    Ok((socket, _)) = listener.accept() => {
-                        let state = state.clone();
-                        connections.spawn(async move { let _ = timeout(WAIT, forward(socket, state)).await; });
-                    },
-                    Some(_) = connections.join_next(), if !connections.is_empty() => {},
-                }
-            }
-        });
+        let task = spawn_proxy(listener, state, connection_timeout);
         Self {
             server,
             url,
             fault,
             calls,
+            discovery_calls,
             refreshes,
             requests,
             record_space_gets,
+            record_device_requests,
+            record_polls,
+            strip_interval,
+            discovery_override,
+            poll_intervals,
+            last_poll,
             task,
         }
     }
@@ -520,6 +560,27 @@ impl Proxy {
         assert_success(&login.finish().await);
         self.requests.lock().await.clear();
     }
+}
+
+fn spawn_proxy(
+    listener: TcpListener,
+    state: ProxyState,
+    connection_timeout: Duration,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut connections = JoinSet::new();
+        loop {
+            tokio::select! {
+                Ok((socket, _)) = listener.accept() => {
+                    let state = state.clone();
+                    connections.spawn(async move {
+                        let _ = timeout(connection_timeout, forward(socket, state)).await;
+                    });
+                },
+                Some(_) = connections.join_next(), if !connections.is_empty() => {},
+            }
+        }
+    })
 }
 
 async fn approved_device_polls(device: Value, fault: u8, polls: usize) -> Vec<Value> {
@@ -581,39 +642,37 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
     }
+    let is_discovery = headers.starts_with("GET /v1/discovery ");
+    if is_discovery {
+        state.discovery_calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(failed) = discovery_gate_or_fail(&state).await {
+            return socket.write_all(&failed).await;
+        }
+    }
     if is_task_not_me_write(&headers) && take_fault(&state.fault, DROP_TASK_NOT_ME) {
         return Ok(());
+    }
+    if headers.starts_with("GET ")
+        && headers.contains("/files/")
+        && headers.contains("/content ")
+        && take_fault(&state.fault, STREAM_CHUNKS)
+    {
+        return write_stream_chunks(&mut socket).await;
     }
     let response = upstream(&state.upstream, &request, &body).await?;
     let response = if device {
         device_response(&state, response)
     } else {
-        change_response(&state, &headers, response)?
+        change_response(&state, &headers, response).await?
     };
     record_request(&state, &headers, &body, &response).await;
     if device {
-        let mut last = state.last_poll.lock().await;
-        let elapsed = last.map(|last| started.duration_since(last).as_millis());
-        *last = Some(started);
-        let status = String::from_utf8_lossy(&response)
-            .split_whitespace()
-            .nth(1)
-            .and_then(|value| value.parse::<u16>().ok());
-        let error = response
-            .windows(4)
-            .position(|bytes| bytes == b"\r\n\r\n")
-            .and_then(|start| serde_json::from_slice::<Value>(&response[start + 4..]).ok())
-            .map(|body| body["error"].clone());
-        state
-            .requests
-            .lock()
-            .await
-            .push(json!({"status": status, "error": error, "elapsed_ms": elapsed}));
+        record_poll_timing(&state, started, &response, true).await;
     }
     if lose_write_reply(&state, &headers) || (refresh && take_fault(&state.fault, LOSE_REFRESH)) {
         return Ok(());
     }
-    write_response(&mut socket, &state, &response).await
+    write_response(&mut socket, &state, &headers, &response).await
 }
 
 fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
@@ -629,6 +688,7 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
         || (headers.starts_with("POST ")
             && ((headers.contains("/personal-context")
                 && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
+                || (path.contains("/comments ") && take_fault(&state.fault, LOSE_COMMENT_ADD))
                 || (path.contains("/knowledge/proposals/")
                     && path.contains("/approve ")
                     && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL))
@@ -664,8 +724,14 @@ fn limited_rule_request(request: Vec<u8>, headers: &str, fault: u8) -> Vec<u8> {
 async fn write_response(
     socket: &mut TcpStream,
     state: &ProxyState,
+    headers: &str,
     response: &[u8],
 ) -> io::Result<()> {
+    if headers.starts_with(&format!("GET /api{}", agents_path("team")))
+        && take_fault(&state.fault, HOLD_AGENTS_50S)
+    {
+        sleep(Duration::from_secs(50)).await;
+    }
     if take_fault(&state.fault, WRITE_DELAY_BODY) {
         let boundary = response
             .windows(4)
@@ -677,6 +743,21 @@ async fn write_response(
         return socket.write_all(&response[boundary..]).await;
     }
     socket.write_all(response).await
+}
+
+async fn write_stream_chunks(socket: &mut TcpStream) -> io::Result<()> {
+    let head = concat!(
+        "HTTP/1.1 200 OK\r\n",
+        "Content-Disposition: attachment; filename=\"chunked.txt\"\r\n",
+        "Content-Length: 15\r\n",
+        "Connection: close\r\n\r\n"
+    );
+    socket.write_all(head.as_bytes()).await?;
+    socket.write_all(b"first").await?;
+    sleep(Duration::from_secs(6)).await;
+    socket.write_all(b"chunk").await?;
+    sleep(Duration::from_secs(6)).await;
+    socket.write_all(b"third").await
 }
 
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
@@ -706,6 +787,7 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
             WRITE_IN_PROGRESS_DEFAULT,
             WRITE_IN_PROGRESS_AGAIN,
             WRITE_IN_PROGRESS_ZERO,
+            WRITE_IN_PROGRESS_5S,
         ]
         .contains(&fault)
     {
@@ -713,12 +795,13 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
             state.fault.store(WRITE_UNAUTHORIZED, Ordering::SeqCst);
         } else if fault == WRITE_IN_PROGRESS_AGAIN {
             state.fault.store(WRITE_DELAY_BODY, Ordering::SeqCst);
-        } else {
+        } else if fault != WRITE_IN_PROGRESS_5S {
             take_fault(&state.fault, fault);
         }
         let retry = match fault {
             WRITE_IN_PROGRESS | WRITE_IN_PROGRESS_AGAIN => "Retry-After: 2\r\n",
             WRITE_IN_PROGRESS_ZERO => "Retry-After: 0\r\n",
+            WRITE_IN_PROGRESS_5S => "Retry-After: 5\r\n",
             _ => "",
         };
         let problem = json!({"code":"idempotency.in_progress", "exit_code":8,
@@ -747,7 +830,11 @@ fn device_response(state: &ProxyState, response: Vec<u8>) -> Vec<u8> {
     response
 }
 
-fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
+async fn change_response(
+    state: &ProxyState,
+    headers: &str,
+    response: Vec<u8>,
+) -> io::Result<Vec<u8>> {
     let agents = headers.starts_with(&format!("GET /api{}", agents_path("team")));
     if agents && take_fault(&state.fault, CONTROL_CHARACTERS) {
         let body = control_character_error().to_string();
@@ -765,7 +852,13 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
         return Ok(response);
     }
     if headers.starts_with("GET /v1/discovery ") {
-        return discovery_response(state, response);
+        return discovery_response(state, response).await;
+    }
+    if let Some(edited) = poll_override_response(state, headers, &response).await? {
+        return Ok(edited);
+    }
+    if state.strip_interval.load(Ordering::SeqCst) && !headers.contains("/me/cli-steps") {
+        return strip_interval_field(response);
     }
     if !headers.starts_with("GET /.well-known/") || !take_fault(&state.fault, CHANGE_METADATA) {
         return Ok(response);
@@ -806,28 +899,157 @@ fn file_response(state: &ProxyState) -> Option<Vec<u8>> {
 }
 
 fn rewrite_json(response: Vec<u8>, edit: impl FnOnce(&mut Value)) -> io::Result<Vec<u8>> {
-    let start = response
-        .windows(4)
-        .position(|bytes| bytes == b"\r\n\r\n")
-        .unwrap_or(response.len());
-    let mut value: Value =
-        serde_json::from_slice(&response[start.saturating_add(4).min(response.len())..])?;
-    edit(&mut value);
-    let body = value.to_string();
-    Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
-}
-
-fn discovery_response(state: &ProxyState, response: Vec<u8>) -> io::Result<Vec<u8>> {
-    let missing = if take_fault(&state.fault, NO_CLI_SIGN_IN) {
-        "cli_sign_in"
-    } else if take_fault(&state.fault, NO_OAUTH) {
-        "oauth"
-    } else {
+    let Some(start) = response.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
         return Ok(response);
     };
+    let status_line = String::from_utf8_lossy(&response[..start])
+        .lines()
+        .next()
+        .unwrap_or("HTTP/1.1 200 OK")
+        .to_owned();
+    let mut value: Value = serde_json::from_slice(&response[start + 4..])?;
+    edit(&mut value);
+    let body = value.to_string();
+    Ok(format!("{status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+async fn discovery_gate_or_fail(state: &ProxyState) -> Option<Vec<u8>> {
+    let (gate, fail_once) = {
+        let mut guard = state.discovery_override.lock().await;
+        let fail = guard.fail_once;
+        guard.fail_once = false;
+        (guard.gate.take(), fail)
+    };
+    if let Some((arrived_tx, release_rx)) = gate {
+        let _ = arrived_tx.send(());
+        let _ = release_rx.await;
+    }
+    fail_once.then(|| {
+        let body = json!({"code":"server.unavailable","detail":"Unavailable","exit_code":8}).to_string();
+        format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes()
+    })
+}
+
+async fn discovery_response(state: &ProxyState, response: Vec<u8>) -> io::Result<Vec<u8>> {
+    let missing = if take_fault(&state.fault, NO_CLI_SIGN_IN) {
+        Some("cli_sign_in")
+    } else if take_fault(&state.fault, NO_OAUTH) {
+        Some("oauth")
+    } else {
+        None
+    };
+    let (strip, patch) = {
+        let guard = state.discovery_override.lock().await;
+        (guard.strip_limits, guard.limits_patch.clone())
+    };
+    if missing.is_none() && !strip && patch.is_none() {
+        return Ok(response);
+    }
     rewrite_json(response, |discovery| {
-        if let Some(surfaces) = discovery["surfaces"].as_array_mut() {
+        if let Some(missing) = missing
+            && let Some(surfaces) = discovery["surfaces"].as_array_mut()
+        {
             surfaces.retain(|surface| surface != missing);
+        }
+        if strip && let Some(object) = discovery.as_object_mut() {
+            object.remove("limits");
+        } else if let Some(patch) = &patch {
+            merge_json(&mut discovery["limits"], patch);
+        }
+    })
+}
+
+fn merge_json(target: &mut Value, patch: &Value) {
+    let (Some(target_map), Some(patch_map)) = (target.as_object_mut(), patch.as_object()) else {
+        *target = patch.clone();
+        return;
+    };
+    for (key, value) in patch_map {
+        merge_json(target_map.entry(key).or_insert(Value::Null), value);
+    }
+}
+
+async fn record_poll_timing(
+    state: &ProxyState,
+    started: Instant,
+    response: &[u8],
+    is_device: bool,
+) {
+    let mut last = state.last_poll.lock().await;
+    let elapsed = last.map(|last| started.duration_since(last).as_millis());
+    *last = Some(started);
+    let status = String::from_utf8_lossy(response)
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse::<u16>().ok());
+    let error = is_device
+        .then(|| {
+            response
+                .windows(4)
+                .position(|bytes| bytes == b"\r\n\r\n")
+                .and_then(|start| serde_json::from_slice::<Value>(&response[start + 4..]).ok())
+                .map(|body| body["error"].clone())
+        })
+        .flatten();
+    state
+        .requests
+        .lock()
+        .await
+        .push(json!({"status": status, "error": error, "elapsed_ms": elapsed}));
+}
+
+async fn poll_override_response(
+    state: &ProxyState,
+    headers: &str,
+    response: &[u8],
+) -> io::Result<Option<Vec<u8>>> {
+    if !state.record_polls.load(Ordering::SeqCst) || !response.starts_with(b"HTTP/1.1 2") {
+        return Ok(None);
+    }
+    let line = headers.lines().next().unwrap_or_default();
+    let is_export = line.contains("/exports") && !line.contains("/content");
+    let has_started_poll = state.last_poll.lock().await.is_some();
+    let is_approval = (headers.starts_with("POST ") && line.contains("/approve"))
+        || (has_started_poll && headers.starts_with("GET ") && line.contains("/requests/"));
+    if !is_export && !is_approval {
+        return Ok(None);
+    }
+    record_poll_timing(state, Instant::now(), response, false).await;
+    let Some(interval) = state.poll_intervals.lock().await.pop_front() else {
+        return Ok(None);
+    };
+    let edited = rewrite_json(response.to_vec(), |body| {
+        if is_export {
+            body["state"] = json!("running");
+            body["progress"] = json!({"done": 0, "total": 1});
+        }
+        if let Some(map) = body.as_object_mut() {
+            match interval {
+                Some(seconds) => {
+                    map.insert("interval".to_owned(), json!(seconds));
+                }
+                None => {
+                    map.remove("interval");
+                }
+            }
+        }
+    })?;
+    Ok(Some(edited))
+}
+
+fn strip_interval_field(response: Vec<u8>) -> io::Result<Vec<u8>> {
+    let Some(start) = response.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
+        return Ok(response);
+    };
+    let Ok(value) = serde_json::from_slice::<Value>(&response[start + 4..]) else {
+        return Ok(response);
+    };
+    if !value.is_object() || value.get("interval").is_none() {
+        return Ok(response);
+    }
+    rewrite_json(response, |body| {
+        if let Some(map) = body.as_object_mut() {
+            map.remove("interval");
         }
     })
 }
@@ -844,11 +1066,18 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
 }
 
 async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response: &[u8]) {
+    if state.record_polls.load(Ordering::SeqCst) {
+        return;
+    }
     let record_get = state.record_space_gets.load(Ordering::SeqCst)
         && headers.starts_with(&format!("GET /api{}", api("/namespaces/team/spaces")));
+    let record_device = state.record_device_requests.load(Ordering::SeqCst)
+        && headers.starts_with(&format!("POST {} ", oauth("/device")));
     if record_get
+        || record_device
         || headers.starts_with(&format!("PATCH /api{} ", api("/me/profile")))
         || headers.starts_with(&format!("POST /api{}/", agents_path("team")))
+        || (headers.starts_with("POST ") && headers.contains("/comments "))
         || ["POST", "PATCH", "DELETE"].iter().any(|method| {
             headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
         })
@@ -1631,4 +1860,665 @@ fn deleted_refresh_response(state: &ProxyState) -> Option<Vec<u8>> {
     }
     let body = body.to_string();
     Some(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+#[tokio::test]
+async fn agent_list_waits_fifty_seconds_when_request_timeout_is_sixty_seconds() {
+    let proxy = Proxy::with_timeout(
+        json!({"capacity": {"request_timeout": "60s"}}),
+        Duration::from_secs(90),
+    )
+    .await;
+    proxy.login().await;
+    proxy.fault.store(HOLD_AGENTS_50S, Ordering::SeqCst);
+    let output = timeout(
+        Duration::from_secs(90),
+        proxy.server.cli(&["agent", "list", "--json"]).output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_success(&output);
+    assert!(list_items(&output).is_empty());
+}
+
+#[tokio::test]
+async fn file_download_streams_slow_chunks_under_request_timeout_idle_limit() {
+    let proxy = Proxy::configured(json!({"capacity": {"request_timeout": "5s"}})).await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Slow download").await;
+    let dir = proxy.server.directory.path().join("slow-dl");
+    fs::create_dir(&dir).unwrap();
+    proxy.fault.store(STREAM_CHUNKS, Ordering::SeqCst);
+    let output = proxy
+        .server
+        .run(&[
+            "file",
+            "download",
+            "F-1",
+            "--space",
+            &space,
+            "--to",
+            dir.to_str().unwrap(),
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(
+        fs::read(dir.join("chunked.txt")).unwrap(),
+        b"firstchunkthird"
+    );
+}
+
+#[tokio::test]
+async fn write_replay_follows_server_window_and_keeps_recorded_window_across_refresh() {
+    let proxy = Proxy::configured(json!({
+        "release": {"comments": true},
+        "history": {"advanced": {"write_replay": "60d"}}
+    }))
+    .await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Replay 60d").await;
+    create_entry(&proxy.server, &space, "page.md", "Page", "Body").await;
+    proxy.fault.store(LOSE_COMMENT_ADD, Ordering::SeqCst);
+    let args = [
+        "comment", "add", "K-1", "--body", "First", "--space", &space, "--json",
+    ];
+    assert_eq!(proxy.server.run(&args).await.status.code(), Some(8));
+    let first_key = proxy.server.credentials()["pending"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    age_pending_write(&proxy.server, "pending", 40 * 86_400);
+    proxy.requests.lock().await.clear();
+    assert_success(&proxy.server.run(&args).await);
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0]["key"], first_key);
+    drop(requests);
+    let listed = proxy
+        .server
+        .run(&["comment", "list", "K-1", "--space", &space, "--json"])
+        .await;
+    assert_eq!(list_items(&listed).len(), 1);
+    assert_private_replay_direction().await;
+}
+
+#[expect(clippy::unwrap_used, reason = "The scenario reads its revision.")]
+async fn context_rev(server: &Server, space: &str) -> String {
+    body(
+        &server
+            .run(&["context", "show", "--space", space, "--json"])
+            .await,
+    )["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario inspects its pending writes."
+)]
+async fn assert_private_replay_direction() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Replay 30d to 1d").await;
+    let rev = context_rev(&proxy.server, &space).await;
+    let args = [
+        "context",
+        "set",
+        "--space",
+        &space,
+        "--revision",
+        &rev,
+        "--text",
+        "Keep",
+    ];
+    proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&args).await.status.code(), Some(8));
+    age_pending_write(&proxy.server, "private_pending", 2 * 86_400);
+    proxy.discovery_override.lock().await.limits_patch = Some(json!({"write_replay": "1d"}));
+    clear_limits_fetched_at(&proxy.server);
+    let old_key = proxy.server.credentials()["private_pending"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    proxy.requests.lock().await.clear();
+    assert_success(&proxy.server.run(&args).await);
+    assert_eq!(proxy.requests.lock().await[0]["key"], old_key);
+    let rev2 = context_rev(&proxy.server, &space).await;
+    let args2 = [
+        "context",
+        "set",
+        "--space",
+        &space,
+        "--revision",
+        &rev2,
+        "--text",
+        "Next",
+    ];
+    proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
+    assert_eq!(proxy.server.run(&args2).await.status.code(), Some(8));
+    let key_1d = proxy.server.credentials()["private_pending"][0]["key"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    age_pending_write(&proxy.server, "private_pending", 2 * 86_400);
+    proxy.requests.lock().await.clear();
+    let replay2 = proxy.server.run(&args2).await;
+    assert_eq!(replay2.status.code(), Some(1));
+    assert_ne!(proxy.requests.lock().await[0]["key"], key_1d);
+}
+
+#[tokio::test]
+async fn login_truncates_device_name_to_server_texts_name_limit() {
+    let expected = expected_device_name();
+    assert_ne!(expected, "Command line on an unnamed computer");
+    let limit = expected.chars().count() - 1;
+    assert!(limit >= 1);
+    let proxy = Proxy::start().await;
+    proxy.record_device_requests.store(true, Ordering::SeqCst);
+    proxy.discovery_override.lock().await.limits_patch = Some(json!({"texts": {"name": limit}}));
+    let login = proxy.device_login().await;
+    proxy.server.decide_device(&login, "confirm").await;
+    assert_success(&login.finish().await);
+    let truncated: String = expected.chars().take(limit).collect();
+    let truncated = truncated.trim_end();
+    assert_eq!(proxy.server.credentials()["device"], truncated);
+    let sent = proxy.requests.lock().await;
+    let device_call = sent
+        .iter()
+        .find(|req| {
+            req["path"]
+                .as_str()
+                .is_some_and(|p| p.contains("/oauth/device"))
+        })
+        .unwrap();
+    let sent_name = form_value(
+        device_call["body"].as_str().unwrap().as_bytes(),
+        "device_name",
+    );
+    assert_eq!(sent_name.as_deref(), Some(truncated));
+}
+
+#[tokio::test]
+async fn export_poll_follows_interval_and_defaults_to_two_seconds() {
+    let proxy = Proxy::configured(json!({"sign_in": {"fresh_for": "15m"}})).await;
+    proxy.login().await;
+    let space1 = create(&proxy.server, "Export paced").await;
+    create_entry(&proxy.server, &space1, "a.md", "A", "Body").await;
+    proxy.record_polls.store(true, Ordering::SeqCst);
+    *proxy.poll_intervals.lock().await = VecDeque::from([Some(2), Some(1)]);
+    proxy.requests.lock().await.clear();
+    *proxy.last_poll.lock().await = None;
+    run_paced_export(&proxy, &space1, "a.zip").await;
+    let reqs = proxy.requests.lock().await.clone();
+    assert!(reqs.len() >= 3, "{reqs:?}");
+    assert_minimum_spacing(&reqs[1..2], 2000);
+    assert_minimum_spacing(&reqs[2..3], 1000);
+
+    let space2 = create(&proxy.server, "Export default").await;
+    create_entry(&proxy.server, &space2, "b.md", "B", "Body").await;
+    proxy.strip_interval.store(true, Ordering::SeqCst);
+    *proxy.poll_intervals.lock().await = VecDeque::from([None]);
+    proxy.requests.lock().await.clear();
+    *proxy.last_poll.lock().await = None;
+    run_paced_export(&proxy, &space2, "b.zip").await;
+    let reqs = proxy.requests.lock().await.clone();
+    assert!(reqs.len() >= 2, "{reqs:?}");
+    assert_minimum_spacing(&reqs[1..2], 2000);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario spawns export and confirms any step-ups."
+)]
+async fn run_paced_export(proxy: &Proxy, space: &str, to: &str) {
+    proxy.record_polls.store(true, Ordering::SeqCst);
+    let (opener, _) = proxy.server.browser_opener();
+    let mut child = proxy
+        .server
+        .cli(&["export", "--space", space, "--to", to, "--json"])
+        .env("BROWSER", opener)
+        .spawn()
+        .unwrap();
+    let browser = proxy.server.web_session(&proxy.server.username).await;
+    let mut stderr = BufReader::new(child.stderr.take().unwrap());
+    let mut log = String::new();
+    let mut line = String::new();
+    while stderr.read_line(&mut line).await.unwrap() > 0 {
+        log.push_str(&line);
+        if let Some(code) = line.trim().strip_prefix("Enter this code: ") {
+            proxy
+                .server
+                .internal_json(
+                    Method::POST,
+                    &format!("/v1/me/device-requests/{code}"),
+                    json!({"decision": "confirm"}),
+                    Some(&browser),
+                )
+                .await;
+        }
+        line.clear();
+    }
+    let output = timeout(WAIT, child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "status {:?}\nstdout: {}\nstderr: {log}\nreqs: {:?}",
+        output.status.code(),
+        String::from_utf8_lossy(&output.stdout),
+        proxy.requests.lock().await,
+    );
+    proxy.record_polls.store(false, Ordering::SeqCst);
+}
+
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"
+)]
+#[tokio::test]
+async fn approval_poll_follows_interval_and_defaults_to_one_second() {
+    let proxy = Proxy::configured(json!({"sign_in": {"fresh_for": "15m"}})).await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Approval paced").await;
+    let agent = proxy.server.agent("Juno").await;
+    let task = create_task(&proxy.server, &space, &agent, "Set rules").await;
+    for name in ["rule-1.md", "rule-2.md"] {
+        create_entry(&proxy.server, &space, name, "Rule", "Body").await;
+    }
+    run_paced_rule_approval(
+        &proxy,
+        (&space, &agent, &task, "K-1"),
+        VecDeque::from([Some(2), Some(1)]),
+        false,
+    )
+    .await;
+    let reqs = proxy.requests.lock().await.clone();
+    assert!(reqs.len() >= 3, "{reqs:?}");
+    assert_minimum_spacing(&reqs[1..2], 2000);
+    assert_minimum_spacing(&reqs[2..3], 1000);
+
+    run_paced_rule_approval(
+        &proxy,
+        (&space, &agent, &task, "K-2"),
+        VecDeque::from([None]),
+        true,
+    )
+    .await;
+    let reqs = proxy.requests.lock().await.clone();
+    assert!(reqs.len() >= 2, "{reqs:?}");
+    assert_minimum_spacing(&reqs[1..2], 1000);
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario spawns and awaits its approval command."
+)]
+async fn run_paced_rule_approval(
+    proxy: &Proxy,
+    (space, agent, task, entry_key): (&str, &Value, &Value, &str),
+    intervals: VecDeque<Option<u64>>,
+    strip: bool,
+) {
+    let submitted = proxy
+        .server
+        .json(
+            Method::POST,
+            &format!("{}/knowledge/propose", space_path(space)),
+            json!({
+                "task_id": task["task_id"],
+                "proposals": [{
+                    "action": "change", "target_key": entry_key, "version": 1,
+                    "rule": true, "rationale": "Make it binding"
+                }]
+            }),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let key = submitted["requests"][0]["key"].as_str().unwrap();
+    let reviewed = show_person_request(&proxy.server, space, key).await;
+    let (opener, _) = proxy.server.browser_opener();
+    proxy.strip_interval.store(strip, Ordering::SeqCst);
+    proxy.record_polls.store(true, Ordering::SeqCst);
+    *proxy.poll_intervals.lock().await = intervals;
+    proxy.requests.lock().await.clear();
+    *proxy.last_poll.lock().await = None;
+    let expected = proxy.poll_intervals.lock().await.len() + 1;
+    let child = proxy
+        .server
+        .cli(&["request", "approve", key, "--space", space, "--json"])
+        .env("BROWSER", opener)
+        .spawn()
+        .unwrap();
+    proxy.wait_for_polls(expected).await;
+    proxy.record_polls.store(false, Ordering::SeqCst);
+    approve_on_step_up_page(&proxy.server, space, &reviewed, &reviewed["proposals"][0]).await;
+    assert_success(
+        &timeout(WAIT, child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+}
+
+#[tokio::test]
+async fn cli_env_variables_enforce_waits_and_refuse_multiple_invalid_values() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let before = proxy.calls.load(Ordering::SeqCst);
+    let bad = proxy
+        .server
+        .cli(&["agent", "list", "--json"])
+        .env("LOREBAY_CONNECT_TIMEOUT", "0s")
+        .env("LOREBAY_RETRY_FOR", "500ms")
+        .env("LOREBAY_LOCK_WAIT", "bad")
+        .env("LOREBAY_AGENT_SHELL_TIMEOUT", "10m")
+        .env("LOREBAY_AGENT_SHELL_OUTPUT", "512B")
+        .output()
+        .await
+        .unwrap();
+    let err = assert_json_error(&bad, 2, "cli.usage");
+    let detail = err["detail"].as_str().unwrap();
+    for var in [
+        "LOREBAY_CONNECT_TIMEOUT",
+        "LOREBAY_RETRY_FOR",
+        "LOREBAY_LOCK_WAIT",
+        "LOREBAY_AGENT_SHELL_TIMEOUT",
+        "LOREBAY_AGENT_SHELL_OUTPUT",
+    ] {
+        assert!(detail.contains(var), "{detail}");
+    }
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), before);
+    assert_lock_and_retry_env(&proxy).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario holds the lock and awaits the timed-out command."
+)]
+async fn assert_lock_and_retry_env(proxy: &Proxy) {
+    let lock_file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(proxy.server.home().join("credentials.lock"))
+        .unwrap();
+    lock_file.lock().unwrap();
+    let locked = timeout(
+        WAIT,
+        proxy
+            .server
+            .cli(&["space", "create", "Locked", "--json"])
+            .env("LOREBAY_LOCK_WAIT", "100ms")
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_json_error(&locked, 1, "cli.timeout");
+    drop(lock_file);
+
+    proxy.fault.store(WRITE_IN_PROGRESS_5S, Ordering::SeqCst);
+    let before_retry = proxy.calls.load(Ordering::SeqCst);
+    let retried = timeout(
+        WAIT,
+        proxy
+            .server
+            .cli(&["space", "create", "Retried", "--json"])
+            .env("LOREBAY_RETRY_FOR", "1s")
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_json_error(&retried, 8, "idempotency.in_progress");
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), before_retry + 1);
+    assert_eq!(pending_writes(proxy).len(), 1);
+    proxy.fault.store(0, Ordering::SeqCst);
+}
+
+#[tokio::test]
+async fn discovery_refresh_caches_applies_new_limits_and_handles_old_or_failing_server() {
+    let proxy = Proxy::configured(json!({"texts": {"title": 400}})).await;
+    proxy.discovery_override.lock().await.limits_patch = Some(json!({"texts": {"title": 200}}));
+    proxy.login().await;
+    let space = create(&proxy.server, "Refresh team").await;
+    let before = proxy.discovery_calls.load(Ordering::SeqCst);
+    assert_success(&proxy.server.run(&["agent", "list", "--json"]).await);
+    assert_eq!(proxy.discovery_calls.load(Ordering::SeqCst), before);
+
+    proxy.discovery_override.lock().await.limits_patch = Some(json!({"request_timeout": "60s"}));
+    let mut saved = proxy.server.credentials();
+    saved["limits_fetched_at"] = json!(0);
+    proxy.server.save_credentials(&saved);
+    let outcome = format!("{}end", "word ".repeat(59));
+    let created = proxy
+        .server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            &space,
+            "--outcome",
+            &outcome,
+            "--check",
+            "Ready",
+            "--due",
+            "2027-01-15",
+            "--json",
+        ])
+        .await;
+    assert_success(&created);
+    assert_eq!(body(&created)["title"], outcome);
+    assert_eq!(proxy.discovery_calls.load(Ordering::SeqCst), before + 1);
+    assert_eq!(
+        proxy.server.credentials()["limits"]["request_timeout"],
+        "60s"
+    );
+    assert_old_and_failing_discovery(&proxy, &space, &outcome).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario reads the created goal title."
+)]
+async fn assert_old_and_failing_discovery(proxy: &Proxy, space: &str, outcome: &str) {
+    {
+        let mut guard = proxy.discovery_override.lock().await;
+        guard.fail_once = true;
+        guard.limits_patch = None;
+    }
+    let mut saved = proxy.server.credentials();
+    saved["limits_fetched_at"] = json!(0);
+    proxy.server.save_credentials(&saved);
+    let kept = proxy
+        .server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            space,
+            "--outcome",
+            outcome,
+            "--check",
+            "Ready",
+            "--due",
+            "2027-01-15",
+            "--json",
+        ])
+        .await;
+    assert_success(&kept);
+    assert_eq!(body(&kept)["title"], outcome);
+
+    {
+        let mut guard = proxy.discovery_override.lock().await;
+        guard.strip_limits = true;
+    }
+    proxy.strip_interval.store(true, Ordering::SeqCst);
+    clear_limits_fetched_at(&proxy.server);
+    let calls = proxy.discovery_calls.load(Ordering::SeqCst);
+    assert_success(&proxy.server.run(&["agent", "list", "--json"]).await);
+    assert_eq!(proxy.discovery_calls.load(Ordering::SeqCst), calls + 1);
+    let updated = proxy.server.credentials();
+    assert!(updated.get("limits").is_none());
+    assert!(updated["limits_fetched_at"].is_u64());
+    assert_success(&proxy.server.run(&["agent", "list", "--json"]).await);
+    assert_eq!(proxy.discovery_calls.load(Ordering::SeqCst), calls + 1);
+    let defaulted = proxy
+        .server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            space,
+            "--outcome",
+            outcome,
+            "--check",
+            "Ready",
+            "--due",
+            "2027-01-15",
+            "--json",
+        ])
+        .await;
+    assert_success(&defaulted);
+    assert!(body(&defaulted)["title"].as_str().unwrap().chars().count() <= 200);
+}
+
+#[tokio::test]
+async fn discovery_refresh_racing_token_rotation_and_pending_write_keeps_both() {
+    let proxy = Proxy::configured(json!({"release": {"comments": true}})).await;
+    proxy.login().await;
+    let space = create(&proxy.server, "Race team").await;
+    create_entry(&proxy.server, &space, "race.md", "Race", "Body").await;
+    let original_fetched_at = proxy.server.credentials()["limits_fetched_at"].clone();
+    clear_limits_fetched_at(&proxy.server);
+    let (arrived_tx, arrived_rx) = oneshot::channel();
+    let (release_tx, release_rx) = oneshot::channel();
+    proxy.discovery_override.lock().await.gate = Some((arrived_tx, release_rx));
+    let cmd_a = proxy
+        .server
+        .cli(&["agent", "list", "--json"])
+        .spawn()
+        .unwrap();
+    timeout(WAIT, arrived_rx).await.unwrap().unwrap();
+
+    let mut expired = proxy.server.credentials();
+    expired["expires_at"] = json!(0);
+    expired["limits_fetched_at"] = original_fetched_at;
+    proxy.server.save_credentials(&expired);
+    assert_success(&proxy.server.run(&["agent", "list", "--json"]).await);
+    let rotated = proxy.server.credentials()["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(rotated, expired["refresh_token"].as_str().unwrap());
+    proxy.fault.store(LOSE_COMMENT_ADD, Ordering::SeqCst);
+    assert_eq!(
+        proxy
+            .server
+            .run(&[
+                "comment", "add", "K-1", "--body", "Race", "--space", &space, "--json"
+            ])
+            .await
+            .status
+            .code(),
+        Some(8)
+    );
+    assert_eq!(pending_writes(&proxy).len(), 1);
+    let _ = release_tx.send(());
+    assert_success(
+        &timeout(WAIT, cmd_a.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+    let final_creds = proxy.server.credentials();
+    assert_eq!(final_creds["refresh_token"], rotated);
+    assert_eq!(final_creds["pending"].as_array().unwrap().len(), 1);
+    assert!(final_creds["limits_fetched_at"].is_u64());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario ages its own pending write."
+)]
+fn age_pending_write(server: &Server, field: &str, age_seconds: u64) {
+    let mut saved = server.credentials();
+    let entry = &mut saved[field][0];
+    let old_s = entry["created_at"]
+        .as_u64()
+        .unwrap()
+        .saturating_sub(age_seconds);
+    entry["created_at"] = json!(old_s);
+    if let Some(ms) = entry["created_at_ms"].as_u64() {
+        entry["created_at_ms"] = json!(ms.saturating_sub(age_seconds * 1000));
+    }
+    server.save_credentials(&saved);
+}
+
+fn clear_limits_fetched_at(server: &Server) {
+    let mut saved = server.credentials();
+    if let Some(map) = saved.as_object_mut() {
+        map.remove("limits_fetched_at");
+    }
+    server.save_credentials(&saved);
+}
+
+#[tokio::test]
+async fn unsupported_surface_and_local_usage_do_not_refresh_stale_limits() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let mut saved = proxy.server.credentials();
+    let web = saved["bases"]["web"]
+        .as_str()
+        .unwrap()
+        .trim_end_matches('/')
+        .to_owned();
+    let short_link = format!("{web}/f/abcd");
+    saved["surfaces"] = json!(["web_api"]);
+    saved["commands"] = json!([]);
+    if let Some(map) = saved.as_object_mut() {
+        map.remove("limits_fetched_at");
+    }
+    proxy.server.save_credentials(&saved);
+    let before = proxy.calls.load(Ordering::SeqCst);
+    for command in [
+        vec!["feed", "list", "--space", "team", "--json"],
+        vec!["search", "needle", "--space", "team", "--json"],
+        vec!["pin", "list", "--space", "team", "--json"],
+        vec!["pin", "add", &short_link, "--json"],
+        vec!["file", "search", "needle", "--space", "team", "--json"],
+        vec!["server", "setup-link", "alice", "--json"],
+    ] {
+        let out = proxy.server.run(&command).await;
+        assert_json_error(&out, 7, "server.feature_unsupported");
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before, "{command:?}");
+    }
+
+    saved["surfaces"] = json!(["web_api", "feed", "goals"]);
+    saved["limits_fetched_at"] = json!(0);
+    proxy.server.save_credentials(&saved);
+    for command in [
+        vec!["feed", "list", "--since", "not-a-date", "--json"],
+        vec![
+            "goal",
+            "set",
+            "--space",
+            "team",
+            "--outcome",
+            "Test",
+            "--check",
+            "Ready",
+            "--gate",
+            "Missing person",
+            "--json",
+        ],
+    ] {
+        let out = proxy.server.run(&command).await;
+        assert_json_error(&out, 2, "cli.usage");
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before, "{command:?}");
+    }
 }

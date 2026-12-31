@@ -76,7 +76,7 @@ pub(super) async fn send(
             })?;
         report.insert("as_of".into(), json!(at.to_rfc3339()));
     }
-    let result = Http::new()?
+    let result = Http::for_session(session)?
         .authorized_keyed(session, target, Some(&request), &write)
         .await;
     write
