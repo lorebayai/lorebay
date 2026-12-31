@@ -424,9 +424,9 @@ async fn result_versions(
 }
 
 enum SubmittedBound {
-    UpToVersion { version: i64, include_self: bool },
-    BeforeTime(DateTimeWithTimeZone),
     All,
+    BeforeTime(DateTimeWithTimeZone),
+    UpToVersion { version: i64, include_self: bool },
 }
 
 async fn version_zero_results(
