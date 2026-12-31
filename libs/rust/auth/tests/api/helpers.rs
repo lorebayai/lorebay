@@ -2885,7 +2885,9 @@ pub(super) async fn change_space_member_role(
 ) -> Result<SpaceMember, SpaceMemberError> {
     state
         .run_retrying_write(async |write| {
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
+            let empty = BTreeMap::new();
+            change_space_member_role_in(write, caller, slug, (username, None), (role, true, &empty))
+                .await
         })
         .await
 }

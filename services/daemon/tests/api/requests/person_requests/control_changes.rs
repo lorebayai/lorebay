@@ -143,7 +143,7 @@ async fn assert_leave_goal_ask(server: &Server, owner: &Value, agent: &Value, sp
 
 #[tokio::test]
 async fn remove_member_refuses_confirm_when_agent_sends_it() {
-    let (server, _, agent) = setup_member(two_people().await).await;
+    let (server, owner, agent) = setup_member(two_people().await).await;
     let space = namespace_space_path("team");
     let bob = format!("{space}/members/bob");
     let leave = format!("{space}/leave");
@@ -164,6 +164,28 @@ async fn remove_member_refuses_confirm_when_agent_sends_it() {
         )
         .await;
     }
+    for body in [
+        json!({"role":"viewer", "goals":{}}),
+        json!({"role":"viewer", "goals":{"G-1":"alice"}}),
+    ] {
+        let answer = request(&server, &agent, Method::PATCH, &bob, body).await;
+        let problem = assert_problem(
+            answer,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "goals", "{problem}");
+    }
+    let pending = list_page(&server, &owner, &requests_path(), &[("status", "pending")]).await;
+    assert!(
+        !pending["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "approval"),
+        "{pending}"
+    );
     server.stop().await;
 }
 
