@@ -17,7 +17,7 @@ import {
 function agentStateLabel(t: Translate, state: HomeAgent["state"]) {
   switch (state) {
     case "Waiting":
-      return t("ui.widgets.atWorkNow.stateWaiting");
+      return t("ui.shared.statusLabel.waitingOnYou");
     case "Quiet":
       return t("ui.widgets.atWorkNow.stateQuiet");
     case "Failed":
@@ -134,7 +134,9 @@ export function HomeAtWork<T extends WidgetRequest>({
           );
           const state = item.requestId && !request ? "Working" : item.state;
           const work =
-            state === "Working" || state === "Failed" ? item.task : undefined;
+            state === "Working" || state === "Waiting" || state === "Failed"
+              ? item.task
+              : undefined;
           const taskName = work?.title;
           const update = work
             ? work.update
@@ -157,7 +159,9 @@ export function HomeAtWork<T extends WidgetRequest>({
                       ? "waiting"
                       : state === "Working"
                         ? "working"
-                        : "neutral",
+                        : state === "Failed"
+                          ? "failed"
+                          : "neutral",
                 }}
                 work={
                   compact && !phone

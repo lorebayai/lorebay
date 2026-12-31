@@ -138,7 +138,7 @@ button.changeRow:hover .changedSpace strong {
 }
 
 .dotWord[data-state="risk"] i {
-  background: var(--color-dot-warning);
+  background: var(--color-outline-strong);
 }
 
 .checkFigure {

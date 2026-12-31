@@ -520,38 +520,37 @@ export function LayoutList({
               ? t("ui.widgetPatterns.widgetGrid.readyMadeSets")
               : heading
           }
+          titleAction={
+            mode === "instant" && view === "list" ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className={css.sheetTitleDone}
+                onClick={() => {
+                  setOpen(false);
+                }}
+              >
+                {t("ui.widgetPatterns.widgetGrid.done")}
+              </Button>
+            ) : undefined
+          }
           finalFocus={() => buttonRef.current}
         >
           <div className={css.sheetBody}>
-            {(view === "sets" || mode === "instant") && (
+            {view === "sets" && (
               <div className={css.sheetTopActions}>
-                {view === "sets" ? (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leadingIcon={ChevronLeft}
-                    onClick={() => {
-                      setView("list");
-                      setPreviewSetId(null);
-                      setPreviewingReset(false);
-                    }}
-                  >
-                    {heading}
-                  </Button>
-                ) : (
-                  <span />
-                )}
-                {mode === "instant" && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setOpen(false);
-                    }}
-                  >
-                    {t("ui.widgetPatterns.widgetGrid.done")}
-                  </Button>
-                )}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leadingIcon={ChevronLeft}
+                  onClick={() => {
+                    setView("list");
+                    setPreviewSetId(null);
+                    setPreviewingReset(false);
+                  }}
+                >
+                  {heading}
+                </Button>
               </div>
             )}
             {error && <div className={css.error}>{error}</div>}

@@ -224,7 +224,9 @@ export function HomeLatestResults({
           const body = (
             <>
               {record.preview ? (
-                <FileThumbnail preview={record.preview} fit="wide" />
+                <span className={css.resultPreview}>
+                  <FileThumbnail preview={record.preview} fit="wide" />
+                </span>
               ) : (
                 <ResultCover kind={record.cover} />
               )}

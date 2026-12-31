@@ -154,7 +154,7 @@ export function AgentRow(props: AgentRowProps) {
     const body = (
       <span className={home.workContent}>
         <span className={home.workIdentity}>
-          <span className={styles.workFace}>{face}</span>
+          {face}
           {name}
         </span>
         <span className={home.workCaption}>{props.work}</span>

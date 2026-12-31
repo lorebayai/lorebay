@@ -414,7 +414,9 @@ export function HomeGoals({
             <span className={css.goalTop}>
               <span className={css.goalTopLead}>
                 <strong dir="auto">{goal.name}</strong>
-                {word && <DotWord state={goal.state}>{word}</DotWord>}
+                {goal.state !== "on" && word && (
+                  <DotWord state={goal.state}>{word}</DotWord>
+                )}
               </span>
               {shortDue && (
                 <span className={css.goalDue} dir="auto">

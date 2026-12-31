@@ -17,11 +17,7 @@
 }
 
 .face[data-size="roster"] {
-  --agent-tile-edge: var(--agent-roster-tile, var(--space-control-lg));
-}
-
-.workFace {
-  --agent-roster-tile: var(--space-xl);
+  --agent-tile-edge: var(--space-control-lg);
 }
 
 .face[data-size="compact"] {
@@ -66,7 +62,8 @@
   box-shadow: 0 0 0 1px var(--color-outline-subtle);
 }
 
-.face[data-size="feed-phone"] .harness {
+.face[data-size="feed-phone"] .harness,
+.face[data-size="roster"] .harness {
   inset-block-end: -2px;
   inset-inline-end: -3px;
   inline-size: var(--space-icon-sm);
@@ -133,12 +130,21 @@
   background: var(--color-outline-strong);
 }
 
+.status[data-variant="home"][data-tone="waiting"] {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
 .status[data-variant="home"][data-tone="waiting"] i {
   background: var(--color-dot-warning);
 }
 
 .status[data-variant="home"][data-tone="working"] i {
   background: var(--color-dot-success);
+}
+
+.status[data-variant="home"][data-tone="failed"] i {
+  background: var(--color-dot-danger);
 }
 
 .agentRow {

@@ -62,6 +62,13 @@
   padding-inline: var(--space-sm);
 }
 
+.sheetTitleDone {
+  --button-ghost-text-color: var(--color-primary);
+
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
 .rowLabel {
   flex: 1 1 auto;
   min-inline-size: 0;

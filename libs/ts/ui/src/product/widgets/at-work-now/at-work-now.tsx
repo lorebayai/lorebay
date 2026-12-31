@@ -216,7 +216,7 @@ function WorkRow({
   const { agent } = record;
   const status = <WorkStatus record={record} viewer={viewer} />;
   const update =
-    record.state === "review" && record.file ? (
+    !singleLine && record.state === "review" && record.file ? (
       <Tag icon={FileText} className={styles.file} truncate={false}>
         {record.file}
       </Tag>
@@ -234,9 +234,14 @@ function WorkRow({
         </span>
       )
     ) : null;
+  const waiter = waitsOn(record);
+  const waitsOnMe =
+    record.state === "waiting" && waitingOnViewer(record, viewer);
   const statusTone: AgentStatusTone =
     record.state === "waiting"
-      ? "waiting"
+      ? waitsOnMe || !waiter
+        ? "waiting"
+        : "neutral"
       : record.state === "working"
         ? "working"
         : record.state === "failed"
@@ -244,14 +249,21 @@ function WorkRow({
           : "neutral";
   const statusWord =
     record.state === "waiting"
-      ? t("ui.widgets.atWorkNow.stateWaiting")
+      ? waitsOnMe
+        ? t("ui.shared.statusLabel.waitingOnYou")
+        : waiter
+          ? t("ui.shared.statusLabel.waitingOn", {
+              self: "no",
+              name: isolate(waiter.name),
+            })
+          : t("ui.widgets.atWorkNow.stateWaiting")
       : record.state === "working"
         ? t("ui.widgets.atWorkNow.stateWorking")
-        : record.state === "failed"
-          ? t("ui.widgets.atWorkNow.stateFailed")
-          : record.state === "quiet"
-            ? t("ui.widgets.atWorkNow.stateQuiet")
-            : t("ui.widgets.atWorkNow.stateWaiting");
+        : record.state === "review"
+          ? t("ui.widgets.atWorkNow.groupReview")
+          : record.state === "failed"
+            ? t("ui.widgets.atWorkNow.stateFailed")
+            : t("ui.widgets.atWorkNow.stateQuiet");
   const contents = singleLine ? (
     <>
       <AgentFace
@@ -493,8 +505,14 @@ export function AtWorkNow({
   const rowLimit = frameProps.plainHeading ? limits.S : limits[size];
   const allRows = grouped.flatMap(({ records: rows }) => rows);
   const failedRows = allRows.filter(({ state }) => state === "failed");
+  const showInlineFailed = Boolean(
+    frameProps.plainHeading &&
+    !headerNotice &&
+    !atLeast &&
+    failedRows.length > 0,
+  );
   const hideFailedRows = Boolean(
-    frameProps.plainHeading && (headerNotice || failedRows.length > 0),
+    frameProps.plainHeading && (headerNotice || showInlineFailed),
   );
   const reservedFailed = hideFailedRows ? [] : failedRows.slice(0, rowLimit);
   const joinsBudget = Math.max(0, rowLimit - reservedFailed.length);
@@ -558,10 +576,7 @@ export function AtWorkNow({
     <div className={styles.content}>
       <div className={styles.main}>
         {headerNotice}
-        {frameProps.plainHeading &&
-          !headerNotice &&
-          !atLeast &&
-          failedRows.length > 0 &&
+        {showInlineFailed &&
           (seeAll?.href ? (
             <a className={styles.failedLink} href={seeAll.href}>
               <span className={styles.failedLabel}>
