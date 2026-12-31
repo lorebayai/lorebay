@@ -83,7 +83,7 @@ pub struct SetupLinkAccepted {
     /// The link's spaces the person is in, followed by joined choices or newly joined Host spaces.
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
-    /// Whether a link offer was unavailable, even if a further Open grant added that space.
+    /// On Host acceptance, whether a link offer was unavailable, even if a further Open grant added it.
     #[builder(default = false)]
     pub space_unavailable: bool,
 }
