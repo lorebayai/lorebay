@@ -3,12 +3,20 @@ import path from "node:path";
 import type * as Preset from "@docusaurus/preset-classic";
 import type { Config } from "@docusaurus/types";
 import { firstSentence } from "./src/page-text";
+import agentCopiesPlugin from "./src/plugins/agent-copies";
 import prismTheme from "./src/prism-theme";
 import appliesToPlugin from "./src/remark/applies-to";
-import outsideLinksPlugin from "./src/remark/outside-links";
+import outsideLinksPlugin, {
+  type OutsideLinksOptions,
+} from "./src/remark/outside-links";
 
 const repoDir = path.resolve(__dirname, "../..");
 const docsDir = path.resolve(repoDir, "docs");
+const outsideLinksOptions: OutsideLinksOptions = {
+  docsDir,
+  repoDir,
+  githubBaseUrl: "https://github.com/lorebayai/lorebay/blob/main",
+};
 const cargoToml = readFileSync(path.resolve(repoDir, "Cargo.toml"), "utf8");
 const releaseMatch =
   /^\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m.exec(cargoToml);
@@ -67,6 +75,7 @@ const config: Config = {
         };
       },
     }),
+    () => agentCopiesPlugin(outsideLinksOptions),
   ],
   presets: [
     [
@@ -86,14 +95,7 @@ const config: Config = {
           editUrl: ({ docPath }) =>
             `https://github.com/lorebayai/lorebay/edit/main/docs/${docPath}`,
           beforeDefaultRemarkPlugins: [
-            [
-              outsideLinksPlugin,
-              {
-                docsDir,
-                repoDir,
-                githubBaseUrl: "https://github.com/lorebayai/lorebay/blob/main",
-              },
-            ],
+            [outsideLinksPlugin, outsideLinksOptions],
             appliesToPlugin,
           ],
         },

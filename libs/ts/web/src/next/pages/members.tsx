@@ -9,4 +9,7 @@ function MembersPage({ searchParams }: { searchParams: Promise<Search> }) {
   return <MembersPageView routeId="members" searchParams={searchParams} />;
 }
 
-export default withAreas(["agents", "people", "spaces"], MembersPage);
+export default withAreas(
+  ["agents", "people", "spaces", "web.changeSummary"],
+  MembersPage,
+);

@@ -948,6 +948,8 @@ pub(in crate::domain) async fn summaries_with_updates(
                 (instead, &lookups.health_reads, now),
             )?;
             let waiting = lookups.waits.remove(&row.id).unwrap_or_default();
+            let (checks_passed_count, checks_total_count) =
+                summary_check_counts(&row, &lookups.passed, &lookups.checks);
             Ok(GoalSummary {
                 id: row.id,
                 key: format_key(KeyKind::Goal, row.number),
@@ -958,7 +960,9 @@ pub(in crate::domain) async fn summaries_with_updates(
                 kind: enum_value(&row.kind)?,
                 owner: words::person(&lookups.names, row.owner_person_id)?,
                 health: word_blocks(health, &waiting, now, presentation),
-                checks_passed: summary_checks_passed(&row, &lookups.passed, &lookups.checks),
+                checks_passed: checks_passed(checks_passed_count, checks_total_count),
+                checks_passed_count,
+                checks_total_count,
                 standing: lookups.standing.remove(&row.id),
                 spend,
                 pursuer,
@@ -1223,12 +1227,12 @@ fn summary_health(
     updates.health(row, pursuer, (base, instead), now)
 }
 
-fn summary_checks_passed(
+fn summary_check_counts(
     row: &space_goal::Model,
     passed: &HashMap<Uuid, usize>,
     checks: &[space_goal_term_check::Model],
-) -> String {
-    checks_passed(
+) -> (usize, usize) {
+    (
         passed.get(&row.id).copied().unwrap_or(0),
         checks
             .iter()

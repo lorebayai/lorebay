@@ -235,7 +235,7 @@ test("web/spaces/knowledge: Keep a decline reason when archive withdraws the cha
   const queue = new KnowledgePage(owner.page, web);
   const focused = await owner.page.context().newPage();
   await queue.openReview(org.slug, space.slug);
-  await queue.openReviewRow("1 change to");
+  await queue.openReviewRow("Checklist.md");
   await focused.goto(
     queue.requestAddress(org.slug, space.slug, proposal.key).href,
   );
@@ -248,10 +248,13 @@ test("web/spaces/knowledge: Keep a decline reason when archive withdraws the cha
   cliRecord(await owner.cli.run("space", "archive", space.id, "--yes"));
   for (const field of fields) await expectReadOnlyDraft(field, words);
   for (const surface of [owner.page, focused]) {
+    const dialog = surface.getByRole("dialog", {
+      name: "Decline this change?",
+    });
     await expect(
-      surface.getByRole("button", { name: "Decline", exact: true }),
+      dialog.getByRole("button", { name: "Decline", exact: true }),
     ).toBeDisabled();
-    await surface.getByRole("button", { name: "Cancel", exact: true }).click();
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
     await expect(
       surface.getByRole("textbox", { name: /Why decline/u }),
     ).toHaveCount(0);

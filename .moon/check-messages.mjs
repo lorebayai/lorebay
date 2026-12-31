@@ -12,6 +12,8 @@ import { baseAreas } from "../libs/ts/web/src/next/base-areas.ts";
 
 // The browser gets the base areas and a route's own; past this size, a route draws too much.
 const limit = 40 * 1024;
+// Pages over this are printed, so a change sees which ones are close to the limit.
+const nearLimit = 36 * 1024;
 const roots = ["libs/ts/ui/messages", "libs/ts/web/messages"];
 const locales = JSON.parse(readFileSync("locales.json", "utf8"));
 const read = (file) => readFileSync(file, "utf8");
@@ -20,6 +22,12 @@ const read = (file) => readFileSync(file, "utf8");
 const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
+  [/^shell\/change-summary-facts\./, "changeSummary"],
+  [/^views\/people\/members\/member-effects\./, ["people", "changeSummary"]],
+  [
+    /^views\/account\/accounts\/profile\/profile-delete-dialog\./,
+    ["account", "changeSummary"],
+  ],
   [/^views\/export\//, "dataExport"],
   [
     byName(
@@ -35,6 +43,31 @@ const owners = [
   ],
   [/^patterns\/diff-view\//, "diffView"],
   [/^patterns\/markdown-editor\//, "markdownEditor"],
+  [
+    /^primitives\/(qr-code|otp-input\/backup-code-input|toggle-chips)/,
+    ["primitives", "compositions"],
+  ],
+  [
+    /^patterns\/(copy-field|danger-zone|dot-strip)\//,
+    ["patterns", "compositions"],
+  ],
+  [
+    /^product\/files\/(storage-bar\/|link-card\/link-card\.)/,
+    ["files", "compositions"],
+  ],
+  [
+    /^product\/requests\/(anchor-chip|answer-card|face-tab|request-row|suggest-composer|waiting-on-banner)\//,
+    ["requests", "compositions"],
+  ],
+  [
+    /^product\/shared\/(actor-mark|halo|not-me-action|prompt-copy|provenance-line\/relayed-decision|read-only-hold|sample-rows|step-up-gate|tombstone)/,
+    ["shared", "compositions"],
+  ],
+  [/^product\/knowledge\/(byline|scan-notice)\//, "knowledgeParts"],
+  [
+    /^product\/spaces\/(space-card\/space-directory-parts|space-list\/(loading|record-pane|rows))\./,
+    ["spaces", "spaceParts"],
+  ],
   [/^(primitives|patterns|blocks|brand|marketing)\//],
   [/^product\/agents\/harness-logo\//, "shared"],
   [/^product\/agents\/spend-figure\/cumulative-label\./, "shared"],
@@ -104,6 +137,7 @@ const owners = [
     /^views\/spaces\/requests\/focused-request\//,
     ["requests", "focusedRequest"],
   ],
+  [/^next\/pages\/request-move\./, ["requests", "requestPages", "requestMove"]],
   [
     /^views\/spaces\/requests\/(waiting-on-people|hand-off)\//,
     ["requests", "requestPages"],
@@ -295,6 +329,12 @@ for (const locale of locales) {
   console.log(
     `${locale}: at most ${largest.size} bytes of messages, compressed`,
   );
+  // A page with branches is listed once, at its largest.
+  const near = new Map();
+  for (const { page, size } of sizes)
+    if (size > nearLimit && !near.has(page)) near.set(page, size);
+  for (const [page, size] of near)
+    console.log(`${locale}: ${page} is near the limit at ${size} bytes`);
   for (const { page, size } of sizes)
     if (size > limit)
       problems.push(`${locale}: ${page} is sent over ${limit} bytes`);

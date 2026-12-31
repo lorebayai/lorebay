@@ -56,7 +56,6 @@
 
 .sheet {
   padding-block-end: var(--space-md);
-  overflow: auto;
 }
 
 .rows [data-disc],

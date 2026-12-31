@@ -2733,10 +2733,22 @@ impl RequestProjection<'_> {
                 request_decision_for(row, "decline_request", "Dismiss"),
             ],
             "question" => vec![request_decision_for(row, "answer_request", "Answer")],
-            "approval" => vec![
-                request_decision("approve_request", "Approve", row.target_version),
-                request_decision("decline_request", "Decline", row.target_version),
-            ],
+            "approval" => {
+                let mut approve =
+                    request_decision("approve_request", "Approve", row.target_version);
+                if row
+                    .operation
+                    .as_deref()
+                    .and_then(|name| self.settings.control_operations.get(name))
+                    .is_some_and(|control| control.step_up_page_only())
+                {
+                    approve.channel_limit = "step_up_page".into();
+                }
+                vec![
+                    approve,
+                    request_decision("decline_request", "Decline", row.target_version),
+                ]
+            }
             _ => Vec::new(),
         }
     }

@@ -16,6 +16,7 @@ import goalLive from "./goal-live.json";
 import goals from "./goals.json";
 import homeOnlyWidgets from "./home-only-widgets.json";
 import homeWidgets from "./home-widgets.json";
+import knowledgeParts from "./knowledge-parts.json";
 import knowledge from "./knowledge.json";
 import markdownEditor from "./markdown-editor.json";
 import marketing from "./marketing.json";
@@ -25,6 +26,7 @@ import primitives from "./primitives.json";
 import requests from "./requests.json";
 import shared from "./shared.json";
 import spaceOverview from "./space-overview.json";
+import spaceParts from "./space-parts.json";
 import spaces from "./spaces.json";
 import tasks from "./tasks.json";
 import widgetPatterns from "./widget-patterns.json";
@@ -50,6 +52,7 @@ export default {
   homeOnlyWidgets,
   homeWidgets,
   knowledge,
+  knowledgeParts,
   markdownEditor,
   marketing,
   patterns,
@@ -58,6 +61,7 @@ export default {
   requests,
   shared,
   spaceOverview,
+  spaceParts,
   spaces,
   tasks,
   widgetPatterns,

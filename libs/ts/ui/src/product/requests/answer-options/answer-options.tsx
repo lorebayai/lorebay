@@ -775,6 +775,10 @@ export function AnswerOptions({
     const supplied = choices.filter((option) => !option.own);
     const ownChoice = choices.filter((option) => option.own);
     const primaryOption = recommended ?? supplied[0];
+    const onlyOtherOption =
+      supplied.length === 2 && ownChoice.length === 0
+        ? supplied.find((option) => option !== primaryOption)
+        : undefined;
     const hasMoreForSheet =
       phoneSummary && variant === "stacked" && supplied.length > 0;
     if (hasMoreForSheet && primaryOption) {
@@ -820,7 +824,20 @@ export function AnswerOptions({
           >
             {isolateValues(primaryOption.label)}
           </Button>
-          {(supplied.length > 1 || ownChoice.length > 0) && (
+          {onlyOtherOption ? (
+            <Button
+              size="touch"
+              variant="secondary"
+              className={styles.phoneMore}
+              data-answer-option={onlyOtherOption.id}
+              disabled={disabled}
+              onClick={(event) => {
+                openOption(onlyOtherOption, event.detail === 0);
+              }}
+            >
+              {isolateValues(onlyOtherOption.label)}
+            </Button>
+          ) : supplied.length > 1 || ownChoice.length > 0 ? (
             <Button
               ref={moreTrigger}
               size="touch"
@@ -833,7 +850,7 @@ export function AnswerOptions({
             >
               {moreAnswersLabel ?? t("ui.requests.requestPane.moreAnswers")}
             </Button>
-          )}
+          ) : null}
           {detailsTrigger && (
             <div className={styles.phoneDetailsTrigger}>{detailsTrigger}</div>
           )}

@@ -95,8 +95,8 @@ use crate::restore::{self, RestoreBlock};
 use crate::router::Routers;
 use crate::{
     AccountAction, ActAction, AllowlistAction, AppState, EmailAction, HostExtension, HostRoute,
-    MessageAction, MigrationRefusal, OrgAction, OrgDirectory, OssMigrator, ServerCommand,
-    ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
+    MessageAction, MigrationRefusal, OrgAction, OrgDirectory, OssMigrator, RecordAction,
+    ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
 use crate::{discovery, email_test, server_setting};
 use crate::{messages, server_admins};
@@ -499,20 +499,15 @@ impl ServerBuilder {
                     AccountAction::Close {
                         by, reason, proofs, ..
                     },
-            }
-            | ServerCommand::Org {
-                action:
-                    OrgAction::Owner {
-                        by, reason, proofs, ..
-                    },
             } => {
                 let cmd = CloseCommand::builder()
                     .by(by)
                     .reason(reason)
                     .proofs(proofs.clone())
                     .build();
-                self.precheck_waiting_command(command, limits, &cmd)
+                self.precheck_waiting_command(false, limits, &cmd)
             }
+            ServerCommand::Org { action } => self.precheck_org_command(limits, action),
             ServerCommand::Message {
                 action:
                     MessageAction::Send {
@@ -549,15 +544,43 @@ impl ServerBuilder {
         }
     }
 
+    fn precheck_org_command(
+        &mut self,
+        limits: OperatorLimits,
+        action: &OrgAction,
+    ) -> Result<Option<Prechecked>> {
+        match action {
+            OrgAction::Owner {
+                by, reason, proofs, ..
+            } => {
+                let cmd = CloseCommand::builder()
+                    .by(by)
+                    .reason(reason)
+                    .proofs(proofs.clone())
+                    .build();
+                self.precheck_waiting_command(true, limits, &cmd)
+            }
+            OrgAction::Delete { by, reason, .. } => {
+                let args = operator::validate_org_delete_args(limits, by, reason)?;
+                let (help_email, notifier) = self.precheck_waiting_notice()?;
+                Ok(Some(Prechecked::OrgDelete {
+                    args,
+                    help_email,
+                    notifier,
+                }))
+            }
+        }
+    }
+
     fn precheck_waiting_command(
         &mut self,
-        command: &ServerCommand,
+        is_org_owner: bool,
         limits: OperatorLimits,
         cmd: &CloseCommand,
     ) -> Result<Option<Prechecked>> {
         let args = operator::validate_close_args(limits, cmd)?;
         let (help_email, notifier) = self.precheck_waiting_notice()?;
-        Ok(Some(if matches!(command, ServerCommand::Org { .. }) {
+        Ok(Some(if is_org_owner {
             Prechecked::OrgOwner {
                 args,
                 help_email,
@@ -623,6 +646,58 @@ impl ServerBuilder {
         }))
     }
 
+    async fn run_record_erase(
+        &mut self,
+        database: &Database,
+        cmd: operator::RecordEraseCommand,
+    ) -> Result<String> {
+        let limits = self
+            .parts
+            .get::<OperatorLimits>()
+            .context("missing OperatorLimits")?;
+        operator::validate_record_args(limits, &cmd)?;
+        let bases = self.prepare_operator_parts(database).await?;
+        let library = self
+            .parts
+            .get::<LibraryState>()
+            .context("missing LibraryState")?;
+        let clock = self
+            .parts
+            .get::<Arc<dyn Clock>>()
+            .context("missing Clock")?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing Catalogs")?;
+        let blobs = self
+            .parts
+            .get::<Arc<dyn BlobStore>>()
+            .context("missing BlobStore")?;
+        let storage = self
+            .parts
+            .get::<lorebay_storage::Settings>()
+            .context("missing storage Settings")?;
+        operator::erase_record(
+            operator::RecordEraseDeps {
+                database,
+                library: &library,
+                clock: clock.as_ref(),
+                notifier: notifier.as_ref(),
+                web_base: &bases.web,
+                catalogs: catalogs.as_ref(),
+                blobs: blobs.as_ref(),
+                storage: &storage,
+                help_email: self.config.help_email.as_deref(),
+            },
+            cmd,
+        )
+        .await
+    }
+
     async fn run_message(
         &mut self,
         database: &Database,
@@ -676,6 +751,7 @@ impl ServerBuilder {
             ServerCommand::Account { .. }
             | ServerCommand::Act { .. }
             | ServerCommand::Message { .. }
+            | ServerCommand::Record { .. }
             | ServerCommand::Org { .. } => {
                 self.operator_command(database, command, prechecked).await
             }
@@ -730,9 +806,55 @@ impl ServerBuilder {
             ServerCommand::Account { action } => {
                 self.account_command(database, action, prechecked).await
             }
-            ServerCommand::Org {
-                action: OrgAction::Owner { org, account, .. },
+            ServerCommand::Org { action } => self.org_command(database, action, prechecked).await,
+            ServerCommand::Act { action } => self.act_command(database, action, prechecked).await,
+            ServerCommand::Record {
+                action:
+                    RecordAction::Erase {
+                        record,
+                        field,
+                        by,
+                        reason,
+                        confirm,
+                    },
             } => {
+                self.run_record_erase(
+                    database,
+                    operator::RecordEraseCommand {
+                        record,
+                        field,
+                        by,
+                        reason,
+                        confirm,
+                    },
+                )
+                .await
+            }
+            ServerCommand::Message { .. } => self.run_message(database, prechecked).await,
+            _ => Err(anyhow!("unexpected operator command")),
+        }
+    }
+
+    async fn org_command(
+        &mut self,
+        database: &Database,
+        action: OrgAction,
+        prechecked: Option<Prechecked>,
+    ) -> Result<String> {
+        match action {
+            OrgAction::Delete { org, .. } => {
+                let Some(Prechecked::OrgDelete {
+                    args,
+                    help_email,
+                    notifier,
+                }) = prechecked
+                else {
+                    return Err(anyhow!("missing validated org delete command"));
+                };
+                self.parts.insert(notifier);
+                self.run_org_delete(database, &org, args, help_email).await
+            }
+            OrgAction::Owner { org, account, .. } => {
                 let Some(Prechecked::OrgOwner {
                     args,
                     help_email,
@@ -745,9 +867,6 @@ impl ServerBuilder {
                 self.run_org_owner(database, (&org, &account), args, help_email)
                     .await
             }
-            ServerCommand::Act { action } => self.act_command(database, action, prechecked).await,
-            ServerCommand::Message { .. } => self.run_message(database, prechecked).await,
-            _ => Err(anyhow!("unexpected operator command")),
         }
     }
 
@@ -1248,6 +1367,7 @@ impl ServerBuilder {
                     entitlements,
                     core.texts.rules as u64,
                 ),
+                lorebay_core::record_field_erasure_purge_functions(),
                 lorebay_core::trim_purge_functions(),
                 lorebay_core::space_rows_purge_functions(),
                 lorebay_auth::tenant_purge_functions(),
@@ -1741,6 +1861,10 @@ impl ServerBuilder {
             .control_operations
             .0
             .push(lorebay_auth::add_person_control_operation(&self.parts)?);
+        settings
+            .control_operations
+            .0
+            .extend(lorebay_auth::token_control_operations(&self.parts)?);
         settings.core = self
             .parts
             .get::<lorebay_core::Settings>()
@@ -1882,7 +2006,43 @@ impl ServerBuilder {
                 web_base: &bases.web,
                 catalogs: catalogs.as_ref(),
                 hooks: &self.operator_hooks,
+                bootstrap_org: self.config.org.bootstrap,
             },
+            args,
+        )
+        .await
+    }
+
+    async fn run_org_delete(
+        &mut self,
+        database: &Database,
+        org: &str,
+        args: (String, String),
+        help_email: String,
+    ) -> Result<String> {
+        let bases = self.prepare_operator_parts(database).await?;
+        let auth = lorebay_auth::state(&self.parts)?;
+        let notifier = self
+            .parts
+            .get::<Arc<dyn Notifier>>()
+            .context("missing Notifier")?;
+        let catalogs = self
+            .parts
+            .get::<Arc<Catalogs>>()
+            .context("missing Catalogs")?;
+        operator::start_delete(
+            FinishDeps {
+                database,
+                auth: &auth,
+                clock: auth.clock.as_ref(),
+                notifier: notifier.as_ref(),
+                help_email: Some(&help_email),
+                web_base: &bases.web,
+                catalogs: catalogs.as_ref(),
+                hooks: &self.operator_hooks,
+                bootstrap_org: self.config.org.bootstrap,
+            },
+            org,
             args,
         )
         .await
@@ -1916,6 +2076,7 @@ impl ServerBuilder {
                 web_base: &bases.web,
                 catalogs: catalogs.as_ref(),
                 hooks: &self.operator_hooks,
+                bootstrap_org: self.config.org.bootstrap,
             },
             target,
             &hash_key,
@@ -2024,6 +2185,11 @@ enum Prechecked {
     Decide((Uuid, String, String)),
     Message {
         args: PreparedMessage,
+        help_email: String,
+        notifier: Arc<dyn Notifier>,
+    },
+    OrgDelete {
+        args: (String, String),
         help_email: String,
         notifier: Arc<dyn Notifier>,
     },

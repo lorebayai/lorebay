@@ -38,6 +38,11 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: OrgAction,
     },
+    /// Erase one free-text field and its stored copies.
+    Record {
+        #[command(subcommand)]
+        action: RecordAction,
+    },
     /// Inspect or hold a restored database.
     Restore {
         #[command(subcommand)]
@@ -89,6 +94,17 @@ pub enum AccountAction {
 /// Operator actions on one organization.
 #[derive(Clone, Debug, Subcommand)]
 pub enum OrgAction {
+    /// Preview an org's deletion, record a waiting delete act, and mail everyone in the org.
+    Delete {
+        /// Org UUID or current or kept slug.
+        org: String,
+        /// Operator name; include no address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Reason; include no address or anyone's content.
+        #[arg(long)]
+        reason: String,
+    },
     /// Start a waiting act that adds or promotes a verified account to org admin.
     Owner {
         /// Org UUID or current or kept slug.
@@ -183,6 +199,28 @@ pub enum MessageAction {
         /// Confirm the displayed recipient count; the same subject and text resume their fixed audience.
         #[arg(long)]
         confirm: Option<u64>,
+    },
+}
+
+/// Operator actions on stored content.
+#[derive(Clone, Debug, Subcommand)]
+pub enum RecordAction {
+    /// Preview or irreversibly erase a task, checkpoint or result field.
+    Erase {
+        /// Task public ID, record UUID, or task or suggestion short link.
+        record: String,
+        /// Free-text field, including a numbered child field such as decisions.1.choice.
+        #[arg(long)]
+        field: String,
+        /// Operator name recorded on the act; never include an address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Why the text is being erased; never include an address or anyone's content.
+        #[arg(long)]
+        reason: String,
+        /// Confirm the record ID printed by the preview.
+        #[arg(long)]
+        confirm: Option<String>,
     },
 }
 

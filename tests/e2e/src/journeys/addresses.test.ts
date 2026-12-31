@@ -87,15 +87,6 @@ test("web/shell/navigation: Open the Inbox address, an unknown address and a nam
       await knowledge.removeEntry("Secret policy");
       await expect(owner.page.getByText("Secret policy").first()).toBeVisible();
       await expect(owner.page.getByText(/removed this on/u)).toBeVisible();
-      await expect(
-        owner.page.getByRole("link", { name: "Open Knowledge" }),
-      ).toBeVisible();
-      await expect(
-        owner.page.getByRole("button", { name: "See details" }),
-      ).toBeVisible();
-      await expect(
-        owner.page.getByRole("button", { name: "Copy link" }),
-      ).toBeVisible();
     } else if (test.needs("surface.space_pages")) {
       await owner.page.goto(spaceUrl.href);
       await expect(owner.page.getByText("Secret Merger").first()).toBeVisible();

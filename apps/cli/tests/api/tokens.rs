@@ -247,3 +247,45 @@ async fn token_opens_links_and_suggests_space_flag_without_saved_sign_ins() {
     assert!(detail.contains("Add --space <slug>."), "{detail}");
     assert!(!detail.contains("lorebay space use"), "{detail}");
 }
+
+#[tokio::test]
+async fn agent_shell_token_create_waits_and_request_approve_prints_step_up_line() {
+    let server = fresh().await;
+    let space = create(&server, "Ops").await;
+    let agent = server.agent("Harbor").await;
+    let agent_id = agent_shell::find_agent_id(&server, "Harbor").await;
+    let env = agent_shell::agent_shell(
+        &server,
+        Some(&agent),
+        (Some(agent_id.as_str()), Some(space.as_str())),
+        "token-ask",
+    )
+    .await;
+    let asked = agent_shell::run_shell(
+        &server,
+        &env,
+        &["token", "create", "release-script", "--json"],
+    )
+    .await;
+    assert_eq!(asked.status.code(), Some(5), "{asked:?}");
+    let asked_body = body(&asked);
+    assert_eq!(asked_body["outcome"], "waiting");
+    let request_id = asked_body["request_id"].as_str().unwrap();
+    let tokens = server.run(&["token", "list", "--json"]).await;
+    assert!(
+        list_items(&tokens)
+            .iter()
+            .all(|item| item["name"] != "release-script")
+    );
+    let approve = server
+        .run(&["request", "approve", request_id, "--no-wait"])
+        .await;
+    assert_eq!(approve.status.code(), Some(5), "{approve:?}");
+    let stderr = String::from_utf8_lossy(&approve.stderr);
+    assert!(
+        stderr.contains("This request creates the token release-script, so only the step-up page takes it. Approve it there: "),
+        "{stderr}"
+    );
+    let still = server.run(&["request", "show", request_id, "--json"]).await;
+    assert_eq!(body(&still)["status"], "pending");
+}

@@ -41,7 +41,7 @@ import {
   fileTaskAction,
 } from "../actions/task";
 import type { InitialHold } from "./task-projection";
-import { answerResult, useHeldNotes } from "./request-held";
+import { useDecisionOutcomes } from "./request-held";
 import { networkResult } from "./network-result";
 import type { ResolvedTaskVerdicts } from "./task-verdicts";
 
@@ -969,9 +969,6 @@ export function useTaskDecision(
   onDone: () => void,
   timeZone = "UTC",
   reader?: string,
-  /** Changes with each read the server answers. */
-  read?: unknown,
-  pendingIds: readonly string[] = [],
 ) {
   const t = useTranslations();
   const locale = useLocale();
@@ -982,30 +979,8 @@ export function useTaskDecision(
   const [entries, setEntries] = useState<Record<string, DecisionEntry>>(() =>
     entriesFromInitialHolds(initialHolds, Date.now()),
   );
-  const pending = useRef(false);
   const undoneKeys = useRef(new Set<string>());
-  const answerKeys = useRef(new Map<string, { sig: string; key: string }>());
-  const approvalKeys = useRef(new Map<string, { sig: string; key: string }>());
-  const heldNotes = useHeldNotes();
-  const [seen, setSeen] = useState(read);
-  if (read !== undefined && read !== seen) {
-    setSeen(read);
-    const held = new Set(initialHolds.map(({ answer }) => answer.id));
-    // An Undo that only lost its reply shows here as no hold.
-    const undone = Object.entries(heldNotes.notes).flatMap(([id, note]) =>
-      note === "late" && !held.has(id) ? [id] : [],
-    );
-    if (undone.length)
-      setEntries((current) =>
-        Object.fromEntries(
-          Object.entries(current).filter(([id]) => !undone.includes(id)),
-        ),
-      );
-    heldNotes.read(
-      (id) => held.has(id),
-      (id) => pendingIds.includes(id) && !held.has(id),
-    );
-  }
+  const heldNotes = useDecisionOutcomes(source.namespace);
 
   const refreshAtDeadline = useEffectEvent(() => {
     onDone();
@@ -1027,7 +1002,7 @@ export function useTaskDecision(
             entry.syncedKey === server.holdKey ||
             (entry.local &&
               entry.hold &&
-              entry.answer?.optionId === server.answer.optionId)
+              entry.answer?.holdId === server.answer.holdId)
           ) {
             // Preserve the browser-anchored deadline across refreshes and pager hops.
             next[id] =
@@ -1052,9 +1027,6 @@ export function useTaskDecision(
       }
 
       for (const server of initialHolds) {
-        if (answerKeys.current.has(server.answer.id)) {
-          answerKeys.current.delete(server.answer.id);
-        }
         if (
           !(server.answer.id in next) &&
           !undoneKeys.current.has(server.holdKey)
@@ -1136,9 +1108,7 @@ export function useTaskDecision(
     channel: string,
   ): Promise<TaskRequestOutcome> {
     const version = ask.version;
-    if (!allowed || pending.current || !version)
-      return { ok: false, error: requestUnavailable };
-    pending.current = true;
+    if (!allowed || !version) return { ok: false, error: requestUnavailable };
     const optionId = "optionId" in input ? input.optionId : undefined;
     const heldId =
       optionId === undefined ? entries[ask.id]?.answer?.holdId : undefined;
@@ -1147,16 +1117,11 @@ export function useTaskDecision(
         ? input.text.trim()
         : ask.options?.find(({ id }) => id === optionId)?.label;
     if (!words) {
-      pending.current = false;
       return { ok: false, error: requestUnavailable };
     }
     try {
-      const sig = [version, optionId ?? "", words, heldId ?? ""].join("|");
-      const previous = answerKeys.current.get(ask.id);
-      const idempotencyKey =
-        previous?.sig === sig ? previous.key : newIdempotencyKey();
-      answerKeys.current.set(ask.id, { sig, key: idempotencyKey });
-      const { result, lost } = await answerResult(() =>
+      const idempotencyKey = newIdempotencyKey();
+      const result = await heldNotes.run(ask.id, idempotencyKey, () =>
         answerTaskRequestAction({
           namespace: source.namespace,
           space: source.space,
@@ -1168,17 +1133,12 @@ export function useTaskDecision(
           idempotencyKey,
         }),
       );
-      if (lost) {
-        heldNotes.note(ask.id, "unknown");
+      if (!result || result === "accepted") {
         onDone();
-        // The card's note says it, in place of a refusal.
-        return { ok: false, code: "unavailable", error: "" };
-      }
-      if (result.ok || result.code !== "unavailable") {
-        answerKeys.current.delete(ask.id);
+        return result === "accepted" ? { ok: true } : { ok: false, error: "" };
       }
       if (!result.ok) {
-        if (result.code !== "unavailable") onDone();
+        onDone();
         return {
           ok: false,
           code: result.code,
@@ -1276,9 +1236,15 @@ export function useTaskDecision(
       return { ok: true };
     } catch {
       return { ok: false, error: requestUnavailable };
-    } finally {
-      pending.current = false;
     }
+  }
+
+  function clearHold(id: string) {
+    const clearedKey = entries[id]?.syncedKey;
+    if (clearedKey) undoneKeys.current.add(clearedKey);
+    setEntries((current) =>
+      Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)),
+    );
   }
 
   async function undo(
@@ -1286,12 +1252,10 @@ export function useTaskDecision(
     record: AnswerRecord,
   ): Promise<TaskRequestOutcome> {
     const version = record.requestVersion ?? ask.version;
-    if (!allowed || pending.current || !version)
-      return { ok: false, error: requestUnavailable };
-    pending.current = true;
+    if (!allowed || !version) return { ok: false, error: requestUnavailable };
     try {
       const idempotencyKey = newIdempotencyKey();
-      const result = await heldNotes.undo(ask.id, record.due ?? 0, () =>
+      const result = await heldNotes.run(ask.id, idempotencyKey, () =>
         answerTaskRequestAction({
           namespace: source.namespace,
           space: source.space,
@@ -1302,9 +1266,13 @@ export function useTaskDecision(
           idempotencyKey,
         }),
       );
-      if (!result) return { ok: false, code: "unavailable", error: "" };
+      if (!result || result === "accepted") {
+        if (result === "accepted") clearHold(ask.id);
+        onDone();
+        return result === "accepted" ? { ok: true } : { ok: false, error: "" };
+      }
       if (!result.ok) {
-        if (result.code !== "unavailable") onDone();
+        onDone();
         return {
           ok: false,
           code: result.code,
@@ -1322,16 +1290,7 @@ export function useTaskDecision(
           error: formatBeatenBy(t, locale, hold.beaten_by, timeZone, reader),
         };
       }
-      const clearedKey = entries[ask.id]?.syncedKey;
-      if (clearedKey) undoneKeys.current.add(clearedKey);
-      answerKeys.current.delete(ask.id);
-      setEntries((current) =>
-        ask.id in current
-          ? Object.fromEntries(
-              Object.entries(current).filter(([key]) => key !== ask.id),
-            )
-          : current,
-      );
+      clearHold(ask.id);
       onDone();
       if (result.value.outcome === "partly_done") {
         return {
@@ -1345,8 +1304,6 @@ export function useTaskDecision(
       return { ok: true };
     } catch {
       return { ok: false, error: requestUnavailable };
-    } finally {
-      pending.current = false;
     }
   }
 
@@ -1354,17 +1311,10 @@ export function useTaskDecision(
     ask: Ask,
     decision: TaskApproval,
   ): Promise<TaskRequestOutcome> {
-    if (!allowed || pending.current)
-      return { ok: false, error: requestUnavailable };
-    pending.current = true;
+    if (!allowed) return { ok: false, error: requestUnavailable };
     try {
-      const reason = "reason" in decision ? (decision.reason ?? "") : "";
-      const sig = `${decision.operation}|${String(decision.version)}|${reason}`;
-      const previous = approvalKeys.current.get(ask.id);
-      const idempotencyKey =
-        previous?.sig === sig ? previous.key : newIdempotencyKey();
-      approvalKeys.current.set(ask.id, { sig, key: idempotencyKey });
-      const result = await networkResult(() =>
+      const idempotencyKey = newIdempotencyKey();
+      const result = await heldNotes.run(ask.id, idempotencyKey, () =>
         decideTaskApprovalAction({
           namespace: source.namespace,
           space: source.space,
@@ -1375,11 +1325,12 @@ export function useTaskDecision(
           idempotencyKey,
         }),
       );
-      if (result.ok || result.code !== "unavailable") {
-        approvalKeys.current.delete(ask.id);
+      if (!result || result === "accepted") {
+        onDone();
+        return result === "accepted" ? { ok: true } : { ok: false, error: "" };
       }
       if (!result.ok) {
-        if (result.code !== "unavailable") onDone();
+        onDone();
         return {
           ok: false,
           code: result.code,
@@ -1431,8 +1382,6 @@ export function useTaskDecision(
       return { ok: true };
     } catch {
       return { ok: false, error: requestUnavailable };
-    } finally {
-      pending.current = false;
     }
   }
 

@@ -823,6 +823,9 @@ impl AuthHarness {
         if overrides.personal_context_erasure.is_none() {
             overrides.personal_context_erasure = Some(auth_personal_context_erasure(&self.parts)?);
         }
+        overrides
+            .settings
+            .get_or_insert_with(|| state.settings.clone());
         let mut updated = state.clone();
         updated.library = build_library_state_with(
             state.database.clone(),
@@ -855,6 +858,7 @@ impl AuthHarness {
                 personal_context_erasure: Some(auth_personal_context_erasure(&self.parts)?),
                 account_store: self.parts.get::<Arc<dyn AccountStore>>(),
                 people_source: Some(state.people_source),
+                settings: Some(state.settings.clone()),
                 ..Default::default()
             },
         )?;
@@ -934,6 +938,7 @@ impl AuthHarness {
     pub fn with_step_up(&self, state: &AuthState) -> Result<AuthState> {
         let step_up = LibraryOverrides {
             step_up: true,
+            released: Some(state.library.settings().released.clone()),
             ..Default::default()
         };
         self.with_overrides(state, step_up)
@@ -2595,6 +2600,7 @@ struct LibraryOverrides {
     core: Option<lorebay_core::Settings>,
     account_store: Option<Arc<dyn AccountStore>>,
     people_source: Option<PeopleSource>,
+    settings: Option<lorebay_auth::Settings>,
 }
 
 impl Debug for LibraryOverrides {
@@ -2646,6 +2652,7 @@ fn build_library_state_with_consumers(
             personal_context_erasure: Some(auth_personal_context_erasure(parts)?),
             account_store: parts.get::<Arc<dyn AccountStore>>(),
             people_source: parts.get::<PeopleSource>(),
+            settings: parts.get::<lorebay_auth::Settings>(),
             ..Default::default()
         },
     )
@@ -2671,6 +2678,7 @@ fn build_library_state_with(
         core,
         account_store,
         people_source,
+        settings: auth_settings,
     }: LibraryOverrides,
 ) -> Result<LibraryState> {
     let mut interfaces = LibraryInterfaces::builder()
@@ -2702,6 +2710,7 @@ fn build_library_state_with(
     control_parts.insert(agent_timers());
     control_parts.insert(account_store.unwrap_or_else(default_account_store));
     control_parts.insert(people_source.unwrap_or_default());
+    control_parts.insert(auth_settings.unwrap_or_default());
     let mut settings = LibrarySettings::builder()
         .web_base("http://localhost")
         .public_url("http://127.0.0.1:8080")
@@ -2736,6 +2745,7 @@ fn add_control_operations(settings: &mut LibrarySettings, parts: &Parts) -> Resu
     operations.extend(lorebay_auth::agent_control_operations(parts)?);
     operations.push(lorebay_auth::add_person_control_operation(parts)?);
     operations.extend(lorebay_auth::person_control_operations(parts)?);
+    operations.extend(lorebay_auth::token_control_operations(parts)?);
     Ok(())
 }
 
@@ -2885,7 +2895,9 @@ pub(super) async fn change_space_member_role(
 ) -> Result<SpaceMember, SpaceMemberError> {
     state
         .run_retrying_write(async |write| {
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
+            let empty = BTreeMap::new();
+            change_space_member_role_in(write, caller, slug, (username, None), (role, true, &empty))
+                .await
         })
         .await
 }

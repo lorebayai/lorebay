@@ -5,6 +5,7 @@ import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import type { RequestKind } from "@lorebay/ui/request-chip";
 import type { DecisionReview, GoalText } from "../../../api/decision-review";
+import type { ProposalDecision } from "../../../api/proposal-decision";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 
 type Section = "goals" | "tasks" | "knowledge";
@@ -61,7 +62,7 @@ export interface DecisionDetails {
   version?: number;
   knowledge?: Settled;
   message?: string;
-  /** Called when a Knowledge decline is recorded, which a retry can do later. */
+  /** Called when the write or its outcome check confirms a Knowledge decline. */
   onRecorded?: () => void;
 }
 export type Decide = (
@@ -214,6 +215,7 @@ export type Outcome = {
     actor: string | null;
     reason: string | null;
     difference?: readonly string[];
+    decision?: ProposalDecision;
   }[];
 };
 

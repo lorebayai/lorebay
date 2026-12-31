@@ -61,11 +61,28 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
     }
 
     pub async fn by_name(&self, owner: (Uuid, Uuid), name: &str) -> Result<Option<Model>, DbErr> {
+        self.find_by_name(owner, name, true).await
+    }
+
+    pub async fn read_by_name(
+        &self,
+        owner: (Uuid, Uuid),
+        name: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        self.find_by_name(owner, name, false).await
+    }
+
+    async fn find_by_name(
+        &self,
+        owner: (Uuid, Uuid),
+        name: &str,
+        lock: bool,
+    ) -> Result<Option<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::AccountId.eq(owner.0))
             .filter(Column::TenantId.eq(owner.1))
             .filter(Column::Name.eq(name));
-        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+        let query = if lock && self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock(LockType::NoKeyUpdate)
         } else {
             query
@@ -74,6 +91,23 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
     }
 
     pub async fn owned(&self, owner: (Uuid, Uuid), target: &str) -> Result<Option<Model>, DbErr> {
+        self.find_owned(owner, target, true).await
+    }
+
+    pub async fn read_owned(
+        &self,
+        owner: (Uuid, Uuid),
+        target: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        self.find_owned(owner, target, false).await
+    }
+
+    async fn find_owned(
+        &self,
+        owner: (Uuid, Uuid),
+        target: &str,
+        lock: bool,
+    ) -> Result<Option<Model>, DbErr> {
         if let Some(id) = stored_id(target) {
             let query = Entity::find()
                 .filter(Column::AccountId.eq(owner.0))
@@ -84,7 +118,7 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
                         .add(Column::Name.eq(target)),
                 )
                 .order_by_asc(Column::Id);
-            let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            let query = if lock && self.connection.get_database_backend() == DbBackend::Postgres {
                 query.lock(LockType::NoKeyUpdate)
             } else {
                 query
@@ -95,7 +129,7 @@ impl<C: ConnectionTrait> PersonalTokenRepository<'_, C> {
                 _ => None,
             });
         }
-        self.by_name(owner, target).await
+        self.find_by_name(owner, target, lock).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {

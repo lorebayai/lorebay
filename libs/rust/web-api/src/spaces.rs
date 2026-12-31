@@ -9,21 +9,22 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
-    ActorChannel, AgentDeparture, AgentDepartureKey, AgentMembershipError, CallTarget, Caller,
-    ToolNaming, WriteCall, WriteOperation, Written, write_once,
+    ActorChannel, AgentDeparture, AgentDepartureKey, AgentMembershipError, ArchivePreview,
+    ArchivedAgent, CallTarget, Caller, FrozenGoal, ToolNaming, WriteCall, WriteOperation, Written,
+    write_once,
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
-    OpenSpace, Space, SpaceAdders, SpaceChanges, SpaceInputError, SpaceMemberPreview, SpaceRole,
-    SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword, change_space, create_space_as_owner_in,
-    get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
-    resolve_reach_space,
+    OpenSpace, Space, SpaceAdders, SpaceChanges, SpaceGoalHealth, SpaceInputError,
+    SpaceMemberPreview, SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword,
+    change_space, create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in,
+    list_spaces_filtered, read_space, resolve_reach_space,
 };
 use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
 use lorebay_http::{WriteResult, validation_failed};
 use lorebay_messages::{Locale, Message, message};
-use lorebay_problem::{InvalidField, ProblemDocument};
+use lorebay_problem::{InvalidField, InvalidFieldDocument, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -165,6 +166,28 @@ pub(crate) struct SpaceRoleCountsResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceGoalHealthResponse {
+    off_track: u64,
+    blocked_goal: u64,
+    at_risk: u64,
+    update_missing: u64,
+    on_track: u64,
+}
+
+impl From<SpaceGoalHealth> for SpaceGoalHealthResponse {
+    fn from(health: SpaceGoalHealth) -> Self {
+        Self::builder()
+            .off_track(health.off_track)
+            .blocked_goal(health.blocked_goal)
+            .at_risk(health.at_risk)
+            .update_missing(health.update_missing)
+            .on_track(health.on_track)
+            .build()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceCountsResponse {
     people: u64,
     agents: u64,
@@ -210,6 +233,13 @@ pub(crate) struct SpaceResponse {
     /// When the caller joined; only the space list fills it.
     #[serde(skip_serializing_if = "Option::is_none")]
     joined_at: Option<ApiTime>,
+    /// When the space last changed; only the space list fills it, null before any change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_change_at: Option<Option<ApiTime>>,
+    /// Active goals counted by health; only the space list fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    goal_health: Option<SpaceGoalHealthResponse>,
 }
 
 // Delivery declares `session_start` for every agent answer, so this schema leaves it out.
@@ -421,6 +451,8 @@ impl TryFrom<Space> for SpaceResponse {
             )
             .created_at(api_time(space.created_at)?)
             .joined_at(space.joined_at.map(api_time).transpose()?)
+            .last_change_at(space.last_change_at)
+            .goal_health(space.goal_health.map(Into::into))
             .build())
     }
 }
@@ -1220,6 +1252,65 @@ pub(crate) struct ArchiveSpaceRequest {
     confirm: bool,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ArchivePreviewRecord {
+    agents_disconnected: u64,
+    tasks_canceled: u64,
+    planned_tasks_returned: u64,
+    requests_withdrawn: u64,
+    goals_frozen: u64,
+    agents: Vec<ArchivedAgent>,
+    goals: Vec<FrozenGoal>,
+}
+
+impl From<ArchivePreview> for ArchivePreviewRecord {
+    fn from(preview: ArchivePreview) -> Self {
+        Self {
+            agents_disconnected: preview.agents_disconnected,
+            tasks_canceled: preview.tasks_canceled,
+            planned_tasks_returned: preview.planned_tasks_returned,
+            requests_withdrawn: preview.requests_withdrawn,
+            goals_frozen: preview.goals_frozen,
+            agents: preview.agents,
+            goals: preview.goals,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ArchiveHostLine {
+    kind: String,
+    line: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "OpenAPI schema only; Host emits host_line")]
+pub(crate) enum ArchivePreviewItem {
+    HostLine(ArchiveHostLine),
+    Record(ArchivePreviewRecord),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ArchiveConfirmProblem {
+    #[serde(rename = "type")]
+    kind: String,
+    title: String,
+    status: u16,
+    code: String,
+    detail: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<InvalidFieldDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exit_code: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    preview: Option<Vec<ArchivePreviewItem>>,
+}
+
 async fn ask_space_change(
     library: &lorebay_core::LibraryState,
     caller: &Caller,
@@ -1252,7 +1343,8 @@ async fn ask_space_change(
     responses((status = 200, body = WriteResult<SpaceResponse>),
         (status = 202, description = "An agent's call asks its person to archive the space; confirm is ignored", body = ControlWaitingResponse),
         (status = 403, description = "access.role_not_allowed: an agent's person isn't an Owner", body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument),
+        (status = 422, description = "validation.failed, with the preview when confirm is false; idempotency.key_reused; idempotency.key_expired", body = ArchiveConfirmProblem, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 501, description = "server.feature_unsupported: no approval page for an agent's ask", body = ProblemDocument),
         (status = 503, body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))))) ]

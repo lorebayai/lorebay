@@ -1,11 +1,15 @@
+use std::collections::BTreeMap;
+use std::iter::once;
 use std::sync::Arc;
 
 use anyhow::Context;
+use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     AgentRemovalPreview, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
-    ControlOperation, ControlRequest, OrgRole, OwnSubject, Person, PersonError, PersonRequestEntry,
-    PersonRequestError, PrivateAgentWorkPreview, PrivateGoalsPreview, PrivateRequestsPreview,
+    ControlOperation, ControlRequest, KnowledgeProposalVendor, OrgRole, OwnSubject, Person,
+    PersonDeparturePreview, PersonError, PersonRequestEntry, PersonRequestError,
+    PrivateAgentWorkPreview, PrivateGoalsPreview, PrivateRequestsPreview,
     PrivateSpaceOwnersPreview, ReadingLine, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
     RoleChange, SpaceOwnersPreview, SpacePassingGoalPreview, SpacePassingRequestsPreview,
     SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
@@ -468,40 +472,60 @@ fn removal_lines(preview: PersonRemovalPreview) -> Vec<ReadingLine> {
         message!(messages, "control-approval-label-access").english(),
         preview.access_line().english(),
     );
-    let departure = preview.departure;
+    let PersonRemovalPreview {
+        departure,
+        vendors,
+        cli_sign_ins,
+        server,
+        ..
+    } = preview;
     let mut lines = vec![access];
     lines.extend(owner_lines(departure.space_owners));
     lines.extend(departure.private_space_owners.map(private_owners_line));
     lines.extend(goal_lines(departure.passing_goals));
     lines.extend(departure.private_goals.map(private_goals_line));
-    lines.extend(departure.agents.into_iter().map(agent_line));
+    lines.extend(
+        departure
+            .agents
+            .into_iter()
+            .map(|agent| agent_line(agent, &vendors)),
+    );
     lines.extend(departure.private_work.map(private_work_line));
     let withdrawn = departure.withdrawn_requests.into_iter();
     lines.extend(withdrawn.map(withdrawn_line));
     lines.extend(departure.passing_requests.into_iter().map(passing_line));
     lines.extend(departure.private_requests.map(private_requests_line));
-    if preview.cli_sign_ins > 0 {
+    if cli_sign_ins > 0 {
         let ended = message!(
             messages,
             "control-approval-ended",
-            count = approval_count(preview.cli_sign_ins)
+            count = approval_count(cli_sign_ins)
         );
-        let sign_ins = [("", preview.cli_sign_ins)];
+        let sign_ins = [("", cli_sign_ins)];
         let name = message!(messages, "control-approval-label-cli").english();
         lines.push(ReadingLine::counted(name, ended.english(), sign_ins));
     }
-    lines.extend(preview.server.lines.into_iter().map(|line| {
+    lines.extend(server.lines.into_iter().map(|line| {
         let name = message!(messages, "control-approval-label-server").english();
         ReadingLine::stated(name, line.english())
     }));
     lines
 }
 
-fn agent_line(agent: AgentRemovalPreview) -> ReadingLine {
+fn agent_line(
+    agent: AgentRemovalPreview,
+    vendors: &BTreeMap<String, KnowledgeProposalVendor>,
+) -> ReadingLine {
+    let vendor = vendors
+        .get(&agent.agent_id)
+        .map(|vendor| vendor.name.as_str())
+        .filter(|name| !name.is_empty());
     let name = message!(
         messages,
         "control-approval-label-agent",
-        name = MessageValue::Text(agent.agent_name.clone())
+        name = MessageValue::Text(agent.agent_name.clone()),
+        has_vendor = MessageValue::Text(if vendor.is_some() { "true" } else { "false" }.into()),
+        vendor = MessageValue::Text(vendor.unwrap_or_default().to_owned())
     );
     let effects = message!(
         messages,
@@ -695,11 +719,17 @@ fn goal_lines(goals: Vec<SpacePassingGoalPreview>) -> Vec<ReadingLine> {
     lines
 }
 
-/// The card only counts these, so a digest says whether they are still the ones read.
-fn handoffs_line(digest: &str) -> ReadingLine {
+/// The card only counts these, so digests say whether they are still the ones read.
+fn handoffs_line(preview: &PersonDeparturePreview) -> ReadingLine {
     let name = message!(messages, "person-remove-private-handoffs-label").english();
     let value = message!(messages, "person-remove-private-handoffs-value").english();
-    ReadingLine::counted(name, value, [(digest, 1)])
+    let claims = once((preview.private_handoffs.as_str(), 1)).chain(
+        preview
+            .private_request_handoffs
+            .iter()
+            .map(|(digest, count)| (digest.as_str(), *count)),
+    );
+    ReadingLine::counted(name, value, claims)
 }
 
 fn private_goals_line(private: PrivateGoalsPreview) -> ReadingLine {
@@ -776,10 +806,11 @@ impl PersonOperation {
             .english(),
         )];
         if self.mode == WriteMode::Remove {
-            let preview = person_control_preview(write, viewer, person, approval)
+            let now = DateTime::<Utc>::from(self.clock.now());
+            let preview = person_control_preview(write, viewer, person, approval, now)
                 .await
                 .map_err(people_error)?;
-            unseen = Some(handoffs_line(&preview.departure.private_handoffs));
+            unseen = Some(handoffs_line(&preview.departure));
             values.extend(removal_lines(preview));
         } else {
             if let Some(name) = &stored.name {

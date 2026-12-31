@@ -208,6 +208,8 @@ fn task() -> TableCreateStatement {
         .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))
         .col(timestamp_with_time_zone(SpaceTask::CreatedAt))
         .col(text(SpaceTask::Title))
+        .col(uuid_null(SpaceTask::TitlePersonId))
+        .col(uuid_null(SpaceTask::TitleAgentId))
         .col(text(SpaceTask::TextFolded).default(""))
         .col(text_null(SpaceTask::Brief))
         .col(text(SpaceTask::State))
@@ -391,6 +393,13 @@ fn task_foreign_keys(table: &mut TableCreateStatement) {
             "space_task_tenant_id_state_changed_by_fkey",
             SpaceTask::Table,
             (SpaceTask::TenantId, SpaceTask::StateChangedBy),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_tenant_id_title_person_id_fkey",
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::TitlePersonId),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
         ))

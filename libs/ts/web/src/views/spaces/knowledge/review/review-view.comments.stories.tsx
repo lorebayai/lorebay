@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { commentExamples } from "../../../../sample/comments";
 import { KnowledgeStory } from "../../../../sample/knowledge-story";
 
@@ -32,10 +32,12 @@ function inPage(canvasElement: HTMLElement) {
 
 async function openComments(canvasElement: HTMLElement) {
   await canvasElement.ownerDocument.fonts.ready;
+  const page = inPage(canvasElement);
   await userEvent.click(
-    await inPage(canvasElement).findByRole("button", {
-      name: /^Comments · \d+$/u,
-    }),
+    await page.findByRole("button", { name: /^More for this change/u }),
+  );
+  await userEvent.click(
+    await page.findByRole("menuitem", { name: /^Comments/u }),
   );
   await waitFor(() => {
     if (!canvasElement.ownerDocument.querySelector("[data-comments-panel]"))
@@ -44,12 +46,24 @@ async function openComments(canvasElement: HTMLElement) {
 }
 
 async function typeDraft(canvasElement: HTMLElement) {
-  await userEvent.click(
-    await inPage(canvasElement).findByRole("textbox", {
-      name: "Write a comment",
-    }),
-  );
+  const field = await inPage(canvasElement).findByRole("textbox", {
+    name: "Write a comment",
+  });
+  await userEvent.clear(field);
+  await userEvent.click(field);
   await userEvent.paste(draft);
+}
+
+async function closeComments(canvasElement: HTMLElement) {
+  const page = inPage(canvasElement);
+  const close = page.queryByRole("button", { name: "Close comments" });
+  if (close) await userEvent.click(close);
+  else await userEvent.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(
+      canvasElement.ownerDocument.querySelector("[data-comments-panel]"),
+    ).toBeNull(),
+  );
 }
 
 async function openOwnerMenu(canvasElement: HTMLElement) {
@@ -103,19 +117,49 @@ const steps = {
     typeDraft,
     async (canvasElement) => {
       const page = inPage(canvasElement);
-      const close = page.queryByRole("button", { name: "Close comments" });
-      if (close) await userEvent.click(close);
-      else await userEvent.keyboard("{Escape}");
-      await waitFor(() => {
-        if (canvasElement.ownerDocument.querySelector("[data-comments-panel]"))
-          throw new Error("Comments did not close");
-      });
+      await closeComments(canvasElement);
       await openComments(canvasElement);
       const field = await page.findByRole("textbox", {
         name: "Write a comment",
       });
       if (!(field instanceof HTMLTextAreaElement) || field.value !== draft)
         throw new Error("The draft changed after closing comments");
+    },
+  ],
+  batchDraft: [
+    openComments,
+    typeDraft,
+    async (canvasElement) => {
+      const [first, second] =
+        canvasElement.querySelectorAll<HTMLElement>("[data-queue-row]");
+      if (!first || !second) throw new Error("Expected two review rows");
+      const page = inPage(canvasElement);
+      const field = () =>
+        page.findByRole("textbox", { name: "Write a comment" });
+      await userEvent.click(first);
+      await waitFor(() =>
+        expect(
+          page.queryByRole("textbox", { name: "Write a comment" }),
+        ).toBeNull(),
+      );
+      await openComments(canvasElement);
+      await expect(await field()).toHaveValue("");
+      await userEvent.click(second);
+      await openComments(canvasElement);
+      await expect(await field()).toHaveValue(draft);
+      await closeComments(canvasElement);
+    },
+  ],
+  linkedBatch: [
+    async (canvasElement) => {
+      await inPage(canvasElement).findByText(commentExamples.proposal.question);
+      await waitFor(() =>
+        expect(
+          canvasElement.ownerDocument.querySelector(
+            "[data-comments-panel] [data-highlighted]",
+          ),
+        ).not.toBeNull(),
+      );
     },
   ],
 } satisfies Record<string, readonly Step[]>;
@@ -293,18 +337,34 @@ export const ProposalCommentsDraftPhone: Story = {
   name: "Draft kept on a phone",
 };
 export const ProposalCommentsBatch: Story = {
-  ...commentStory("A batch", "proposal-comments-batch", false, steps.open),
+  ...commentStory(
+    "A batch",
+    "proposal-comments-batch-linked",
+    false,
+    steps.linkedBatch,
+  ),
   name: "A batch",
 };
 export const ProposalCommentsBatchPhone: Story = {
   ...commentStory(
     "A batch on a phone",
-    "proposal-comments-batch",
+    "proposal-comments-batch-linked",
     true,
-    steps.open,
+    steps.linkedBatch,
   ),
   name: "A batch on a phone",
 };
+export const ProposalCommentsBatchClosed = commentStory(
+  "A batch, comments closed",
+  "proposal-comments-batch",
+  false,
+  steps.batchDraft,
+);
+export const ProposalCommentsBatchClosedPhone = commentStory(
+  "A batch, comments closed on a phone",
+  "proposal-comments-batch",
+  true,
+);
 export const ProposalCommentsRule: Story = {
   ...commentStory("A Rule change", "proposal-comments-rule", false, steps.open),
   name: "A Rule change",

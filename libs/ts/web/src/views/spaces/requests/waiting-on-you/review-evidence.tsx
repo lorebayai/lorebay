@@ -80,6 +80,8 @@ import {
   textChange,
 } from "./marked-difference";
 import { proposalReadKey } from "../read-first-keys";
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
+import { ProposalDecisionReceipt } from "../proposal-decision-receipt";
 import { useNotMeMessages } from "../take-back-dialog";
 import type { useHeldRequest } from "../use-held";
 import { usePressHold } from "../use-press-hold";
@@ -927,6 +929,7 @@ export function RevisedNotice({
 
 export function KnowledgeProposal({
   proposal,
+  proposalNotMe,
   entries,
   spaceName,
   phone,
@@ -964,6 +967,7 @@ export function KnowledgeProposal({
   };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
+  proposalNotMe?: ProposalNotMeControl;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
   phone: boolean;
   approve?: () => void;
@@ -1264,6 +1268,14 @@ export function KnowledgeProposal({
   );
   const evidence = (
     <div className={sheet ? css.sheetBody : css.body}>
+      {proposal.decision && !takenBack && (
+        <ProposalDecisionReceipt
+          decision={proposal.decision}
+          proposalId={proposal.id}
+          phone={phone}
+          control={suspended ? undefined : proposalNotMe}
+        />
+      )}
       <ChangeToDecide
         kindLine={kindLine}
         ruleText={isRule}
@@ -2157,6 +2169,7 @@ export function SelectedReview({
   spaceName,
   knowledge,
   knowledgeSuspended,
+  proposalNotMe,
   revised,
   declineDrafts,
   headShown,
@@ -2170,6 +2183,7 @@ export function SelectedReview({
   spaceName?: string;
   knowledge?: KnowledgeReviewActions;
   knowledgeSuspended?: boolean;
+  proposalNotMe?: ProposalNotMeControl;
   revised?: ReturnType<typeof useHeldRequest>["revised"];
   declineDrafts?: KnowledgeDeclineDrafts;
   /** The pane above already gives the request's space, asker, question and why. */
@@ -2232,6 +2246,7 @@ export function SelectedReview({
           spaceName={spaceName}
           phone={phone}
           proposal={proposal}
+          proposalNotMe={proposalNotMe}
           entries={review.entries ?? request.knowledgeEntries}
           around={headShown ? { why: request.why, named: single } : undefined}
           sheet={sheet ? (single ? { why: sheet.why } : {}) : undefined}

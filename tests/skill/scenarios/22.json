@@ -1,7 +1,7 @@
 {
   "number": 22,
   "name": "Ask for a space settings change while holding a claimed task",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

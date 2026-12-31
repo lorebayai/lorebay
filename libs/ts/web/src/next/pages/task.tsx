@@ -201,14 +201,14 @@ async function readTaskPage(
   const knowledge =
     focusedRaw && knowledgeProposal && focusedRaw.status === "pending"
       ? await readKnowledgeBatch(
-          page.namespace.slug,
+          page.namespace.id,
           page.space,
           focusedRaw,
           page.namespace.person_id,
         )
           .then((review) =>
             withUnlisted(
-              page.namespace.slug,
+              page.namespace.id,
               page.space,
               focusedRaw,
               page.namespace.person_id,
@@ -448,7 +448,8 @@ export default withAreas(
     "web.fileAttribution",
     "ui.diffView",
     "ui.files",
-    "knowledge",
+    "web.knowledge",
+    "ui.knowledgeParts",
     "web.focusedRequest",
     "web.requestReview",
     "requests",

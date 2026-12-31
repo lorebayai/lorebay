@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -53,7 +53,8 @@ export interface ConfirmAchievedViewProps extends SceneNavigation {
   agent: string;
   preview: GoalConfirmation;
   review?: boolean;
-  retryOnUnknown?: boolean;
+  decisionStatus?: WriteOutcome;
+  decisionLocked?: boolean;
   phone: boolean;
   focused?: boolean;
   focusedHref?: string;
@@ -142,9 +143,7 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
     requestId,
     subject.revision,
   );
-  const submission = useGoalDecisionSubmission(decisionKey, {
-    retryOnUnknown: props.retryOnUnknown,
-  });
+  const submission = useGoalDecisionSubmission(decisionKey);
   const focusedHref =
     focused &&
     allowedRouteHref(
@@ -189,6 +188,7 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
       )}
       {...props}
       {...submission}
+      pending={submission.pending || Boolean(props.decisionLocked)}
       webBase={base}
       authority={authority}
     />
@@ -212,6 +212,7 @@ function ScopedConfirmation({
   onConfirm,
   onNotYet,
   outcome,
+  decisionStatus,
   pending,
   submit,
 }: ConfirmAchievedViewProps & ReturnType<typeof useGoalDecisionSubmission>) {
@@ -240,7 +241,7 @@ function ScopedConfirmation({
     mayConfirm &&
     !pending &&
     (claims.length === 0 || (review && remaining === 0));
-  const notice = <GoalDecisionNotice outcome={outcome} />;
+  const notice = <OutcomeLine outcome={decisionStatus ?? outcome} />;
   if (deferring && mayDefer)
     return (
       <ReasonDecision

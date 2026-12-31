@@ -51,6 +51,7 @@ import { createPortal } from "react-dom";
 import { releasedRoles, type HostRole, type RoleChange } from "../../../host";
 import { isReleased } from "../../../capabilities";
 import { FrameWebBase } from "../../../shell/app-frame";
+import { FrameContext } from "../../../shell/frame-context";
 import { OfflineNotice } from "../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { MemberEffects } from "./member-effects";
@@ -369,6 +370,7 @@ function Record({
   const format = useFormats();
   const noAnswer = t("web.people.personRecordView.noAnswer");
   const frameBase = useContext(FrameWebBase);
+  const viewer = useContext(FrameContext)?.frame.viewer;
   const navigation = {
     ...suppliedNavigation,
     webBase: suppliedNavigation.webBase ?? frameBase,
@@ -1351,6 +1353,7 @@ function Record({
         <MemberEffects
           phone={questionPhone}
           viewerId={viewerId}
+          viewer={viewer}
           name={person.name}
           organization={person.organization}
           impact={

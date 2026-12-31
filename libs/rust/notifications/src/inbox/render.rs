@@ -5,7 +5,7 @@ use anyhow::Result;
 use jiff::tz::TimeZone;
 use lorebay_core::{InboxRecordFact, InboxRecords, InboxScope, NamespaceIdentity, ProposalFacts};
 use lorebay_http::ApiTime;
-use lorebay_messages::{Locale, Message, Value as MessageValue};
+use lorebay_messages::{Locale, Message, Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use serde_json::Value;
@@ -17,10 +17,12 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::entity::notification;
 use crate::repository::notification::StoredUpdate;
-use crate::types::{ANSWER_NOT_SENT_KEY, SPACES_ARCHIVED, open_label, task_activity};
+use crate::types::{
+    ANSWER_NOT_SENT_KEY, SPACES_ARCHIVED, SPACES_FORMER_OWNER_RETURNED, open_label, task_activity,
+};
 use crate::{
     Channel, CommentNoticeFacts, DecisionFacts, Fields, GoalNoticeFacts, NotificationsState,
-    RenderContext, RenderedText, UpdateKind, with_moment_facts,
+    RenderContext, RenderedText, UpdateKind, messages, with_moment_facts,
 };
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -325,28 +327,7 @@ pub(crate) fn build_update_detail(
 ) -> InboxUpdateResponse {
     let actor_info = actors(scope, item);
     let row = &item.update.row;
-    let action = if row.type_key == SPACES_ARCHIVED {
-        actor_info.space.as_ref().and_then(|space| {
-            let url = action_url(
-                web_base?,
-                &format!("{}/{}", scope.namespace.slug, space.slug),
-            )?;
-            Some(InboxActionResponse {
-                label: worded(&open_label(MessageValue::Text(space.name.clone())), locale),
-                url: url.to_string(),
-            })
-        })
-    } else {
-        matches!(*item.kind, UpdateKind::Security | UpdateKind::Goal)
-            .then_some(item.rendered.action.as_ref())
-            .flatten()
-            .and_then(|a| a.link.as_ref())
-            .filter(|l| is_local_action(&l.url, web_base))
-            .map(|l| InboxActionResponse {
-                label: worded(&l.label, locale),
-                url: l.url.to_string(),
-            })
-    };
+    let action = detail_action(scope, item, actor_info.space.as_ref(), web_base, locale);
     let record_id = visible_record_id(row, item, actor_info.space.is_some());
     InboxUpdateResponse {
         account: actor_info.account,
@@ -375,6 +356,47 @@ pub(crate) fn build_update_detail(
         space: actor_info.space,
         text: body(item.rendered, locale),
     }
+}
+
+fn detail_action(
+    scope: &InboxScope,
+    item: &RenderedUpdate<'_>,
+    space: Option<&InboxSpaceResponse>,
+    web_base: Option<&Url>,
+    locale: &Locale,
+) -> Option<InboxActionResponse> {
+    let row = &item.update.row;
+    if row.type_key == SPACES_ARCHIVED {
+        let space = space?;
+        let url = action_url(
+            web_base?,
+            &format!("{}/{}", scope.namespace.slug, space.slug),
+        )?;
+        return Some(InboxActionResponse {
+            label: worded(&open_label(MessageValue::Text(space.name.clone())), locale),
+            url: url.to_string(),
+        });
+    }
+    if row.type_key == SPACES_FORMER_OWNER_RETURNED {
+        let space = space?;
+        let url = action_url(
+            web_base?,
+            &format!("{}/{}/members", scope.namespace.slug, space.slug),
+        )?;
+        return Some(InboxActionResponse {
+            label: worded(&message!(messages, "notifications-open-members"), locale),
+            url: url.to_string(),
+        });
+    }
+    matches!(*item.kind, UpdateKind::Security | UpdateKind::Goal)
+        .then_some(item.rendered.action.as_ref())
+        .flatten()
+        .and_then(|a| a.link.as_ref())
+        .filter(|l| is_local_action(&l.url, web_base))
+        .map(|l| InboxActionResponse {
+            label: worded(&l.label, locale),
+            url: l.url.to_string(),
+        })
 }
 
 fn visible_record_id(

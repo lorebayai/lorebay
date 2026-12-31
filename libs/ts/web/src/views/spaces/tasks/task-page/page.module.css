@@ -19,13 +19,15 @@
   max-inline-size: 640px;
 }
 
-.page[data-page-column]:not([data-phone]) > * {
+.page[data-page-column]:not([data-phone])
+  > :where(:not([data-slot="popover-content"])) {
   inline-size: 100%;
   max-inline-size: 640px;
   margin-inline: auto;
 }
 
-.page[data-page-column="task-result"]:not([data-phone]) > * {
+.page[data-page-column="task-result"]:not([data-phone])
+  > :where(:not([data-slot="popover-content"])) {
   max-inline-size: 640px;
 }
 
@@ -45,7 +47,8 @@
 }
 
 @container page (inline-size >= 1000px) {
-  .page[data-page-column]:not([data-phone]) > * {
+  .page[data-page-column]:not([data-phone])
+    > :where(:not([data-slot="popover-content"])) {
     max-inline-size: none;
   }
 
@@ -808,6 +811,48 @@
   margin-block-end: 0;
   margin-inline-start: 0;
   float: none;
+}
+
+/* Full-size type scrolls the question away at large text; a 320px sheet at normal text is wider. */
+@container phone-task (inline-size < 17rem) {
+  .phoneAsk {
+    gap: var(--space-xs);
+  }
+
+  .phoneQuestion {
+    font: var(--phone-title-narrow-typography);
+    font-variation-settings: var(--type-task-phone-question-variation);
+    letter-spacing: normal;
+  }
+
+  .phoneNote {
+    font: var(--type-body-sm);
+  }
+
+  .phoneRecommends {
+    padding-block-end: 0;
+    margin-block-end: 0;
+    font: var(--type-body-sm);
+  }
+
+  .phoneFigure {
+    padding: var(--space-sm) var(--space-md);
+  }
+
+  .phoneAmount {
+    font: var(--type-headline-md);
+    font-variation-settings: var(--type-headline-md-variation);
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A fixed minimum lets the page's grid squeeze the row below a two-line title. */
+@container page (inline-size < 18rem) {
+  .phoneHeaderRow {
+    min-block-size: auto;
+    padding-block: var(--space-2xs);
+  }
 }
 
 @container page (width < 19rem) {

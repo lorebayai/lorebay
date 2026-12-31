@@ -409,9 +409,6 @@ export function TaskLiveClient({
     },
     clock.timeZone,
     reader,
-    // Presence and Pause replace the snapshot without a read; only a read replaces the index.
-    snapshot?.status === "ready" ? (snapshot.index ?? undefined) : undefined,
-    own.flatMap(({ id, status }) => (status === "pending" ? [id] : [])),
   );
 
   const openAnswerIds = canAct

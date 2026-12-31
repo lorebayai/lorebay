@@ -34,10 +34,7 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
     ))
   )
     return;
-  const first = await signIn(initial, personAt(initial, 0));
   if (!test.needs("org_join_prompt")) {
-    await first.page.goto(agentsAddress(initial, discovery.bases.web).href);
-    await expect(offer(first.page)).toHaveCount(0);
     const agent = await connect(initial, personAt(initial, 0), "Codex");
     await expectOrgJoinUnavailable(
       discovery.bases.api,
@@ -46,6 +43,7 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
     );
     return;
   }
+  const first = await signIn(initial, personAt(initial, 0));
   const { org, person, session, owner, members } = await withoutMemberSpaces(
     { org: initial, session: first },
     target,
@@ -56,10 +54,7 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   await checkOfflineAndConnectOffer(session.page);
   const agent = await connect(org, person, "Codex");
   await session.page.goto(address.href);
-  await session.page
-    .getByRole("button", { name: "Set up with your agent", exact: true })
-    .click();
-  await copyAccountJoinPrompt(session.page);
+  await copyAccountJoinMessage(session.page);
   const joined = toolRecord<{ readonly join: string }>(
     await toolWrite(agent, "join_org", { name: "Harbor" }),
   );
@@ -73,7 +68,18 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
     address.searchParams.set("namespace", person.username);
     await session.page.goto(address.href);
     await expect(
-      session.page.getByRole("button", {
+      offer(session.page).getByRole("heading", {
+        name: "No agents yet",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      offer(session.page).getByRole("heading", {
+        name: /^Connect your AI/u,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      offer(session.page).getByRole("button", {
         name: "Set up with your agent",
         exact: true,
       }),
@@ -82,7 +88,7 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
 });
 
 const offer = (page: Page) =>
-  page.getByRole("button", { name: "Set up with your agent", exact: true });
+  page.getByRole("region", { name: "Set up your agent", exact: true });
 
 function agentsAddress(org: Org, web: string): URL {
   const address = new URL("/agents", org.web ?? web);
@@ -149,40 +155,31 @@ async function expectOrgJoinUnavailable(
 }
 
 async function checkOfflineAndConnectOffer(page: Page) {
-  await expect(offer(page)).toBeVisible();
+  const codex = offer(page).getByRole("button", { name: "Codex", exact: true });
+  await expect(codex).toBeEnabled();
   await page.context().setOffline(true);
-  await expect(
-    page.getByRole("button", {
-      name: "Set up with your agent",
-      exact: true,
-    }),
-  ).toHaveCount(0);
+  await expect(codex).toBeDisabled();
   await page.context().setOffline(false);
-  await page
-    .getByRole("button", { name: "Set up with your agent", exact: true })
-    .click();
+  await codex.click();
   await expect(
-    page.getByRole("heading", {
-      name: "Add an agent",
-      exact: true,
-    }),
-  ).toBeVisible();
-  await page.getByRole("combobox", { name: "Tool" }).click();
-  await page.getByRole("option", { name: "Codex" }).click();
-  await expect(
-    page.getByRole("button", { name: "Copy message", exact: true }),
+    page
+      .getByRole("dialog", { name: "Connect Codex", exact: true })
+      .getByRole("button", { name: "Copy message", exact: true }),
   ).toBeVisible();
 }
 
-async function copyAccountJoinPrompt(page: Page) {
-  await page.context().grantPermissions(["clipboard-write"]);
-  const prompt = page.getByLabel("Prompt", { exact: true });
-  await expect(prompt).toContainText("join_org");
-  await expect(prompt).not.toContainText("code ");
-  await page.getByRole("button", { name: "Copy prompt", exact: true }).click();
+async function copyAccountJoinMessage(page: Page) {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const setup = offer(page);
+  await setup
+    .getByRole("button", { name: "Copy message", exact: true })
+    .click();
   await expect(
-    page.getByRole("button", { name: "Copied", exact: true }),
+    setup.getByRole("button", { name: "Copied", exact: true }),
   ).toBeVisible();
+  const message = await page.evaluate(() => navigator.clipboard.readText());
+  expect(message).toContain("join_org");
+  expect(message).not.toContain("with code ");
 }
 
 async function expectJoinedAgent(page: Page) {

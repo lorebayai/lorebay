@@ -159,7 +159,7 @@ export function PeopleFacts({
   const names = faces ? (space.faces ?? []) : [];
   // The stack opens a list of the people, so it takes all of their names.
   const listed = disclose && names.length > 0 && names.length >= space.people;
-  const peopleText = t("ui.spaces.directory.personCount", {
+  const peopleText = t("ui.spaceParts.directory.personCount", {
     count: space.people,
   });
   return (
@@ -172,7 +172,7 @@ export function PeopleFacts({
             name,
             initials: personInitials(name),
           }))}
-          label={t("ui.spaces.directory.peopleInSpace", {
+          label={t("ui.spaceParts.directory.peopleInSpace", {
             space: `\u2068${space.name}\u2069`,
           })}
           summary={peopleText}
@@ -192,7 +192,7 @@ export function PeopleFacts({
         {!listed && <span>{peopleText}</span>}
         {space.agents > 0 && (
           <span>
-            {t("ui.spaces.directory.agentCount", { count: space.agents })}
+            {t("ui.spaceParts.directory.agentCount", { count: space.agents })}
           </span>
         )}
       </span>

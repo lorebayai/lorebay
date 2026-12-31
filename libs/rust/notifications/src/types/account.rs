@@ -15,6 +15,7 @@ use crate::email::action_url;
 use crate::messages;
 use crate::zone::zoned_time;
 
+pub const ACCOUNT_CONTENT_ERASED_TYPE_KEY: &str = "account.content_erased";
 pub const ACCOUNT_EXPORTED_TYPE_KEY: &str = "account.exported";
 const OPERATOR_ACT: &str = "operator_act";
 
@@ -64,7 +65,8 @@ pub(super) fn types() -> Vec<NotificationType> {
     .into_iter()
     .map(|(key, moment, event)| security_type(key, moment, event))
     .collect();
-    types.push(exported_type());
+    types.push(exported_type(ACCOUNT_EXPORTED_TYPE_KEY));
+    types.push(exported_type(ACCOUNT_CONTENT_ERASED_TYPE_KEY));
     types
 }
 
@@ -83,21 +85,20 @@ fn security_type(key: &'static str, moment: &'static str, event: AccountEvent) -
         .build()
 }
 
-fn exported_type() -> NotificationType {
+fn exported_type(key: &'static str) -> NotificationType {
     NotificationType::builder()
-        .key(ACCOUNT_EXPORTED_TYPE_KEY)
+        .key(key)
         .class(NotificationClass::Transactional)
         .update_kind(Some(UpdateKind::Security))
         .email(EmailRule::Never)
-        .moments(BTreeMap::from([(
-            ACCOUNT_EXPORTED_TYPE_KEY.into(),
-            vec![1],
-        )]))
-        .handler(Arc::new(AccountExported))
+        .moments(BTreeMap::from([(key.into(), vec![1])]))
+        .handler(Arc::new(AccountExported { key }))
         .build()
 }
 
-struct AccountExported;
+struct AccountExported {
+    key: &'static str,
+}
 
 impl TypeHandler for AccountExported {
     fn fields(&self, event: &Event) -> Option<Fields> {
@@ -117,11 +118,19 @@ impl TypeHandler for AccountExported {
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
         fields.uuid(OPERATOR_ACT)?;
         let reason = context.operator_reason.as_deref()?;
-        let words = message!(
-            messages,
-            "notifications-account-exported",
-            reason = MessageValue::Text(reason.to_owned()),
-        );
+        let words = if self.key == ACCOUNT_CONTENT_ERASED_TYPE_KEY {
+            message!(
+                messages,
+                "notifications-account-content-erased",
+                reason = MessageValue::Text(reason.to_owned())
+            )
+        } else {
+            message!(
+                messages,
+                "notifications-account-exported",
+                reason = MessageValue::Text(reason.to_owned()),
+            )
+        };
         Some(RenderedText::sentence(
             words,
             Action::button(context.home_link()),

@@ -5,6 +5,7 @@ import agents from "./agents.json";
 import apiReference from "./api-reference.json";
 import audit from "./audit.json";
 import catchUp from "./catch-up.json";
+import changeSummary from "./change-summary.json";
 import comments from "./comments.json";
 import connectAi from "./connect-ai.json";
 import dataExport from "./data-export.json";
@@ -23,6 +24,7 @@ import library from "./library.json";
 import outlines from "./outlines.json";
 import pageServer from "./page-server.json";
 import people from "./people.json";
+import requestMove from "./request-move.json";
 import requestPages from "./request-pages.json";
 import requestProjection from "./request-projection.json";
 import requestReview from "./request-review.json";
@@ -47,6 +49,7 @@ export default {
   apiReference,
   audit,
   catchUp,
+  changeSummary,
   comments,
   connectAi,
   dataExport,
@@ -65,6 +68,7 @@ export default {
   outlines,
   pageServer,
   people,
+  requestMove,
   requestPages,
   requestProjection,
   requestReview,

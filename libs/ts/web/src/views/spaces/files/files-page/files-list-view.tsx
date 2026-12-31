@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { DisplayMenu, type DisplayMenuProps } from "@lorebay/ui/display-menu";
 import { EmptyState } from "@lorebay/ui/empty-state";
+import { ErrorState } from "@lorebay/ui/error-state";
 import {
   FileThumbnail,
   type FileCoverPreview,
@@ -22,6 +23,7 @@ import { Pinned, type PinnedRecord } from "@lorebay/ui/pinned";
 import { SearchField } from "@lorebay/ui/search-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tag } from "@lorebay/ui/tag";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   ChevronDown,
   Ellipsis,
@@ -158,7 +160,7 @@ function StatusMarks({
       {cantOpen && (
         <span className={css.cantOpenGroup}>
           <span className={css.statusLine} data-tone="warning">
-            <Link2Off size={14} aria-hidden="true" />
+            <span className={css.dot} data-tone="warning" aria-hidden="true" />
             {t("web.files.filesPage.cantOpen")}
           </span>
           {showDetail && (
@@ -197,17 +199,24 @@ function PhoneStatusMarks({
           <span className={css.phoneStatusText}>{toReviewLabel}</span>
         </span>
       )}
-      {cantOpen && (
-        <span
-          className={css.phoneMark}
-          data-tone="warning"
-          role="img"
-          aria-label={cantOpen.text}
-          title={cantOpen.text}
-        >
-          <Link2Off size={14} aria-hidden="true" />
-        </span>
-      )}
+      {cantOpen &&
+        (toReview ? (
+          <span
+            className={css.phoneMark}
+            data-tone="warning"
+            role="img"
+            aria-label={cantOpen.text}
+            title={cantOpen.text}
+          >
+            <Link2Off size={14} aria-hidden="true" />
+          </span>
+        ) : (
+          <span className={css.phoneStatusShort} title={cantOpen.text}>
+            <span className={css.dot} data-tone="warning" aria-hidden="true" />
+            {t("web.files.filesPage.cantOpen")}{" "}
+            <VisuallyHidden>{cantOpen.text}</VisuallyHidden>
+          </span>
+        ))}
       {warnings.map((warning) => (
         <span
           key={warning}
@@ -813,18 +822,35 @@ export function FilesListView(props: FilesListViewProps) {
             />
           ))}
         </div>
+      ) : props.empty?.kind === "error" ? (
+        <div className={css.centerState}>
+          <ErrorState
+            className={css.listError}
+            role="alert"
+            kind="error"
+            size="list"
+            headingLevel={hideHeading ? 1 : 2}
+            title={t("web.files.filesPage.errorTitle")}
+            description={t("web.files.filesPage.errorLine")}
+            action={
+              props.empty.onAction && (
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={props.empty.onAction}
+                >
+                  {props.empty.actionLabel}
+                </Button>
+              )
+            }
+          />
+        </div>
       ) : props.empty ? (
         <div className={css.centerState}>
           <EmptyState
-            role={props.empty.kind === "error" ? "alert" : "status"}
+            role="status"
             reason="seal"
-            sealPose={
-              props.empty.kind === "error"
-                ? "error"
-                : props.empty.kind === "query"
-                  ? "not-found"
-                  : "empty"
-            }
+            sealPose={props.empty.kind === "query" ? "not-found" : "empty"}
             title={
               props.empty.kind === "space"
                 ? t("web.files.filesPage.emptyTitle")
@@ -834,9 +860,7 @@ export function FilesListView(props: FilesListViewProps) {
                     })
                   : props.empty.kind === "filter"
                     ? t("web.files.filesPage.noFilterMatchTitle")
-                    : props.empty.kind === "page-empty"
-                      ? t("web.files.filesPage.pageEmptyTitle")
-                      : t("web.files.filesPage.errorTitle")
+                    : t("web.files.filesPage.pageEmptyTitle")
             }
             description={
               props.empty.kind === "space"
@@ -845,9 +869,7 @@ export function FilesListView(props: FilesListViewProps) {
                   ? t("web.files.filesPage.noMatchLine")
                   : props.empty.kind === "filter"
                     ? t("web.files.filesPage.noFilterMatchLine")
-                    : props.empty.kind === "page-empty"
-                      ? t("web.files.filesPage.pageEmptyLine")
-                      : t("web.files.filesPage.errorLine")
+                    : t("web.files.filesPage.pageEmptyLine")
             }
             action={
               props.empty.actionLabel &&
@@ -1076,15 +1098,20 @@ export function FilesListView(props: FilesListViewProps) {
                 </span>
                 <span className={css.tileMeta}>
                   <span className={css.tileTitle}>{item.title}</span>
-                  {item.toReview ? (
-                    <StatusMarks toReview warnings={[]} />
+                  {item.toReview || item.cantOpen ? (
+                    <StatusMarks
+                      toReview={item.toReview}
+                      cantOpen={item.toReview ? undefined : item.cantOpen}
+                      warnings={[]}
+                    />
                   ) : (
                     <span className={css.statusLine}>{item.age}</span>
                   )}
                 </span>
-                {(Boolean(item.cantOpen) || item.warnings.length > 0) && (
+                {((item.toReview && item.cantOpen) ||
+                  item.warnings.length > 0) && (
                   <StatusMarks
-                    cantOpen={item.cantOpen}
+                    cantOpen={item.toReview ? item.cantOpen : undefined}
                     warnings={item.warnings}
                   />
                 )}

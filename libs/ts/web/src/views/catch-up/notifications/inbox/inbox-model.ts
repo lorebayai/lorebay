@@ -1,3 +1,4 @@
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
 import type { Formats } from "@lorebay/ui/format";
 import type { LoadMoreState } from "@lorebay/ui/load-more";
 import type { Translate } from "@lorebay/ui/messages";
@@ -46,8 +47,6 @@ export type InboxWriteRetry = {
   disabled?: boolean;
   /** This write is being sent again. */
   sending?: boolean;
-  /** The Knowledge change this write declines. */
-  declines?: string;
 };
 export type InboxWriteReceipt = {
   row: string;
@@ -151,6 +150,7 @@ interface InboxContentProps {
   shortcutsEnabled?: boolean;
   decisions?: Readonly<Record<string, InboxRequestActions | undefined>>;
   canDecide?: (request: Request) => boolean;
+  proposalNotMe?: ProposalNotMeControl;
   tab: InboxTab;
   allTab?: boolean;
   filters: FilterSelections;
@@ -179,6 +179,7 @@ interface InboxContentProps {
   heldNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
   /** Requests where a reply was lost: their written words may be recorded. */
   lostReplies?: ReadonlySet<string>;
+  canReadSpace?: (space: { id: string }) => boolean;
   alsoDecide?: readonly Request[];
   chatHints?: Readonly<Record<string, string | undefined>>;
   management?: Readonly<
@@ -223,11 +224,14 @@ interface InboxContentProps {
     answer: string,
     details?: DecisionDetails,
   ) =>
-    InboxDecisionResult | undefined | Promise<InboxDecisionResult | undefined>;
+    | InboxDecisionResult
+    | true
+    | undefined
+    | Promise<InboxDecisionResult | true | undefined>;
   onUndo: (
     subject: InboxRequestSubject,
     binding: InboxDecisionBinding,
-  ) => void | Promise<void>;
+  ) => boolean | undefined | Promise<boolean> | Promise<void>;
   onTakeBack?: (
     subject: InboxSubject,
     binding: InboxDecisionBinding,

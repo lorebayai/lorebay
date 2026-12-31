@@ -1,3 +1,7 @@
+import {
+  OutcomeLine as WriteLine,
+  type WriteOutcome,
+} from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { followRouteLink } from "../../../shell/route-navigation";
@@ -467,6 +471,7 @@ export function WaitingContents({
   actor,
   first,
   refreshing,
+  decisionNotes,
   onAnswer,
   requestInboxHref,
   inboxHref,
@@ -485,6 +490,7 @@ export function WaitingContents({
   actor?: HomeContributor;
   first?: Request;
   refreshing?: ReadonlySet<string>;
+  decisionNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
   onAnswer?: (
     request: Request,
     label: string,
@@ -601,6 +607,11 @@ export function WaitingContents({
                 {first.question}
               </h3>
             )}
+            {first.movedReason && (
+              <p className={css.heldDetail} dir="auto">
+                {first.movedReason}
+              </p>
+            )}
           </div>
           {first.hold ? (
             <div className={css.heldAnswer} role="status">
@@ -678,6 +689,7 @@ export function WaitingContents({
                     <Icon icon={ChevronRight} />
                   </a>
                 ))}
+              <WriteLine outcome={decisionNotes?.[first.id]} />
               {showError && <p role="alert">{showError}</p>}
             </div>
           ) : (

@@ -117,6 +117,7 @@ async function GoalPage({ params }: { params: Promise<GoalParams> }) {
 export default withAreas(
   [
     "web.goalPages",
+    "web.requests",
     "web.goals",
     "web.requestReview",
     "ui.goals",

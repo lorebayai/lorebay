@@ -1,5 +1,6 @@
 "use client";
 
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
@@ -54,6 +55,8 @@ export type RuleStepUpViewProps = {
   online: boolean;
   refreshFailed?: boolean;
   signInNotice?: RuleStepUpSignInNotice;
+  decisionStatus?: WriteOutcome;
+  decisionChange?: string;
   cards: Readonly<Record<string, RuleStepUpCardState>>;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
@@ -79,6 +82,8 @@ export function RuleStepUpView({
   online,
   refreshFailed = false,
   signInNotice,
+  decisionStatus,
+  decisionChange,
   cards,
   navigation,
   onRetryOnline,
@@ -230,6 +235,7 @@ export function RuleStepUpView({
       allDecided={allDecided}
       refreshFailed={refreshFailed}
       signInNotice={signInNotice}
+      decisionStatus={decisionChange ? undefined : decisionStatus}
       navigation={navigation}
       onRetryOnline={onRetryOnline}
     >
@@ -399,6 +405,9 @@ export function RuleStepUpView({
               <TextEnd textKey={readKey} />
             </div>
             <StepUpRefusal refusal={refusal} onReload={onReload} />
+            {decisionChange === change.id && (
+              <OutcomeLine outcome={decisionStatus} />
+            )}
             {refreshFailed ? null : !mayAct ? (
               <p className={css.next} data-settled-line="" tabIndex={-1}>
                 {t("web.requestStepUp.dialog.readOnly")}

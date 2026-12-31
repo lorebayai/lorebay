@@ -49,10 +49,6 @@
   margin-block-end: var(--space-sm);
 }
 
-.recovery {
-  display: contents;
-}
-
 /* The line sits outside any stack that would space it from what it speaks of. */
 .recovery > [data-outcome] {
   margin-block-end: var(--space-xs);
@@ -97,8 +93,15 @@
 }
 
 .subdued,
-.evidence {
+.evidence,
+.offerNote {
   margin: 0;
+}
+
+/* An offer's note is what the reader answers, so it is read at interface size. */
+.offerNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
 }
 
 .asWritten {
@@ -126,7 +129,7 @@
 .knowledgeDecisions {
   display: grid;
   gap: var(--space-md);
-  margin: 0;
+  margin-block: 0;
   padding: 0;
   list-style: none;
   font: var(--type-body-sm);

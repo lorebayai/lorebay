@@ -326,6 +326,7 @@ async fn erase_scope(fixture: &KeyDatabase, scope: Scope) {
         &tx,
         &registry,
         &[Erasure {
+            covers_record: None,
             scope,
             tenant_id: None,
             space_id: None,

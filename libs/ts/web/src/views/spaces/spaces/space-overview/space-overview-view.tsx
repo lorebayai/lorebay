@@ -1016,6 +1016,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   fact = format.number(content.waitCount);
                   factTone = "muted";
                 }
+              } else if (content.type === "knowledgeHealth") {
+                const total = content.data.totalFlagged;
+                if (total !== undefined && total > 0) {
+                  fact = format.number(total);
+                  factTone = "muted";
+                }
               }
             }
 
@@ -1048,7 +1054,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   content.type === "live" ||
                   content.type === "returned" ||
                   content.type === "spend" ||
-                  content.type === "pinned") &&
+                  content.type === "pinned" ||
+                  content.type === "knowledgeHealth") &&
                 content.data.seeAll
               ) {
                 return content.data.seeAll.href

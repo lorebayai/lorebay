@@ -80,12 +80,15 @@ pub(crate) use knowledge::display_name_or_derived;
 pub use knowledge::*;
 pub use knowledge_diff::*;
 mod knowledge_diff;
+pub use knowledge_batch_approve::*;
 pub use knowledge_erase::*;
 pub use knowledge_erasure::knowledge_erasure_purge_functions;
 pub use knowledge_error::*;
 mod knowledge_file_calls;
 mod knowledge_files;
-pub use knowledge_file_calls::{MAX_NEW_FILES, NewKnowledgeFile, start_knowledge_change};
+pub use knowledge_file_calls::{
+    MAX_NEW_FILES, NewKnowledgeFile, start_knowledge_change, start_knowledge_create,
+};
 pub use knowledge_files::*;
 pub use knowledge_flags::*;
 pub use knowledge_health::*;
@@ -122,7 +125,7 @@ mod goals;
 mod home;
 pub use goals::*;
 pub(crate) use goals::{
-    goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
+    goal_successor, offer_goals_in, pass_ineligible_goals, pass_ineligible_goals_with_targets,
     preview_passing_goals, preview_passing_goals_with_targets,
 };
 pub use home::*;
@@ -551,6 +554,7 @@ mod inbox_requests;
 mod inbox_tasks;
 pub(crate) mod key;
 mod knowledge;
+mod knowledge_batch_approve;
 mod knowledge_erase;
 mod knowledge_erase_version;
 mod knowledge_erasure;
@@ -719,3 +723,10 @@ pub use file_trim::*;
 
 mod file_trim_purge;
 pub use file_trim_purge::trim_purge_functions;
+
+mod operator_record;
+pub use operator_record::*;
+mod record_field_catalogue;
+mod record_field_copies;
+mod record_field_erasure;
+pub use record_field_erasure::*;

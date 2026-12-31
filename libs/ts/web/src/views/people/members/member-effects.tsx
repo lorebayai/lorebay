@@ -6,267 +6,93 @@ import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { Translate } from "@lorebay/ui/messages";
 import {
-  PassesOn,
-  type AlsoEndsRow,
-  type PassesOnRow,
-} from "../../../shell/passes-on";
+  ChangeSummary,
+  groupChangeRecipients,
+  type ChangeSummaryItem,
+  type ChangeSummaryPerson,
+} from "@lorebay/ui/change-summary";
+import { useFormats } from "@lorebay/ui/format";
+import {
+  changeAccessLine,
+  changeSummaryFacts,
+  changeStops,
+  closedChangeStops,
+  visiblePrivateAccess,
+} from "../../../shell/change-summary-facts";
 import { peopleText, type RemovalImpact } from "./model";
 import styles from "./members.module.css";
 
 const isolate = (t: Translate, value: string) =>
   `\u2068${peopleText(t, value)}\u2069`;
 
-function hasPreviewEffects(impact: RemovalImpact) {
-  return Boolean(
-    impact.access !== undefined ||
-    impact.agents?.length ||
-    impact.tokens ||
-    impact.cliSignIns ||
-    impact.webhooks ||
-    impact.goals?.length ||
-    impact.requests?.length ||
-    impact.withdrawnRequests?.length ||
-    impact.privateTasks ||
-    impact.privateGoals?.goals ||
-    impact.privateRequests?.requests ||
-    impact.privateRequests?.unassigned ||
-    impact.spaceOwners?.length ||
-    impact.privateSpaceOwners?.spaces ||
-    impact.hostLines?.length,
-  );
-}
-
-function buildSummaryAndAlsoEnds(
-  t: Translate,
-  name: string,
-  organization: string,
-  impact: RemovalImpact,
-): { description: string; alsoEnds: AlsoEndsRow[] } {
-  const agents = impact.agents ?? [];
-  let tasksCanceled = impact.privateTasks?.tasks ?? 0;
-  let plannedTasks = impact.privateTasks?.plannedTasks ?? 0;
-  let pursuits = impact.privateTasks?.pursuits ?? 0;
-  let withdrawn = impact.privateTasks?.taskRequests ?? 0;
-  for (const agent of agents) {
-    tasksCanceled += agent.tasks ?? 0;
-    plannedTasks += agent.plannedTasks ?? 0;
-    pursuits += agent.pursuits ?? 0;
-    withdrawn += agent.taskRequests ?? 0;
-  }
-  withdrawn += (impact.withdrawnRequests ?? []).reduce(
-    (sum, item) => sum + item.count,
-    0,
-  );
-  const unassigned =
-    (impact.privateRequests?.unassigned ?? 0) +
-    (impact.requests ?? [])
-      .filter((req) => req.recipient === null)
-      .reduce((sum, req) => sum + (req.count ?? 1), 0);
-
-  const sentences: string[] = [
-    impact.access !== undefined
-      ? peopleText(t, impact.access)
-      : t("web.people.memberEffects.losesAccess", {
-          name: isolate(t, name),
-          organization: isolate(t, organization),
-        }),
-  ];
-  const singleAgent = agents.length === 1 ? agents[0] : undefined;
-  if (singleAgent && tasksCanceled > 0) {
-    sentences.push(
-      t("web.people.memberEffects.agentStopsAndTasks", {
-        agent: isolate(t, singleAgent.agent.name),
-        tasks: tasksCanceled,
-      }),
-    );
-  } else if (agents.length > 1 && tasksCanceled > 0) {
-    sentences.push(
-      t("web.people.memberEffects.agentsStopAndTasks", {
-        count: agents.length,
-        tasks: tasksCanceled,
-      }),
-    );
-  } else if (singleAgent) {
-    sentences.push(
-      t("web.people.memberEffects.agentStops", {
-        agent: isolate(t, singleAgent.agent.name),
-      }),
-    );
-  } else if (agents.length > 1) {
-    sentences.push(
-      t("web.people.memberEffects.agentsStop", { count: agents.length }),
-    );
-  } else if (tasksCanceled > 0) {
-    sentences.push(
-      t("web.people.memberEffects.tasksCanceledOnly", { count: tasksCanceled }),
-    );
-  }
-
-  if (withdrawn > 0 && unassigned > 0) {
-    sentences.push(
-      t("web.people.memberEffects.requestsWithdrawnAndUnassigned", {
-        withdrawn,
-        unassigned,
-      }),
-    );
-  } else if (withdrawn > 0) {
-    sentences.push(
-      t("web.people.memberEffects.requestsWithdrawn", { count: withdrawn }),
-    );
-  } else if (unassigned > 0) {
-    sentences.push(
-      t("web.people.memberEffects.requestsUnassigned", { count: unassigned }),
-    );
-  }
-
-  const alsoEnds: AlsoEndsRow[] = [];
-  if (plannedTasks > 0) {
-    alsoEnds.push({
-      id: "planned-tasks",
-      label: t("web.people.memberEffects.plannedTasksLabel"),
-      value: String(plannedTasks),
-    });
-  }
-  if (pursuits > 0) {
-    alsoEnds.push({
-      id: "goals-released",
-      label: t("web.people.memberEffects.goalsReleasedLabel"),
-      value: String(pursuits),
-    });
-  }
-  if (impact.tokens) {
-    alsoEnds.push({
-      id: "tokens",
-      label: t("web.people.memberEffects.tokensLabel"),
-      value: String(impact.tokens),
-    });
-  }
-  if (impact.cliSignIns) {
-    alsoEnds.push({
-      id: "cli-sign-ins",
-      label: t("web.people.memberEffects.cliSignInsLabel"),
-      value: String(impact.cliSignIns),
-    });
-  }
-  if (impact.webhooks) {
-    alsoEnds.push({
-      id: "webhooks",
-      label: t("web.people.memberEffects.webhooksLabel"),
-      value: String(impact.webhooks),
-    });
-  }
-  return { description: sentences.join(" "), alsoEnds };
-}
-
-function buildPassesOnRows(
+function* recipientItems(
   t: Translate,
   impact: RemovalImpact,
   viewerId: string,
-): PassesOnRow[] {
-  const rows: PassesOnRow[] = [];
+): Iterable<[ChangeSummaryPerson, ChangeSummaryItem]> {
   for (const space of impact.spaceOwners ?? []) {
-    const gaining = new Set(space.private ? (space.gainingOwnerIds ?? []) : []);
-    rows.push({
-      kind: "space",
-      id: space.id,
-      name: peopleText(t, space.name),
-      isPrivate: Boolean(space.private),
-      owners: space.owners.map((owner) => ({
-        id: owner.id,
-        name:
-          owner.id === viewerId
-            ? t("web.people.memberEffects.youLabel")
-            : peopleText(t, owner.name),
-        username: owner.id === viewerId ? undefined : owner.username,
-        gainsAccess: gaining.has(owner.id),
-      })),
-    });
-  }
-  for (const goal of impact.goals ?? []) {
-    const isYou = Boolean(goal.recipientId && goal.recipientId === viewerId);
-    rows.push({
-      kind: "goal",
-      id: goal.id,
-      title: peopleText(t, goal.name),
-      spaceName: goal.spaceName ? peopleText(t, goal.spaceName) : undefined,
-      recipient: {
-        id: goal.recipientId ?? `name:${goal.recipient}`,
-        name: isYou
-          ? t("web.people.memberEffects.youLabel")
-          : peopleText(t, goal.recipient),
-        username: isYou ? undefined : goal.recipientUsername,
-      },
-    });
-  }
-  let assignedRequests = 0;
-  const requestRecipients = new Map<
-    string,
-    { id: string; name: string; username?: string }
-  >();
-  for (const req of impact.requests ?? []) {
-    if (req.recipient === null) continue;
-    assignedRequests += req.count ?? 1;
-    const isYou = Boolean(req.recipientId && req.recipientId === viewerId);
-    const id = req.recipientId ?? `name:${req.recipient}`;
-    if (!requestRecipients.has(id)) {
-      requestRecipients.set(id, {
-        id,
-        name: isYou
-          ? t("web.people.memberEffects.youLabel")
-          : peopleText(t, req.recipient),
-        username: isYou ? undefined : req.recipientUsername,
-      });
+    for (const owner of space.owners) {
+      yield [
+        {
+          ...owner,
+          name: peopleText(t, owner.name),
+          isYou: owner.id === viewerId,
+        },
+        {
+          id: `space:${space.id}`,
+          kind: "space",
+          spaceId: space.id,
+          label: peopleText(t, space.name),
+          isPrivate: space.private,
+          gainsAccess:
+            space.private && space.gainingOwnerIds?.includes(owner.id),
+        },
+      ];
     }
   }
-  if (assignedRequests > 0) {
-    rows.push({
-      kind: "requests",
-      id: "requests",
-      count: assignedRequests,
-      recipients: [...requestRecipients.values()],
-    });
+  for (const goal of impact.goals ?? []) {
+    yield [
+      {
+        id: goal.recipientId ?? `goal:${goal.id}`,
+        name: peopleText(t, goal.recipient),
+        username: goal.recipientUsername,
+        isYou: goal.recipientId === viewerId,
+      },
+      {
+        id: `goal:${goal.id}`,
+        kind: "goal",
+        spaceId: goal.spaceId,
+        label: peopleText(t, goal.name),
+        spaceName: goal.spaceName && peopleText(t, goal.spaceName),
+      },
+    ];
   }
-  const privateYours = impact.privateSpaceOwners?.yours ?? 0;
-  const privateOthers = Math.max(
-    0,
-    (impact.privateSpaceOwners?.spaces ?? 0) - privateYours,
-  );
-  if (privateYours > 0) {
-    rows.push({
-      kind: "hidden-space",
-      id: "private-spaces-yours",
-      count: privateYours,
-      toYou: true,
-    });
+  for (const request of impact.requests ?? []) {
+    if (request.recipient === null || request.count === 0) continue;
+    yield [
+      {
+        id: request.recipientId ?? `request:${request.id}`,
+        name: peopleText(t, request.recipient),
+        username: request.recipientUsername,
+        isYou: request.recipientId === viewerId,
+      },
+      {
+        id: `requests:${request.id}`,
+        kind: "requests",
+        spaceId: request.spaceId,
+        label: t("web.people.memberEffects.requests", {
+          count: request.count ?? 1,
+        }),
+        spaceName: peopleText(t, request.name),
+      },
+    ];
   }
-  if (privateOthers > 0) {
-    rows.push({
-      kind: "hidden-space",
-      id: "private-spaces-others",
-      count: privateOthers,
-      toYou: false,
-    });
-  }
-  if (impact.privateGoals?.goals) {
-    rows.push({
-      kind: "hidden-goal",
-      id: "hidden-goals",
-      count: impact.privateGoals.goals,
-    });
-  }
-  if (impact.privateRequests?.requests) {
-    rows.push({
-      kind: "hidden-request",
-      id: "hidden-requests",
-      count: impact.privateRequests.requests,
-    });
-  }
-  return rows;
 }
 
 export function MemberEffects({
   phone,
   viewerId,
+  viewer,
   name,
   organization,
   impact,
@@ -278,6 +104,7 @@ export function MemberEffects({
 }: {
   phone?: boolean;
   viewerId: string;
+  viewer?: Pick<ChangeSummaryPerson, "name" | "photo">;
   name: string;
   organization: string;
   impact: RemovalImpact;
@@ -293,14 +120,145 @@ export function MemberEffects({
     name: isolate(t, name),
     organization: isolate(t, organization),
   };
-  const refusedWithoutPreview =
-    Boolean(impact.refusal) && !hasPreviewEffects(impact);
-  const summary = refusedWithoutPreview
-    ? undefined
-    : buildSummaryAndAlsoEnds(t, name, organization, impact);
-  const passesOnRows = refusedWithoutPreview
-    ? []
-    : buildPassesOnRows(t, impact, viewerId);
+  const format = useFormats();
+  const entries = [...recipientItems(t, impact, viewerId)];
+  const privateYours = impact.privateSpaceOwners?.yours ?? 0;
+  if (privateYours > 0) {
+    entries.push([
+      entries.find(([person]) => person.id === viewerId)?.[0] ?? {
+        id: viewerId,
+        name: "",
+        isYou: true,
+      },
+      {
+        id: "private-spaces",
+        kind: "private_spaces",
+        label: t("web.people.memberEffects.privateSpaceCount", {
+          count: privateYours,
+        }),
+        isPrivate: true,
+        gainsAccess: true,
+      },
+    ]);
+  }
+  const recipients = groupChangeRecipients(entries).map((recipient) =>
+    recipient.person.isYou && viewer
+      ? { ...recipient, person: { ...recipient.person, ...viewer } }
+      : recipient,
+  );
+  const otherOwner = [
+    [
+      Math.max(0, (impact.privateSpaceOwners?.spaces ?? 0) - privateYours),
+      "web.people.memberEffects.privateSpaces",
+    ],
+    [impact.privateGoals?.goals ?? 0, "web.people.memberEffects.privateGoals"],
+    [
+      impact.privateRequests?.requests ?? 0,
+      "web.people.memberEffects.privateRequests",
+    ],
+  ] as const;
+  const privateHandoffs = otherOwner
+    .flatMap(([count, key]) => (count > 0 ? [t(key, { count })] : []))
+    .join(" ");
+  const agents = (impact.agents ?? []).map(
+    ({ agent, tasks, taskRequests, plannedTasks, pursuits }) => ({
+      ...agent,
+      name: peopleText(t, agent.name),
+      tasksCanceled: tasks,
+      requestsWithdrawn: taskRequests,
+      plannedTasksReturned: plannedTasks,
+      goalsReleased: pursuits,
+    }),
+  );
+  const otherWork = {
+    tasksCanceled: impact.privateTasks?.tasks,
+    plannedTasksReturned: impact.privateTasks?.plannedTasks,
+    goalsReleased: impact.privateTasks?.pursuits,
+    requestsWithdrawn:
+      (impact.privateTasks?.taskRequests ?? 0) +
+      (impact.withdrawnRequests ?? []).reduce(
+        (sum, item) => sum + item.count,
+        0,
+      ),
+  };
+  const unassigned =
+    (impact.privateRequests?.unassigned ?? 0) +
+    (impact.requests ?? []).reduce(
+      (sum, item) => sum + (item.recipient === null ? (item.count ?? 1) : 0),
+      0,
+    );
+  const accessLine = changeAccessLine(t, format, impact);
+  const effects = changeStops(t, agents, otherWork, unassigned, accessLine);
+  const closedStops = closedChangeStops(t, format, effects);
+  const hasChanges = Boolean(
+    recipients.length ||
+    privateHandoffs ||
+    agents.length ||
+    effects.counts.length ||
+    accessLine,
+  );
+  const newlyReadable = visiblePrivateAccess(recipients);
+  const privateWarning = newlyReadable
+    ? {
+        label: newlyReadable.space.label,
+        value: newlyReadable.person.isYou
+          ? t("web.changeSummary.youCanRead")
+          : t("web.changeSummary.canRead", { name: newlyReadable.person.name }),
+      }
+    : privateYours
+      ? {
+          label: t("web.people.memberEffects.privateSpaceCount", {
+            count: privateYours,
+          }),
+          value: t("web.changeSummary.youCanRead"),
+        }
+      : undefined;
+  const phoneEffects = [
+    closedStops.phone || accessLine,
+    newlyReadable &&
+      t(
+        newlyReadable.person.isYou
+          ? "web.changeSummary.youCanReadSpace"
+          : "web.changeSummary.canReadSpace",
+        {
+          name: isolate(t, newlyReadable.person.name),
+          space: isolate(t, newlyReadable.space.label),
+        },
+      ),
+    privateYours > 0 &&
+      t("web.people.memberEffects.privateYours", { count: privateYours }),
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const transfers = format.list(
+    (
+      [
+        [
+          (impact.spaceOwners?.length ?? 0) +
+            (impact.privateSpaceOwners?.spaces ?? 0),
+          "web.people.memberEffects.spaces",
+        ],
+        [
+          (impact.goals?.length ?? 0) + (impact.privateGoals?.goals ?? 0),
+          "web.people.memberEffects.goals",
+        ],
+        [
+          (impact.privateRequests?.requests ?? 0) +
+            (impact.requests ?? []).reduce(
+              (sum, item) =>
+                sum + (item.recipient === null ? 0 : (item.count ?? 1)),
+              0,
+            ),
+          "web.people.memberEffects.requests",
+        ],
+      ] as const
+    ).flatMap(([count, key]) => (count > 0 ? [t(key, { count })] : [])),
+    "comma",
+  );
+  const description = impact.access
+    ? peopleText(t, impact.access)
+    : t("web.people.memberEffects.losesAccess", names);
   const showFooterNotice = Boolean(
     previewChanged ||
     (outcome && (outcome.kind !== "pending" || outcome.message)),
@@ -318,12 +276,36 @@ export function MemberEffects({
       presentation={phone ? "sheet" : "dialog"}
       tone="danger"
       title={t("web.people.memberEffects.removeFrom", names)}
-      description={summary?.description}
-      consequences={
-        <>
-          {hostLines}
-          <PassesOn rows={passesOnRows} alsoEnds={summary?.alsoEnds} />
-        </>
+      description={
+        impact.refusal && !hasChanges && !impact.access
+          ? undefined
+          : phone && phoneEffects
+            ? t("web.changeSummary.phoneSummary", {
+                timing: description,
+                effects: phoneEffects,
+              })
+            : description
+      }
+      facts={
+        phone || !hasChanges
+          ? undefined
+          : changeSummaryFacts(
+              privateWarning,
+              { label: transfers, value: t("web.people.memberEffects.owners") },
+              closedStops.fact.label
+                ? closedStops.fact
+                : { label: accessLine ?? "", value: "" },
+            )
+      }
+      consequences={hostLines}
+      changes={
+        hasChanges ? (
+          <ChangeSummary
+            passesOn={{ recipients, otherOwner: privateHandoffs }}
+            stops={effects}
+            stays={t("web.people.memberEffects.stays")}
+          />
+        ) : undefined
       }
       notice={
         showFooterNotice ? (

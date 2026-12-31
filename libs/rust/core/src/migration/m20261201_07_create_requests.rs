@@ -1,8 +1,8 @@
 use lorebay_types::{INDEXED_LINE_CEILING, LINE_CEILING, TEXT_CEILING};
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    big_integer, big_integer_null, boolean, boolean_null, json_binary_null, text, text_null,
-    text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
+    big_integer, big_integer_null, boolean, boolean_null, integer, json_binary_null, text,
+    text_null, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
 
 use super::identifiers::*;
@@ -79,6 +79,7 @@ impl MigrationTrait for Migration {
             ))
             .await?;
         create_knowledge_proposal_views(manager).await?;
+        create_knowledge_approval_outcomes(manager).await?;
         create_request_relay(manager).await?;
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
@@ -896,6 +897,83 @@ fn knowledge_proposal_view() -> TableCreateStatement {
             (V::TenantId, V::PersonId),
             SpacePerson::Table,
             (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
+}
+
+async fn create_knowledge_approval_outcomes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(knowledge_approval_outcome()).await?;
+    manager
+        .create_index(index(
+            "space_knowledge_approval_outcome_tenant_id_run_id_position_idx",
+            SpaceKnowledgeApprovalOutcome::Table,
+            [
+                SpaceKnowledgeApprovalOutcome::TenantId,
+                SpaceKnowledgeApprovalOutcome::RunId,
+                SpaceKnowledgeApprovalOutcome::Position,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_knowledge_approval_outcome_tenant_proposal_idx",
+            SpaceKnowledgeApprovalOutcome::Table,
+            [
+                SpaceKnowledgeApprovalOutcome::TenantId,
+                SpaceKnowledgeApprovalOutcome::ProposalId,
+            ],
+        ))
+        .await
+}
+
+fn knowledge_approval_outcome() -> TableCreateStatement {
+    use SpaceKnowledgeApprovalOutcome as O;
+    Table::create()
+        .table(O::Table)
+        .col(uuid(O::Id).primary_key())
+        .col(uuid(O::TenantId))
+        .col(uuid(O::SpaceId))
+        .col(uuid(O::RunId))
+        .col(integer(O::Position))
+        .col(uuid(O::ProposalId))
+        .col(text_null(O::RefusalCode))
+        .col(text_null(O::RefusalMessage))
+        .col(timestamp_with_time_zone(O::CreatedAt))
+        .check((
+            "space_knowledge_approval_outcome_position_check",
+            Expr::col(O::Position).gte(0),
+        ))
+        .check((
+            "space_knowledge_approval_outcome_refusal_code_check",
+            Expr::col(O::RefusalCode)
+                .is_null()
+                .or(length(O::RefusalCode).between(1, INDEXED_LINE_CEILING)),
+        ))
+        .check((
+            "space_knowledge_approval_outcome_refusal_message_check",
+            Expr::col(O::RefusalMessage)
+                .is_null()
+                .or(length(O::RefusalMessage).between(1, TEXT_CEILING)),
+        ))
+        .check((
+            "space_knowledge_approval_outcome_refusal_pair_check",
+            Expr::col(O::RefusalCode)
+                .is_null()
+                .eq(Expr::col(O::RefusalMessage).is_null()),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_approval_outcome_tenant_id_space_id_fkey",
+            O::Table,
+            (O::TenantId, O::SpaceId),
+            Space::Table,
+            (Space::TenantId, Space::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_approval_outcome_tenant_proposal_fkey",
+            O::Table,
+            (O::TenantId, O::ProposalId),
+            SpaceKnowledgeProposal::Table,
+            (SpaceKnowledgeProposal::TenantId, SpaceKnowledgeProposal::Id),
         ))
         .to_owned()
 }

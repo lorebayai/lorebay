@@ -72,7 +72,11 @@ export interface RecordComments extends Pick<
 }
 
 export function commentCount(record: RecordComments) {
-  if (record.status === "loading" || record.status === "error")
+  if (
+    record.status === "loading" ||
+    record.status === "error" ||
+    (record.status === "offline" && record.totalCount === undefined)
+  )
     return undefined;
   return (
     record.totalCount ??
@@ -83,6 +87,10 @@ export function commentCount(record: RecordComments) {
           0,
         ))
   );
+}
+
+export function commentsName(t: Translate) {
+  return t("web.comments.launcher.bare");
 }
 
 export function commentLauncher(

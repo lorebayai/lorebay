@@ -573,3 +573,48 @@ async fn answered_email_cuts_host_title_and_inbox_keeps_it_whole() -> Result<()>
     })
     .await
 }
+
+#[tokio::test]
+async fn ownership_offer_reminder_and_waiting_email_use_own_headline_and_unquoted_words()
+-> Result<()> {
+    with_database(async |db| {
+        let offer = "Harbor offered you G-4 Refunds batch 3.";
+        let mut waiting = request_event(
+            "request.created",
+            json!({"kind": "ownership", "blocking": true}),
+        )?;
+        waiting.refs.space_id = Some(SPACE);
+        let mut reminder = request_event("request.reminder_due", json!({"kind": "ownership"}))?;
+        reminder.occurred_at = "2026-12-04T09:10:00Z".parse()?;
+        let facts = RequestFacts {
+            target_title: Some("Refunds batch 3".into()),
+            words: offer.into(),
+            waiting_since: "2026-12-04T09:02:00Z".parse()?,
+            ..question(offer)?
+        };
+        let (emails, _) = mail(
+            db,
+            vec![
+                (waiting, ready(facts.clone())),
+                (reminder, ready(facts)),
+            ],
+            "2026-12-04T09:10:00Z".parse()?,
+            200,
+        )
+        .await?;
+        let ask = by_subject(
+            &emails,
+            "Harbor offered you ownership of Refunds batch 3 · Annual plans",
+        )?;
+        let remind = by_subject(
+            &emails,
+            "Still waiting on you since 10:02 AM Berlin time: Harbor offered you ownership of Refunds batch 3 · Annual plans",
+        )?;
+        for email in [ask, remind] {
+            assert!(email.text.contains(offer), "{}", email.text);
+            assert!(!email.text.contains(&format!("\"{offer}\"")), "{}", email.text);
+        }
+        Ok(())
+    })
+    .await
+}

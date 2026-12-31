@@ -31,8 +31,9 @@ use crate::entity::{
     space_goal_term_check as term_check, space_goal_terms as terms,
     space_goal_update as goal_update, space_goal_update_result as update_result,
     space_goal_verifier as verifier, space_hold as hold, space_knowledge as knowledge,
-    space_knowledge_mark as knowledge_mark, space_knowledge_mark_outcome as knowledge_mark_outcome,
-    space_knowledge_proposal as proposal, space_knowledge_proposal_revision as proposal_revision,
+    space_knowledge_approval_outcome as approval_outcome, space_knowledge_mark as knowledge_mark,
+    space_knowledge_mark_outcome as knowledge_mark_outcome, space_knowledge_proposal as proposal,
+    space_knowledge_proposal_revision as proposal_revision,
     space_knowledge_proposal_view as proposal_view, space_knowledge_read as knowledge_read,
     space_knowledge_version as knowledge_version, space_member_suggestion as suggestion,
     space_member_suggestion_anchor as suggestion_anchor, space_person_request as request,
@@ -545,6 +546,15 @@ async fn clear_proposals(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Resu
     }
     let scope = proposal::Column::SpaceId.eq(id);
     let proposal_scope = ids(proposal::Entity, proposal::Column::Id, scope.clone());
+    let approval_outcomes = delete_batch(
+        approval_outcome::Entity,
+        approval_outcome::Column::SpaceId.eq(id),
+        limit,
+    );
+    let removed = tx.execute(&approval_outcomes).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
     let views = delete_batch(
         proposal_view::Entity,
         proposal_view::Column::ProposalId.in_subquery(proposal_scope.clone()),

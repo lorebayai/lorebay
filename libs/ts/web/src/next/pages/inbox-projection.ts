@@ -797,7 +797,10 @@ export function requestRowActivity(
     return item;
   }
   const target = row.resolution.not_me;
-  const attribution = row.resolution.relay?.attribution ?? undefined;
+  const batch = Boolean(outcome?.knowledgeDecisions);
+  const attribution = batch
+    ? undefined
+    : (row.resolution.relay?.attribution ?? undefined);
   const goalProvenance =
     row.kind === "achievement" &&
     attribution &&
@@ -825,10 +828,14 @@ export function requestRowActivity(
     minutes: (now - Date.parse(row.resolution.resolved_at)) / minute,
     receipt: {
       ...item.receipt,
-      reply: row.resolution.relay?.quote ?? undefined,
-      replyBy: row.resolution.relay?.sponsor.name ?? row.resolution.by?.name,
+      channel: batch ? "" : item.receipt.channel,
+      channelCode: batch ? undefined : item.receipt.channelCode,
+      reply: batch ? undefined : (row.resolution.relay?.quote ?? undefined),
+      replyBy: batch
+        ? undefined
+        : (row.resolution.relay?.sponsor.name ?? row.resolution.by?.name),
       attribution,
-      ...(canReverse ? receiptReversal(target) : {}),
+      ...(canReverse && !batch ? receiptReversal(target) : {}),
     },
   };
 }
@@ -893,9 +900,22 @@ export function updateActivity(
   const action = show?.action;
   const href = action && link(action.url);
   const baseActivity = updateRowActivity(update, now, t, reader);
+  const splitShow =
+    !baseActivity.title &&
+    (baseActivity.kind === "Space" || baseActivity.kind === "Org") &&
+    show?.text
+      ? show.text.indexOf("\n")
+      : -1;
   return {
     ...baseActivity,
-    text: show?.text ?? baseActivity.text,
+    text:
+      splitShow !== -1 && show?.text
+        ? show.text.slice(0, splitShow)
+        : (show?.text ?? baseActivity.text),
+    note:
+      splitShow !== -1 && show?.text
+        ? show.text.slice(splitShow + 1).replaceAll("\n", " · ")
+        : baseActivity.note,
     approvedText:
       target?.state === "available" ? detail?.approvedText : undefined,
     approvedGoal:

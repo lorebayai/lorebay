@@ -49,7 +49,7 @@ person-remove-private-owner-other = { $count ->
 person-remove-passing-goal-label = Goal in { $space }
 person-remove-passing-goal-value = { $key } ({ $title }) passes to { $name } (@{ $username }).
 person-remove-private-handoffs-label = Who takes over
-person-remove-private-handoffs-value = private spaces or goals
+person-remove-private-handoffs-value = private spaces, goals or requests
 person-remove-private-goals-label = Private space goals
 person-remove-private-goals-value = { $goals ->
     [one] 1 goal
@@ -102,7 +102,10 @@ control-approval-role = { $role ->
    *[member] member
     }
 control-approval-label-access = Access
-control-approval-label-agent = Agent { $name }
+control-approval-label-agent = Agent { $name }{ $has_vendor ->
+    [true] { " " }({ $vendor })
+   *[false] { "" }
+}
 control-approval-agent-effects = { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
 control-approval-label-private-spaces = Private spaces
 control-approval-private-effects = { $spaces } spaces: { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
@@ -116,3 +119,14 @@ control-approval-private-requests = { $count } pass on and { $unassigned } are l
 control-approval-label-cli = CLI sign-ins
 control-approval-ended = { $count } ended.
 control-approval-label-server = Server
+control-approval-label-where = Where
+control-approval-label-can = Can
+control-approval-label-expires = Expires
+control-approval-can-read = Read
+control-approval-can-read-write = Read and write
+control-approval-expires-days = { $days } days
+control-approval-step-up-create-token = creates the token { $name }
+control-approval-step-up-revoke-token = revokes the token { $name }
+control-approval-step-up-revoke-token-unknown = revokes a token
+control-approval-create-token-prompt = Create token { $name }
+control-approval-revoke-token-prompt = Revoke token { $name }

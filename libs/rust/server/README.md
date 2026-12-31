@@ -22,7 +22,7 @@ under `ext/tenants/<tenant_id>/`. The Host authorizes access and owns the file m
 `run()` parses `serve`, `allowlist add|remove <address>`,
 `rotate-signing-key`, `restore hold|status|release <hold_id>`,
 `account export|close`, `email test --to <address>`, `message send`,
-`org owner` or `act finish|cancel|list`
+`record erase`, `org owner|delete` or `act finish|cancel|list`
 ([operator commands](../../../docs/operator.md)) unless
 `.command(ServerCommand)` is set. `try_parse_from` returns clap errors.
 `sign_in.advanced.operator_wait` sets the wait for every waiting operator act.
@@ -31,7 +31,8 @@ documents omit disabled operations and unused schemas. Both `/v1/openapi.json`
 URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal routes.
 `.request_kinds(kinds)` registers kinds distinct from Core's and each other; one
 may change people, show details to its parties alone, or ask a fresh sign-in.
-Auth registers disconnect and add/change/remove-person `control_operations`.
+Auth registers disconnect, add/change/remove-person and personal-token
+`control_operations`.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
 `.server_words(ServerWords)` takes English strings for `ServerWordPlace` and
 catalog messages for `PersonWordPlace`. Missing entries use Core's words.

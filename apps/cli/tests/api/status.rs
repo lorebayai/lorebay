@@ -17,8 +17,14 @@ use crate::network::Proxy;
 async fn status_prints_server_and_sign_in() {
     let server = Server::start().await;
     server.login().await;
-    let saved = server.credentials();
+    let mut saved = server.credentials();
     assert_eq!(saved["device"], expected_device_name());
+    let recent = saved["limits_fetched_at"]
+        .as_u64()
+        .unwrap()
+        .saturating_sub(10);
+    saved["limits_fetched_at"] = json!(recent);
+    server.save_credentials(&saved);
     let file = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
     let started = Utc::now().trunc_subsecs(3);
     let text = server.run(&["status"]).await;
@@ -44,6 +50,39 @@ async fn status_prints_server_and_sign_in() {
     assert!(text.stderr.is_empty() && json.stderr.is_empty());
     assert!(fs::read(server.home().join(CREDENTIALS_FILE)).unwrap() == file);
     assert_saved_device_name(&server, saved).await;
+}
+
+#[tokio::test]
+async fn status_persists_stale_or_changed_limits_once() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+
+    let mut saved = proxy.server.credentials();
+    saved["limits_fetched_at"] = json!(0);
+    proxy.server.save_credentials(&saved);
+    let calls = proxy.discovery_calls.load(Ordering::SeqCst);
+    assert_success(&proxy.server.run(&["status", "--json"]).await);
+    assert_eq!(proxy.discovery_calls.load(Ordering::SeqCst), calls + 1);
+    let refreshed = proxy.server.credentials();
+    assert!(refreshed["limits_fetched_at"].as_u64().unwrap() > 0);
+
+    let mut changed = refreshed;
+    let recent = changed["limits_fetched_at"]
+        .as_u64()
+        .unwrap()
+        .saturating_sub(10);
+    let server_timeout = changed["limits"]["request_timeout"].clone();
+    changed["limits"]["request_timeout"] = json!("45s");
+    changed["limits_fetched_at"] = json!(recent);
+    proxy.server.save_credentials(&changed);
+    assert_success(&proxy.server.run(&["status", "--json"]).await);
+    assert_eq!(proxy.discovery_calls.load(Ordering::SeqCst), calls + 2);
+    let updated = proxy.server.credentials();
+    assert_eq!(updated["limits"]["request_timeout"], server_timeout);
+    assert!(updated["limits_fetched_at"].as_u64().unwrap() > recent);
+
+    assert_success(&proxy.server.run(&["status", "--json"]).await);
+    assert_eq!(proxy.discovery_calls.load(Ordering::SeqCst), calls + 3);
 }
 
 #[tokio::test]

@@ -85,7 +85,7 @@ export const TheSet: Story = {
                   </div>
                   <div>
                     <Button>Decline</Button>
-                    <small>md · 32</small>
+                    <small>md · 36</small>
                   </div>
                   <div>
                     <Button size="lg">Decline</Button>
@@ -581,4 +581,20 @@ export const CompactTouch: Story = {
     children: "Return to the goal",
   },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const Answer: Story = {
+  args: { variant: "primary", size: "answer" },
+  tags: ["rtl"],
+};
+
+export const BlockedAnswer: Story = {
+  args: {
+    variant: "danger",
+    size: "answer",
+    disabled: true,
+    focusableWhenDisabled: true,
+    children: "Type your email first",
+  },
+  tags: ["rtl"],
 };

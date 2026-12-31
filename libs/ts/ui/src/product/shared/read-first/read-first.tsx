@@ -215,7 +215,8 @@ export function TextEnd({
 }) {
   const t = useTranslations();
   const ref = useRef<HTMLDivElement>(null);
-  const read = useTextRead(textKey) === true;
+  const state = useTextRead(textKey);
+  const read = state === true;
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -291,6 +292,9 @@ export function TextEnd({
       role="note"
       tabIndex={read || clipped ? -1 : 0}
       data-text-end=""
+      data-read-state={
+        state === true ? "read" : state === false ? "unread" : "pending"
+      }
       onFocus={() => {
         const el = ref.current;
         if (!el || clipped) return;
@@ -338,6 +342,7 @@ export function ReadFirstButton({
   const delayMs = useContext(ReadFirstPressDelay);
   const read = useTextRead(textKey);
   const unread = needsRest || read === false;
+  const pending = !unread && textKey !== undefined && read === undefined;
   const readToken = unread ? "unread" : read === true ? "read" : "pending";
   const holdKey =
     textKey === undefined && !needsRest ? "" : `${textKey ?? ""}:${readToken}`;
@@ -360,7 +365,7 @@ export function ReadFirstButton({
       else if (textKey) showRest(textKey);
       return;
     }
-    if (textKey !== undefined && read === undefined) {
+    if (pending) {
       event.preventDefault();
       return;
     }
@@ -390,10 +395,11 @@ export function ReadFirstButton({
   return (
     <Button
       {...props}
-      className={cx(
-        className,
-        !unread && textKey !== undefined && read === undefined && css.pending,
-      )}
+      {...(pending && {
+        "aria-busy": true,
+        "aria-disabled": true,
+      })}
+      className={cx(className, pending && css.pending)}
       type={unread ? "button" : type}
       disabled={unread ? false : disabled}
       aria-label={unread ? undefined : ariaLabel}
