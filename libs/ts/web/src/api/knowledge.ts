@@ -3,7 +3,12 @@ import { z } from "zod";
 import type { Endpoint } from "./endpoint";
 import { knowledgeProposalReview, vendor } from "./decision-review";
 import { targetWrites } from "./inbox-decisions";
-import { asker, notMe, requestDetailResolution } from "./requests";
+import {
+  asker,
+  knowledgeErasure,
+  notMe,
+  requestDetailResolution,
+} from "./requests";
 
 const time = z.iso.datetime({ precision: 3 });
 
@@ -44,9 +49,36 @@ const named = z.object({
 const knowledgePutBack = z.object({
   change: z.enum(["restored", "taken_back"]),
   version: z.number().int().positive(),
+  from_version: z.number().int().positive(),
   by: named,
   at: time,
   line: z.string().optional(),
+});
+
+const knowledgeMarkRelayAgent = z.object({
+  id: z.string(),
+  name: z.string(),
+  vendor: vendor.optional(),
+});
+
+export const knowledgeMarkSummary = z.object({
+  by: named,
+  at: time,
+  own_party_mark: z.string().optional(),
+  relayed_by: knowledgeMarkRelayAgent.optional(),
+  not_me: notMe.optional(),
+});
+
+export const knowledgeFlag = z.object({
+  flag: z.string(),
+  count: z.number().int().nonnegative().optional(),
+  label: z.string(),
+});
+
+export const agentReads = z.object({
+  reads: z.number().int().nonnegative(),
+  tasks: z.number().int().nonnegative(),
+  days: z.number().int().nonnegative(),
 });
 
 /** Who wrote a version, who approved it and how. */
@@ -64,6 +96,7 @@ export const knowledgeProvenance = z.object({
   channel_code: z.string().nullable(),
   channel_values: z.record(z.string(), z.unknown()),
   mark: z.string().nullable(),
+  marked_up_to_date: knowledgeMarkSummary.optional(),
   put_back: knowledgePutBack.optional(),
   removed_by: named.optional(),
 });
@@ -75,6 +108,7 @@ const knowledgeEntry = z.object({
   moved_notice: z.string().optional(),
   id: z.string(),
   key: z.string(),
+  short_link: z.string().nullable().optional(),
   path: z.string(),
   name: z.string(),
   version: z.number().int().positive().nullable(),
@@ -85,9 +119,10 @@ const knowledgeEntry = z.object({
   provenance: knowledgeProvenance.nullable(),
   removed: z.object({ by: named, at: time }).nullable().optional(),
   linked_from: z.array(z.string()).optional(),
-  flags: z
-    .array(z.object({ flag: z.string(), count: z.number().int().optional() }))
-    .optional(),
+  flags: z.array(knowledgeFlag).optional(),
+  review_date: z.string().optional(),
+  can_mark: z.boolean().optional(),
+  agent_reads: agentReads.optional(),
 });
 
 const takenBackVersion = z.object({
@@ -100,6 +135,9 @@ const historyVersion = z.object({
   rule: z.boolean(),
   version: z.number().int().positive(),
   kind: versionKind,
+  erased: z
+    .object({ by: z.object({ name: z.string() }).optional(), at: z.string() })
+    .optional(),
   provenance: knowledgeProvenance,
   request_key: z.string().nullable(),
   not_me: notMe.nullable(),
@@ -314,6 +352,7 @@ export const proposeKnowledge = {
 
 const opList = z.array(z.object({ operation: z.string() }));
 const knowledgeProposal = z.object({
+  erased: knowledgeErasure.optional(),
   edited: z.boolean().optional(),
   taken_back_by: z.string().optional(),
   id: z.string(),
@@ -459,9 +498,66 @@ export const withdrawKnowledgeProposal = {
   ...meta,
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const upToDateExtraEntry = z.object({
+  entry: z.string().min(1),
+  version: z.number().int().positive(),
+});
+
+export const upToDateKnowledge = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/up-to-date",
+  input: scope.extend({
+    entry: z.string().min(1),
+    version: z.number().int().positive(),
+    entries: z.array(upToDateExtraEntry).optional(),
+  }),
+  answer: z.object({
+    outcome: z.enum(["done", "partly_done"]),
+    namespace_id: z.string(),
+    entries: z.array(
+      knowledgeEntry.extend({
+        cleared: z.array(z.string()),
+      }),
+    ),
+    refused: z.array(
+      z.object({
+        index: z.number().int().nonnegative(),
+        entry_id: z.string().optional(),
+        code: z.string(),
+        message: z.string(),
+      }),
+    ),
+  }),
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const reviewDateKnowledge = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/review-date",
+  input: scope.extend({
+    entry: z.string().min(1),
+    on: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/u)
+      .nullable(),
+  }),
+  answer: knowledgeEntry.extend({
+    outcome: z.literal("done"),
+    namespace_id: z.string(),
+  }),
+  ...meta,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
 export type KnowledgeListItem = z.output<typeof listItem>;
+export type KnowledgeFlag = z.output<typeof knowledgeFlag>;
+export type AgentReads = z.output<typeof agentReads>;
+export type KnowledgeMarkSummary = z.output<typeof knowledgeMarkSummary>;
 export type KnowledgeProvenance = z.output<typeof knowledgeProvenance>;
 export type KnowledgeEntry = z.output<typeof knowledgeEntry>;
+export type UpToDateKnowledgeResult = z.output<typeof upToDateKnowledge.answer>;
+export type ReviewDateKnowledgeResult = z.output<
+  typeof reviewDateKnowledge.answer
+>;
 export type KnowledgeVersionItem = z.output<typeof historyVersion>;
 export type KnowledgeWriteResult = z.output<typeof knowledgeWrite>;
 export type SpaceRequest = z.output<typeof spaceRequest>;

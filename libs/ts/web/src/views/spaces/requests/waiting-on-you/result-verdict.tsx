@@ -32,6 +32,7 @@ export type ResultVerdictForm = "changes" | "decline";
 
 interface ResultVerdictProps extends DialogPlacement {
   asker: string;
+  agentGone?: boolean;
   phone: boolean;
   stacked?: boolean;
   actionSize?: ButtonProps["size"];
@@ -48,6 +49,9 @@ interface ResultVerdictProps extends DialogPlacement {
   canAccept?: boolean;
   /** Key of the text marker that must be shown before Accept unlocks. */
   textKey?: string;
+  needsRest?: boolean;
+  restLabel?: string;
+  onShowRest?: () => void;
   /** The ID a typed reason is kept by across a reload. */
   keptAs?: string;
   /** Takes Accept’s place when accepting needs a fresh sign-in. */
@@ -76,6 +80,7 @@ interface ResultVerdictProps extends DialogPlacement {
 
 export function ResultVerdictActions({
   asker,
+  agentGone,
   phone,
   stacked,
   actionSize,
@@ -90,6 +95,9 @@ export function ResultVerdictActions({
   focused,
   canAccept = true,
   textKey,
+  needsRest,
+  restLabel,
+  onShowRest,
   keptAs,
   handoff,
   acceptLabel,
@@ -190,12 +198,25 @@ export function ResultVerdictActions({
           ),
           variant: "required",
           options: changeTags(t),
+          tagDisclosure: agentGone
+            ? t("web.requests.reasonForm.optionalLabel", {
+                label: t("web.requests.reasonForm.tag"),
+              })
+            : undefined,
           placeholder: t("web.requests.resultVerdict.ownWordsPlaceholder"),
-          hint: t("web.requests.decisionView.askerNextCall", {
-            asker: `\u2068${asker}\u2069`,
-          }),
+          hint:
+            agentGone || !focused || compactTaskKey
+              ? t(
+                  agentGone
+                    ? "web.requests.decisionView.askerGone"
+                    : "web.requests.decisionView.askerNextCall",
+                  {
+                    asker: `\u2068${asker}\u2069`,
+                  },
+                )
+              : undefined,
           submit: t(
-            compactTaskKey
+            compactTaskKey || agentGone
               ? "web.requests.resultVerdict.requestChanges"
               : "web.requests.resultVerdict.sendChanges",
           ),
@@ -317,6 +338,9 @@ export function ResultVerdictActions({
       {canAccept && (
         <ReadFirstButton
           textKey={textKey}
+          needsRest={needsRest}
+          restLabel={restLabel}
+          onShowRest={onShowRest}
           variant={alternate ? "secondary" : "primary"}
           size={size}
           density={actionDensity}

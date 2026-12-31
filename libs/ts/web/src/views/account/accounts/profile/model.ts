@@ -79,6 +79,7 @@ export type DeletionRefusalOrg = {
   id: string;
   slug: string;
   name: string;
+  only_member?: boolean;
 };
 
 export type DeletionRequestGroup = {
@@ -86,6 +87,24 @@ export type DeletionRequestGroup = {
   spaceName: string | null;
   count: number;
   recipient?: { id: string; username: string; name: string } | null;
+};
+
+export type DeletionPassingGoal = {
+  spaceId: string;
+  spaceName: string;
+  goalId: string;
+  key: string;
+  title: string;
+  recipient: { id: string; username: string; name: string };
+};
+
+export type DeletionSpaceOwner = {
+  spaceId: string;
+  spaceName: string;
+  private: boolean;
+  gainsAccess: boolean;
+  gainingOwnerIds: readonly string[];
+  owners: readonly { id: string; username: string; name: string }[];
 };
 
 export type DeleteAccount = {
@@ -110,6 +129,8 @@ export type DeleteAccount = {
     staysAsFormerMember?: boolean;
     passingRequests?: readonly DeletionRequestGroup[];
     withdrawnRequests?: readonly DeletionRequestGroup[];
+    passingGoals?: readonly DeletionPassingGoal[];
+    spaceOwners?: readonly DeletionSpaceOwner[];
     agents: readonly {
       id: string;
       name: string;
@@ -221,7 +242,8 @@ export type ProfileViewProps = ProfileState & {
   compact: boolean;
 };
 
-export type DownloadRefusal = "expired" | "refused" | "voided";
+export type DownloadRefusal =
+  "expired" | "refused" | "voided" | "voided_space_deleted";
 
 export function profileInitial(name: string) {
   return personInitials(name, 2) || "?";

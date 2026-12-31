@@ -95,6 +95,27 @@ async fn server_opens_blob_store_from_config() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn server_refuses_key_file_others_can_read() {
+    let mut fixture = Fixture::new().await;
+    let path = fixture.directory.path().join("keys");
+    fixture.config.storage.key_file = Some(path.clone());
+    fs::write(&path, b"private keys").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    let error = Server::builder(fixture.config.clone())
+        .build()
+        .await
+        .unwrap_err();
+    let message = format!("{error:#}");
+    assert!(
+        message.contains("could not open the local key file"),
+        "{message}"
+    );
+    assert!(message.contains(&path.display().to_string()), "{message}");
+    assert!(message.contains("0600"), "{message}");
+    fixture.close().await;
+}
+
 struct MissingKey(Arc<AtomicUsize>, &'static str);
 
 struct Message(&'static str, bool);

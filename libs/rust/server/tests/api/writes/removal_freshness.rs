@@ -1,9 +1,13 @@
-use lorebay_core::{AllowAll, AskControlOperation, ask_control_operation};
+use lorebay_core::{
+    AllowAll, AskControlOperation, AskHostRequest, HostRequestWords, HostTarget, KindFreshSignIn,
+    ask_control_operation, ask_request,
+};
 use lorebay_http::TargetNamespace;
 use sea_orm::DatabaseTransaction;
 
 use crate::auth_boundary::{SESSION_DEVICE, mounted_body, mounted_request};
-use crate::helpers::browser_session_with;
+use crate::helpers::{approval_of, browser_session_with};
+use crate::languages::HOST;
 
 use super::approval_erasure::admit_asking_agent;
 use super::*;
@@ -38,6 +42,69 @@ impl CallerPolicy for FreshRemovalPolicy {
     }
 }
 
+#[derive(Default)]
+struct FreshHostKind {
+    check: AtomicUsize,
+    effect: AtomicUsize,
+}
+
+impl HostRequestKind for FreshHostKind {
+    fn name(&self) -> &'static str {
+        "test.fresh_vendor"
+    }
+
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+
+    fn decisions(&self) -> Vec<KindDecision> {
+        approval_decisions()
+    }
+
+    fn approval_fresh_sign_in<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<KindFreshSignIn>>> {
+        let target = decision
+            .target
+            .map_or_else(String::new, |target| target.title.clone());
+        ready(Ok(Some(
+            KindFreshSignIn::builder()
+                .step("ref-step-fresh-vendor")
+                .target(target)
+                .build(),
+        )))
+        .boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<Refusal>>> {
+        self.check.fetch_add(1, Ordering::SeqCst);
+        ready(Ok(None)).boxed()
+    }
+
+    fn effect<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<()>> {
+        self.effect.fetch_add(1, Ordering::SeqCst);
+        ready(Ok(())).boxed()
+    }
+
+    fn route<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, anyhow::Result<Uuid>> {
+        ready(Ok(ask.sponsor)).boxed()
+    }
+}
+
 struct RemovalFixture {
     fixture: Fixture,
     internal: SocketAddr,
@@ -47,6 +114,7 @@ struct RemovalFixture {
     bob: String,
     ids: BTreeMap<String, String>,
     agent: Caller,
+    kind: Arc<FreshHostKind>,
 }
 
 #[tokio::test]
@@ -54,11 +122,13 @@ async fn approved_removal_requires_fresh_sign_in_before_any_change() {
     let test = setup().await;
     let path = test.ask("bob").await;
     let before = test.read(&path).await;
+    let approval = approval_of(&before).to_string();
+    let change = (path.as_str(), approval.as_str());
     let people = test.people().await;
     let key = Uuid::now_v7().to_string();
-    let stale = test.approve(&path, &test.alice, Some(&key), 403).await;
+    let stale = test.approve(change, &test.alice, Some(&key), 403).await;
     assert_eq!(stale["code"], "session.fresh_sign_in_required");
-    let missing = test.approve(&path, &test.alice, None, 422).await;
+    let missing = test.approve(change, &test.alice, None, 422).await;
     assert_eq!(missing["code"], "validation.failed");
     assert_eq!(missing["errors"][0]["field"], "Idempotency-Key");
     assert_eq!(missing["errors"][0]["code"], "required");
@@ -67,15 +137,15 @@ async fn approved_removal_requires_fresh_sign_in_before_any_change() {
     test.bob_access(StatusCode::OK).await;
     let fresh = browser_session_with(test.internal, "alice", stale["challenge"].as_str()).await;
     let wrong_key = Uuid::now_v7().to_string();
-    let refused = test.approve(&path, &fresh, Some(&wrong_key), 403).await;
+    let refused = test.approve(change, &fresh, Some(&wrong_key), 403).await;
     assert_eq!(refused["code"], "session.fresh_sign_in_required");
-    let done = test.approve(&path, &fresh, Some(&key), 200).await;
+    let done = test.approve(change, &fresh, Some(&key), 200).await;
     assert_eq!(done["status"], "resolved");
     assert_eq!(test.read(&path).await["status"], "resolved");
     assert_eq!(test.people().await["items"].as_array().unwrap().len(), 1);
     test.bob_access(StatusCode::NOT_FOUND).await;
     assert_eq!(
-        test.approve(&path, &test.alice, Some(&key), 200).await,
+        test.approve(change, &test.alice, Some(&key), 200).await,
         done
     );
     test.close().await;
@@ -86,6 +156,7 @@ async fn approved_removal_checks_lost_rights_before_freshness() {
     let test = setup().await;
     let path = test.ask("bob").await;
     let before = test.read(&path).await;
+    let approval = approval_of(&before).to_string();
     json_call(
         test.internal,
         (
@@ -97,10 +168,71 @@ async fn approved_removal_checks_lost_rights_before_freshness() {
         200,
     )
     .await;
-    let refusal = test.approve(&path, &test.alice, None, 403).await;
+    let refusal = test
+        .approve((&path, &approval), &test.alice, None, 403)
+        .await;
     assert_eq!(refusal["code"], "access.role_not_allowed");
     assert_eq!(test.read(&path).await, before);
     test.bob_access(StatusCode::OK).await;
+    test.close().await;
+}
+
+#[tokio::test]
+async fn host_kind_approval_takes_fresh_sign_in_and_replays_its_key() {
+    let test = setup().await;
+    let raised = test
+        .state
+        .library()
+        .run_write(async |write| {
+            ask_request(
+                write,
+                &test.agent,
+                AskHostRequest {
+                    kind: "test.fresh_vendor".into(),
+                    space: None,
+                    to: test.ids["alice"].clone(),
+                    target: Some(HostTarget {
+                        kind: "vendor".into(),
+                        id: "vendor-42".into(),
+                        title: "Vendor 42".into(),
+                    }),
+                    words: HostRequestWords::Approval {
+                        action: "Approve vendor 42".into(),
+                        values: Vec::new(),
+                        meanwhile: None,
+                    },
+                    task_id: None,
+                    blocking: Some(true),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let path = format!("/v1/namespaces/team/requests/{}", raised.request.details.id);
+    let before = test.read(&path).await;
+    assert_eq!(before["words"]["server_acted"], true);
+    let approval = approval_of(&before).to_string();
+    let asked = (path.as_str(), approval.as_str());
+    let key = Uuid::now_v7().to_string();
+    let stale = test.approve(asked, &test.alice, Some(&key), 403).await;
+    assert_eq!(stale["code"], "session.fresh_sign_in_required");
+    assert!(stale["challenge"].as_str().is_some());
+    assert_eq!(test.read(&path).await, before);
+    assert_eq!(test.kind.check.load(Ordering::SeqCst), 0);
+    assert_eq!(test.kind.effect.load(Ordering::SeqCst), 0);
+    let fresh = browser_session_with(test.internal, "alice", stale["challenge"].as_str()).await;
+    let done = test.approve(asked, &fresh, Some(&key), 200).await;
+    assert_eq!(done["status"], "resolved");
+    assert_eq!(test.read(&path).await["status"], "resolved");
+    assert_eq!(test.kind.check.load(Ordering::SeqCst), 1);
+    assert_eq!(test.kind.effect.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        test.approve(asked, &test.alice, Some(&key), 200).await,
+        done
+    );
+    assert_eq!(test.kind.check.load(Ordering::SeqCst), 1);
+    assert_eq!(test.kind.effect.load(Ordering::SeqCst), 1);
     test.close().await;
 }
 
@@ -108,9 +240,12 @@ async fn setup() -> RemovalFixture {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     let policy = Arc::new(FreshRemovalPolicy);
+    let kind = Arc::new(FreshHostKind::default());
     let (send, receive) = oneshot::channel();
     let (serving, (_, internal, _)) = serve(
         Server::builder(fixture.config.clone())
+            .catalogs(HOST)
+            .request_kinds(vec![kind.clone() as Arc<dyn HostRequestKind>])
             .caller_policy(policy.clone())
             .initialize(move |state| {
                 let _ = send.send(state.clone());
@@ -121,25 +256,7 @@ async fn setup() -> RemovalFixture {
     let state: AppState = receive.await.unwrap();
     let alice = create_person(internal, &state, "alice").await;
     let bob = create_person(internal, &state, "bob").await;
-    let people = json_call(
-        internal,
-        ("GET", "/v1/namespaces/team/people"),
-        &alice,
-        Value::Null,
-        200,
-    )
-    .await;
-    let ids = people["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|person| {
-            (
-                person["username"].as_str().unwrap().to_owned(),
-                person["id"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect();
+    let ids = people_ids(internal, &alice).await;
     let space = json_call(
         internal,
         ("POST", "/v1/namespaces/team/spaces"),
@@ -158,7 +275,30 @@ async fn setup() -> RemovalFixture {
         bob,
         ids,
         agent,
+        kind,
     }
+}
+
+async fn people_ids(internal: SocketAddr, bearer: &str) -> BTreeMap<String, String> {
+    let people = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team/people"),
+        bearer,
+        Value::Null,
+        200,
+    )
+    .await;
+    people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|person| {
+            (
+                person["username"].as_str().unwrap().to_owned(),
+                person["id"].as_str().unwrap().to_owned(),
+            )
+        })
+        .collect()
 }
 
 async fn asking_agent(state: &AppState, alice: &str, space: &str) -> Caller {
@@ -244,7 +384,13 @@ impl RemovalFixture {
         format!("/v1/namespaces/team/requests/{}", raised.request.details.id)
     }
 
-    async fn approve(&self, path: &str, bearer: &str, key: Option<&str>, status: u16) -> Value {
+    async fn approve(
+        &self,
+        (path, approval): (&str, &str),
+        bearer: &str,
+        key: Option<&str>,
+        status: u16,
+    ) -> Value {
         let mut headers = "Content-Type: application/json\r\n".to_owned();
         if let Some(key) = key {
             headers.push_str(&format!("Idempotency-Key: {key}\r\n"));
@@ -257,7 +403,7 @@ impl RemovalFixture {
                     &format!("{path}/approve"),
                     Some(bearer),
                     &headers,
-                    "{}",
+                    approval,
                 ),
             )
             .await,

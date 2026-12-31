@@ -86,6 +86,7 @@ export function SpaceMembersClient({
   connectCheck,
   rows,
   waiting,
+  waitingInbox,
   waitingIncomplete,
   query,
   add,
@@ -115,6 +116,7 @@ export function SpaceMembersClient({
   connectCheck: ConnectCheck;
   rows: readonly RosterPerson[];
   waiting?: readonly WaitingMemberItem[];
+  waitingInbox?: string;
   waitingIncomplete?: boolean;
   query: MembersQuery;
   add?: {
@@ -131,8 +133,9 @@ export function SpaceMembersClient({
   const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
-  const phone = usePhone();
+  const narrow = usePhone();
   const compact = useAppFrameCompact();
+  const phone = narrow || compact;
   const join = useSpaceJoin({
     namespace,
     space: {
@@ -947,6 +950,7 @@ export function SpaceMembersClient({
       workspaceDock={showPhoneAddDock}
       rows={rows}
       waiting={waiting}
+      waitingInbox={waitingInbox}
       waitingIncomplete={waitingIncomplete}
       address={membersAddress(shownQuery, { record })}
       dialog={targetGoneRefusal ? undefined : dialog}
@@ -997,6 +1001,7 @@ export function SpaceMembersClient({
       {showPhoneAddDock && (
         <PhoneWorkspaceFooter>
           <MembersAddDock
+            agent={onAgentsTab}
             label={
               onAgentsTab
                 ? t("web.spaceManage.members.addAgent")

@@ -47,27 +47,53 @@ export function useTaskActor(name: string) {
 export function Mark({
   name,
   bareName,
+  harness,
   size = "sm",
 }: {
   name: string;
   bareName?: string;
-  size?: "xs" | "sm" | "md" | "lg";
+  harness?: string;
+  size?: "xs" | "sm" | "md" | "lg" | "xl";
 }) {
   const actor = useTaskActor(name);
+  const isAgent = bareName !== undefined || actor?.agent;
   const initial = (
     Array.from(bareName ?? actor?.initials ?? name)[0] ?? ""
   ).toUpperCase();
-  return bareName !== undefined || actor?.agent ? (
+  const baseSize = size === "xl" ? "lg" : size;
+  const shape = isAgent ? (
     <Tile
-      size={size}
+      size={baseSize}
       letter={initial}
       tone={actorTints[actor?.tint ?? 1]}
+      className={
+        size === "lg" || size === "xl" ? css[`mark-${size}`] : undefined
+      }
       aria-hidden="true"
     />
   ) : (
-    <Avatar size={size} aria-hidden="true">
+    <Avatar
+      size={baseSize}
+      className={
+        size === "lg" || size === "xl" ? css[`mark-${size}`] : undefined
+      }
+      aria-hidden="true"
+    >
       <AvatarFallback>{initial}</AvatarFallback>
     </Avatar>
+  );
+  if (!harness || !isAgent) return shape;
+  return (
+    <span className={css.markWrap} data-size={size} aria-hidden="true">
+      {shape}
+      <span className={css.markBadge} data-size={size}>
+        <HarnessLogo
+          harness={harness}
+          namedBy={bareName ?? actor?.initials ?? name}
+          presentation="nested"
+        />
+      </span>
+    </span>
   );
 }
 
@@ -182,7 +208,7 @@ export function TaskStatus({
 }) {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
-  const long = scene.why.length > 160;
+  const long = !verdict && scene.why.length > 160;
   const line = useRef<HTMLDivElement>(null);
   const before = useRef({ scopeKey, why: scene.why, height: 0 });
 
@@ -228,16 +254,17 @@ export function TaskStatus({
         word={scene.word}
         tone={tints[scene.tone] ?? "quiet"}
         reason={
-          <span className={css.reasonWrap}>
+          <span className={verdict ? css.verdictLine : undefined}>
             <span
               className={css.why}
               data-clamped={(long && !open) || undefined}
             >
-              {scene.statusBy ? (
-                <Who name={scene.statusBy} words={verdict ?? scene.why} />
-              ) : (
-                scene.why
-              )}
+              {verdict ??
+                (scene.statusBy ? (
+                  <Who name={scene.statusBy} words={scene.why} />
+                ) : (
+                  scene.why
+                ))}
             </span>
             {long && (
               <button
@@ -293,11 +320,24 @@ export function TaskLink({
   href: address,
   onClick,
   render,
+  "aria-label": label,
+  "aria-labelledby": labelledBy,
   ...props
 }: LinkProps) {
   const scope = useContext(TaskNavigation);
-  if (!address)
-    return <Link {...props} render={render ?? <span />} onClick={onClick} />;
+  if (!address) {
+    return render ? (
+      <Link
+        {...props}
+        render={render}
+        onClick={onClick}
+        aria-label={label}
+        aria-labelledby={labelledBy}
+      />
+    ) : (
+      <Link {...props} render={<span />} onClick={onClick} />
+    );
+  }
   const href =
     scope &&
     allowedRouteHref(
@@ -313,6 +353,8 @@ export function TaskLink({
       {...props}
       render={render}
       href={href}
+      aria-label={label}
+      aria-labelledby={labelledBy}
       onClick={(event) => {
         onClick?.(event);
         followRouteLink(event, href, scope.navigation.onNavigate);

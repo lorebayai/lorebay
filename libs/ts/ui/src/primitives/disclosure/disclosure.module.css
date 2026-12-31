@@ -50,6 +50,7 @@
 }
 
 .trigger[data-variant="detail"] {
+  inline-size: 100%;
   min-block-size: var(--space-target-min);
   font: var(--type-body-sm);
 }

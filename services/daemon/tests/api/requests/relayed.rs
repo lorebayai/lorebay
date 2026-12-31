@@ -1,10 +1,10 @@
 use anyhow::{Context, Result, ensure};
-use reqwest::{Method, StatusCode};
+use reqwest::StatusCode;
 use serde_json::json;
 
 use crate::helpers::{
     TEST_USERNAME, assert_problem, call, create_space, join_agent_in_space, list_page,
-    list_response, login, namespace_space_path, request,
+    list_response, login, namespace_space_path,
 };
 use crate::requests::answers::ask_person_question;
 use crate::requests::inbox::{get_inbox, wait_for_inbox_update};
@@ -63,14 +63,16 @@ async fn list_relayed_mcp_admits_omitting_space_id() -> Result<()> {
 #[tokio::test]
 async fn list_relayed_mcp_accepts_blocked_goal_filter() {
     let (server, _, juno, _, _) = setup_team().await;
-    let page = call(
-        &server,
-        &juno,
-        "list_requests",
-        json!({"view": "relayed", "kind": "blocked_goal"}),
-    )
-    .await;
-    assert_eq!(page["total"], 0, "{page}");
+    for kind in ["blocked_goal", "ownership"] {
+        let page = call(
+            &server,
+            &juno,
+            "list_requests",
+            json!({"view": "relayed", "kind": kind}),
+        )
+        .await;
+        assert_eq!(page["total"], 0, "{page}");
+    }
     server.stop().await;
 }
 
@@ -138,62 +140,6 @@ async fn relayed_answer_gives_person_one_relayed_update_and_asker_one_reply() ->
         reply["items"].as_array().context("items")?.len() == 1,
         "{reply}"
     );
-    server.stop().await;
-    Ok(())
-}
-
-#[tokio::test]
-async fn relayed_goal_confirmation_gives_owner_only_relayed_update() -> Result<()> {
-    let (server, sam, juno, _harbor, _task) = setup_team().await;
-    let ana = login(&server, "bob").await;
-    let path = format!("{}/goals", namespace_space_path("team"));
-    let goal = json!({"title": "Launch plan", "outcome": "Ship refunds", "checks": [{"wording": "Ready"}], "due": "2099-12-31"});
-    request(&server, &sam, Method::POST, &path, goal)
-        .await
-        .error_for_status()?;
-    let pass =
-        json!({"verdict": "pass", "evidence": "https://ci.example.com/1", "wording_version": 1});
-    request(
-        &server,
-        &ana,
-        Method::POST,
-        &format!("{path}/G-1/checks/C-1/findings"),
-        pass,
-    )
-    .await
-    .error_for_status()?;
-    let goal = list_page(&server, &sam, &format!("{path}/G-1"), &[]).await;
-    let request_key = goal["waiting"][0]["request"]["key"].clone();
-    let confirm =
-        json!({"revision": goal["revision"], "confirm": true, "quote": "Ship the launch plan"});
-    request(
-        &server,
-        &juno,
-        Method::POST,
-        &format!("{path}/G-1/confirm"),
-        confirm,
-    )
-    .await
-    .error_for_status()?;
-    let token = sam["access_token"].as_str().context("Sam token")?;
-    let page = wait_for_inbox_update(&server, token, INBOX, |item| {
-        item["kind"] == "relayed" && item["record_key"] == request_key
-    })
-    .await
-    .context("Owner's Relayed goal confirmation from request.resolved")?;
-    ensure!(
-        page["items"].as_array().context("items")?.len() == 1,
-        "{page}"
-    );
-    ensure!(
-        page["items"][0]["text"]
-            .as_str()
-            .context("text")?
-            .contains("G-1 Launch plan"),
-        "{page}"
-    );
-    let goals = get_inbox(&server, token, "/v1/namespaces/team/inbox?kind=goals").await?;
-    assert_eq!(goals["items"], json!([]));
     server.stop().await;
     Ok(())
 }

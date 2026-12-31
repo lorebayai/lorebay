@@ -1,5 +1,6 @@
 import { useLocale } from "#translator";
 import { useMedia } from "@lorebay/ui/goal-live-road";
+import { routePath } from "../routes";
 import { settingsCompactViewport } from "../shell/settings-frame";
 import { profileInitial } from "../views/account/accounts/profile/model";
 import { digestTime } from "../views/catch-up/notifications/notification-settings/model";
@@ -31,10 +32,10 @@ import { activeWork } from "./people";
 import { sampleBases } from "./ways-in";
 import {
   changedEmail,
+  deletionRefusalSample,
   deletionSample,
   offeredZone,
   onlyOwnerOf,
-  onlyOwnerOrgs,
   ownerProfile,
   pendingEmail,
   profileAccount,
@@ -255,12 +256,14 @@ export function ProfileStory({
   settingsNavItems,
   pluginCommandsHref,
   downloadRefusal,
+  confirmBoth,
 }: {
   initial: ProfileScenario;
   released?: ReadonlySet<string>;
   settingsNavItems?: readonly NavEntry[];
   pluginCommandsHref?: string;
   downloadRefusal?: DownloadRefusal;
+  confirmBoth?: boolean;
 }) {
   const storyCompact = useMedia(settingsCompactViewport);
 
@@ -553,7 +556,14 @@ export function ProfileStory({
       />
     );
   if (scenario === "email-link" || scenario === "email-other-link") {
-    if (firstEmailConfirmed) return <EmailChangeConfirmedView />;
+    if (firstEmailConfirmed)
+      return (
+        <EmailChangeConfirmedView
+          confirmBoth
+          continueHref={routePath("settings_profile")}
+          signedIn
+        />
+      );
     return (
       <ConfirmEmailLinkView
         kind="email_change"
@@ -625,6 +635,7 @@ export function ProfileStory({
 
             account={account}
             emailChange={emailChange}
+            confirmBoth={confirmBoth}
             panel={panel}
             initialDraft={initialDraft}
             save={save}
@@ -642,11 +653,11 @@ export function ProfileStory({
             downloadRefusal={downloadRefusal}
             deletionRefusal={
               scenario === "only-owner"
-                ? "The server’s rule holds back account deletion."
+                ? deletionRefusalSample.sentence
                 : undefined
             }
             deletionRefusalOrgs={
-              scenario === "only-owner" ? onlyOwnerOrgs : undefined
+              scenario === "only-owner" ? deletionRefusalSample.orgs : undefined
             }
             deletion={deletion}
             deleting={deleting}
@@ -813,15 +824,11 @@ export function NotificationSettingsStory({
       phoneNotificationsSummary={
         ready
           ? [
-              preferences.requestEmails
-                ? "Waiting on you"
-                : "Request emails off",
+              preferences.requestEmails ? "Requests" : "Requests off",
               preferences.digest.enabled
                 ? (preferences.digest.frequency === "weekly"
-                    ? "weekly"
-                    : "daily") +
-                  " summary email at " +
-                  digestTime(preferences.digest.time, locale)
+                    ? "Weekly "
+                    : "Daily ") + digestTime(preferences.digest.time, locale)
                 : "Summary email off",
             ].join(" · ")
           : undefined

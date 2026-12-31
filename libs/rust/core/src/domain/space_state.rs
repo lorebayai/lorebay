@@ -324,6 +324,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | CreateAccount
         | AddRun
         | CreateAgentSignIn
+        | CreateToken
+        | RevokeToken
         | CreateCliSignIn
         | DeleteCliSignIn
         | CreateExport
@@ -359,12 +361,13 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ChangeHomePins
         | ChangeHomeTemplate
         | CreateHomeLayout
+        | RecordSuggestionPickup
         | HideHomeSuggestion
         | RestoreHomeLayout
         | MarkUnusedAgentSignIn
         | RemovePerson
         | RestoreSpace => ArchiveRule::Through,
-        DeleteSpace | RecordRequestPickup => ArchiveRule::Allowed,
+        DeleteSpace | RecordKeyOutcome | RecordRequestPickup => ArchiveRule::Allowed,
         // The tenant cap governs archived memberships because the effective Owner can restore.
         ChangeSpaceRoleCap => ArchiveRule::Allowed,
         DeleteFile | EraseKnowledge | RemoveComment => ArchiveRule::OwnerOnly,
@@ -374,20 +377,32 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => ArchiveRule::Private,
-        AcceptTask
+        CorrectSuggestion
+        | ReadBackSuggestion
+        | SuggestGoal
+        | SuggestTask
+        | WithdrawSuggestion
+        | AddressSuggestion
+        | DeclineSuggestion
+        | AcceptTask
         | AddCheckpoint
         | AddComment
         | AddPin
         | ChangeGoal
+        | MakeGoalStanding
         | ChangeGoalGates
         | ChangeGoalHealth
+        | AddGoalPeriods
         | DropGoal
         | ApproveGoal
         | DeclineGoal
         | ProposeGoal
         | ProposeGoalChange
         | ConfirmGoal
+        | AckGoal
         | AnswerGoal
+        | AcceptGoal
+        | OfferGoal
         | BlockGoal
         | NotYetGoal
         | AddFinding
@@ -420,6 +435,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | CancelTask
         | ChangeAccountStop
         | ChangeKnowledgeEntry
+        | AttachKnowledge
         | ChangeLapsedClaims
         | ChangeMember
         | ChangeQuietFlags
@@ -445,6 +461,8 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | JoinSpaceAsOwner
         | LeaveSpace
         | LinkFile
+        | ReportFile
+        | WithdrawReport
         | OkAgent
         | PassPersonRequest
         | HandOffRequest
@@ -518,6 +536,8 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | CreateAccount
         | AddRun
         | CreateAgentSignIn
+        | CreateToken
+        | RevokeToken
         | CreateCliSignIn
         | DeleteCliSignIn
         | CreateConfirmLink
@@ -552,6 +572,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ChangeHomePins
         | ChangeHomeTemplate
         | CreateHomeLayout
+        | RecordSuggestionPickup
         | HideHomeSuggestion
         | RestoreHomeLayout
         | MarkUnusedAgentSignIn
@@ -572,21 +593,33 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => HoldRule::Private,
-        AcceptTask
+        CorrectSuggestion
+        | ReadBackSuggestion
+        | SuggestGoal
+        | SuggestTask
+        | WithdrawSuggestion
+        | AddressSuggestion
+        | DeclineSuggestion
+        | AcceptTask
         | AddCheckpoint
         | AddComment
         | AddMember
         | AddPin
         | ChangeGoal
+        | MakeGoalStanding
         | ChangeGoalGates
         | ChangeGoalHealth
+        | AddGoalPeriods
         | DropGoal
         | ApproveGoal
         | DeclineGoal
         | ProposeGoal
         | ProposeGoalChange
         | ConfirmGoal
+        | AckGoal
         | AnswerGoal
+        | AcceptGoal
+        | OfferGoal
         | BlockGoal
         | NotYetGoal
         | AddFinding
@@ -610,6 +643,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | CancelTask
         | ChangeAccountStop
         | ChangeKnowledgeEntry
+        | AttachKnowledge
         | ChangeLapsedClaims
         | ChangeMember
         | ChangeQuietFlags
@@ -635,12 +669,15 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | JoinSpaceAsOwner
         | LeaveSpace
         | LinkFile
+        | ReportFile
+        | WithdrawReport
         | MovePin
         | OkAgent
         | PassPersonRequest
         | HandOffRequest
         | ReassignRequest
         | ViewKnowledge
+        | RecordKeyOutcome
         | RecordRequestPickup
         | MarkRequestOpened
         | CreateStepUp

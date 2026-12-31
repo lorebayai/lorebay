@@ -335,7 +335,7 @@ fn narrow_one_of(schema: &mut RefOr<Schema>, index: usize) {
     }
 }
 
-fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
+pub(crate) fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
     match path {
         "/v1/namespaces/{namespace}/preview-grants"
         | "/v1/namespaces/{namespace}/preview-grants/renewals" => &["web_api", "previews"],
@@ -344,21 +344,7 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/spaces/{space}/changes" => &["web_api", "live"],
         "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/viewers"
         | "/v1/namespaces/{namespace}/spaces/{space}/viewers" => &["web_api", "presence"],
-        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments"
-        | "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}/text"
-        | "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}"
-        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments"
-        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}/text"
-        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}"
-        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments"
-        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}/text"
-        | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}"
-        | "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments"
-        | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"
-        | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text"
-        | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}" => {
-            &["web_api", "comments"]
-        }
+        path if is_comment_path(path) => &["web_api", "comments"],
         "/v1/namespaces/{namespace}/spaces/{space}/pins"
         | "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}"
         | "/v1/namespaces/{namespace}/spaces/{space}/pins/{record}/move" => &["web_api", "pins"],
@@ -370,6 +356,8 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         "/v1/namespaces/{namespace}/links/{token}" => &["web_api", "short_links"],
         "/v1/namespaces/{namespace}/step-ups" => &["web_api", "step_up"],
         "/v1/namespaces/{namespace}/sign-ins" if method == "post" => &["oauth"],
+        "/v1/namespaces/{namespace}/tokens" if method == "post" => &["web_api", "tokens"],
+        "/v1/namespaces/{namespace}/tokens/{token}/revoke" => &["web_api", "tokens"],
         "/v1/namespaces/{namespace}/audit-events" => &["web_api", "audit_log"],
         "/v1/namespaces/{namespace}/inbox"
         | "/v1/namespaces/{namespace}/inbox/{update}"
@@ -392,6 +380,25 @@ fn core_surfaces(path: &str, method: &str) -> &'static [&'static str] {
         | "/v1/namespaces/{namespace}/spaces/{space}/template" => &["web_api", "overview"],
         _ => &["web_api"],
     }
+}
+
+fn is_comment_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments"
+            | "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}/text"
+            | "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/comments/{comment}"
+            | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments"
+            | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}/text"
+            | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{key}/comments/{comment}"
+            | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments"
+            | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}/text"
+            | "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/comments/{comment}"
+            | "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/comments"
+            | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments"
+            | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}/text"
+            | "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/comments/{comment}"
+    )
 }
 
 fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {

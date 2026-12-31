@@ -9,6 +9,7 @@ import {
   PhoneWorkspaceFooter,
 } from "../../../../shell/app-frame";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { copyText } from "../../../../shell/copy-text";
 import {
   allowedRouteHref,
   isPlainLinkClick,
@@ -25,6 +26,7 @@ import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-pres
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 
 import { Button } from "@lorebay/ui/button";
+import { Cover, type CoverHue } from "@lorebay/ui/cover";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { DiffView } from "@lorebay/ui/diff-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
@@ -33,12 +35,17 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
-import { LtrValue } from "@lorebay/ui/ltr-value";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { Notice, type NoticeProps } from "@lorebay/ui/notice";
+import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
+import { SheetBand } from "@lorebay/ui/sheet-band";
+import { Switch, SwitchThumb } from "@lorebay/ui/switch";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Agent,
   Dock,
@@ -47,14 +54,7 @@ import {
   Row,
   RowGroup,
 } from "@lorebay/ui/space-list";
-import {
-  ArrowLeft,
-  ChevronDown,
-  Ellipsis,
-  FileText,
-  Link2,
-  X,
-} from "lucide-react";
+import { ChevronDown, Clock, Ellipsis, Link2, X } from "lucide-react";
 import {
   useContext,
   useId,
@@ -64,7 +64,11 @@ import {
   type ReactNode,
 } from "react";
 import { channelArguments, type ProvenanceChannel } from "../library/channel";
-import type { Entry, KnowledgeFolderOption } from "../library/model";
+import {
+  folderHue,
+  type Entry,
+  type KnowledgeFolderOption,
+} from "../library/model";
 import {
   draftChanges,
   hasDraftChanges,
@@ -85,7 +89,7 @@ export interface EntryVersion {
   takenBack?: { version: number; person: string };
   mayTakeBack?: boolean;
   /** Who wrote an approved version; unset when no one did. */
-  writer?: { name: string; forWhom?: string };
+  writer?: { name: string; forWhom?: string; harness?: string };
   /** How an approval was given; unset when unknown. */
   channel?: ProvenanceChannel;
   ownParty?: string;
@@ -130,9 +134,11 @@ function versionWords(t: Translate, revision: EntryVersion) {
         ...writerWords,
       });
     case "erased":
-      return t("web.library.history.erasedBy", {
-        person: isolate(revision.person),
-      });
+      return revision.person
+        ? t("web.library.history.erasedBy", {
+            person: isolate(revision.person),
+          })
+        : t("web.library.history.statusErased");
     case "written":
       return t("web.library.history.written");
     default:
@@ -223,7 +229,7 @@ export function EntryHistoryActions({
         <Button
           className={className}
           size={size}
-          variant={asProposal ? "secondary" : "primary"}
+          variant="secondary"
           data-confirm="restore"
           disabled={disabled}
           onClick={() => {
@@ -232,7 +238,7 @@ export function EntryHistoryActions({
         >
           {asProposal
             ? t("web.library.history.proposeRestore")
-            : t("web.library.history.restore")}
+            : t("web.library.history.useVersionAgain")}
         </Button>
       )}
       {takeBack && (
@@ -269,8 +275,11 @@ export function EntryHistoryActions({
 
 export type EntryHistoryProps = SceneNavigation & {
   entry: Entry;
+  hue?: CoverHue;
   versions: readonly EntryVersion[];
+  currentVersion: number | undefined;
   selected: number;
+  initialStep?: "list" | "detail";
   phone: boolean;
   canRestore: boolean;
   asProposal: boolean;
@@ -286,8 +295,11 @@ export type EntryHistoryProps = SceneNavigation & {
 
 export function EntryHistory({
   entry,
+  hue: hueProp,
   versions,
+  currentVersion,
   selected,
+  initialStep = "list",
   phone,
   canRestore,
   asProposal,
@@ -302,15 +314,56 @@ export function EntryHistory({
   ...scope
 }: EntryHistoryProps) {
   const t = useTranslations();
-  const format = useFormats();
   const frameBase = useContext(FrameWebBase);
   const webBase = scope.webBase ?? frameBase;
+  const [compareNow, setCompareNow] = useState(true);
+  const [comparePrevious, setComparePrevious] = useState(false);
+  const [phoneStep, setPhoneStep] = useState<"list" | "detail">(initialStep);
+  const [copiedLink, setCopiedLink] = useState<"copied" | "failed" | null>(
+    null,
+  );
+  const [manualCopy, setManualCopy] = useState<string>();
+  const [seenSelected, setSeenSelected] = useState(selected);
+  const [seenInitialStep, setSeenInitialStep] = useState(initialStep);
+  if (selected !== seenSelected || initialStep !== seenInitialStep) {
+    const initialChanged = initialStep !== seenInitialStep;
+    const selectedChanged = selected !== seenSelected;
+    setSeenSelected(selected);
+    setSeenInitialStep(initialStep);
+    if (initialChanged) setPhoneStep(initialStep);
+    else if (selectedChanged && initialStep === "detail")
+      setPhoneStep("detail");
+    if (selectedChanged) {
+      setComparePrevious(false);
+      setCopiedLink(null);
+      setManualCopy(undefined);
+    }
+  }
+  const columnRef = useRef<HTMLElement>(null);
+  const paperRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!phone && columnRef.current)
+      return observeBlockScrollEdges(columnRef.current);
+  }, [phone]);
+  useLayoutEffect(() => {
+    if (!phone && paperRef.current)
+      return observeBlockScrollEdges(paperRef.current);
+  }, [phone, selected]);
   if (!entry.id || !knowledgeAddress({ ...scope, webBase }))
     return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
   const canWrite = scope.navigation.permissions?.has("write_content") === true;
   const chosen = versions.find(({ n }) => n === selected) ?? versions[0];
   const chosenDraft = chosen?.kind === "erased" ? undefined : chosen?.draft;
-  const current = versions.find(({ kind }) => kind !== "erased");
+  const current = versions.find(({ n }) => n === currentVersion);
+  const isNow = Boolean(chosen && current && chosen.n === current.n);
+  const canCompareNow = Boolean(
+    chosen &&
+    !isNow &&
+    chosen.kind !== "erased" &&
+    chosen.kind !== "removed" &&
+    chosenDraft &&
+    current?.draft,
+  );
   const prior =
     chosenDraft &&
     chosen &&
@@ -326,222 +379,439 @@ export function EntryHistory({
     approval.forWhom?.name === chosen.person
       ? approval.harness?.trim()
       : undefined;
-  const size = phone ? "touch" : "lg";
-  const rows = (
-    <RowGroup>
-      {versions.map((item) => (
-        <Row
-          key={item.n}
-          leading={<Icon icon={FileText} />}
-          title={t("web.library.history.versionShort", { version: item.n })}
-          reason={
-            <>
-              {versionRowWords(t, item)}{" "}
-              <span className={css.historyDate}>
-                · <LtrValue>{item.date}</LtrValue>
-              </span>
-            </>
-          }
-          wholeReason
-          status={
-            item.kind === "removed"
-              ? t("web.library.history.statusRemoved")
-              : item.kind === "erased"
-                ? t("web.library.history.statusErased")
-                : item.n === current?.n
-                  ? t("web.library.history.statusCurrent")
-                  : undefined
-          }
-          selected={item.n === chosen?.n}
-          onOpen={() => {
-            onSelect(item.n);
-          }}
-        />
-      ))}
-    </RowGroup>
+  const hue = hueProp ?? folderHue(entry.canonicalPath?.[0] ?? "");
+  const actions = historyActionsFor(
+    chosen,
+    current?.n,
+    canRestore && canWrite,
+    canVoid,
   );
+  const renderBylineAvatar = (item: EntryVersion) =>
+    item.writer &&
+    item.writer.forWhom &&
+    item.writer.name === item.person &&
+    item.kind === "written" ? (
+      <Agent name={item.writer.name} harness={item.writer.harness} />
+    ) : (
+      <Face name={item.person} />
+    );
+  const renderRowAvatar = (item: EntryVersion) =>
+    item.writer?.forWhom &&
+    item.kind !== "erased" &&
+    item.kind !== "removed" &&
+    item.kind !== "restored" ? (
+      <Agent name={item.writer.name} harness={item.writer.harness} />
+    ) : (
+      <Face name={item.person} />
+    );
+  const rows = (
+    <ul className={css.versionList}>
+      {versions.map((item) => {
+        const status =
+          item.kind === "removed"
+            ? t("web.library.history.statusRemoved")
+            : item.kind === "erased"
+              ? t("web.library.history.statusErased")
+              : item.n === current?.n
+                ? t("web.library.history.statusCurrent")
+                : undefined;
+        const active = !phone && item.n === chosen?.n;
+        return (
+          <li key={item.n}>
+            <button
+              type="button"
+              className={css.versionRow}
+              data-selected={active || undefined}
+              aria-current={active ? "true" : undefined}
+              onClick={() => {
+                onSelect(item.n);
+                setComparePrevious(false);
+                if (phone) setPhoneStep("detail");
+              }}
+            >
+              {phone ? renderRowAvatar(item) : <Icon icon={Clock} size="sm" />}
+              <span className={css.versionDate}>{item.date}</span>
+              <VisuallyHidden>
+                {t("web.library.history.versionShort", { version: item.n })}
+              </VisuallyHidden>
+              {status && <span className={css.versionStatus}>{status}</span>}
+              {!phone && (
+                <span className={css.versionActor}>
+                  {renderRowAvatar(item)}
+                </span>
+              )}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+  const showDiffVsNow = canCompareNow && compareNow && !comparePrevious;
+  const showDiffVsPrior = Boolean(
+    chosenDraft &&
+    chosen?.kind !== "removed" &&
+    prior?.draft &&
+    comparePrevious,
+  );
+  const diffBefore = showDiffVsNow
+    ? chosenDraft
+    : showDiffVsPrior
+      ? prior?.draft
+      : undefined;
+  const diffAfter = showDiffVsNow
+    ? current?.draft
+    : showDiffVsPrior
+      ? chosenDraft
+      : undefined;
+  const diffContent =
+    chosenDraft &&
+    (chosen?.kind === "removed" ? (
+      <p>
+        {t.rich("web.library.history.leftFolder", {
+          folder: chosenDraft.folder,
+          value: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
+    ) : diffBefore && diffAfter ? (
+      <DiffView
+        path={diffAfter.folder}
+        title={diffAfter.name}
+        entries={entryLinks}
+        header="legend"
+        inlineSummary
+        surface="embedded"
+        context="full"
+        changes={[
+          {
+            byline: null,
+            summary: { before: diffBefore.summary, after: diffAfter.summary },
+            body: { before: diffBefore.body, after: diffAfter.body },
+          },
+        ]}
+      />
+    ) : (
+      <MarkdownView markdown={chosenDraft.body} entries={entryLinks} />
+    ));
+
+  if (phone && phoneStep === "list") {
+    return (
+      <section
+        className={css.page}
+        data-workflow="history"
+        data-phone=""
+        data-step="list"
+      >
+        <Cover
+          title={
+            entry.removed
+              ? t("web.library.history.removedEntry")
+              : t("web.library.history.versionsTitle")
+          }
+          hue={hue}
+          variant="entry"
+          phoneBack={entry.removed ? undefined : { label: entry.name, onBack }}
+        />
+        <div className={css.historyListBody}>{rows}</div>
+      </section>
+    );
+  }
+
   return (
     <section
       className={css.page}
       data-workflow="history"
       data-phone={phone || undefined}
+      data-step={phone ? "detail" : undefined}
     >
-      {!entry.removed && (
-        <Button
-          className={css.historyBack}
-          variant="ghost"
-          size={size}
-          leadingIcon={ArrowLeft}
-          onClick={onBack}
-        >
-          {t("web.library.history.backToEntry")}
-        </Button>
-      )}
-      {(phone || entry.removed) && (
-        <div className={css.historyHeading}>
-          {phone && (
-            <h2 className={css.historyTitle}>
-              {entry.removed
-                ? t("web.library.history.removedEntry")
-                : t("web.library.history.title")}
-            </h2>
-          )}
-          {entry.removed && (
-            <p className={css.byline}>
-              {t.rich("web.library.history.removedBy", {
-                name: entry.removed.name,
-                date: entry.removed.date,
-                person: (chunks) => (
-                  <>
-                    <Face name={entry.removed?.name ?? ""} />{" "}
-                    <bdi>{chunks}</bdi>
-                  </>
-                ),
-                when: (chunks) => <span>{chunks}</span>,
-              })}
+      {!phone && (
+        <aside ref={columnRef} className={css.historyColumn} data-column="">
+          <div className={css.historyColumnHead}>
+            <h2 className={css.historyEntryTitle}>{entry.name}</h2>
+            <p className={css.historyGroupLabel}>
+              {t("web.library.history.versionsTitle")}
             </p>
-          )}
-        </div>
+          </div>
+          {rows}
+        </aside>
       )}
-      <div className={css.history}>
-        {phone ? (
-          <EntryFold
-            title={t("web.library.history.versionOf", {
-              version: chosen?.n ?? selected,
-              total: format.number(versions.length),
-            })}
+      {chosen && (
+        <div className={css.historyPane}>
+          <Cover
+            title={chosen.date}
+            hue={hue}
+            variant="entry"
+            phoneBack={
+              phone
+                ? {
+                    label: t("web.library.history.versionsTitle"),
+                    onBack: () => {
+                      setPhoneStep("list");
+                    },
+                  }
+                : undefined
+            }
           >
-            {rows}
-          </EntryFold>
-        ) : (
-          rows
-        )}
-        {chosen && (
+            <div className={css.coverControls}>
+              {!phone && canCompareNow && (
+                <label className={css.compareToggle}>
+                  <span>{t("web.library.history.showDiffNow")}</span>
+                  <Switch
+                    checked={compareNow && !comparePrevious}
+                    onCheckedChange={(checked) => {
+                      setCompareNow(checked);
+                      if (checked) setComparePrevious(false);
+                    }}
+                  >
+                    <SwitchThumb />
+                  </Switch>
+                </label>
+              )}
+              <Menu presentation={phone ? "sheet" : "popover"}>
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      className={css.coverIcon}
+                      icon={Ellipsis}
+                      label={t("web.library.history.versionActionsLabel")}
+                    />
+                  }
+                />
+                <MenuContent>
+                  <MenuItem
+                    onSelect={() => {
+                      const url = new URL(window.location.href);
+                      url.searchParams.set("r", String(chosen.n));
+                      const href = url.href;
+                      void copyText(href).then(
+                        () => {
+                          setManualCopy(undefined);
+                          setCopiedLink("copied");
+                        },
+                        () => {
+                          setManualCopy(href);
+                          setCopiedLink("failed");
+                        },
+                      );
+                    }}
+                  >
+                    {t("web.library.history.copyLink")}
+                  </MenuItem>
+                  {canWrite && canErase && chosenDraft && (
+                    <MenuItem
+                      disabled={eraseDisabled}
+                      onSelect={() => {
+                        onDialog("erase-version");
+                      }}
+                    >
+                      {t("web.library.history.eraseVersionForGood")}
+                    </MenuItem>
+                  )}
+                </MenuContent>
+              </Menu>
+            </div>
+          </Cover>
           <section
+            ref={paperRef}
             className={css.historyPaper}
             aria-label={t("web.library.history.versionDetailsLabel", {
               version: chosen.n,
             })}
           >
-            <div className={css.versionByline}>
-              <div className={css.versionIdentity}>
-                <Face name={chosen.person} />
-                <div>
-                  <strong>{chosen.person}</strong>
+            <div className={css.historyMain}>
+              <div className={css.versionByline}>
+                <div className={css.versionIdentity}>
+                  {renderBylineAvatar(chosen)}
+                  <div>
+                    <strong>{chosen.person}</strong>
+                    <p>{versionWords(t, chosen)}</p>
+                  </div>
+                </div>
+              </div>
+              {copiedLink && (
+                <>
+                  <Notice
+                    tone={copiedLink === "copied" ? "success" : "warning"}
+                    role="status"
+                  >
+                    {copiedLink === "copied"
+                      ? t("web.library.view.linkCopied")
+                      : t("web.library.view.copyLinkManually")}
+                  </Notice>
+                  {manualCopy && (
+                    <ManualCopy
+                      value={manualCopy}
+                      label={t("web.library.view.linkLabel")}
+                    />
+                  )}
+                </>
+              )}
+              {entry.removed && (
+                <p className={css.byline}>
+                  {t.rich("web.library.history.removedBy", {
+                    name: entry.removed.name,
+                    date: entry.removed.date,
+                    person: (chunks) => (
+                      <>
+                        <Face name={entry.removed?.name ?? ""} />{" "}
+                        <bdi>{chunks}</bdi>
+                      </>
+                    ),
+                    when: (chunks) => <span>{chunks}</span>,
+                  })}
+                </p>
+              )}
+              {chosen.kind !== "erased" && chosen.ownParty && (
+                <p>{chosen.ownParty}</p>
+              )}
+              {chosen.kind !== "erased" && chosen.relayedBy && chosen.reply && (
+                <div className={css.relayProof}>
+                  <Agent
+                    name={chosen.relayedBy}
+                    label
+                    labelContent={
+                      relayTool
+                        ? t.rich("web.library.history.relayedReplyFrom", {
+                            agent: chosen.relayedBy,
+                            tool: relayTool,
+                            who: (chunks) => <bdi>{chunks}</bdi>,
+                            from: (chunks) => <bdi>{chunks}</bdi>,
+                          })
+                        : t.rich("web.library.history.relayedReply", {
+                            agent: chosen.relayedBy,
+                            who: (chunks) => <bdi>{chunks}</bdi>,
+                          })
+                    }
+                  />
+                  <q>{chosen.reply}</q>
+                </div>
+              )}
+              {phone && (showDiffVsNow || showDiffVsPrior) ? (
+                <SheetBand>{diffContent}</SheetBand>
+              ) : (
+                diffContent
+              )}
+              {actions && !phone && (
+                <div className={css.restoreRow}>
+                  {actions.restore && (
+                    <Button
+                      size="lg"
+                      variant="secondary"
+                      data-confirm="restore"
+                      disabled={disabled}
+                      onClick={() => {
+                        onDialog("restore");
+                      }}
+                    >
+                      {asProposal
+                        ? t("web.library.history.proposeRestore")
+                        : t("web.library.history.useVersionAgain")}
+                    </Button>
+                  )}
+                  {actions.takeBack && (
+                    <Button
+                      size="lg"
+                      variant="secondary"
+                      data-confirm="not-me"
+                      onClick={() => {
+                        onDialog("not-me");
+                      }}
+                    >
+                      {t("web.library.history.notMe")}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+            <aside className={css.historySide}>
+              <div className={css.historyDetailsFold}>
+                <EntryFold title={t("web.library.history.details")}>
+                  <div className={css.historyDetails}>
+                    <p>
+                      {t("web.library.history.versionShort", {
+                        version: chosen.n,
+                      })}{" "}
+                      · {versionRowWords(t, chosen)} ·{" "}
+                      <span>{chosen.date}</span>
+                    </p>
+                    {phone && canCompareNow && (
+                      <label className={css.compareToggleInline}>
+                        <Switch
+                          checked={compareNow && !comparePrevious}
+                          onCheckedChange={(checked) => {
+                            setCompareNow(checked);
+                            if (checked) setComparePrevious(false);
+                          }}
+                        >
+                          <SwitchThumb />
+                        </Switch>
+                        <span>{t("web.library.history.showDiffNow")}</span>
+                      </label>
+                    )}
+                    {chosenDraft &&
+                      chosen.kind !== "removed" &&
+                      prior?.draft && (
+                        <label className={css.compareToggleInline}>
+                          <Switch
+                            checked={comparePrevious}
+                            onCheckedChange={(checked) => {
+                              setComparePrevious(checked);
+                            }}
+                          >
+                            <SwitchThumb />
+                          </Switch>
+                          <span>
+                            {t("web.library.history.comparePrevious")}
+                          </span>
+                        </label>
+                      )}
+                  </div>
+                </EntryFold>
+              </div>
+              <div className={css.historyDetailsOpen}>
+                <h2 className={css.historySideTitle}>
+                  {t("web.library.history.details")}
+                </h2>
+                <div className={css.historyDetails}>
                   <p>
                     {t("web.library.history.versionShort", {
                       version: chosen.n,
-                    })}{" "}
-                    · {versionWords(t, chosen)} · <span>{chosen.date}</span>
+                    })}
                   </p>
-                </div>
-              </div>
-              <div className={css.versionControls}>
-                {!phone && (
-                  <EntryHistoryActions
-                    {...historyActionsFor(
-                      chosen,
-                      current?.n,
-                      canRestore && canWrite,
-                      canVoid,
-                    )}
-                    phone={false}
-                    {...{ asProposal, disabled, onDialog }}
-                  />
-                )}
-                {canWrite && canErase && chosenDraft && (
-                  <Menu presentation={phone ? "sheet" : "popover"}>
-                    <MenuTrigger
-                      render={
-                        <IconButton
-                          icon={Ellipsis}
-                          label={t("web.library.history.versionActionsLabel")}
-                        />
-                      }
-                    />
-                    <MenuContent>
-                      <MenuItem
-                        disabled={eraseDisabled}
-                        onSelect={() => {
-                          onDialog("erase-version");
+                  {chosenDraft && chosen.kind !== "removed" && prior?.draft && (
+                    <label className={css.compareToggleInline}>
+                      <Switch
+                        checked={comparePrevious}
+                        onCheckedChange={(checked) => {
+                          setComparePrevious(checked);
                         }}
                       >
-                        {t("web.library.history.eraseVersionForGood")}
-                      </MenuItem>
-                    </MenuContent>
-                  </Menu>
-                )}
+                        <SwitchThumb />
+                      </Switch>
+                      <span>{t("web.library.history.comparePrevious")}</span>
+                    </label>
+                  )}
+                </div>
               </div>
-            </div>
-            {chosen.kind !== "erased" && chosen.ownParty && (
-              <p>{chosen.ownParty}</p>
-            )}
-            {chosen.kind !== "erased" && chosen.relayedBy && chosen.reply && (
-              <div className={css.relayProof}>
-                <Agent
-                  name={chosen.relayedBy}
-                  label
-                  labelContent={
-                    relayTool
-                      ? t.rich("web.library.history.relayedReplyFrom", {
-                          agent: chosen.relayedBy,
-                          tool: relayTool,
-                          who: (chunks) => <bdi>{chunks}</bdi>,
-                          from: (chunks) => <bdi>{chunks}</bdi>,
-                        })
-                      : t.rich("web.library.history.relayedReply", {
-                          agent: chosen.relayedBy,
-                          who: (chunks) => <bdi>{chunks}</bdi>,
-                        })
-                  }
-                />
-                <q>{chosen.reply}</q>
-              </div>
-            )}
-            {chosenDraft &&
-              (chosen.kind === "removed" ? (
-                <p>
-                  {t.rich("web.library.history.leftFolder", {
-                    folder: chosenDraft.folder,
-                    value: (chunks) => <bdi>{chunks}</bdi>,
-                  })}
-                </p>
-              ) : prior?.draft ? (
-                <DiffView
-                  path={chosenDraft.folder}
-                  title={chosenDraft.name}
-                  entries={entryLinks}
-                  header="legend"
-                  surface="embedded"
-                  changes={[
-                    {
-                      byline: null,
-                      summary: {
-                        before: prior.draft.summary,
-                        after: chosenDraft.summary,
-                      },
-                      body: {
-                        before: prior.draft.body,
-                        after: chosenDraft.body,
-                      },
-                    },
-                  ]}
-                />
-              ) : (
-                <MarkdownView
-                  markdown={chosenDraft.body}
-                  entries={entryLinks}
-                />
-              ))}
+            </aside>
           </section>
-        )}
-      </div>
+          {actions && phone && (
+            <EntryHistoryActions
+              {...actions}
+              phone
+              asProposal={asProposal}
+              disabled={disabled}
+              onDialog={onDialog}
+            />
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
 export type EntryEditorPageProps = SceneNavigation & {
   phone: boolean;
+  hue?: CoverHue;
   formId: string;
   spaceName: string;
   base: Draft;
@@ -578,6 +848,7 @@ export type EntryEditorPageProps = SceneNavigation & {
 
 export function EntryEditorPage({
   phone,
+  hue = "rules",
   formId,
   spaceName,
   base,
@@ -625,6 +896,24 @@ export function EntryEditorPage({
   const editor = (
     <EntryEditor
       draft={draft}
+      header={(titleNode, options) => (
+        <Cover
+          title={draft.name}
+          titleNode={titleNode}
+          hue={hue}
+          variant="entry"
+          phoneBack={
+            phone
+              ? { label: t("web.library.history.closeEditor"), onBack }
+              : undefined
+          }
+        >
+          <div className={css.editorControls}>
+            {options}
+            {!phone && actions}
+          </div>
+        </Cover>
+      )}
       spaceName={spaceName}
       initial={base}
       update={onUpdate}
@@ -665,20 +954,15 @@ export function EntryEditorPage({
       <FullScreenView
         active
         title={creating ? t("web.library.history.newEntry") : base.name}
-        closeAction={
-          <IconButton
-            icon={ArrowLeft}
-            label={t("web.library.history.back")}
-            size="touch"
-            onClick={onBack}
-          />
-        }
-        actionLayout="paired"
+        className={css.phoneEditor}
+        customHeader
+        actionLayout="stack"
         actions={actions}
         onDismiss={onBack}
       >
         {spaceBanner}
-        {editor}
+        {/* A scrolling sheet body is a region, where a bare cover header reads as a page banner. */}
+        <section>{editor}</section>
         <EntryEditorNotes
           spaceName={spaceName}
           base={base}
@@ -692,8 +976,16 @@ export function EntryEditorPage({
   return (
     <section className={css.page} data-workflow="editor">
       {spaceBanner}
-      <div data-page-column="editor">{editor}</div>
-      {actions}
+      {editor}
+      <div className={css.editorNotes}>
+        <EntryEditorNotes
+          spaceName={spaceName}
+          base={base}
+          draft={draft}
+          contributor={contributor}
+          restriction={blocked ?? impact.restriction}
+        />
+      </div>
     </section>
   );
 }
@@ -752,7 +1044,6 @@ function EntryEditorNotes({
 export function EntryEditorActions({
   phone,
   formId,
-  spaceName,
   base,
   draft,
   contributor,
@@ -765,53 +1056,77 @@ export function EntryEditorActions({
   const dirty = hasDraftChanges(draft, base);
   const size = "lg";
   const cancel = (
-    <Button
-      variant={phone ? "secondary" : "ghost"}
-      size={size}
+    <IconButton
+      type="button"
+      icon={X}
+      className={css.editorClose}
+      label={t("web.library.history.closeEditor")}
       onClick={() => {
         onClose(dirty);
       }}
-    >
-      {t("web.library.history.cancel")}
-    </Button>
+    />
   );
   const publish = (
     <Button
       variant="primary"
-      size={size}
+      className={phone ? undefined : css.editorPublish}
+      size={phone ? "touch" : size}
       type="submit"
       form={formId}
       data-confirm="publish"
       disabled={
-        !dirty || Boolean(restriction) || Boolean(conflict) || Boolean(removed)
+        !dirty ||
+        !draft.name.trim() ||
+        !draft.summary.trim() ||
+        !draft.body.trim() ||
+        !draft.folder.trim() ||
+        Boolean(restriction) ||
+        Boolean(conflict) ||
+        Boolean(removed)
       }
       focusableWhenDisabled
     >
       {contributor
-        ? t("web.library.history.askForApproval")
+        ? t("web.library.history.sendForApproval")
         : t("web.library.history.publish")}
     </Button>
   );
-  if (phone) {
-    return (
-      <>
-        {cancel}
-        {publish}
-      </>
-    );
-  }
+  if (phone) return publish;
   return (
-    <footer className={css.actions}>
-      {publish}
+    <div className={css.editorControls}>
       {cancel}
-      <EntryEditorNotes
-        spaceName={spaceName}
-        base={base}
-        draft={draft}
-        contributor={contributor}
-        restriction={restriction}
-      />
-    </footer>
+      {publish}
+    </div>
+  );
+}
+
+export function EntryRemovalNotice({
+  message,
+  tone = "warning",
+}: {
+  message: string;
+  tone?: NoticeProps["tone"];
+}) {
+  const notice = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      notice.current?.focus({ preventScroll: true });
+      notice.current?.scrollIntoView({ block: "nearest" });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [message]);
+  return (
+    <Notice
+      ref={notice}
+      tone={tone}
+      role="status"
+      tabIndex={-1}
+      className={css.removalNotice}
+    >
+      {message}
+    </Notice>
   );
 }
 

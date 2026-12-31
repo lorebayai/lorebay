@@ -42,7 +42,7 @@ export const getSpace = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const checksPassed = z.string().transform((value, ctx) => {
+export const checksPassed = z.string().transform((value, ctx) => {
   const match = /^Checks (\d+) of (\d+)$/u.exec(value);
   if (!match) {
     ctx.addIssue({
@@ -114,8 +114,9 @@ export const getGoal = {
       .enum(["proposed", "active", "achieved", "dropped", "declined"])
       .optional(),
     owner: z.object({ id: z.uuidv7(), name: z.string() }).optional(),
-    terms: goalTerms.optional(),
+    terms: goalTerms.extend({ made: z.object({ at: time }) }).optional(),
     proposed: z.object({ version: z.number().int().positive() }).nullish(),
+    revision: z.number().int().positive(),
   }),
   surface: "web_api",
   caller: "web_session",

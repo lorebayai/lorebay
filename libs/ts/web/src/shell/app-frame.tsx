@@ -1,6 +1,6 @@
 "use client";
 
-import { FrameContext } from "./frame-context";
+import { AgentNoticeShellContext, FrameContext } from "./frame-context";
 
 import {
   AppShell,
@@ -89,6 +89,7 @@ import { FrameShortcuts } from "./frame-shortcuts";
 import {
   clearMeHistoryFlag,
   MeSheet,
+  meOrgSection,
   popMeHistoryState,
   pushMeHistoryState,
   resolvePersonalLinks,
@@ -130,6 +131,7 @@ export interface FrameSpace {
   waiting: number;
   changed: boolean;
   lead: boolean;
+  closed?: boolean;
   peopleCount?: number;
   agentCount?: number;
   /** Pinned spaces lead the switcher; the array is the saved order. */
@@ -160,11 +162,23 @@ export function useAppFrameCompact(): boolean {
   return useContext(FrameCompact);
 }
 
+type PhoneHeaderEndSlot = {
+  host: HTMLDivElement | null;
+};
+const FramePhoneHeaderEnd = createContext<PhoneHeaderEndSlot | null>(null);
+
+export function PhoneHeaderEnd({ children }: { children: ReactNode }) {
+  const slot = useContext(FramePhoneHeaderEnd);
+  if (!slot?.host) return null;
+  return createPortal(children, slot.host);
+}
+
 type PhoneFooterSlot = {
   host: HTMLDivElement | null;
   mount: () => () => void;
   hidden?: boolean;
 };
+
 const FramePhoneFooter = createContext<PhoneFooterSlot | null>(null);
 
 /** Whether a mounted `PhoneWorkspaceFooter` already has its footer slot in the layout. */
@@ -178,6 +192,35 @@ export function PhoneWorkspaceFooter({ children }: { children: ReactNode }) {
   useLayoutEffect(() => (slot?.hidden ? undefined : slot?.mount()), [slot]);
   if (!slot) return <>{children}</>;
   if (slot.hidden) return null;
+  return slot.host ? createPortal(children, slot.host) : null;
+}
+
+const FramePhoneActions = createContext<HTMLDivElement | null>(null);
+
+export function PhoneWorkspaceAction({ children }: { children: ReactNode }) {
+  const host = useContext(FramePhoneActions);
+  return host ? createPortal(children, host) : <>{children}</>;
+}
+
+type PhoneHeaderActionsSlot = {
+  host: HTMLSpanElement | null;
+  mount: () => () => void;
+};
+const FramePhoneHeaderActions = createContext<PhoneHeaderActionsSlot | null>(
+  null,
+);
+
+/** Portals page-level actions (such as List options) beside Search in the phone space top bar, falling back inline when the shell is non-compact (641–760 px). */
+export function PhoneHeaderActions({ children }: { children: ReactNode }) {
+  const slot = useContext(FramePhoneHeaderActions);
+  const compact = useContext(FrameCompact);
+  useLayoutEffect(
+    () => (slot && compact ? slot.mount() : undefined),
+    [slot, compact],
+  );
+  if (!slot || !compact) {
+    return <div className={css.phoneHeaderActionsInline}>{children}</div>;
+  }
   return slot.host ? createPortal(children, slot.host) : null;
 }
 
@@ -250,6 +293,7 @@ export interface AppFrameProps {
     current: string;
   };
   title?: ReactNode;
+  phoneHeaderEnd?: ReactNode;
   onInboxKey?: (key: string) => boolean;
   initialPanel?: "spaces" | "search" | "shortcuts" | "namespace";
   initialSearch?: string;
@@ -271,10 +315,17 @@ export interface AppFrameProps {
   phoneWorkspaceFooter?: ReactNode;
   hidePhoneWorkspaceFooter?: boolean;
   phonePage?: "full";
+  phoneMeOpen?: boolean;
+  settingsNamespace?: {
+    slug: string;
+    kind: "org" | "personal";
+    permissions: ReadonlySet<string>;
+  };
   onInboxNavigate?: () => void;
   back?: { label: string; href: string };
   searchGroups?: readonly CommandPaletteGroup[];
   searchRecent?: CommandPaletteProps["recent"];
+  onSearchOpenChange?: (open: boolean) => void;
   onSearchQuery?: CommandPaletteProps["onQueryChange"];
   searchFound?: CommandPaletteProps["found"];
   searchPending?: boolean;
@@ -304,6 +355,7 @@ export interface AppFrameProps {
     sidebar: ReactNode;
     current?: "me" | false;
     onOpenMe: (origin: HTMLElement) => void;
+    onCloseMe?: () => void;
   };
   children:
     | ReactNode
@@ -513,6 +565,7 @@ export function AppFrame({
   section,
   breadcrumb,
   title,
+  phoneHeaderEnd,
   onInboxKey,
   initialPanel,
   initialSearch,
@@ -531,9 +584,12 @@ export function AppFrame({
   phoneWorkspaceFooter,
   hidePhoneWorkspaceFooter,
   phonePage,
+  phoneMeOpen = false,
+  settingsNamespace,
   back,
   searchGroups,
   searchRecent,
+  onSearchOpenChange,
   onSearchQuery,
   searchFound,
   searchPending,
@@ -579,12 +635,36 @@ export function AppFrame({
   };
   const [portalCount, setPortalCount] = useState(0);
   const [footerHost, setFooterHost] = useState<HTMLDivElement | null>(null);
+  const [phoneActionsHost, setPhoneActionsHost] =
+    useState<HTMLDivElement | null>(null);
+  const [headerActionsHost, setHeaderActionsHost] =
+    useState<HTMLSpanElement | null>(null);
+  const [headerActionsCount, setHeaderActionsCount] = useState(0);
+  const [headerEndHost, setHeaderEndHost] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const phoneHeaderEndSlot = useMemo<PhoneHeaderEndSlot>(
+    () => ({ host: headerEndHost }),
+    [headerEndHost],
+  );
   const mountPortalFooter = useCallback(() => {
     setPortalCount((count) => count + 1);
     return () => {
       setPortalCount((count) => Math.max(0, count - 1));
     };
   }, []);
+  const mountHeaderActions = useCallback(() => {
+    setHeaderActionsCount((count) => count + 1);
+    return () => {
+      setHeaderActionsCount((count) => Math.max(0, count - 1));
+    };
+  }, []);
+  const phoneHeaderActionsSlot = useMemo<PhoneHeaderActionsSlot>(
+    () => ({ host: headerActionsHost, mount: mountHeaderActions }),
+    [headerActionsHost, mountHeaderActions],
+  );
+  const [meOpen, setMeOpen] = useState(false);
+  const hideFooter = hidePhoneWorkspaceFooter || meOpen || phoneMeOpen;
   const phoneFooterSlot = useMemo<PhoneFooterSlot | null>(
     () =>
       phoneWorkspaceFooter != null
@@ -592,32 +672,31 @@ export function AppFrame({
         : {
             host: footerHost,
             mount: mountPortalFooter,
-            hidden: hidePhoneWorkspaceFooter,
+            hidden: hideFooter,
           },
-    [
-      footerHost,
-      hidePhoneWorkspaceFooter,
-      mountPortalFooter,
-      phoneWorkspaceFooter,
-    ],
+    [footerHost, hideFooter, mountPortalFooter, phoneWorkspaceFooter],
   );
   const hasMountedPhoneFooter =
-    phoneWorkspaceFooter == null &&
-    !hidePhoneWorkspaceFooter &&
-    portalCount > 0;
-  const resolvedPhoneFooter =
-    phoneWorkspaceFooter ??
-    (hasMountedPhoneFooter ? (
-      <div ref={setFooterHost} className={css.phoneFooterHost} />
-    ) : undefined);
+    phoneWorkspaceFooter == null && !hideFooter && portalCount > 0;
+  const resolvedPhoneFooter = hideFooter
+    ? undefined
+    : (phoneWorkspaceFooter ??
+      (hasMountedPhoneFooter ? (
+        <div ref={setFooterHost} className={css.phoneFooterHost} />
+      ) : undefined));
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
+  const [agentNoticeShell, setAgentNoticeShell] = useState(false);
   const [searchedPage, setSearchedPage] = useState(pageKey);
   if (searchedPage !== pageKey) {
     setSearchedPage(pageKey);
     setSearchOpen(false);
   }
-  const [meOpen, setMeOpen] = useState(false);
+  useEffect(() => {
+    onSearchOpenChange?.(false);
+    // Sync parent open state whenever navigation changes pageKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageKey]);
   const meOrigin = useRef<HTMLElement | null>(null);
   const skipMeFocus = useRef(false);
   const [scopeMenu, setScopeMenu] = useState<{
@@ -653,6 +732,16 @@ export function AppFrame({
     },
     [],
   );
+  const pendingSearch = useRef<(() => void) | undefined>(undefined);
+  const cancelPendingSearch = useCallback(() => {
+    pendingSearch.current?.();
+    pendingSearch.current = undefined;
+  }, []);
+  useEffect(() => {
+    return () => {
+      cancelPendingSearch();
+    };
+  }, [cancelPendingSearch, pageKey, namespace.id, spaceId]);
   const captureLocalSearch = useCallback(() => {
     const control = findPageSearch(frameRoot.current);
     const label = control?.getAttribute("aria-label");
@@ -660,9 +749,13 @@ export function AppFrame({
       control && label
         ? {
             label,
-            onSelect: () => {
+            onSelect: (words) => {
               // Resolve live at activation in case layout resized while Search was open.
-              if (!focusPageSearch(frameRoot.current)) {
+              if (
+                !focusPageSearch(frameRoot.current, words, (cancel) => {
+                  pendingSearch.current = cancel;
+                })
+              ) {
                 if (control instanceof HTMLButtonElement) control.click();
                 else control.focus();
               }
@@ -967,7 +1060,14 @@ export function AppFrame({
         : id === "search"
           ? undefined
           : (areaLinks[id] ?? frameHref(areaRoutes[id])),
-    current: id === area,
+    current:
+      id === "search"
+        ? searchOpen
+        : !agentNoticeShell &&
+          !searchOpen &&
+          !meOpen &&
+          !phoneMeOpen &&
+          id === area,
     count: id === "inbox" ? inboxCount : undefined,
     changed: (id === "spaces" && changed) || (id === "inbox" && inboxDot),
     description:
@@ -991,9 +1091,21 @@ export function AppFrame({
           ? (event) => {
               if (!isPlainClick(event)) return;
               event.preventDefault();
+              if (meOpen || phoneMeOpen) {
+                clearMeHistoryFlag();
+                setMeOpen(false);
+                settingsNavigation?.onCloseMe?.();
+              }
               openInbox();
             }
-          : undefined,
+          : meOpen || phoneMeOpen
+            ? (event) => {
+                if (!isPlainClick(event)) return;
+                clearMeHistoryFlag();
+                setMeOpen(false);
+                settingsNavigation?.onCloseMe?.();
+              }
+            : undefined,
   }));
 
   const meTab: AppShellItem = {
@@ -1013,11 +1125,26 @@ export function AppFrame({
       else openMe(event.currentTarget);
     },
   };
+  const leavingMe = meOpen || phoneMeOpen;
+  function dismissMeForTab(
+    inner?: AppShellItem["onClick"],
+  ): AppShellItem["onClick"] {
+    if (!leavingMe) return inner;
+    return (event) => {
+      if (isPlainClick(event)) {
+        clearMeHistoryFlag();
+        setMeOpen(false);
+        settingsNavigation?.onCloseMe?.();
+      }
+      inner?.(event);
+    };
+  }
   function phoneSpaceTab(item: AppShellItem): AppShellItem {
     return {
       ...item,
       href: allSpacesHref ?? item.href,
       onClick:
+        !leavingMe &&
         area === "spaces" &&
         !inSpace &&
         (restrictedTo == null ? spaces.length > 0 : canSwitchSpaces)
@@ -1030,7 +1157,9 @@ export function AppFrame({
                 focus: "popup",
               });
             }
-          : undefined,
+          : leavingMe
+            ? dismissMeForTab()
+            : undefined,
     };
   }
   const hostItems: AppShellItem[] = (navItems ?? []).map(
@@ -1049,11 +1178,24 @@ export function AppFrame({
           id !== "search" &&
           (restrictedTo != null || !showMe || id !== "agents"),
       )
-      .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
+      .map((item) => ({
+        ...(item.id === "spaces" ? phoneSpaceTab(item) : item),
+        current:
+          !agentNoticeShell && !meOpen && !phoneMeOpen && item.id === area,
+      })),
     ...(showMe ? [meTab] : []),
-    ...routeItems("rail"),
-    ...routeItems("tabs"),
-    ...hostItems,
+    ...routeItems("rail").map((item) => ({
+      ...item,
+      onClick: dismissMeForTab(item.onClick),
+    })),
+    ...routeItems("tabs").map((item) => ({
+      ...item,
+      onClick: dismissMeForTab(item.onClick),
+    })),
+    ...hostItems.map((item) => ({
+      ...item,
+      onClick: dismissMeForTab(item.onClick),
+    })),
   ];
 
   const scopeFor = (entry: FrameSpace): AppShellScope => ({
@@ -1078,39 +1220,51 @@ export function AppFrame({
   function spaceMenuParts() {
     if (
       !inSpace ||
-      !onOpenSpaceJoinPrompt ||
       !hasSpacePages ||
       (restrictedTo != null && !allowedRoute("space_members"))
     )
       return undefined;
     const current = space;
     const { peopleCount, agentCount } = current;
-    if (peopleCount === undefined || agentCount === undefined) return undefined;
+    const onOpenSettings =
+      current.lead &&
+      isReleased("space_settings", released) &&
+      (restrictedTo == null || allowedRoute("space_settings"))
+        ? () => {
+            onNavigate(spaceSectionAddress(current.href, "space_settings"));
+          }
+        : undefined;
+    const onOpenJoinPrompt =
+      !current.closed && onOpenSpaceJoinPrompt
+        ? () => {
+            onOpenSpaceJoinPrompt(current.id);
+          }
+        : undefined;
+    const onLeave =
+      !current.closed && onLeaveSpace
+        ? () => {
+            onLeaveSpace(current.id);
+          }
+        : undefined;
+    if (!onOpenSettings && !onOpenJoinPrompt && !onLeave) return undefined;
+    const hasCounts = peopleCount !== undefined && agentCount !== undefined;
     return {
-      onOpenSettings:
-        current.lead &&
-        isReleased("space_settings", released) &&
-        (restrictedTo == null || allowedRoute("space_settings"))
-          ? () => {
-              onNavigate(spaceSectionAddress(current.href, "space_settings"));
+      onOpenSettings,
+      onOpenJoinPrompt,
+      onLeave,
+      phoneMenu:
+        hasCounts || onOpenJoinPrompt
+          ? {
+              spaceName: current.name,
+              peopleCount: hasCounts ? peopleCount : undefined,
+              agentCount: hasCounts ? agentCount : undefined,
+              onOpenMembers: () => {
+                onNavigate(spaceSectionAddress(current.href, "space_members"));
+              },
+              onOpenJoinPrompt,
+              onLeave,
             }
           : undefined,
-      menu: {
-        spaceName: current.name,
-        peopleCount,
-        agentCount,
-        onOpenMembers: () => {
-          onNavigate(spaceSectionAddress(current.href, "space_members"));
-        },
-        onOpenJoinPrompt: () => {
-          onOpenSpaceJoinPrompt(current.id);
-        },
-        onLeave:
-          onLeaveSpace &&
-          (() => {
-            onLeaveSpace(current.id);
-          }),
-      },
     };
   }
   const spaceMenu = spaceMenuParts();
@@ -1129,17 +1283,22 @@ export function AppFrame({
     return (
       <AppShellScopeSwitcher
         currentSpaceMenu={
-          compact && spaceMenu ? (
-            <SpaceMenu {...spaceMenu.menu} phone />
+          compact && spaceMenu?.phoneMenu ? (
+            <SpaceMenu {...spaceMenu.phoneMenu} phone />
           ) : undefined
         }
         currentSpaceFoot={
-          compact && spaceMenu ? (
+          spaceMenu && (
             <SpaceMenuFoot
-              onLeave={spaceMenu.menu.onLeave}
-              onOpenSettings={spaceMenu.onOpenSettings}
+              onOpenJoinPrompt={
+                compact && spaceMenu.phoneMenu
+                  ? undefined
+                  : spaceMenu.onOpenJoinPrompt
+              }
+              onLeave={spaceMenu.onLeave}
+              onOpenSettings={compact ? spaceMenu.onOpenSettings : undefined}
             />
-          ) : undefined
+          )
         }
         onArrange={
           isReleased("space_order", released) && onSpaceOrderChange
@@ -1372,11 +1531,13 @@ export function AppFrame({
     if (!sectionSearch) captureLocalSearch();
     searchOrigin.current = origin;
     setSearchOpen(true);
+    onSearchOpenChange?.(true);
   }
 
   function changeSearchOpen(open: boolean) {
     if (open && !sectionSearch) captureLocalSearch();
     setSearchOpen(open);
+    onSearchOpenChange?.(open);
     if (open) {
       const focused = document.activeElement;
       searchOrigin.current = focused instanceof HTMLElement ? focused : null;
@@ -1385,6 +1546,9 @@ export function AppFrame({
     const origin = searchOrigin.current;
     searchOrigin.current = null;
     requestAnimationFrame(() => {
+      const active = document.activeElement;
+      // Do not steal focus back when dismissal came from tapping another shell control.
+      if (active && active !== document.body) return;
       const target = [
         origin,
         phoneSearchTrigger.current,
@@ -1562,7 +1726,58 @@ export function AppFrame({
         }
         hideDesktopHeader={hideDesktopHeader}
         phoneWorkspaceFooter={resolvedPhoneFooter}
-        phonePage={phonePage}
+        phonePage={
+          phonePage ?? ((meOpen || phoneMeOpen) && showMe ? "full" : undefined)
+        }
+        phoneSearchOpen={searchOpen}
+        overlay={({ compact }) =>
+          canSearch && (
+            <CommandPalette
+              open={searchOpen}
+              initialQuery={initialSearch}
+              shortcuts={false}
+              onOpenChange={changeSearchOpen}
+              mode={namedSearch ? "named" : "key"}
+              presentation={compact ? "phone" : "desktop"}
+              placeholder={
+                namedSearch
+                  ? t("web.shell.frame.searchByName")
+                  : t("web.shell.frame.searchByKey")
+              }
+              keyHint={t("web.shell.frame.searchKeyHint")}
+              emptyMessage={
+                searchFailed
+                  ? t("web.shell.frame.searchFailed")
+                  : t("web.shell.frame.searchNoMatches", {
+                      namespace: namespace.name,
+                    })
+              }
+              onQueryChange={onSearchQuery}
+              found={searchFound}
+              pending={searchPending}
+              recent={searchRecent}
+              onRetry={searchFailed ? onSearchRetry : undefined}
+              sectionSearch={
+                fallbackSearch && {
+                  label: fallbackSearch.label,
+                  onSelect: (words) => {
+                    cancelPendingSearch();
+                    // Move focus after the palette has restored its origin.
+                    const raf = requestAnimationFrame(() => {
+                      pendingSearch.current = undefined;
+                      fallbackSearch.onSelect(words);
+                    });
+                    pendingSearch.current = () => {
+                      cancelAnimationFrame(raf);
+                    };
+                  },
+                }
+              }
+              groups={searchGroups}
+              onSelect={onSearchSelect}
+            />
+          )
+        }
         phoneTabs={phoneTabs}
         areasLabel={t("web.shell.frame.areas")}
         phoneTabsLabel={t("web.shell.frame.phoneNavigation")}
@@ -1570,7 +1785,8 @@ export function AppFrame({
         account={accountMenu()}
         sidebar={
           settingsNavigation?.sidebar ??
-          (area === "spaces" &&
+          (!agentNoticeShell &&
+          area === "spaces" &&
           (canSwitchSpaces || (restrictedTo == null && hasSpacePages)) ? (
             <Sidebar
               layout="shell"
@@ -1584,7 +1800,6 @@ export function AppFrame({
               header={
                 <div className={css.spaceHeader}>
                   {scopeSwitcher(selectedScope ?? allSpacesScope, false)}
-                  {spaceMenu && <SpaceMenu {...spaceMenu.menu} phone={false} />}
                 </div>
               }
             >
@@ -1620,15 +1835,20 @@ export function AppFrame({
         }
         phoneIdentity={({ compact }) =>
           compact &&
-          (inSpace && selectedScope && (restrictedTo == null || canSwitchSpaces)
+          (!agentNoticeShell &&
+          inSpace &&
+          selectedScope &&
+          (restrictedTo == null || canSwitchSpaces)
             ? scopeSwitcher(selectedScope, true)
             : namespaceIdentity(true))
         }
         phoneSections={
+          !agentNoticeShell &&
           inSpace &&
           sectionLinks.length > 0 && (
             <AppShellSections
               label={t("web.shell.frame.spaceSections", { name: space.name })}
+              spaceName={space.name}
               sections={sectionLinks}
             />
           )
@@ -1649,7 +1869,19 @@ export function AppFrame({
                   }}
                 />
               )}
+              {inSpace && (
+                <span
+                  ref={setHeaderActionsHost}
+                  className={
+                    headerActionsCount > 0 ? css.phoneHeaderActions : undefined
+                  }
+                  hidden={headerActionsCount === 0}
+                />
+              )}
+              {phoneHeaderEnd}
+              <div ref={setHeaderEndHost} className={css.accountMenu} />
               {compactAccount && accountMenu(true)}
+              <div ref={setPhoneActionsHost} className={css.phoneActionsHost} />
             </>
           )
         }
@@ -1660,68 +1892,46 @@ export function AppFrame({
               ? children({ compact, openHelp: showHelp })
               : children;
           return (
-            <>
-              {canSearch && (
-                <CommandPalette
-                  open={searchOpen}
-                  initialQuery={initialSearch}
-                  shortcuts={false}
-                  onOpenChange={changeSearchOpen}
-                  mode={namedSearch ? "named" : "key"}
-                  presentation={compact ? "phone" : "desktop"}
-                  placeholder={
-                    namedSearch
-                      ? t("web.shell.frame.searchByName")
-                      : t("web.shell.frame.searchByKey")
-                  }
-                  keyHint={t("web.shell.frame.searchKeyHint")}
-                  emptyMessage={
-                    searchFailed
-                      ? t("web.shell.frame.searchFailed")
-                      : t("web.shell.frame.searchNoMatches", {
-                          namespace: namespace.name,
-                        })
-                  }
-                  onQueryChange={onSearchQuery}
-                  found={searchFound}
-                  pending={searchPending}
-                  recent={searchRecent}
-                  onRetry={searchFailed ? onSearchRetry : undefined}
-                  sectionSearch={
-                    fallbackSearch && {
-                      label: fallbackSearch.label,
-                      onSelect: () => {
-                        // Move focus after the palette has restored its origin.
-                        requestAnimationFrame(() => {
-                          fallbackSearch.onSelect();
-                        });
-                      },
-                    }
-                  }
-                  groups={searchGroups}
-                  onSelect={onSearchSelect}
-                />
-              )}
+            <AgentNoticeShellContext.Provider value={setAgentNoticeShell}>
               <FrameCompact.Provider value={compact}>
-                <FrameSingleKeys.Provider value={singleKeyShortcuts}>
-                  <FrameInboxKey.Provider value={registerInboxKey}>
-                    {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
-                    {spacePageLayout ? (
-                      <div
-                        className={css.spacePage}
-                        data-compact={compact || undefined}
-                      >
-                        <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                          {page}
-                        </FramePhoneFooter.Provider>
-                      </div>
-                    ) : (
-                      <FramePhoneFooter.Provider value={phoneFooterSlot}>
-                        {page}
-                      </FramePhoneFooter.Provider>
-                    )}
-                  </FrameInboxKey.Provider>
-                </FrameSingleKeys.Provider>
+                <FramePhoneActions.Provider value={phoneActionsHost}>
+                  <FrameSingleKeys.Provider value={singleKeyShortcuts}>
+                    <FrameInboxKey.Provider value={registerInboxKey}>
+                      <FramePhoneHeaderEnd.Provider value={phoneHeaderEndSlot}>
+                        <FramePhoneHeaderActions.Provider
+                          value={phoneHeaderActionsSlot}
+                        >
+                          {/* Keep the wrapper mounted when a space leaves the list so editors keep their state. */}
+                          <div
+                            className={css.pageHost}
+                            hidden={
+                              compact && showMe && !settingsNavigation && meOpen
+                            }
+                          >
+                            {spacePageLayout ? (
+                              <div
+                                className={css.spacePage}
+                                data-compact={compact || undefined}
+                              >
+                                <FramePhoneFooter.Provider
+                                  value={phoneFooterSlot}
+                                >
+                                  {page}
+                                </FramePhoneFooter.Provider>
+                              </div>
+                            ) : (
+                              <FramePhoneFooter.Provider
+                                value={phoneFooterSlot}
+                              >
+                                {page}
+                              </FramePhoneFooter.Provider>
+                            )}
+                          </div>
+                        </FramePhoneHeaderActions.Provider>
+                      </FramePhoneHeaderEnd.Provider>
+                    </FrameInboxKey.Provider>
+                  </FrameSingleKeys.Provider>
+                </FramePhoneActions.Provider>
               </FrameCompact.Provider>
               {arranging && onSpaceOrderChange && (
                 <ArrangeSpaces
@@ -1742,53 +1952,58 @@ export function AppFrame({
                   }}
                 />
               )}
-              {compact && showMe && !settingsNavigation && (
-                <MeSheet
-                  open={meOpen}
-                  fetchSummaries={Boolean(frameController)}
-                  onOpenChange={(open) => {
-                    if (!open) closeMe(false);
-                  }}
-                  finalFocus={() => {
-                    if (skipMeFocus.current) {
-                      skipMeFocus.current = false;
-                      return null;
-                    }
-                    if (meOrigin.current?.isConnected) return meOrigin.current;
-                    return (
-                      frameRoot.current?.querySelector<HTMLElement>(
-                        'nav[data-shell-nav="sections"] [data-area="me"]',
-                      ) ?? null
-                    );
-                  }}
-                  base={webBase}
-                  viewer={viewer}
-                  released={released}
-                  restrictedTo={restrictedTo}
-                  personalLinks={meLinks}
-                  personalSettingsNavItems={personalSettingsNavItems}
-                  namespace={namespace.slug}
-                  current={area === "agents" ? "agents" : undefined}
-                  summaries={
-                    phoneNotificationsSummary
-                      ? { notifications: phoneNotificationsSummary }
-                      : undefined
-                  }
-                  helpEmail={helpEmail}
-                  onNavigate={followMeLink}
-                  onHelp={() => {
-                    closeMe(true);
-                    showHelp();
-                  }}
-                  onSignOut={() => {
-                    skipMeFocus.current = true;
-                    clearMeHistoryFlag();
-                    setMeOpen(false);
-                    onSignOut();
-                  }}
-                />
-              )}
-            </>
+              {compact &&
+                showMe &&
+                !settingsNavigation &&
+                (() => {
+                  const meOrg = meOrgSection({
+                    webBase,
+                    namespace,
+                    settingsNamespace,
+                    navigation: {
+                      released,
+                      restrictedTo,
+                      namespace: namespace.slug,
+                      namespaceId: namespace.id,
+                    },
+                    membersLabel: t("web.shell.pageNames.members"),
+                  });
+                  return (
+                    <MeSheet
+                      open={meOpen}
+                      fetchSummaries={Boolean(frameController)}
+                      base={webBase}
+                      viewer={viewer}
+                      released={released}
+                      restrictedTo={restrictedTo}
+                      personalLinks={meLinks}
+                      personalSettingsNavItems={personalSettingsNavItems}
+                      namespace={namespace.slug}
+                      namespaceId={namespace.id}
+                      orgHeading={meOrg.orgHeading}
+                      orgRows={meOrg.orgRows}
+                      current={area === "agents" ? "agents" : undefined}
+                      summaries={
+                        phoneNotificationsSummary
+                          ? { notifications: phoneNotificationsSummary }
+                          : undefined
+                      }
+                      helpEmail={helpEmail}
+                      onNavigate={followMeLink}
+                      onHelp={() => {
+                        closeMe(true);
+                        showHelp();
+                      }}
+                      onSignOut={() => {
+                        skipMeFocus.current = true;
+                        clearMeHistoryFlag();
+                        setMeOpen(false);
+                        onSignOut();
+                      }}
+                    />
+                  );
+                })()}
+            </AgentNoticeShellContext.Provider>
           );
         }}
       </AppShell>

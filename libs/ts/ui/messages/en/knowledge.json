@@ -1,6 +1,7 @@
 {
   "ageLine": {
-    "label": "Age of open changes"
+    "label": "Age of open changes",
+    "summary": "{count, plural, one {1 change waiting, oldest {oldest}.} other {{formatted} changes waiting, oldest {oldest}.}}"
   },
   "byline": {
     "provenanceRow": "{label} \u2068{actor}\u2069{hasSponsor, select, yes { for \u2068{sponsor}\u2069} other {}}{hasNote, select, yes {, \u2068{note}\u2069} other {}}, {date}",
@@ -10,6 +11,9 @@
     "agentReadsCount": "{number, plural, one {<strong>{count}</strong> <small>agent read</small>} other {<strong>{count}</strong> <small>agent reads</small>}}",
     "proposedAgo": "Proposed {age} ago",
     "approvedOn": "Approved {date}",
+    "approvedByOn": "\u2068{name}\u2069 approved it on {date}",
+    "approvedByShort": "Approved by \u2068{name}\u2069",
+    "writtenByOn": "Written by \u2068{name}\u2069 on {date}",
     "provenanceTitle": "Provenance",
     "closeProvenance": "Close provenance",
     "forSponsor": "for <actor></actor>"
@@ -23,13 +27,17 @@
     "page": "Entries page {page}",
     "range": "<range></range> of <total></total>",
     "knowledgeFolders": "Knowledge folders",
-    "folderPages": "\u2068{name}\u2069 pages"
+    "folders": "Folders",
+    "entries": "Entries",
+    "showMore": "Show more"
   },
   "coverNumbers": {
     "entries": "Entries",
     "new": "New",
     "agentReads": "Agent reads",
-    "agentReads14Days": "Agent reads, 14 days"
+    "agentReads14Days": "Agent reads, 14 days",
+    "readsTotal": "{number, plural, one {{count} read} other {{count} reads}}",
+    "dailySummary": "{count} reads by agents in 14 days, most on one day: {peak}"
   },
   "entryRow": {
     "writtenBy": "written by <v>{name}</v>",
@@ -38,37 +46,39 @@
   },
   "reading": {
     "contents": "Contents",
+    "contentsCount": "Contents {count}",
     "beginning": "Beginning",
     "continueReading": "Continue reading",
     "end": "End",
     "moreFor": "More for \u2068{name}\u2069",
     "copyLink": "Copy link",
     "history": "History",
-    "editEntry": "Edit entry",
+    "versions": "Versions",
+    "versionsCount": "Versions {count}",
+    "details": "Details",
+    "linkCount": "Links {count}",
+    "editEntry": "Edit",
     "agentReads": "Agent reads",
     "linksGroupBroken": "{label} · {count} broken",
     "linkBroken": "Link broken",
     "ruleInSpace": "Agents read this in full at the start of every session in <v>{space}</v>.",
     "ruleThisSpace": "Agents read this in full at the start of every session in this space.",
-    "changeWaiting": "A change is waiting for review. Agents read this version.",
+    "changeWaiting": "A change is waiting",
+    "changeWaitingShort": "A change is waiting",
+    "wantsToChange": "<name>{actor}</name> wants to change this",
+    "agentsReadThisVersion": "Agents read this version.",
     "attachments": "Attachments",
     "attachedByLine": "<label>attached by</label> <author><face></face><name>{by}</name></author> <when>{date}</when>",
-    "links": "Links",
     "linksBroken": "Links · {count} broken",
     "connectedEntries": "Connected entries",
     "linkedFrom": "Linked from",
-    "linksTo": "Links to",
-    "entriesInFolder": "Entries in this folder",
-    "previousEntry": "Previous · <v>{name}</v>",
-    "nextEntry": "Next · <v>{name}</v>"
+    "linksTo": "Links to"
   },
   "rowMark": {
     "reviewLabel": "Review",
     "reviewTitle": "{number, plural, one {{count} change to review} other {{count} changes to review}}",
     "fixLabel": "Fix",
-    "fixTitle": "{number, plural, one {{count} entry to fix} other {{count} entries to fix}}",
-    "newLabel": "New",
-    "newTitle": "{number, plural, one {{count} new since you looked} other {{count} new since you looked}}"
+    "fixTitle": "{number, plural, one {{count} entry to fix} other {{count} entries to fix}}"
   },
   "scanNotice": {
     "notScanned": "Not scanned for secrets",

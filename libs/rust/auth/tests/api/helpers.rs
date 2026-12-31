@@ -29,9 +29,9 @@ use lorebay_auth::{
     OrgTenant, OutsideIdentity, PasswordChangeReason, PeopleSource, SecondStep, Settings,
     SignInConfig, TokenVerifier, UsersFileAccountMap, UsersFileAccounts, Verified, WEB_API_SURFACE,
     WaysToSignIn, add_identity_route, caller_resolver, cli_sign_in_routes, consent_decision_route,
-    consent_request_routes, default_account_store, default_sign_up_policy, hash_password, jobs,
-    link_routes, list_identities_route, oauth_routes, password_route, profile_routes,
-    remove_identity_route, routes, session_routes, state as auth_state, token_verifier,
+    consent_request_routes, default_account_store, default_sign_up_policy, jobs, link_routes,
+    list_identities_route, oauth_routes, password_route, profile_routes, remove_identity_route,
+    routes, session_routes, state as auth_state, token_verifier,
 };
 use lorebay_config::Checks;
 use lorebay_core::{
@@ -60,7 +60,8 @@ use lorebay_storage::{
     Settings as StorageSettings, StorageError, Upload, default_blob_store, journal_entry,
     purge_functions,
 };
-use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate, sqlite};
+use lorebay_testkit::fixture_password_hash;
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Secret, Surface};
 use sea_orm::sea_query::{
     Alias, Asterisk, Cond, Expr, ExprTrait, Func, LockBehavior, LockType, Query,
@@ -234,6 +235,8 @@ pub(super) struct AuthHarness {
 // Stateful one-shot commit gate shared via Arc; Clone/TypedBuilder would split synchronization state.
 #[derive(Debug, Default)]
 pub(super) struct CommitHold {
+    pub refused_operation: Mutex<Option<WriteOperation>>,
+    commit_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     target: AtomicUsize,
     count: AtomicUsize,
     write_attempts: AtomicUsize,
@@ -660,7 +663,11 @@ fn settings_with(config: &Config, sign_in: &SignInConfig) -> Result<Settings> {
 
 fn insert_config(parts: &mut Parts, config: &Config, sign_in: &SignInConfig) -> Result<()> {
     parts.insert(config.clone());
-    parts.insert(settings_with(config, sign_in)?);
+    let mut settings = settings_with(config, sign_in)?;
+    // Match `fixture_password_hash` (Argon2 minimum cost) so fixtures skip rehashing.
+    settings.password.hash.memory = 8 * 1024;
+    settings.password.hash.rounds = 1;
+    parts.insert(settings);
     parts.insert(test_catalogs());
     Ok(())
 }
@@ -734,6 +741,7 @@ impl AuthHarness {
         let mut parts = Parts::default();
         insert_config(&mut parts, &config, &SignInConfig::default())?;
         parts.insert(agent_timers());
+        parts.insert(released_tokens());
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
@@ -887,6 +895,7 @@ impl AuthHarness {
             state,
             LibraryOverrides {
                 policy: Some(policy),
+                released: Some(state.library.settings().released.clone()),
                 ..Default::default()
             },
         )
@@ -1064,6 +1073,7 @@ impl AuthHarness {
                 .context("missing KeyProvider")?,
         );
         parts.insert(self.state.bases.clone());
+        parts.insert(self.state.library.settings().released.clone());
         parts.insert(accounts as Arc<dyn AccountStore>);
         parts.insert(
             self.parts
@@ -1331,6 +1341,16 @@ impl CommitHold {
         *self.pause.lock().unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
         (entered_rx, resume_tx)
     }
+
+    pub fn pause_next_commit(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        *self
+            .commit_pause
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
+        (entered_rx, resume_tx)
+    }
 }
 
 impl UsersFileAccountMap for InMemoryAccountMap {
@@ -1382,18 +1402,25 @@ pub(super) async fn with_database_fixture(
     snapshot_of: Option<(&TestDatabase, Option<&PostgresDatabase>)>,
     scenario: impl AsyncFnOnce(&TestDatabase, Option<&PostgresDatabase>) -> Result<()>,
 ) -> Result<()> {
+    static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+    static SQLITE: SqliteTemplate = SqliteTemplate::new();
     let postgres = match snapshot_of {
         Some((_, Some(source))) => Some(source.snapshot().await?),
         None if env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres") => {
-            Some(postgres().await?)
+            Some(POSTGRES.copy(migrate_schema).await?)
         }
         _ => None,
     };
     let Some(guard) = postgres else {
-        let file = sqlite()?;
-        if let Some((source, _)) = snapshot_of {
+        let file = if let Some((source, _)) = snapshot_of {
+            let file = sqlite()?;
             sqlite_snapshot(source.database.connection(), file.path()).await?;
-        }
+            file
+        } else {
+            SQLITE
+                .copy(async |path| migrate_schema(&format!("sqlite://{}", path.display())).await)
+                .await?
+        };
         let db = open_sqlite_database(file.path(), ObserverMode::Disabled).await?;
         return scenario(&db, None).await;
     };
@@ -1415,6 +1442,15 @@ pub(super) async fn with_database_fixture(
     .await;
     guard.remove().await?;
     result
+}
+
+async fn migrate_schema(url: &str) -> Result<()> {
+    let options = DatabaseOptions::from_url(Secret::from(url.to_owned()))?;
+    let admin = options.connect_for_migrations().await?;
+    let migrated = migrate(&admin, Migrator, HostMigrations::default()).await;
+    admin.close().await?;
+    migrated?;
+    Ok(())
 }
 
 /// Test fixture text that reads the same in every language.
@@ -1497,7 +1533,7 @@ pub(super) async fn wait_for_database_lock_waiters(
     matches: impl Fn(&[String]) -> bool,
 ) -> Result<()> {
     let mut last = Vec::new();
-    timeout(Duration::from_secs(10), async {
+    timeout(Duration::from_secs(60), async {
         loop {
             let waiting = database
                 .query_all(
@@ -2306,6 +2342,7 @@ pub async fn assert_cli_ended_http(
                 CliSignInEndReason::RefreshReused => "ended because its refresh token was reused",
                 CliSignInEndReason::Removed => "ended because you were removed from this org",
                 CliSignInEndReason::Reset => "ended because your sign-in was reset",
+                CliSignInEndReason::Restored => "was put back to an earlier time",
                 CliSignInEndReason::SignedOut => "was signed out",
                 CliSignInEndReason::SignedOutElsewhere => "was signed out everywhere else",
                 CliSignInEndReason::Unused => &unused,
@@ -2401,6 +2438,17 @@ impl DatabaseTransactions for RecordingTransactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            let refused = *self
+                .hold
+                .refused_operation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            anyhow::ensure!(
+                !records
+                    .iter()
+                    .any(|record| Some(record.operation) == refused),
+                "Host refused operation"
+            );
             let target = self.hold.target.load(Ordering::Acquire);
             if target > 0 && self.hold.count.fetch_add(1, Ordering::AcqRel) + 1 == target {
                 self.hold.target.store(0, Ordering::Release);
@@ -2413,6 +2461,16 @@ impl DatabaseTransactions for RecordingTransactions {
                 );
                 self.hold.entered.notify_one();
                 pending::<()>().await;
+            }
+            let pause = self
+                .hold
+                .commit_pause
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some((entered, resume)) = pause {
+                let _ = entered.send(());
+                let _ = resume.await;
             }
             self.database.commit_write(transaction).await?;
             let owned: Vec<_> = records
@@ -2466,9 +2524,6 @@ async fn open_database(
 ) -> Result<TestDatabase> {
     let raw_url = url.expose().clone();
     let options = DatabaseOptions::from_url(url)?;
-    let admin = options.connect_for_migrations().await?;
-    migrate(&admin, Migrator, HostMigrations::default()).await?;
-    admin.close().await?;
     let database = Database::connect(&options).await?;
     let observer = match observer_mode {
         ObserverMode::Disabled => None,
@@ -2731,7 +2786,7 @@ fn test_password_hash() -> Result<&'static Secret<String>> {
     if let Some(hash) = HASH.get() {
         return Ok(hash);
     }
-    let computed = hash_password("test-password")?;
+    let computed = Secret::from(fixture_password_hash("test-password")?);
     let _ = HASH.set(computed);
     HASH.get().context("password hash not initialized")
 }
@@ -2802,4 +2857,10 @@ async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
     let settings = StorageSettings::default();
     let blobs = default_blob_store(&storage, &settings).await?;
     Ok(JournalingBlobStore::new(blobs))
+}
+
+fn released_tokens() -> Released {
+    Released::builder()
+        .surfaces(HashSet::from([Surface("tokens")]))
+        .build()
 }

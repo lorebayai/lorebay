@@ -366,7 +366,11 @@ export function RuleStepUpView({
                     named: true,
                     why: change.rationale ?? undefined,
                   }}
-                  ruleSheet={{ eligible: canConfirm, listed: true }}
+                  ruleSheet={{
+                    eligible: canConfirm,
+                    listed: true,
+                    hideMeta: card.mode === "confirming" && card.needsPassword,
+                  }}
                   sheet={{
                     why: change.rationale && (
                       <figure className={css.claim}>
@@ -459,17 +463,13 @@ export function RuleStepUpView({
                 }}
               >
                 {card.needsPassword && (
-                  <>
-                    <SubHeading className={ruleCss.confirmTitle}>
-                      {t("web.requestStepUp.dialog.approveWithPassword")}
-                    </SubHeading>
-                    <StepUpPassword
-                      value={card.password}
-                      onChange={(value) => {
-                        onPasswordChange(change.id, value);
-                      }}
-                    />
-                  </>
+                  <StepUpPassword
+                    label={t("web.requestStepUp.dialog.yourPassword")}
+                    value={card.password}
+                    onChange={(value) => {
+                      onPasswordChange(change.id, value);
+                    }}
+                  />
                 )}
                 <SheetActions>
                   <ReadFirstButton

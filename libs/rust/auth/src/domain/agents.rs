@@ -544,7 +544,7 @@ struct ProjectionTime<'a> {
 
 async fn facts_for_connections(
     transaction: &DatabaseTransaction,
-    (tenant, reader, sees_open): (Uuid, Uuid, bool),
+    (tenant, reader, sees_open, token_space): (Uuid, Uuid, bool, Option<Uuid>),
     connections: Vec<(agent_sign_in::Model, Option<oauth_client::Model>)>,
 ) -> Result<AgentFacts, DbErr> {
     let connection_ids = connections
@@ -564,7 +564,12 @@ async fn facts_for_connections(
         .build()
         .by_ids_by_name(tenant, &agent_ids)
         .await?;
-    let spaces = run_spaces(transaction, (tenant, reader, sees_open), &connections).await?;
+    let spaces = run_spaces(
+        transaction,
+        (tenant, reader, sees_open, token_space),
+        &connections,
+    )
+    .await?;
     Ok(AgentFacts {
         reader,
         agents,
@@ -576,15 +581,21 @@ async fn facts_for_connections(
 
 async fn run_spaces(
     transaction: &DatabaseTransaction,
-    (tenant, reader, sees_open): (Uuid, Uuid, bool),
+    (tenant, reader, sees_open, token_space): (Uuid, Uuid, bool, Option<Uuid>),
     connections: &[(agent_sign_in::Model, Option<oauth_client::Model>)],
 ) -> Result<HashMap<Uuid, AgentTaskSpace>, DbErr> {
     let ids = connections
         .iter()
         .filter_map(|(row, _)| row.space_id)
         .collect::<Vec<_>>();
-    let found =
-        findable_space_names(transaction, (&tenant.to_string(), reader), &ids, sees_open).await?;
+    let found = findable_space_names(
+        transaction,
+        (&tenant.to_string(), reader),
+        &ids,
+        sees_open,
+        token_space,
+    )
+    .await?;
     Ok(found
         .into_iter()
         .map(|(id, (slug, name))| {
@@ -600,7 +611,7 @@ async fn run_spaces(
 
 async fn facts_for_agents(
     transaction: &DatabaseTransaction,
-    (tenant, reader, sees_open): (Uuid, Uuid, bool),
+    (tenant, reader, sees_open, token_space): (Uuid, Uuid, bool, Option<Uuid>),
     agents: &[agent::Model],
     cutoff: i64,
 ) -> Result<AgentFacts, DbErr> {
@@ -622,7 +633,12 @@ async fn facts_for_agents(
         .by_ids_with_client(tenant, &connection_ids)
         .await?;
     connections.retain(|(row, _)| row.ended_at.is_none_or(|at| wire_time(at) >= cutoff));
-    facts_for_connections(transaction, (tenant, reader, sees_open), connections).await
+    facts_for_connections(
+        transaction,
+        (tenant, reader, sees_open, token_space),
+        connections,
+    )
+    .await
 }
 
 pub(super) fn retention_cutoff(state: &AuthState) -> Result<i64, DbErr> {
@@ -681,6 +697,31 @@ pub async fn agent_hears_next_chat(
         .live_for_agent(ids, unix_millis(now)?)
         .await?;
     Ok(!sign_ins.is_empty() && sign_ins.iter().all(is_personal_tool))
+}
+
+pub(crate) async fn agent_has_live_sign_in(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    agent: Uuid,
+    now: SystemTime,
+) -> anyhow::Result<bool> {
+    let rows = AgentRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(tenant, from_ref(&agent))
+        .await?;
+    let Some(row) = rows.first().filter(|row| row.disconnected_at.is_none()) else {
+        return Ok(false);
+    };
+    let sign_ins = AgentSignInRepository::builder()
+        .connection(tx)
+        .build()
+        .live_for_agent(
+            (tenant, row.account_id, row.sponsor_person_id, agent),
+            unix_millis(now)?,
+        )
+        .await?;
+    Ok(sign_ins.iter().any(|row| row.refresh_token_hash.is_some()))
 }
 
 /// Reads live tool identities without updating activity or storing a tool preference.
@@ -874,7 +915,7 @@ pub(crate) async fn list(
             )?;
             let (candidates, auth_facts) = load_auth_candidates(
                 tx,
-                (tenant, sponsor, sees_open),
+                (tenant, sponsor, sees_open, library_caller.token_space()),
                 (parsed.all, cutoff, sign_in_cutoff),
             )
             .await?;
@@ -1011,7 +1052,7 @@ fn agent_refusal(
 
 async fn load_auth_candidates(
     transaction: &DatabaseTransaction,
-    (tenant, reader, sees_open): (Uuid, Uuid, bool),
+    (tenant, reader, sees_open, token_space): (Uuid, Uuid, bool, Option<Uuid>),
     (all, cutoff, sign_in_cutoff): (bool, i64, i64),
 ) -> Result<(Vec<agent::Model>, AgentFacts), AgentError> {
     let repo = AgentRepository::builder().connection(transaction).build();
@@ -1030,7 +1071,7 @@ async fn load_auth_candidates(
         .collect();
     let facts = facts_for_agents(
         transaction,
-        (tenant, reader, sees_open),
+        (tenant, reader, sees_open, token_space),
         &candidates,
         sign_in_cutoff,
     )
@@ -1344,7 +1385,12 @@ pub(crate) async fn read_written_agent(
                 .ok_or(AgentError::NotFound)?;
             let auth_facts = facts_for_agents(
                 tx,
-                (tenant, reader, sees_open),
+                (
+                    tenant,
+                    reader,
+                    sees_open,
+                    caller.library_caller().token_space(),
+                ),
                 from_ref(&row),
                 sign_in_cutoff,
             )
@@ -1422,7 +1468,12 @@ async fn load_agent_target(
     let reader = require_stored_id(&caller.person()?.person_id)?;
     let auth_facts = facts_for_agents(
         tx,
-        (row.tenant_id, reader, sees_open),
+        (
+            row.tenant_id,
+            reader,
+            sees_open,
+            caller.library_caller().token_space(),
+        ),
         from_ref(&row),
         sign_in_cutoff,
     )
@@ -1856,7 +1907,12 @@ pub(crate) async fn list_sign_ins(
         .await?;
     let facts = facts_for_connections(
         &transaction,
-        (tenant, require_stored_id(&person.person_id)?, sees_open),
+        (
+            tenant,
+            require_stored_id(&person.person_id)?,
+            sees_open,
+            caller.library_caller().token_space(),
+        ),
         page.items,
     )
     .await?;
@@ -1898,7 +1954,12 @@ pub(crate) async fn read_sign_in(
         .await?;
     let facts = facts_for_connections(
         &transaction,
-        (tenant, require_stored_id(&person.person_id)?, sees_open),
+        (
+            tenant,
+            require_stored_id(&person.person_id)?,
+            sees_open,
+            caller.library_caller().token_space(),
+        ),
         vec![(row, client)],
     )
     .await?;

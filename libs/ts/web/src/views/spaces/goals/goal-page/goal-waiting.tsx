@@ -72,20 +72,18 @@ export function waitingRequest(
     id: request.id,
     heading: t("web.goalPages.waiting.heading"),
     actor,
-    lead: (
-      <>
-        {goalChange
-          ? who()
-          : t.rich(
-              payment
-                ? "web.goalPages.waiting.asksToPay"
-                : "web.goalPages.waiting.asks",
-              { who },
-            )}
-        <br />
-        {t.rich("web.goalPages.waiting.ageAgo", { age: request.age, v: bdi })}
-      </>
-    ),
+    lead: goalChange
+      ? who()
+      : t.rich(
+          payment
+            ? "web.goalPages.waiting.asksToPay"
+            : "web.goalPages.waiting.asks",
+          { who },
+        ),
+    subtitle: t.rich("web.goalPages.waiting.ageAgo", {
+      age: request.age,
+      v: bdi,
+    }),
     title: goalChange
       ? t.rich("web.goalPages.waiting.proposesChange", { who })
       : request.question,
@@ -144,6 +142,8 @@ interface WaitingConfirmationProps {
   age?: string;
   checkCount: number;
   unconfirmed: number;
+  claimText?: string;
+  hideFigure?: boolean;
   phone: boolean;
   onReview: () => void;
   onNotYet: () => void;
@@ -159,6 +159,8 @@ export function waitingConfirmation(
     age,
     checkCount,
     unconfirmed,
+    claimText,
+    hideFigure,
     phone,
     onReview,
     onNotYet,
@@ -169,22 +171,19 @@ export function waitingConfirmation(
     id: "confirm",
     heading: t("web.goalPages.waiting.heading"),
     actor,
-    lead: agent ? (
-      <>
-        {t.rich("web.goalPages.waiting.reportsDone", {
+    lead: agent
+      ? t.rich("web.goalPages.waiting.reportsDone", {
           who: () => <bdi>{byline}</bdi>,
-        })}
-        {age && (
-          <>
-            <br />
-            {t.rich("web.goalPages.waiting.ageAgo", { age, v: bdi })}
-          </>
-        )}
-      </>
-    ) : undefined,
+        })
+      : undefined,
+    subtitle:
+      agent && age && hideFigure
+        ? t.rich("web.goalPages.waiting.ageAgo", { age, v: bdi })
+        : undefined,
     title: t.rich("web.goalPages.waiting.isGoalAchieved", { goal, v: bdi }),
     short: t("web.goalPages.waiting.isThisGoalAchieved"),
     figure:
+      !hideFigure &&
       unconfirmed === 0 &&
       t.rich("web.goalPages.waiting.checksPassFigure", {
         count: checkCount,
@@ -195,16 +194,22 @@ export function waitingConfirmation(
         ),
       }),
     detail:
-      unconfirmed > 0
+      claimText ??
+      (unconfirmed > 0
         ? t.rich("web.goalPages.waiting.agentSaysPass", {
             agent,
             count: unconfirmed,
             v: bdi,
           })
-        : t("web.goalPages.waiting.confirmingCloses"),
+        : t("web.goalPages.waiting.confirmingCloses")),
     openLabel: t("web.goalPages.waiting.review"),
     actions: (
       <>
+        {!phone && (
+          <Button data-opens-decision="" size={size} onClick={onNotYet}>
+            {t("web.goalPages.waiting.notYet")}
+          </Button>
+        )}
         <Button
           data-opens-decision=""
           size={size}
@@ -215,9 +220,11 @@ export function waitingConfirmation(
             ? t("web.goalPages.waiting.reviewChecksAndConfirm")
             : t("web.goalPages.waiting.confirmAchieved")}
         </Button>
-        <Button data-opens-decision="" size={size} onClick={onNotYet}>
-          {t("web.goalPages.waiting.notYet")}
-        </Button>
+        {phone && (
+          <Button data-opens-decision="" size={size} onClick={onNotYet}>
+            {t("web.goalPages.waiting.notYet")}
+          </Button>
+        )}
       </>
     ),
   };

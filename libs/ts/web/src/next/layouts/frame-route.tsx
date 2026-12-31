@@ -48,7 +48,7 @@ import {
 } from "../pages/space-create-dialog";
 import { usePhone } from "../pages/use-phone";
 import { AgentPanel, agentPanelRecord } from "./agent-panel";
-import { useRecordSearch } from "./record-search";
+import { useRecentVisits, useRecordSearch } from "./record-search";
 import {
   HoldMove,
   MoveHeld,
@@ -197,9 +197,6 @@ type CountsScope = {
   full: boolean;
 };
 
-// No goal page is on the web, so search leads to none.
-const unbuiltRoutes: ReadonlySet<string> = new Set(["goal", "goals"]);
-
 function canOpen(
   audience: Audience,
   permissions: ReadonlySet<string>,
@@ -237,6 +234,7 @@ function pageArea(
     return "settings";
   if (id && !isRouteId(id)) return entry?.nav === "spaces" ? "spaces" : "host";
   if (id === "home" || id === "feed" || id === "inbox") return id;
+  if (id === "request_link") return "inbox";
   if (id === "my_agents" || id === "agent") return "agents";
   if (
     id?.startsWith("settings") ||
@@ -552,8 +550,13 @@ export default function FrameRoute({
   const hinted = useRef(false);
   const reread = useCallback(() => {
     hinted.current = false;
+    // Step-up pages revalidate themselves so closed receipts stay visible while revoked access clears.
+    if (match?.id === "request_link") {
+      window.dispatchEvent(new Event("lorebay:request-link-refresh"));
+      return;
+    }
     router.refresh();
-  }, [router]);
+  }, [match?.id, router]);
   const refresh = useCallback(() => {
     const change = noteChange();
     void askServer(countsAddress(base, namespaceId, reader)).then(
@@ -949,6 +952,13 @@ export default function FrameRoute({
             })
           : [];
       const accessChanged = kind === "access" || openingFailed;
+      if (
+        match?.id === "request_link" &&
+        (kind === "access" || hint.kind === "scope_lost")
+      ) {
+        window.location.reload();
+        return;
+      }
       const recheckNamespace =
         accessChanged ||
         resync ||
@@ -1020,7 +1030,8 @@ export default function FrameRoute({
 
       void askServer(url)
         .then(async (response) => {
-          if (!response || !stillActive()) return;
+          if (!stillActive()) return;
+          if (!response) return;
           if (response.status === 404) {
             liveOutline.session?.stop();
             leaveLostNamespace();
@@ -1171,24 +1182,25 @@ export default function FrameRoute({
   const personalOff =
     namespace.kind === "personal" &&
     !isReleased("personal_spaces", frame.released);
+  const canReachSearchRoute = (route: RouteId) => {
+    const found = pageRoute(route, pages);
+    return (
+      !!found &&
+      !(personalOff && route === "namespace") &&
+      routeIsVisible(navigation, route) &&
+      (typeof found.audience !== "object" ||
+        namespace.permissions.has(found.audience.permission))
+    );
+  };
+  const searchScope = {
+    namespace: { id: namespaceId, slug: namespace.slug },
+    space:
+      spaceId && activeSpace ? { id: spaceId, slug: activeSpace } : undefined,
+  };
   const recordSearch = useRecordSearch(
     base,
-    {
-      namespace: { id: namespaceId, slug: namespace.slug },
-      space:
-        spaceId && activeSpace ? { id: spaceId, slug: activeSpace } : undefined,
-    },
-    (route) => {
-      const found = pageRoute(route, pages);
-      return (
-        !!found &&
-        !unbuiltRoutes.has(route) &&
-        !(personalOff && route === "namespace") &&
-        routeIsVisible(navigation, route) &&
-        (typeof found.audience !== "object" ||
-          namespace.permissions.has(found.audience.permission))
-      );
-    },
+    searchScope,
+    canReachSearchRoute,
     onLiveRefused,
   );
   // A role held to some pages keeps to those pages' search.
@@ -1196,6 +1208,15 @@ export default function FrameRoute({
     frame.restrictedTo == null &&
     (isReleased("search_by_key", frame.released) ||
       isReleased("search_by_name", frame.released));
+  const [searchOpen, setSearchOpen] = useState(false);
+  const recentVisits = useRecentVisits(
+    base,
+    reader,
+    searchScope,
+    searchesRecords,
+    searchOpen,
+    canReachSearchRoute,
+  );
   const area = pageArea(
     match?.id,
     match?.params.namespace !== undefined,
@@ -1251,7 +1272,9 @@ export default function FrameRoute({
   };
   // The Members page opens the dialog its address names, so the sidebar loads neither.
   function openOnMembers(spaceId: string, open: "join" | "leave") {
-    const space = frame.spaces.find(({ id }) => id === spaceId);
+    const space =
+      frame.spaces.find(({ id }) => id === spaceId) ??
+      (currentSpace?.id === spaceId ? currentSpace : undefined);
     if (!space) return;
     const members = spaceSectionAddress(space.href, "space_members");
     const here = new URL(window.location.href);
@@ -1266,6 +1289,11 @@ export default function FrameRoute({
   const frameProps: Omit<AppFrameProps, "children"> = {
     ...frame,
     area,
+    settingsNamespace: {
+      slug: namespace.slug,
+      kind: namespace.kind === "org" ? "org" : "personal",
+      permissions: namespace.permissions,
+    },
     spaceId,
     section,
     pageNav,
@@ -1284,11 +1312,14 @@ export default function FrameRoute({
         ? (item) => {
             const href =
               recordSearch.hrefs.get(item.id) ??
+              recentVisits.hrefs.get(item.id) ??
               targets?.find((target) => target.id === item.id)?.href;
             if (href) void follow(href);
           }
         : undefined,
     ...(searchesRecords && {
+      searchRecent: recentVisits.items,
+      onSearchOpenChange: setSearchOpen,
       onSearchQuery: recordSearch.onQueryChange,
       searchFound: recordSearch.found,
       searchPending: recordSearch.pending,
@@ -1319,7 +1350,19 @@ export default function FrameRoute({
       });
     },
     hideDesktopHeader: true,
-    phonePage: match?.id === "task" ? "full" : undefined,
+    phonePage:
+      match?.id === "task" ||
+      match?.id === "file" ||
+      match?.id === "task_live" ||
+      match?.id === "goal" ||
+      match?.id === "goal_live" ||
+      match?.id === "goal_history" ||
+      match?.id === "request_link" ||
+      match?.id === "my_agents" ||
+      match?.id === "agent" ||
+      section === "knowledge"
+        ? "full"
+        : undefined,
     scrollPhoneWorkspace: true,
     onCreateSpace: canCreateSpace
       ? () => {
@@ -1439,6 +1482,7 @@ export default function FrameRoute({
             <FrameContext
               value={{
                 frame: frameProps,
+                reader,
                 pageBanner: scope ? pageBanner : undefined,
                 path: routedPath,
                 scope,

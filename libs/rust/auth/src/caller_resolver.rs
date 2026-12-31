@@ -16,7 +16,7 @@ use lorebay_core::{
 use lorebay_database::Database;
 use lorebay_http::{ListenerKind, TargetNamespace};
 use lorebay_messages::{AccountLanguage, Catalogs};
-use lorebay_types::{Bases, Clock, HashKey, Parts, Surface, unix_millis};
+use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Surface, unix_millis};
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseConnection, DatabaseTransaction};
 use typed_builder::TypedBuilder;
@@ -28,7 +28,7 @@ use crate::domain::access::{
     read_caller_in_transaction, refresh_caller_in_transaction, request_audience_in_transaction,
     signed_in_agent, signed_in_person, verified_agent_sign_in,
 };
-use crate::domain::agents::{holds_current_refresh, is_unattended_run};
+use crate::domain::agents::{agent_has_live_sign_in, holds_current_refresh, is_unattended_run};
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
@@ -47,8 +47,8 @@ use crate::repository::account_person::{AccountPersonRepository, tenant_roles_se
 use crate::repository::agent::AgentRepository;
 use crate::repository::session::SessionRepository;
 use crate::token_verifier::{
-    AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, TokenVerifier, Verified,
-    is_own_passkey,
+    AGENT_SIGN_IN_METHOD, CLI_SIGN_IN_METHOD, PASSKEY_METHOD, PERSONAL_TOKEN_METHOD, TokenVerifier,
+    Verified, is_own_passkey,
 };
 use crate::{
     AccountFeature, AccountStore, AgentSignInTimers, AuthState, Identity, OrgTenant, SecondStep,
@@ -67,6 +67,8 @@ pub struct SecondStepRoute;
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct VerifierParts {
+    pub released: Released,
+    pub org_objectors: Option<crate::OrgObjectorsHook>,
     pub connection: DatabaseConnection,
     pub database: Database,
     pub clock: Arc<dyn Clock>,
@@ -78,6 +80,7 @@ pub(crate) struct VerifierParts {
 impl VerifierParts {
     pub(crate) fn from_parts(parts: &Parts) -> Result<Self> {
         Ok(Self::builder()
+            .org_objectors(parts.get::<crate::OrgObjectorsHook>())
             .connection(
                 parts
                     .get::<DatabaseConnection>()
@@ -91,6 +94,7 @@ impl VerifierParts {
                     .get::<crate::AgentSignInTimers>()
                     .context("missing AgentSignInTimers")?,
             )
+            .released(parts.get::<Released>().context("missing Released")?)
             .server_words(parts.get::<lorebay_core::ServerWords>().unwrap_or_default())
             .build())
     }
@@ -169,6 +173,13 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
             )
             .server_words(parts.get::<ServerWords>().unwrap_or_default())
             .limits(identity.settings.clone())
+            .cut_label(
+                parts
+                    .get::<lorebay_core::Settings>()
+                    .unwrap_or_default()
+                    .texts
+                    .cut_label,
+            )
             .fresh_settings(
                 parts
                     .get::<Settings>()
@@ -227,6 +238,9 @@ pub(crate) async fn verify_cli_step_bearer(
 ) -> Result<Option<Verified>> {
     let verified =
         verify_for_audience(&web_api_access(state), headers, extensions, WEB_API_SURFACE).await?;
+    if let Some(token) = verified.as_ref().and_then(|v| v.token.as_ref()) {
+        return Err(CallerError::Refused(token.control()).into());
+    }
     if verified
         .as_ref()
         .is_some_and(|token| token.method != CLI_SIGN_IN_METHOD)
@@ -274,7 +288,7 @@ fn is_cli_or_agent_sign_in(token: &Verified) -> bool {
     token.tenant.is_some()
         && matches!(
             token.method.as_str(),
-            AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD
+            AGENT_SIGN_IN_METHOD | CLI_SIGN_IN_METHOD | PERSONAL_TOKEN_METHOD
         )
 }
 
@@ -348,7 +362,12 @@ async fn verify_for_audience(
                 let hide_on_mcp = surface == MCP_SURFACE
                     && matches!(
                         caller_error,
-                        CallerError::CliSignInEnded { .. } | CallerError::SessionEnded
+                        CallerError::CliSignInEnded { .. }
+                            | CallerError::SessionEnded
+                            | CallerError::TokenExpired { .. }
+                            | CallerError::TokenRevoked { .. }
+                            | CallerError::TokenStopped { .. }
+                            | CallerError::TokensOff
                     );
                 let hide_off_internal = matches!(caller_error, CallerError::SessionEnded)
                     && extensions.get::<ListenerKind>() != Some(&ListenerKind::Internal);
@@ -399,6 +418,7 @@ pub(crate) async fn authenticate(
                 }
                 VerifiedCaller::Person(person) => {
                     person.channel = Some(match person.sign_in {
+                        PersonSignIn::Token(_) => ActorChannel::WebApi,
                         PersonSignIn::Cli(_) => ActorChannel::Cli,
                         PersonSignIn::Session(_) => ActorChannel::Web,
                     });
@@ -431,6 +451,7 @@ struct SignInResolver {
     clock: Arc<dyn Clock>,
     agent_timers: AgentSignInTimers,
     server_words: ServerWords,
+    cut_label: usize,
     fresh_settings: Option<(Settings, HashKey, Arc<Catalogs>)>,
     /// The idle limits, from `Identity`.
     limits: Arc<Settings>,
@@ -525,6 +546,9 @@ impl CallerResolver for SignInResolver {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             let refused = || CallerError::FreshSignInRequired { challenge: None };
+            if caller.token.is_some() {
+                return Err(refused().into());
+            }
             let (settings, hash_key, catalogs) =
                 self.fresh_settings.as_ref().ok_or_else(refused)?;
             let account_id = caller
@@ -557,6 +581,7 @@ impl CallerResolver for SignInResolver {
                 limits: &self.limits,
                 clock: self.clock.as_ref(),
                 catalogs,
+                cut_label: self.cut_label,
             };
             let caller = FreshCaller {
                 account_id,
@@ -644,6 +669,20 @@ impl CallerResolver for SignInResolver {
                 .map(|agent| (agent.id, agent.name))
                 .collect())
         })
+    }
+
+    fn agent_has_live_sign_in<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(agent_has_live_sign_in(
+            transaction,
+            tenant_id,
+            agent_id,
+            self.clock.now(),
+        ))
     }
 
     fn sponsored_agents<'a>(

@@ -302,3 +302,81 @@ export const WindowsPhone: Story = {
     />
   ),
 };
+
+const rowItems: readonly TimelineChartItem[] = [
+  {
+    id: "launch-crew",
+    kind: "span",
+    label: "Launch Crew",
+    start: "2026-11-02",
+    due: "2026-12-10",
+    state: { label: "Off track", content: null, health: "danger" },
+    words: [
+      { text: "Waiting on you", tone: "attention" },
+      { text: "Off track", tone: "danger" },
+    ],
+  },
+  {
+    id: "late-goal",
+    kind: "span",
+    label: "Count warehouse stock",
+    start: "2026-11-02",
+    due: "2026-11-18",
+    lateText: "3 days late",
+    state: { label: "Off track", content: null, health: "danger" },
+  },
+  {
+    id: "at-risk-goal",
+    kind: "span",
+    label: "Update dispatch records",
+    start: "2026-11-09",
+    due: "2026-12-22",
+    words: [{ text: "At risk", tone: "quiet" }],
+    state: { label: "At risk", content: null, health: "warning" },
+  },
+  {
+    id: "due-only",
+    kind: "span",
+    label: "Due only check-in",
+    due: "2026-12-16",
+  },
+  {
+    id: "undated-goal",
+    kind: "undated",
+    label: "Proposed partner guide",
+    words: [{ text: "Proposed", tone: "quiet" }],
+  },
+  {
+    id: "weekly-goal",
+    kind: "recurring",
+    label: "Weekly close",
+    cadence: "Weekly",
+    periods: weeklyClose.periods,
+  },
+];
+
+export const Rows: Story = {
+  tags: ["rtl"],
+  args: {
+    name: "Goals",
+    today: "2026-11-21",
+    from: "2026-11-01",
+    to: "2027-01-08",
+    variant: "rows",
+    items: rowItems,
+  },
+  render: (args) => <TimelineChart {...args} />,
+};
+
+export const DatesPhone: Story = {
+  name: "Dates on a phone",
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+  args: {
+    name: "Goals",
+    today: "2026-11-21",
+    variant: "dates",
+    items: rowItems,
+  },
+  render: (args) => <TimelineChart {...args} />,
+};

@@ -2,8 +2,16 @@
   display: grid;
   justify-items: start;
   gap: var(--space-md);
+  inline-size: 100%;
+  max-inline-size: 640px;
+  margin-inline: auto;
   container-type: inline-size;
   padding-block-start: var(--space-lg);
+}
+
+.failedLabel {
+  color: var(--color-danger);
+  font-weight: 600;
 }
 
 .page:has(.back) {

@@ -13,6 +13,7 @@ use crate::domain::key::{ItemRef, KeyKind, format_key};
 use crate::domain::live::{ReadRecord, readable_records};
 use crate::domain::person_requests::request_in_space;
 use crate::domain::request_reads::conceals_request_details;
+use crate::domain::space_access::token_outside_space;
 use crate::domain::spaces::person_for;
 use crate::domain::stored::require_stored_id;
 use crate::domain::{
@@ -194,7 +195,10 @@ impl<'a> Search<'a> {
         } else {
             None
         };
-        let (directory, sees_open) = if agent.is_none() && caller.tenant_kind == TenantKind::Org {
+        let (directory, sees_open) = if agent.is_none()
+            && caller.token_space().is_none()
+            && caller.tenant_kind == TenantKind::Org
+        {
             let person = person_for(handle, caller).await?;
             let open = match cached_open {
                 Some(open) => open,
@@ -220,7 +224,11 @@ impl<'a> Search<'a> {
                 spaces: SearchSpaces {
                     tenant: require_stored_id(&caller.tenant_id)?,
                     current,
-                    readable: readable_spaces_subquery(caller.person_id(), agent),
+                    readable: readable_spaces_subquery(
+                        caller.person_id(),
+                        agent,
+                        caller.token_space(),
+                    ),
                     directory,
                 },
             },
@@ -236,6 +244,9 @@ impl<'a> Search<'a> {
         }
         let tx = self.handle.transaction();
         let (found, _) = tenant_space(tx, self.caller, space).await?;
+        if let Some(error) = token_outside_space(tx, self.caller, Some(found.id)).await? {
+            return Err(error.into());
+        }
         let seen = space::Entity::find_by_id(found.id)
             .filter(self.spaces.of_spaces(space::Column::Id))
             .one(tx)
@@ -737,6 +748,7 @@ impl<'a> Search<'a> {
             let name = match details.words {
                 Some(RequestWords::Achievement(_)) => details.achievement_title.unwrap_or_default(),
                 Some(RequestWords::BlockedGoal { needs }) => needs,
+                Some(RequestWords::Ownership { ask, .. }) => ask,
                 Some(RequestWords::Question(words)) => words.question,
                 Some(RequestWords::Approval(words)) => words.action,
                 Some(RequestWords::Result(words)) => words.headline,

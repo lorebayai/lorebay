@@ -53,9 +53,11 @@ export interface ConfirmAchievedViewProps extends SceneNavigation {
   agent: string;
   preview: GoalConfirmation;
   review?: boolean;
+  retryOnUnknown?: boolean;
   phone: boolean;
   focused?: boolean;
   focusedHref?: string;
+  fallback?: ReactNode;
   onClose: () => void;
   onConfirm: (
     decision: GoalDecisionTarget & {
@@ -140,7 +142,9 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
     requestId,
     subject.revision,
   );
-  const submission = useGoalDecisionSubmission(decisionKey);
+  const submission = useGoalDecisionSubmission(decisionKey, {
+    retryOnUnknown: props.retryOnUnknown,
+  });
   const focusedHref =
     focused &&
     allowedRouteHref(
@@ -158,18 +162,20 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
     subject.spaceId !== spaceId ||
     subject.goalId !== goalId ||
     subject.goalKey !== goalKey ||
-    (requests ? !requestId : subject.kind !== "goal") ||
+    (subject.kind === "request"
+      ? !requests || !requestId
+      : Boolean(requests && focused)) ||
     (focused &&
       (!focusedHref ||
         (!requests && !isReleased("step_up", navigation.released))))
   )
-    return null;
+    return props.fallback ?? null;
   const writable = !!navigation.permissions?.has("write_content");
   const authority = {
     confirm:
       writable &&
       props.authority.confirm &&
-      (requests || focused || claimedChecks(preview).length === 0),
+      (Boolean(requestId) || focused || claimedChecks(preview).length === 0),
     notYet: writable && props.authority.notYet,
   };
   return (
@@ -241,9 +247,13 @@ function ScopedConfirmation({
         title={t("web.goals.confirmAchieved.notYetTitle")}
         label={t("web.goals.confirmAchieved.whatRemains")}
         submit={t("web.goals.confirmAchieved.keepGoalOpen")}
-        hint={t("web.goals.confirmAchieved.notYetHint", {
-          agent: isolate(agent),
-        })}
+        hint={
+          agent
+            ? t("web.goals.confirmAchieved.notYetHint", {
+                agent: isolate(agent),
+              })
+            : undefined
+        }
         context={context}
         phone={phone}
         focused={focused}
@@ -321,7 +331,7 @@ function ScopedConfirmation({
               {t("web.goals.confirmAchieved.notYetAction")}
             </Button>
           )}
-          <Cancel phone={phone} onClick={onClose} />
+          {!(phone && mayDefer) && <Cancel phone={phone} onClick={onClose} />}
         </>
       }
     >

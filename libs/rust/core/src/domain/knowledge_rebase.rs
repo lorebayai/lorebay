@@ -5,13 +5,14 @@ use lorebay_messages::{Value as MessageValue, message};
 use lorebay_types::TEXT_CEILING;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::key::{KeyKind, format_key};
 use super::knowledge::{check_version, readable_entries};
+use super::knowledge_files::removes_only_published_files;
 use super::person_request_apply::{keep_channel, told};
 use super::person_request_events::request_event_metadata;
 use super::request_decide::{HoldAction, settle_held_voids};
@@ -41,6 +42,7 @@ pub(super) struct EntrySnapshot {
     pub display_name: Option<String>,
     pub summary: Option<String>,
     pub content: Option<String>,
+    pub file_ids: Option<Value>,
     pub rule: bool,
 }
 
@@ -73,6 +75,7 @@ impl EntrySnapshot {
             path: entry.path.clone(),
             display_name: entry.display_name.clone(),
             summary: content.as_ref().and_then(|v| v.summary.clone()),
+            file_ids: content.as_ref().and_then(|v| v.file_ids.clone()),
             content: content.and_then(|v| v.content),
             rule: entry.rule,
         })
@@ -194,12 +197,30 @@ async fn record_out_of_date(
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) enum ProposalEnd {
+pub(super) enum ProposalEnd<'a> {
     Stale,
-    Withdrawn { cause: &'static str },
+    Withdrawn {
+        cause: &'static str,
+        version: Option<i64>,
+        matched: &'a [Uuid],
+    },
 }
 
-impl ProposalEnd {
+impl ProposalEnd<'_> {
+    fn version(self) -> Option<i64> {
+        match self {
+            Self::Stale => None,
+            Self::Withdrawn { version, .. } => version,
+        }
+    }
+
+    fn includes_proposal(self, id: Uuid) -> bool {
+        match self {
+            Self::Stale => false,
+            Self::Withdrawn { matched, .. } => matched.contains(&id),
+        }
+    }
+
     fn status(self) -> &'static str {
         match self {
             Self::Stale => "stale",
@@ -242,10 +263,10 @@ pub(super) async fn stale_open_proposals(
     write: &mut Write<'_>,
     caller: &Caller,
     operation: WriteOperation,
-    (entry, end): (&entry::Model, ProposalEnd),
+    (entry, end): (&entry::Model, ProposalEnd<'_>),
     exclude: Option<(Uuid, Uuid)>,
 ) -> Result<(), KnowledgeError> {
-    let parents = lock_entry_parents(write, entry.id).await?;
+    let parents = lock_entry_parents(write, entry.id, end.version()).await?;
     let proposals = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build();
@@ -253,11 +274,21 @@ pub(super) async fn stale_open_proposals(
         .pending_for_entry_locked(entry.id)
         .await?
         .into_iter()
+        .filter(|child| {
+            end.version().is_none_or(|number| {
+                child.base_version == Some(number) || end.includes_proposal(child.id)
+            })
+        })
         .filter(|child| !exclude.is_some_and(|(id, _)| child.id == id))
         .collect::<Vec<_>>();
     if children.is_empty() {
         return Ok(());
     }
+    let actor = super::stored::require_stored_id(caller.person_id())?;
+    super::knowledge_files::end_proposal_files(write, &children, Some(actor)).await?;
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build();
     let affected = children
         .iter()
         .map(|child| child.request_id)
@@ -291,11 +322,12 @@ pub(super) async fn stale_open_proposals(
 async fn lock_entry_parents(
     write: &mut Write<'_>,
     entry_id: Uuid,
+    version: Option<i64>,
 ) -> Result<Vec<request::Model>, KnowledgeError> {
     let voided = RequestHoldRepository::builder()
         .connection(write.transaction())
         .build()
-        .held_void_parent_ids_for_entry(entry_id)
+        .held_void_parent_ids_for_entry(entry_id, version)
         .await?;
     let mut ids = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
@@ -406,7 +438,7 @@ fn settle_stale_parent<'a>(
     write: &'a mut Write<'_>,
     caller: &'a Caller,
     (operation, entry): (WriteOperation, &'a entry::Model),
-    (parent, end): (request::Model, ProposalEnd),
+    (parent, end): (request::Model, ProposalEnd<'a>),
     history: &'a [(proposal::Model, Option<entry::Model>)],
 ) -> BoxFuture<'a, Result<(), KnowledgeError>> {
     async move {
@@ -424,7 +456,7 @@ fn settle_stale_parent<'a>(
             .filter(|child| matches!(child.status.as_str(), "approved" | "rejected"))
             .max_by_key(|child| (child.decided_at, child.id));
         if last.is_none()
-            && let ProposalEnd::Withdrawn { cause } = end
+            && let ProposalEnd::Withdrawn { cause, .. } = end
         {
             return withdraw_erased_parent(write, caller, parent, cause).await;
         }
@@ -694,6 +726,7 @@ pub(super) fn rebased(
             && (proposal.clear_display_name || proposal.new_display_name.is_some()))
         || (after.summary != before.summary && proposal.new_summary.is_some())
         || (after.rule != before.rule && proposal.new_rule.is_some())
+        || !removes_only_published_files(&proposal, after.file_ids.as_ref()).ok()?
     {
         return None;
     }

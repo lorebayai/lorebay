@@ -185,6 +185,18 @@ function create(tag: string, zone: string) {
     return `${number(amount, { useGrouping: false })} ${unit}`;
   }
 
+  function decimalSize(bytes: number) {
+    if (bytes < 1_000) return `${number(bytes, { useGrouping: false })} B`;
+    const [value, unit] =
+      bytes < 1_000_000
+        ? [bytes / 1_000, "KB"]
+        : bytes < 1_000_000_000
+          ? [bytes / 1_000_000, "MB"]
+          : [bytes / 1_000_000_000, "GB"];
+    const decimals = Number.isInteger(value) || value >= 10 ? 0 : 1;
+    return `${number(Number(value.toFixed(decimals)), { useGrouping: false })} ${unit}`;
+  }
+
   function list(items: Iterable<string>, type: "dot"): string;
   function list<Value extends string | ReactElement>(
     items: Iterable<Value>,
@@ -242,6 +254,7 @@ function create(tag: string, zone: string) {
     money: (amount: number, options?: NumberFormatOptions) =>
       number(amount, { style: "currency", currency: "USD", ...options }),
     size,
+    decimalSize,
     list,
     compare: (a: string, b: string) => collator.compare(a, b),
   };

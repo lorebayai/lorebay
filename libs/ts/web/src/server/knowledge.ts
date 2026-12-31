@@ -62,6 +62,7 @@ export interface ResolvedKnowledgeHistory {
   currentVersion: number | undefined;
   versions: readonly EntryVersion[];
   selected: number;
+  hasVersionQuery?: boolean;
   moved?: true;
 }
 
@@ -120,7 +121,7 @@ function ensureFolderPath(
         id: segment,
         slug: segment,
         name: isLeaf && displayName ? displayName : deriveFolderName(segment),
-        hue: folderHue(segment),
+        hue: current === root ? folderHue(segment) : current.hue,
         entries: [],
         folders: [],
       };
@@ -250,9 +251,13 @@ export function projectEntry(
 ): Entry {
   const segments = entry.path.split("/").filter(Boolean);
   const slug = segments.at(-1) ?? entry.key;
+  const credit = entryCredit(t, locale, entry, timeZone);
+  const mark = entry.provenance?.marked_up_to_date;
   return {
     id: entry.id,
     key: entry.key,
+    shortLink: entry.short_link ?? undefined,
+    version: entry.version ?? undefined,
     slug,
     canonicalPath: segments.slice(0, -1),
     changedAt: entry.provenance?.put_back?.at ?? entry.provenance?.at,
@@ -263,9 +268,37 @@ export function projectEntry(
     proposed: entry.state === "proposed",
     changeWaiting: entry.state === "change_waiting",
     linkedFrom: entry.linked_from,
+    flags: entry.flags,
+    reviewBy: entry.review_date,
+    canMark: entry.can_mark,
+    agentReads: entry.agent_reads,
+    flag: entry.flags?.some(({ flag }) => flag === "broken_link")
+      ? "broken-links"
+      : entry.flags?.some(({ flag }) => flag === "review_date_passed")
+        ? "review-due"
+        : undefined,
     brokenLinkCount: entry.flags?.find(({ flag }) => flag === "broken_link")
       ?.count,
-    ...entryCredit(t, locale, entry, timeZone),
+    markedUpToDate:
+      mark && credit.markedUpToDateBy
+        ? {
+            by: mark.by.name,
+            former: mark.by.former,
+            date: credit.markedUpToDateBy.date,
+            isoDate: mark.at,
+            ownPartyMark: mark.own_party_mark,
+            relayedBy: mark.relayed_by
+              ? {
+                  name: mark.relayed_by.name,
+                  harness:
+                    mark.relayed_by.vendor?.code ??
+                    mark.relayed_by.vendor?.name,
+                }
+              : undefined,
+            notMe: mark.not_me,
+          }
+        : undefined,
+    ...credit,
     dailyReads: [],
   };
 }
@@ -321,12 +354,25 @@ function entryCredit(
   locale: string,
   { provenance, kind }: KnowledgeEntry,
   timeZone: string,
-): Pick<Entry, "approver" | "putBack" | "removed" | "writtenBy"> {
+): Pick<
+  Entry,
+  "approver" | "putBack" | "removed" | "writtenBy" | "markedUpToDateBy"
+> {
   if (!provenance) return {};
   const date = formats(locale, timeZone).date(provenance.at, Date.now());
   if (kind === "deletion")
     return { removed: { name: actedBy(provenance), date } };
-  const { written_by, approved_by, put_back } = provenance;
+  const { written_by, approved_by, marked_up_to_date, put_back } = provenance;
+  const markNotes = marked_up_to_date
+    ? [
+        marked_up_to_date.own_party_mark,
+        marked_up_to_date.relayed_by
+          ? t("web.knowledgeServer.channel.relayedBy", {
+              agent: `\u2068${marked_up_to_date.relayed_by.name}\u2069`,
+            })
+          : undefined,
+      ].filter(Boolean)
+    : [];
   return {
     writtenBy: written_by ? writerFact(written_by, date) : undefined,
     approver: approved_by
@@ -337,10 +383,25 @@ function entryCredit(
           note: approvalNote(t, provenance),
         }
       : undefined,
+    markedUpToDateBy: marked_up_to_date
+      ? {
+          name: marked_up_to_date.by.name,
+          former: marked_up_to_date.by.former,
+          date: formats(locale, timeZone).date(
+            marked_up_to_date.at,
+            Date.now(),
+          ),
+          note: markNotes.length ? markNotes.join(" · ") : undefined,
+        }
+      : undefined,
     putBack: put_back
       ? {
           ...(put_back.change === "taken_back"
-            ? { change: put_back.change, version: put_back.version }
+            ? {
+                change: put_back.change,
+                version: put_back.version,
+                fromVersion: put_back.from_version,
+              }
             : { change: put_back.change }),
           name: put_back.by.name,
           former: put_back.by.former,
@@ -447,6 +508,14 @@ function mapHistoryVersion(
   reads: ReadonlyMap<number, VersionRead>,
   deletionFallback?: { draft?: Draft; from?: number },
 ): EntryVersion {
+  if (item.erased) {
+    return {
+      n: item.version,
+      person: item.erased.by?.name ?? "",
+      date: formats(locale, timeZone).date(item.erased.at, Date.now()),
+      kind: "erased",
+    };
+  }
   const fetched = reads.get(item.version);
   const { at, approved_by, put_back, written_by } = item.provenance;
   const takenBack = item.taken_back
@@ -487,6 +556,8 @@ function mapHistoryVersion(
       ? {
           name: written_by.agent?.name ?? written_by.person.name,
           forWhom: written_by.agent ? written_by.person.name : undefined,
+          harness:
+            written_by.agent?.vendor?.code ?? written_by.agent?.vendor?.name,
         }
       : undefined,
     channel: provenanceChannel(item.provenance),
@@ -603,16 +674,22 @@ async function resolveEntryAddress(
       const chosenItem =
         (requestedVersion !== undefined
           ? sorted.find((item) => item.version === requestedVersion)
-          : undefined) ?? sorted[0];
+          : undefined) ??
+        sorted.find((item) => item.version === current.version) ??
+        sorted[0];
       const chosenIdx = chosenItem ? sorted.indexOf(chosenItem) : -1;
       const priorItem =
         chosenIdx >= 0
-          ? sorted.slice(chosenIdx + 1).find((item) => item.kind !== "deletion")
+          ? sorted
+              .slice(chosenIdx + 1)
+              .find((item) => item.kind !== "deletion" && !item.erased)
           : undefined;
 
       const toFetch = [
-        chosenItem?.kind === "content" ? chosenItem.version : undefined,
-        priorItem?.version,
+        chosenItem?.kind === "content" && !chosenItem.erased
+          ? chosenItem.version
+          : undefined,
+        !chosenItem?.erased ? priorItem?.version : undefined,
       ].filter((version): version is number => version !== undefined);
       const uniqueVersions = [...new Set(toFetch)];
       const readEntries = await Promise.all(
@@ -625,6 +702,17 @@ async function resolveEntryAddress(
         ),
       );
       const reads = new Map<number, VersionRead>(readEntries);
+      if (
+        current.version !== null &&
+        sorted.some(
+          (item) =>
+            item.version === current.version &&
+            !item.erased &&
+            item.kind !== "deletion",
+        )
+      ) {
+        reads.set(current.version, { status: "ok", value: current });
+      }
 
       const { root, entry } = mergeEntry(
         tree,
@@ -651,6 +739,15 @@ async function resolveEntryAddress(
           ? { from: priorItem?.version, draft: chosenDeletionDraft }
           : undefined;
 
+      const dateCounts = new Map<string, number>();
+      const versionDates = sorted.map((item) => {
+        const ts = item.erased
+          ? item.erased.at
+          : (item.provenance.put_back?.at ?? item.provenance.at);
+        const day = formats(locale, timeZone).date(ts, Date.now());
+        dateCounts.set(day, (dateCounts.get(day) ?? 0) + 1);
+        return { ts, day };
+      });
       return {
         mode: "history",
         root,
@@ -658,8 +755,8 @@ async function resolveEntryAddress(
         entry,
         key: current.key,
         currentVersion: current.version ?? undefined,
-        versions: sorted.map((item) =>
-          mapHistoryVersion(
+        versions: sorted.map((item, idx) => {
+          const mapped = mapHistoryVersion(
             locale,
             current.id,
             item,
@@ -667,9 +764,27 @@ async function resolveEntryAddress(
             folderLabel,
             reads,
             item === chosenItem ? deletionFallback : undefined,
-          ),
-        ),
+          );
+          const info = versionDates[idx];
+          if (info && (dateCounts.get(info.day) ?? 0) > 1) {
+            const fmt = formats(locale, timeZone);
+            const itemYear = fmt.dateTime(info.ts, { year: "numeric" });
+            const nowYear = fmt.dateTime(Date.now(), { year: "numeric" });
+            return {
+              ...mapped,
+              date: fmt.dateTime(info.ts, {
+                ...(itemYear !== nowYear ? { year: "numeric" } : {}),
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              }),
+            };
+          }
+          return mapped;
+        }),
         selected: chosenItem?.version ?? current.version ?? 1,
+        ...(requestedVersion !== undefined ? { hasVersionQuery: true } : {}),
         ...(moved ? { moved: true } : {}),
       };
     }
@@ -681,9 +796,7 @@ async function resolveEntryAddress(
       call(readKnowledge, { ...scope, entry: entryPath, r: requestedVersion }),
       call(readKnowledge, { ...scope, entry: entryPath }),
     ]);
-    const moved =
-      requestedEntry.path.toLowerCase() !== entryPath.toLowerCase() ||
-      latestEntry.path.toLowerCase() !== entryPath.toLowerCase();
+    const moved = latestEntry.path.toLowerCase() !== entryPath.toLowerCase();
     if (moved && !isPageRead(await headers())) {
       return movedRedirect(latestEntry);
     }
@@ -715,7 +828,9 @@ async function resolveEntryAddress(
       projectEntry(
         t,
         locale,
-        viewing === latest ? latestEntry : requestedEntry,
+        viewing === latest
+          ? latestEntry
+          : { ...requestedEntry, path: latestEntry.path },
         timeZone,
       ),
     );

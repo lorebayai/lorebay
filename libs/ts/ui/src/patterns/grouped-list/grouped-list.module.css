@@ -177,13 +177,287 @@
   }
 }
 
+.list[data-variant="sheet"] {
+  overflow: hidden;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+}
+
+.list[data-variant="sheet"][data-phone] {
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.sheetGroup + .sheetGroup {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.sheetHeading {
+  margin: 0;
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  font-weight: 600;
+}
+
+.sheetHeading[data-band="closed"] {
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.sheetHeading[data-phone] {
+  background: var(--color-surface-sunken);
+}
+
+.sheetHeading[data-band="closed"][data-phone] {
+  background: transparent;
+}
+
+.sheetHeadingInner,
+.sheetTrigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: var(--space-row-table);
+  padding-inline: var(--space-md);
+  text-align: start;
+}
+
+.sheetHeading[data-phone] .sheetHeadingInner,
+.sheetTrigger[data-phone] {
+  padding-inline: var(--space-gutter-phone);
+}
+
+.sheetTrigger {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.sheetTrigger[data-band="closed"] {
+  min-block-size: 44px;
+}
+
+.sheetTrigger[data-band="closed"][data-phone] {
+  min-block-size: 56px;
+}
+
+.sheetChevron {
+  flex: none;
+  margin-inline-start: auto;
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+  color: var(--color-on-surface-subtle);
+  transition: transform var(--duration-popover) var(--easing-out);
+}
+
+.sheetTrigger[aria-expanded="true"] > .sheetChevron {
+  transform: rotate(180deg);
+}
+
+.sheetTrigger:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-offset));
+}
+
+.sheetRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: var(--space-md);
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+.sheetRow[data-phone] {
+  gap: var(--space-xs);
+  min-block-size: 56px;
+  padding-inline: var(--space-gutter-phone);
+}
+
+.sheetRow[data-selected],
+.sheetRow[data-kept] {
+  background: var(--color-surface-hover);
+}
+
+.sheetRow:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-offset));
+}
+
+.rowMark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.sheetRow[data-phone] .rowTitle {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.sheetRow[data-phone] .rowReason {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  max-inline-size: 55%;
+}
+
+.rowTitle {
+  flex: 1 0 45%;
+  min-inline-size: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+  unicode-bidi: plaintext;
+}
+
+.rowFacts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  block-size: 1.45em;
+  overflow: hidden;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.rowFact {
+  flex: 0 0 auto;
+  max-inline-size: min(18ch, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowReason {
+  flex: 0 0 auto;
+  max-inline-size: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.rowTrailing {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sheetRow[data-layout="fit"] {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(0, auto) max-content auto;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
+}
+
+.sheetRow[data-layout="fit"] .rowTitle {
+  grid-column: 1;
+  min-inline-size: 0;
+  text-align: start;
+  unicode-bidi: isolate;
+}
+
+.sheetRow[data-layout="fit"] .rowFacts {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--space-sm);
+  block-size: auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  font: var(--type-body-md);
+}
+
+.sheetRow[data-layout="fit"] .rowFact {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: min(18ch, 100%);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheetRow[data-layout="fit"] .rowReason {
+  grid-column: 3;
+  flex: none;
+  max-inline-size: none;
+  overflow: visible;
+  white-space: nowrap;
+  font: var(--type-body-md);
+}
+
+.sheetRow[data-layout="fit"] .rowTrailing {
+  grid-column: 4;
+  justify-self: end;
+  flex: none;
+}
+
+@container (inline-size < 50rem) {
+  .sheetRow[data-layout="fit"] {
+    grid-template-columns: minmax(6rem, 1fr) minmax(0, auto) auto;
+  }
+
+  .sheetRow[data-layout="fit"] .rowReason {
+    white-space: normal;
+  }
+
+  .sheetRow[data-layout="fit"] .rowTrailing {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}
+
+.sheetFooter {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .sheetTrigger:hover:not([aria-disabled="true"]),
+  .sheetRow:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .panel:not([hidden]),
-  .chevron {
+  .chevron,
+  .sheetChevron,
+  .sheetRow {
     transition: none;
   }
 }
 
-:global(:root[data-motion="reduce"]) :is(.panel:not([hidden]), .chevron) {
+:global(:root[data-motion="reduce"])
+  :is(.panel:not([hidden]), .chevron, .sheetChevron, .sheetRow) {
   transition: none;
 }

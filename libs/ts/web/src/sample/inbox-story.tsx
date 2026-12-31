@@ -94,6 +94,7 @@ import {
   type RequestAssignment,
 } from "./request-assignment";
 import { rosterFixtures } from "./space-members";
+import { reviewRequests } from "./review-evidence";
 import { PersonalNamespaceStory } from "./personal-first-space-story";
 import {
   accessLost,
@@ -430,22 +431,48 @@ export function InboxStory({
   const [tab, setTab] = useState<InboxTab>(
     preset.all || openAll ? "all" : "waiting",
   );
+  const isRelayedState = state === "relayed" || state === "relayed-empty";
+  const [resolvedFilter, setResolvedFilter] = useState<"recent" | "relayed">(
+    isRelayedState ? "relayed" : "recent",
+  );
   const [selected, setSelected] = useState<InboxSelection>({
     id:
       initialRequest ??
-      (preset.all
-        ? preset.receipt || (state === "lost-space" ? accessLost.id : "")
-        : preset.receipt || preset.target),
+      (state === "relayed"
+        ? "relayed-answer-lark"
+        : state === "relayed-empty"
+          ? ""
+          : preset.all
+            ? preset.receipt || (state === "lost-space" ? accessLost.id : "")
+            : preset.receipt || preset.target),
     section:
-      preset.all || openAll ? "all" : preset.receipt ? "resolved" : "queue",
+      preset.all || openAll
+        ? "all"
+        : isRelayedState || preset.receipt
+          ? "resolved"
+          : "queue",
   });
   const [filters, setFilters] = useState(() => filtersFor(state));
   const [closed, setClosed] = useState<{ row: string; message: string }>();
   const [order, setOrder] = useState<InboxOrder>("default");
   const [storySource, setSource] = useState<readonly InboxSampleRequest[]>(() =>
-    stateRequests(baseState, state === "worst-case", true).map((request) =>
-      request.id === preset.target ? { ...request, ...replacement } : request,
-    ),
+    stateRequests(baseState, state === "worst-case", true).map((request) => {
+      if (request.id !== preset.target) return request;
+      const selected = { ...request, ...replacement };
+      if (!demo?.agentGone) return selected;
+      const review = reviewRequests.noChecks.review;
+      return {
+        ...selected,
+        review: {
+          ...review,
+          task: {
+            ...review.task,
+            agent_active: false,
+            sponsor_can_rework: false,
+          },
+        },
+      };
+    }),
   );
   const [confirming, setConfirming] = useState(!!confirmation);
   useImperativeHandle(
@@ -509,7 +536,12 @@ export function InboxStory({
       ? "loading"
       : state === "older-error"
         ? "error"
-        : emptyCard || state === "first-run" || state === "one-question"
+        : emptyCard ||
+            state === "empty" ||
+            state === "empty-resolved" ||
+            state === "first-run" ||
+            state === "one-question" ||
+            state === "two-questions"
           ? "done"
           : "idle",
   );
@@ -663,7 +695,17 @@ export function InboxStory({
           setSource((previous) =>
             previous.map((request) =>
               refusals.some(([id]) => id === request.id)
-                ? { ...request, amount: "$1,310" }
+                ? {
+                    ...request,
+                    approval: request.approval && {
+                      ...request.approval,
+                      values: request.approval.values.map((row) =>
+                        row.name === "Amount"
+                          ? { ...row, value: "$1,310" }
+                          : row,
+                      ),
+                    },
+                  }
                 : request,
             ),
           );
@@ -840,6 +882,110 @@ export function InboxStory({
         : [];
     }),
   ];
+  const lark = world.agents.find(({ id }) => id === "lark") ?? world.agents[0];
+  const scoutAgent =
+    world.agents.find(({ id }) => id === "scout") ?? world.agents[0];
+  const quill =
+    world.agents.find(({ id }) => id === "quill") ?? world.agents[0];
+  const sampleRelayed: Activity[] =
+    state === "relayed-empty"
+      ? []
+      : [
+          ...(lark
+            ? [
+                {
+                  id: "relayed-answer-lark",
+                  actor: lark.name,
+                  actorType: "agent" as const,
+                  actorInitial: lark.name[0],
+                  by: lark.name,
+                  text: "Yes, include the Crew FAQ.",
+                  title: "Yes, include the Crew FAQ.",
+                  object: "Launch email schedule",
+                  note: `in chat, relayed by ${lark.name}`,
+                  kind: "Question" as const,
+                  group: "Requests" as const,
+                  space: "launch",
+                  spaceName: spaceNames.launch,
+                  minutes: 18,
+                  state: "Include the FAQ",
+                  receipt: {
+                    verb: "Include the FAQ",
+                    text: "",
+                    closingDecision: "Include the FAQ",
+                    channel: `in chat, relayed by ${lark.name}`,
+                    channelCode: "chat_relay",
+                    takeBack: {
+                      operation: "not_me_request",
+                      targetId: "01948b10-0000-7000-8000-000000000031",
+                      version: "01948b10-0000-7000-8000-000000000041",
+                    },
+                  },
+                },
+              ]
+            : []),
+          ...(scoutAgent
+            ? [
+                {
+                  id: "relayed-voided-scout",
+                  actor: scoutAgent.name,
+                  actorType: "agent" as const,
+                  actorInitial: scoutAgent.name[0],
+                  by: scoutAgent.name,
+                  text: "Hold the release until Friday.",
+                  title: "Hold the release until Friday.",
+                  object: "Release checklist",
+                  note: `in chat, relayed by ${scoutAgent.name}`,
+                  kind: "Question" as const,
+                  group: "Requests" as const,
+                  space: "launch",
+                  spaceName: spaceNames.launch,
+                  minutes: 29,
+                  state: "Taken back",
+                  receipt: {
+                    verb: "Taken back",
+                    text: `by ${world.me.name} (Not me)`,
+                    closingDecision: `Taken back by ${world.me.name} (Not me)`,
+                    channel: `in chat, relayed by ${scoutAgent.name}`,
+                    channelCode: "chat_relay",
+                  },
+                },
+              ]
+            : []),
+          ...(quill
+            ? [
+                {
+                  id: "relayed-knowledge-mark",
+                  actor: quill.name,
+                  actorType: "agent" as const,
+                  actorInitial: quill.name[0],
+                  by: quill.name,
+                  text: "Marked launch checklist up to date.",
+                  title: "Marked launch checklist up to date.",
+                  object: "Launch checklist",
+                  note: `in chat, relayed by ${quill.name}`,
+                  kind: "Knowledge" as const,
+                  group: "Requests" as const,
+                  space: "handbook",
+                  spaceName: spaceNames.handbook,
+                  minutes: 42,
+                  state: "",
+                  receipt: {
+                    verb: "",
+                    text: "",
+                    closingDecision: "",
+                    channel: `in chat, relayed by ${quill.name}`,
+                    channelCode: "chat_relay",
+                    takeBack: {
+                      operation: "not_me_knowledge",
+                      targetId: "01948b10-0000-7000-8000-000000000099",
+                      version: "mark-1",
+                    },
+                  },
+                },
+              ]
+            : []),
+        ];
   const records = (
     !fixtureHistory
       ? []
@@ -1157,10 +1303,19 @@ export function InboxStory({
         settledChanges={settled}
         addressedActivity={addressed}
         updates={activities}
-        head={state === "resolved" ? { resolved: 8 } : undefined}
+        head={
+          state === "resolved"
+            ? { resolved: 8 }
+            : resolved.length === 0
+              ? { resolved: 0 }
+              : undefined
+        }
         resolved={resolved.filter(
           ({ request }) => !request || queueMatches(filters, request),
         )}
+        resolvedFilter={resolvedFilter}
+        onResolvedFilterChange={setResolvedFilter}
+        relayed={sampleRelayed}
         unread={new Set([...visibleUnread, ...newWork.map(({ id }) => id)])}
         newWork={newWork}
         spaces={currentSpaces}
@@ -1227,7 +1382,9 @@ export function InboxStory({
         management={management}
         answerDays={answerDays}
         initiallyOpen={
-          Boolean(initialRequest || cutOff || demo) || preset.hasPane
+          Boolean(initialRequest || cutOff || demo) ||
+          preset.hasPane ||
+          (!phone && state === "relayed")
         }
         recordDialog={
           confirmation && confirming
@@ -1259,7 +1416,7 @@ export function InboxStory({
         initialDecisionForm={demo?.reason}
         initialKnowledgeDecline={demo?.knowledgeDecline}
         initialWriteAnswer={demo?.write}
-        initiallyResolved={Boolean(preset.receipt)}
+        initiallyResolved={Boolean(preset.receipt) || isRelayedState}
         initiallyAlsoDecide={state === "also-decide"}
         initiallyManage={
           state === "hand-off" || state === "answer-later" ? state : undefined
@@ -1271,7 +1428,7 @@ export function InboxStory({
             ? "older"
             : state === "also-decide"
               ? "also"
-              : preset.receipt && !preset.all
+              : isRelayedState || (preset.receipt && !preset.all)
                 ? "resolved"
                 : undefined
         }

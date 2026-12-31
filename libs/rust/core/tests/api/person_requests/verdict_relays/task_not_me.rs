@@ -734,7 +734,7 @@ async fn refusals(fixture: &Fixture) {
     let repeated = take_back(&state, owner, standalone_id, &relayed.verdict.id, None)
         .await
         .unwrap_err();
-    assert!(matches!(repeated, PersonRequestError::NotFound));
+    assert!(matches!(repeated, PersonRequestError::AlreadyVoided));
 }
 
 async fn assert_refusals(

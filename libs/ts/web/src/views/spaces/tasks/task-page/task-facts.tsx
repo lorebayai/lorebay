@@ -153,6 +153,19 @@ export function Facts({
             variant={compact && !waitRef ? "inline" : undefined}
             onClick={(event) => {
               if (!fact.href) return;
+              if (
+                event.button === 0 &&
+                !event.metaKey &&
+                !event.ctrlKey &&
+                !event.shiftKey &&
+                !event.altKey &&
+                view.scene.ask?.kind === "verdict" &&
+                fact.id === `wait-${view.scene.ask.id}`
+              ) {
+                event.preventDefault();
+                view.focusReview();
+                return;
+              }
               followRouteLink(event, fact.href, view.navigate);
             }}
           >

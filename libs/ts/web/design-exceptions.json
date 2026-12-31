@@ -1,0 +1,19 @@
+{
+  "font-size": [
+    "src/views/account/accounts/appearance/appearance-view.module.css",
+    "src/views/account/accounts/profile/profile-view.module.css",
+    "src/views/home/home-page/home-page-view.module.css",
+    "src/views/home/personal-namespace/personal-landing.module.css",
+    "src/views/spaces/files/file-view/file-view.module.css",
+    "src/views/spaces/files/files-page/files-list-view.module.css",
+    "src/views/spaces/tasks/task-page/views.module.css"
+  ],
+  "font-weight": [
+    "src/views/spaces/outlines/task-live-view/task-live-view.module.css"
+  ],
+  "page-width": ["src/views/spaces/knowledge/health/health-view.module.css"],
+  "surface-gradient": [
+    "src/views/spaces/tasks/task-page/page.module.css",
+    "src/views/spaces/tasks/task-page/result-page.module.css"
+  ]
+}

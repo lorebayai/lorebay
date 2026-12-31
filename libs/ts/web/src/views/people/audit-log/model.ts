@@ -13,16 +13,28 @@ export type AuditAgent = {
   sponsor: AuditPerson;
   harness?: string;
 };
+export type AuditAgentTarget = Omit<AuditAgent, "sponsor"> & {
+  sponsor?: AuditPerson;
+};
+export type AuditSpace = { id: string; slug?: string; name?: string };
 export type AuditActorRecord =
   | { kind: "person"; person: AuditPerson }
   | { kind: "agent"; agent: AuditAgent }
   | { kind: "token"; person: AuditPerson; token: { id: string; name: string } }
-  | { kind: "lorebay" };
+  | { kind: "lorebay" }
+  | { kind: "operator"; name: string; reason: string };
 export type AuditTarget = (
   | { kind: "person"; person: AuditPerson }
-  | { kind: "agent"; agent: AuditAgent }
+  | { kind: "agent"; agent: AuditAgentTarget }
   /** `harness` is set where the label is an agent's name. */
-  | { kind: "object"; label: string; harness?: string }
+  | {
+      kind: "object";
+      id?: string;
+      key?: string;
+      name?: string;
+      label?: string;
+      harness?: string;
+    }
 ) & {
   /** The target's own page, linked only when the reader's frame allows the address. */
   href?: string;
@@ -36,6 +48,7 @@ export interface AuditEvent {
   actor: AuditActorRecord;
   action: string;
   target?: AuditTarget;
+  space?: AuditSpace;
 }
 
 export interface AuditFilters {
@@ -48,6 +61,11 @@ export interface AuditFilters {
 /** Counts supplied by the audit result after applying the current filters. */
 export type AuditHidden = { events: number; private_spaces: number };
 export type AuditFilterChoice = { value: string; label: string };
+export type AuditDayGroup = {
+  dayKey: string;
+  heading: string;
+  events: AuditEvent[];
+};
 
 /** Names the year when it isn't `today`'s. */
 export function auditDate(
@@ -64,6 +82,48 @@ export function auditDate(
   });
 }
 
+export function auditTime(at: string, format: Formats): string {
+  const time = Date.parse(at);
+  if (!Number.isFinite(time)) return "—";
+  return format.time(time);
+}
+
+function previousIsoDay(isoDay: string): string {
+  const [year, month, day] = isoDay.split("-").map(Number);
+  return new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, (day ?? 1) - 1))
+    .toISOString()
+    .slice(0, 10);
+}
+
+export function groupAuditEventsByDay(
+  events: readonly AuditEvent[],
+  today: string,
+  format: Formats,
+  t: Translate,
+): AuditDayGroup[] {
+  const yesterday = previousIsoDay(today);
+  const groups = new Map<string, AuditDayGroup>();
+  for (const event of events) {
+    const time = Date.parse(event.occurred_at);
+    const valid = Number.isFinite(time);
+    const dayKey = valid ? format.isoDay(time) : "unknown";
+    let group = groups.get(dayKey);
+    if (!group) {
+      const heading = !valid
+        ? "—"
+        : dayKey === today
+          ? t("web.audit.auditLogView.today")
+          : dayKey === yesterday
+            ? t("web.audit.auditLogView.yesterday")
+            : format.date(time, today);
+      group = { dayKey, heading, events: [] };
+      groups.set(dayKey, group);
+    }
+    group.events.push(event);
+  }
+  return [...groups.values()];
+}
+
 const isolate = (t: Translate, value: string) =>
   `\u2068${peopleText(t, value)}\u2069`;
 
@@ -74,8 +134,13 @@ export function personName(t: Translate, { name, former }: AuditPerson) {
     : isolate(t, name);
 }
 
-function auditAgentName(t: Translate, agent: AuditAgent, reader?: string) {
+function auditAgentName(
+  t: Translate,
+  agent: AuditAgentTarget,
+  reader?: string,
+) {
   const { sponsor } = agent;
+  if (!sponsor) return isolate(t, agent.name);
   const name = agentName(
     t,
     peopleText(t, agent.name),
@@ -95,6 +160,7 @@ function actorPerson(actor: AuditActorRecord) {
     case "agent":
       return actor.agent.sponsor;
     case "lorebay":
+    case "operator":
       return undefined;
   }
 }
@@ -126,6 +192,35 @@ export function auditActor(
       };
     case "lorebay":
       return { name: t("brand"), initials: "L", system: true };
+    case "operator":
+      return {
+        name: t("web.audit.identity.operatorActor", {
+          name: isolate(t, actor.name),
+          reason: isolate(t, actor.reason),
+        }),
+        initials: initials(actor.name),
+        system: true,
+      };
+  }
+}
+
+export function auditActorSentenceName(
+  t: Translate,
+  actor: AuditActorRecord,
+): string {
+  switch (actor.kind) {
+    case "person":
+    case "token":
+      return personName(t, actor.person);
+    case "agent":
+      return isolate(t, actor.agent.name);
+    case "lorebay":
+      return t("brand");
+    case "operator":
+      return t("web.audit.identity.operatorActor", {
+        name: isolate(t, actor.name),
+        reason: isolate(t, actor.reason),
+      });
   }
 }
 
@@ -151,8 +246,28 @@ export function auditTarget(
       return personName(t, target.person);
     case "agent":
       return auditAgentName(t, target.agent, reader);
-    case "object":
-      return isolate(t, target.label);
+    case "object": {
+      const text = target.label ?? target.name;
+      return text ? isolate(t, text) : "";
+    }
+  }
+}
+
+export function auditTargetSentenceName(
+  t: Translate,
+  target: AuditTarget,
+): string | undefined {
+  switch (target.kind) {
+    case "person":
+      return target.person.name
+        ? isolate(t, target.person.name)
+        : t("web.audit.identity.formerMember");
+    case "agent":
+      return isolate(t, target.agent.name);
+    case "object": {
+      const text = target.label ?? target.name;
+      return text ? isolate(t, text) : undefined;
+    }
   }
 }
 

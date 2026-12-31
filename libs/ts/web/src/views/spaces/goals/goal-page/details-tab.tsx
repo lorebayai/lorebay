@@ -9,7 +9,11 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Icon } from "@lorebay/ui/icon";
 import { LineChart, type LineChartProps } from "@lorebay/ui/line-chart";
-import { SpendFigure, type SpendFigureProps } from "@lorebay/ui/spend-figure";
+import {
+  formatSpendAmount,
+  SpendFigure,
+  type SpendFigureProps,
+} from "@lorebay/ui/spend-figure";
 import { formats } from "@lorebay/ui/format";
 import { useId, useRef, useState, type ReactNode } from "react";
 import {
@@ -18,7 +22,6 @@ import {
 } from "../new-goal/goal-setup-view";
 import {
   elapsedDays,
-  money,
   utcDay,
   type StandingOutcome,
   type StandingPeriod,
@@ -55,7 +58,7 @@ interface GoalSpendProps {
   agent: string;
 }
 
-function GoalSpend({
+export function GoalSpend({
   used,
   budget,
   currency,
@@ -71,7 +74,11 @@ function GoalSpend({
 }: GoalSpendProps) {
   const t = useTranslations();
   const locale = useLocale();
-  const format = (amount: number) => money(locale, amount, currency);
+  const format = (amount: number) =>
+    formatSpendAmount(t, formats(locale), amount, currency, {
+      maximumFractionDigits: 2,
+      minimumFractionDigits: 0,
+    });
   const utc = formats(locale, "UTC");
   const elapsed = Math.max(1, elapsedDays(started, asOf));
   const daysToLimit =
@@ -159,8 +166,36 @@ function GoalSpend({
   );
 }
 
+export function GoalPeriodsList({
+  periods,
+}: {
+  periods: readonly StandingPeriod[];
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  if (!periods.length) return null;
+  return (
+    <ol className={css.history}>
+      {periods
+        .slice()
+        .reverse()
+        .map(({ name, date, outcome }) => (
+          <li key={name} className={css.historyRow}>
+            <span>
+              {name} <small>{formats(locale, "UTC").monthDay(date)}</small>
+            </span>
+            <span className={css.updateHealth} data-tone={periodTones[outcome]}>
+              <Icon icon={healthMarks[periodTones[outcome]]} />
+              {t(periodOutcomeKeys[outcome])}
+            </span>
+          </li>
+        ))}
+    </ol>
+  );
+}
+
 export interface DetailsTabProps {
-  outcome: string;
+  outcome: ReactNode;
   showHeading?: boolean;
   /** Recorded terms include the outcome in their supplied order. */
   recorded?: boolean;
@@ -185,6 +220,8 @@ export interface DetailsTabProps {
   history?: readonly { title: string; detail: ReactNode }[];
   spend?: Omit<GoalSpendProps, "onStop">;
   periods?: readonly StandingPeriod[];
+  hideSpend?: boolean;
+  hidePeriods?: boolean;
   onStop?: () => void;
 }
 
@@ -252,10 +289,11 @@ export function DetailsTab({
   history,
   spend,
   periods,
+  hideSpend = false,
+  hidePeriods = false,
   onStop,
 }: DetailsTabProps) {
   const t = useTranslations();
-  const locale = useLocale();
   const rows: DetailsTabProps["terms"] =
     addGate?.approvers.length && !terms.some(({ id }) => id === "ask_before")
       ? [
@@ -285,7 +323,7 @@ export function DetailsTab({
             <div>
               <dt>{t("web.goalPages.details.outcome")}</dt>
               <dd>
-                <q>{outcome}</q>
+                {typeof outcome === "string" ? <q>{outcome}</q> : outcome}
               </dd>
             </div>
           )}
@@ -305,32 +343,20 @@ export function DetailsTab({
           ))}
         </dl>
       </section>
-      {spend && <GoalSpend {...spend} onStop={onStop} />}
-      {!!periods?.length && (
+      {!hideSpend && spend && <GoalSpend {...spend} onStop={onStop} />}
+      {hideSpend && !spend && onStop && (
+        <div>
+          <Button variant="ghost" size="touch" onClick={onStop}>
+            {t("web.goalPages.page.howToStopPlain")}
+          </Button>
+        </div>
+      )}
+      {!hidePeriods && !!periods?.length && (
         <section aria-label={t("web.goalPages.details.recentPeriods")}>
           <h2 className={css.sectionHeading}>
             {t("web.goalPages.details.recentPeriods")}
           </h2>
-          <ol className={css.history}>
-            {periods
-              .slice()
-              .reverse()
-              .map(({ name, date, outcome }) => (
-                <li key={name} className={css.historyRow}>
-                  <span>
-                    {name}{" "}
-                    <small>{formats(locale, "UTC").monthDay(date)}</small>
-                  </span>
-                  <span
-                    className={css.updateHealth}
-                    data-tone={periodTones[outcome]}
-                  >
-                    <Icon icon={healthMarks[periodTones[outcome]]} />
-                    {t(periodOutcomeKeys[outcome])}
-                  </span>
-                </li>
-              ))}
-          </ol>
+          <GoalPeriodsList periods={periods} />
         </section>
       )}
       {!!history?.length && (

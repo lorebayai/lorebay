@@ -3,15 +3,11 @@
 import { useTranslations } from "#translator";
 import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
-import {
-  ProvenanceLine,
-  type ProvenanceSegment,
-} from "@lorebay/ui/provenance-line";
+import { type ProvenanceSegment } from "@lorebay/ui/provenance-line";
 import {
   ChevronRight,
   FileText,
   ListTodo,
-  Network,
   type LucideIcon,
 } from "lucide-react";
 import { Fold } from "./checks-tab";
@@ -20,7 +16,7 @@ import css from "./goal-tabs.module.css";
 type WorkItem = { title: string; line: string; href?: string };
 
 export interface WorkTabProps {
-  /** The goal-scoped Tasks map; set only where the map is released. */
+  /** Link to the Tasks list filtered to this goal. */
   mapHref?: string;
   lanes: readonly {
     id: string;
@@ -30,6 +26,8 @@ export interface WorkTabProps {
   }[];
   finished?: readonly WorkItem[];
   results?: readonly WorkItem[];
+  questions?: readonly WorkItem[];
+  summary?: readonly string[];
 }
 
 function WorkRow({
@@ -78,53 +76,34 @@ function WorkRows({
   );
 }
 
-export function WorkTab({ mapHref, lanes, finished, results }: WorkTabProps) {
+export function WorkTab({
+  mapHref,
+  finished,
+  results,
+  questions,
+  summary,
+}: WorkTabProps) {
   const t = useTranslations();
-  const active = lanes.filter(({ tasks }) => tasks.length);
-  const idle = lanes.filter(({ tasks }) => !tasks.length);
+  const empty =
+    !finished?.length &&
+    !results?.length &&
+    !questions?.length &&
+    !summary?.length;
   return (
     <section className={css.tabBody} aria-label={t("web.goalPages.work.label")}>
       {mapHref && (
         <ul className={css.rows}>
           <WorkRow
             href={mapHref}
-            title={t("web.goalPages.work.mapTitle")}
-            icon={Network}
+            title={t("web.goalPages.page.openInTasks")}
+            icon={ListTodo}
           />
         </ul>
       )}
-      {!lanes.length && !finished?.length && !results?.length && (
+      {!!summary?.length && <p className={css.empty}>{summary.join(" · ")}</p>}
+      {!!questions?.length && <WorkRows items={questions} />}
+      {empty && !mapHref && (
         <p className={css.empty}>{t("web.goalPages.work.empty")}</p>
-      )}
-      {active.map(({ id, byline, liveHref, tasks }) => (
-        <section key={id}>
-          <h2 className={css.byline}>
-            {liveHref ? (
-              <Link
-                href={liveHref}
-                title={t("web.goalPages.page.openLiveView")}
-              >
-                <ProvenanceLine segments={byline} />
-              </Link>
-            ) : (
-              <ProvenanceLine segments={byline} />
-            )}
-          </h2>
-          <WorkRows items={tasks} />
-        </section>
-      ))}
-      {!!idle.length && (
-        <Fold
-          title={t("web.goalPages.work.idleAgents", { count: idle.length })}
-        >
-          <ul className={css.idle}>
-            {idle.map(({ id, byline }) => (
-              <li key={id}>
-                <ProvenanceLine segments={byline} />
-              </li>
-            ))}
-          </ul>
-        </Fold>
       )}
       {!!finished?.length && (
         <Fold

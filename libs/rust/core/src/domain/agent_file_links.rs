@@ -9,6 +9,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
+use super::agent_file_reports::{LinkReport, LinkReports};
 use super::agent_file_stores::unknown_file;
 use super::agent_files::{agent_file_refs, file_person_names, record_file_work};
 use super::agent_names::agent_names_for_caller;
@@ -24,7 +25,9 @@ use super::{
 };
 use crate::entity::{space, space_agent_file as agent_file, space_task};
 use crate::operation::OperationAccess;
-use crate::repository::{AgentFileRepository, SpaceRepository};
+use crate::repository::{
+    AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository, SpaceRepository,
+};
 use crate::text_safety::strip_hidden_text;
 use crate::{
     CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, TextSettings, Write,
@@ -103,6 +106,9 @@ pub struct AgentFileLink {
     #[builder(default = false)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub recorded_for_former: bool,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reports: Vec<LinkReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -265,25 +271,13 @@ async fn save_link(
     input: NewAgentFileLink,
     now: i64,
 ) -> Result<(agent_file::Model, bool, Vec<String>), AgentFileError> {
-    let repo = AgentFileRepository::builder()
+    let existing = AgentFileRepository::builder()
         .connection(write.transaction())
-        .build();
-    let existing = repo
+        .build()
         .by_task_and_link_address(task.id, input.address.as_str())
         .await?;
     // Reserve before next_or_existing_number locks space to keep short_link -> space lock order.
-    let link_token = if existing.is_none() {
-        Some(
-            reserve_link_token(
-                write.transaction(),
-                LinkKind::File,
-                write.state().settings().core.short_link_tries,
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
+    let link_token = reserve_if_new(write, existing.is_none()).await?;
     let number =
         next_or_existing_number(write.transaction(), existing.as_ref(), task.space_id).await?;
     let most = write.state().settings().core.files.link_people;
@@ -295,6 +289,10 @@ async fn save_link(
         existing.as_ref(),
         &texts,
     )?;
+    let previous_agent_id = existing.as_ref().and_then(|row| row.agent_id);
+    let repo = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build();
     let (row, created) = persist_link(
         &repo,
         existing,
@@ -311,7 +309,49 @@ async fn save_link(
         },
     )
     .await?;
+    // Clear after persist_link locks `space_agent_file` so lock order matches report/withdraw.
+    if !created {
+        clear_reports_for_link(write, task.tenant_id, previous_agent_id, row.id).await?;
+    }
     Ok((row, created, cleaned.removed))
+}
+
+async fn reserve_if_new(
+    write: &mut Write<'_>,
+    is_new: bool,
+) -> Result<Option<String>, AgentFileError> {
+    if !is_new {
+        return Ok(None);
+    }
+    Ok(Some(
+        reserve_link_token(
+            write.transaction(),
+            LinkKind::File,
+            write.state().settings().core.short_link_tries,
+        )
+        .await?,
+    ))
+}
+
+async fn clear_reports_for_link(
+    write: &mut Write<'_>,
+    tenant_id: Uuid,
+    previous_agent_id: Option<Uuid>,
+    file_id: Uuid,
+) -> Result<(), DbErr> {
+    AgentFileReportRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .clear_for_file(tenant_id, file_id)
+        .await?;
+    if let Some(previous_agent_id) = previous_agent_id {
+        AgentArrivalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .delete_unacknowledged_link_reports(tenant_id, previous_agent_id, file_id, None)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Reads a committed link record for idempotent write replay.
@@ -348,6 +388,7 @@ pub async fn read_linked_agent_file(
                 super::agent_file_stores::resolve_file_version(handle.transaction(), &row, None)
                     .await?;
                 let turned_down = TurnedDown::load(handle.transaction(), from_ref(&row)).await?;
+                let reports = LinkReports::load(handle.transaction(), from_ref(&row)).await?;
                 let id = row.id;
                 let mut outcome = build_link_outcome(
                     handle.transaction(),
@@ -362,6 +403,7 @@ pub async fn read_linked_agent_file(
                 )
                 .await?;
                 turned_down.mark(id, &mut outcome.file);
+                reports.mark(id, &mut outcome.file);
                 Ok(outcome)
             },
         )
@@ -663,6 +705,7 @@ async fn persist_link(
         link_status_at: Set(fields.status_at),
         link_audience: Set(fields.audience),
         link_audience_people: Set(fields.audience_people),
+        ..Default::default()
     };
     Ok((repo.insert(active).await?, true))
 }

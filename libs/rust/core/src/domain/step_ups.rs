@@ -47,9 +47,18 @@ pub enum StepUpOpener {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RequestStepUp {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit: Option<StepUpEdit>,
     pub decisions: Vec<StepUpDecision>,
     #[schema(required = true)]
     pub opener: Option<StepUpOpener>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+pub struct StepUpEdit {
+    #[serde(flatten)]
+    pub approval: super::goals::GoalApproval,
+    pub review: super::goals::EditReview,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -92,8 +101,14 @@ impl CreateStepUpInput<'_> {
 #[derive(Clone, Copy, Debug)]
 pub enum StepUpTarget<'a> {
     Goal,
-    GoalChange { version: i64 },
-    Proposal { proposal: Uuid, hash: &'a str },
+    GoalChange {
+        version: i64,
+        edit_hash: Option<&'a str>,
+    },
+    Proposal {
+        proposal: Uuid,
+        hash: &'a str,
+    },
 }
 
 impl StepUpTarget<'_> {
@@ -147,23 +162,8 @@ pub fn check_step_up_target(
     if !step_up_served(settings) || request.details.status != PersonRequestStatus::Pending {
         return Err(PersonRequestError::NotFound);
     }
-    if let StepUpTarget::GoalChange { version } = target {
-        let current = request
-            .details
-            .decisions
-            .iter()
-            .find_map(|decision| match decision.bound {
-                DecisionBound::GoalVersion { version, .. }
-                    if decision.operation == "approve_goal" && decision.requires_step_up =>
-                {
-                    Some(version)
-                }
-                _ => None,
-            })
-            .ok_or(PersonRequestError::NotFound)?;
-        return (current == version)
-            .then_some(())
-            .ok_or(PersonRequestError::GoalVersionChanged { current });
+    if let StepUpTarget::GoalChange { version, edit_hash } = target {
+        return check_goal_change_target(request, version, edit_hash);
     }
     let StepUpTarget::Proposal { proposal, hash } = target else {
         return request
@@ -214,24 +214,38 @@ pub async fn read_request_step_up(
     if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
         return Ok(None);
     }
-    let decisions = step_up_decisions(state.settings(), request);
+    let mut decisions = step_up_decisions(state.settings(), request);
     if decisions.is_empty() {
         return Ok(None);
     }
     let request_id = require_stored_id(&request.details.id)?;
     let person_id = require_stored_id(caller.person_id())?;
-    let opener = state
+    let row = state
         .run_server_read(async |handle| {
             Ok::<_, PersonRequestError>(
                 fresh_opener_in(handle.transaction(), request_id, person_id).await?,
             )
         })
-        .await?
-        .map(|row| match row.tool_name {
-            Some(name) => StepUpOpener::Tool { name },
-            None => StepUpOpener::Cli,
-        });
-    Ok(Some(RequestStepUp { decisions, opener }))
+        .await?;
+    let edit = carried_edit(
+        state,
+        caller,
+        request,
+        row.as_ref().and_then(|row| row.edit.clone()),
+    )
+    .await?;
+    if edit.as_ref().is_some_and(|e| e.review.requires_step_up) {
+        upgrade_approval(&mut decisions, request);
+    }
+    let opener = row.map(|row| match row.tool_name {
+        Some(name) => StepUpOpener::Tool { name },
+        None => StepUpOpener::Cli,
+    });
+    Ok(Some(RequestStepUp {
+        decisions,
+        opener,
+        edit,
+    }))
 }
 
 pub async fn create_step_up(
@@ -256,9 +270,7 @@ where
     E: From<PersonRequestError>,
     F: AsyncFnOnce(&DatabaseTransaction) -> Result<(), E>,
 {
-    if let StepUpTarget::Proposal { hash, .. } = input.target {
-        validate_proposal_hash(hash)?;
-    }
+    validate_target_hash(input.target)?;
     let (kind, id) = input.subject()?;
     let request_id_str = id.to_string();
     write
@@ -418,7 +430,8 @@ async fn insert_step_up(
     let id = primary_key();
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let (proposal_id, hash) = match target {
-        StepUpTarget::Goal | StepUpTarget::GoalChange { .. } => (None, None),
+        StepUpTarget::Goal => (None, None),
+        StepUpTarget::GoalChange { edit_hash, .. } => (None, edit_hash.map(str::to_owned)),
         StepUpTarget::Proposal { proposal, hash } => (Some(proposal), Some(hash.to_owned())),
     };
     space_step_up::Entity::insert(space_step_up::ActiveModel {
@@ -431,7 +444,7 @@ async fn insert_step_up(
         proposal_id: Set(proposal_id),
         proposal_hash: Set(hash),
         goal_version: Set(match target {
-            StepUpTarget::GoalChange { version } => Some(version),
+            StepUpTarget::GoalChange { version, .. } => Some(version),
             _ => None,
         }),
         expires_at: Set(expires_at.fixed_offset()),
@@ -525,7 +538,15 @@ pub(super) async fn spend_step_up(
             pick.and_where(space_step_up::Column::GoalVersion.is_null())
                 .and_where(space_step_up::Column::ProposalId.is_null());
         }
-        StepUpTarget::GoalChange { version } => {
+        StepUpTarget::GoalChange { version, edit_hash } => {
+            match edit_hash {
+                Some(hash) => {
+                    pick.and_where(space_step_up::Column::ProposalHash.eq(hash));
+                }
+                None => {
+                    pick.and_where(space_step_up::Column::ProposalHash.is_null());
+                }
+            }
             pick.and_where(space_step_up::Column::GoalVersion.eq(version))
                 .and_where(space_step_up::Column::ProposalId.is_null());
         }
@@ -562,11 +583,12 @@ pub async fn record_step_up_opener(
     caller: &Caller,
     request_id: Uuid,
     tool_name: Option<&str>,
+    edit: Option<&super::goals::GoalApproval>,
 ) -> Result<(), PersonRequestError> {
     let request_str = request_id.to_string();
     match state
         .run_retrying_write(async move |write| {
-            record_opener_in(write, caller, &request_str, tool_name).await
+            record_opener_in(write, caller, &request_str, tool_name, edit).await
         })
         .await
     {
@@ -581,6 +603,7 @@ async fn record_opener_in(
     caller: &Caller,
     request: &str,
     tool_name: Option<&str>,
+    edit: Option<&super::goals::GoalApproval>,
 ) -> Result<(), PersonRequestError> {
     write.begin_side_write(caller, WriteOperation::RecordStepUpOpener)?;
     let discovered = PersonRequestRepository::builder()
@@ -604,6 +627,10 @@ async fn record_opener_in(
         tenant_id: Set(row.tenant_id),
         tool_name: Set(tool_name.map(str::to_owned)),
         sent_at: Set(sent_at),
+        edit: Set(edit
+            .map(serde_json::to_value)
+            .transpose()
+            .map_err(anyhow::Error::from)?),
     };
     space_request_opener::Entity::insert(model)
         .on_conflict(
@@ -615,6 +642,7 @@ async fn record_opener_in(
                 space_request_opener::Column::TenantId,
                 space_request_opener::Column::ToolName,
                 space_request_opener::Column::SentAt,
+                space_request_opener::Column::Edit,
             ])
             .to_owned(),
         )
@@ -633,4 +661,115 @@ fn browser_session_id(caller: &Caller) -> Result<Uuid, PersonRequestError> {
         .as_deref()
         .and_then(stored_id)
         .ok_or(PersonRequestError::BrowserOnly)
+}
+
+fn check_goal_change_target(
+    request: &PersonRequest,
+    version: i64,
+    edit_hash: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    if !is_goal_change(request) {
+        return Err(PersonRequestError::NotFound);
+    }
+    let current = request
+        .details
+        .decisions
+        .iter()
+        .find_map(|decision| match decision.bound {
+            DecisionBound::GoalVersion { version, .. }
+                if decision.operation == "approve_goal"
+                    && (edit_hash.is_some() || decision.requires_step_up) =>
+            {
+                Some(version)
+            }
+            _ => None,
+        })
+        .ok_or(PersonRequestError::NotFound)?;
+    (current == version)
+        .then_some(())
+        .ok_or(PersonRequestError::GoalVersionChanged { current })
+}
+
+async fn carried_edit(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &PersonRequest,
+    value: Option<serde_json::Value>,
+) -> Result<Option<StepUpEdit>, PersonRequestError> {
+    if step_up_served(state.settings())
+        && request.details.status == PersonRequestStatus::Pending
+        && is_goal_change(request)
+        && request
+            .details
+            .decisions
+            .iter()
+            .any(|d| d.operation == "approve_goal")
+        && let Some(value) = value
+    {
+        let approval: super::goals::GoalApproval =
+            serde_json::from_value(value).map_err(anyhow::Error::from)?;
+        let target = request
+            .details
+            .target
+            .as_ref()
+            .ok_or(PersonRequestError::NotFound)?;
+        let space = request
+            .details
+            .space
+            .as_ref()
+            .ok_or(PersonRequestError::NotFound)?;
+        let input = super::goals::GoalEditReviewInput {
+            request: request.details.id.clone(),
+            version: approval.version,
+            edit: approval.edit.clone(),
+        };
+        match super::goals::review_goal_edits(state, caller, &space.id, &target.id, input).await {
+            Ok(review) => return Ok(Some(StepUpEdit { approval, review })),
+            Err(error) if error.problem().is_some() => {}
+            Err(error) => return Err(anyhow::Error::from(error).into()),
+        }
+    }
+    Ok(None)
+}
+
+fn upgrade_approval(decisions: &mut Vec<StepUpDecision>, request: &PersonRequest) {
+    if let Some(decision) = decisions
+        .iter_mut()
+        .find(|d| d.decision.operation == "approve_goal")
+    {
+        decision.decision.requires_step_up = true;
+    } else if let Some(mut decision) = request
+        .details
+        .decisions
+        .iter()
+        .find(|d| d.operation == "approve_goal")
+        .cloned()
+    {
+        decision.requires_step_up = true;
+        decisions.push(StepUpDecision {
+            decision,
+            fresh_sign_in: false,
+        });
+    }
+}
+
+fn validate_target_hash(target: StepUpTarget<'_>) -> Result<(), PersonRequestError> {
+    if let StepUpTarget::Proposal { hash, .. } = target {
+        validate_proposal_hash(hash)?;
+    }
+    if let StepUpTarget::GoalChange {
+        edit_hash: Some(hash),
+        ..
+    } = target
+    {
+        validate_proposal_hash(hash).map_err(|error| PersonRequestError::Validation {
+            field: "edit_hash",
+            detail: error.message(),
+        })?;
+    }
+    Ok(())
+}
+
+fn is_goal_change(request: &PersonRequest) -> bool {
+    matches!(&request.details.words, Some(crate::RequestWords::Proposal(words)) if words.proposals.iter().any(|proposal| proposal.base_version.is_some()))
 }

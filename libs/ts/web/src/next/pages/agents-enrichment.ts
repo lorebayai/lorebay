@@ -229,7 +229,10 @@ export async function readAgentPageFacts(
   namespaceSlug: string,
   items: readonly ListedAgent[],
   viewerPersonId?: string,
-  { requests = false }: { requests?: boolean } = {},
+  {
+    requests = false,
+    failedTasks: includeFailedTasks = requests,
+  }: { requests?: boolean; failedTasks?: boolean } = {},
 ): Promise<AgentPageFacts> {
   if (!items.length) return emptyAgentPageFacts();
 
@@ -274,7 +277,7 @@ export async function readAgentPageFacts(
 
   const [{ taskTitles, taskDetails }, failedTasks] = await Promise.all([
     readAgentTasks(namespaceSlug, items),
-    requests ? readFailedTasks(namespaceSlug, items) : {},
+    includeFailedTasks ? readFailedTasks(namespaceSlug, items) : {},
     (async () => {
       if (!waitingAgentIds.size) return;
       try {

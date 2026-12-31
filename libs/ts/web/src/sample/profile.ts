@@ -44,18 +44,23 @@ export const onlyOwnerOf = [
   },
 ];
 
-export const onlyOwnerOrgs: readonly DeletionRefusalOrg[] = [
-  {
-    id: world.org.id,
-    slug: world.org.slug,
-    name: world.org.name,
-  },
-  {
-    id: "org-demo-northwind",
-    slug: world.worstCase.org.slug,
-    name: world.worstCase.org.name,
-  },
-];
+export const deletionRefusalSample = {
+  sentence: "The server’s rule holds back account deletion.",
+  orgs: [
+    {
+      id: world.org.id,
+      slug: world.org.slug,
+      name: world.org.name,
+      only_member: false,
+    },
+    {
+      id: "org-demo-northwind",
+      slug: world.worstCase.org.slug,
+      name: world.worstCase.org.name,
+      only_member: true,
+    },
+  ] satisfies [DeletionRefusalOrg, DeletionRefusalOrg],
+};
 
 export const changedEmail = "elena.ortiz@rowanfield.example";
 
@@ -91,27 +96,57 @@ export function deletionSample(
   account: ProfileAccount,
   freshSignInRequired: boolean,
 ): DeleteAccount {
+  const privateSpace = world.spaces[0];
+  if (!privateSpace)
+    throw new Error("The Rowanfield fixture is missing spaces.");
+  const owner = person("jordan");
+  if (!owner) throw new Error("The Rowanfield fixture is missing Jordan.");
   return {
     accountId: account.id,
     confirmation: account.email || account.username,
     by: account.email ? "email" : "username",
     freshSignInRequired,
     personal: {
-      spaces: 1,
-      goals: 2,
-      files: 8,
-      agents: 1,
-      tokens: 1,
-      webhooks: 2,
+      spaces: 0,
+      goals: 0,
+      files: 0,
+      agents: 0,
+      tokens: 0,
+      webhooks: 0,
     },
     organizations: [
       {
         id: world.org.id,
         name: world.org.name,
+        staysAsFormerMember: true,
         signIns: new Set(
           sampleRoster.flatMap(({ signsIn }) => signsIn.map(({ id }) => id)),
         ).size,
         tokens: 2,
+        spaceOwners: [
+          {
+            spaceId: privateSpace.id,
+            spaceName: privateSpace.name,
+            private: true,
+            gainsAccess: true,
+            gainingOwnerIds: [owner.id],
+            owners: [{ id: owner.id, username: owner.id, name: owner.name }],
+          },
+        ],
+        passingGoals: [
+          {
+            spaceId: privateSpace.id,
+            spaceName: privateSpace.name,
+            goalId: "goal-launch-faq",
+            key: "G-1",
+            title: "Launch FAQ",
+            recipient: {
+              id: owner.id,
+              username: owner.id,
+              name: owner.name,
+            },
+          },
+        ],
         agents: sampleRoster.map((record) => {
           const { goalRecords, working, plannedRecords, requests } = activeWork(
             [record],
@@ -134,6 +169,4 @@ export function deletionSample(
 
 export const deletionStepUpSample = {
   mismatch: `Type ${profileAccount.email || profileAccount.username} to delete your account.`,
-  refusal:
-    "Your account comes from this server's users file, so it can't be deleted here.",
 };

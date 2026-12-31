@@ -13,6 +13,7 @@ use super::Settings;
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct FilesConfig {
+    pub trim: TrimConfig,
     /// The largest file taken, `1MB` to `5GB`; `100MB` by default.
     pub largest_file: Option<SizeText>,
     /// The largest file that shows a preview, `1MB` to `1GB` and at most `largest_file`;
@@ -90,6 +91,7 @@ pub struct PreviewWorkConfig {
 #[derive(Clone, Copy, Debug)]
 #[non_exhaustive]
 pub struct FileSettings {
+    pub trim: TrimSettings,
     pub largest_file: u64,
     pub largest_preview: u64,
     pub export_ready_for: Duration,
@@ -123,6 +125,38 @@ pub struct PreviewWork {
     pub stack: u64,
     pub leftovers: Duration,
     pub largest_output: u64,
+}
+
+/// Bounds on a trim's counted versions, work and lifetime.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct TrimConfig {
+    /// Versions a plan counts, 1 to 100,000; 100,000 by default.
+    pub candidates: Option<i64>,
+    /// Candidates read together, 1 to 1,000; 1,000 by default.
+    pub page: Option<i64>,
+    /// Counted versions checked per step, 1 to 200; 200 by default.
+    pub batch: Option<i64>,
+    /// How long a count can start a run, `1s` to `1d`; `15m` by default.
+    pub plan_lasts: Option<DurationText>,
+    /// Time reserved between steps, `1s` to `5m`; `20s` by default.
+    /// Claims also include the write budgets for every batch-reduction attempt.
+    pub claim_lasts: Option<DurationText>,
+    /// How long a finished run can be read, `1s` to `3650d`; `30d` by default.
+    pub record_kept: Option<DurationText>,
+}
+
+/// Checked trim bounds; lowering a count leaves existing plans whole.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub struct TrimSettings {
+    pub candidates: usize,
+    pub page: u64,
+    pub batch: u64,
+    pub plan_lasts: Duration,
+    pub claim_lasts: Duration,
+    pub record_kept: Duration,
 }
 
 impl FilesConfig {
@@ -184,6 +218,8 @@ impl FilesConfig {
                 SCANNED_TEXT_RANGE,
             )
             .value;
+        self.trim
+            .check(&mut advanced.group("trim"), &mut files.trim);
         self.check_reading(&mut advanced, files);
         self.check_previews(&mut advanced, files);
     }
@@ -375,6 +411,7 @@ impl Default for FileSettings {
             largest_preview: 40_000_000,
             export_ready_for: Duration::from_secs(7 * DAY),
             export_time_limit: Duration::from_secs(2 * DAY),
+            trim: TrimSettings::default(),
             inline_upload: 1 << 20,
             part_size: 8 << 20,
             // The address sends bytes without a token, so it lasts a short time.
@@ -449,3 +486,56 @@ const STACK_RANGE: RangeInclusive<u64> = 2 << 20..=32 << 20;
 const LEFTOVERS_RANGE: RangeInclusive<Duration> =
     Duration::from_secs(600)..=Duration::from_secs(DAY);
 const LARGEST_OUTPUT_RANGE: RangeInclusive<u64> = 10_000_000..=100_000_000;
+
+impl Default for TrimSettings {
+    fn default() -> Self {
+        Self {
+            candidates: 100_000,
+            page: 1_000,
+            batch: 200,
+            plan_lasts: Duration::from_secs(15 * 60),
+            claim_lasts: Duration::from_secs(20),
+            record_kept: Duration::from_secs(30 * DAY),
+        }
+    }
+}
+
+impl TrimConfig {
+    fn check(&self, group: &mut Group<'_>, settings: &mut TrimSettings) {
+        settings.candidates = group
+            .count(
+                "candidates",
+                self.candidates,
+                settings.candidates,
+                1..=100_000,
+            )
+            .value;
+        settings.page = group
+            .count("page", self.page, settings.page, 1..=1_000)
+            .value;
+        // A step must fit its erasures and events in the journal entry's byte ceiling.
+        settings.batch = group
+            .count("batch", self.batch, settings.batch, 1..=200)
+            .value;
+        group.durations([
+            (
+                "plan_lasts",
+                self.plan_lasts.as_ref(),
+                &mut settings.plan_lasts,
+                Duration::from_secs(1)..=Duration::from_secs(DAY),
+            ),
+            (
+                "claim_lasts",
+                self.claim_lasts.as_ref(),
+                &mut settings.claim_lasts,
+                Duration::from_secs(1)..=Duration::from_secs(300),
+            ),
+            (
+                "record_kept",
+                self.record_kept.as_ref(),
+                &mut settings.record_kept,
+                DURATION_RANGE,
+            ),
+        ]);
+    }
+}

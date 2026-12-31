@@ -10,41 +10,51 @@ import {
   DialogTrigger,
 } from "@lorebay/ui/dialog";
 import { Notice } from "@lorebay/ui/notice";
-import { useState } from "react";
-import type { KnowledgeReview } from "../../../../api/decision-review";
+import { useFormats } from "@lorebay/ui/format";
+import { useRef, useState } from "react";
+import type { DecisionReview } from "../../../../api/decision-review";
 import { useKeptDraft } from "../../../../shell/kept-draft";
 import type { Settled } from "../request";
 import type { useHeldRequest } from "../use-held";
+import { ActionRow } from "./action-row";
 import { emptyReason, ReasonForm } from "./decision-reason";
 import css from "./decision-view.module.css";
 import { RevisedNotice, type KnowledgeReviewActions } from "./review-evidence";
 
+type Proposal = Extract<
+  DecisionReview,
+  { kind: "knowledge" }
+>["proposals"][number];
+type BatchAttempt = {
+  asked: readonly { id: string; hash: string }[];
+  stoppedAt: number;
+};
+
 export function DeclineRemaining({
   keptAs,
   proposals,
+  latest,
   knowledge,
   settled,
   revised,
   phone,
 }: {
   keptAs: string;
-  proposals: readonly {
-    id: string;
-    state: string;
-    revised_at?: string;
-    change: { hash: string };
-    proposed_by: KnowledgeReview["proposed_by"];
-  }[];
+  proposals: readonly Proposal[];
+  latest: readonly Proposal[];
   knowledge?: KnowledgeReviewActions;
   settled: Settled;
   revised?: ReturnType<typeof useHeldRequest>["revised"];
   phone: boolean;
 }) {
   const t = useTranslations();
+  const format = useFormats();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const reveal = useRef<string | undefined>(undefined);
   const [chosen, setChosen] = useState<string[]>([]);
   const [draft, setDraft] = useKeptDraft(keptAs, "remaining", emptyReason);
   const [sending, setSending] = useState(false);
-  const [recorded, setRecorded] = useState(0);
+  const [attempt, setAttempt] = useState<BatchAttempt>();
   const choices = proposals.flatMap((proposal) => {
     const { id, state, change } = proposal;
     if (
@@ -56,19 +66,12 @@ export function DeclineRemaining({
     const send = knowledge?.decline(id);
     return send ? [{ key: `${id}:${change.hash}`, send, proposal }] : [];
   });
-  const revisedEntry = choices
-    .map(({ proposal }) => ({ proposal, revision: revised?.(proposal) }))
-    .find(
-      (
-        entry,
-      ): entry is {
-        proposal: (typeof choices)[number]["proposal"];
-        revision: NonNullable<
-          ReturnType<ReturnType<typeof useHeldRequest>["revised"]>
-        >;
-      } => entry.revision !== undefined,
-    );
-  const hasRevised = revisedEntry !== undefined;
+  const revisions = proposals.flatMap((proposal) => {
+    const revision = revised?.(proposal);
+    return revision ? [{ proposal, revision }] : [];
+  });
+  const [firstRevision] = revisions;
+  const hasRevised = firstRevision !== undefined;
   const sameChoices =
     chosen.length === choices.length &&
     chosen.every((key, index) => key === choices[index]?.key);
@@ -76,75 +79,139 @@ export function DeclineRemaining({
   async function decline(reason: string) {
     if (!sameChoices || sending || hasRevised) return;
     setSending(true);
-    let done = 0;
+    setAttempt(undefined);
+    let stoppedAt = 0;
     try {
       for (const { send } of choices) {
         const result = send(reason, { reasonText: reason });
-        if (result && !(await result)) {
-          setRecorded(done);
-          return;
-        }
-        done += 1;
+        if (result && !(await result)) return;
+        stoppedAt += 1;
       }
       setDraft(emptyReason);
+    } catch {
+      return;
     } finally {
+      if (stoppedAt < choices.length)
+        setAttempt({
+          asked: choices.map(({ proposal: { id, change } }) => ({
+            id,
+            hash: change.hash,
+          })),
+          stoppedAt,
+        });
       setSending(false);
       setChosen([]);
     }
   }
 
-  // A later refusal must not read as if nothing was declined.
-  const declined = recorded > 0 &&
-    proposals.some(({ id, state }) => state === "open" && !settled[id]) && (
-      <Notice role="status" className={css.declinedCount}>
-        {t("web.requests.knowledgeReview.declinedBeforeRefusal", {
-          count: recorded,
-        })}
-      </Notice>
+  const titles = (items: readonly string[]) =>
+    format.list(
+      items.map((title) => `\u2068${title}\u2069`),
+      "and",
     );
-  if (proposals.length < 2) return null;
-  if (!choices.length && !sending) return declined;
+  const waiting: string[] = [];
+  const approved: string[] = [];
+  let declined = 0;
+  attempt?.asked.forEach((asked, index) => {
+    const current = latest.find(({ id }) => id === asked.id);
+    if (!current || current.takenBackBy) return;
+    const { state, title, change } = current;
+    const sameRevision = asked.hash === change.hash;
+    if (
+      state === "declined" ||
+      (state === "open" && sameRevision && index < attempt.stoppedAt)
+    ) {
+      declined += 1;
+    } else if (state === "approved") {
+      approved.push(title);
+    } else if (state === "open") {
+      waiting.push(title);
+    }
+  });
+  const stopped = !sending && (waiting.length > 0 || approved.length > 0) && (
+    <Notice role="status" tone="warning" className={css.declinedCount}>
+      {[
+        declined > 0 &&
+          t("web.requests.knowledgeReview.declinedBeforeRefusal", {
+            count: declined,
+          }),
+        approved.length > 0 &&
+          t("web.requests.knowledgeReview.alreadyApproved", {
+            titles: titles(approved),
+          }),
+        waiting.length > 0 &&
+          t("web.requests.knowledgeReview.declineWaiting", {
+            titles: titles(waiting),
+          }),
+      ]
+        .filter(Boolean)
+        .join(" ")}
+    </Notice>
+  );
+  if (proposals.length < 2) return stopped;
+  if (!choices.length && !sending) return stopped;
   const title = t("web.requests.knowledgeReview.declineRemaining", {
     count: chosen.length,
   });
   return (
-    <>
-      {declined}
+    <div>
+      {stopped}
       <Dialog
         presentation={phone ? "sheet" : "dialog"}
         open={chosen.length > 0 && (sameChoices || sending)}
         onOpenChange={(open, details) => {
           if (sending) details.cancel();
           else {
-            if (open) setRecorded(0);
             setChosen(open && !hasRevised ? choices.map(({ key }) => key) : []);
           }
         }}
       >
-        <DialogTrigger
-          render={
-            <Button
-              variant="secondary"
-              disabled={!choices.length || hasRevised}
-              focusableWhenDisabled
-            />
-          }
-        >
-          {t("web.requests.decisionView.declineEllipsis")}
-        </DialogTrigger>
+        <ActionRow>
+          <DialogTrigger
+            render={
+              <Button
+                ref={trigger}
+                variant="secondary"
+                data-decline-remaining=""
+                disabled={!choices.length || hasRevised}
+                focusableWhenDisabled
+              />
+            }
+          >
+            {t("web.requests.decisionView.declineEllipsis")}
+          </DialogTrigger>
+        </ActionRow>
         <DialogBackdrop />
-        <DialogContent layout="form">
+        <DialogContent
+          layout="form"
+          finalFocus={() => {
+            const id = reveal.current;
+            reveal.current = undefined;
+            if (!id) return trigger.current;
+            const change = trigger.current
+              ?.closest("[data-request-pane]")
+              ?.querySelector<HTMLElement>(`[data-change="${CSS.escape(id)}"]`);
+            const target =
+              change?.querySelector<HTMLElement>("[data-change-trigger]") ??
+              change;
+            target?.scrollIntoView({ block: "start" });
+            return target ?? trigger.current;
+          }}
+        >
           <DialogHeader>
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>
           <DialogBody>
-            {revisedEntry && (
+            {firstRevision && (
               <RevisedNotice
-                proposer={revisedEntry.proposal.proposed_by}
-                revised={revisedEntry.revision}
+                proposer={firstRevision.proposal.proposed_by}
+                revised={firstRevision.revision}
+                titles={titles(revisions.map(({ proposal }) => proposal.title))}
+                multiple={revisions.length > 1}
                 onShow={() => {
+                  reveal.current = firstRevision.proposal.id;
+                  firstRevision.revision.show();
                   setChosen([]);
-                  revisedEntry.revision.show();
                 }}
               />
             )}
@@ -172,6 +239,6 @@ export function DeclineRemaining({
           </DialogBody>
         </DialogContent>
       </Dialog>
-    </>
+    </div>
   );
 }

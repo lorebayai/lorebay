@@ -13,6 +13,7 @@ use crate::credentials::{CliSignIn, Selection, Session, SignIn, Store};
 use crate::error::{Failure, Result};
 use crate::http::Http;
 use crate::output;
+use crate::personal_token;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -43,7 +44,7 @@ impl Space {
 
     /// The space `space use` kept for the picked sign-in; never one for an agent.
     pub fn kept(store: &Store, group: &str) -> Result<Option<Self>> {
-        if store.agent.is_some() {
+        if store.agent.is_some() || store.token.is_some() {
             return Ok(None);
         }
         let sign_in = store.load()?.ok_or_else(Failure::login_required)?;
@@ -131,7 +132,13 @@ impl Space {
             let space = Self::of_record(store, supplied, key, group).await?;
             return Ok((space, key.to_owned()));
         }
-        let target = qualified_space(prefix).map_err(|_| invalid_reference())?;
+        let target = qualified_space(prefix).map_err(|_| {
+            if prefix.contains('/') {
+                invalid_reference()
+            } else {
+                missing_namespace()
+            }
+        })?;
         if let Some(supplied) = supplied {
             let same = if supplied.contains('/') {
                 qualified_space(supplied)? == target
@@ -190,6 +197,11 @@ pub(crate) async fn resolve_namespace_sign_in(
     group: &str,
 ) -> Result<Session> {
     let path = api_path(&[NAMESPACES, namespace])?;
+    if store.token.is_some() {
+        let session = resolve_sign_in(store, group)?;
+        personal_token::check_namespace(&session, namespace).await?;
+        return Ok(session);
+    }
     if let Some(agent) = &store.agent {
         let flag = store.namespace.as_deref();
         if flag.is_some_and(|flag| flag != namespace && !agent.is_named(flag)) {
@@ -294,6 +306,13 @@ pub(crate) fn invalid_reference() -> Failure {
     )
 }
 
+fn missing_namespace() -> Failure {
+    Failure::local(
+        CLI_USAGE,
+        "Include the namespace before '/': use namespace/space#key, or #key with --space.",
+    )
+}
+
 fn require_web_api(session: &Session, group: &str) -> Result<()> {
     if !session.sign_in.lists(WEB_API_SURFACE) {
         return Err(unsupported(&[group.to_owned()]));
@@ -313,8 +332,8 @@ fn reference_conflict() -> Failure {
 }
 
 fn missing(store: &Store, need: String) -> Failure {
-    // An agent never takes the device's space, so it is not told to set one.
-    let advice = if store.agent.is_some() {
+    // An agent or personal token never takes the device's space, so it is not told to set one.
+    let advice = if store.agent.is_some() || store.token.is_some() {
         "Add --space <slug>."
     } else {
         "Add --space <slug>, or set one with lorebay space use <slug>."

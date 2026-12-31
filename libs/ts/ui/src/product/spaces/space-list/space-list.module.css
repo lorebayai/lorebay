@@ -371,12 +371,32 @@
 .agentName > span {
   margin-inline-start: var(--space-2xs);
 }
-.tileHarness {
+.agentTile > .tileHarness {
   position: absolute;
-  inset-block-end: -2px;
-  inset-inline-end: -3px;
+  inset-block-end: calc(-1 * var(--space-2xs));
+  inset-inline-end: calc(-1 * var(--space-2xs));
+  padding: var(--space-3xs);
   background: var(--color-surface-raised);
-  border-radius: 50%;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.agentTile[data-tile-size="md"] > .tileHarness {
+  --harness-logo-size: calc(
+    var(--task-phone-badge-sm-size) - 2 * var(--space-3xs)
+  );
+}
+
+.agentTile[data-tile-size="lg"] > .tileHarness {
+  inset-block-end: calc(-1 * (var(--space-2xs) + var(--space-border)));
+  inset-inline-end: calc(-1 * (var(--space-2xs) + var(--space-border)));
+}
+
+.agentTile[data-tile-size="sm"] .tileHarness {
+  inset-block-end: -3px;
+  inset-inline-end: -4px;
+  transform: scale(0.75);
+  transform-origin: center;
 }
 .stack,
 .field,

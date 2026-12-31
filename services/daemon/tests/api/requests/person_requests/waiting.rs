@@ -22,7 +22,8 @@ async fn namespace_request_reads_disambiguate_only_readable_spaces_and_hide_own_
     create_space(&server, &alice, "Team").await;
     space_member(&server, &alice, Method::POST, "contributor").await;
     let bob = login(&server, "bob").await;
-    let request1 = submit(&server, &alice, creation("team-entry")).await;
+    let mut request1 = submit(&server, &alice, creation("team-entry")).await;
+    request1["interval"] = json!(1);
     let path = namespace_path("/requests");
     let mut expected = request1.clone();
     expected["proposals"][0]["viewed"] = json!(true);

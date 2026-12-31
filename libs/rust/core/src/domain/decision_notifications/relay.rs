@@ -303,11 +303,10 @@ impl RelayTargets {
                     .is_some_and(|task| task.space_id == row.space_id)
                     && relay_target(row, self, None).1.is_some()
             }
-            "answer_goal" | "approve_goal" | "decline_goal" | "confirm_goal" | "not_yet_goal" => {
-                request.is_some_and(|r| {
-                    r.goal_id.is_none() || relay_target(row, self, request).1.is_some()
-                })
-            }
+            "accept_goal" | "ack_goal" | "answer_goal" | "approve_goal" | "decline_goal"
+            | "confirm_goal" | "not_yet_goal" | "offer_goal" => request.is_some_and(|r| {
+                r.goal_id.is_none() || relay_target(row, self, request).1.is_some()
+            }),
             _ => request.is_some(),
         }
     }
@@ -412,7 +411,13 @@ fn relay_read(
         request_kind: request.map_or_else(String::new, |request| request_wire_kind(request).into()),
         target_key: key,
         target_title: title,
-        words: Some(row.quote.clone()),
+        words: if row.channel == "form" && row.mapped_option_id.is_none() {
+            request
+                .filter(|request| request.decision_id == Some(row.id))
+                .and_then(|request| request.resolution_text.clone())
+        } else {
+            row.quote.clone()
+        },
         space_id: Some(row.space_id),
         decided_at: Some(row.created_at.to_utc()),
         link,

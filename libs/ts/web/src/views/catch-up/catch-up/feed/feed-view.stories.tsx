@@ -118,11 +118,6 @@ export const LoadingPhone: Story = {
   ...story("loading", true),
   name: "Loading · phone",
 };
-export const Muted: Story = { ...story("muted"), name: "Muted" };
-export const MutedPhone: Story = {
-  ...story("muted", true),
-  name: "Muted · phone",
-};
 export const NewWhileReading: Story = {
   ...story("new-while-reading"),
   name: "New while reading",
@@ -164,14 +159,6 @@ export const OneSpacePhone: Story = {
   name: "One space · phone",
 };
 export const Phone: Story = { ...story("phone", true), name: "Phone" };
-export const PhoneFilters: Story = {
-  ...story("phone-filters", true),
-  name: "Phone filters and mutes",
-};
-export const PhoneFiltersPhone: Story = {
-  ...story("phone-filters", true),
-  name: "Phone filters and mutes · phone",
-};
 export const ReadOnly: Story = {
   ...story("read-only"),
   name: "Read-only hold",
@@ -179,14 +166,6 @@ export const ReadOnly: Story = {
 export const ReadOnlyPhone: Story = {
   ...story("read-only", true),
   name: "Read-only hold · phone",
-};
-export const Record: Story = {
-  ...story("record"),
-  name: "Opened change",
-};
-export const RecordPhone: Story = {
-  ...story("record", true),
-  name: "Opened change · phone",
 };
 export const WorstCase: Story = {
   ...story("worst-case"),
@@ -225,43 +204,34 @@ function MountedFeed({ routes }: { routes?: readonly RouteId[] }) {
   return (
     <FrameWebBase.Provider value={overlappingBase}>
       <SampleRouteScope.Provider value={{ restrictedTo: routes }}>
-        <FeedStory state="record" />
+        <FeedStory state="default" />
       </SampleRouteScope.Provider>
     </FrameWebBase.Provider>
   );
 }
 
 export const FeedOpensGoalAtMountedBase: Story = {
-  name: "Open the selected Feed Goal at a mounted address",
+  name: "Open the Feed Goal card at a mounted address",
   render: () => <MountedFeed />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    const goal = await page.findByRole("link", { name: "View goal" });
+    const goal = await page.findByRole("link", { name: "Crew launch" });
     await expect(goal).toHaveAttribute("href", overlappingBase + feedGoal);
     await userEvent.click(goal);
     await expect(
       await page.findByRole("heading", { name: "Crew launch" }),
     ).toBeVisible();
-    await expect(goal).not.toBeInTheDocument();
   },
 };
 
 export const FeedWithholdsGoal: Story = {
-  name: "The selected Feed change keeps its facts without Goal links",
+  name: "Feed cards withhold Goal links without Goal access",
   render: () => <MountedFeed routes={["feed", "file"]} />,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const facts = await page.findAllByText(
-      /The FAQ matches the new user limit/u,
-    );
-    await expect(facts.some((fact) => fact.getClientRects().length > 0)).toBe(
-      true,
-    );
+    await expect(await page.findByText("Crew launch")).toBeVisible();
     await expect(
-      page.queryByRole("link", { name: "View goal" }),
-    ).not.toBeInTheDocument();
-    await expect(
-      page.queryByRole("link", { name: "Goal history" }),
+      page.queryByRole("link", { name: "Crew launch" }),
     ).not.toBeInTheDocument();
   },
 };

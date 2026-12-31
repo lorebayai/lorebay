@@ -32,6 +32,7 @@ type RoadStoryProps = {
   enlarged?: boolean;
   forceCanvas?: boolean;
   stepTotal?: number;
+  reportedLink?: boolean;
   view?: "loading" | "waiting" | "other" | "held" | "standard" | "document";
 };
 
@@ -47,6 +48,7 @@ function TaskRoadStory({
   enlarged,
   forceCanvas,
   stepTotal = 7,
+  reportedLink,
   view,
 }: RoadStoryProps) {
   const [level, setLevel] = useState(zoom);
@@ -121,9 +123,12 @@ function TaskRoadStory({
       }}
     />
   );
+  const shelfFiles = reportedLink
+    ? [files[0], files[3], files[2]].filter((file) => file !== undefined)
+    : files.slice(0, filesShown);
   const shelf = (
     <LatestFilesShelf
-      files={files.slice(0, filesShown)}
+      files={shelfFiles}
       supporting={filesShown >= 3 ? supportingFiles : 0}
       empty={`${actor.name}’s files will appear here.`}
       outline={outlined}
@@ -207,19 +212,35 @@ function TaskRoadStory({
         <>
           {requestBar}
           <GoalOutline
-            task={{
-              order,
-              onOrderChange: setOrder,
-              chapters,
-              active: chapterId,
-              atEarlier: false,
-              phone,
-              shelf,
-              current: current(false),
-              renderChapter: detail,
-              tally: () => checkpoint.tally,
-              onChapter: setChapter,
-            }}
+            label="Task outline"
+            phone={phone}
+            order={{ value: order, onChange: setOrder }}
+            now={(() => {
+              const latest = chapters.at(-1);
+              return latest && !terminal
+                ? {
+                    id: latest.id,
+                    title: latest.name,
+                    age: latest.dates,
+                    body: current(false),
+                  }
+                : undefined;
+            })()}
+            done={(order === "oldest"
+              ? chapters.slice(0, -1)
+              : chapters.slice(0, -1).toReversed()
+            ).map((chapter) => ({
+              id: chapter.id,
+              title: chapter.name,
+              age: chapter.dates,
+              failed: chapter.hasFailure,
+              open: chapterId === chapter.id,
+              onOpenChange: (next) => {
+                setChapter(next ? chapter.id : undefined);
+              },
+              body: chapterId === chapter.id ? detail(chapter) : null,
+            }))}
+            folds={shelf}
           />
         </>
       ) : (
@@ -353,4 +374,11 @@ export const HundredSteps: Story = {
 };
 export const LargeSteps: Story = {
   args: { stepTotal: 101 },
+};
+export const ReportedLink: Story = {
+  args: { reportedLink: true },
+};
+export const ReportedLinkPhone: Story = {
+  args: { reportedLink: true, outline: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
 };

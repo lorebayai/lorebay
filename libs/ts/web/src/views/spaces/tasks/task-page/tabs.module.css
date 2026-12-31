@@ -83,8 +83,13 @@
   display: grid;
   gap: var(--space-sm);
   justify-items: start;
-  padding: var(--space-2xs) 0 var(--space-md) calc(24px + var(--space-sm));
+  padding-block: var(--space-2xs) var(--space-md);
+  padding-inline-start: calc(24px + var(--space-sm));
   font: var(--type-body-md);
+}
+
+:where([data-task-details]) .body {
+  padding-inline-start: 0;
 }
 
 .body > p {
@@ -146,18 +151,94 @@
 
 .earlier {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+}
+
+.earlier:has(> button) {
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-xs);
 }
 
 .earlier + .earlier {
-  margin-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.earlier small {
-  display: block;
+.verdictLines,
+.verdictNotes {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.verdictNotes,
+.verdictLines small {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.earlier button[data-variant="row"] {
+  inline-size: calc(100% + 2 * var(--space-xs));
+  max-inline-size: none;
+  margin-inline: calc(-1 * var(--space-xs));
+  padding: var(--space-2xs) var(--space-xs);
+}
+
+.verdictProvenance::first-letter {
+  text-transform: uppercase;
+}
+
+.earlier button:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+@container checks (width < 520px) {
+  .row,
+  .staticRow {
+    grid-template-columns: minmax(0, 1fr) 16px;
+    row-gap: var(--space-2xs);
+  }
+
+  .row[data-disc] {
+    grid-template-columns: auto minmax(0, 1fr) 16px;
+  }
+
+  .row .meta,
+  .staticRow .meta {
+    grid-row: 2;
+    grid-column: 1;
+    justify-self: start;
+    text-align: start;
+  }
+
+  .row[data-disc] .meta {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .row .chevron {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+
+  .row[data-disc] .chevron {
+    grid-column: 3;
+  }
+
+  .row[data-disc] > :first-child {
+    grid-row: 1 / span 2;
+  }
+
+  .body {
+    justify-items: stretch;
+    padding-inline-start: 0;
+  }
+
+  .form {
+    inline-size: 100%;
+  }
 }
 
 @container page (width < 520px) {
@@ -376,6 +457,10 @@
 
 .checkError:focus:not(:focus-visible) {
   outline: none;
+}
+
+:global([data-slot="collapsible-panel"]):has(> .moreVerdicts) {
+  overflow: visible clip;
 }
 
 .moreVerdicts {

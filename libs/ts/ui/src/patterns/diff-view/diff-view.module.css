@@ -59,15 +59,11 @@
   min-inline-size: 0;
 }
 
-.legend {
-  display: flex;
-  gap: var(--space-sm);
-  font: var(--type-body-xs);
-  line-height: 1.5;
-}
-
-.legend > span {
-  padding-inline: 3px;
+.inlineSummary {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--markdown-view-typography);
+  overflow-wrap: anywhere;
 }
 
 .title {
@@ -133,6 +129,7 @@
   border-radius: var(--diff-view-mark-rounded);
   background: color-mix(in oklab, var(--color-primary) 14%, transparent);
   color: var(--color-on-surface);
+  font-weight: 600;
   text-decoration: underline;
   text-decoration-color: var(--color-primary);
   text-decoration-thickness: var(--diff-view-mark-size);
@@ -153,6 +150,11 @@
 
 .prose :is(.addition, .removal) a {
   text-decoration: inherit;
+}
+
+.prose a {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* A run of spaces in inline code is part of the change. */
@@ -427,6 +429,13 @@
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
   min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.stacked .removal {
+  color: var(--color-danger);
+  text-decoration-color: var(--color-danger);
+  text-decoration-thickness: 2px;
 }
 
 .stackedHead {

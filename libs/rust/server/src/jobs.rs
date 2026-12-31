@@ -14,6 +14,7 @@ use lorebay_types::{Bases, Clock, Parts, Released, Surface};
 
 use crate::digest_sections::ServerDigestSections;
 use crate::preview_grants::{GrantTimes, PreviewGrantRetentionJob};
+use crate::trim_job::TrimJob;
 
 pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<dyn Job>>> {
     let identity = parts
@@ -29,6 +30,7 @@ pub(crate) fn oss_jobs(parts: &Parts, clock: Arc<dyn Clock>) -> Result<Vec<Arc<d
     Ok([
         lorebay_core::jobs(),
         vec![
+            Arc::new(TrimJob) as Arc<dyn Job>,
             Arc::new(
                 RetentionJob::new(oss_retention_rules(&identity, audit), clock.clone())
                     .with_precise_rules(lorebay_core::retention_rules(&core)),
@@ -65,6 +67,9 @@ pub(crate) fn notification_jobs(
     let emails = parts
         .get::<EmailSettings>()
         .context("missing EmailSettings")?;
+    let identity = parts
+        .get::<lorebay_auth::Settings>()
+        .context("missing auth Settings")?;
     let unsubscribe_keys = parts
         .get::<Option<UnsubscribeKeys>>()
         .context("missing parsed UnsubscribeKeys")?;
@@ -86,7 +91,12 @@ pub(crate) fn notification_jobs(
         .clock(clock)
         .emails(emails)
         .build();
-    Ok(build_notification_jobs(registry, settings, bus.clone()))
+    Ok(build_notification_jobs(
+        registry,
+        settings,
+        bus.clone(),
+        identity.previous_email_clean_up_batch,
+    ))
 }
 
 fn oss_retention_rules(

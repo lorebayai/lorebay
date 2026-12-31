@@ -55,7 +55,7 @@
         "description": "The latest results across your spaces."
       },
       "agents": {
-        "title": "My agents",
+        "title": "At work now",
         "description": "What your agents are doing and who needs an answer."
       },
       "live": {
@@ -215,11 +215,13 @@
   },
   "sentence": {
     "noSpace": "You’re in no spaces yet",
+    "phoneMoreInInbox": "{count, plural, one {# more in your Inbox} other {# more in your Inbox}}",
     "greeting": "Hello, <person>{name}</person>.",
+    "waitingEmpty": "Nothing is waiting on you, <person>{name}</person>.",
     "thisGoal": "This goal",
     "changes": "{count, plural, one {# change since you looked} other {# changes since you looked}}",
-    "waiting": "{count, plural, =0 {Nothing needs you} =1 {One thing needs you} =2 {Two things need you} =3 {Three things need you} =4 {Four things need you} =5 {Five things need you} =6 {Six things need you} =7 {Seven things need you} =8 {Eight things need you} =9 {Nine things need you} other {# things need you}}",
-    "goalsOn": "your goals are on track",
+    "waiting": "{count, plural, =0 {Nothing is waiting on you} =1 {One thing is waiting on you} =2 {Two things are waiting on you} =3 {Three things are waiting on you} =4 {Four things are waiting on you} =5 {Five things are waiting on you} =6 {Six things are waiting on you} =7 {Seven things are waiting on you} =8 {Eight things are waiting on you} =9 {Nine things are waiting on you} other {# things are waiting on you}}",
+    "goalsOn": "All goals are on track",
     "goalsOff": "{count, plural, =2 {two goals are off track} =3 {three goals are off track} =4 {four goals are off track} =5 {five goals are off track} =6 {six goals are off track} =7 {seven goals are off track} =8 {eight goals are off track} =9 {nine goals are off track} other {# goals are off track}}",
     "goalsRisk": "{count, plural, =2 {two goals are at risk} =3 {three goals are at risk} =4 {four goals are at risk} =5 {five goals are at risk} =6 {six goals are at risk} =7 {seven goals are at risk} =8 {eight goals are at risk} =9 {nine goals are at risk} other {# goals are at risk}}",
     "goalOff": "<goal>{name}</goal> <status>is off track</status>",
@@ -239,27 +241,11 @@
     "range": "<r>range</r> of <t>total</t>"
   },
   "edit": {
-    "templates": "Templates",
     "layoutChanged": "Your Home changed on another device. Look it over and save again.",
     "pinnedItems": "Pinned items",
     "nothingPinned": "Nothing pinned yet.",
     "pinOrderLabel": "Home pin order",
-    "templateItem": "{title} {size}",
-    "inUse": "In use",
-    "limitNotice": "Home holds up to {limit} widgets. Remove one to add another.",
-    "widgetGroups": "Widget groups",
-    "gallerySpace": "Gallery space",
-    "allSpaces": "All spaces",
-    "addTitle": "Add {title}",
-    "addedTitle": "{title} added",
-    "done": "Done",
-    "closeGallery": "Close the gallery",
-    "closeTemplates": "Close templates",
-    "editWidget": "Edit {name}",
-    "resized": "{name}, size {size}.",
-    "removed": "{name} removed.",
-    "moveInstructions": "Press Space or Enter to lift. Use the arrow keys to move. Press Space or Enter to drop, or Escape to cancel.",
-    "numbered": "{title} {position}"
+    "limitNotice": "Home holds up to {limit} widgets. Remove one to add another."
   },
   "secondary": {
     "feedEmpty": "Updates from people and agents will appear here.",
@@ -303,9 +289,6 @@
   "widgets": {
     "optionsLabel": "{title} options",
     "order": "Order",
-    "space": "Space",
-    "allSpaces": "All spaces",
-    "savedSpaces": "Saved spaces · {count}",
     "all": "All",
     "seeAllPins": "{title}, see all pins",
     "clearFilter": "Clear {space} filter",
@@ -318,10 +301,16 @@
     "waitingCountLabel": "{number, plural, one {{count} waiting on you} other {{count} waiting on you}}",
     "waitingRequests": "{count, plural, one {request} other {requests}}",
     "answer": "Answer",
+    "open": "Open",
     "review": "Review",
+    "blocking": "Blocking",
+    "spaceBlocking": "{space}, blocking",
+    "answered": "Answered {answer}",
+    "moreAnswers": "More answers",
+    "recommends": "{name} recommends",
+    "undoInInbox": "Undo in the Inbox",
     "moreInInboxLabel": "{number, plural, one {{count} more in the Inbox} other {{count} more in the Inbox}}",
-    "more": "{number, plural, one {{count} more} other {{count} more}}",
-    "meanwhile": "Meanwhile, <askerMark>{asker}</askerMark>: <textMark>{text}</textMark>"
+    "more": "{number, plural, one {{count} more} other {{count} more}}"
   },
   "knowledgeFocus": {
     "title": "Review Knowledge",
@@ -340,8 +329,10 @@
   },
   "view": {
     "title": "Home",
+    "homeMenu": "Home menu",
     "editLayout": "Edit layout",
     "saveError": "Couldn’t save this change. Try again.",
+    "retrySave": "Retry",
     "yourSpace": "your space",
     "cantShow": "This widget can’t be shown.",
     "cantView": "You can’t view this widget.",
@@ -367,7 +358,6 @@
     "staleNotice": "Home shows your last view.",
     "setupComplete": "Home is set up for you",
     "switchToDecide": "Switch Home to Decide",
-    "change": "Change",
     "dismissSetup": "Dismiss setup message",
     "addWidgetQuestion": "Add {title} to Home?",
     "findOpenSpace": "Find an open space in <spaceMark>{space}</spaceMark>.",
@@ -375,6 +365,15 @@
     "browseSpaces": "Browse <spaceMark>{space}</spaceMark>’s spaces",
     "loading": "Loading Home",
     "waitingHeading": "Waiting on you",
-    "close": "Close"
+    "close": "Close",
+    "phoneFailedTasks": "Failed tasks",
+    "phoneFailedCount": "{count, plural, one {# failed} other {# failed}}",
+    "phoneWorkingCount": "{count, plural, one {# working} other {# working}}",
+    "phoneOffTrackCount": "{count, plural, one {# off track} other {# off track}}",
+    "phoneBlockedCount": "{count, plural, one {# blocked} other {# blocked}}",
+    "phoneAtRiskCount": "{count, plural, one {# at risk} other {# at risk}}",
+    "phoneMissingCount": "{count, plural, one {# update missing} other {# update missing}}",
+    "phoneOnTrack": "On track",
+    "phoneLoadFailed": "Couldn’t load"
   }
 }

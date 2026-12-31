@@ -131,8 +131,8 @@ export {
   type ConsentRequest,
   type ConsentTool,
   type ConsentViewProps,
+  type OrgOption,
 } from "./agents/joining/consent-view";
-export type { OrgOption } from "./agents/joining/org-pick";
 export {
   MyAgentsView,
   type MyAgentsViewProps,
@@ -185,26 +185,26 @@ export {
   type AuditLogExportProps,
 } from "./people/audit-log/audit-log-export";
 export {
-  AuditLogPager,
   AuditLogView,
-  type AuditLogPagerProps,
   type AuditLogViewProps,
 } from "./people/audit-log/audit-log-view";
 export type {
   AuditActorRecord,
   AuditAgent,
+  AuditAgentTarget,
+  AuditDayGroup,
   AuditEvent,
   AuditFilterChoice,
   AuditFilters,
   AuditHidden,
   AuditPerson,
+  AuditSpace,
   AuditTarget,
 } from "./people/audit-log/model";
 export {
   FeedView,
   type FeedDay,
   type FeedItem,
-  type FeedRecord,
   type FeedViewProps,
 } from "./catch-up/catch-up/feed/feed-view";
 export { FeedArrivalContext } from "./catch-up/catch-up/feed/feed-arrivals";
@@ -308,12 +308,11 @@ export type {
   HomeMode,
   HomePanel,
   HomeQueue,
-  HomeReceipt,
   HomeSpace,
   HomeState,
   HomeWidgetStatus,
 } from "./home/home-page/model";
-export type { LayoutItem } from "./home/home-page/edit";
+export type { LayoutItem } from "./home/home-page/layout";
 export type { Preferences as HomePreferences } from "./home/home-page/widget-options";
 export type { HomeSecondaryData } from "./home/home-page/secondary";
 export type { HomeKnowledgeReview } from "./home/home-page/knowledge-focus";
@@ -431,16 +430,13 @@ export type {
   StepUpState,
 } from "./spaces/requests/step-up/model";
 export {
-  FilesPageView,
-  type FileReview,
-  type FilesPageViewProps,
-  type FilesWidget,
-} from "./spaces/files/files-page/files-page-view";
-export type { FileWidgetData } from "./spaces/files/files-page/files-widgets";
-export {
-  AllFilesView,
-  type AllFilesViewProps,
-} from "./spaces/files/all-files/all-files-view";
+  FilesListView,
+  type FilesHitGroup,
+  type FilesHitItem,
+  type FilesListItem,
+  type FilesListViewProps,
+  type FilesTaskChoice,
+} from "./spaces/files/files-page/files-list-view";
 export {
   FileView,
   type FileActionResult,

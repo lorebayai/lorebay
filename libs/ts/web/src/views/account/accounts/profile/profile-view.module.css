@@ -2,79 +2,60 @@
   min-inline-size: 0;
 }
 
+.cards {
+  display: grid;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.menuZoneItem {
+  display: grid;
+  gap: 2px;
+}
+
+.menuZoneValue {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.savedZone {
+  margin: 0;
+  padding-block-start: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.record[data-hidden] {
+  display: none;
+}
+
+.record:not([data-hidden]) ~ .record:not([data-hidden]) {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.deleteAction {
+  color: var(--color-danger);
+}
+
 .refusedDownload {
   margin-block-end: var(--space-md);
 }
 
-.flatTray.flatTray {
-  padding: 0;
-  border-radius: 0;
-  background: transparent;
-}
-
-.identity {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  column-gap: var(--space-md);
-  padding-block: var(--space-xs) var(--space-md);
-}
-
-.avatar {
-  grid-row: span 2;
-}
-
-.identity h3 {
-  grid-column: 2;
-  grid-row: 1;
-  align-self: end;
-  margin: 0;
-  font: var(--type-headline-md);
-  text-align: start;
-  overflow-wrap: break-word;
-}
-
-.identity:not(:has(.photoAction)) h3 {
-  grid-row: 1 / span 2;
-  align-self: center;
-}
-
-.identityActions {
-  display: contents;
-}
-
-:is(.photoAction, .editName, .rowAction) {
+.rowAction {
   min-block-size: var(--space-target-touch);
   max-inline-size: 100%;
   overflow-wrap: anywhere;
 }
 
-.profile:not([data-compact]) :is(.photoAction, .editName, .rowAction) {
+.profile:not([data-compact]) .rowAction {
   display: inline-flex;
   align-items: center;
-}
-
-.photoAction {
-  grid-column: 2;
-  grid-row: 2;
-  justify-self: start;
-  min-block-size: var(--space-target-min);
-}
-
-.editName {
-  grid-column: 3;
-  grid-row: 1 / span 2;
-  justify-self: end;
-}
-
-.profile:not([data-compact]) .rowAction {
   justify-content: end;
   text-align: end;
 }
 
-.rows,
-.record + .record {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+.rows {
+  min-inline-size: 0;
 }
 
 .editor {
@@ -179,35 +160,6 @@
   display: none;
 }
 
-.profile[data-compact] .identity {
-  grid-template-columns: auto minmax(0, 1fr);
-  column-gap: var(--space-xs);
-  padding-block-start: var(--space-sm);
-}
-
-.profile[data-compact] .identity:not(:has(.photoAction)) {
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  column-gap: var(--space-sm);
-  padding-block: var(--space-sm);
-}
-
-.profile[data-compact] .photoAction {
-  min-block-size: var(--space-target-touch);
-}
-
-.profile[data-compact] .identity:has(.photoAction) .identityActions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-2xs) var(--space-md);
-  grid-column: 2;
-  grid-row: 2;
-  min-inline-size: 0;
-  max-inline-size: 100%;
-  margin-inline-start: calc(-1 * (var(--space-sm) + var(--space-border)));
-}
-
 .profile[data-compact] [data-profile-edit] {
   --button-ghost-text-color: var(--color-primary);
 
@@ -219,10 +171,6 @@
 .profile[data-compact] .record [data-slot="settings-row-content"] {
   row-gap: var(--space-2xs);
   padding-block: var(--space-xs);
-}
-
-.profile[data-compact] .identity + .editor {
-  padding-block-end: var(--space-md);
 }
 
 .profile[data-compact] :is(.actions, .actions > *) {
@@ -241,34 +189,15 @@
   outline: none;
 }
 
-:is(.loadingIdentity, .loadingRow) {
+.loadingRow {
   display: grid;
   align-items: center;
   gap: var(--space-md);
-}
-
-.loadingIdentity {
-  grid-template-columns: var(--space-3xl) minmax(0, 1fr);
-  min-block-size: calc(var(--space-3xl) + var(--space-lg));
-}
-
-.loadingName {
-  display: grid;
-  inline-size: min(100%, 14rem);
-  gap: var(--space-xs);
-}
-
-.loadingName > :last-child {
-  inline-size: 65%;
-}
-
-.loadingAvatar {
-  --skeleton-circle-size: var(--space-3xl);
-}
-
-.loadingRow {
   grid-template-columns: 24% minmax(0, 1fr) 8%;
   min-block-size: calc(var(--space-2xl) + var(--space-xs));
+}
+
+.loadingRow + .loadingRow {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 

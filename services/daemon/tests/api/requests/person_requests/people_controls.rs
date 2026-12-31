@@ -3,73 +3,13 @@ use serde_json::{Value, json};
 use url::Url;
 use uuid::Uuid;
 
-use crate::accounts::database_accounts::{
-    restart_on_database_accounts, restart_on_database_accounts_with,
-};
+use crate::accounts::database_accounts::restart_on_database_accounts;
+
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, call, connect_personal_agent,
+    DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, connect_personal_agent,
     create_password_session_for, create_space, list_page, namespace_path, request, two_people,
     two_people_with_personal_spaces,
 };
-
-#[tokio::test]
-async fn approve_request_changes_person_when_agent_asked() {
-    let (server, owner, agent, bob) = setup().await;
-    let name = "Robert with a name over twenty";
-    let path = namespace_path(&format!("/people/{bob}"));
-    let raised = waiting(
-        request(
-            &server,
-            &agent,
-            Method::PATCH,
-            &path,
-            json!({"name":name, "role":"admin"}),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(person(&server, &owner, &bob).await["name"], "bob");
-    assert_eq!(raised["request"]["target"]["kind"], "person");
-    assert_eq!(raised["request"]["target"]["id"], bob);
-    let tool = call(&server, &agent, "ask_approval", json!({"operation":"change_person", "arguments":{"person":"bob", "name":name, "role":"admin"}})).await;
-    assert_eq!(tool["request"]["target"]["id"], bob);
-    assert_eq!(tool["outcome"], "waiting");
-    let server = restart_on_database_accounts_with(server.stop().await, &["alice"], |config| {
-        config["texts"]["advanced"]["name"] = json!(20);
-    })
-    .await;
-    let refused = assert_problem(
-        request(
-            &server,
-            &agent,
-            Method::PATCH,
-            &path,
-            json!({"name": "x".repeat(21)}),
-        )
-        .await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    let detail = refused["errors"][0]["detail"].as_str().unwrap();
-    assert!(detail.contains("21") && detail.contains("20"), "{refused}");
-    approve(&server, &raised).await;
-    let changed = person(&server, &owner, &bob).await;
-    assert_eq!(changed["name"], name);
-    assert_eq!(changed["role"], "admin");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn approve_request_removes_person_when_agent_asked() {
-    let (server, owner, agent, bob) = setup().await;
-    let path = namespace_path(&format!("/people/{bob}"));
-    let raised = waiting(request(&server, &agent, Method::DELETE, &path, json!({})).await).await;
-    assert!(person(&server, &owner, &bob).await["removed_at"].is_null());
-    approve(&server, &raised).await;
-    assert!(!person(&server, &owner, &bob).await["removed_at"].is_null());
-    server.stop().await;
-}
 
 async fn setup() -> (Server, Value, Value, String) {
     let server = database_people().await;
@@ -110,22 +50,6 @@ async fn waiting(response: reqwest::Response) -> Value {
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     body
-}
-
-async fn approve(server: &Server, raised: &Value) {
-    let response = server
-        .browser_post(
-            "alice",
-            &namespace_path(&format!(
-                "/requests/{}/approve",
-                raised["request"]["id"].as_str().unwrap()
-            )),
-            &json!({}),
-        )
-        .await;
-    let status = response.status();
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

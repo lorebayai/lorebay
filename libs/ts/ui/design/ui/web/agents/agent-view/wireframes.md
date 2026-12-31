@@ -6,44 +6,35 @@ The Agent view screen's states, one state per heading. [Agents screens](../overv
 
 Story: The agent view.
 
-One agent's view at `/agents/<name>`, in a side panel, or as a
-full page when opened directly. What waits comes first, followed by its
-work and spend, and the lines a server adds. Its spaces, sign-ins and sponsor share the same facts in
-both forms. A
-connected tool's line says "unverified" only while its mark isn't verified,
-with the rest behind ⓘ. Copy a prompt's menu ends with a collapsed
-"Advanced ▸" only for a coding tool's agent, holding "Add an unattended
-run", which first asks "For which space?" when the agent works in
-several, from the prompt menu.
+One centered 640px column at `/agents/<id>` (or the same stacked parts inside
+the 400px overlay side panel, without duplicating the panel title). Desktop
+opens with `‹ My agents`, the 56px agent mark with 22px corner tool logo, 28px
+Fraunces name, 7px dot and state, `"Copy prompt"` menu button (follow up,
+retry, rename, stop), and `⋯` (`aria-label="Agent actions"`, holding
+`Disconnect {name}…`).
 
-For the sponsor, a space’s leads and the people the server names to remove any
-agent, that space’s ⋯ holds “Remove from this space…”, which opens
-[its confirmation](../disconnect/wireframes.md#disconnect-an-agent).
+Every copy prompt sheet is titled `"Paste this into {tool}"` (or `"Paste this
+into your agent’s chat"` when unknown) with the `"Copy prompt"` button. Input
+forms for rename or manual retry keep their form titles until a prompt is
+ready to copy.
+
+Below the header, blocked notices, waiting entries, or a waiting request card
+appear when present, followed by the main card: `"Doing now"` with the linked
+task and space name, or `"Failed"` with red dot, failure reason, linked task
+title, and direct retry `"Copy prompt"`.
+
+Under the main card, one raised card holds closed disclosure rows (`Spaces
+{n}`, `Sign-ins {n}` with compact access rows, `Details` holding Joined,
+Vendor + mark strength + info button, Sponsor, Decisions/`Recorded by {name}`,
+Track record, Today/spend when released, and `agentViewLines`), and last
+`"How to stop {name}"` as its own row with chevron (omitted when disconnected
+or non-sponsor).
 
 For the sponsor, a live Claude Code or Codex sign-in that hasn't run the
-plugin says "Suggested: add the plugin", which opens the
+plugin says "Suggested: add the plugin" inside `Sign-ins`, which opens the
 [same block as My agents](../my-agents/wireframes.md#my-agents-1).
 
 Stories: Plugin suggested, Plugin suggested on a phone.
-
-Each connected tool's line also says whether it posts in a shared team
-channel, and who said so: you or the tool. For the sponsor, each live
-sign-in also says "Receives Personal context" or "No Personal context",
-with "If where the tool posts changes, disconnect it and connect it again."
-as a second line below it. Both are left out for an admin who isn't the
-sponsor. Ended sign-ins carry neither. The Today card's activity strip
-names shared writes today and shared writes today by hour.
-
-While an agent has one live tool, that tool is a plain line, and
-Disconnect covers it. A tool that carries another agent adds "shared with
-Tern ⓘ" to its line, such as "Claude Code · used now · shared with Tern
-ⓘ", and its ⓘ holds "Moss and Tern share this connected tool. Telling
-them apart is a label, not a boundary." and "Disconnect this tool…", which
-opens
-[its confirmation](../disconnect/wireframes.md#disconnect-a-shared-tool).
-
-Copy a prompt for Lark, opened, with Advanced closed and then opened. A
-chat app's agent has no Advanced line.
 
 ## Recently disconnected
 
@@ -60,13 +51,9 @@ mark isn’t verified.
 
 Story: The agent view on a phone.
 
-The same agent record in one column. The dock holds Answer
-while a question waits on the reader, otherwise Copy a prompt. Disconnect
-opens from the record menu. Sign-ins and space removal use the same
-consequence confirmations as the desktop record.
-
-Each sign-in’s chevron sits at the end of its row’s title line while the
-detail below keeps its column, and every chevron and ⓘ target is 44px.
-A row with a text action keeps that action on its own line. The record
-menu, space menu and sign-in menu targets are 44×44 on the panel and the
-page alike.
+Full-page phone header `← [32px mark] {name} [⋯]`. The first screen shows the
+main `"Doing now"` or `"Failed"` card, a quiet card holding `"How to stop
+{name}"` (when working and sponsor) and `"Spaces, sign-ins, details"` (which
+opens a bottom sheet with those three disclosures), and a full-width primary
+`"Copy prompt"` (or `"Reconnect"` / `"Answer"` / `"Review"`) in the workspace
+footer. Disconnect opens from `⋯`.

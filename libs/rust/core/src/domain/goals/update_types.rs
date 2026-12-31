@@ -12,7 +12,7 @@ use crate::domain::comments::PersonRef;
 #[builder(field_defaults(setter(into)))]
 #[serde(default, deny_unknown_fields)]
 pub struct NewGoalUpdate {
-    /// A one-line summary, at most 200 characters; required by Core.
+    /// A one-line summary, at most 200 characters by default; a server may set another. Required by Core.
     #[schema(required = true)]
     pub headline: Option<String>,
     /// The agent's stated on_track, at_risk or off_track health; required by Core.
@@ -76,6 +76,10 @@ pub struct RecordedGoalUpdate {
     pub fired: Vec<GoalHealthReason>,
     /// When the next update falls due, or null without a pursuer.
     pub next_update_due: Option<ApiTime>,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// A goal update as recorded, with its linked work and attribution.

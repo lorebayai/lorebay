@@ -14,7 +14,7 @@ import {
 
 import type { WidgetKind } from "../views/home/home-page/catalog";
 import { widget, widgetKind } from "../views/home/home-page/catalog";
-import type { LayoutItem } from "../views/home/home-page/edit";
+import type { LayoutItem } from "../views/home/home-page/layout";
 import {
   HomePageView,
   type HomePageViewProps,
@@ -25,29 +25,20 @@ import {
   type HomeLayout,
   type HomeMode,
   type HomePanel,
-  type HomeReceipt,
   type HomeWidgetStatus,
 } from "../views/home/home-page/model";
 import type { Decisions as KnowledgeDecisions } from "../views/spaces/knowledge/review/review-model";
-import type {
-  DecisionDetails,
-  Request,
-} from "../views/spaces/requests/request";
+import type { Request } from "../views/spaces/requests/request";
 import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import { Button } from "@lorebay/ui/button";
-import { Icon } from "@lorebay/ui/icon";
-import { Link } from "@lorebay/ui/link";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
-import { ChevronRight } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { sampleNavigation, sharedFrame } from "./frame";
 import {
   contributors,
   homeKnowledgeReviews,
   initialEdit,
-  larkQuestion,
-  requests,
   sampleHomeData,
   startLayout,
   type states,
@@ -62,7 +53,6 @@ import {
 } from "./request-chat";
 import { SpaceStoryDestination, SpaceStoryLinks } from "./space-story-route";
 import { SpaceStorySession } from "./story-session";
-import { taskVerdictReason } from "./space-tasks";
 import {
   isSampleDestination,
   SampleRouteScope,
@@ -109,7 +99,6 @@ type Held = { label: string; until: number; optionId?: string };
 type Decisions = {
   held: Readonly<Record<string, Held>>;
   resolved: readonly string[];
-  receipt?: HomeReceipt["text"];
   result?: "accepted" | "returned" | "declined";
 };
 
@@ -168,7 +157,6 @@ function storedDecisions(key: string): Decisions {
     return {
       held,
       resolved: stored.getAll("resolved"),
-      receipt: stored.get("receipt") ?? undefined,
       result:
         result === "accepted" || result === "returned" || result === "declined"
           ? result
@@ -188,7 +176,6 @@ function keepDecisions(key: string, next: Decisions) {
       if (pick.optionId) stored.set(`option:${id}`, pick.optionId);
     }
     for (const id of next.resolved) stored.append("resolved", id);
-    if (next.receipt) stored.set("receipt", next.receipt);
     if (next.result) stored.set("result", next.result);
     sessionStorage.setItem(key, stored.toString());
   } catch {
@@ -385,10 +372,6 @@ function HomeScenario({
             ...previous,
             held: without(previous.held, id),
             resolved: [...previous.resolved, id],
-            receipt:
-              state === "answered-first"
-                ? "Already answered by Priya in chat at 10:24 AM"
-                : `${world.me.name} answered · ${held.label} · on the web · ${new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(held.until)}`,
           };
         });
       },
@@ -440,27 +423,14 @@ function HomeScenario({
         : {
             ...previous,
             resolved: [...previous.resolved, request.id],
-            receipt: `${world.me.name} answered · ${label} · on the web`,
           };
     });
   }
 
-  function review(
-    request: Request,
-    verb: string,
-    label: string,
-    details?: DecisionDetails,
-  ) {
+  function review(request: Request, verb: string) {
     setDecisions((previous) => ({
       ...previous,
       resolved: [...previous.resolved, request.id],
-      receipt: [
-        `${verb} ${label}`,
-        details?.version ? `version ${String(details.version)}` : undefined,
-        taskVerdictReason(details),
-      ]
-        .filter(Boolean)
-        .join(" · "),
       result:
         request.id === "R-35"
           ? verb === "Accepted"
@@ -585,7 +555,7 @@ function HomeScenario({
                     !!details?.pickedOptionId,
                     details?.pickedOptionId,
                   );
-                else review(request, verb, label, details);
+                else review(request, verb);
                 return { outcome: { verb, answer: label } };
               },
               onUndo: ({ id, namespaceId }) => {
@@ -643,40 +613,6 @@ function HomeScenario({
           ({ id }) => id === (state === "request-review" ? "R-35" : "R-34"),
         )
       : undefined;
-  const focusedQuestion =
-    state === "agent-answer"
-      ? larkQuestion
-      : state === "answer-receipts"
-        ? requests[0]
-        : undefined;
-  const addressedHref = focusedQuestion?.target.href;
-  const reviewTrail =
-    focusedQuestion && addressedHref && state === "answer-receipts" ? (
-      <ol className={css.trail}>
-        <li>
-          <strong>Answered</strong>
-          <span>
-            {world.me.name} · Use the Rule as written · on the web · 10:24 AM
-          </span>
-        </li>
-        <li>
-          <strong>Picked up</strong>
-          <span>{focusedQuestion.asker} · 10:25 AM</span>
-        </li>
-        <li>
-          <Link
-            href={addressedHref}
-            onClick={(event) => {
-              event.preventDefault();
-              navigate(addressedHref);
-            }}
-          >
-            Addressed <Icon icon={ChevronRight} />
-          </Link>
-          <span>{focusedQuestion.asker} · 10:29 AM</span>
-        </li>
-      </ol>
-    ) : undefined;
   const owner = world.people.find(({ id }) => id === "jordan");
   const rowanfieldHome =
     !linked ||
@@ -881,36 +817,10 @@ function HomeScenario({
           ? linked.queue
           : {
               requests: current,
-              receipts: Object.fromEntries(
-                Object.entries(decisions.held).map(([id, held]) => [
-                  id,
-                  {
-                    id: `${id}:${String(held.until)}`,
-                    text: `Answered ${held.label}`,
-                    onUndo: ({ namespaceId }) => {
-                      if (namespaceId !== me.frame.namespace.id) return false;
-                      setDecisions((prior) => ({
-                        ...prior,
-                        held: without(prior.held, id),
-                      }));
-                      return true;
-                    },
-                  },
-                ]),
-              ),
-              latestReceipt: decisions.receipt
-                ? { text: decisions.receipt }
-                : undefined,
               onAnswer: answer,
             }
       }
-      focused={
-        focusedQuestion
-          ? { request: focusedQuestion, trail: reviewTrail }
-          : state === "goal-prompt"
-            ? { kind: "goals" }
-            : undefined
-      }
+      focused={state === "goal-prompt" ? { kind: "goals" } : undefined}
       focusedReview={focusedReview}
       knowledgeReviews={
         linked || data.knowledgeBatches
@@ -942,7 +852,7 @@ function HomeScenario({
                 phone={phone}
                 onNavigate={navigatePublished}
                 onClose={onClose}
-                onVerdict={(verdict, version, reason, details) => {
+                onVerdict={(verdict) => {
                   review(
                     request,
                     verdict === "accepted"
@@ -950,8 +860,6 @@ function HomeScenario({
                       : verdict === "declined"
                         ? "Declined"
                         : "Changes requested",
-                    request.target.title,
-                    { ...details, version, reason: reason ?? details?.reason },
                   );
                 }}
               />

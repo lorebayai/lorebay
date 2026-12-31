@@ -109,15 +109,65 @@ async fn ask_sponsor_sends_question_to_quiet_tasks_sponsor() {
 }
 
 #[tokio::test]
-async fn ask_sponsor_refuses_agent() {
-    let (server, _, agent) = setup().await;
+async fn ask_sponsor_sends_question_from_working_task() {
+    let (server, sponsor, agent) = setup().await;
+    space_member(&server, &sponsor, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
     let task = create(&server, &agent, SPACE, "Prepare the draft").await;
-    assert_problem(
-        ask(&server, &agent, &task, "key").await,
-        StatusCode::FORBIDDEN,
-        "caller.person_only",
+    let response = ask(&server, &bob, &task, "key").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let question: Value = response.json().await.unwrap();
+    assert_eq!(question["words"]["question"], WORDS);
+    assert_eq!(question["waits_on"]["name"], "alice");
+    let path = format!(
+        "{}/{}/finish",
+        tasks_path(),
+        task["task_id"].as_str().unwrap()
+    );
+    let response = request(&server, &agent, Method::POST, &path,
+        json!({"state":"failed", "reason":"Route unavailable", "tried":"Checked access", "needs":"Review", "next":"Choose another route"})).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        ask(&server, &bob, &task, "key").await.status(),
+        StatusCode::CREATED
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_goal_sponsor_opens_goal_question() {
+    let (server, sponsor, agent) = setup().await;
+    space_member(&server, &sponsor, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let path = format!("{}/goals", namespace_space_path(SPACE));
+    let response = request(&server, &sponsor, Method::POST, &path,
+        json!({"title":"Release", "outcome":"Release ready", "checks":[{"wording":"Route ready"}], "due":"2099-12-31"})).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let path = format!("{path}/G-1");
+    let response = request(
+        &server,
+        &agent,
+        Method::POST,
+        &format!("{path}/pursue"),
+        Value::Null,
     )
     .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let goal = list_page(&server, &sponsor, &path, &[]).await;
+    let response = request(
+        &server,
+        &bob,
+        Method::POST,
+        &format!("{path}/ask-sponsor"),
+        json!({"agent":goal["pursuer"]["agent"]["id"], "words":WORDS}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let question: Value = response.json().await.unwrap();
+    assert_eq!(question["target"]["id"], goal["id"]);
+    assert_eq!(question["words"]["question"], WORDS);
+    assert_eq!(question["waits_on"]["name"], "alice");
+    assert_eq!(question["task"], Value::Null);
     server.stop().await;
 }
 

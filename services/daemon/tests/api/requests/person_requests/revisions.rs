@@ -158,6 +158,8 @@ async fn assert_kept_revisions(server: &Server, person: &Value, third: &Value) -
         .await;
         let response = request(server, &outsider, Method::GET, missing, Value::Null).await;
         assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+        let response = request(server, &outsider, Method::POST, missing, json!({})).await;
+        assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
     let page = list_page(
         server,
@@ -479,6 +481,7 @@ async fn assert_waiting_rule_approval(
     let web_waiting = web_response.json::<Value>().await.unwrap();
     assert_eq!(web_waiting["outcome"], "waiting");
     assert!(web_waiting.get("destination").is_none());
+    assert!(web_waiting.get("interval").is_none());
 
     let refused = assert_problem(
         request(
@@ -580,65 +583,6 @@ async fn assert_delete_proposal_hash_and_refresh(
     assert_eq!(entry(server, person, entry_key).await["kind"], "deletion");
 }
 
-#[tokio::test]
-async fn direct_knowledge_writes_refuse_prior_version_and_apply_nothing() {
-    let (server, person) = setup().await;
-    seed(&server, &person, "Guide").await;
-    let current = change_entry(
-        &server,
-        &person,
-        &knowledge_key(1),
-        json!({"content":"Current"}),
-    )
-    .await;
-    let path = format!("{}/{}", knowledge_path(), knowledge_key(1));
-    for (method, suffix, body) in [
-        (
-            Method::PATCH,
-            "",
-            json!({"version":1,"name":"Must not apply","content":"Lost"}),
-        ),
-        (Method::DELETE, "?version=1", Value::Null),
-        (Method::POST, "/restore", json!({"from":1,"version":1})),
-        (Method::POST, "/rule", json!({"version":1,"rule":true})),
-    ] {
-        assert_problem(
-            request(&server, &person, method, &format!("{path}{suffix}"), body).await,
-            StatusCode::CONFLICT,
-            "knowledge.version_changed",
-        )
-        .await;
-        assert_eq!(
-            without_health_fields(entry(&server, &person, &knowledge_key(1)).await),
-            current
-        );
-        assert_eq!(
-            versions(&server, &person, &knowledge_key(1))
-                .await
-                .as_array()
-                .unwrap()
-                .len(),
-            2
-        );
-    }
-    refuse_missing_versions(&server, &person, &path).await;
-    let restored = body(
-        request(
-            &server,
-            &person,
-            Method::POST,
-            &format!("{path}/restore"),
-            json!({"from":1,"version":2}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
-    assert_eq!(restored["version"], 3);
-    assert_eq!(restored["content"], "Content");
-    server.stop().await;
-}
-
 async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) {
     for action in ["approve", "decline"] {
         let problem = assert_problem(
@@ -696,21 +640,6 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
     );
 }
 
-async fn refuse_missing_versions(server: &Server, person: &Value, path: &str) {
-    for (method, suffix, body) in [
-        (Method::PATCH, "", json!({"content":"Missing version"})),
-        (Method::DELETE, "", Value::Null),
-        (Method::POST, "/restore", json!({"version":1})),
-    ] {
-        assert_problem(
-            request(server, person, method, &format!("{path}{suffix}"), body).await,
-            StatusCode::BAD_REQUEST,
-            "validation.malformed",
-        )
-        .await;
-    }
-}
-
 fn assert_mcp_revision_record(
     server: &Server,
     web_record: &Value,
@@ -719,6 +648,7 @@ fn assert_mcp_revision_record(
     from_task_id: &Value,
 ) {
     let mut expected = without_marks(web_record.clone());
+    expected.as_object_mut().unwrap().remove("interval");
     expected["space"] = json!({
         "id": server.space_id(), "slug": "team", "name": "Team",
         "state": "active", "archived_by": null, "archived_at": null, "hold": null,

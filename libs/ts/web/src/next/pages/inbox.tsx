@@ -4,6 +4,9 @@ import { pageTitleMetadata } from "../page-metadata";
 
 import { getLocale, getTranslations } from "next-intl/server";
 
+import { z } from "zod";
+import { getAgent } from "../../api/agents";
+import type { InboxAgent } from "../../api/notifications";
 import { isReleased, releasedSurfaces } from "../../capabilities";
 import { routePath } from "../../routes";
 import {
@@ -11,7 +14,7 @@ import {
   requestAddress,
   webAddress,
 } from "../../server/address";
-import { WebApiError } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { isInboxScopeDenial, readInboxAccess } from "../../server/gate";
@@ -50,6 +53,30 @@ export const generateMetadata = pageTitleMetadata("inbox");
 
 type Search = Record<string, string | string[] | undefined>;
 
+async function readAgentSeed(
+  namespaceId: string,
+  agentId: string | undefined,
+): Promise<InboxAgent | undefined> {
+  if (!agentId) return undefined;
+  try {
+    const agent = await call(getAgent, {
+      namespace: namespaceId,
+      agent: agentId,
+    });
+    return {
+      id: agent.id,
+      name: agent.name,
+      sponsor: agent.sponsor_name
+        ? { id: agent.sponsor, name: agent.sponsor_name }
+        : null,
+    };
+  } catch (error) {
+    if (error instanceof WebApiError && [402, 403, 404].includes(error.status))
+      return undefined;
+    throw error;
+  }
+}
+
 async function inboxPage(query: Search) {
   const access = await readInboxAccess();
   if (access.kind === "notice")
@@ -59,6 +86,12 @@ async function inboxPage(query: Search) {
   const space = await readInboxSpaceFilter(namespace.id, query.space);
   if (space === null) notFound();
   const tab = query.view === "all" ? "all" : "waiting";
+  const resolvedFilter =
+    tab === "waiting" && query.view === "relayed" ? "relayed" : undefined;
+  const agent =
+    typeof query.agent === "string"
+      ? z.uuidv7().safeParse(query.agent).data
+      : undefined;
   const order =
     query.sort === "oldest" ||
     (tab === "waiting" && (query.sort === "space" || query.sort === "kind"))
@@ -66,23 +99,37 @@ async function inboxPage(query: Search) {
       : "default";
   const filters: InboxFilters = {
     tab,
+    resolvedFilter,
     order,
     space,
+    agent,
     kind: typeof query.kind === "string" && query.kind ? query.kind : undefined,
   };
   const addressed =
     typeof query.request === "string" ? query.request : undefined;
-  const [data, linked, { frame, spacesComplete }, displayTimeZone] =
-    await Promise.all([
-      readInbox(namespace.slug, namespace.id, filters),
-      readLinkedRequest(
-        namespace.id,
-        addressed,
-        namespace.permissions.has("read_content"),
-      ),
-      readFrameProjection(),
-      readFrameTimeZone(),
-    ]);
+  const relayedCursor =
+    resolvedFilter === "relayed" &&
+    typeof query.cursor === "string" &&
+    query.cursor
+      ? query.cursor
+      : undefined;
+  const [
+    data,
+    linkedRead,
+    initialAgent,
+    { frame, spacesComplete },
+    displayTimeZone,
+  ] = await Promise.all([
+    readInbox(namespace.slug, namespace.id, filters, relayedCursor),
+    readLinkedRequest(
+      namespace.id,
+      addressed,
+      namespace.permissions.has("read_content"),
+    ),
+    readAgentSeed(namespace.id, agent),
+    readFrameProjection(),
+    readFrameTimeZone(),
+  ]);
   return {
     kind: "ready" as const,
     scope: {
@@ -96,9 +143,12 @@ async function inboxPage(query: Search) {
     spacesComplete,
     displayTimeZone,
     filters,
+    initialAgent,
     permissions: namespace.permissions,
     addressed,
-    linked,
+    linked: linkedRead && "id" in linkedRead ? linkedRead : undefined,
+    linkedClosed:
+      linkedRead && !("id" in linkedRead) ? linkedRead.state : undefined,
   };
 }
 

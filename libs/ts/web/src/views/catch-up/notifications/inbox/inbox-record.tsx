@@ -8,7 +8,8 @@ import { QueueRow } from "@lorebay/ui/queue-row";
 import { OutcomeLine as WriteLine } from "@lorebay/ui/outcome-line";
 import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
 import { RequestChip } from "@lorebay/ui/request-chip";
-import { useState, type ReactNode, type RefObject } from "react";
+import { useContext, useState, type ReactNode, type RefObject } from "react";
+import { FrameSingleKeys } from "../../../../shell/app-frame";
 import {
   RequestManagementForm,
   RequestManagementMenu,
@@ -149,6 +150,11 @@ export function InboxRecord({
   next,
   decide,
   showEffects,
+  cardPosition,
+  inSplit = false,
+  onNextWaiting,
+  hasNextWaiting,
+  phoneMoreTarget,
 }: {
   view: InboxViewProps;
   request?: Request;
@@ -183,8 +189,19 @@ export function InboxRecord({
     pointer?: boolean,
     details?: DecisionDetails,
   ) => Promise<boolean>;
+  cardPosition?: {
+    index: number;
+    total: number;
+    onPrevious?: () => void;
+    onNext?: () => void;
+  };
+  inSplit?: boolean;
+  onNextWaiting?: () => void;
+  hasNextWaiting?: boolean;
+  phoneMoreTarget?: HTMLElement | null;
 }) {
   const t = useTranslations();
+  const singleKeys = useContext(FrameSingleKeys);
   const [mode, setMode] = useState<ManagementMode>(
     view.initiallyManage ?? "menu",
   );
@@ -422,6 +439,8 @@ export function InboxRecord({
           {current.fold.map((child) => {
             const outcome = view.outcomes[child.id];
             const error = view.errors?.[child.id];
+            const phoneLine =
+              (phone && error && view.shortErrors?.[child.id]) || error;
             return (
               <QueueRow
                 key={child.id}
@@ -432,7 +451,7 @@ export function InboxRecord({
                 when={child.age}
                 words={requestWords(t, child, undefined, phone)}
                 detail={
-                  error ??
+                  phoneLine ??
                   (outcome ? (
                     t("web.catchUp.inbox.outcomeSpaced", {
                       verb: verbLabel(t, outcome.verb),
@@ -526,13 +545,33 @@ export function InboxRecord({
     detailRequest.changes && !detailRequest.review && !detailRequest.reviewError
       ? refusal
       : undefined;
+  const dismissBinding =
+    current.kind === "Question" && inlineAllowed("Dismissed")
+      ? callbacks?.inline?.Dismissed
+      : undefined;
+  const actionsLocked = Boolean(
+    suspended ||
+    heldNote?.kind === "unknown" ||
+    writeRetries?.some((retry) => retry.sending),
+  );
+  const closed = view.closed?.id === id ? view.closed : undefined;
+  function dismissQuestion() {
+    if (actionsLocked || !dismissBinding || !current) return;
+    void decide(current, dismissBinding, current.question);
+  }
   return (
     <>
       <RequestDetail
         key={id}
+        closed={closed}
         answerMayHaveArrived={view.lostReplies?.has(id)}
         request={detailRequest}
-        shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? true}
+        shortcuts={singleKeys}
+        cardPosition={cardPosition}
+        onNextWaiting={onNextWaiting}
+        hasNextWaiting={hasNextWaiting}
+        phoneMoreTarget={phoneMoreTarget}
+        inSplit={inSplit}
         answerScope={answerScope}
         actor={requestActor(current, actors)}
         space={space}
@@ -540,7 +579,6 @@ export function InboxRecord({
         outcome={outcome}
         receipt={receipt}
         notice={notice}
-        chatHint={view.chatHints?.[id]}
         readOnlyHint={
           view.joinWaitsOn?.id === id
             ? t.rich("web.catchUp.inbox.waitingOnName", {
@@ -564,7 +602,14 @@ export function InboxRecord({
           )
         }
         management={
-          managed && !suspended && <RequestManagementMenu {...management} />
+          !actionsLocked &&
+          (managed || dismissBinding) && (
+            <RequestManagementMenu
+              {...management}
+              onDismiss={dismissBinding ? dismissQuestion : undefined}
+              dismissLabel={t("web.catchUp.inbox.dismissQuestion")}
+            />
+          )
         }
         actionOverride={reassigning ? undefined : form || undefined}
         error={knowledgeRefusal ? undefined : refusal}
@@ -647,11 +692,7 @@ export function InboxRecord({
         navigation={navigation}
         isDecisionAllowed={editorAllowed}
         editorKeys={editorKeys}
-        actionsSuspended={
-          suspended ||
-          heldNote?.kind === "unknown" ||
-          writeRetries?.some((retry) => retry.sending)
-        }
+        actionsSuspended={actionsLocked}
         changesDecisions={changesDecisions || undefined}
         knowledgeReview={
           (allowed || Boolean(knowledgeDraft)) &&

@@ -10,6 +10,7 @@ use super::person_request_input::clean_rationale;
 use super::person_request_list::proposal_outdated;
 use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, unknown_request};
+use super::space_access::{READ_ROLES, check_space_membership};
 use super::time::now_millis;
 use super::{
     KnowledgeChanges, PersonRequest, PersonRequestError, PersonRequestRevision, SpaceAccessError,
@@ -29,6 +30,7 @@ use crate::{CallTarget, Caller, TargetKind, TextSanitizer, Write, WriteOperation
 pub struct RevisedPersonRequest {
     #[serde(flatten)]
     pub person_request: PersonRequest,
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub proposal_id: String,
     pub was_outdated: bool,
     #[builder(default = Vec::new())]
@@ -104,7 +106,32 @@ async fn revise_in_space(
     item: ItemRef<'_>,
     revision: PersonRequestRevision,
 ) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
+    let observed_space =
+        check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
+    let observed = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read(&observed_space.space.id.to_string(), item)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    if matches!(observed.kind.as_str(), "goal_proposal" | "goal_change") {
+        return super::goals::revise_goal_request(write, caller, space, &observed, revision).await;
+    }
+    if revision.goal.is_some() {
+        return Err(PersonRequestError::InvalidProposal);
+    }
+    revise_knowledge_request(write, caller, space, item, revision).await
+}
+
+async fn revise_knowledge_request(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    item: ItemRef<'_>,
+    revision: PersonRequestRevision,
+) -> Result<(RevisedPersonRequest, SpaceIdentity), PersonRequestError> {
     let PersonRequestRevision {
+        goal: _,
         proposal_id,
         changes,
         rationale,
@@ -262,6 +289,7 @@ pub(super) async fn proposal_snapshot(
         },
         summary: proposal.new_summary.clone().or(entry_snapshot.summary),
         content: proposal.new_content.clone().or(entry_snapshot.content),
+        file_ids: entry_snapshot.file_ids,
         rule: proposal.new_rule.unwrap_or(entry_snapshot.rule),
     })
 }

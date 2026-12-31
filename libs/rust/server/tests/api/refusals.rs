@@ -210,6 +210,9 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
                 "hash_key": TEST_HASH_KEY,
             },
             "sign_in": {"advanced": {"device": {"code": "30s", "poll": "1m"}}},
+            "agents": {"advanced": {"hook": {
+                "reminder_every":"30s", "pause_after_failure":"0s", "refresh_every":"48h"
+            }}},
             "live": {"replay_seconds": 0},
             "capacity": {"advanced": {"paces": {
                 "extract_retry": "0s", "office_report_poll": "3s"
@@ -233,6 +236,9 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
         "capacity.advanced.paces.extract_retry is \"0s\". Allowed: 1s to 1h.",
         "capacity.advanced.paces.office_report_poll is \"3s\". Allowed: 50ms to 2s.",
         "telemetry.export_every is \"0s\". Allowed: 1s to 3650d.",
+        "agents.advanced.hook.reminder_every is \"30s\". Allowed: 1m to 24h.",
+        "agents.advanced.hook.pause_after_failure is \"0s\". Allowed: 1s to 1h.",
+        "agents.advanced.hook.refresh_every is \"48h\". Allowed: 1m to 24h.",
     ] {
         assert!(message.contains(line), "{message}");
     }
@@ -331,7 +337,8 @@ fn assert_text_defaults_match_explicit_configuration() {
         "advanced": {
             "name":100, "about":120, "summary":500, "reason":2000, "brief":4000,
             "comment":5000, "personal_context":2000, "knowledge_path":200,
-            "link":{"address":"2KiB", "detail":"255B"}, "passage":300, "unit":32
+            "link":{"address":"2KiB", "detail":"255B"}, "passage":300, "unit":32,
+            "search":200, "cut":{"title":200,"label":60}
         }
     }))
     .unwrap();

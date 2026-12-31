@@ -5,16 +5,20 @@ The Sign up screen's states and their Storybook stories.
 
 ## Sign up
 
-The sign-up page at `lorebay.example.com/sign-up`. An OIDC provider
+The sign-up page at `lorebay.example.com/sign-up`, titled "Create your account"
+inside the cardless 412 px outside-the-app frame. An OIDC provider
 needs no email confirmation when it reports the address as verified. Any
 other address is refused with a line above the email form, such as
 "<Provider> didn't share a verified email address, so sign up with your
-email instead.", naming the provider. The lead asks for the address a
+email instead.", naming the provider. More than two providers fold the rest
+into a native "Other ways to sign in" disclosure so every provider remains in
+the server HTML without scripts. The lead asks for the address a
 setup link names when the page opens from one, and the setup link opens
-once the account is made. Below the lead sits its `signUpNotice` place,
-where a server may add a notice line above the form. After it, before the
-provider buttons and email form, `‹newAccountNotice›` holds an optional
-line about creating an account.
+once the account is made. Below the lead sits its `signUpNotice` place, where a server may add a notice
+line above the form. An optional `‹newAccountNotice›` line about creating an
+account sits directly above the first provider when providers are shown, or
+directly above the account-creating submit button after the fields and checks
+when no providers are shown.
 
 Stories in Storybook
 
@@ -100,10 +104,10 @@ Stories in Storybook
 Emailed links for sign-up, recovery and email changes open a Confirm
 page. Confirm finishes sign-up, opens Set a new password for recovery,
 or confirms an address for an email change. Set a new password asks for it
-twice. After the first email change
-confirmation, the page asks the person to open the link sent to their
-other address. An expired or used link leaves the address out. Send a
-new link opens Sign up or Forgot password.
+twice. After either email change confirmation, a plain link opens Profile (or Sign
+in when signed out). An expired or used link leaves the address out. Send a
+new link opens Sign up or Forgot password; an expired email change link opens
+Profile (through Sign in when signed out).
 
 Where the account store runs recovery, its link opens Set a new password
 itself. Opening it uses nothing: Save password checks both fields, then uses

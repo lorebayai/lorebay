@@ -201,7 +201,7 @@ const sharedRoutes = {
     surface: "short_links",
     built: true,
     audience: "any",
-    frame: "standalone",
+    frame: "shell",
     hints: [],
   },
   goal_link: {
@@ -480,7 +480,7 @@ const sharedRoutes = {
   goals: {
     path: "/[namespace]/[space]/goals",
     surface: "space_pages",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -489,7 +489,7 @@ const sharedRoutes = {
   goal: {
     path: "/[namespace]/[space]/goals/[key]",
     surface: "goal_page",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     hints: ["goals", "requests", "comments", "files"],

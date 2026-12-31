@@ -481,10 +481,14 @@ export function History({
   view,
   chapters,
   request,
+  onClose,
+  onSelectChapter,
 }: {
   view: TaskView;
   chapters?: readonly HistoryChapter[];
   request?: HistoryRequest;
+  onClose?: () => void;
+  onSelectChapter?: (chapter: number) => void;
 }) {
   const t = useTranslations();
   const region = useRef<HTMLElement>(null);
@@ -554,7 +558,6 @@ export function History({
     t("web.tasks.taskPage.followUpFromChapterPrompt", {
       chapter: chapter.number,
       key: view.scene.key,
-      title: view.scene.title,
       link,
     });
   const { voidedVerdict } = view;
@@ -575,6 +578,10 @@ export function History({
     return nextChapter !== undefined && chapter === nextChapter;
   });
   function close() {
+    if (onClose) {
+      onClose();
+      return;
+    }
     const surrounding = region.current?.closest(
       "[data-task-view], [data-task-panel], main",
     );
@@ -657,7 +664,7 @@ export function History({
         index={index}
         phone={view.phone}
         page={view.historyPage}
-        onSelect={view.openHistory}
+        onSelect={onSelectChapter ?? view.openHistory}
       />
       <CheckpointByline chapter={chapter} />
       {!chapter.records?.length && <Checkpoint chapter={chapter} />}

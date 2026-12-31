@@ -1,4 +1,5 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::slice::from_ref;
 
 use lorebay_types::Surface;
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
@@ -8,7 +9,9 @@ use super::knowledge_diff::find_content_version;
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_proposals::proposal_viewable;
-use super::person_request_list::PersonRequestListItem;
+use super::person_request_list::{
+    PersonRequestListItem, computed_requests, project_picks, reopen_voided_proposals,
+};
 use super::request_decide::{ReaderWrite, event_parts, lock_for_reader, open_request_spaces};
 use super::space_state::open_spaces_for;
 use super::stored::{require_stored_id, stored_id, stored_time};
@@ -122,16 +125,28 @@ async fn record_proposal_views(
         write.finish_without_record();
         return Ok(HashSet::new());
     };
-    if row.status != "pending" || row.kind != "knowledge" {
+    let now = stored_time(write.now_millis()?)?;
+    let (holds, picks) = project_picks(
+        write.transaction(),
+        &[row.id],
+        now.with_timezone(&chrono::Utc),
+    )
+    .await?;
+    let Some(row) = computed_requests(write.transaction(), from_ref(&row), &holds, &picks)
+        .await?
+        .pop()
+        .filter(|row| row.status == "pending" && row.kind == "knowledge")
+    else {
         write.finish_without_record();
         return Ok(HashSet::new());
-    }
+    };
     let person_id = require_stored_id(caller.person_id())?;
-    let children = KnowledgeProposalRepository::builder()
+    let mut children = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
         .children(&[row.id])
         .await?;
+    reopen_voided_proposals(&mut children, &holds, &picks)?;
     let views = matching_proposal_views(
         write.transaction(),
         caller,
@@ -141,7 +156,6 @@ async fn record_proposal_views(
     )
     .await?;
     if !views.is_empty() {
-        let now = stored_time(write.now_millis()?)?;
         KnowledgeProposalViewRepository::builder()
             .connection(write.transaction())
             .build()
@@ -172,9 +186,7 @@ async fn matching_proposal_views<'a>(
         if !proposal_viewable(role, person_id, &seen, entry, reverses_decision) {
             continue;
         }
-        if seen.action != "delete"
-            && let Some(version) = seen.base_version
-        {
+        if let Some(version) = seen.base_version {
             pairs.insert((seen.knowledge_id, version));
         }
         eligible.push((seen, entry, hash.as_str()));
@@ -190,9 +202,7 @@ async fn matching_proposal_views<'a>(
     };
     let mut views = Vec::new();
     for (seen, entry, hash) in eligible {
-        let base_version = (seen.action != "delete")
-            .then(|| find_content_version(&versions, seen.knowledge_id, seen.base_version))
-            .flatten();
+        let base_version = find_content_version(&versions, seen.knowledge_id, seen.base_version);
         if proposal_hash(&seen, entry, base_version)? != hash {
             continue;
         }
@@ -259,7 +269,7 @@ fn counts_as_opening(caller: &Caller, opening: Option<Uuid>) -> bool {
         && match caller.channel {
             Some(ActorChannel::Cli) => true,
             Some(ActorChannel::Web) => opening.is_some(),
-            Some(ActorChannel::Mcp | ActorChannel::WebApi) | None => false,
+            Some(ActorChannel::Mcp | ActorChannel::WebApi) | None => caller.token.is_some(),
         }
 }
 

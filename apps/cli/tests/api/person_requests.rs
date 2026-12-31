@@ -25,7 +25,9 @@ async fn person_request_create_submits_pending_person_request() {
     let (server, space) = knowledge_context().await;
     let content = "# Guide\n\t**source**\r\u{1b}[31m\u{9b}";
     let summary = "Summary\n\t\u{1b}[31m";
-    let person_request = create_person_request(&server, &space, "guide.md", summary, content).await;
+    let mut person_request =
+        create_person_request(&server, &space, "guide.md", summary, content).await;
+    person_request["interval"] = json!(1);
     assert_eq!(person_request["key"], request_key(1));
     assert_eq!(person_request["target"]["key"], knowledge_key(1));
     assert_eq!(person_request["proposals"][0]["action"], "create");
@@ -152,6 +154,7 @@ async fn assert_delete_request_case(
         let mut submitted = parent_submission(done_body(&output));
         assert_eq!(submitted["proposals"][0]["viewed"], false);
         submitted["proposals"][0]["viewed"] = json!(true);
+        submitted["interval"] = json!(1);
         assert_eq!(submitted, person_request);
     } else {
         let target = format!("{expected_key} {expected_path}");
@@ -424,6 +427,7 @@ async fn assert_pending_entry_link(server: &Server, space: &str, person_request:
     person_request["proposals"][0]["target"]["short_link"] = entry_link.clone();
     person_request["words"]["proposals"][0]["target"]["short_link"] = entry_link;
     person_request["proposals"][0]["viewed"] = json!(true);
+    person_request["interval"] = json!(1);
     assert_eq!(shown, *person_request);
 }
 
@@ -610,6 +614,83 @@ async fn knowledge_approve_reports_edit_removals_without_waiting() {
         warnings.matches("Hidden text removed").count(),
         1,
         "{warnings}"
+    );
+}
+
+#[tokio::test]
+async fn request_show_names_the_agent_that_withdrew_its_request() {
+    let (server, space) = knowledge_context().await;
+    contributor(&server, &space).await;
+    let agent = server.agent_as("Writer", SECOND_USERNAME).await;
+    let task = create_task(&server, &space, &agent, "Write guide").await;
+    let pending = submit_agent_person_request(&server, &space, &agent, &task).await;
+    let key = pending["key"].as_str().unwrap();
+    let path = format!("{}/requests/{key}/withdraw", space_path(&space));
+    server
+        .json(
+            Method::POST,
+            &path,
+            json!({}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        text.contains(&format!("Withdrawn by: {SECOND_USERNAME}'s Writer\n")),
+        "{text}"
+    );
+    assert!(text.contains("Withdrawn at: "), "{text}");
+    assert!(!text.contains("Decided by:"), "{text}");
+}
+
+#[tokio::test]
+async fn request_show_says_why_a_viewers_request_was_withdrawn() {
+    let (server, space) = knowledge_context().await;
+    contributor(&server, &space).await;
+    let agent = server.agent_as("Writer", SECOND_USERNAME).await;
+    let path = format!("{}/knowledge/propose", space_path(&space));
+    let pending = server
+        .json(
+            Method::POST,
+            &path,
+            json!({"proposals":[
+                {"action":"create", "path":"guide.md", "summary":"Guide", "content":"Steps", "rationale":"Share the procedure"}
+            ]}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let key = pending["requests"][0]["key"].as_str().unwrap();
+
+    let changed = server
+        .run(&[
+            "member",
+            "change",
+            SECOND_USERNAME,
+            "--space",
+            &space,
+            "--role",
+            "viewer",
+            "--yes",
+        ])
+        .await;
+    assert_success(&changed);
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        text.contains(&format!("Withdrawn by: {}\n", server.username)),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("Reason: {SECOND_USERNAME} became a Viewer of ")),
+        "{text}"
     );
 }
 
@@ -1152,6 +1233,105 @@ async fn shared_channel_request_decisions_return_generic_refusals() {
                 "Decide in Lorebay; this sign-in cannot relay. Open in Lorebay: {}/team/{space}/requests/{request_id}",
                 server.url.trim_end_matches('/')
             )
+        );
+    }
+}
+
+#[tokio::test]
+async fn request_show_prints_readable_reason_for_passed_request() {
+    let mut server = Server::signed_in().await;
+    server.add_users(&["anna"]).await;
+    let space = create(&server, "Team").await;
+    assert_success(
+        &server
+            .run(&[
+                "member",
+                "add",
+                "anna",
+                "--space",
+                &space,
+                "--role",
+                "contributor",
+            ])
+            .await,
+    );
+    let agent = server.agent("Launch agent").await;
+    let people = server
+        .json(
+            Method::GET,
+            "/api/v1/namespaces/team/people",
+            Value::Null,
+            server.credentials()["access_token"].as_str(),
+        )
+        .await;
+    let anna_id = people["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["username"] == "anna")
+        .unwrap()["id"]
+        .clone();
+    let asked = server
+        .json(
+            Method::POST,
+            &format!("{}/requests/ask", space_path(&space)),
+            json!({"question": "Ship on Friday?", "to": anna_id}),
+            agent["access_token"].as_str(),
+        )
+        .await;
+    server.enable_username_changes().await;
+    assert_success(&server.run(&["person", "remove", "anna", "--yes"]).await);
+    let key = asked["key"].as_str().unwrap();
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8(shown.stdout).unwrap();
+    assert!(
+        text.contains(&format!(
+            "Assignment: anna · former member -> {}: they were removed from the org at ",
+            server.username
+        )),
+        "{text}"
+    );
+    assert!(!text.contains("person_removed"), "{text}");
+}
+
+#[tokio::test]
+async fn decline_accepts_duplicate_short_link() {
+    let (server, space) = knowledge_context().await;
+    let existing = create_entry(&server, &space, "docs.old/setup.md", "Old", "Body").await;
+    let link = show_entry(&server, &space, "docs.old/setup.md").await["short_link"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let dotted = create_entry(&server, &space, "guides/c#-style.md", "C#", "Body").await;
+    for (title, target, expected) in [
+        ("Copy link", link.as_str(), &existing["key"]),
+        ("Copy dot", "docs.old/setup.md", &existing["key"]),
+        ("Copy hash", "guides/c#-style.md", &dotted["key"]),
+    ] {
+        let req = create_person_request(&server, &space, title, "Dup", "Body").await;
+        let p = &req["proposals"][0];
+        let args = [
+            "knowledge",
+            "decline",
+            p["id"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--hash",
+            p["hash"].as_str().unwrap(),
+            "--reason",
+            "duplicate",
+            "--duplicate-of",
+            target,
+            "--json",
+        ];
+        let declined = server.run(&args).await;
+        assert_success(&declined);
+        assert_eq!(
+            body(&declined)["proposals"][0]["decline_duplicate_of"]["key"],
+            *expected
         );
     }
 }

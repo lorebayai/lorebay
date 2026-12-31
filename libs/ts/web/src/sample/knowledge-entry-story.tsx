@@ -52,8 +52,6 @@ import {
   EntryEditorActions,
   EntryEditorPage,
   EntryHistory,
-  EntryHistoryActions,
-  historyActionsFor,
   type EntryDialog,
   type EntryHistoryDialog,
   type EntryVersion,
@@ -701,6 +699,7 @@ function KnowledgeRecordStory({
   phone = false,
   handoff,
   entryId,
+  entryNotice,
   linkedLibrary: suppliedLibrary,
   routedFiles,
 }: {
@@ -708,6 +707,7 @@ function KnowledgeRecordStory({
 
   phone?: boolean;
   entryId?: string;
+  entryNotice?: React.ReactNode;
   linkedLibrary?: LinkedKnowledgeLibrary;
   routedFiles?: AttachmentFileSession;
   handoff?: {
@@ -1770,6 +1770,7 @@ function KnowledgeRecordStory({
         putBack: {
           change: "taken_back" as const,
           version: replay.takenBack.version,
+          fromVersion: replay.source.n,
           name: replay.takenBack.person,
           date: today,
         },
@@ -2552,19 +2553,6 @@ function KnowledgeRecordStory({
       />
     );
 
-  const historyActions =
-    phone &&
-    mode === "history" &&
-    !addressBlocked &&
-    !dialog &&
-    !takeBackEffects
-      ? historyActionsFor(
-          chosen ?? versions[0],
-          versions.find(({ kind }) => kind !== "erased")?.n,
-          canEdit,
-          canVoid,
-        )
-      : undefined;
   const receiptMessage =
     typeof receipt === "string"
       ? receipt
@@ -2809,10 +2797,11 @@ function KnowledgeRecordStory({
           )}
           <KnowledgeView
             {...scopedNavigation}
+            spaceBanner={entryNotice}
             pin={pin}
             spacePageLayout
+            versionCount={versions[0]?.n}
             provenanceOpen={state === "provenance"}
-            entryEditDock={mode === "read" && !active.rule && !query}
             entryEditor={
               mode === "edit" ? (
                 inlineConfirmation ? (
@@ -2822,7 +2811,11 @@ function KnowledgeRecordStory({
                     {...scopedNavigation}
                     phone={phone}
                     formId={formId}
-
+                    hue={
+                      levelsAt(projected, draft.folderPath ?? location.path).at(
+                        -1,
+                      )?.hue
+                    }
                     spaceName={spaceName}
                     base={base}
                     draft={draft}
@@ -2867,11 +2860,23 @@ function KnowledgeRecordStory({
                 ) : (
                   <EntryHistory
                     {...scopedNavigation}
+                    hue={
+                      levelsAt(projected, location.path).at(-1)?.hue ?? "rules"
+                    }
                     entry={{
                       ...currentEntry,
                       approver: (chosen ?? versions[0])?.relayApproval,
                     }}
                     versions={versions}
+                    currentVersion={
+                      versions.find(
+                        ({ kind }) =>
+                          kind !== "erased" &&
+                          (active.removed
+                            ? kind === "removed"
+                            : kind !== "removed"),
+                      )?.n
+                    }
                     selected={selected}
                     phone={phone}
                     canRestore={canEdit}
@@ -2898,6 +2903,7 @@ function KnowledgeRecordStory({
             query={query}
             search={{
               state: "ready",
+              words: query.trim(),
               page: 1,
               hits: searchSample(
                 levelsAt(projected, location.path).at(-1) ?? projected,
@@ -2931,16 +2937,21 @@ function KnowledgeRecordStory({
             spaceName={spaceName}
             waiting={waiting}
             changeLink={
-              viewer
-                ? undefined
-                : {
-                    label:
-                      contributor || addressedProposal?.group === "agents"
-                        ? "See your change"
-                        : "Review",
+              state === "rule-sent" ||
+              (!viewer && !contributor && addressedProposal?.group === "agents")
+                ? {
+                    label: "See your change",
                     href: "#change",
+                    variant: "quiet" as const,
                     open: openReview,
                   }
+                : viewer || contributor
+                  ? undefined
+                  : {
+                      label: "Review",
+                      href: "#change",
+                      open: openReview,
+                    }
             }
             onHealth={() => {
               setInfo({
@@ -3068,17 +3079,7 @@ function KnowledgeRecordStory({
 
       spacePageLayout
       scrollPhoneWorkspace
-      phoneWorkspaceFooter={
-        historyActions && (
-          <EntryHistoryActions
-            {...historyActions}
-            phone
-            asProposal={contributor}
-            disabled={off}
-            onDialog={handleHistoryDialog}
-          />
-        )
-      }
+      phonePage="full"
       singleKeyShortcuts={shortcut}
       onSingleKeyShortcutsChange={setShortcut}
       onNavigate={navigateRecord}

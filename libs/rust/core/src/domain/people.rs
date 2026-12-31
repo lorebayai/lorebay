@@ -38,6 +38,9 @@ use super::spaces::{SpaceError, read_directory_space};
 use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
+/// Maps a person ID string to `(display_name, former)`.
+pub(super) type PeopleFlags = HashMap<String, (String, bool)>;
+
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]
 #[non_exhaustive]
@@ -302,8 +305,8 @@ impl RoleChange {
     }
 }
 
-/// The product supplies a stable person ID; re-adding a removed person restores only their record.
-/// A returning person keeps their name and takes the given username.
+/// The product supplies a stable person ID; re-adding a removed person restores only their record, resets `created_at` and clears `left`.
+/// A returning person keeps their name and takes the given username; removal keeps historical names.
 pub async fn add_person(
     write: &mut Write<'_>,
     tenant: &str,
@@ -461,6 +464,16 @@ pub async fn remove_person(
 ) -> Result<Person, PersonError> {
     write.begin_task_time(WriteOperation::RemovePerson)?;
     remove_person_in_tenant(write, tenant, id, Departure::Removed).await
+}
+
+/// Locks the person before any departure effects, marking the departure as `left`.
+pub async fn leave_person(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+) -> Result<Person, PersonError> {
+    write.begin_task_time(WriteOperation::RemovePerson)?;
+    remove_person_in_tenant(write, tenant, id, Departure::Left).await
 }
 
 /// Authorizes the caller and removes the person in the caller's tenant, marking self-removal as `left`.

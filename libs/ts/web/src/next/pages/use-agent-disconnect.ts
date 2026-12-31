@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useContext, useRef, useState } from "react";
 
 import type {
   AgentDetail,
@@ -16,7 +16,10 @@ import {
   refusalText,
   type ActionResult,
 } from "../../shell/action-result";
+import { FrameWebBase } from "../../shell/app-frame";
+import { FrameContext } from "../../shell/frame-context";
 import { oauthToolLabel } from "../../shell/oauth-tool-words";
+import { allowedRouteHref, basedRouteHref } from "../../shell/route-navigation";
 import {
   DisconnectBlocked,
   type DisconnectSelection,
@@ -160,13 +163,16 @@ function finalizeWork(t: Translate, summary: WorkSummary) {
         })
       : detail.title;
   };
-  const firstWorking = summary.workingEntries[0]
-    ? summary.taskDetails[
-        taskTitleKey(
-          summary.workingEntries[0].spaceId,
-          summary.workingEntries[0].key,
-        )
-      ]
+  const firstWorkingEntry = summary.workingEntries[0];
+  const firstWorking = firstWorkingEntry
+    ? {
+        spaceId: firstWorkingEntry.spaceId,
+        key: firstWorkingEntry.key,
+        detail:
+          summary.taskDetails[
+            taskTitleKey(firstWorkingEntry.spaceId, firstWorkingEntry.key)
+          ],
+      }
     : undefined;
   return {
     work: {
@@ -184,7 +190,9 @@ function finalizeWork(t: Translate, summary: WorkSummary) {
 
 export function useAgentDisconnect({
   namespaceId,
+  namespaceSlug,
   namespaceName,
+  permissions,
   viewerId,
   readUnfilteredAll,
   reloadRoster,
@@ -192,7 +200,9 @@ export function useAgentDisconnect({
   onDisconnected,
 }: {
   namespaceId: string;
+  namespaceSlug: string;
   namespaceName: string;
+  permissions: readonly string[];
   viewerId: string;
   readUnfilteredAll?: () => Promise<ListedAgent[]>;
   reloadRoster: () => Promise<void>;
@@ -200,6 +210,8 @@ export function useAgentDisconnect({
   onDisconnected?: (result: AgentDetail | string) => void;
 }) {
   const t = useTranslations();
+  const frameContext = useContext(FrameContext);
+  const webBase = useContext(FrameWebBase);
   const [selection, setSelection] = useState<DisconnectSelection>();
   const busy = useRef(false);
   const remainingAll = useRef<readonly AgentTarget[]>([]);
@@ -212,8 +224,9 @@ export function useAgentDisconnect({
     async (target: {
       id: string;
       name: string;
+      isSponsor?: boolean;
       /** Removes the agent from this space alone. */
-      space?: { id: string; name: string };
+      space?: { id: string; name: string; slug: string };
       sponsor?: string;
     }) => {
       if (busy.current) return;
@@ -272,13 +285,46 @@ export function useAgentDisconnect({
           new Set<string>(),
         );
         const { work, firstWorking } = finalizeWork(t, summary);
+        const workingSpaceSlug = firstWorking
+          ? (firstWorking.detail?.spaceSlug ??
+            (space && space.id === firstWorking.spaceId
+              ? space.slug
+              : undefined))
+          : undefined;
+        const workingLink = firstWorking
+          ? ((firstWorking.detail?.shortLink && frameContext
+              ? allowedRouteHref(
+                  webBase,
+                  {
+                    released: frameContext.frame.released,
+                    restrictedTo: frameContext.frame.restrictedTo,
+                    namespace: namespaceSlug,
+                    permissions: new Set(permissions),
+                    spaces: frameContext.frame.spaces,
+                  },
+                  firstWorking.detail.shortLink,
+                  "task_link",
+                  { spaceId: firstWorking.spaceId },
+                )
+              : undefined) ??
+            (workingSpaceSlug
+              ? basedRouteHref(webBase, "task", {
+                  namespace: namespaceSlug,
+                  space: workingSpaceSlug,
+                  key: firstWorking.key,
+                })
+              : undefined))
+          : undefined;
         const stopPrompt = firstWorking
           ? t("web.agentPages.disconnect.stopTaskPrompt", {
-              title: firstWorking.title,
-              space: firstWorking.spaceName,
+              key: firstWorking.key,
+              hasSpace: workingSpaceSlug ? "yes" : "no",
+              space: workingSpaceSlug ?? "",
+              hasLink: workingLink ? "yes" : "no",
+              link: workingLink ?? "",
             })
           : t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
-              room: space?.name ?? namespaceName,
+              room: space?.slug ?? namespaceSlug,
             });
         let confirmKey = newIdempotencyKey();
         setSelection({
@@ -295,6 +341,8 @@ export function useAgentDisconnect({
             namespace: namespaceName,
             agentId: target.id,
             name: target.name,
+            showRelayedLink: target.isSponsor === true,
+            relayedAgentId: target.isSponsor === true ? target.id : undefined,
             stopPrompt,
             work,
           },
@@ -331,12 +379,16 @@ export function useAgentDisconnect({
     },
     [
       close,
+      frameContext,
       namespaceId,
       namespaceName,
+      namespaceSlug,
       onDisconnected,
       onReceipt,
+      permissions,
       reloadRoster,
       t,
+      webBase,
     ],
   );
 
@@ -430,8 +482,9 @@ export function useAgentDisconnect({
           count: initialCount,
           namespaceId,
           namespace: namespaceName,
+          showRelayedLink: true,
           stopPrompt: t("web.agentPages.disconnect.stopCurrentWorkPrompt", {
-            room: namespaceName,
+            room: namespaceSlug,
           }),
           work,
         },
@@ -527,6 +580,7 @@ export function useAgentDisconnect({
     close,
     namespaceId,
     namespaceName,
+    namespaceSlug,
     onReceipt,
     readUnfilteredAll,
     reloadRoster,
@@ -586,6 +640,9 @@ export function useAgentDisconnect({
             kind: shared ? "shared" : "sign-in",
             namespaceId,
             namespace: namespaceName,
+            showRelayedLink: true,
+            relayedAgentId:
+              !shared && agents.length === 1 ? agents[0]?.id : undefined,
             signInId: target.signIn.id,
             tool: toolName,
             agents,

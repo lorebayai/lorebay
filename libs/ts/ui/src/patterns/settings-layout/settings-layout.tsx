@@ -5,7 +5,7 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { ChevronRight, type LucideIcon } from "lucide-react";
+import { type LucideIcon } from "lucide-react";
 import { useId, type ReactNode } from "react";
 import { Icon } from "../../icon";
 import { InlineOverflow } from "../../styles/inline-overflow";
@@ -14,12 +14,14 @@ import styles from "./settings-layout.module.css";
 
 type LayoutProps = Omit<PartProps<"div">, "title" | "children"> & {
   title: string;
+  width?: "narrow" | "list";
+  count?: number;
   description?: ReactNode;
   children: ReactNode;
 } & (
     | {
         composition?: "standalone";
-        settingsTitle: string;
+        settingsTitle?: string;
         description?: ReactNode;
         sidebar: ReactNode;
         phone: ReactNode;
@@ -37,13 +39,16 @@ export type SettingsLayoutProps = LayoutProps;
 
 export function SettingsLayout(props: SettingsLayoutProps) {
   if ("compact" in props) return <ShellSettingsLayout {...props} />;
-  return <StandaloneSettingsLayout {...props} />;
+  const standalone = { ...props };
+  delete standalone.settingsTitle;
+  return <StandaloneSettingsLayout {...standalone} />;
 }
 
 function StandaloneSettingsLayout({
   composition,
-  settingsTitle,
   title,
+  width,
+  count,
   description,
   sidebar,
   phone,
@@ -51,7 +56,10 @@ function StandaloneSettingsLayout({
   render,
   className,
   ...props
-}: Extract<LayoutProps, { composition?: "standalone" }>) {
+}: Omit<
+  Extract<LayoutProps, { composition?: "standalone" }>,
+  "settingsTitle"
+>) {
   const titleId = useId();
   return renderElement(
     "div",
@@ -59,19 +67,21 @@ function StandaloneSettingsLayout({
       {
         className: partClassName(styles.layout, className),
         "data-composition": composition,
+        "data-width": width,
         children: (
           <>
             <div className={styles.desktop}>
               <div className={styles.sidebar}>{sidebar}</div>
               <section className={styles.panel} aria-labelledby={titleId}>
-                <header className={styles.breadcrumb}>
-                  <span>{settingsTitle}</span>
-                  <Icon icon={ChevronRight} className={styles.breadcrumbIcon} />
-                  <strong>{title}</strong>
-                </header>
                 <div className={styles.page}>
                   <h1 id={titleId} className={styles.title}>
                     {title}
+                    {count !== undefined && (
+                      <>
+                        {" "}
+                        <span className={styles.count}>{count}</span>
+                      </>
+                    )}
                   </h1>
                   {description != null && (
                     <div className={styles.description}>{description}</div>
@@ -94,6 +104,8 @@ function ShellSettingsLayout({
   composition,
   compact,
   title,
+  width,
+  count,
   back,
   description,
   headerAction,
@@ -109,18 +121,26 @@ function ShellSettingsLayout({
       {
         className: partClassName(styles.shell, className),
         "data-composition": composition,
-        "data-page-column": "settings",
+        "data-page-column": width === "list" ? undefined : "settings",
+        "data-width": width,
         "data-compact": compact ? "" : undefined,
         "data-hide-heading": hideHeading ? "" : undefined,
         children: (
           <div className={styles.shellBody}>
             {!hideHeading && (
-              <header className={styles.shellHeading}>
-                {compact && back != null && (
-                  <div className={styles.shellBack}>{back}</div>
-                )}
+              <header
+                className={styles.shellHeading}
+                data-phone-header={compact ? "" : undefined}
+              >
+                {back != null && <div className={styles.shellBack}>{back}</div>}
                 <InlineOverflow as="h1" className={styles.shellTitle}>
                   {title}
+                  {count !== undefined && (
+                    <>
+                      {" "}
+                      <span className={styles.count}>{count}</span>
+                    </>
+                  )}
                 </InlineOverflow>
                 {headerAction && (
                   <div className={styles.shellAction}>{headerAction}</div>

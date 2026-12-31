@@ -5,7 +5,7 @@ use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, JoinType};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, RelationTrait, Select, Set,
+    FromQueryResult, QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -61,6 +61,7 @@ pub(crate) struct ProposalRequester {
     pub edited: bool,
     pub decided_channel: Option<String>,
     pub decided_tool: Option<String>,
+    pub erased_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -296,6 +297,7 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
                         proposal::Column::Edited,
                         proposal::Column::DecidedChannel,
                         proposal::Column::DecidedTool,
+                        proposal::Column::ErasedAt,
                     ])
                     .filter(proposal::Column::RequestId.is_in(chunk.iter().copied()))
                     .into_model()
@@ -347,6 +349,23 @@ impl<C: ConnectionTrait> KnowledgeProposalRepository<'_, C> {
             return Ok(None);
         };
         proposal::Entity::find_by_id(id).one(self.connection).await
+    }
+
+    pub(crate) async fn in_tenant_by_id(
+        &self,
+        tenant: Uuid,
+        id: Uuid,
+        entry: Option<(Uuid, Uuid)>,
+    ) -> Result<Option<proposal::Model>, DbErr> {
+        proposal::Entity::find_by_id(id)
+            .filter(proposal::Column::TenantId.eq(tenant))
+            .apply_if(entry, |query, (space, entry)| {
+                query
+                    .filter(proposal::Column::SpaceId.eq(space))
+                    .filter(proposal::Column::KnowledgeId.eq(entry))
+            })
+            .one(self.connection)
+            .await
     }
 
     pub async fn in_space(&self, space: Uuid, id: &str) -> Result<Option<proposal::Model>, DbErr> {

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::iter::once;
 
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
@@ -33,7 +34,10 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
     checks: &[term_check::Model],
 ) -> Result<Names, GoalError> {
     let mut ids: HashSet<_> = findings
-        .map(|finding| finding.person_id.to_string())
+        .flat_map(|finding| {
+            once(finding.person_id.to_string())
+                .chain(finding.evidence_token_person_id.map(|id| id.to_string()))
+        })
         .collect();
     for row in rows {
         ids.insert(row.owner_person_id.to_string());
@@ -59,7 +63,7 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
     Ok(people_with_former(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
 }
 
-fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
+pub(in crate::domain) fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {
     match value {
         Value::Array(values) => {
             for value in values {
@@ -95,11 +99,10 @@ pub(super) fn enum_value<T: DeserializeOwned>(value: &str) -> Result<T, GoalErro
 
 pub(super) fn health(
     row: &goal::Model,
-    terms: &terms::Model,
-    (today, pursued): (chrono::NaiveDate, bool),
+    pursued: bool,
     // What the goal reads as in place of a rule's reason: its wait, or how it ended.
     instead: Option<String>,
-    figures: &[GoalSpendFigure],
+    read: &super::health_reads::HealthRead,
 ) -> Result<GoalHealth, GoalError> {
     let rules: Vec<super::health::HealthRule> = row
         .health_rules
@@ -108,12 +111,8 @@ pub(super) fn health(
         .transpose()
         .map_err(anyhow::Error::from)?
         .unwrap_or_default();
-    let key = format_key(KeyKind::Goal, row.number);
-    let reason_for =
-        |rule: &super::health::HealthRule| health_rule_reason(rule, (terms, today, &key), figures);
-    let reason_index = rules
-        .iter()
-        .position(|rule| Some(rule.health().as_str()) == row.health.as_deref());
+    let reason_for = |rule: &super::health::HealthRule| read.reason(rule);
+    let reason_index = read.reason_index(&rules, row);
     let listed = if instead.is_none() {
         reason_index
     } else {
@@ -272,6 +271,7 @@ pub(super) fn checks(
                 decider: None,
                 state: String::new(),
                 state_line: String::new(),
+                state_finding: None,
                 reset: None,
                 findings: Vec::new(),
             };
@@ -305,27 +305,43 @@ fn target(row: &term_check::Model) -> Result<Option<GoalTarget>, GoalError> {
     }
 }
 
+pub(super) fn gate_people(row: &terms::Model) -> Result<Vec<Uuid>, GoalError> {
+    row.gates
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Invalid goal gates"))?
+        .iter()
+        .map(|gate| {
+            serde_json::from_value(gate["person_id"].clone())
+                .map_err(|error| anyhow::Error::from(error).into())
+        })
+        .collect()
+}
+
 pub(super) fn terms(
     row: &terms::Model,
     checks: Vec<GoalCheck>,
     names: &Names,
+    board: &Board,
 ) -> Result<GoalTerms, GoalError> {
     let gates = row
         .gates
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("Invalid goal gates"))?
         .iter()
-        .map(|gate| {
+        .zip(gate_people(row)?)
+        .map(|(gate, person_id)| {
             let id = serde_json::from_value(gate["id"].clone()).map_err(anyhow::Error::from)?;
-            let person_id =
-                serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
             Ok(GoalGate {
+                approvals: Vec::new(),
+                approvals_more: 0,
                 id,
                 wording: text(&gate["wording"], names)?,
                 person: person(names, person_id)?,
+                in_place: board.in_place(person_id, names)?,
             })
         })
         .collect::<Result<_, GoalError>>()?;
+    let author = person(names, row.made_by_person_id)?;
     Ok(GoalTerms {
         version: row.version,
         outcome: text(&row.outcome, names)?,
@@ -341,11 +357,18 @@ pub(super) fn terms(
         budget: budget(row, names)?,
         gates,
         made: GoalMade {
-            by: person(names, row.made_by_person_id)?,
+            by: author.clone(),
             at: api_time(row.made_at),
             channel: row.made_channel.clone(),
             relayed: None,
-            edited: None,
+            edited: row.edited.then(|| {
+                lorebay_messages::message!(
+                    messages,
+                    "goal-edited-before-approving",
+                    owner = lorebay_messages::Value::Text(author.name.clone())
+                )
+                .english()
+            }),
             taken_back: None,
         },
     })
@@ -363,6 +386,8 @@ pub(super) fn passed_on(
     let to = person(names, row.owner_person_id)?;
     let from = person(names, from)?;
     let reason = match cause.as_str() {
+        "accepted" => format!("{} accepted", to.name),
+        "acceptance_taken_back" => format!("{} took back the acceptance", from.name),
         "member_left" => format!("{} left the space", from.name),
         "member_removed" => format!("{} was removed from the space", from.name),
         "person_left" => format!("{} left the organization", from.name),
@@ -501,28 +526,124 @@ fn ended_notice(goal: &goal::Model) -> &'static str {
     }
 }
 
-fn health_rule_reason(
-    rule: &super::health::HealthRule,
-    (terms, today, key): (&terms::Model, chrono::NaiveDate, &str),
-    figures: &[GoalSpendFigure],
+pub(super) fn health_rule_reason(
+    rule: super::health::HealthRule,
+    context: &super::health_reads::ReasonContext<'_>,
+    settings: &crate::TaskSettings,
 ) -> String {
+    use super::health::HealthRule;
+    let terms = context.terms;
+    let goal = context.goal;
+    let key = format_key(KeyKind::Goal, goal.number);
     let deadline = terms
         .deadline
         .as_deref()
         .and_then(|date| chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").ok());
-    if matches!(rule, super::health::HealthRule::OverBudget) {
-        terms
+    match rule {
+        HealthRule::OverBudget => terms
             .budget_amount
             .zip(terms.budget_unit.as_deref())
             .map_or_else(String::new, |(budget, unit)| {
-                let total = figures
+                let total = context
+                    .inputs
+                    .reports
                     .iter()
-                    .filter(|figure| figure.unit.to_lowercase() == unit.to_lowercase())
-                    .map(|figure| figure.amount)
+                    .filter(|r| r.goal_id == goal.id && r.unit_key == unit.to_lowercase())
+                    .map(|r| r.amount)
                     .sum();
                 super::spend_words::over_budget_words(total, budget, unit)
-            })
-    } else {
-        rule.reason(deadline, today, key)
+            }),
+        HealthRule::SpendAhead => spend_ahead_reason(context),
+        HealthRule::NoCheckPassed => message!(
+            messages,
+            "goal-health-no-check-passed",
+            share = MessageValue::Count(i64::from(settings.goal_late_share))
+        )
+        .english(),
+        HealthRule::FailedInRow { number } => message!(
+            messages,
+            "goal-health-failed-in-row",
+            count = MessageValue::Count(
+                i64::try_from(settings.goal_failures_in_row).unwrap_or(i64::MAX)
+            ),
+            check = MessageValue::Text(format_key(KeyKind::Check, number))
+        )
+        .english(),
+        HealthRule::SilentPursuer => {
+            let newest = context
+                .pursuit
+                .map_or(context.now, |p| context.inputs.newest(goal.id, p));
+            message!(
+                messages,
+                "goal-health-silent-pursuer",
+                agent = MessageValue::Text(context.agent.to_owned()),
+                days = MessageValue::Count((context.now - newest).num_days())
+            )
+            .english()
+        }
+        HealthRule::QuestionWaiting { request } => question_reason(request, context),
+        _ => rule.reason(deadline, context.now.date_naive(), &key),
     }
+}
+
+fn question_reason(request: Uuid, context: &super::health_reads::ReasonContext<'_>) -> String {
+    let days = MessageValue::Count((context.inputs.wait(request).0 / 86_400_000.0).floor() as i64);
+    if context.redacted {
+        return message!(messages, "goal-health-question-shared", days = days).english();
+    }
+    let Some(row) = context.inputs.questions.iter().find(|r| r.id == request) else {
+        return String::new();
+    };
+    let who = row
+        .waits_on
+        .and_then(|id| context.people.get(&id.to_string()))
+        .map_or_else(String::new, |(name, _)| {
+            message!(
+                messages,
+                "goal-health-question-waiter",
+                person = MessageValue::Text(name.clone())
+            )
+            .english()
+        });
+    message!(
+        messages,
+        "goal-health-question-waiting",
+        request = MessageValue::Text(row.number.map_or_else(
+            || row.id.to_string(),
+            |number| format_key(KeyKind::Request, number)
+        )),
+        days = days,
+        waiter = MessageValue::Text(who)
+    )
+    .english()
+}
+
+fn spend_ahead_reason(context: &super::health_reads::ReasonContext<'_>) -> String {
+    let goal = context.goal;
+    let terms = context.terms;
+    let period = context.inputs.periods.get(&goal.id);
+    let start = period.map_or(goal.active_since.to_utc(), |c| c.current.starts_at.to_utc());
+    let span = period
+        .map(|c| c.current.due_at.to_utc() - start)
+        .or_else(|| super::health_inputs::span(goal, terms));
+    let share = span.map_or(0.0, |span| {
+        (context.now - start).num_milliseconds() as f64 / span.num_milliseconds() as f64 * 100.0
+    });
+    let spent = terms.budget_unit.as_ref().map_or(0.0, |unit| {
+        context
+            .inputs
+            .reports
+            .iter()
+            .filter(|r| r.goal_id == goal.id && r.unit_key == unit.to_lowercase())
+            .map(|r| r.amount)
+            .sum::<f64>()
+    }) / terms.budget_amount.unwrap_or(1.0)
+        * 100.0;
+    message!(
+        messages,
+        "goal-health-spend-ahead",
+        spent = MessageValue::Text(spent.round().to_string()),
+        time = MessageValue::Text(share.round().to_string())
+    )
+    .english()
 }

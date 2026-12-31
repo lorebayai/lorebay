@@ -36,6 +36,12 @@
   box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-strong);
 }
 
+.switch[data-checked][data-disabled] {
+  background: var(--switch-on-background-color);
+  box-shadow: none;
+  opacity: 0.65;
+}
+
 .switch[data-focus-origin="pointer"]:focus-visible {
   outline: none;
 }
@@ -59,6 +65,10 @@
 
 .thumb[data-disabled] {
   background: var(--color-on-surface-muted);
+}
+
+.thumb[data-checked][data-disabled] {
+  background: var(--switch-thumb-on-background-color);
 }
 
 .switch:active:not([data-disabled], [data-readonly]) .thumb {
@@ -136,7 +146,21 @@
 }
 
 .row[data-variant="phone"] .switch {
+  --switch-width: 40px;
+  --switch-height: 24px;
+  --switch-thumb-size: 20px;
+  --switch-thumb-pressed-width: 24px;
+
   position: static;
+}
+
+@media (width <= 640px) {
+  .switch {
+    --switch-width: 40px;
+    --switch-height: 24px;
+    --switch-thumb-size: 20px;
+    --switch-thumb-pressed-width: 24px;
+  }
 }
 
 .row[data-variant="phone"] .switch::before {

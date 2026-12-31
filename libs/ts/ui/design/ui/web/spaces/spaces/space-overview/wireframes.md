@@ -5,9 +5,7 @@ The Overview screen's states, one state per heading. [Spaces screens](../overvie
 ## Overview
 
 Story: Overview.
-Stories: Live now, Latest results and Pinned at S ·
-M ·
-L ·
+Stories: Live now, Latest results and Pinned ·
 Empty ·
 Viewer ·
 Read-only.
@@ -16,16 +14,14 @@ Read-only.
 - Space pins as a Viewer
 - Live now · Tasks panel
 
-The Overview on the Balanced template, filled with Crew launch's
-records as Elena, a space Owner, sees them. Counts and Edit layout
-stand above the template's widgets, each at its size: M two thirds of a
-row, S one third. The row of the question waiting on Elena opens it beside
-the Overview, where she answers it.
-Each widget's rows are shown in its own area: the
-[Goals widget](../../goals/widgets/wireframes.md#goals-widget),
-[Waiting on people](../../requests/waiting-on-people/wireframes.md#waiting-on-people-a-spaces-full-list),
-[At work now](../../tasks/widgets/wireframes.md#at-work-now) and the [Feed](../../../catch-up/catch-up/feed/wireframes.md#feed-1);
-Deadlines, Since you looked and the Feed are drawn at S.
+The Overview sits in a 1080 px column. The heading pairs a 44 px tile, the
+space name in 28 px Fraunces, "5 people, 5 agents" linking to Members, and
+Edit layout (grid icon) for Owners and Admins. Above the cards, any waiting
+request appears with Answer (or Open) and "N more waiting on you" underneath;
+failed tasks show a red "N failed" link to Tasks filtered to failed, keeping
+At work now visible even when switched off. All cards share one equal size
+with no tray around them (two columns on desktop, three from 1600 px, three
+across when exactly three cards show; empty cards are omitted).
 
 ## Overview on a phone
 
@@ -37,13 +33,24 @@ Empty on a phone.
 - Space pins as a Viewer on a phone
 - Live now · Tasks panel on a phone
 
-The same Overview on a phone: the counts, then Edit layout under the counts
-for leads, then the same widgets in the same order, each in its compact
-form. Goals leads
-with health counts for the whole space and shows the one goal with the
-worst health. Waiting on people gives its counts. Its See all list has
-the question waiting on Elena, and the row opens it full screen, where she
-answers it.
+The same Overview on a phone: no duplicate space title, counts, or headline
+under the `Overview` tab; the `⋯` space menu sits beside Search in the top
+header (holding Edit layout for leads and Dismiss for everyone when
+applicable). When a request waits, the waiting card stands first with Answer
+(or Open) and "N more waiting on you" underneath. Below it, each active card
+becomes one flat 56 px row: 32 px rounded icon tile, name, one short fact,
+arrow, with label-aligned dividers and no outer borders. Goals shows the worst
+troubled goal's name with its state word and status dot (or "Goals · On track"
+with a green dot when every goal is on track, omitting the fact otherwise). When
+nothing waits or no healthy At work now row is shown, failed tasks appear as a
+leading `Failed tasks` row (`XCircle`) with "N failed" and a red dot (without
+forcing an off or empty At work now row). Otherwise At work now shows "N
+failed" with a red dot, or "N working" with a green dot when tasks are running
+(including below a leading `Failed tasks` row when nothing waits). Waiting on
+people shows its muted total count,
+opening the panel. Latest results omits any count the page does not read.
+Tapping a row retries a failed card or opens the card's panel or destination
+route.
 
 ## A new space's Overview
 
@@ -73,36 +80,25 @@ its compact form.
 ## Edit layout
 
 Story: Edit layout.
-Where `layout_versions` is released, Versions › sits beside Reset to template.
-
-A lead takes a pin off the Pinned list with Unpin, without Save. Once the
-server answers, the row stays in its place, reads “Unpinned” and the pin's
-name, and offers Undo for ten seconds. A refusal stands in the row, which
-keeps Undo where trying again can help. Closing Edit layout ends the offer,
-and a refusal that lands after that shows in a toast.
-
-- Manage pins in Edit layout
+Edit layout opens the shared popover list (or a phone sheet) with on cards in
+a drag-and-keyboard sortable list (grip, name, switch) and off cards below
+with switches only. There are no card sizes and no separate phone-order list.
+Ready-made sets previews changes before applying and holds Reset to template
+and Versions (when `layout_versions` is released). Nothing is written until
+Save; Cancel discards the draft. Unpin sits under the rows for leads.
 
 ## Edit layout on a phone
 
-On a phone, Edit layout opens full screen titled “Edit layout”, with Back in
-the header. The tools row holds Templates, Reset to template, Versions when
-released and Add widget, followed by the lead’s Pinned list where pins can
-be unpinned. One row per widget follows in phone order: a grip, the widget’s
-name and Remove at the row’s end, then its size S, M or L, Move up and
-Move down. Move up is disabled on the first row and Move down on the last;
-with one widget, the grip and both moves are disabled. Remove has no
-confirmation, and Cancel restores everything. With no widgets, one line
-says “No widgets. Add one from the gallery.” Templates and the gallery open
-in phone sheets with Done at the foot. A layout conflict keeps the same
-choice in a full-screen dialog, actions stacked, Save mine first. Save and
-Cancel stack full width at the foot, Save first, and Save writes the same
-layout a computer shows.
+On a phone, Edit layout opens the same shared list in a phone sheet titled
+“Edit layout” from the `⋯` space menu. On cards show a grip, name and switch;
+off cards follow below behind a counted disclosure when more than two are off.
+Ready-made sets previews changes before applying and holds Reset to template
+and Versions when released. Saving updates the layout for everyone in the
+space; Save and Cancel sit at the foot. A layout conflict opens a full-screen
+dialog with See theirs and Save mine.
 
 Stories in Storybook
 
 - Editing on a phone
-- Widget gallery on a phone
-- Editing · a widget moved on a phone
 - Manage pins in Edit layout on a phone
 - Layout changed on a phone

@@ -63,6 +63,7 @@ export const taskOutline = z.object({
       closed_at: z.string().nullable(),
       state: z.enum(["closed", "live"]),
       count: z.number().int().nonnegative(),
+      has_failure: z.boolean().optional(),
     }),
   ),
   objects: z.array(

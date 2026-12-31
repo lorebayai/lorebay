@@ -9,11 +9,12 @@ use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
     Applied, COMMENT_DELETED, COMMENT_EDITED, COMMENT_REMOVED, COMMENTS_SURFACE, ChangeConsumer,
-    Event, HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope, Start,
+    Event, GOAL_OFFERED, HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler,
+    REQUEST_ACKNOWLEDGED, RESYNC_KIND, Scope, Start,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
-use lorebay_storage::Scope as ErasureScope;
+use lorebay_storage::{Scope as ErasureScope, restore_released_at};
 use lorebay_types::{Clock, Parts, Surface, SystemClock};
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
@@ -52,8 +53,11 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "email-sending-mode-and-immediate-waiting-email",
     "erasure-tombstones-and-purges",
     "export-ready-email",
+    "files-link-reported-updates",
     "goal-health-and-org-departure-updates",
     "goal-health-recovery-notices-on-track",
+    "goal-offer-declined-updates",
+    "goal-ownership-offer-relay-copies",
     "goal-ready-to-confirm-updates",
     "held-answer-not-sent-updates",
     "knowledge-proposal-ended-on-removal",
@@ -62,9 +66,11 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "previous-verified-addresses-kept",
     "proposal-and-demotion-outcomes",
     "queued-email-and-scheduled-copies",
+    "relayed-acknowledgment-copies",
     "relayed-decision-copies-and-agent-sentence",
     "relayed-decisions-in-your-name",
     "resolved-request-reply-updates-and-email",
+    "restore-release-skips-prior-mail",
     "setup-links-through-confirm-links",
     "space-archived-updates",
     "space-owner-addition-and-succession-updates",
@@ -137,6 +143,8 @@ impl NotificationConsumer {
             (PROFILE_CHANGE, 1),
             (COMMENT_DELETED.name, COMMENT_DELETED.version),
             (COMMENT_REMOVED.name, COMMENT_REMOVED.version),
+            (REQUEST_ACKNOWLEDGED.name, REQUEST_ACKNOWLEDGED.version),
+            (GOAL_OFFERED.name, GOAL_OFFERED.version),
         ]);
         Self {
             registry,
@@ -230,31 +238,13 @@ impl LogHandler for NotificationConsumer {
                 .get::<Arc<Recipients>>()
                 .context("missing prepared notifications")?;
             let now = DateTime::from(self.settings.clock.now());
-            // Even when the first event is a no-op, this transaction owns the whole prefix.
-            let prefix = if prepared.order.first() == Some(&event.id) {
-                let emails = &self.settings.emails;
-                let rest = self.settings.history.short_code_rest;
-                Some(
-                    prepared
-                        .claim_prefix(transaction, after, emails, (now, rest))
-                        .await?,
-                )
-            } else {
-                None
-            };
-            if let Some(account) = prepared.profiles.get(&event.id)
-                && after.is_none()
-                && gate.delivers()
-            {
-                reschedule_digest(
-                    transaction,
-                    *account,
-                    prepared.zones.get(account),
-                    &self.settings.emails,
-                    now,
-                )
+            let prefix = self
+                .claim_event_prefix(transaction, &prepared, event, (after, now))
                 .await?;
-            }
+            let delivers =
+                gate.delivers() && !is_before_release(transaction, event.occurred_at).await?;
+            self.reschedule_if_delivered(transaction, &prepared, event, (after, delivers, now))
+                .await?;
             let Some(update) = prepared.by_event.get(&event.id) else {
                 return Ok(Applied::Done);
             };
@@ -268,7 +258,7 @@ impl LogHandler for NotificationConsumer {
             let inserted = NotificationRows::new(transaction)
                 .insert_many(&rows)
                 .await?;
-            if gate.delivers() {
+            if delivers {
                 let timing = (now, &self.settings.emails);
                 update
                     .deliver(transaction, &kept, &prepared, timing)
@@ -327,6 +317,15 @@ impl LogHandler for NotificationConsumer {
             Ok(())
         })
     }
+}
+
+async fn is_before_release(
+    transaction: &DatabaseTransaction,
+    occurred_at: DateTime<Utc>,
+) -> Result<bool, DbErr> {
+    Ok(restore_released_at(transaction)
+        .await?
+        .is_some_and(|at| occurred_at <= at.to_utc()))
 }
 
 fn changed_comment(event: &Event) -> Option<(Uuid, Uuid, Uuid)> {
@@ -433,6 +432,48 @@ impl Gate {
 }
 
 impl NotificationConsumer {
+    async fn reschedule_if_delivered(
+        &self,
+        transaction: &DatabaseTransaction,
+        prepared: &Recipients,
+        event: &Event,
+        (after, delivers, now): (Option<Uuid>, bool, DateTime<Utc>),
+    ) -> Result<()> {
+        if let Some(account) = prepared.profiles.get(&event.id)
+            && after.is_none()
+            && delivers
+        {
+            reschedule_digest(
+                transaction,
+                *account,
+                prepared.zones.get(account),
+                &self.settings.emails,
+                now,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn claim_event_prefix(
+        &self,
+        transaction: &DatabaseTransaction,
+        prepared: &Recipients,
+        event: &Event,
+        (after, now): (Option<Uuid>, DateTime<Utc>),
+    ) -> Result<Option<(HashSet<ErasureScope>, HashMap<Uuid, String>)>> {
+        // Even when the first event is a no-op, this transaction owns the whole prefix.
+        if prepared.order.first() != Some(&event.id) {
+            return Ok(None);
+        }
+        let emails = &self.settings.emails;
+        let rest = self.settings.history.short_code_rest;
+        prepared
+            .claim_prefix(transaction, after, emails, (now, rest))
+            .await
+            .map(Some)
+    }
+
     async fn resync_comment(&self, database: &Database, comment: (Uuid, Uuid, Uuid)) -> Result<()> {
         let rows = NotificationRows::new(database.connection());
         let mut after = None;

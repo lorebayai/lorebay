@@ -256,6 +256,7 @@ pub(crate) async fn has_uncommitted_space_event(
     Ok(found.is_some())
 }
 
+// Hard cap of the public event_scopes contract; larger ranges fall back to an all-stream resync.
 pub(super) const MAX_EVENT_SCOPES: u64 = 1_000;
 
 pub(super) async fn events_by_id(

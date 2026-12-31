@@ -19,6 +19,7 @@ import { Modal } from "@lorebay/ui/space-list";
 import { ArrowUpRight, ChevronRight, EyeOff } from "lucide-react";
 import type { FileRecord } from "./files-model";
 import { resultReadKey } from "../../requests/read-first-keys";
+import { unreadResultPart } from "./result-read";
 import { acceptWords } from "./model";
 import { Pips, TaskLink } from "./frame";
 import { PinnedReview } from "./pinned-review";
@@ -335,7 +336,11 @@ function TaskReviewEvidence({
   );
   const hiddenFiles = view.files.filter(({ id }) => hiddenIds.has(id));
   const full = view.result;
-  const readKey = resultReadKey(view.spaceId, view.scene.id, view.version);
+  const readKey =
+    view.layout === "sheet"
+      ? undefined
+      : (unreadResultPart(view)?.key ??
+        resultReadKey(view.spaceId, view.scene.id, view.version));
   if (full && !view.embedded) {
     const review = (
       <ResultReview
@@ -400,7 +405,7 @@ function TaskReviewEvidence({
           <Icon icon={ChevronRight} />
         </button>
       ))}
-      <TextEnd textKey={readKey} />
+      {readKey && <TextEnd textKey={readKey} />}
     </div>
   );
 }

@@ -3,10 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result};
 use chrono::Utc;
 use lorebay_storage::{Scope, ScopeKind};
+use sea_orm::sea_query::{Expr, ExprTrait};
 use sea_orm::{
     ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, TryGetableMany,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -19,12 +20,12 @@ use super::{
 use crate::domain::display_name_or_derived;
 use crate::domain::id::encode_task_id;
 use crate::domain::require_live_tenant;
-use crate::domain::stored::require_stored_id;
+use crate::domain::stored::{require_stored_id, stored_id};
 use crate::entity::{
     member, space, space_agent_file, space_goal, space_knowledge, space_person, space_task,
     space_tenant,
 };
-use crate::repository::{MemberRepository, SpaceRepository};
+use crate::repository::{MemberRepository, SpaceRepository, published_attachment_condition};
 use crate::{
     Caller, OperationWriteRecord, SpaceAccessError, SpaceRole, TASK_ACCEPTED, TASK_DECLINED,
     TASK_FINISHED, TASK_FLAGS_CHANGED, TASK_ITEM_VERIFIED, TASK_RETURNED, TASK_REVIEW_ASKED,
@@ -34,13 +35,18 @@ use crate::{
 // Rows read once for all of a write's events. Members and roles are keyed by space, then by the
 // agent or person.
 type Members = BTreeMap<(Uuid, Uuid), (Uuid, Option<String>)>;
-type Names = BTreeMap<&'static str, BTreeMap<Uuid, String>>;
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Names {
+    records: BTreeMap<&'static str, BTreeMap<Uuid, String>>,
+    files: BTreeMap<(Uuid, Uuid), String>,
+}
 type Roles = BTreeMap<(Uuid, Uuid), SpaceRole>;
 type Tasks = BTreeMap<Uuid, TaskRow>;
 // ID, random ID, agent, planner, person and title.
 type TaskRow = (Uuid, Uuid, Option<Uuid>, Option<Uuid>, Uuid, String);
-// ID, file name, link title and link address.
-type FileRow = (Uuid, Option<String>, Option<String>, Option<String>);
+// Tenant ID, file ID, file name, link title and link address.
+type FileRow = (Uuid, Uuid, Option<String>, Option<String>, Option<String>);
 
 /// Where a drafted event's moment gets its names.
 enum Source<'a> {
@@ -51,6 +57,37 @@ enum Source<'a> {
     // A work transition's event, with the names it carries.
     Transition(&'a BTreeMap<Uuid, FactName>),
 }
+
+/// Records a member withdrawing an unpicked-up suggestion.
+pub const SUGGESTION_WITHDRAWN: EventKind = EventKind {
+    name: "suggestion.withdrawn",
+    version: 1,
+};
+/// Records an agent addressing a member's suggestion.
+pub const SUGGESTION_ADDRESSED: EventKind = EventKind {
+    name: "suggestion.addressed",
+    version: 1,
+};
+/// Records an agent declining a member's suggestion.
+pub const SUGGESTION_DECLINED: EventKind = EventKind {
+    name: "suggestion.declined",
+    version: 1,
+};
+/// Records the first delivery of a member's suggestion.
+pub const SUGGESTION_PICKED_UP: EventKind = EventKind {
+    name: "suggestion.picked_up",
+    version: 1,
+};
+/// Records an agent reading back a member's goal suggestion.
+pub const SUGGESTION_READ_BACK: EventKind = EventKind {
+    name: "suggestion.read_back",
+    version: 1,
+};
+/// Records a member sending a suggestion to a task's or goal's agent.
+pub const SUGGESTION_SENT: EventKind = EventKind {
+    name: "suggestion.sent",
+    version: 1,
+};
 
 /// Records goal.terms_changed.
 pub const GOAL_TERMS_CHANGED: EventKind = EventKind {
@@ -150,6 +187,16 @@ pub const GOAL_APPROVED: EventKind = EventKind {
 /// The owner declined a proposed goal.
 pub const GOAL_DECLINED: EventKind = EventKind {
     name: "goal.declined",
+    version: 1,
+};
+/// A declined ownership offer tells its offerer and the goal's current owner.
+pub const GOAL_OFFER_DECLINED: EventKind = EventKind {
+    name: "goal.offer_declined",
+    version: 1,
+};
+/// A goal is offered without transferring ownership until acceptance.
+pub const GOAL_OFFERED: EventKind = EventKind {
+    name: "goal.offered",
     version: 1,
 };
 /// A goal passed to its next eligible owner.
@@ -283,6 +330,16 @@ pub const FILE_REMOVED: EventKind = EventKind {
     name: "file.removed",
     version: 1,
 };
+/// `ReportFile`: a person reported that a link record could not be opened.
+pub const FILE_REPORTED: EventKind = EventKind {
+    name: "file.reported",
+    version: 1,
+};
+/// `WithdrawReport`: a person withdrew their broken-link report.
+pub const FILE_REPORT_WITHDRAWN: EventKind = EventKind {
+    name: "file.report_withdrawn",
+    version: 1,
+};
 /// A space lead copied a stored version of a Done task's file.
 pub const FILE_RESTORED: EventKind = EventKind {
     name: "file.restored",
@@ -318,6 +375,11 @@ pub const KNOWLEDGE_ERASED: EventKind = EventKind {
     name: "knowledge.erased",
     version: 1,
 };
+/// A person's file attachment added a Knowledge version.
+pub const KNOWLEDGE_FILE_ATTACHED: EventKind = EventKind {
+    name: "knowledge.file_attached",
+    version: 1,
+};
 /// A direct path move or rename.
 pub const KNOWLEDGE_MOVED: EventKind = EventKind {
     name: "knowledge.moved",
@@ -326,6 +388,16 @@ pub const KNOWLEDGE_MOVED: EventKind = EventKind {
 /// A new version left an open proposal that no longer applies.
 pub const KNOWLEDGE_OUT_OF_DATE: EventKind = EventKind {
     name: "knowledge.out_of_date",
+    version: 1,
+};
+/// An Owner erased the text of one Knowledge version.
+pub const KNOWLEDGE_VERSION_ERASED: EventKind = EventKind {
+    name: "knowledge.version_erased",
+    version: 1,
+};
+/// The decided proposal keeps its decision and loses its words.
+pub const KNOWLEDGE_PROPOSAL_ERASED: EventKind = EventKind {
+    name: "knowledge.proposal_erased",
     version: 1,
 };
 /// An open Knowledge proposal ended when its entry was removed.
@@ -454,6 +526,12 @@ pub const REQUEST_CREATED: EventKind = EventKind {
     name: "request.created",
     version: 1,
 };
+/// Names a still-open request's promised answer time and optional relay.
+pub const REQUEST_ACKNOWLEDGED: EventKind = EventKind {
+    name: "request.acknowledged",
+    version: 1,
+};
+
 /// `MarkRequestOpened`: the first opening by the person a request waits on.
 pub const REQUEST_OPENED: EventKind = EventKind {
     name: "request.opened",
@@ -606,7 +684,13 @@ pub const KNOWLEDGE_VIEWED: EventKind = EventKind {
     version: 1,
 };
 
+pub const TOKEN_STOPPED: EventKind = EventKind {
+    name: "token.stopped",
+    version: 1,
+};
+
 const CORE_KINDS: &[EventKind] = &[
+    TOKEN_STOPPED,
     GOAL_TERMS_CHANGED,
     GOAL_DROPPED,
     GOAL_ACHIEVED,
@@ -621,6 +705,7 @@ const CORE_KINDS: &[EventKind] = &[
     SPEND_REPORT_ADDED,
     GOAL_UPDATE_ADDED,
     GOAL_UPDATE_MISSED,
+    GOAL_PERIOD_ENDED,
     PLAN_REVISED,
     GOAL_VERIFIER_JOINED,
     GOAL_SET,
@@ -629,6 +714,8 @@ const CORE_KINDS: &[EventKind] = &[
     GOAL_CHANGE_DECLINED,
     GOAL_APPROVED,
     GOAL_DECLINED,
+    GOAL_OFFER_DECLINED,
+    GOAL_OFFERED,
     GOAL_OWNER_CHANGED,
     GOAL_READY_TO_CONFIRM,
     KNOWLEDGE_DISMISSED,
@@ -653,6 +740,8 @@ const CORE_KINDS: &[EventKind] = &[
     FILE_BYTES_FREED,
     FILE_LINKED,
     FILE_REMOVED,
+    FILE_REPORTED,
+    FILE_REPORT_WITHDRAWN,
     FILE_RESTORED,
     FILE_STORE_ENDED,
     FILE_TEXT_ADDED,
@@ -663,12 +752,15 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_DECLINED,
     KNOWLEDGE_EDITED,
     KNOWLEDGE_ERASED,
+    KNOWLEDGE_FILE_ATTACHED,
+    KNOWLEDGE_PROPOSAL_ERASED,
     KNOWLEDGE_MOVED,
     KNOWLEDGE_OUT_OF_DATE,
     KNOWLEDGE_PROPOSAL_ENDED,
     KNOWLEDGE_PROPOSED,
     KNOWLEDGE_REMOVED,
     KNOWLEDGE_RESTORED,
+    KNOWLEDGE_VERSION_ERASED,
     KNOWLEDGE_RULE_CHANGED,
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,
@@ -681,6 +773,7 @@ const CORE_KINDS: &[EventKind] = &[
     PERSON_SPACE_ROLE_CAP_CHANGED,
     PERSON_REMOVED,
     PERSON_SETUP_LINK_GIVEN,
+    REQUEST_ACKNOWLEDGED,
     REQUEST_ANSWER_NOT_SENT,
     REQUEST_CREATED,
     REQUEST_DECISION_VOIDED,
@@ -695,6 +788,12 @@ const CORE_KINDS: &[EventKind] = &[
     REQUEST_REVISED,
     REQUEST_STALE,
     REQUEST_WITHDRAWN,
+    SUGGESTION_ADDRESSED,
+    SUGGESTION_DECLINED,
+    SUGGESTION_PICKED_UP,
+    SUGGESTION_READ_BACK,
+    SUGGESTION_SENT,
+    SUGGESTION_WITHDRAWN,
     SPACE_ARCHIVED,
     SPACE_DELETED,
     SPACE_HOLD_CHANGED,
@@ -749,7 +848,16 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AskQuestion => "AskQuestion",
         WriteOperation::AskSponsor => "AskSponsor",
         WriteOperation::DeclineRequest => "DeclineRequest",
+        WriteOperation::RecordKeyOutcome => "RecordKeyOutcome",
         WriteOperation::RecordKnowledgeReads => "RecordKnowledgeReads",
+        WriteOperation::RecordSuggestionPickup => "RecordSuggestionPickup",
+        WriteOperation::SuggestGoal => "SuggestGoal",
+        WriteOperation::SuggestTask => "SuggestTask",
+        WriteOperation::WithdrawSuggestion => "WithdrawSuggestion",
+        WriteOperation::ReadBackSuggestion => "ReadBackSuggestion",
+        WriteOperation::CorrectSuggestion => "CorrectSuggestion",
+        WriteOperation::AddressSuggestion => "AddressSuggestion",
+        WriteOperation::DeclineSuggestion => "DeclineSuggestion",
         WriteOperation::RecordRequestPickup => "RecordRequestPickup",
         WriteOperation::MarkRequestOpened => "MarkRequestOpened",
         WriteOperation::RecordSpaceContextDelivery => "RecordSpaceContextDelivery",
@@ -757,6 +865,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AcceptTask => "AcceptTask",
         WriteOperation::AddCheckpoint => "AddCheckpoint",
         WriteOperation::AddPin => "AddPin",
+        WriteOperation::MakeGoalStanding => "MakeGoalStanding",
+        WriteOperation::AddGoalPeriods => "AddGoalPeriods",
         WriteOperation::ChangeGoal => "ChangeGoal",
         WriteOperation::ChangeGoalGates => "ChangeGoalGates",
         WriteOperation::ChangeGoalHealth => "ChangeGoalHealth",
@@ -766,7 +876,10 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ProposeGoal => "ProposeGoal",
         WriteOperation::ProposeGoalChange => "ProposeGoalChange",
         WriteOperation::ConfirmGoal => "ConfirmGoal",
+        WriteOperation::AckGoal => "AckGoal",
         WriteOperation::AnswerGoal => "AnswerGoal",
+        WriteOperation::AcceptGoal => "AcceptGoal",
+        WriteOperation::OfferGoal => "OfferGoal",
         WriteOperation::BlockGoal => "BlockGoal",
         WriteOperation::NotYetGoal => "NotYetGoal",
         WriteOperation::AddFinding => "AddFinding",
@@ -798,6 +911,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ChangeQuietFlags => "ChangeQuietFlags",
         WriteOperation::ChangeAppearance => "ChangeAppearance",
         WriteOperation::ChangeKnowledgeEntry => "ChangeKnowledgeEntry",
+        WriteOperation::AttachKnowledge => "AttachKnowledge",
         WriteOperation::ChangeMember => "ChangeMember",
         WriteOperation::ChangePerson => "ChangePerson",
         WriteOperation::ChangePersonGrants => "ChangePersonGrants",
@@ -816,11 +930,15 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::ClaimTask => "ClaimTask",
         WriteOperation::CompleteAgentFile => "CompleteAgentFile",
         WriteOperation::RemoveFile => "RemoveFile",
+        WriteOperation::ReportFile => "ReportFile",
         WriteOperation::RestoreFile => "RestoreFile",
+        WriteOperation::WithdrawReport => "WithdrawReport",
         WriteOperation::CreateAccount => "CreateAccount",
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
         WriteOperation::CreateCliSignIn => "CreateCliSignIn",
+        WriteOperation::CreateToken => "CreateToken",
+        WriteOperation::RevokeToken => "RevokeToken",
         WriteOperation::DeleteCliSignIn => "DeleteCliSignIn",
         WriteOperation::CreateExport => "CreateExport",
         WriteOperation::CreateKnowledgeEntry => "CreateKnowledgeEntry",
@@ -927,19 +1045,34 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AnswerRequest
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest => Some(REQUEST_RESOLVED),
+        WriteOperation::RecordKeyOutcome => None,
         WriteOperation::RecordKnowledgeReads => None,
+        WriteOperation::RecordSuggestionPickup => Some(SUGGESTION_PICKED_UP),
+        WriteOperation::CorrectSuggestion
+        | WriteOperation::SuggestGoal
+        | WriteOperation::SuggestTask => Some(SUGGESTION_SENT),
+        WriteOperation::ReadBackSuggestion => Some(SUGGESTION_READ_BACK),
+        WriteOperation::WithdrawSuggestion => Some(SUGGESTION_WITHDRAWN),
+        WriteOperation::AddressSuggestion => Some(SUGGESTION_ADDRESSED),
+        WriteOperation::DeclineSuggestion => Some(SUGGESTION_DECLINED),
         WriteOperation::RecordRequestPickup => None,
         WriteOperation::MarkRequestOpened => Some(REQUEST_OPENED),
         WriteOperation::RecordSpaceContextDelivery => None,
         WriteOperation::RecordStepUpOpener => None,
         WriteOperation::AddCheckpoint => Some(TASK_CHECKPOINT_ADDED),
         WriteOperation::AddPin => Some(PIN_ADDED),
-        WriteOperation::ChangeGoal | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::MakeGoalStanding
+        | WriteOperation::ChangeGoal
+        | WriteOperation::ChangeGoalGates => Some(GOAL_TERMS_CHANGED),
+        WriteOperation::AddGoalPeriods => Some(GOAL_PERIOD_ENDED),
         WriteOperation::DropGoal => Some(GOAL_DROPPED),
         WriteOperation::ProposeGoal => Some(GOAL_PROPOSED),
         WriteOperation::ProposeGoalChange => Some(GOAL_CHANGE_PROPOSED),
         WriteOperation::ApproveGoal | WriteOperation::DeclineGoal => None,
         WriteOperation::ConfirmGoal => Some(GOAL_ACHIEVED),
+        WriteOperation::AckGoal => None,
+        WriteOperation::AcceptGoal => None,
+        WriteOperation::OfferGoal => Some(GOAL_OFFERED),
         WriteOperation::AnswerGoal => Some(EventKind {
             name: "goal.unblocked",
             version: 1,
@@ -977,6 +1110,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ChangeLapsedClaims | WriteOperation::ChangeQuietFlags => None,
         WriteOperation::ChangeAppearance => None,
         WriteOperation::ChangeKnowledgeEntry => Some(KNOWLEDGE_EDITED),
+        WriteOperation::AttachKnowledge => Some(KNOWLEDGE_FILE_ATTACHED),
         WriteOperation::ChangeMember => Some(MEMBER_CHANGED),
         WriteOperation::ChangePerson => Some(PERSON_CHANGED),
         WriteOperation::ChangePersonGrants => Some(PERSON_GRANTS_CHANGED),
@@ -990,11 +1124,14 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::ClaimTask => Some(TASK_CLAIMED),
         WriteOperation::CompleteAgentFile => Some(FILE_UPLOADED),
         WriteOperation::RemoveFile => Some(FILE_REMOVED),
+        WriteOperation::ReportFile => Some(FILE_REPORTED),
         WriteOperation::RestoreFile => Some(FILE_RESTORED),
+        WriteOperation::WithdrawReport => Some(FILE_REPORT_WITHDRAWN),
         WriteOperation::CreateAccount => Some(ACCOUNT_CREATED),
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
         WriteOperation::CreateCliSignIn => None,
+        WriteOperation::CreateToken | WriteOperation::RevokeToken => None,
         WriteOperation::DeleteCliSignIn => None,
         WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),
         WriteOperation::CreateSession
@@ -1179,8 +1316,13 @@ async fn complete_events(
     let names = moments.map(|(event, source)| match source {
         Source::Record(record, _) => event
             .tenant_id
-            .map(|_| keep_names(rows, event, &record.fact_names)),
-        Source::Membership(record) => Some(keep_names(rows, event, &record.fact_names)),
+            .map(|_| keep_names(rows, event, &record.fact_names, record.caller.as_ref())),
+        Source::Membership(record) => Some(keep_names(
+            rows,
+            event,
+            &record.fact_names,
+            record.caller.as_ref(),
+        )),
         // A current name replaces the one a transition carries.
         Source::Transition(carried) => {
             let mut names = (*carried).clone();
@@ -1205,6 +1347,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         WriteOperation::AcceptTask
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddPin
+        | WriteOperation::MakeGoalStanding
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::ChangeGoalHealth
@@ -1214,7 +1358,10 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AckGoal
         | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::BlockGoal
         | WriteOperation::NotYetGoal
         | WriteOperation::AddFinding
@@ -1256,6 +1403,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ChangeAccountStop
         | WriteOperation::ChangeAppearance
         | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | WriteOperation::ChangeLapsedClaims
         | WriteOperation::ChangeMember
         | WriteOperation::ChangeNotificationSettings
@@ -1271,10 +1419,14 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::ClaimTask
         | WriteOperation::CompleteAgentFile
         | WriteOperation::RemoveFile
+        | WriteOperation::ReportFile
         | WriteOperation::RestoreFile
+        | WriteOperation::WithdrawReport
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
+        | WriteOperation::CreateToken
+        | WriteOperation::RevokeToken
         | WriteOperation::CreateCliSignIn
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::CreateKnowledgeEntry
@@ -1336,7 +1488,16 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposePersonalContext
+        | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordKnowledgeReads
+        | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::CorrectSuggestion
+        | WriteOperation::ReadBackSuggestion
+        | WriteOperation::SuggestGoal
+        | WriteOperation::SuggestTask
+        | WriteOperation::WithdrawSuggestion
+        | WriteOperation::AddressSuggestion
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::RecordRequestPickup
         | WriteOperation::MarkRequestOpened
         | WriteOperation::RecordSpaceContextDelivery
@@ -1410,6 +1571,13 @@ fn actor(caller: &Caller) -> Result<Actor> {
         .person_id(require_stored_id(caller.person_id())?)
         .channel(channel)
         .agent_id(caller.agent_id())
+        .token_id(
+            caller
+                .token
+                .as_ref()
+                .map(|token| require_stored_id(&token.id))
+                .transpose()?,
+        )
         .sign_in_id(
             caller
                 .agent_sign_in_id
@@ -1429,11 +1597,14 @@ async fn complete(
     request_moment(kind, event)?;
     recorded_for_moment(kind, event)?;
     match kind {
+        TOKEN_STOPPED => token_stopped_recipients(event),
         COMMENT_ADDED
         | COMMENT_EDITED
         | EXPORT_READY
+        | FILE_REPORTED
         | FILE_RESTORED
         | GOAL_HEALTH_CHANGED
+        | GOAL_OFFER_DECLINED
         | GOAL_READY_TO_CONFIRM
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
@@ -1444,8 +1615,8 @@ async fn complete(
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {
             agent_removal_moment(members, record.operation, kind, event)
         }
-        MEMBER_ADDED | MEMBER_REMOVED => {
-            complete_member_event(roles, record.operation, kind, event);
+        MEMBER_ADDED | MEMBER_LEFT | MEMBER_REMOVED => {
+            member_change_moment(event, kind, record.operation, roles);
             Ok(())
         }
         MEMBER_JOINED | MEMBER_CHANGED
@@ -1461,40 +1632,47 @@ async fn complete(
             take_passed_on_request(event)
         }
         // A role change or departure passes on goals nobody chose to hand over.
-        GOAL_OWNER_CHANGED
-            if matches!(
-                event.metadata.get("cause").and_then(Value::as_str),
-                Some("role_changed" | "member_left" | "person_left" | "person_removed")
-            ) =>
-        {
-            take_owner(event)
-        }
-        PERSON_ADDED => {
-            person_moment(transaction, event).await?;
-            Ok(())
-        }
-        PERSON_REMOVED => {
-            let left = person_moment(transaction, event).await?;
-            event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
-            Ok(())
-        }
+        GOAL_OWNER_CHANGED if is_automatic_goal_transfer(event) => take_owner(event),
+        PERSON_ADDED | PERSON_REMOVED => person_change_moment(transaction, kind, event).await,
         TENANT_DELETED => tenant_moment(transaction, event).await,
         _ => Ok(()),
     }
 }
 
-fn complete_member_event(
-    roles: &Roles,
-    operation: WriteOperation,
-    kind: EventKind,
+fn member_change_moment(
     event: &mut Event,
+    kind: EventKind,
+    operation: WriteOperation,
+    roles: &Roles,
 ) {
+    if kind == MEMBER_LEFT && operation != WriteOperation::RemovePerson {
+        return;
+    }
     if kind == MEMBER_ADDED
         && changed_person(event).and_then(|person| roles.get(&person)) == Some(&SpaceRole::Owner)
     {
         event.metadata.insert(ROLE.into(), Value::from("owner"));
     }
     member_moment(event, operation);
+}
+
+fn is_automatic_goal_transfer(event: &Event) -> bool {
+    matches!(
+        event.metadata.get("cause").and_then(Value::as_str),
+        Some("role_changed" | "member_left" | "person_left" | "person_removed")
+    )
+}
+
+async fn person_change_moment(
+    transaction: &DatabaseTransaction,
+    kind: EventKind,
+    event: &mut Event,
+) -> Result<()> {
+    let left = person_moment(transaction, event).await?;
+    if kind == PERSON_REMOVED {
+        event.metadata.insert(LEFT.to_owned(), Value::Bool(left));
+    }
+    Ok(())
 }
 
 fn take_passed_on_request(event: &mut Event) -> Result<()> {
@@ -1642,10 +1820,10 @@ fn changed_person(event: &Event) -> Option<(Uuid, Uuid)> {
     (record.kind == PERSON).then_some((event.refs.space_id?, record.id))
 }
 
-/// Makes a person member the moment's recipient; an agent member has none.
+/// Makes a person member the moment's recipient; an org departure notifies goal and request recipients.
 fn member_moment(event: &mut Event, operation: WriteOperation) {
-    // An organization departure already has its own recipient moment.
     if operation == WriteOperation::RemovePerson {
+        event.recipients = departure_recipients(&event.metadata);
         return;
     }
     event.recipients = event
@@ -1655,6 +1833,27 @@ fn member_moment(event: &mut Event, operation: WriteOperation) {
         .filter(|record| record.kind == PERSON)
         .map(|record| record.id)
         .collect();
+}
+
+fn departure_recipients(metadata: &Map<String, Value>) -> Vec<Uuid> {
+    let mut recipients = Vec::new();
+    let items = ["passed_requests", "passed_goals"]
+        .into_iter()
+        .filter_map(|key| metadata.get(key).and_then(Value::as_array))
+        .flatten();
+    for item in items {
+        let Some(id) = item
+            .get("to")
+            .and_then(Value::as_str)
+            .and_then(|text| Uuid::parse_str(text).ok())
+        else {
+            continue;
+        };
+        if !recipients.contains(&id) {
+            recipients.push(id);
+        }
+    }
+    recipients
 }
 
 /// Makes the person the moment's recipient. Answers whether the person left.
@@ -1691,12 +1890,24 @@ fn keep_names(
     rows: (&Names, &Members),
     event: &Event,
     fact_names: &BTreeMap<Uuid, FactName>,
+    caller: Option<&Caller>,
 ) -> BTreeMap<Uuid, FactName> {
     let mut names = BTreeMap::new();
     keep_scope_names(rows, event, &mut names);
+    if let Some(token) = caller.and_then(|c| c.token.as_ref())
+        && let Some(id) = stored_id(&token.id)
+    {
+        names.insert(
+            id,
+            FactName {
+                name: token.name.clone(),
+                scopes: Vec::new(),
+            },
+        );
+    }
     if let Some(outermost) = &event.refs.outermost {
         let scopes = reference_scopes(event, outermost, None);
-        keep_reference_name(rows.0, outermost, scopes, &mut names);
+        keep_reference_name(rows.0, (event.tenant_id, outermost), scopes, &mut names);
     }
     // A proposal notice names its entry only as Core does at the read, so no title is kept for one.
     let notice = [
@@ -1708,7 +1919,7 @@ fn keep_names(
         && !notice.contains(&event.kind.as_str())
     {
         let scopes = reference_scopes(event, record, event.refs.outermost.as_ref());
-        keep_reference_name(rows.0, record, scopes, &mut names);
+        keep_reference_name(rows.0, (event.tenant_id, record), scopes, &mut names);
     }
     for (id, name) in fact_names {
         let kept = names.entry(*id).or_insert_with(|| name.clone());
@@ -1827,17 +2038,22 @@ fn reference_scopes(
 
 fn keep_reference_name(
     found: &Names,
-    reference: &super::RecordRef,
+    (tenant, reference): (Option<Uuid>, &super::RecordRef),
     scopes: Vec<Scope>,
     names: &mut BTreeMap<Uuid, FactName>,
 ) {
-    if let Some(name) = find_name(found, &reference.kind, reference.id) {
+    let name = if reference.kind == "file" {
+        tenant.and_then(|tenant| found.files.get(&(tenant, reference.id)).cloned())
+    } else {
+        find_name(found, &reference.kind, reference.id)
+    };
+    if let Some(name) = name {
         names.insert(reference.id, FactName { name, scopes });
     }
 }
 
 fn find_name(names: &Names, kind: &str, id: Uuid) -> Option<String> {
-    names.get(kind)?.get(&id).cloned()
+    names.records.get(kind)?.get(&id).cloned()
 }
 
 fn agent_subject(event: &Event) -> Option<Uuid> {
@@ -1872,7 +2088,8 @@ fn take_owner(event: &mut Event) -> Result<()> {
 fn recorded_for_moment(kind: EventKind, event: &mut Event) -> Result<()> {
     if matches!(
         kind,
-        REQUEST_RESOLVED
+        REQUEST_ACKNOWLEDGED
+            | REQUEST_RESOLVED
             | TASK_ACCEPTED
             | TASK_DECLINED
             | TASK_RETURNED
@@ -1995,7 +2212,6 @@ fn collect_name_ids(events: &[Event]) -> BTreeMap<&'static str, BTreeSet<Uuid>> 
             .flatten()
         {
             let kind = match target.kind.as_str() {
-                "file" => "file",
                 "goal" => "goal",
                 "knowledge" => "knowledge",
                 "person" => "person",
@@ -2034,10 +2250,6 @@ async fn load_names(
         [space_person::Column::Id, space_person::Column::Name],
     )
     .await?;
-    use space_agent_file::Column as File;
-    let columns = [File::Id, File::FileName, File::LinkTitle, File::LinkAddress];
-    let files: Vec<FileRow> =
-        find_rows::<space_agent_file::Entity, _, 4>(transaction, ids.get("file"), columns).await?;
     use space_goal::Column as Goal;
     let goals: Vec<(Uuid, String)> = find_rows::<space_goal::Entity, _, 2>(
         transaction,
@@ -2045,20 +2257,67 @@ async fn load_names(
         [Goal::Id, Goal::Title],
     )
     .await?;
-    let files = files
-        .into_iter()
-        .filter_map(|(id, file_name, title, address)| Some((id, file_name.or(title).or(address)?)));
+    let files = load_file_names(transaction, events).await?;
     let entries = load_knowledge_names(transaction, ids.get("knowledge")).await?;
     let tasks = tasks.values().map(|task| (task.0, task.5.clone()));
-    Ok(BTreeMap::from([
-        ("file", files.collect()),
-        ("goal", goals.into_iter().collect()),
-        ("knowledge", entries),
-        ("person", people.into_iter().collect()),
-        ("space", spaces.into_iter().collect()),
-        ("task", tasks.collect()),
-        ("tenant", tenants.into_iter().collect()),
-    ]))
+    Ok(Names {
+        records: BTreeMap::from([
+            ("goal", goals.into_iter().collect()),
+            ("knowledge", entries),
+            ("person", people.into_iter().collect()),
+            ("space", spaces.into_iter().collect()),
+            ("task", tasks.collect()),
+            ("tenant", tenants.into_iter().collect()),
+        ]),
+        files,
+    })
+}
+
+async fn load_file_names(
+    tx: &DatabaseTransaction,
+    events: &[Event],
+) -> Result<BTreeMap<(Uuid, Uuid), String>> {
+    use space_agent_file::Column as File;
+    let pairs = events
+        .iter()
+        .filter_map(|event| Some((event.tenant_id?, &event.refs)))
+        .flat_map(|(tenant, refs)| {
+            [&refs.outermost, &refs.record]
+                .into_iter()
+                .flatten()
+                .filter(|target| target.kind == "file")
+                .map(move |target| (tenant, target.id))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let mut names = BTreeMap::new();
+    for chunk in pairs.chunks(READ_CHUNK) {
+        let rows: Vec<FileRow> = space_agent_file::Entity::find()
+            .select_only()
+            .columns([
+                File::TenantId,
+                File::Id,
+                File::FileName,
+                File::LinkTitle,
+                File::LinkAddress,
+            ])
+            .filter(
+                Expr::tuple([Expr::col(File::TenantId), Expr::col(File::Id)])
+                    .in_tuples(chunk.iter().copied()),
+            )
+            .filter(published_attachment_condition())
+            .into_tuple()
+            .all(tx)
+            .await?;
+        names.extend(
+            rows.into_iter()
+                .filter_map(|(tenant, id, name, title, address)| {
+                    Some(((tenant, id), name.or(title).or(address)?))
+                }),
+        );
+    }
+    Ok(names)
 }
 
 async fn load_knowledge_names(
@@ -2195,6 +2454,16 @@ fn cancellation_recipients(event: &Event, recipients: &[Uuid]) -> Vec<Uuid> {
         .collect()
 }
 
+fn token_stopped_recipients(event: &mut Event) -> Result<()> {
+    event.recipients = event
+        .metadata
+        .get("person_id")
+        .and_then(Value::as_str)
+        .and_then(stored_id)
+        .into_iter()
+        .collect();
+    Ok(())
+}
 /// A pursuing agent posted a periodic goal update.
 pub const GOAL_UPDATE_ADDED: EventKind = EventKind {
     name: "goal_update.added",
@@ -2203,5 +2472,11 @@ pub const GOAL_UPDATE_ADDED: EventKind = EventKind {
 /// A pursued update period passed its grace time without an update.
 pub const GOAL_UPDATE_MISSED: EventKind = EventKind {
     name: "goal.update_missed",
+    version: 1,
+};
+
+/// A standing goal period settled after its due time.
+pub const GOAL_PERIOD_ENDED: EventKind = EventKind {
+    name: "goal.period_ended",
     version: 1,
 };

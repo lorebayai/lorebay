@@ -54,13 +54,36 @@ function story(host: CommentHost, state: CommentScenario): Story {
       async function open() {
         await canvasElement.ownerDocument.fonts.ready;
         const comments = { name: /^Comments/u };
-        if (host !== "result") {
+        if (host === "entry" && state !== "phone") {
+          await userEvent.click(await scope.findByRole("button", comments));
+        } else if (host !== "entry") {
+          const launcher = scope.queryByRole("button", comments);
+          if (launcher) await userEvent.click(launcher);
+          else {
+            await userEvent.click(
+              await scope.findByRole("button", {
+                name:
+                  host === "result"
+                    ? "More for \u2068Crew FAQ and emails\u2069"
+                    : "More file actions",
+              }),
+            );
+            await userEvent.click(
+              await waitFor(() => {
+                const sheet = scope.queryByRole("dialog", { name: /^More\b/u });
+                return sheet
+                  ? within(sheet).getByRole("button", comments)
+                  : within(scope.getByRole("menu")).getByRole(
+                      "menuitem",
+                      comments,
+                    );
+              }),
+            );
+          }
+        } else {
           await userEvent.click(
             await scope.findByRole("button", {
-              name:
-                host === "entry"
-                  ? "More for \u2068Annual billing\u2069"
-                  : "More file actions",
+              name: "More for \u2068Annual billing\u2069",
             }),
           );
           await userEvent.click(
@@ -74,17 +97,6 @@ function story(host: CommentHost, state: CommentScenario): Story {
                   );
             }),
           );
-        } else {
-          const launcher = scope.queryByRole("button", comments);
-          if (launcher) await userEvent.click(launcher);
-          else {
-            await userEvent.click(
-              scope.getByRole("button", {
-                name: "More for \u2068Crew FAQ and emails\u2069",
-              }),
-            );
-            await userEvent.click(await scope.findByRole("menuitem", comments));
-          }
         }
         await waitFor(() => {
           if (!canvasElement.querySelector("[data-comments-panel]"))
@@ -119,7 +131,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
         ].includes(state)
       ) {
         const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
-          name: "Add a comment",
+          name: "Write a comment",
         });
         await userEvent.click(field);
         if (state === "mention-picker") {
@@ -218,11 +230,19 @@ function story(host: CommentHost, state: CommentScenario): Story {
       }
 
       if (state === "reply") {
+        const [more] = await scope.findAllByRole("button", {
+          name: /More for .*’s comment/u,
+        });
+        if (!more) throw new Error("Comment menu missing");
+        await userEvent.click(more);
         await userEvent.click(
-          await scope.findByRole("button", { name: "Reply" }),
+          await within(canvasElement.ownerDocument.body).findByRole(
+            "menuitem",
+            { name: "Reply" },
+          ),
         );
         const field = await scope.findByRole("textbox", {
-          name: "Reply to \u2068Maya\u2069",
+          name: "Write a reply",
         });
         await userEvent.click(field);
         await userEvent.paste("That answers my question, thanks.");
@@ -234,15 +254,19 @@ function story(host: CommentHost, state: CommentScenario): Story {
       ) {
         const editOnly = state === "edit-without-posting";
         await scope.findByText("Viewers can't comment.");
-        await scope.findAllByRole("button", {
+        const [more] = await scope.findAllByRole("button", {
+          name: /More for .*’s comment/u,
+        });
+        if (!more) throw new Error("Comment menu unavailable");
+        await userEvent.click(more);
+        await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
           name: editOnly ? /^Edit$/u : /^Delete$/u,
         });
         if (
-          scope.queryByRole("button", {
-            name: editOnly
-              ? /^(Delete|Reply|Post comment)$/u
-              : /^(Edit|Reply|Post comment)$/u,
-          })
+          within(canvasElement.ownerDocument.body).queryByRole("menuitem", {
+            name: editOnly ? /^(Delete|Reply)$/u : /^(Edit|Reply)$/u,
+          }) ||
+          scope.queryByRole("button", { name: /^Post comment$/u })
         )
           throw new Error("Unexpected comment actions without posting");
       }
@@ -252,13 +276,19 @@ function story(host: CommentHost, state: CommentScenario): Story {
           canvasElement.ownerDocument.body.querySelector<HTMLElement>(
             "[data-comments-panel]",
           );
-        const edit =
+        const trigger =
           panel &&
           within(panel)
-            .getAllByRole("button", { name: "Edit" })
+            .getAllByRole("button", { name: /More for .*’s comment/u })
             .find((button) => !button.closest('[aria-label="Replies"]'));
-        if (!edit) throw new Error("Edit action unavailable");
-        await userEvent.click(edit);
+        if (!trigger) throw new Error("Edit action unavailable");
+        await userEvent.click(trigger);
+        await userEvent.click(
+          await within(canvasElement.ownerDocument.body).findByRole(
+            "menuitem",
+            { name: "Edit" },
+          ),
+        );
         const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
           name: "Edit your comment",
         });
@@ -287,13 +317,21 @@ function story(host: CommentHost, state: CommentScenario): Story {
           "deleted-solo",
         ].includes(state)
       ) {
-        const buttons = scope.getAllByRole("button", { name: "Delete" });
-        const deleteButton =
+        const triggers = scope.getAllByRole("button", {
+          name: /More for .*’s comment/u,
+        });
+        const trigger =
           state === "delete-solo-confirm" || state === "deleted-solo"
-            ? buttons.at(-1)
-            : buttons[0];
-        if (!deleteButton) throw new Error("Delete action unavailable");
-        await userEvent.click(deleteButton);
+            ? triggers.at(-1)
+            : triggers[0];
+        if (!trigger) throw new Error("Delete action unavailable");
+        await userEvent.click(trigger);
+        await userEvent.click(
+          await within(canvasElement.ownerDocument.body).findByRole(
+            "menuitem",
+            { name: "Delete" },
+          ),
+        );
         const confirm = await scope.findByRole("alertdialog", {
           name: "Delete this comment?",
         });
@@ -345,11 +383,19 @@ function story(host: CommentHost, state: CommentScenario): Story {
           await scope.findByRole("button", { name: "Show 3 earlier replies" }),
         );
         await scope.findByText(earlier);
+        const [more] = await scope.findAllByRole("button", {
+          name: /More for .*’s comment/u,
+        });
+        if (!more) throw new Error("Comment menu missing");
+        await userEvent.click(more);
         await userEvent.click(
-          await scope.findByRole("button", { name: "Reply" }),
+          await within(canvasElement.ownerDocument.body).findByRole(
+            "menuitem",
+            { name: "Reply" },
+          ),
         );
         const field = await scope.findByRole("textbox", {
-          name: "Reply to \u2068Maya\u2069",
+          name: "Write a reply",
         });
         await userEvent.click(field);
         await userEvent.paste(draft);
@@ -362,7 +408,7 @@ function story(host: CommentHost, state: CommentScenario): Story {
           await scope.findByRole("button", { name: "Try again" }),
         );
         const resumed = await scope.findByRole<HTMLTextAreaElement>("textbox", {
-          name: "Reply to \u2068Maya\u2069",
+          name: "Write a reply",
         });
         if (resumed.value !== draft)
           throw new Error("The reply draft changed after reconnecting");
@@ -373,16 +419,14 @@ function story(host: CommentHost, state: CommentScenario): Story {
       }
       if (state === "previous-entry-link") {
         await userEvent.click(
-          await scope.findByRole("button", {
-            name: /^Next · Crew plan limits$/u,
-          }),
+          await scope.findByRole("link", { name: /^Crew plan limits/u }),
         );
         await scope.findByText(
           "User limits, phone support and the wording for the Crew FAQ.",
         );
         if (
           scope.queryByRole("heading", {
-            name: "This doesn’t exist or you don’t have access",
+            name: "We can't open this page",
           })
         )
           throw new Error("The prior entry's link hid the current entry");
@@ -961,17 +1005,21 @@ function WriteEndedPanelStory({ mode }: { mode: "composer" | "edit" }) {
       : undefined,
   };
   return (
-    <div>
-      <Button
-        type="button"
-        onClick={() => {
-          setLocked((current) => !current);
-        }}
-      >
-        {locked ? "Restore writing" : "Archive space"}
-      </Button>
-      <CommentsPanel record={scopedRecord} layout="entry" phone={false} />
-    </div>
+    <CommentsPanel
+      record={scopedRecord}
+      layout="entry"
+      phone={false}
+      footer={
+        <Button
+          type="button"
+          onClick={() => {
+            setLocked((current) => !current);
+          }}
+        >
+          {locked ? "Restore writing" : "Archive space"}
+        </Button>
+      }
+    />
   );
 }
 
@@ -979,16 +1027,16 @@ export const EntryWriteEndedComposer: Story = {
   name: "Entry composer kept when writing ends",
   render: () => <WriteEndedPanelStory mode="composer" />,
   play: async ({ canvasElement, userEvent }) => {
-    const scope = within(canvasElement);
+    const scope = within(canvasElement.ownerDocument.body);
     const draft = "Reply kept in storage while archived.";
     const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
-      name: "Add a comment",
+      name: "Write a comment",
     });
     await userEvent.click(field);
     await userEvent.paste(draft);
     await userEvent.click(scope.getByRole("button", { name: "Archive space" }));
     const locked = await scope.findByRole<HTMLTextAreaElement>("textbox", {
-      name: "Add a comment",
+      name: "Write a comment",
     });
     await expect(locked).toHaveValue(draft);
     await expect(
@@ -1009,11 +1057,17 @@ export const EntryWriteEndedEdit: Story = {
   name: "Entry edit kept when writing ends",
   render: () => <WriteEndedPanelStory mode="edit" />,
   play: async ({ canvasElement, userEvent }) => {
-    const scope = within(canvasElement);
+    const scope = within(canvasElement.ownerDocument.body);
     const draft = "Edited comment kept while archived.";
-    const [edit] = await scope.findAllByRole("button", { name: /^Edit$/u });
-    if (!edit) throw new Error("Edit button missing");
-    await userEvent.click(edit);
+    const triggers = await scope.findAllByRole("button", {
+      name: /More for .*’s comment/u,
+    });
+    const more = triggers.at(-1);
+    if (!more) throw new Error("Comment menu missing");
+    await userEvent.click(more);
+    await userEvent.click(
+      await scope.findByRole("menuitem", { name: /^Edit$/u }),
+    );
     const field = await scope.findByRole<HTMLTextAreaElement>("textbox", {
       name: "Edit your comment",
     });

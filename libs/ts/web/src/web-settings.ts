@@ -8,6 +8,7 @@ export interface WebSettings {
     readonly auditRows: number;
     readonly spacesAtOnce: number;
     readonly searchAfter: number;
+    readonly recentVisits: number;
   };
   readonly live: {
     readonly reconnectFirstMs: number;
@@ -24,6 +25,8 @@ export interface WebSettings {
     readonly seenDelayMs: number;
     /** How long a decision that has just appeared takes no pointer press; 0 takes it at once. */
     readonly decisionPressDelayMs: number;
+    /** How long a pending upload report is repeated, counted from the first such answer. */
+    readonly uploadReportRetryMs: number;
     readonly diffCells: number;
   };
 }
@@ -43,6 +46,7 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     auditRows: 100,
     spacesAtOnce: 8,
     searchAfter: 20,
+    recentVisits: 5,
   }),
   live: Object.freeze({
     reconnectFirstMs: 1_000,
@@ -58,6 +62,7 @@ export const defaultWebSettings: WebSettings = Object.freeze({
     botCheckWaitMs: 15_000,
     seenDelayMs: 55,
     decisionPressDelayMs: 600,
+    uploadReportRetryMs: 60_000,
     diffCells: 250_000,
   }),
 });

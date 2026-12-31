@@ -46,6 +46,21 @@ person-remove-private-owner-other = { $count ->
     [one] 1 private space gets a new owner
    *[other] { $count } private spaces get new owners
     }
+person-remove-passing-goal-label = Goal in { $space }
+person-remove-passing-goal-value = { $key } ({ $title }) passes to { $name } (@{ $username }).
+person-remove-private-handoffs-label = Who takes over
+person-remove-private-handoffs-value = private spaces or goals
+person-remove-private-goals-label = Private space goals
+person-remove-private-goals-value = { $goals ->
+    [one] 1 goal
+   *[other] { $goals } goals
+    } in { $spaces ->
+    [one] 1 private space
+   *[other] { $spaces } private spaces
+    } { $goals ->
+    [one] passes
+   *[other] pass
+    } to each space's Owner.
 person-setup-link-changed = This link changed since you opened it. Check it again.
     .title = Setup link changed
 person-username-required = { $name } is new to { $org }, so add them with --username.
@@ -71,6 +86,9 @@ setup-link-cli-only = Give the setup link from your Lorebay CLI sign-in and conf
 setup-link-person-only = A setup link is printed only to a person's own CLI sign-in, so { $sponsor } runs it there.
     .title = Person required
 
+personal-token-invalid = Send a valid token { $field }.
+personal-token-name-taken = That token name is already in use.
+personal-token-viewer-read-only = You can only read here, so your token can only read.
 control-approval-label-target = Target
 control-approval-label-person = Person
 control-approval-person = { $name } (@{ $username })

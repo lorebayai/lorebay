@@ -30,6 +30,7 @@ use super::task_leases::{
     record_flag_change, task_claim, task_episodes,
 };
 use super::task_links::queue_upstream_canceled;
+use super::task_state::record_goal_states;
 use super::tenants::namespace_name;
 use crate::StoredReason;
 use crate::entity::{
@@ -89,6 +90,10 @@ pub struct AgentDeparture {
 pub struct AgentDepartureKey {
     pub space_id: String,
     pub key: String,
+    /// The task's, request's or Goal's record ID.
+    // Stored removal facts name work by space and key alone.
+    #[serde(skip)]
+    pub id: String,
 }
 
 impl AgentDeparture {
@@ -245,10 +250,25 @@ pub async fn agent_departure_approval_values(
     approver: &Caller,
     input: &AgentDepartureInput,
 ) -> Result<Vec<crate::ApprovalValue>, AgentMembershipError> {
-    let effects = preview_agent_departure(write.transaction(), &approver.tenant_id, input).await?;
+    let lines = agent_departure_reading(write, approver, input, None).await?;
+    Ok(lines.into_iter().map(|line| line.value).collect())
+}
+
+/// `agent_departure_approval_values`, with what approving each line agrees to.
+/// `approval` is the request being read, which its own lines leave out.
+pub async fn agent_departure_reading(
+    write: &Write<'_>,
+    approver: &Caller,
+    input: &AgentDepartureInput,
+    approval: Option<Uuid>,
+) -> Result<Vec<crate::ReadingLine>, AgentMembershipError> {
+    let tenant = &approver.tenant_id;
+    // Settling due holds uses the same instant, so the counts cover what it reopens.
+    let now = write.pick_now().await?;
+    let effects = preview_departure(write.transaction(), tenant, input, (approval, now)).await?;
     let effects =
         readable_agent_departure_in(write.state(), write.transaction(), approver, effects).await?;
-    let summary = departure_approval_summary(&effects);
+    let mut lines = vec![effects_line(&effects)];
     let groups = departure_approval_groups(effects);
     let ids = groups
         .iter()
@@ -264,38 +284,41 @@ pub async fn agent_departure_approval_values(
             &write.state().settings().catalogs,
         )
         .await?;
-    let mut values = vec![
-        crate::ApprovalValue::builder()
-            .name(message!(messages, "request-agent-departure-label").english())
-            .value(summary.english())
-            .build(),
-    ];
     for (name, keys) in groups {
-        let named = keys
+        let (named, claims): (Vec<_>, Vec<_>) = keys
             .iter()
             .filter_map(|key| {
                 let space = spaces.get(&require_stored_id(&key.space_id).ok()?)?;
-                Some(
-                    message!(
-                        messages,
-                        "request-agent-departure-key",
-                        key = MessageValue::Text(key.key.clone()),
-                        space = MessageValue::Text(space.name.clone())
-                    )
-                    .english(),
-                )
+                let claim = (key.id.clone(), 1);
+                let named = message!(
+                    messages,
+                    "request-agent-departure-key",
+                    key = MessageValue::Text(key.key.clone()),
+                    space = MessageValue::Text(space.name.clone())
+                );
+                Some((named.english(), claim))
             })
-            .collect::<Vec<_>>();
+            .unzip();
         if !named.is_empty() {
-            values.push(
-                crate::ApprovalValue::builder()
-                    .name(name.english())
-                    .value(named.join(", "))
-                    .build(),
-            );
+            let named = named.join(", ");
+            lines.push(crate::ReadingLine::counted(name.english(), named, claims));
         }
     }
-    Ok(values)
+    Ok(lines)
+}
+
+fn effects_line(effects: &AgentDeparture) -> crate::ReadingLine {
+    let counts = [
+        ("", 1),
+        ("spaces", effects.spaces),
+        ("goals", effects.released_goals),
+        ("tasks", effects.working_tasks),
+        ("planned", effects.planned_assignments),
+        ("requests", effects.requests),
+    ];
+    let name = message!(messages, "request-agent-departure-label").english();
+    let summary = departure_approval_summary(effects).english();
+    crate::ReadingLine::counted(name, summary, counts)
 }
 
 fn departure_approval_summary(effects: &AgentDeparture) -> Message {
@@ -335,10 +358,11 @@ fn approval_count(value: u64) -> MessageValue {
     MessageValue::Count(i64::try_from(value).unwrap_or(i64::MAX))
 }
 
-fn departure_key(space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
+fn departure_key(id: Uuid, space: Uuid, kind: KeyKind, number: i64) -> AgentDepartureKey {
     AgentDepartureKey {
         space_id: space.to_string(),
         key: format_key(kind, number),
+        id: id.to_string(),
     }
 }
 
@@ -461,15 +485,24 @@ pub async fn preview_agent_departure(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
-    let mut departure = departure_rows(transaction, tenant, input, usize::MAX)
-        .await?
-        .effective_counts(transaction)
-        .await?;
+    let now = super::request_decide::live_database_now(transaction).await?;
+    preview_departure(transaction, tenant, input, (None, now)).await
+}
+
+pub(super) async fn preview_departure(
+    transaction: &DatabaseTransaction,
+    tenant: &str,
+    input: &AgentDepartureInput,
+    (approval, now): (Option<Uuid>, DateTime<Utc>),
+) -> Result<AgentDeparture, AgentMembershipError> {
+    let mut rows = departure_rows(transaction, tenant, input, usize::MAX).await?;
+    rows.requests.retain(|row| Some(row.id) != approval);
+    let mut departure = rows.effective_counts(transaction, now).await?;
     if disconnects(input) {
         let asker = OutsideAsker::Agent(require_stored_id(&input.agent_id)?);
-        let now = super::request_decide::live_database_now(transaction).await?;
         let outside = pending_outside_requests(transaction, tenant, asker, now).await?;
-        departure.requests += outside.len() as u64;
+        let others = outside.iter().filter(|row| Some(row.id) != approval);
+        departure.requests += others.count() as u64;
     }
     Ok(departure)
 }
@@ -672,37 +705,54 @@ async fn apply_departure_with_reasons(
         .as_deref()
         .map(require_stored_id)
         .transpose()?;
+    withdraw_departing_proposals(write, &requests, actor, input.now).await?;
+    withdraw_departure_requests(
+        write.transaction(),
+        &rows,
+        input,
+        actor,
+        (space_reasons, archive_reason),
+    )
+    .await?;
+    queue_departure_withdrawals(write, &rows, input)?;
+    finish_departure(write, tenant, input, (&rows, actor)).await?;
+    Ok(counts)
+}
+
+async fn withdraw_departing_proposals(
+    write: &mut Write<'_>,
+    requests: &[Uuid],
+    actor: Option<Uuid>,
+    now: i64,
+) -> Result<(), AgentMembershipError> {
     let proposals = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
-        .children(&requests)
-        .await?;
-    let unpublished = proposals
+        .children(requests)
+        .await?
         .into_iter()
-        .filter(|(proposal, _)| proposal.status == "pending" && proposal.action == "create")
-        .map(|(proposal, _)| proposal.knowledge_id)
+        .map(|(proposal, _)| proposal)
+        .filter(|proposal| proposal.status == "pending")
+        .collect::<Vec<_>>();
+    super::knowledge_files::end_proposal_files(write, &proposals, actor)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let unpublished = proposals
+        .iter()
+        .filter(|proposal| proposal.action == "create")
+        .map(|proposal| proposal.knowledge_id)
         .collect::<BTreeSet<_>>();
     KnowledgeRepository::builder()
         .connection(write.transaction())
         .build()
-        .release_unpublished(&unpublished.into_iter().collect::<Vec<_>>(), input.now)
+        .release_unpublished(&unpublished.into_iter().collect::<Vec<_>>(), now)
         .await?;
     KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
-        .withdraw_requests(&requests, actor, input.now)
+        .withdraw_requests(requests, actor, now)
         .await?;
-    withdraw_departure_requests(write, &rows, input, actor, (space_reasons, archive_reason))
-        .await?;
-    queue_departure_withdrawals(write, &rows, input)?;
-    end_memberships(write, tenant, input, &rows.members).await?;
-    if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
-        if input.cause != "agent_removed" {
-            record_agent_exits(write, tenant, &input.cause, &rows.members);
-        }
-        withdraw_departing_host_joins(write, tenant, &rows, input, actor).await?;
-    }
-    Ok(counts)
+    Ok(())
 }
 
 async fn withdraw_departing_host_joins(
@@ -885,7 +935,7 @@ fn pending_attachment_survives(
 }
 
 async fn withdraw_departure_requests(
-    write: &mut Write<'_>,
+    transaction: &DatabaseTransaction,
     rows: &DepartureRows,
     input: &AgentDepartureInput,
     actor: Option<Uuid>,
@@ -906,20 +956,11 @@ async fn withdraw_departure_requests(
         groups.entry(reason).or_default().push(row.id);
     }
     let requests = PersonRequestRepository::builder()
-        .connection(write.transaction())
+        .connection(transaction)
         .build();
     requests
         .withdraw_with_reasons(&groups, actor, input.now, &input.cause)
         .await?;
-    let goals = rows
-        .requests
-        .iter()
-        .filter(|row| row.kind == "blocked_goal")
-        .filter_map(|row| row.goal_id)
-        .collect::<Vec<_>>();
-    super::goals::refresh_reopened_many(write, &goals)
-        .await
-        .map_err(anyhow::Error::from)?;
     Ok(())
 }
 
@@ -1390,16 +1431,16 @@ pub async fn preview_sponsored_agent_departure(
         .into_iter()
         .filter_map(|row| row.agent_id)
         .collect::<BTreeSet<_>>();
-    departure_rows_for(
+    let rows = departure_rows_for(
         transaction,
         tenant,
         &agents.into_iter().collect::<Vec<_>>(),
         scope,
         usize::MAX,
     )
-    .await?
-    .effective_counts(transaction)
-    .await
+    .await?;
+    let now = super::request_decide::live_database_now(transaction).await?;
+    rows.effective_counts(transaction, now).await
 }
 
 pub async fn remove_agent(
@@ -1466,6 +1507,7 @@ impl From<AgentMembershipError> for RemoveAgentStep {
     }
 }
 
+/// Removes a sponsored agent from a space; removing another sponsor's agent requires `manage_agents`.
 pub async fn remove_agent_for_sponsor(
     state: &LibraryState,
     caller: &Caller,
@@ -1676,6 +1718,11 @@ impl SpaceDeparture {
         })
     }
 
+    /// An approval read before it archives is answered by the click, not withdrawn by it.
+    pub fn leave_out(&mut self, approval: Uuid) {
+        self.rows.requests.retain(|row| row.id != approval);
+    }
+
     pub async fn lock(
         &mut self,
         tx: &DatabaseTransaction,
@@ -1815,13 +1862,8 @@ impl SpaceDeparture {
         {
             super::task_leases::reconcile_request(write, row).await?;
         }
+        let waited = self.rows.goal_ids(write.transaction()).await?;
         self.rows.requests.retain(|row| row.status == "pending");
-        let waited: Vec<_> = self
-            .rows
-            .requests
-            .iter()
-            .filter_map(|row| row.goal_id)
-            .collect();
         let input = AgentDepartureInput {
             agent_id: String::new(),
             space_id: Some(self.space.to_string()),
@@ -1954,8 +1996,8 @@ impl DepartureRows {
     async fn effective_counts(
         mut self,
         transaction: &DatabaseTransaction,
+        now: DateTime<Utc>,
     ) -> Result<AgentDeparture, AgentMembershipError> {
-        let now = super::request_decide::live_database_now(transaction).await?;
         let pending = PersonRequestRepository::builder()
             .connection(transaction)
             .build()
@@ -1982,7 +2024,7 @@ impl DepartureRows {
                 .tasks
                 .iter()
                 .filter(|row| !self.returns(row) && sponsors.contains(&task_sponsor(row)))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.id, row.space_id, KeyKind::Task, row.number))
                 .collect(),
             spaces: self
                 .members
@@ -1994,27 +2036,27 @@ impl DepartureRows {
                 .tasks
                 .iter()
                 .filter(|row| !self.returns(row))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.id, row.space_id, KeyKind::Task, row.number))
                 .collect(),
             returned_task_keys: self
                 .tasks
                 .iter()
                 .filter(|row| self.returns(row))
-                .map(|row| departure_key(row.space_id, KeyKind::Task, row.number))
+                .map(|row| departure_key(row.id, row.space_id, KeyKind::Task, row.number))
                 .collect(),
             withdrawn_request_keys: self
                 .requests
                 .iter()
                 .filter_map(|row| {
-                    row.space_id
-                        .zip(row.number)
-                        .map(|(space, number)| departure_key(space, KeyKind::Request, number))
+                    row.space_id.zip(row.number).map(|(space, number)| {
+                        departure_key(row.id, space, KeyKind::Request, number)
+                    })
                 })
                 .collect(),
             released_goal_keys: self
                 .pursued_goals
                 .iter()
-                .map(|goal| departure_key(goal.space_id, KeyKind::Goal, goal.number))
+                .map(|goal| departure_key(goal.id, goal.space_id, KeyKind::Goal, goal.number))
                 .collect(),
             ..AgentDeparture::default()
         }
@@ -2139,6 +2181,7 @@ async fn end_tasks(
     let repo = TaskRepository::builder().connection(transaction).build();
     let mut returned = BTreeMap::<_, Vec<_>>::new();
     let mut canceled = BTreeMap::<_, Vec<_>>::new();
+    let mut canceled_rows = Vec::new();
     for task in &rows.tasks {
         let reason = archive_reason
             .filter(|_| task.holder.is_some())
@@ -2148,12 +2191,16 @@ async fn end_tasks(
         let groups = if rows.returns(task) {
             &mut returned
         } else {
+            let mut canceled_row = task.clone();
+            canceled_row.state = "canceled".into();
+            canceled_rows.push(canceled_row);
             &mut canceled
         };
         groups.entry(reason).or_default().push(task.id);
     }
     repo.end_departed_tasks(&canceled, model.clone(), false)
         .await?;
+    record_goal_states(transaction, &canceled_rows, now).await?;
     model.state = Set("planned".into());
     model.ended_at = Set(None);
     repo.end_departed_tasks(&returned, model, true).await?;
@@ -2446,7 +2493,7 @@ async fn wake_health(write: &Write<'_>, goals: &[Uuid], now: DateTime<Utc>) -> R
         .await
 }
 
-/// Locks the goals of planned tasks, pursuits, requests and `owned` in one ID-ordered pass.
+/// Locks every affected goal in one ID-ordered pass.
 async fn lock_departure_goals(
     transaction: &DatabaseTransaction,
     tasks: &[space_task::Model],
@@ -2454,18 +2501,11 @@ async fn lock_departure_goals(
     requests: &[space_person_request::Model],
     owned: &[Uuid],
 ) -> Result<Vec<space_goal::Model>, DbErr> {
-    let goal_ids = tasks
-        .iter()
-        .filter(|task| task.planner_person_id.is_some())
-        .filter_map(|task| task.goal_id)
-        .chain(pursuits.iter().map(|row| row.goal_id))
-        .chain(requests.iter().filter_map(|row| row.goal_id))
-        .chain(owned.iter().copied())
-        .collect::<BTreeSet<_>>();
+    let goal_ids = departure_goal_ids(transaction, tasks, pursuits, requests, owned).await?;
     GoalRepository::builder()
         .connection(transaction)
         .build()
-        .lock_by_ids(&goal_ids.into_iter().collect::<Vec<_>>())
+        .lock_by_ids(&goal_ids)
         .await
 }
 
@@ -3189,7 +3229,7 @@ pub(crate) async fn preview_sponsored_agent_departures(
     write: &Write<'_>,
     tenant: &str,
     person: &str,
-    (space, membership): (Uuid, AgentMembershipEffect),
+    (space, membership, approval): (Uuid, AgentMembershipEffect, Option<Uuid>),
     now: DateTime<Utc>,
 ) -> Result<(Vec<crate::AgentRemovalPreview>, BTreeSet<Uuid>), AgentMembershipError> {
     let transaction = write.transaction();
@@ -3202,7 +3242,7 @@ pub(crate) async fn preview_sponsored_agent_departures(
         // An agent waiting to join isn't made a Viewer, and its join request stays open.
         members.retain(|row| row.state == "active");
     }
-    let rows = departure_rows_for(
+    let mut rows = departure_rows_for(
         transaction,
         tenant,
         &agents,
@@ -3210,6 +3250,7 @@ pub(crate) async fn preview_sponsored_agent_departures(
         write.state().settings().core.texts.reason,
     )
     .await?;
+    rows.requests.retain(|row| Some(row.id) != approval);
     let withdrawn = super::request_decide::effectively_pending_ids(
         write.state(),
         transaction,
@@ -3253,7 +3294,7 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     state: &LibraryState,
     transaction: &DatabaseTransaction,
     (tenant, person, viewer): (&str, &str, &str),
-    now: DateTime<Utc>,
+    (approval, now): (Option<Uuid>, DateTime<Utc>),
 ) -> anyhow::Result<SponsoredDeparturePreview> {
     let members = sponsored_members(transaction, tenant, person, None).await?;
     let mut previews = agent_removal_previews(&members);
@@ -3266,7 +3307,7 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
     if agents.is_empty() {
         return Ok(SponsoredDeparturePreview::default());
     }
-    let rows = departure_rows_for(
+    let mut rows = departure_rows_for(
         transaction,
         tenant,
         &agents,
@@ -3274,6 +3315,7 @@ pub(crate) async fn preview_org_sponsored_agent_departures(
         state.settings().core.texts.reason,
     )
     .await?;
+    rows.requests.retain(|row| Some(row.id) != approval);
     let tasks = departure_task_agents(&rows, &agents);
     let visible = sponsored_visible_spaces(transaction, &rows, viewer).await?;
     let mut preview = SponsoredDeparturePreview {
@@ -3633,4 +3675,65 @@ pub(super) async fn apply_agent_removal(
     );
     write.record_departure(&effects)?;
     Ok(effects)
+}
+
+async fn departure_goal_ids(
+    transaction: &DatabaseTransaction,
+    tasks: &[space_task::Model],
+    pursuits: &[space_goal_pursuit::Model],
+    requests: &[space_person_request::Model],
+    owned: &[Uuid],
+) -> Result<Vec<Uuid>, DbErr> {
+    let request_tasks = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(
+            &requests
+                .iter()
+                .filter_map(|r| r.from_task_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    Ok(tasks
+        .iter()
+        .chain(&request_tasks)
+        .filter_map(|t| t.goal_id)
+        .chain(pursuits.iter().map(|p| p.goal_id))
+        .chain(requests.iter().filter_map(|r| r.goal_id))
+        .chain(owned.iter().copied())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect())
+}
+
+async fn finish_departure(
+    write: &mut Write<'_>,
+    tenant: &str,
+    input: &AgentDepartureInput,
+    (rows, actor): (&DepartureRows, Option<Uuid>),
+) -> Result<(), AgentMembershipError> {
+    end_memberships(write, tenant, input, &rows.members).await?;
+    if input.membership == AgentMembershipEffect::Remove && !rows.members.is_empty() {
+        if input.cause != "agent_removed" {
+            record_agent_exits(write, tenant, &input.cause, &rows.members);
+        }
+        withdraw_departing_host_joins(write, tenant, rows, input, actor).await?;
+    }
+    let goals = if input.cause == "space_archived" {
+        rows.requests
+            .iter()
+            .filter(|row| row.kind == "blocked_goal")
+            .filter_map(|row| row.goal_id)
+            .collect()
+    } else {
+        rows.goal_ids(write.transaction()).await?
+    };
+    super::goals::refresh_goals(write, &goals).await?;
+    Ok(())
+}
+
+impl DepartureRows {
+    async fn goal_ids(&self, tx: &DatabaseTransaction) -> Result<Vec<Uuid>, DbErr> {
+        departure_goal_ids(tx, &self.tasks, &self.pursuits, &self.requests, &[]).await
+    }
 }

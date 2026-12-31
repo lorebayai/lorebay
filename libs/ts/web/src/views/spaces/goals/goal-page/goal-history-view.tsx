@@ -78,8 +78,8 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     return (
       <div
         className={css.page}
-        data-page-column="wide"
         data-loading=""
+        data-phone-header-pending={props.phone ? "" : undefined}
         aria-busy="true"
         role="status"
         aria-label={t("web.goalPages.history.loadingLabel")}
@@ -166,6 +166,11 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
         <q>{chapter.title}</q>
       </Button>
       <p>
+        {chapter.hasFailure && (
+          <strong className={css.failedLabel}>
+            {t("web.goalPages.history.failed")} ·{" "}
+          </strong>
+        )}
         {chapter.dates} · {chapter.summary}
       </p>
       {chapter.id === props.selection && (
@@ -225,8 +230,8 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
     params: { key: goalKey },
   });
   return (
-    <div className={css.page} data-page-column="wide">
-      {props.phone && goalHref && (
+    <div className={css.page} data-phone-header={props.phone ? "" : undefined}>
+      {goalHref && (
         <Button
           className={css.back}
           variant="ghost"
@@ -234,7 +239,7 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
           leadingIcon={ArrowLeft}
           render={<a href={goalHref} />}
         >
-          {t("web.goalPages.history.goal")}
+          {props.title}
         </Button>
       )}
       <PageHeader

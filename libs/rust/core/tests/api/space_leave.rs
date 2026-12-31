@@ -2,12 +2,15 @@ use std::collections::BTreeMap;
 
 use anyhow::Context as _;
 use lorebay_core::{
-    AskQuestion, Caller, Event, LeaveRecipients, MEMBER_LEFT, NewSpace, OrgRole,
-    RemovalConfirmation, SpaceAccessError, SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole,
-    TenantKind, add_space_member, archive_space, ask_question, change_space_hold,
-    create_space_as_owner, get_goal, leave_space, read_departure_notice, read_person_request,
-    read_space, set_goal,
+    AskQuestion, Caller, Event, LeaveRecipients, LibraryState, MEMBER_LEFT, MemberRemovalPreview,
+    NewSpace, OfferTask, OrgRole, PersonRequestStatus, RemovalConfirmation, SpaceAccessError,
+    SpaceAdders, SpaceChanges, SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole,
+    SpaceVisibility, TenantKind, add_space_member, archive_space, ask_question, change_space,
+    change_space_hold, change_space_member_role_in, create_space_as_owner, get_goal, join_space_in,
+    leave_space, offer_task, read_departure_notice, read_person_request, read_space,
+    remove_space_member_in, set_goal,
 };
+use lorebay_types::Secret;
 use uuid::Uuid;
 
 use super::goals;
@@ -259,4 +262,211 @@ async fn other_org(fixture: &Fixture) -> anyhow::Result<()> {
     .unwrap_err();
     assert_eq!(error.code(), "not_found.generic");
     Ok(())
+}
+
+#[tokio::test]
+async fn leave_preview_counts_withdrawn_offers_and_updates_for_recipient() {
+    with_postgres(async |fixture| withdrawn_offer_preview(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| withdrawn_offer_preview(fixture).await.unwrap()).await;
+}
+
+async fn leave_preview_for(
+    state: &LibraryState,
+    caller: &Caller,
+    requests: Option<&str>,
+) -> anyhow::Result<MemberRemovalPreview> {
+    let recipients = LeaveRecipients {
+        goals: BTreeMap::new(),
+        requests: requests.map(str::to_owned),
+    };
+    let mode = RemovalConfirmation::Preview;
+    let Err(SpaceMemberError::ConfirmLeavePreview(preview)) =
+        leave_space(state, caller, SPACE, &recipients, mode).await
+    else {
+        anyhow::bail!("expected leave preview");
+    };
+    Ok(*preview)
+}
+
+async fn withdrawn_offer_preview(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = add_member(fixture, "bob", SpaceRole::Admin).await;
+    let carol = add_member(fixture, "carol", SpaceRole::Admin).await;
+    let task = fixture.task("Hand over").await;
+    let state = &fixture.state;
+    let offer = OfferTask::builder()
+        .task_id(Secret::from(task.task_id.expose().to_owned()))
+        .to(bob.person_id().to_owned())
+        .note(None)
+        .build();
+    let offered = state
+        .run_write(async |w| offer_task(w, &fixture.agent, SPACE, offer).await)
+        .await?;
+    let req_id = offered.request.details.id;
+
+    let default_preview = leave_preview_for(state, &bob, None).await?;
+    assert_eq!(default_preview.requests_withdrawn, 1);
+    assert!(default_preview.requests.is_empty());
+    let to_admin = leave_preview_for(state, &bob, Some("carol")).await?;
+    assert_eq!(to_admin.requests_withdrawn, 0);
+    assert_eq!(to_admin.requests[0].recipient.id, carol.person_id());
+    let self_removal = state
+        .run_write(async |write| {
+            remove_space_member_in(
+                write,
+                &bob,
+                SPACE,
+                ("bob", None),
+                (RemovalConfirmation::Preview, Some("carol")),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    let SpaceMemberError::ConfirmPreview(preview) = self_removal else {
+        anyhow::bail!("expected self-removal preview, got {self_removal}");
+    };
+    assert_eq!(preview.requests_withdrawn, to_admin.requests_withdrawn);
+    assert_eq!(preview.requests[0].recipient.id, carol.person_id());
+    assert_eq!(preview.requests[0].count, to_admin.requests[0].count);
+    let to_asker = leave_preview_for(state, &bob, Some("alice")).await?;
+    assert_eq!(to_asker.requests_withdrawn, 1);
+
+    let none = LeaveRecipients::default();
+    leave_space(state, &bob, SPACE, &none, RemovalConfirmation::Confirmed).await?;
+    let after = read_person_request(state, &fixture.person, SPACE, &req_id).await?;
+    assert_eq!(after.details.status, PersonRequestStatus::Withdrawn);
+    let cause = after.details.cause.as_deref();
+    assert_eq!(cause, Some("offerer_is_next_owner"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn lowered_role_holds_when_person_joins_again() {
+    with_postgres(async |fixture| lowered_rejoin(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lowered_rejoin(fixture).await.unwrap()).await;
+}
+
+async fn lowered_rejoin(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = lowered_member(fixture).await?;
+    leave_space(
+        &fixture.state,
+        &bob,
+        SPACE,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let joined = fixture
+        .state
+        .run_write(async |write| join_space_in(write, &bob, SPACE).await)
+        .await?;
+    assert_eq!(joined.role, SpaceRole::Viewer);
+    assert_eq!(
+        read_space(&fixture.state, &bob, SPACE).await?.role,
+        SpaceRole::Viewer
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn lowered_role_caps_contributor_adding_back() {
+    with_postgres(async |fixture| lowered_addition(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lowered_addition(fixture).await.unwrap()).await;
+}
+
+async fn lowered_addition(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = lowered_member(fixture).await?;
+    let carol = add_member(fixture, "carol", SpaceRole::Contributor).await;
+    leave_space(
+        &fixture.state,
+        &bob,
+        SPACE,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let added =
+        add_space_member(&fixture.state, &carol, SPACE, "bob", SpaceRole::Contributor).await?;
+    assert_eq!(added.member.role, SpaceRole::Viewer);
+    assert_eq!(
+        read_space(&fixture.state, &bob, SPACE).await?.role,
+        SpaceRole::Viewer
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn lead_role_change_ends_lowered_role() {
+    with_postgres(async |fixture| lead_raises_role(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lead_raises_role(fixture).await.unwrap()).await;
+}
+
+async fn lead_raises_role(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = lowered_member(fixture).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_space_member_role_in(
+                write,
+                &fixture.person,
+                SPACE,
+                ("bob", None),
+                (SpaceRole::Contributor, false),
+            )
+            .await
+        })
+        .await?;
+    leave_space(
+        &fixture.state,
+        &bob,
+        SPACE,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let joined = fixture
+        .state
+        .run_write(async |write| join_space_in(write, &bob, SPACE).await)
+        .await?;
+    assert_eq!(joined.role, SpaceRole::Contributor);
+    assert_eq!(
+        read_space(&fixture.state, &bob, SPACE).await?.role,
+        SpaceRole::Contributor
+    );
+    Ok(())
+}
+
+async fn lowered_member(fixture: &Fixture) -> anyhow::Result<Caller> {
+    fixture.space().await;
+    let changes = SpaceChanges::with_access(
+        None,
+        None,
+        None,
+        (None, None),
+        (
+            Some(SpaceVisibility::Open),
+            Some(SpaceRole::Contributor),
+            Some(SpaceAdders::Contributors),
+        ),
+    )?;
+    fixture
+        .state
+        .run_write(async |write| change_space(write, &fixture.person, SPACE, changes).await)
+        .await?;
+    let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_space_member_role_in(
+                write,
+                &fixture.person,
+                SPACE,
+                ("bob", None),
+                (SpaceRole::Viewer, true),
+            )
+            .await
+        })
+        .await?;
+    Ok(bob)
 }

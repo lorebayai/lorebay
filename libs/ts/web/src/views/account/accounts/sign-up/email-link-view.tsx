@@ -67,9 +67,52 @@ export function EmailSentView({
 
   return (
     <AccountFocused
+      align="center"
       title={title}
       trust={<Seal pose="email-sent" size="moment" />}
       description={children}
+      actionLayout="stack"
+      primaryAction={
+        resend ? (
+          resend.status === "sent" ? (
+            <span className={styles.sent}>
+              <Icon icon={Check} />
+              {t("web.account.emailLink.sentAgain")}
+            </span>
+          ) : (
+            <Button
+              id={resendId}
+              size="lg"
+              variant="secondary"
+              type={resend.form ? "submit" : "button"}
+              form={resend.form}
+              loading={resend.status === "sending"}
+              loadingLabel={t("web.account.emailLink.sending")}
+              disabled={resend.disabled || resend.status === "sending"}
+              focusableWhenDisabled={checking}
+              onClick={
+                resend.form
+                  ? undefined
+                  : () => {
+                      if (!holdForChallenge(challenge)) resend.onResend();
+                    }
+              }
+            >
+              {checking
+                ? t("web.account.emailLink.checking")
+                : t("web.account.emailLink.sendItAgain")}
+            </Button>
+          )
+        ) : undefined
+      }
+      footer={
+        before || after ? (
+          <div className={styles.lines}>
+            {before}
+            {after}
+          </div>
+        ) : undefined
+      }
       status={
         resend?.status === "sent"
           ? t("web.account.emailLink.sentAgain")
@@ -87,39 +130,10 @@ export function EmailSentView({
           next: resendId,
         })}
       />
-      {(resend || before || after) && (
+      {(challengeField || (resend && challenge)) && (
         <div className={styles.lines}>
           {challengeField}
-          {resend && <ChallengeStatus challenge={challenge} />}
-          {before}
-          {resend && (
-            <p>
-              {t("web.account.emailLink.nothingCame")}{" "}
-              {resend.status === "sent" ? (
-                <span className={styles.sent}>
-                  <Icon icon={Check} />
-                  {t("web.account.emailLink.sentAgain")}
-                </span>
-              ) : (
-                <AccountLink
-                  id={resendId}
-                  onClick={() => {
-                    if (!holdForChallenge(challenge)) resend.onResend();
-                  }}
-                  form={resend.form}
-                  disabled={resend.disabled || resend.status === "sending"}
-                  waiting={checking}
-                >
-                  {resend.status === "sending"
-                    ? t("web.account.emailLink.sending")
-                    : checking
-                      ? t("web.account.emailLink.checking")
-                      : t("web.account.emailLink.sendItAgain")}
-                </AccountLink>
-              )}
-            </p>
-          )}
-          {after}
+          {resend && challenge && <ChallengeStatus challenge={challenge} />}
         </div>
       )}
     </AccountFocused>
@@ -152,6 +166,8 @@ export type SignUpEmailSentViewProps = {
   notice?: AccountNotice;
   /** The names of the sign-in providers to try when nothing arrives. */
   providers?: readonly string[];
+  signInHref?: string;
+  onSignIn?: () => void;
 };
 
 export function SignUpEmailSentView({
@@ -161,6 +177,8 @@ export function SignUpEmailSentView({
   resend,
   notice,
   providers = [],
+  signInHref,
+  onSignIn,
 }: SignUpEmailSentViewProps) {
   const t = useTranslations();
   const format = useFormats();
@@ -170,17 +188,28 @@ export function SignUpEmailSentView({
       resend={resend}
       notice={notice}
       after={
-        providers.length > 0 && (
-          <p>
-            {t.rich("web.account.emailLink.tryProviders", {
-              providers: () =>
-                format.list(
-                  providers.map((name, index) => <bdi key={index}>{name}</bdi>),
-                  "or",
-                ),
-            })}
-          </p>
-        )
+        <>
+          {(signInHref || onSignIn) && (
+            <p>
+              <AccountLink href={signInHref} onClick={onSignIn}>
+                {t("web.account.forgotPassword.backToSignIn")}
+              </AccountLink>
+            </p>
+          )}
+          {providers.length > 0 && (
+            <p>
+              {t.rich("web.account.emailLink.tryProviders", {
+                providers: () =>
+                  format.list(
+                    providers.map((name, index) => (
+                      <bdi key={index}>{name}</bdi>
+                    )),
+                    "or",
+                  ),
+              })}
+            </p>
+          )}
+        </>
       }
       before={
         (onChangeEmail || changeEmailForm) && (
@@ -203,6 +232,8 @@ export function SignUpEmailSentView({
 
 export type SignInConfirmationSentViewProps = {
   email: string;
+  signInHref?: string;
+  onSignIn?: () => void;
 } & Pick<
   EmailSentViewProps,
   "resend" | "challenge" | "challengeField" | "notice"
@@ -210,11 +241,25 @@ export type SignInConfirmationSentViewProps = {
 
 export function SignInConfirmationSentView({
   email,
+  signInHref,
+  onSignIn,
   ...props
 }: SignInConfirmationSentViewProps) {
   const t = useTranslations();
   return (
-    <EmailSentView {...props} title={t("web.account.emailLink.checkYourEmail")}>
+    <EmailSentView
+      {...props}
+      title={t("web.account.emailLink.checkYourEmail")}
+      after={
+        (signInHref || onSignIn) && (
+          <p>
+            <AccountLink href={signInHref} onClick={onSignIn}>
+              {t("web.account.forgotPassword.backToSignIn")}
+            </AccountLink>
+          </p>
+        )
+      }
+    >
       <ReceiptAddress email={email} />
     </EmailSentView>
   );
@@ -373,14 +418,22 @@ export function ConfirmEmailLinkView({
   );
 }
 
-export type EmailChangeConfirmedViewProps = { confirmBoth?: boolean };
+export type EmailChangeConfirmedViewProps = {
+  confirmBoth?: boolean;
+  continueHref?: string;
+  /** Chooses "Profile" when signed in, and "Sign in" otherwise. */
+  signedIn?: boolean;
+};
 
 export function EmailChangeConfirmedView({
   confirmBoth,
+  continueHref,
+  signedIn,
 }: EmailChangeConfirmedViewProps = {}) {
   const t = useTranslations();
   return (
     <AccountFocused
+      align="center"
       title={t(
         confirmBoth
           ? "web.account.emailLink.confirmEmailChangeTitle"
@@ -395,6 +448,25 @@ export function EmailChangeConfirmedView({
               : "web.account.emailLink.newEmailSaved",
           )}
         </FocusedPageLead>
+      }
+      footer={
+        continueHref ? (
+          <div
+            className={[styles.lines, styles.confirmedLink]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            <p>
+              <AccountLink href={continueHref}>
+                {t(
+                  signedIn
+                    ? "web.account.emailLink.profile"
+                    : "web.account.emailLink.signIn",
+                )}
+              </AccountLink>
+            </p>
+          </div>
+        ) : undefined
       }
     />
   );
@@ -426,11 +498,15 @@ export function ExpiredEmailLinkView({
   ].filter(Boolean) as string[];
   const [label, target] = continueHref
     ? [t("web.account.emailLink.continue"), continueHref]
-    : signInHref
-      ? [t("web.account.emailLink.signIn"), signInHref]
-      : [t("web.account.emailLink.sendNewLink"), href];
+    : href || onSendNewLink
+      ? [t("web.account.emailLink.sendNewLink"), href]
+      : [t("web.account.emailLink.signIn"), signInHref];
+  const secondarySignIn =
+    !continueHref && (href || onSendNewLink) && signInHref;
   return (
     <AccountFocused
+      align="center"
+      trust={<Seal pose="not-found" size="moment" />}
       title={t("web.account.emailLink.expiredTitle")}
       titleSize="section"
       description={
@@ -447,6 +523,13 @@ export function ExpiredEmailLinkView({
           >
             {label}
           </Button>
+        )
+      }
+      secondaryAction={
+        secondarySignIn && (
+          <AccountLink href={secondarySignIn}>
+            {t("web.account.forgotPassword.backToSignIn")}
+          </AccountLink>
         )
       }
     />
@@ -480,6 +563,8 @@ export function SignUpUnfinishedView({
   const href = forgotPasswordHref ?? signInHref;
   return (
     <AccountFocused
+      align="center"
+      trust={<Seal pose="not-found" size="moment" />}
       title={t("web.account.emailLink.unfinishedTitle")}
       titleSize="section"
       description={

@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::mem::take;
 use std::time::Duration;
 
 use rmcp::model::{JsonObject, Tool};
@@ -50,10 +51,10 @@ pub(crate) struct Arguments {
 }
 
 impl Arguments {
-    pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
+    pub fn ask_input_with_goal<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
         let mut values = self.values.clone();
         values.remove("space_id");
-        values.remove("goal_id");
+        values.remove("request_id");
         values.remove("idempotency_key");
         values.remove("agent_id");
         values.remove("session_id");
@@ -87,6 +88,45 @@ impl Arguments {
         serde_json::from_value(Value::Object(values)).map_err(|error| {
             ToolError::validation_field("arguments", "invalid", &error.to_string())
         })
+    }
+
+    pub fn ask_input<T: DeserializeOwned>(&self) -> Result<T, ToolError> {
+        let mut arguments = self.clone();
+        arguments.values.remove("goal_id");
+        arguments.ask_input_with_goal()
+    }
+
+    pub fn approval_input(&self) -> Result<lorebay_core::AskApproval, ToolError> {
+        let goal = self
+            .values
+            .get("goal_id")
+            .map(|value| parse_goal_id(value, false))
+            .transpose()?;
+        let mut input: lorebay_core::AskApproval = self.ask_input()?;
+        input.goal = goal;
+        Ok(input)
+    }
+
+    pub fn goal_revision_fields(&self) -> Result<lorebay_core::ProposedGoalFields, ToolError> {
+        let mut value = self.ask_input::<Value>()?;
+        if let Some(fields) = value.as_object_mut() {
+            for name in [
+                "rationale",
+                "proposal_id",
+                "path",
+                "name",
+                "summary",
+                "content",
+                "rule",
+            ] {
+                fields.remove(name);
+            }
+        }
+        let mut fields = serde_json::from_value(value).map_err(|error| {
+            ToolError::validation_field("arguments", "invalid", &error.to_string())
+        })?;
+        goal_field_ids(&mut fields);
+        Ok(fields)
     }
 
     pub fn parse(
@@ -145,6 +185,52 @@ impl Arguments {
             .build()
     }
 
+    pub fn suggestion(&self) -> Result<lorebay_core::SuggestTaskInput, ToolError> {
+        let words = self.string("words")?;
+        let on: Vec<lorebay_core::SuggestionAnchorInput> = self
+            .values
+            .get("on")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| ToolError::validation_field("on", "invalid", &error.to_string()))?
+            .unwrap_or_default();
+        if on.iter().any(|anchor| {
+            Uuid::parse_str(&anchor.record).is_err()
+                && lorebay_core::decode_task_id(&anchor.record).is_none()
+        }) {
+            return Err(ToolError::validation_field(
+                "on",
+                "invalid",
+                "Pass record IDs, not keys.",
+            ));
+        }
+        Ok(lorebay_core::SuggestTaskInput { words, on })
+    }
+
+    pub fn goal_suggestion(&self) -> Result<lorebay_core::SuggestTaskInput, ToolError> {
+        let words = self.string("words")?;
+        let on: Vec<lorebay_core::SuggestionAnchorInput> = self
+            .values
+            .get("on")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|error| ToolError::validation_field("on", "invalid", &error.to_string()))?
+            .unwrap_or_default();
+        if on
+            .iter()
+            .any(|anchor| !is_goal_anchor_id_or_key(&anchor.record))
+        {
+            return Err(ToolError::validation_field(
+                "on",
+                "invalid",
+                "Pass record IDs, or M<n> / D-<n> keys.",
+            ));
+        }
+        Ok(lorebay_core::SuggestTaskInput { words, on })
+    }
+
     pub fn string(&self, name: &str) -> Result<String, ToolError> {
         self.values
             .get(name)
@@ -182,6 +268,12 @@ impl Arguments {
             ));
         }
         Ok(id)
+    }
+
+    pub fn goal_id(&self) -> Result<String, ToolError> {
+        let id = self.string("goal_id")?;
+        refuse_goal_key(&id)?;
+        Ok(id_only(id))
     }
 
     pub fn page(&self) -> Result<PageOptions, ToolError> {
@@ -1296,6 +1388,9 @@ fn object_matches(value: &Value, schema: &Value) -> bool {
 }
 
 fn integer_error(name: &str, value: &Value, schema: &Value, nullable: bool) -> Option<String> {
+    if !schema_types(schema).0.contains(&"integer") {
+        return None;
+    }
     let minimum = schema["minimum"].as_i64();
     let maximum = schema["maximum"].as_i64();
     if minimum.is_none() && maximum.is_none() {
@@ -1335,6 +1430,15 @@ pub(crate) fn id_only(value: String) -> String {
         value
     } else {
         String::new()
+    }
+}
+
+pub(crate) fn goal_field_ids(fields: &mut lorebay_core::ProposedGoalFields) {
+    for check in &mut fields.checks {
+        check.decider = check.decider.take().map(id_only);
+    }
+    if let Some(gate) = &mut fields.gate {
+        gate.person = id_only(take(&mut gate.person));
     }
 }
 
@@ -1499,6 +1603,7 @@ pub(crate) fn parse_goal_id(value: &Value, allow_unfiled: bool) -> Result<String
     if allow_unfiled && raw == "unfiled" {
         return Ok(raw.to_owned());
     }
+    refuse_goal_key(raw)?;
     if canonical_uuid(raw).is_none() {
         return Err(ToolError::validation_field(
             "goal_id",
@@ -1509,6 +1614,38 @@ pub(crate) fn parse_goal_id(value: &Value, allow_unfiled: bool) -> Result<String
     Ok(raw.to_owned())
 }
 
+/// A goal's key would otherwise read as a goal that doesn't exist.
+fn refuse_goal_key(value: &str) -> Result<(), ToolError> {
+    let is_key = value.strip_prefix("G-").is_some_and(|number| {
+        number
+            .parse::<u64>()
+            .is_ok_and(|parsed| parsed > 0 && parsed.to_string() == number)
+    });
+    if !is_key {
+        return Ok(());
+    }
+    Err(ToolError::validation_field(
+        "goal_id",
+        "invalid",
+        &format!(
+            "`goal_id` was given \"{value}\", a goal's key. Pass the goal's ID, which list_goals gives."
+        ),
+    ))
+}
+
 fn optional_field(object: &JsonObject, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn is_goal_anchor_id_or_key(raw: &str) -> bool {
+    canonical_uuid(raw).is_some()
+        || lorebay_core::decode_task_id(raw).is_some()
+        || raw
+            .strip_prefix('M')
+            .and_then(|rest| rest.parse::<i64>().ok())
+            .is_some_and(|n| n >= 1)
+        || raw
+            .strip_prefix("D-")
+            .and_then(|rest| rest.parse::<i64>().ok())
+            .is_some_and(|n| n >= 1)
 }

@@ -489,6 +489,7 @@ export const deletionRefusalOrg = z.object({
   id: z.string().min(1),
   slug: z.string().min(1),
   name: z.string().min(1),
+  only_member: z.boolean().optional(),
 });
 
 export const accountDeletionPreviewItem = z.union([
@@ -533,6 +534,40 @@ export const accountDeletionPreviewItem = z.union([
             space_id: z.string().nullable(),
             space_name: z.string().nullable(),
             count: z.number().int().nonnegative(),
+          }),
+        )
+        .optional(),
+      passing_goals: z
+        .array(
+          z.object({
+            space_id: z.string(),
+            space_name: z.string(),
+            goal_id: z.string(),
+            key: z.string(),
+            title: z.string(),
+            recipient: z.object({
+              id: z.string(),
+              username: z.string(),
+              name: z.string(),
+            }),
+          }),
+        )
+        .optional(),
+      space_owners: z
+        .array(
+          z.object({
+            space_id: z.string(),
+            space_name: z.string(),
+            private: z.boolean().optional(),
+            gains_access: z.boolean().optional(),
+            gaining_owner_ids: z.array(z.string()).optional(),
+            owners: z.array(
+              z.object({
+                id: z.string(),
+                username: z.string(),
+                name: z.string(),
+              }),
+            ),
           }),
         )
         .optional(),

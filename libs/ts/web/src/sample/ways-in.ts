@@ -5,8 +5,8 @@ import { connectorCopy } from "../tables/connector";
 import type {
   ConsentRequest,
   ConsentTool,
+  OrgOption,
 } from "../views/agents/joining/consent-view";
-import type { OrgOption } from "../views/agents/joining/org-pick";
 
 export const sampleBases = {
   web: "https://lorebay.example.com",
@@ -236,6 +236,7 @@ export const consentTools = {
     name: "Codex",
     mark: "codex",
     verified: true,
+    strength: "verified",
     returnsTo: { kind: "web", domain: "openai.com" },
     terms: {
       vendor: "Codex",
@@ -246,6 +247,7 @@ export const consentTools = {
     name: "Claude Code",
     mark: "claude-code",
     verified: true,
+    strength: "verified",
     returnsTo: { kind: "computer" },
     terms: {
       vendor: "Claude",
@@ -256,17 +258,20 @@ export const consentTools = {
     name: "Cursor",
     mark: "cursor",
     verified: false,
+    strength: "self_described",
     returnsTo: { kind: "computer" },
     terms: { vendor: "Cursor", href: "https://cursor.com/terms" },
   },
   ledger: {
     name: "Ledger",
     verified: false,
+    strength: "declared",
     returnsTo: { kind: "web", domain: "ledger.example" },
   },
   ledgerLongDomain: {
     name: "Ledger",
     verified: false,
+    strength: "declared",
     returnsTo: {
       kind: "web",
       domain: "sign-in.reconciliation.finance-operations.ledger.example",
@@ -276,6 +281,7 @@ export const consentTools = {
     name: "Claude",
     mark: "claude",
     verified: true,
+    strength: "verified",
     returnsTo: { kind: "web", domain: "claude.ai" },
     documentHost: "claude.ai",
     terms: {
@@ -286,6 +292,7 @@ export const consentTools = {
   fromDocumentLocal: {
     name: "Ledger Desktop",
     verified: false,
+    strength: "declared",
     returnsTo: { kind: "computer" },
     documentHost: "desktop.ledger.example",
   },

@@ -181,6 +181,9 @@ export function CreateASpaceView({
     <DirectoryDialog
       lifecycle={lifecycle}
       phone={phone}
+      size="question"
+      hidePhoneClose
+      equalActions
       onClose={onClose}
       origin={origin}
       title={t("web.spaces.createSpace.title")}

@@ -10,10 +10,13 @@ use crate::Settings;
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct CapacityConfig {
+    pub trim: Option<DurationText>,
     pub lapse_batch: Option<i64>,
     pub export_batch: Option<i64>,
+    pub export_index_batch: Option<i64>,
     pub events_batch: Option<i64>,
     pub feed_batch: Option<i64>,
+    pub preview_backfill_batch: Option<i64>,
     pub preview_tries: Option<i64>,
     pub write_tries: Option<i64>,
     pub new_name_tries: Option<i64>,
@@ -29,14 +32,18 @@ pub struct CapacityConfig {
     pub export_retry: Option<DurationText>,
     pub preview_claim: Option<DurationText>,
     pub preview_retry: Option<DurationText>,
+    pub preview_backfill: Option<DurationText>,
     pub extract_retry: Option<DurationText>,
     pub office_report_poll: Option<DurationText>,
+    pub search_wait: Option<DurationText>,
     pub event_poll: Option<DurationText>,
     pub event_wake: Option<DurationText>,
     pub event_wake_window: Option<DurationText>,
     pub event_retry: Option<DurationText>,
     /// Previews one process renders side by side, 1 to 64; 4 by default.
     pub previews_at_once: Option<i64>,
+    /// Searches one process runs side by side, 1 to 64; 2 by default.
+    pub searches_at_once: Option<i64>,
     /// Exports one process builds side by side, each of another namespace, 1 to 16; 2 by default.
     pub exports_at_once: Option<i64>,
     /// IDs in a people filter, Feed read or preview batch, 100 to 500; 100 by default.
@@ -47,6 +54,8 @@ pub struct CapacityConfig {
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Paces {
+    #[builder(default = Duration::from_secs(1))]
+    pub trim: Duration,
     #[builder(default = Duration::from_secs(15))]
     pub task_times: Duration,
     #[builder(default = Duration::from_secs(15))]
@@ -65,10 +74,14 @@ pub struct Paces {
     pub preview_claim: Duration,
     #[builder(default = Duration::from_secs(1))]
     pub preview_retry: Duration,
+    #[builder(default = Duration::from_secs(24 * 60 * 60))]
+    pub preview_backfill: Duration,
     #[builder(default = Duration::from_secs(30))]
     pub extract_retry: Duration,
     #[builder(default = Duration::from_millis(500))]
     pub office_report_poll: Duration,
+    #[builder(default = Duration::from_secs(2))]
+    pub search_wait: Duration,
     #[builder(default = Duration::from_millis(500))]
     pub event_poll: Duration,
     #[builder(default = Duration::from_millis(100))]
@@ -101,6 +114,12 @@ impl CapacityConfig {
             settings.exports_at_once.get(),
             1..=EXPORTS_AT_ONCE_MAX,
         );
+        let searches = advanced.count(
+            "searches_at_once",
+            self.searches_at_once,
+            settings.searches_at_once.get(),
+            1..=SEARCHES_AT_ONCE_MAX,
+        );
         settings.filter_ids = advanced
             .count(
                 "filter_ids",
@@ -111,6 +130,8 @@ impl CapacityConfig {
             .value;
         settings.previews_at_once =
             NonZeroUsize::new(previews.value).unwrap_or(settings.previews_at_once);
+        settings.searches_at_once =
+            NonZeroUsize::new(searches.value).unwrap_or(settings.searches_at_once);
         settings.exports_at_once =
             NonZeroUsize::new(exports.value).unwrap_or(settings.exports_at_once);
         self.check_batches(group, settings);
@@ -123,6 +144,9 @@ pub(crate) const DEFAULT_FILTER_IDS: usize = 100;
 pub(crate) const DEFAULT_PREVIEWS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(3);
 // Each may use 512 MB.
 const PREVIEWS_AT_ONCE_MAX: usize = 64;
+pub(crate) const DEFAULT_SEARCHES_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
+// SQLite serves every read and write on one connection, and ranking runs on blocking threads.
+const SEARCHES_AT_ONCE_MAX: usize = 64;
 pub(crate) const DEFAULT_EXPORTS_AT_ONCE: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
 // A build holds about 25 MiB, so more would crowd out the rest of the server.
 const EXPORTS_AT_ONCE_MAX: usize = 16;
@@ -130,6 +154,12 @@ const EXPORTS_AT_ONCE_MAX: usize = 16;
 impl CapacityConfig {
     fn check_paces(&self, advanced: &mut Group<'_>, settings: &mut Settings) -> Checked<Duration> {
         advanced.group("paces").durations([
+            (
+                "trim",
+                self.trim.as_ref(),
+                &mut settings.paces.trim,
+                Duration::from_millis(100)..=Duration::from_secs(60),
+            ),
             (
                 "task_times",
                 self.task_times.as_ref(),
@@ -179,7 +209,25 @@ impl CapacityConfig {
                 Duration::from_secs(1)..=Duration::from_secs(3600),
             ),
         ]);
+        self.check_preview_paces(advanced, settings);
         self.check_event_paces(advanced, settings)
+    }
+
+    fn check_preview_paces(&self, advanced: &mut Group<'_>, settings: &mut Settings) {
+        advanced.group("paces").durations([
+            (
+                "preview_backfill",
+                self.preview_backfill.as_ref(),
+                &mut settings.paces.preview_backfill,
+                Duration::from_secs(60)..=Duration::from_secs(7 * 24 * 3600),
+            ),
+            (
+                "search_wait",
+                self.search_wait.as_ref(),
+                &mut settings.paces.search_wait,
+                Duration::from_millis(100)..=Duration::from_secs(60),
+            ),
+        ]);
     }
 
     fn check_event_paces(
@@ -260,6 +308,12 @@ impl CapacityConfig {
                 1..=1000,
             ),
             (
+                "preview_backfill",
+                self.preview_backfill_batch,
+                &mut settings.preview_backfill_batch,
+                1..=1000,
+            ),
+            (
                 "events",
                 self.events_batch,
                 &mut settings.events_batch,
@@ -267,6 +321,19 @@ impl CapacityConfig {
             ),
             ("feed", self.feed_batch, &mut settings.feed_batch, 25..=1000),
         ]);
+        settings.export_index_batch = advanced
+            .group("batches")
+            .count(
+                "export_index",
+                self.export_index_batch,
+                settings.export_index_batch,
+                1..=1000,
+            )
+            .value;
+        self.check_tries(&mut advanced, settings);
+    }
+
+    fn check_tries(&self, advanced: &mut Group<'_>, settings: &mut Settings) {
         advanced.group("tries").counts([(
             "preview",
             self.preview_tries,

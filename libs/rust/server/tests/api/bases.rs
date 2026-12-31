@@ -475,6 +475,23 @@ async fn assert_preview_absent(
 }
 
 fn default_discovery(bases: Value) -> Value {
+    let texts = json!({
+        "title":200, "note":20000, "knowledge_entry":50000, "rules":10000,
+        "name":100, "about":120, "summary":500, "suggestion":2000, "reason":2000,
+        "brief":4000, "comment":5000, "personal_context":2000, "knowledge_path":200,
+        "link":{"address":"2KiB", "detail":"255B"}, "passage":300, "unit":32,
+        "search":200, "cut":{"title":200, "label":60}
+    });
+    let limits = json!({
+        "password_min_length":12, "password_max_length":128, "step":"10m",
+        "claim_lease":"30m", "undo":"10s", "done_shown_for":"7d", "catch_up":"14d",
+        "disconnect_unused_after":"90d", "home_widgets":50, "home_pins":100,
+        "largest_file":"100MB", "largest_preview":"40MB", "inline_upload":"1MiB",
+        "part_size":"8MiB", "scanned_text":"1MB", "export_ready_for":"7d", "write_replay":"30d",
+        "viewer_shown_for":"30s", "spaces_followed":100, "request_timeout":"30s",
+        "hook":{"reminder_every":"30m", "pause_after_failure":"1m", "refresh_every":"1h"},
+        "texts":texts
+    });
     json!({
         "edition":"self-hosted", "bases":bases,
         "surfaces":CORE_SURFACES.iter().copied()
@@ -487,6 +504,7 @@ fn default_discovery(bases: Value) -> Value {
             "create_org":false, "org_join_prompt":false, "limits_shown":false,
             "preview_kinds":[], "search_ranking":false
         }, "extensions":[], "commands":[{"group":"server","verb":"setup-link","surface":"server_settings"}],
-        "help_email":null, "default_language":"en"
+        "help_email":null, "default_language":"en",
+        "limits":limits
     })
 }

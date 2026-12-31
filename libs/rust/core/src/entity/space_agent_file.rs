@@ -8,12 +8,12 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        unique_key = "space_agent_file_tenant_id_space_id_goal_id_id_key"
+        unique_key = "space_agent_file_knowledge_parent_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_agent_file_check_id_check_name_key")]
+    #[sea_orm(unique_key = "space_agent_file_proposal_name_key")]
     pub tenant_id: Uuid,
-    #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_goal_id_id_key")]
+    #[sea_orm(unique_key = "space_agent_file_knowledge_parent_key")]
     pub space_id: Uuid,
     #[sea_orm(unique_key = "space_agent_file_tenant_id_space_id_task_id_id_key")]
     pub task_id: Option<Uuid>,
@@ -27,6 +27,24 @@ pub struct Model {
         unique_key = "space_agent_file_check_id_check_name_key"
     )]
     pub check_name: Option<String>,
+    #[sea_orm(unique_key = "space_agent_file_knowledge_reserved_name_key")]
+    pub knowledge_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub knowledge_name: Option<String>,
+    #[sea_orm(
+        column_type = "Text",
+        nullable,
+        unique_key = "space_agent_file_knowledge_reserved_name_key"
+    )]
+    pub knowledge_reserved_name: Option<String>,
+    #[sea_orm(unique_key = "space_agent_file_proposal_name_key")]
+    pub proposal_id: Option<Uuid>,
+    #[sea_orm(
+        column_type = "Text",
+        nullable,
+        unique_key = "space_agent_file_proposal_name_key"
+    )]
+    pub proposal_name: Option<String>,
     pub agent_id: Option<Uuid>,
     pub recorded_for_person_id: Option<Uuid>,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
@@ -79,6 +97,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(has_many = "super::space_agent_file_report::Entity")]
+    SpaceAgentFileReport,
     #[sea_orm(
         belongs_to = "super::space_goal::Entity",
         from = "(Column::TenantId, Column::SpaceId, Column::GoalId)",
@@ -97,6 +117,22 @@ pub enum Relation {
     SpaceGoalCheck,
     #[sea_orm(has_many = "super::space_goal_finding::Entity")]
     SpaceGoalFinding,
+    #[sea_orm(
+        belongs_to = "super::space_knowledge::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::KnowledgeId)",
+        to = "(super::space_knowledge::Column::TenantId, super::space_knowledge::Column::SpaceId, super::space_knowledge::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceKnowledge,
+    #[sea_orm(
+        belongs_to = "super::space_knowledge_proposal::Entity",
+        from = "(Column::TenantId, Column::SpaceId, Column::KnowledgeId, Column::ProposalId)",
+        to = "(super::space_knowledge_proposal::Column::TenantId, super::space_knowledge_proposal::Column::SpaceId, super::space_knowledge_proposal::Column::KnowledgeId, super::space_knowledge_proposal::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceKnowledgeProposal,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::RecordedForPersonId)",
@@ -123,6 +159,12 @@ impl Related<super::space::Entity> for Entity {
     }
 }
 
+impl Related<super::space_agent_file_report::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFileReport.def()
+    }
+}
+
 impl Related<super::space_goal::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoal.def()
@@ -138,6 +180,18 @@ impl Related<super::space_goal_check::Entity> for Entity {
 impl Related<super::space_goal_finding::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceGoalFinding.def()
+    }
+}
+
+impl Related<super::space_knowledge::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledge.def()
+    }
+}
+
+impl Related<super::space_knowledge_proposal::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceKnowledgeProposal.def()
     }
 }
 

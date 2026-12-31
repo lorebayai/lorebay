@@ -12,10 +12,8 @@ import {
   FeedView,
   type FeedDay,
   type FeedItem,
-  type FeedRecord,
   type FeedViewProps,
 } from "../../../catch-up/catch-up/feed/feed-view";
-import { requestTargetHref } from "../../requests/request-target";
 
 type ActivityDay = Omit<FeedDay, "cards"> & {
   cards: readonly (FeedItem & { spaceId: string })[];
@@ -27,10 +25,9 @@ export type ActivityViewProps = Omit<
   | "backLabel"
   | "backHref"
   | "onBack"
-  | "spaces"
   | "days"
   | "earlierDays"
-  | "selected"
+  | "hidePhoneTitle"
 > & {
   space: string;
   spaceId: string;
@@ -38,7 +35,6 @@ export type ActivityViewProps = Omit<
   spaceSlug: string;
   days: readonly ActivityDay[];
   earlierDays: readonly ActivityDay[];
-  selected?: FeedRecord & { spaceId: string };
 };
 
 export function ActivityView({
@@ -81,13 +77,6 @@ export function ActivityView({
       const scoped = cards.filter((card) => card.spaceId === spaceId);
       return scoped.length ? [{ day, cards: scoped }] : [];
     });
-  const selected =
-    props.selected?.spaceId === spaceId ? props.selected : undefined;
-  const decision = selected?.decision;
-  const decisionTarget =
-    decision?.request.target.spaceId === spaceId
-      ? requestTargetHref(base, scopedNavigation, decision.request.target)
-      : undefined;
   return (
     <FeedView
       key={`${namespace}:${spaceId}`}
@@ -96,14 +85,9 @@ export function ActivityView({
       webBase={base}
       state={allowed ? props.state : "no-access"}
       scope={space}
+      hidePhoneTitle={props.phone}
       days={daysInSpace(props.days)}
       earlierDays={daysInSpace(props.earlierDays)}
-      selected={
-        selected && {
-          ...selected,
-          decision: decisionTarget ? decision : undefined,
-        }
-      }
       backLabel={t("web.spaces.activity.backToSpaces")}
       backHref={backHref}
     />

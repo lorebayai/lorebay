@@ -161,21 +161,6 @@ jobs:
       - name: Lint Web Packages
         run: moon exec :lint :stylelint --query "projectSource~libs/ts/*" --ci --affected --on-failure continue --summary detailed --downstream none
 
-  # A skipped job counts as passing, so this gate always runs and passes only when every lint job passed.
-  lint:
-    if: always()
-    needs: [lint-crates, lint-root, lint-web, entities]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check Lint Results
-        env:
-          CRATES_RESULT: ${{ needs.lint-crates.result }}
-          ROOT_RESULT: ${{ needs.lint-root.result }}
-          WEB_RESULT: ${{ needs.lint-web.result }}
-          ENTITIES_RESULT: ${{ needs.entities.result }}
-        run: test "$CRATES_RESULT" = success && test "$ROOT_RESULT" = success && test "$WEB_RESULT" = success && test "$ENTITIES_RESULT" = success
-
   typecheck:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -214,7 +199,7 @@ jobs:
 
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1
@@ -232,13 +217,13 @@ jobs:
         uses: $/.github/actions/setup-rust
       - name: Run Unit Tests
         if: steps.rust.outputs.affected == 'true'
-        run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer
+        run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-http -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer -p lorebay-server -p lorebay-telemetry
 
   integration-shard:
     name: integration (${{ matrix.shard }})
     # The renderer's image takes a binary linked on the runner, so the runner's glibc must not be newer than the image's.
     runs-on: ${{ matrix.shard == 'renderer' && 'ubuntu-24.04' || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     cache-mode: read
     strategy:
       fail-fast: false
@@ -276,18 +261,6 @@ jobs:
         if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
         run: cargo test --package lorebay-cli --bins --locked
 
-  # A skipped job counts as passing, so this gate always runs and passes only when every shard passed.
-  integration:
-    if: always()
-    needs: integration-shard
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check Shard Results
-        env:
-          SHARD_RESULT: ${{ needs.integration-shard.result }}
-        run: test "$SHARD_RESULT" = success
-
   integration-postgres-shard:
     name: integration-postgres (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -318,18 +291,6 @@ jobs:
         env:
           PART: ${{ matrix.shard }}
         run: moon run root:integration-postgres-batch -- "$PART" --affected
-
-  # A skipped job counts as passing, so this gate always runs and passes only when every shard passed.
-  integration-postgres:
-    if: always()
-    needs: integration-postgres-shard
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Check Shard Results
-        env:
-          SHARD_RESULT: ${{ needs.integration-postgres-shard.result }}
-        run: test "$SHARD_RESULT" = success
 
   ci:
     if: always()

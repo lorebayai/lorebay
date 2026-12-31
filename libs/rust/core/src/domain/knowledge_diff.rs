@@ -1,15 +1,17 @@
+use lorebay_messages::{Value, message};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::knowledge::display_name_or_derived;
+use super::knowledge_files::{ReviewFiles, file_ids};
 use super::knowledge_input::derive_knowledge_title;
 use super::knowledge_rebase::{matching_lines, myers_trace};
 use crate::entity::{
     space_knowledge as entry, space_knowledge_proposal as proposal,
     space_knowledge_version as version,
 };
-use crate::{DiffSettings, SpaceLimits};
+use crate::{DiffSettings, SpaceLimits, messages};
 
 /// The entry in force that a proposal changes or removes.
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -54,8 +56,15 @@ struct DifferenceDraft<'a> {
 pub(super) fn proposal_difference(
     child: &proposal::Model,
     entry: &entry::Model,
-    (versions, limits): (&[version::Model], SpaceLimits),
+    (versions, limits, files): (&[version::Model], SpaceLimits, &ReviewFiles),
 ) -> ProposalDifference {
+    if child.erased_at.is_some() {
+        return ProposalDifference {
+            rows: Vec::new(),
+            text_changed: false,
+            removes_rule: false,
+        };
+    }
     let DifferenceDraft {
         mut rows,
         body_diff,
@@ -65,6 +74,7 @@ pub(super) fn proposal_difference(
         "delete" => delete_difference(child, entry, versions),
         _ => change_difference(child, entry, versions),
     };
+    rows.extend(file_rows(child, files));
     if let Some((old, new, rule_change)) = body_diff {
         rows.push(diff_body(old, new, rule_change, limits));
     }
@@ -75,7 +85,38 @@ pub(super) fn proposal_difference(
     }
 }
 
-/// Nothing for a new entry, which has nothing in force.
+fn file_rows(child: &proposal::Model, files: &ReviewFiles) -> Vec<String> {
+    [
+        (true, &child.attached_file_ids),
+        (false, &child.removed_file_ids),
+    ]
+    .into_iter()
+    .flat_map(|(attaches, ids)| {
+        file_ids(ids.as_ref())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(move |id| {
+                let file = &files.get(&id)?.file;
+                let name = escape_marks(&file.name);
+                let value = match &file.short_link {
+                    Some(link) => {
+                        format!("[{}]({link})", name.replace('[', "\\[").replace(']', "\\]"))
+                    }
+                    None => name,
+                };
+                let file = Value::Text(value);
+                let row = if attaches {
+                    message!(messages, "knowledge-difference-attaches-file", file = file)
+                } else {
+                    message!(messages, "knowledge-difference-removes-file", file = file)
+                };
+                Some(row.english())
+            })
+    })
+    .collect()
+}
+
+/// Nothing for a new entry or an unavailable baseline.
 pub(super) fn proposal_before(
     child: &proposal::Model,
     entry: &entry::Model,
@@ -84,7 +125,7 @@ pub(super) fn proposal_before(
     if child.action == "create" {
         return None;
     }
-    let old = change_baseline(child, entry, versions);
+    let old = change_baseline(child, entry, versions)?;
     let summary = if is_restoring_deleted(child, entry, versions) {
         String::new()
     } else {
@@ -132,16 +173,37 @@ fn delete_difference<'a>(
     entry: &'a entry::Model,
     versions: &'a [version::Model],
 ) -> DifferenceDraft<'a> {
-    let old = change_baseline(child, entry, versions);
-    let mut rows = vec![format!("Removes {}", escape_marks(old.path))];
-    if old.rule {
+    let pending = child.status == "pending";
+    let (path, rule, body) = match change_baseline(child, entry, versions) {
+        Some(old) => (old.path, old.rule, Some(old.body)),
+        None => {
+            let exact = (!pending)
+                .then_some(child.base_version)
+                .flatten()
+                .and_then(|target| {
+                    versions.iter().find(|version| {
+                        version.knowledge_id == child.knowledge_id && version.version == target
+                    })
+                });
+            let rule = if pending {
+                entry.rule
+            } else {
+                exact.map_or(entry.rule, |version| version.rule)
+            };
+            (baseline_path(pending, child, entry), rule, None)
+        }
+    };
+    let mut rows = vec![format!("Removes {}", escape_marks(path))];
+    if rule {
         rows.push("Takes off Rule".to_owned());
     }
-    let body_diff = (!old.body.is_empty()).then_some((old.body, "", old.rule));
+    let body_diff = body
+        .filter(|text| !text.is_empty())
+        .map(|text| (text, "", rule));
     DifferenceDraft {
         rows,
         body_diff,
-        removes_rule: old.rule,
+        removes_rule: rule,
     }
 }
 
@@ -154,11 +216,23 @@ struct ChangeBaseline<'a> {
     body: &'a str,
 }
 
+fn baseline_path<'a>(
+    pending: bool,
+    child: &'a proposal::Model,
+    entry: &'a entry::Model,
+) -> &'a str {
+    if pending {
+        &entry.path
+    } else {
+        child.base_path.as_deref().unwrap_or(&entry.path)
+    }
+}
+
 fn change_baseline<'a>(
     child: &'a proposal::Model,
     entry: &'a entry::Model,
     versions: &'a [version::Model],
-) -> ChangeBaseline<'a> {
+) -> Option<ChangeBaseline<'a>> {
     let pending = child.status == "pending";
     let baseline = find_content_version(
         versions,
@@ -168,13 +242,9 @@ fn change_baseline<'a>(
         } else {
             child.base_version
         },
-    );
-    ChangeBaseline {
-        path: if pending {
-            &entry.path
-        } else {
-            child.base_path.as_deref().unwrap_or(&entry.path)
-        },
+    )?;
+    Some(ChangeBaseline {
+        path: baseline_path(pending, child, entry),
         display_name: if pending {
             entry.display_name.as_deref()
         } else {
@@ -185,18 +255,10 @@ fn change_baseline<'a>(
         } else {
             None
         },
-        rule: if pending {
-            entry.rule
-        } else {
-            baseline.map_or(entry.rule, |version| version.rule)
-        },
-        summary: baseline
-            .and_then(|version| version.summary.as_deref())
-            .unwrap_or_default(),
-        body: baseline
-            .and_then(|version| version.content.as_deref())
-            .unwrap_or_default(),
-    }
+        rule: if pending { entry.rule } else { baseline.rule },
+        summary: baseline.summary.as_deref().unwrap_or_default(),
+        body: baseline.content.as_deref().unwrap_or_default(),
+    })
 }
 
 fn is_restoring_deleted(
@@ -266,7 +328,13 @@ fn change_difference<'a>(
     entry: &'a entry::Model,
     versions: &'a [version::Model],
 ) -> DifferenceDraft<'a> {
-    let old = change_baseline(child, entry, versions);
+    let Some(old) = change_baseline(child, entry, versions) else {
+        return DifferenceDraft {
+            rows: Vec::new(),
+            body_diff: None,
+            removes_rule: false,
+        };
+    };
     let restoring = is_restoring_deleted(child, entry, versions);
     let new_path = child.new_path.as_deref().unwrap_or(old.path);
     let new_display_name = if child.clear_display_name {
@@ -308,12 +376,19 @@ pub(super) fn find_content_version(
     max_version: Option<i64>,
 ) -> Option<&version::Model> {
     let max_version = max_version?;
+    let requested = versions
+        .iter()
+        .find(|version| version.knowledge_id == knowledge_id && version.version == max_version)?;
+    if requested.erased_at.is_some() {
+        return None;
+    }
     versions
         .iter()
         .filter(|version| {
             version.knowledge_id == knowledge_id
                 && version.version <= max_version
                 && version.kind == "content"
+                && version.erased_at.is_none()
         })
         .max_by_key(|version| version.version)
 }

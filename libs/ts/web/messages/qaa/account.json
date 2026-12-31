@@ -1,19 +1,9 @@
 {
   "profile": {
     "delete": {
-      "orgCliSignIns": "[qaa] {count, plural, one {# CLI sign-in} other {# CLI sign-ins}}",
-      "tasksCanceled": "[qaa] {count, plural, one {# task canceled} other {# tasks canceled}}",
-      "plannedTasksReturned": "[qaa] {count, plural, one {# planned task returned} other {# planned tasks returned}}",
-      "goalsReleased": "[qaa] {count, plural, one {# goal loses its agent} other {# goals lose their agent}}",
-      "inPrivateSpaces": "[qaa] {count, plural, one {In # other space} other {In # other spaces}}",
-      "passingRequests": "[qaa] {count, plural, one {# request in {space}} other {# requests in {space}}}",
-      "passingTo": "[qaa] Passes to {name}",
-      "passingNoRecipient": "[qaa] Nobody yet",
-      "withdrawnRequests": "[qaa] {count, plural, one {# request withdrawn in {space}} other {# requests withdrawn in {space}}}",
-      "withdrawnRequestsOutside": "[qaa] {count, plural, one {# request outside a space} other {# requests outside a space}}",
-      "hostHeading": "[qaa] From your server",
       "members": "[qaa] Members ›",
-      "membersLabel": "[qaa] Members of {name}",
+      "settings": "[qaa] Settings ›",
+      "deleteOrgFirst": "[qaa] Delete this organization first.",
       "inspectAction": "[qaa] See details…",
       "close": "[qaa] Close",
       "confirmUsernameLabel": "[qaa] Type your username",
@@ -23,7 +13,7 @@
       "unavailable": "[qaa] Account deletion isn’t available on this web host.",
       "storageUnavailable": "[qaa] Your browser blocked saving this action for sign-in. Allow site storage and try again.",
       "unknownOutcome": "[qaa] We don’t know yet whether your account was deleted. Try again in a moment.",
-      "freshSignInInterrupted": "[qaa] Sign in again didn’t go through. Choose Delete my account to try again."
+      "freshSignInInterrupted": "[qaa] Sign in again didn’t go through. Choose Delete account to try again."
     }
   }
 }

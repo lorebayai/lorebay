@@ -8,6 +8,7 @@ import {
   reviewRequests,
 } from "../../../../sample/review-evidence";
 import { requiredFixture } from "../../../../sample/required-fixture";
+import { routePath } from "../../../../routes";
 
 const meta = {
   title: "Spaces/Requests/Waiting on you/Full review",
@@ -142,9 +143,7 @@ export const DeclineReasonKeptWhenWithdrawn: Story = {
     const withdraw = createRef<() => void>();
     await mount(<InboxStory {...args} withdraw={withdraw} />);
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("button", { name: "Decline…" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Decline" }));
     const change = requiredFixture(
       reviewRequests.oneChange.review.proposals[0],
       "proposal",
@@ -231,6 +230,37 @@ export const GoalChangePhone = {
   ...review("goal-achieved", "goalChange", true),
   name: "A goal change · phone",
 };
+
+export const GoalChangeHandOff = {
+  ...scenario({
+    state: "goal-achieved",
+    request: {
+      ...reviewRequests.goalChange,
+      stepUpHref: routePath("request_link", { token: "R-41" }),
+      stepUpScope: { spaceId: "research" },
+      requiresStepUp: true,
+    },
+  }),
+  name: "A goal change · hand-off",
+};
+
+export const GoalChangeHandOffPhone = {
+  ...scenario({
+    state: "goal-achieved",
+    phone: true,
+    request: {
+      ...reviewRequests.goalChange,
+      stepUpHref: routePath("request_link", { token: "R-41" }),
+      stepUpScope: { spaceId: "research" },
+      requiresStepUp: true,
+    },
+  }),
+  name: "A goal change · hand-off · phone",
+};
+
+export const GoalDrop = review("goal-achieved", "goalDrop");
+
+export const GoalReversal = review("goal-achieved", "goalReversal");
 
 export const LittleStated = {
   ...review("result-review", "littleStated"),

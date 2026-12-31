@@ -1,12 +1,13 @@
 "use client";
 
 import type { WritesClosed } from "../../api/space-settings";
-import { useTranslations } from "#translator";
+import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
+import { ForgetRecentVisit, RecentVisit } from "../../shell/recent-visits";
 import {
   cloneElement,
   startTransition,
@@ -23,6 +24,15 @@ import {
   type SetStateAction,
 } from "react";
 
+import { Button } from "@lorebay/ui/button";
+import { DatePicker } from "@lorebay/ui/date-picker";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
 import {
   Drawer,
   DrawerBackdrop,
@@ -55,6 +65,7 @@ import {
   useBackStep,
 } from "../../shell/back-step";
 import { ConfirmDialogPresence } from "../../shell/confirm-dialog-presence";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { copyText } from "../../shell/copy-text";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import { isReleased } from "../../capabilities";
@@ -82,6 +93,7 @@ import {
   draftChanges,
   hasDraftChanges,
   rebaseDraft,
+  removeInterruption,
   removeTargetMatches,
   resolveKeptKnowledge,
   ruleImpact,
@@ -95,8 +107,7 @@ import {
   EntryEditorActions,
   EntryEditorPage,
   EntryHistory,
-  EntryHistoryActions,
-  historyActionsFor,
+  EntryRemovalNotice,
   type EntryDialog,
   type EntryHistoryDialog,
 } from "../../views/spaces/knowledge/editor/entry-workflow";
@@ -109,6 +120,7 @@ import {
   type KnowledgeFocusStore,
 } from "../../views/spaces/knowledge/library/knowledge-view";
 import {
+  displayCalendarDate,
   entriesIn,
   folderPathLabel,
   knowledgeFolderOptions,
@@ -141,6 +153,8 @@ import {
   notMeKnowledgeAction,
   removeEntryAction,
   restoreEntryAction,
+  reviewDateKnowledgeAction,
+  upToDateKnowledgeAction,
   writeEntryAction,
   type KnowledgeConflict,
 } from "../actions/knowledge";
@@ -222,6 +236,9 @@ function publishMarker(
   ]);
 }
 
+type NotMeTarget =
+  { kind: "version"; version: number } | { kind: "mark"; mark: string };
+
 type TakeBackSession = {
   namespace: string;
   space: string;
@@ -229,7 +246,7 @@ type TakeBackSession = {
   entryPath: string;
   inReview: boolean;
   reader: string;
-  version: number;
+  target: NotMeTarget;
   confirmKey: string;
   effects: readonly string[];
   pending: boolean;
@@ -248,6 +265,7 @@ type BannerReceipt = {
   seeHref?: string;
   /** Holds the page while its address is empty. */
   keeps?: boolean;
+  removal?: true;
   /** Goes when the editor closes or the next publish is answered. */
   refusal?: boolean;
 };
@@ -360,6 +378,35 @@ type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
   focusStore: KnowledgeFocusStore | undefined;
 };
 
+function formatMarkSummary(
+  t: Translate,
+  marked: readonly { cleared: readonly string[] }[],
+  refused: readonly { message: string }[],
+  outcome: "done" | "partly_done",
+): { kind: "done" | "partly_done"; message: string } {
+  if (outcome === "partly_done" || refused.length > 0) {
+    return {
+      kind: "partly_done",
+      message: t("web.library.reading.markedPartlySummary", {
+        marked: marked.length,
+        refused: refused.length,
+        details: refused
+          .map((item) => item.message)
+          .filter(Boolean)
+          .join(" "),
+      }),
+    };
+  }
+  const cleared = marked.reduce((sum, item) => sum + item.cleared.length, 0);
+  return {
+    kind: "done",
+    message: t("web.library.reading.markedSummary", {
+      marked: marked.length,
+      cleared,
+    }),
+  };
+}
+
 export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
   const { scene, reviewMode, focusedRequestKey } = props;
   return (
@@ -444,12 +491,13 @@ function KnowledgeWorkspace({
   hostBanner,
   focusStore,
 }: WorkspaceProps) {
+  const locale = useLocale();
   const t = useTranslations();
   const format = useFormats();
   const rootName = knowledgeRootName(t);
   const router = useRouter();
   const navigate = useAppNavigate();
-  const phone = usePhone();
+  const phone = usePhone("(width < 1000px)");
   const offlineRetry = useContext(FrameOfflineRetry);
   const formId = useId();
   const knowledgeBase = useMemo(
@@ -548,6 +596,7 @@ function KnowledgeWorkspace({
   );
   const { query, onQuery, search } = useKnowledgeSearch({
     base: webBase,
+    reader,
     namespaceId: scene.namespaceId,
     spaceId: scene.spaceId,
     folder: resolved.path,
@@ -565,9 +614,21 @@ function KnowledgeWorkspace({
   >(undefined);
   const takeBackRef = useRef(false);
   const notMeMessages = useNotMeMessages();
+  const [markPending, setMarkPending] = useState(false);
+  const markRef = useRef(false);
+  const [reviewDateDialog, setReviewDateDialog] = useState<
+    | {
+        entryId: string;
+        value: string | null;
+        pending: boolean;
+        outcome?: WriteOutcome;
+      }
+    | undefined
+  >(undefined);
   const [removeTarget, setRemoveTarget] = useState<RemoveTarget | undefined>(
     undefined,
   );
+  const [removeWrite, setRemoveWrite] = useState<"sending" | "unknown">();
   const conflict = editor?.pendingConflict?.conflict;
   const savedConflict = editor?.beforeUsingLatest?.pendingConflict;
   const removedEntry = editor?.pendingRemoved;
@@ -735,21 +796,64 @@ function KnowledgeWorkspace({
     pin,
   });
   const canEditHere = canWrite && !olderVersion && !gone;
+  const canRemoveHere =
+    canEditHere &&
+    !contributor &&
+    resolved.mode === "entry" &&
+    !resolved.entry.removed &&
+    !resolved.entry.proposed;
+  const sendingRemove = removeWrite === "sending";
   const removeStillMatches = removeTargetMatches(
     removeTarget,
     resolved,
     gone,
-    canEditHere,
+    canRemoveHere,
   );
-  if (dialog === "remove" && !removeStillMatches) {
+  const removeInterrupted =
+    dialog === "remove" && !removeStillMatches && !sendingRemove;
+  const removalNotice =
+    removeInterrupted && removeTarget
+      ? removeInterruption(
+          t,
+          removeTarget,
+          resolved,
+          gone,
+          canRemoveHere,
+          removeWrite === "unknown",
+        )
+      : undefined;
+  if (removeInterrupted) {
     setDialog(undefined);
     setRemoveTarget(undefined);
+    setRemoveWrite(undefined);
+    if (removalNotice)
+      setReceipt({
+        tone: "warning",
+        title: removalNotice,
+        removal: true,
+        keeps: gone,
+      });
   }
   if (dialog === "publish" && blocked && !sendingPublish) {
     setDialog(undefined);
   }
   if (dialog === "restore" && !canWrite) {
     setDialog(undefined);
+  }
+  if (
+    reviewDateDialog &&
+    !reviewDateDialog.pending &&
+    (!canEditHere || notKeptVersion || (role !== "owner" && role !== "admin"))
+  ) {
+    setReviewDateDialog(undefined);
+  }
+  if (
+    takeBackDialog &&
+    takeBackDialog.target.kind === "mark" &&
+    !takeBackDialog.pending &&
+    (!canEditHere || notKeptVersion)
+  ) {
+    setTakeBackDialog(undefined);
   }
   const impact = ruleImpact(t, format, 0, 0, "", "");
   const isEmpty =
@@ -851,22 +955,30 @@ function KnowledgeWorkspace({
   }
 
   function openReview() {
-    leaveWithConfirm(`${knowledgeBase}?view=review`);
+    const request =
+      resolved.mode === "folder" ? review?.waiting?.request : undefined;
+    const params = new URLSearchParams({ view: "review" });
+    if (request) params.set("request", request);
+    leaveWithConfirm(`${knowledgeBase}?${params}`);
   }
 
   const waitingChanges =
     wayToChange?.entryId === currentEntry?.id ? wayToChange : undefined;
-  const changeHref = waitingChanges?.link
-    ? waitingChanges.link.request && entryHref
-      ? `${entryHref}?request=${encodeURIComponent(waitingChanges.link.request)}`
+  const waitingTarget = waitingChanges?.link ?? waitingChanges?.ownLink;
+  const changeHref = waitingTarget
+    ? waitingTarget.request && entryHref
+      ? `${entryHref}?request=${encodeURIComponent(waitingTarget.request)}`
       : `${knowledgeBase}?view=review`
     : undefined;
   const changeLink = changeHref
     ? {
-        label: waitingChanges?.link?.approves
+        label: waitingChanges?.link
           ? t("web.library.client.review")
           : t("web.library.client.seeYourChange"),
         href: changeHref,
+        variant: waitingChanges?.link
+          ? ("primary" as const)
+          : ("quiet" as const),
         open: () => {
           leaveWithConfirm(changeHref);
         },
@@ -928,22 +1040,26 @@ function KnowledgeWorkspace({
       openEditEditor();
       return;
     }
-    if (
-      action === "/remove" &&
-      canEditHere &&
-      !contributor &&
-      currentEntry &&
-      !currentEntry.removed
-    ) {
+    if (action === "/remove" && canRemoveHere) {
       setRemoveTarget({
-        entryId: currentEntry.id,
-        version: resolved.mode === "entry" ? (resolved.version ?? 1) : 1,
+        entryId: resolved.entry.id,
+        name: resolved.entry.name,
+        version: resolved.version ?? 1,
       });
+      setRemoveWrite(undefined);
       setDialog("remove");
       return;
     }
     if (action === "/review") {
       openReview();
+      return;
+    }
+    if (action === "/mark-up-to-date" && currentEntry) {
+      void handleMarkUpToDate(currentEntry);
+      return;
+    }
+    if (action === "/review-date" && currentEntry) {
+      openReviewDateDialog(currentEntry);
       return;
     }
     if (action === "/history" && entryHref) {
@@ -955,9 +1071,14 @@ function KnowledgeWorkspace({
       return;
     }
     if (action === "/copy-link" && entryHref) {
-      const href = /^https?:\/\//iu.test(entryHref)
-        ? entryHref
-        : new URL(entryHref, window.location.origin).href;
+      const shortLink = allowedRouteHref(
+        webBase,
+        scene.navigation,
+        currentEntry?.shortLink,
+        "knowledge_link",
+        { spaceId: scene.spaceId },
+      );
+      const href = new URL(shortLink ?? entryHref, window.location.origin).href;
       void copyText(href).then(
         () => {
           setManualCopy(undefined);
@@ -994,15 +1115,6 @@ function KnowledgeWorkspace({
   const historySelection =
     resolved.mode === "history"
       ? resolved.versions.find((item) => item.n === resolved.selected)
-      : undefined;
-  const historyActions =
-    phone && resolved.mode === "history" && entryHref && !dialog
-      ? historyActionsFor(
-          historySelection ?? resolved.versions[0],
-          resolved.currentVersion,
-          canWrite,
-          (version) => Boolean(version.mayTakeBack),
-        )
       : undefined;
   const confirmationBaseDraft: Draft | undefined =
     editor?.base ??
@@ -1189,8 +1301,184 @@ function KnowledgeWorkspace({
     }
   }
 
+  async function handleMarkUpToDate(entry: {
+    id: string;
+    version?: number;
+    canMark?: boolean;
+    proposed?: boolean;
+    removed?: unknown;
+  }) {
+    const version =
+      entry.version ??
+      (resolved.mode === "entry" ? resolved.version : undefined);
+    if (
+      !canEditHere ||
+      notKeptVersion ||
+      entry.proposed ||
+      entry.removed ||
+      entry.canMark !== true ||
+      !version ||
+      markRef.current
+    ) {
+      return;
+    }
+    markRef.current = true;
+    setMarkPending(true);
+    try {
+      const idempotencyKey = idempotencyKeyFor(
+        `up-to-date|${entry.id}|${String(version)}`,
+      );
+      const result = await upToDateKnowledgeAction({
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        reader,
+        entries: [{ entry: entry.id, version }],
+        idempotencyKey,
+      });
+      if (!result.ok) {
+        const message =
+          refusalText(t, result) ?? t("web.library.reading.markFailed");
+        if (result.code !== "unavailable") {
+          attemptRef.current = undefined;
+          router.refresh();
+        }
+        setReceipt({ tone: "warning", title: message });
+        return;
+      }
+      attemptRef.current = undefined;
+      const summary = formatMarkSummary(
+        t,
+        result.value.marked,
+        result.value.refused,
+        result.value.outcome,
+      );
+      setReceipt({
+        tone: summary.kind === "partly_done" ? "warning" : "success",
+        title: summary.message,
+      });
+      router.refresh();
+    } catch {
+      setReceipt({
+        tone: "warning",
+        title: t("web.library.reading.markFailed"),
+      });
+    } finally {
+      markRef.current = false;
+      setMarkPending(false);
+    }
+  }
+
+  function openReviewDateDialog(entry: {
+    id: string;
+    reviewBy?: string;
+    proposed?: boolean;
+    removed?: unknown;
+  }) {
+    if (
+      !canEditHere ||
+      notKeptVersion ||
+      (role !== "owner" && role !== "admin") ||
+      entry.proposed ||
+      entry.removed
+    ) {
+      return;
+    }
+    setReviewDateDialog({
+      entryId: entry.id,
+      value: entry.reviewBy ?? null,
+      pending: false,
+    });
+  }
+
+  async function saveReviewDate() {
+    if (
+      !reviewDateDialog ||
+      reviewDateDialog.pending ||
+      !canEditHere ||
+      notKeptVersion ||
+      (role !== "owner" && role !== "admin")
+    ) {
+      return;
+    }
+    const current = reviewDateDialog;
+    setReviewDateDialog((state) =>
+      state === current
+        ? { ...state, pending: true, outcome: undefined }
+        : state,
+    );
+    try {
+      const idempotencyKey = idempotencyKeyFor(
+        `review-date|${current.entryId}|${current.value ?? "null"}`,
+      );
+      const result = await reviewDateKnowledgeAction({
+        namespace: scene.namespaceId,
+        space: scene.spaceId,
+        entry: current.entryId,
+        reader,
+        on: current.value,
+        idempotencyKey,
+      });
+      if (!result.ok) {
+        const message =
+          refusalText(t, result) ??
+          t("web.library.client.reviewDateFailed", { brand: t("brand") });
+        if (result.code !== "unavailable") {
+          attemptRef.current = undefined;
+          router.refresh();
+        }
+        setReviewDateDialog((state) =>
+          state?.entryId === current.entryId
+            ? {
+                ...state,
+                pending: false,
+                outcome: {
+                  kind: result.code === "unavailable" ? "unknown" : "refused",
+                  message,
+                },
+              }
+            : state,
+        );
+        return;
+      }
+      attemptRef.current = undefined;
+      setReviewDateDialog(undefined);
+      const currentPath =
+        currentEntry && currentEntry.id === current.entryId
+          ? [...(currentEntry.canonicalPath ?? []), currentEntry.slug ?? ""]
+              .filter(Boolean)
+              .join("/")
+          : "";
+      if (
+        result.value.path &&
+        currentPath &&
+        result.value.path.toLowerCase() !== currentPath.toLowerCase()
+      ) {
+        setLeaving("away");
+        navigate(entryRouteHref(result.value.path));
+      } else {
+        router.refresh();
+      }
+    } catch {
+      setReviewDateDialog((state) =>
+        state?.entryId === current.entryId
+          ? {
+              ...state,
+              pending: false,
+              outcome: {
+                kind: "unknown",
+                message: t("web.library.client.reviewDateFailed", {
+                  brand: t("brand"),
+                }),
+              },
+            }
+          : state,
+      );
+    }
+  }
+
   async function startNotMe(
-    { entryId, version }: ReviewNotMeTarget,
+    entryId: string,
+    target: NotMeTarget,
     entryPath: string,
     inReview = false,
   ) {
@@ -1202,7 +1490,7 @@ function KnowledgeWorkspace({
         space: scene.spaceId,
         entry: entryId,
         reader,
-        version,
+        target,
         phase: "preview",
         idempotencyKey: newIdempotencyKey(),
       });
@@ -1224,8 +1512,12 @@ function KnowledgeWorkspace({
       if (result.value.kind !== "preview") {
         return notMeMessages.unavailable;
       }
+      const targetKey =
+        target.kind === "version"
+          ? `v:${String(target.version)}`
+          : `m:${target.mark}`;
       const confirmKey = idempotencyKeyFor(
-        `not-me|${entryId}|${String(version)}|${JSON.stringify(result.value.items)}`,
+        `not-me|${entryId}|${targetKey}|${JSON.stringify(result.value.items)}`,
       );
       setTakeBackDialog({
         namespace: scene.namespaceId,
@@ -1234,7 +1526,7 @@ function KnowledgeWorkspace({
         entryPath,
         inReview,
         reader,
-        version,
+        target,
         confirmKey,
         effects: result.value.items,
         pending: false,
@@ -1251,7 +1543,9 @@ function KnowledgeWorkspace({
     if (
       !takeBackDialog ||
       takeBackDialog.confirmDisabled ||
-      takeBackRef.current
+      takeBackRef.current ||
+      (takeBackDialog.target.kind === "mark" &&
+        (!canEditHere || notKeptVersion))
     )
       return;
     const current = takeBackDialog;
@@ -1267,7 +1561,7 @@ function KnowledgeWorkspace({
         space: current.space,
         entry: current.entryId,
         reader: current.reader,
-        version: current.version,
+        target: current.target,
         phase: "confirm",
         preview: [...current.effects],
         idempotencyKey: current.confirmKey,
@@ -1313,8 +1607,12 @@ function KnowledgeWorkspace({
       if (result.value.kind === "preview-changed") {
         if (result.value.items) {
           const items = result.value.items;
+          const targetKey =
+            current.target.kind === "version"
+              ? `v:${String(current.target.version)}`
+              : `m:${current.target.mark}`;
           const confirmKey = idempotencyKeyFor(
-            `not-me|${current.entryId}|${String(current.version)}|${JSON.stringify(items)}`,
+            `not-me|${current.entryId}|${targetKey}|${JSON.stringify(items)}`,
           );
           setTakeBackDialog((state) =>
             state?.confirmKey === current.confirmKey
@@ -1356,13 +1654,16 @@ function KnowledgeWorkspace({
       }
       attemptRef.current = undefined;
       setTakeBackDialog(undefined);
-      const nextHistoryHref = `${entryRouteHref(result.value.path)}/history`;
+      const nextHref =
+        current.target.kind === "mark"
+          ? entryRouteHref(result.value.path)
+          : `${entryRouteHref(result.value.path)}/history`;
       if (
         current.entryPath &&
         result.value.path.toLowerCase() !== current.entryPath.toLowerCase()
       ) {
         setLeaving("away");
-        navigate(nextHistoryHref);
+        navigate(nextHref);
       } else {
         router.refresh();
       }
@@ -1391,7 +1692,8 @@ function KnowledgeWorkspace({
         currentEntry.slug ?? currentEntry.id,
       ].join("/");
       void startNotMe(
-        { entryId: currentEntry.id, version: historySelection.n },
+        currentEntry.id,
+        { kind: "version", version: historySelection.n },
         entryPath,
       ).then((failure) => {
         if (failure) setReceipt({ tone: "warning", title: failure });
@@ -1508,10 +1810,11 @@ function KnowledgeWorkspace({
         }
         ruleLimit={{ used: 0, max: 0 }}
         onClose={() => {
-          if (publishingRef.current) return;
+          if (publishingRef.current || sendingRemove) return;
           if (dialog === "discard") clearBackTarget();
           setDialog(undefined);
           setRemoveTarget(undefined);
+          setRemoveWrite(undefined);
           setPendingLeave(undefined);
           if (dialog === "publish") {
             setPublishOutcome(undefined);
@@ -1547,47 +1850,74 @@ function KnowledgeWorkspace({
           }
 
           if (dialog === "remove") {
-            if (!removeTarget) return undefined;
+            if (!removeTarget || !removeStillMatches || sendingRemove)
+              return undefined;
             const key = idempotencyKeyFor(
               `remove|${removeTarget.entryId}|${String(removeTarget.version)}`,
             );
-            const result = await removeEntryAction({
-              namespace: scene.namespaceId,
-              space: scene.spaceId,
-              entry: removeTarget.entryId,
-              version: removeTarget.version,
-              idempotencyKey: key,
-            });
-            if (!result.ok) {
-              return finishWriteFailure(
-                result,
-                t("web.library.client.removeFailed", { brand: t("brand") }),
-                true,
-              );
-            }
-            attemptRef.current = undefined;
-            setDialog(undefined);
-            setRemoveTarget(undefined);
-            if (result.value.kind === "proposed") {
-              applyProposedReceipt(result.value, { backHref: entryHref });
+            const unconfirmed = removeWrite === "unknown";
+            const attempt = attemptRef.current;
+            setRemoveWrite("sending");
+            try {
+              const result = await removeEntryAction({
+                namespace: scene.namespaceId,
+                space: scene.spaceId,
+                entry: removeTarget.entryId,
+                version: removeTarget.version,
+                idempotencyKey: key,
+              });
+              if (!result.ok) {
+                const failure = finishWriteFailure(
+                  result,
+                  t("web.library.client.removeFailed", { brand: t("brand") }),
+                  true,
+                );
+                if (unconfirmed) attemptRef.current = attempt;
+                setRemoveWrite(
+                  unconfirmed || failure?.kind === "unknown"
+                    ? "unknown"
+                    : undefined,
+                );
+                return failure;
+              }
+              attemptRef.current = undefined;
+              setRemoveWrite(undefined);
+              setDialog(undefined);
+              setRemoveTarget(undefined);
+              if (result.value.kind === "proposed") {
+                applyProposedReceipt(result.value, { backHref: entryHref });
+                return undefined;
+              }
+              if ("path" in result.value && entryHref) {
+                const title =
+                  result.value.removed.length > 0
+                    ? result.value.removed.join(" ")
+                    : t("web.library.client.entryRemoved");
+                showReceipt(
+                  entryHref,
+                  {
+                    tone:
+                      result.value.removed.length > 0 ? "warning" : "success",
+                    title,
+                    removal: true,
+                    keeps: true,
+                  },
+                  removeTarget.entryId,
+                );
+                router.refresh();
+              }
               return undefined;
-            }
-            if ("path" in result.value && entryHref) {
-              const title =
-                result.value.removed.length > 0
-                  ? result.value.removed.join(" ")
-                  : t("web.library.client.entryRemoved");
-              showReceipt(
-                entryHref,
-                {
-                  tone: result.value.removed.length > 0 ? "warning" : "success",
-                  title,
-                },
-                removeTarget.entryId,
+            } catch (error) {
+              const failure = thrownWrite(error);
+              setRemoveWrite(
+                unconfirmed || failure.kind === "unknown"
+                  ? "unknown"
+                  : undefined,
               );
-              router.refresh();
+              if (!unconfirmed && failure.kind === "refused")
+                attemptRef.current = undefined;
+              throw error;
             }
-            return undefined;
           }
 
           if (dialog === "restore") {
@@ -2071,50 +2401,54 @@ function KnowledgeWorkspace({
           </UiLink>
         </Notice>
       )}
-      {receipt && (
-        <Notice role="status" tone={receipt.tone}>
-          {receipt.title}
-          {receipt.detail ? ` · ${receipt.detail}` : ""}
-          {receipt.backHref &&
-            receiptPathKey(receipt.backHref) !==
-              receiptPathKey(currentUrlPath) &&
-            receipt.backLabel && (
+      {receipt?.removal ? (
+        <EntryRemovalNotice message={receipt.title} tone={receipt.tone} />
+      ) : (
+        receipt && (
+          <Notice role="status" tone={receipt.tone}>
+            {receipt.title}
+            {receipt.detail ? ` · ${receipt.detail}` : ""}
+            {receipt.backHref &&
+              receiptPathKey(receipt.backHref) !==
+                receiptPathKey(currentUrlPath) &&
+              receipt.backLabel && (
+                <>
+                  {" "}
+                  <UiLink
+                    variant="prose"
+                    render={<Link href={receipt.backHref} />}
+                    onClick={(event) => {
+                      if (receipt.backHref) {
+                        followRouteLink(
+                          event,
+                          receipt.backHref,
+                          leaveWithConfirm,
+                        );
+                      }
+                    }}
+                  >
+                    {receipt.backLabel}
+                  </UiLink>
+                </>
+              )}
+            {receipt.seeHref && !reviewMode && (
               <>
                 {" "}
                 <UiLink
                   variant="prose"
-                  render={<Link href={receipt.backHref} />}
+                  render={<Link href={receipt.seeHref} />}
                   onClick={(event) => {
-                    if (receipt.backHref) {
-                      followRouteLink(
-                        event,
-                        receipt.backHref,
-                        leaveWithConfirm,
-                      );
+                    if (receipt.seeHref) {
+                      followRouteLink(event, receipt.seeHref, leaveWithConfirm);
                     }
                   }}
                 >
-                  {receipt.backLabel}
+                  {t("web.library.client.seeYourChange")}
                 </UiLink>
               </>
             )}
-          {receipt.seeHref && !reviewMode && (
-            <>
-              {" "}
-              <UiLink
-                variant="prose"
-                render={<Link href={receipt.seeHref} />}
-                onClick={(event) => {
-                  if (receipt.seeHref) {
-                    followRouteLink(event, receipt.seeHref, leaveWithConfirm);
-                  }
-                }}
-              >
-                {t("web.library.client.seeYourChange")}
-              </UiLink>
-            </>
-          )}
-        </Notice>
+          </Notice>
+        )
       )}
       {copiedMessage && (
         <Notice role="status" tone="success">
@@ -2146,7 +2480,7 @@ function KnowledgeWorkspace({
       ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
     ].map((p) => {
       const changes = p.changes.map((change) =>
-        localDecisions[change.id]
+        !p.withdrawal && localDecisions[change.id]
           ? { ...change, takenBackBy: undefined }
           : change,
       );
@@ -2167,7 +2501,12 @@ function KnowledgeWorkspace({
   if (kept && !editor) setKept(false);
   if (receipt?.refusal && !editor) setReceipt(undefined);
   if (leaving === "back" && !gone) setLeaving(undefined);
-  const keep = leaving !== undefined || Boolean(receipt?.keeps) || keepDraft;
+  const keep =
+    leaving !== undefined ||
+    Boolean(receipt?.keeps) ||
+    keepDraft ||
+    sendingRemove ||
+    Boolean(removalNotice);
   if (gone && !keep) notFound();
 
   const reviewNavigation = closed
@@ -2315,7 +2654,12 @@ function KnowledgeWorkspace({
     const path = entry?.slug
       ? [...(entry.canonicalPath ?? []), entry.slug].join("/")
       : "";
-    return startNotMe(target, path, true);
+    return startNotMe(
+      target.entryId,
+      { kind: "version", version: target.version },
+      path,
+      true,
+    );
   }
 
   const notMeDialog = takeBackDialog && (
@@ -2394,6 +2738,13 @@ function KnowledgeWorkspace({
     );
     return (
       <>
+        {review.focusedRequestId && (
+          <RecentVisit
+            kind="request"
+            id={review.focusedRequestId}
+            spaceId={scene.spaceId}
+          />
+        )}
         {reviewView}
         {notMeDialog}
       </>
@@ -2469,6 +2820,25 @@ function KnowledgeWorkspace({
     />
   );
 
+  if (gone && (sendingRemove || removalNotice || receipt?.removal)) {
+    const message =
+      removalNotice ?? (receipt?.removal ? receipt.title : undefined);
+    return (
+      <>
+        {message && (
+          <EntryRemovalNotice message={message} tone={receipt?.tone} />
+        )}
+        <AddressStateView
+          state="unknown"
+          phone={phone}
+          backHref={knowledgeBase}
+          onNavigate={navigate}
+        />
+        {confirmationPresence}
+      </>
+    );
+  }
+
   return (
     <>
       {currentEntry && (
@@ -2478,6 +2848,24 @@ function KnowledgeWorkspace({
           object={{ kind: "knowledge", id: currentEntry.id }}
           request={review?.focusedRequestId}
         />
+      )}
+      {currentEntry?.removed && <ForgetRecentVisit id={currentEntry.id} />}
+      {review?.focusedRequestId ? (
+        <RecentVisit
+          kind="request"
+          id={review.focusedRequestId}
+          spaceId={scene.spaceId}
+        />
+      ) : (
+        currentEntry &&
+        !currentEntry.removed && (
+          <RecentVisit
+            kind="knowledge"
+            id={currentEntry.id}
+            spaceId={scene.spaceId}
+            folder={(currentEntry.canonicalPath ?? resolved.path).join("/")}
+          />
+        )
       )}
       {focusedWaiting && (
         <OpenedSignal namespace={scene.namespaceId} request={focusedWaiting} />
@@ -2503,24 +2891,87 @@ function KnowledgeWorkspace({
         search={search}
         phone={phone}
         canReview={canWrite && Boolean(review)}
-        waiting={review?.waiting}
+        waiting={resolved.mode === "entry" ? undefined : review?.waiting}
+        waitingActor={waitingChanges?.actor}
         own={canWrite ? review?.own : undefined}
         changeLink={changeLink}
+        versionCount={resolved.mode === "entry" ? resolved.version : undefined}
         canEdit={canEditHere}
-        canFix={false}
+        canFix={
+          canEditHere &&
+          (currentEntry?.flag === "broken-links" ||
+            Boolean(
+              currentEntry?.flags?.some(({ flag }) => flag === "broken_link"),
+            ))
+        }
         pin={canShowEntryPin ? recordPin.controls : undefined}
         canSeeProposed={
           resolved.mode === "entry" && Boolean(resolved.entry.proposed)
         }
-        entryActions={
-          canEditHere &&
-          !contributor &&
-          currentEntry &&
-          !currentEntry.removed &&
-          !currentEntry.proposed
-            ? [{ id: "/remove", label: t("web.library.client.removeEntry") }]
-            : undefined
-        }
+        entryActions={(() => {
+          if (
+            !canEditHere ||
+            notKeptVersion ||
+            !currentEntry ||
+            currentEntry.removed ||
+            currentEntry.proposed
+          ) {
+            return undefined;
+          }
+          const items: { id: string; label: string; disabled?: boolean }[] = [];
+          const hasBroken =
+            currentEntry.flag === "broken-links" ||
+            Boolean(
+              currentEntry.flags?.some(({ flag }) => flag === "broken_link"),
+            );
+          const hasReviewDue =
+            currentEntry.flag === "review-due" ||
+            Boolean(
+              currentEntry.flags?.some(
+                ({ flag }) => flag === "review_date_passed",
+              ),
+            );
+          if (currentEntry.canMark === true && (hasBroken || !hasReviewDue)) {
+            items.push({
+              id: "/mark-up-to-date",
+              label: t("web.library.reading.markUpToDate"),
+              disabled: markPending,
+            });
+          }
+          if (!contributor) {
+            items.push({
+              id: "/review-date",
+              label: t("web.library.reading.setReviewDate"),
+            });
+          }
+          if (canRemoveHere) {
+            items.push({
+              id: "/remove",
+              label: t("web.library.client.removeEntry"),
+            });
+          }
+          return items.length ? items : undefined;
+        })()}
+        role={role}
+        liveEntry={!olderVersion && !notKeptVersion && !gone}
+        markPending={markPending}
+        onMarkUpToDate={(entry) => {
+          void handleMarkUpToDate(entry);
+        }}
+        onReviewDate={(entry) => {
+          openReviewDateDialog(entry);
+        }}
+        onNotMeMark={(entry, mark) => {
+          const entryPath = [
+            ...(entry.canonicalPath ?? []),
+            entry.slug ?? entry.id,
+          ].join("/");
+          void startNotMe(entry.id, { kind: "mark", mark }, entryPath).then(
+            (failure) => {
+              if (failure) setReceipt({ tone: "warning", title: failure });
+            },
+          );
+        }}
         activity={false}
         empty={isEmpty && !editor}
         onConnectTool={
@@ -2533,17 +2984,8 @@ function KnowledgeWorkspace({
             : undefined
         }
         ruleUse={0}
-        entryEditDock={
-          resolved.mode === "entry" &&
-          !olderVersion &&
-          !resolved.entry.removed &&
-          !resolved.entry.proposed &&
-          !editor &&
-          !query
-        }
         spacePageLayout
         spaceBanner={spaceBanner}
-        pageNotice={hasPageNotice}
         entryEditor={
           editor ? (
             inlineConfirmation ? (
@@ -2554,6 +2996,12 @@ function KnowledgeWorkspace({
                 webBase={webBase}
                 phone={phone}
                 formId={formId}
+                hue={
+                  levelsAt(
+                    resolved.root,
+                    editor.draft.folderPath ?? resolved.path,
+                  ).at(-1)?.hue
+                }
                 spaceName={spaceName}
                 namesFolder={editor.namesFolder}
                 skipDuplicateCheck={
@@ -2712,8 +3160,13 @@ function KnowledgeWorkspace({
               <EntryHistory
                 {...scene}
                 webBase={webBase}
+                hue={
+                  levelsAt(resolved.root, resolved.path).at(-1)?.hue ?? "rules"
+                }
+                initialStep={resolved.hasVersionQuery ? "detail" : undefined}
                 entry={resolved.entry}
                 versions={resolved.versions}
+                currentVersion={resolved.currentVersion}
                 selected={resolved.selected}
                 phone={phone}
                 canRestore={canWrite}
@@ -2725,7 +3178,7 @@ function KnowledgeWorkspace({
                 onSelect={(version) => {
                   const base = `${entryHref}/history`;
                   navigate(
-                    version === resolved.currentVersion
+                    !phone && version === resolved.currentVersion
                       ? base
                       : `${base}?r=${String(version)}`,
                   );
@@ -2735,15 +3188,6 @@ function KnowledgeWorkspace({
                 }}
                 onDialog={handleHistoryDialog}
               />
-              {historyActions && (
-                <EntryHistoryActions
-                  {...historyActions}
-                  phone
-                  asProposal={contributor}
-                  disabled={!canWrite}
-                  onDialog={handleHistoryDialog}
-                />
-              )}
             </>
           ) : undefined
         }
@@ -2751,8 +3195,9 @@ function KnowledgeWorkspace({
         onQuery={onQuery}
         onAction={handleAction}
         onReview={openReview}
-        onHealth={() => {}}
-        onFix={() => {}}
+        onFix={() => {
+          handleAction("/edit");
+        }}
       />
       {focusNode &&
         (phone ? (
@@ -2788,6 +3233,72 @@ function KnowledgeWorkspace({
           </Drawer>
         ))}
       {!(phone && editor) && confirmationPresence}
+      {reviewDateDialog && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !reviewDateDialog.pending)
+              setReviewDateDialog(undefined);
+          }}
+        >
+          <DialogContent>
+            <DialogTitle>
+              {t("web.library.reading.reviewDateTitle")}
+            </DialogTitle>
+            <DialogDescription>
+              {t("web.library.reading.reviewDateDescription")}
+            </DialogDescription>
+            <DatePicker
+              mode="review"
+              value={
+                reviewDateDialog.value &&
+                /^\d{4}-\d{2}-\d{2}$/u.test(reviewDateDialog.value)
+                  ? reviewDateDialog.value
+                  : null
+              }
+              presentation={phone ? "sheet" : "auto"}
+              disabled={reviewDateDialog.pending}
+              labels={{
+                title: t("web.library.reading.reviewDateTitle"),
+                empty: t("web.library.reading.noReviewDate"),
+                clear: t("web.library.reading.clearReviewDate"),
+                input: t("web.library.reading.reviewDateInput"),
+              }}
+              triggerLabel={(value) =>
+                value
+                  ? displayCalendarDate(locale, value, true)
+                  : t("web.library.reading.noReviewDate")
+              }
+              onValueChange={(next) => {
+                setReviewDateDialog((state) =>
+                  state ? { ...state, value: next, outcome: undefined } : state,
+                );
+              }}
+            />
+            <OutcomeLine outcome={reviewDateDialog.outcome} />
+            <DialogFooter>
+              <Button
+                variant="secondary"
+                disabled={reviewDateDialog.pending}
+                onClick={() => {
+                  setReviewDateDialog(undefined);
+                }}
+              >
+                {t("web.library.reading.cancelReviewDate")}
+              </Button>
+              <Button
+                variant="primary"
+                loading={reviewDateDialog.pending}
+                onClick={() => {
+                  void saveReviewDate();
+                }}
+              >
+                {t("web.library.reading.saveReviewDate")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {notMeDialog}
       {recordPin.toaster}
     </>

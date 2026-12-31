@@ -2,6 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
+import { Seal } from "@lorebay/ui/seal";
 import { useTranslations } from "#translator";
 import type { ReactNode } from "react";
 
@@ -32,6 +33,8 @@ export function InvalidAuthLink({
   useStripCode();
   return (
     <AccountFocused
+      align="center"
+      trust={<Seal pose="not-found" size="moment" />}
       title={t("web.account.emailLink.invalidTitle")}
       titleSize="section"
       description={
@@ -73,6 +76,8 @@ export function AuthConfirmClient({
   action,
   kind,
   newLinkHref,
+  signInHref,
+  profileHref,
   newAccount,
 }: {
   action: (
@@ -81,6 +86,8 @@ export function AuthConfirmClient({
   ) => Promise<ConfirmResult>;
   kind: ConfirmationKind;
   newLinkHref?: string;
+  signInHref?: string;
+  profileHref?: string;
   /** Present for a hosted sign-up's link alone. */
   newAccount?: NewAccount;
 }) {
@@ -91,8 +98,16 @@ export function AuthConfirmClient({
   const value = result?.ok ? result.value : undefined;
   const refusal = result?.ok === false ? result : undefined;
   const errors = useFieldWords(refusal?.fields, newAccount?.rule);
+  const signedIn = Boolean(result?.signedIn);
+  const emailChangeHref = signedIn ? profileHref : signInHref;
   if (value?.kind === "email_confirmed")
-    return <EmailChangeConfirmedView confirmBoth={value.otherAddressPending} />;
+    return (
+      <EmailChangeConfirmedView
+        confirmBoth={value.otherAddressPending}
+        continueHref={emailChangeHref}
+        signedIn={signedIn}
+      />
+    );
   if (refusal?.code === "link.invalid")
     return (
       <InvalidAuthLink
@@ -105,7 +120,10 @@ export function AuthConfirmClient({
   if (refusal && deadLink.has(refusal.code))
     return (
       <DeadLink
+        kind={kind}
         href={newLinkHref}
+        signInHref={signInHref}
+        continueHref={emailChangeHref}
         newAccount={newAccount}
         signedIn={refusal.signedIn}
       />
@@ -157,15 +175,29 @@ export function AuthConfirmClient({
 }
 
 function DeadLink({
+  kind,
   href,
+  signInHref,
+  continueHref,
   newAccount,
   signedIn,
 }: {
+  kind: ConfirmationKind;
   href?: string;
+  signInHref?: string;
+  continueHref?: string;
   newAccount?: NewAccount;
   signedIn?: boolean;
 }) {
-  if (!newAccount) return <ExpiredEmailLinkView href={href} />;
+  if (kind === "email_change")
+    return <ExpiredEmailLinkView continueHref={continueHref} />;
+  if (!newAccount)
+    return (
+      <ExpiredEmailLinkView
+        href={href}
+        signInHref={signedIn ? undefined : signInHref}
+      />
+    );
   if (signedIn)
     return (
       <ExpiredEmailLinkView newerEmail continueHref={newAccount.continueHref} />
@@ -174,7 +206,7 @@ function DeadLink({
     <ExpiredEmailLinkView
       newerEmail
       href={href}
-      signInHref={href ? undefined : newAccount.signInHref}
+      signInHref={newAccount.signInHref}
       setupLink={!href && newAccount.inviteOnly}
     />
   );

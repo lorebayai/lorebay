@@ -4,24 +4,26 @@ The Outline and History screen's text wireframes, one state per heading. [Live v
 
 ## Task live view outline
 
-The task Outline for Crew FAQ and emails opens on the latest
-checkpoint and its records. Earlier chapters follow in the selected order.
-Latest files gives the review covers, versions and supporting files.
+Both task and goal Outline views share one component and open by default. Under
+1000 px the view centers a single 640 px column; from 1000 px it shows a 740 px
+main column, 64 px gap and a sticky 304 px side column holding the closed
+sections (`1 of 3 checked`, `Files N`, `Proposal 1`).
 
-On a phone, each chapter (latest and earlier) and each object (record,
-child task, file and proposal) carries a 44 × 44 More button (`⋯`) opening
-a phone sheet with every action the computer canvas offers on it:
+Under the title sits the 24 px agent square with its 14 px corner tool mark and
+`<agent> wrote <age>` (or `Quiet for <age>`). Then `Next: <step>` in gray, the
+active step as an open raised sheet (22 px serif title, `<done> of <total>`,
+6 px progress bar, newest file with `Open`), and done steps newest first as
+one-line collapsible rows (green check or red X with `Failed`, muted age and
+chevron). Decisions, checks and files appear only inside the step a person
+opens.
 
-- Chapter sheet: All records, Hide/Show records, Previous/Next chapter,
-  Copy link, Notes, Suggest to agent, Latest files.
-- Record sheet: Open record, Suggest to agent, linked files, related
-  record, related request.
-- Child task sheet: Open details, Open live view.
-- File sheet: Open details, View result, Latest files, Open file link,
-  Download.
-- Proposal sheet: Review proposal.
-
-Each sheet item is at least 44 px tall.
+On a phone, rows have no per-row More button (`⋯`). The top bar holds `←`, the
+22 px title and `⋯` (`Files`, `Map`, `History`, `Pause/Resume`, `Copy link`).
+The active step sits in a full-bleed band with an 8 px bar, followed by flat
+56 px done rows. A quiet run centers a 44 px agent square with a 16 px corner
+tool mark, `Quiet for <age>`, the last checkpoint quote and stacked 48 px
+buttons (`Copy a prompt for <agent>` for the sponsor, `Ask <sponsor>` for
+teammates, none for viewers) above `See the steps`.
 
 Stories in Storybook
 
@@ -32,36 +34,30 @@ Stories in Storybook
 
 ## Goal live view outline
 
-Crew launch as an upright road, with its latest update, Now, Next and
-the finish. Earlier chapters follow the finish. Opening a chapter shows
-its records in the outline's order. The same view opens on a phone.
+Crew launch uses the same shared Outline component: urgent waiting requests
+above the steps, `Next: <step>`, the live chapter sheet (opened automatically
+when something waits or failed), and done chapters newest first with red X and
+`Failed` whenever `has_failure` is true. Closed sections (`1 of 3 checked`,
+`Plan N`, `Earlier periods N`, `Files N`) omit empty groups. `Open tasks` sits
+in the header `⋯` menu on desktop and phone.
 
-On a phone, each chapter (previous, Now and earlier), each record or task
-row and each Next step carries a 44 × 44 More button (`⋯`) opening a phone
-sheet with every action the computer canvas offers on it:
-
-- Chapter sheet: All records, Open plan, Previous/Next chapter, Notes,
-  Open tasks.
-- Task/record sheet: Request action, Open details, Open task,
-  Previous/Next task, Suggest to agent, Open check, related work.
-- Next step sheet: Open step, Suggest to agent, Open check, Open plan,
-  related work.
-
-Each sheet item is at least 44 px tall.
+On a phone, there are no per-row `⋯` menus. Tapping a chapter expands its
+records inline, and tapping a task or record row opens its detail sheet.
 
 Stories in Storybook
 
 - Goal live view outline
 - Goal live view outline on a phone
-- Goal live view chapter menu on a phone
-- Goal live view object menu on a phone
-- Goal live view waiting task menu on a phone
+- Goal live view chapter row opens inline on a phone
+- Goal live view object opens details on a phone
 
 ## History
 
-Crew launch's history lists chapters newest first. Each chapter opens
-at its address and its events show their actor and date. The Crew FAQ
-and emails task's History lists its dated checkpoints with Copy link.
+Crew launch's history centers at 640 px with a back link to the goal and lists
+chapters newest first as quiet one-line closed rows (green check or red X with
+`Failed`, headline and date). Author, summary, cover thumbnail and key events
+sit inside the expanded body. The Crew FAQ and emails task's History lists its
+dated checkpoints with Copy link.
 
 Stories in Storybook
 

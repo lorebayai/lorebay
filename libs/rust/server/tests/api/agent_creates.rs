@@ -253,3 +253,63 @@ async fn space_names(internal: SocketAddr, alice: &str) -> Vec<Value> {
     let items = page["items"].as_array().unwrap();
     items.iter().map(|space| space["name"].clone()).collect()
 }
+
+#[tokio::test]
+async fn space_token_refuses_a_host_request_in_no_space() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.sign_in.fresh_for = Some("15m".into());
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let policy = Arc::new(JoinPolicy::default());
+    let host = Arc::new(TestHostJoinKind(Mutex::new(None)));
+    let builder = users_file_builder(fixture.config.clone())
+        .catalogs(HOST)
+        .caller_policy(policy.clone())
+        .request_kinds(vec![host.clone() as Arc<dyn HostRequestKind>]);
+    let (serving, (public, internal, _)) = serve(builder).await;
+    let alice = browser_session(internal, "alice").await;
+    let people = json_call(
+        internal,
+        ("GET", "/v1/namespaces/team/people"),
+        &alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    *host.0.lock().unwrap() = people["items"][0]["id"].as_str().map(str::to_owned);
+    policy.holds.store(true, Ordering::SeqCst);
+    let (_, waiting) = planner((public.unwrap(), internal), &alice, 202).await;
+    let token = json_call(
+        internal,
+        ("POST", "/v1/namespaces/team/tokens"),
+        &alice,
+        json!({"name":"team-bot","can":"read-write","space":"team"}),
+        201,
+    )
+    .await;
+    let bearer = token["secret"].as_str().unwrap();
+    let path = format!(
+        "/v1/namespaces/team/requests/{}",
+        waiting["request_id"].as_str().unwrap()
+    );
+    let read = json_call(internal, ("GET", &path), bearer, Value::Null, 403).await;
+    assert_eq!(read["code"], "token.space_only");
+    let declined = json_call(
+        internal,
+        ("POST", &format!("{path}/decline")),
+        bearer,
+        json!({}),
+        403,
+    )
+    .await;
+    assert_eq!(declined["code"], "token.space_only");
+    let unchanged = json_call(internal, ("GET", &path), &alice, Value::Null, 200).await;
+    assert_eq!(unchanged["status"], "pending");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}

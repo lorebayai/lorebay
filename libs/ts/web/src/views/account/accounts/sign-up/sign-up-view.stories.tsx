@@ -580,8 +580,63 @@ export const ResendChallengeChecking: Story = {
 };
 
 export const BothAddressesConfirmed: Story = {
-  name: "Email change confirmed",
-  render: () => <EmailChangeConfirmedView confirmBoth />,
+  name: "Email change confirmed · Profile",
+  render: () => (
+    <EmailChangeConfirmedView
+      confirmBoth
+      continueHref={routePath("settings_profile")}
+      signedIn
+    />
+  ),
+};
+
+export const EmailChangeConfirmed: Story = {
+  name: "Email change confirmed · Saved",
+  render: () => (
+    <EmailChangeConfirmedView
+      continueHref={routePath("settings_profile")}
+      signedIn
+    />
+  ),
+};
+
+export const EmailChangeConfirmedPhone: Story = {
+  name: "Email change confirmed · Saved on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <EmailChangeConfirmedView
+      continueHref={routePath("settings_profile")}
+      signedIn
+    />
+  ),
+};
+
+export const EmailChangeConfirmedSignedOut: Story = {
+  name: "Email change confirmed · Sign in",
+  render: () => (
+    <EmailChangeConfirmedView
+      continueHref={
+        routePath("sign_in") +
+        "?next=" +
+        encodeURIComponent(routePath("settings_profile"))
+      }
+    />
+  ),
+};
+
+export const ExpiredEmailChange: Story = {
+  name: "Expired email-change link",
+  render: () => (
+    <ExpiredEmailLinkView continueHref={routePath("settings_profile")} />
+  ),
+};
+
+export const ExpiredEmailChangePhone: Story = {
+  name: "Expired email-change link on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <ExpiredEmailLinkView continueHref={routePath("settings_profile")} />
+  ),
 };
 
 export const FirstSpaceForANewAccount: Story = {
@@ -688,7 +743,7 @@ export const OpenSetupLinkAfterSignup: Story = {
       await canvas.findByRole("button", { name: "Confirm" }),
     );
     await expect(
-      await canvas.findByRole("heading", { name: "Join Rowanfield" }),
+      await canvas.findByRole("heading", { name: "Join Rowanfield?" }),
     ).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Accept" })).toBeVisible();
     await expect(canvas.queryByText(/setup-7k2/u)).toBeNull();

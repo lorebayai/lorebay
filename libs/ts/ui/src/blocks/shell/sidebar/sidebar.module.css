@@ -135,6 +135,6 @@
   background: transparent;
 }
 
-.sidebar[data-appearance="settings-index"] :is(button, a) {
+:where(.sidebar[data-appearance="settings-index"]) :is(button, a) {
   min-block-size: var(--space-2xl);
 }

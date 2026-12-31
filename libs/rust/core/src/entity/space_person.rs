@@ -42,6 +42,8 @@ pub enum Relation {
     Space,
     #[sea_orm(has_many = "super::space_agent_file::Entity")]
     SpaceAgentFile,
+    #[sea_orm(has_many = "super::space_agent_file_report::Entity")]
+    SpaceAgentFileReport,
     #[sea_orm(has_many = "super::space_connect_tool::Entity")]
     SpaceConnectTool,
     #[sea_orm(has_many = "super::space_goal_finding::Entity")]
@@ -74,6 +76,8 @@ pub enum Relation {
     SpaceKnowledgeProposalView,
     #[sea_orm(has_many = "super::space_knowledge_version::Entity")]
     SpaceKnowledgeVersion,
+    #[sea_orm(has_many = "super::space_member_suggestion::Entity")]
+    SpaceMemberSuggestion,
     #[sea_orm(has_many = "super::space_personal_context_proposal::Entity")]
     SpacePersonalContextProposal,
     #[sea_orm(has_many = "super::space_request_opener::Entity")]
@@ -119,6 +123,12 @@ impl Related<super::space::Entity> for Entity {
 impl Related<super::space_agent_file::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceAgentFile.def()
+    }
+}
+
+impl Related<super::space_agent_file_report::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFileReport.def()
     }
 }
 
@@ -215,6 +225,12 @@ impl Related<super::space_knowledge_proposal_view::Entity> for Entity {
 impl Related<super::space_knowledge_version::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeVersion.def()
+    }
+}
+
+impl Related<super::space_member_suggestion::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceMemberSuggestion.def()
     }
 }
 

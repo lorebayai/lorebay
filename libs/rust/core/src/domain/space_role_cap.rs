@@ -9,7 +9,9 @@ use uuid::Uuid;
 
 use super::agent_departure::{agent_removal_previews, end_sponsored_work_in_spaces};
 use super::preview_passing_goals;
-use super::request_routing::{PlannedRoster, pass_ineligible_requests, preview_passing_requests};
+use super::request_routing::{
+    PassingPlan, PlannedRoster, pass_ineligible_requests, preview_passing_requests,
+};
 use super::space_state::{SpaceEntry, open_locked_space};
 use super::stored::stored_time;
 use super::task_offers::end_lost_keeping;
@@ -94,6 +96,7 @@ pub struct CappedSpacePreview {
     pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
+    pub requests_withdrawn: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -450,7 +453,7 @@ async fn preview_lowered_space(
             write,
             tenant,
             person_id,
-            (space_id, AgentMembershipEffect::Keep),
+            (space_id, AgentMembershipEffect::Keep, None),
             now,
         )
         .await
@@ -459,14 +462,20 @@ async fn preview_lowered_space(
         Default::default()
     };
     let (promotions, new_owners) = preview_owners(&space.successors, people)?;
-    let requests = if space.archived {
-        Vec::new()
+    let (requests, requests_withdrawn) = if space.archived {
+        (Vec::new(), 0)
     } else {
         preview_passing_requests(
             (write, now),
             tenant,
             space_id,
-            (person, None),
+            (
+                person,
+                PassingPlan::Automatic {
+                    cause: "role_changed",
+                    preferred: None,
+                },
+            ),
             (
                 &withdrawn,
                 PlannedRoster::Lowered {
@@ -476,7 +485,8 @@ async fn preview_lowered_space(
                 &[],
             ),
         )
-        .await?
+        .await
+        .map_err(anyhow::Error::from)?
     };
     Ok(CappedSpacePreview {
         space_id: space_id.to_string(),
@@ -487,6 +497,7 @@ async fn preview_lowered_space(
         goals,
         agents,
         requests,
+        requests_withdrawn,
     })
 }
 
@@ -525,6 +536,7 @@ async fn preview_raised_space(
         goals: Vec::new(),
         agents,
         requests: Vec::new(),
+        requests_withdrawn: 0,
     })
 }
 

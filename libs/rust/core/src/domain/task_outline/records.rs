@@ -1,3 +1,4 @@
+use super::cursor::{CursorRead, Subject};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{DateTime, Utc};
@@ -22,7 +23,8 @@ use crate::entity::space_person_request;
 use crate::repository::{OutlineChildRow, RESULT_BATCH, TaskRepository, TaskSnapshot};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerError, PersonRequestStatus,
-    RequestAudience, RequestRead, TargetKind, TaskState, TaskWaitingRequest, encode_task_id,
+    RequestAudience, RequestRead, TargetKind, TaskReviewState, TaskState, TaskWaitingRequest,
+    encode_task_id,
 };
 
 mod work;
@@ -35,6 +37,8 @@ pub(super) struct OutlineExtras {
     pub shared_waiting_requests: Vec<(Uuid, i64, String)>,
     pub draft_author: Option<(String, String)>,
     pub is_shared_channel: bool,
+    pub standing_review: HashMap<i64, TaskReviewState>,
+    pub max_accepted_version: Option<i64>,
 }
 
 struct ChapterRecords<'a> {
@@ -75,18 +79,6 @@ impl ChapterRecords<'_> {
 }
 
 impl OutlineRead<'_> {
-    pub(super) async fn records(
-        &self,
-        chapters: &[Chapter],
-        affected: Option<&BTreeSet<i64>>,
-        changes: Option<&Changes>,
-    ) -> Result<(Option<TaskOutlineHeader>, Records), TaskError> {
-        let (header, records, _) = self
-            .records_with_extras(chapters, affected, changes)
-            .await?;
-        Ok((header, records))
-    }
-
     pub(super) async fn records_with_extras(
         &self,
         chapters: &[Chapter],
@@ -197,23 +189,23 @@ impl OutlineRead<'_> {
             (now, db_now, timers),
         )
         .await?;
-        let visible = self.visible_summary_requests(&summaries, audience).await?;
-        let can_show_request = |request: &RequestRead<TaskWaitingRequest>| {
-            request.full().is_some_and(|request| {
-                require_stored_id(&request.id)
-                    .is_ok_and(|id| visible.contains(&Target::Request(id)))
-            })
-        };
+        let mut summaries = summaries;
+        CursorRead {
+            handle: self.handle,
+            state: self.state,
+            caller: self.caller,
+            subject: Subject::Task(self.task),
+        }
+        .filter_summary_requests(&mut summaries, audience)
+        .await?;
         let mut summary = None;
         let mut children = Vec::new();
         for ((id, created), mut task) in keys.into_iter().zip(summaries) {
-            task.review_request = task.review_request.filter(can_show_request);
             if id == self.task.id {
                 task.waiting_request = None;
                 summary = Some(task);
                 continue;
             }
-            task.waiting_request = task.waiting_request.filter(can_show_request);
             if matches!(task.state, TaskState::Waiting | TaskState::Failed) {
                 children.push(task.clone());
             }
@@ -265,23 +257,6 @@ impl OutlineRead<'_> {
         Ok(visible.into_iter().collect())
     }
 
-    async fn visible_summary_requests(
-        &self,
-        tasks: &[TaskSummary],
-        audience: Option<RequestAudience>,
-    ) -> Result<BTreeSet<Target>, TaskError> {
-        if audience != Some(RequestAudience::Direct) {
-            return Ok(BTreeSet::new());
-        }
-        let targets = tasks
-            .iter()
-            .flat_map(|task| task.waiting_request.iter().chain(&task.review_request))
-            .filter_map(RequestRead::full)
-            .map(|request| require_stored_id(&request.id).map(Target::Request))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.visible(targets).await
-    }
-
     async fn visible(
         &self,
         targets: impl IntoIterator<Item = Target>,
@@ -293,53 +268,27 @@ impl OutlineRead<'_> {
         &self,
         targets: impl IntoIterator<Item = Target>,
     ) -> Result<BTreeSet<Target>, TaskError> {
-        let tx = self.handle.transaction();
-        let mut targets: BTreeSet<_> = targets.into_iter().collect();
-        let scopes = targets
-            .iter()
-            .map(|target| Scope {
-                kind: ScopeKind::Record,
-                id: target.id(),
-            })
-            .collect::<Vec<_>>();
-        let erased: BTreeSet<_> = covering_tombstones(tx, &scopes)
-            .await
-            .map_err(anyhow::Error::from)?
-            .into_iter()
-            .filter(|row| row.cause != ErasureCause::Removal)
-            .map(|row| row.scope.id)
-            .collect();
-        targets.retain(|target| !erased.contains(&target.id()));
-        Ok(targets)
+        CursorRead {
+            handle: self.handle,
+            state: self.state,
+            caller: self.caller,
+            subject: Subject::Task(self.task),
+        }
+        .unerased(targets)
+        .await
     }
-
     async fn policy_allowed(
         &self,
         targets: BTreeSet<Target>,
     ) -> Result<BTreeSet<Target>, TaskError> {
-        let tx = self.handle.transaction();
-        let targets = targets.into_iter().collect::<Vec<_>>();
-        let mut allowed = BTreeSet::new();
-        for batch in targets.chunks(RESULT_BATCH) {
-            let keys = batch.iter().map(|target| target.call()).collect::<Vec<_>>();
-            let calls = keys
-                .iter()
-                .map(|(kind, id, operation)| CallContext {
-                    caller: self.caller,
-                    operation: CallOperation::Read(operation),
-                    target: CallTarget::Object(*kind, id),
-                    space: None,
-                    person_add: None,
-                    new_agent: false,
-                    host_kind: None,
-                })
-                .collect::<Vec<_>>();
-            let decisions = self.state.allow_caller_policy_batch(tx, &calls).await?;
-            allowed.extend(batch.iter().copied().zip(decisions).filter_map(
-                |(target, decision)| matches!(decision, Allowance::Allowed).then_some(target),
-            ));
+        CursorRead {
+            handle: self.handle,
+            state: self.state,
+            caller: self.caller,
+            subject: Subject::Task(self.task),
         }
-        Ok(allowed)
+        .policy_allowed(targets)
+        .await
     }
 
     async fn request_records(
@@ -438,7 +387,7 @@ impl OutlineRead<'_> {
 }
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
-enum Target {
+pub(in crate::domain) enum Target {
     Entry(Uuid),
     File(Uuid),
     Proposal(Uuid),
@@ -447,7 +396,7 @@ enum Target {
 }
 
 impl Target {
-    fn id(self) -> Uuid {
+    pub(in crate::domain) fn id(self) -> Uuid {
         match self {
             Self::Entry(id)
             | Self::File(id)
@@ -468,7 +417,9 @@ impl Target {
     }
 }
 
-fn linked_targets(details: &PersonRequestListItem) -> Result<Vec<Target>, TaskError> {
+pub(in crate::domain) fn linked_targets(
+    details: &PersonRequestListItem,
+) -> Result<Vec<Target>, TaskError> {
     let mut targets = Vec::new();
     for proposal in &details.proposals {
         targets.push(Target::Proposal(require_stored_id(&proposal.id)?));
@@ -532,4 +483,88 @@ fn add_request(
         id,
         Content::Request(Box::new(request)),
     );
+}
+
+impl CursorRead<'_> {
+    pub(in crate::domain) async fn filter_summary_requests(
+        &self,
+        tasks: &mut [TaskSummary],
+        audience: Option<RequestAudience>,
+    ) -> Result<(), TaskError> {
+        let visible = if audience == Some(RequestAudience::Direct) {
+            let targets = tasks
+                .iter()
+                .flat_map(|task| task.waiting_request.iter().chain(&task.review_request))
+                .filter_map(RequestRead::full)
+                .map(|request| require_stored_id(&request.id).map(Target::Request))
+                .collect::<Result<Vec<_>, _>>()?;
+            self.policy_allowed(self.unerased(targets).await?).await?
+        } else {
+            BTreeSet::new()
+        };
+        let can_show_request = |request: &RequestRead<TaskWaitingRequest>| {
+            request.full().is_some_and(|request| {
+                require_stored_id(&request.id)
+                    .is_ok_and(|id| visible.contains(&Target::Request(id)))
+            })
+        };
+        for task in tasks {
+            task.review_request = task.review_request.take().filter(can_show_request);
+            task.waiting_request = task.waiting_request.take().filter(can_show_request);
+        }
+        Ok(())
+    }
+
+    pub(in crate::domain) async fn unerased(
+        &self,
+        targets: impl IntoIterator<Item = Target>,
+    ) -> Result<BTreeSet<Target>, TaskError> {
+        let tx = self.handle.transaction();
+        let mut targets: BTreeSet<_> = targets.into_iter().collect();
+        let scopes = targets
+            .iter()
+            .map(|target| Scope {
+                kind: ScopeKind::Record,
+                id: target.id(),
+            })
+            .collect::<Vec<_>>();
+        let erased: BTreeSet<_> = covering_tombstones(tx, &scopes)
+            .await
+            .map_err(anyhow::Error::from)?
+            .into_iter()
+            .filter(|row| row.cause != ErasureCause::Removal)
+            .map(|row| row.scope.id)
+            .collect();
+        targets.retain(|target| !erased.contains(&target.id()));
+        Ok(targets)
+    }
+
+    pub(in crate::domain) async fn policy_allowed(
+        &self,
+        targets: BTreeSet<Target>,
+    ) -> Result<BTreeSet<Target>, TaskError> {
+        let tx = self.handle.transaction();
+        let targets = targets.into_iter().collect::<Vec<_>>();
+        let mut allowed = BTreeSet::new();
+        for batch in targets.chunks(RESULT_BATCH) {
+            let keys = batch.iter().map(|target| target.call()).collect::<Vec<_>>();
+            let calls = keys
+                .iter()
+                .map(|(kind, id, operation)| CallContext {
+                    caller: self.caller,
+                    operation: CallOperation::Read(operation),
+                    target: CallTarget::Object(*kind, id),
+                    space: None,
+                    person_add: None,
+                    new_agent: false,
+                    host_kind: None,
+                })
+                .collect::<Vec<_>>();
+            let decisions = self.state.allow_caller_policy_batch(tx, &calls).await?;
+            allowed.extend(batch.iter().copied().zip(decisions).filter_map(
+                |(target, decision)| matches!(decision, Allowance::Allowed).then_some(target),
+            ));
+        }
+        Ok(allowed)
+    }
 }

@@ -1,14 +1,18 @@
+use std::slice::from_ref;
 use std::sync::Arc;
 
 use lorebay_core::{
-    AskQuestion, Caller, LibraryState, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput, TenantKind,
-    ask_question, change_space_role_cap, get_goal, read_person_request, read_space,
-    read_space_member, remove_person, remove_person_as,
+    AskQuestion, Caller, Event, LibraryState, NotificationObjectKind, NotificationReadCandidate,
+    NotificationReadDecision, RemovalConfirmation, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput,
+    TenantKind, ask_question, change_space_role_cap, get_goal, read_notifications_in,
+    read_person_request, read_space, read_space_member, remove_person, remove_person_as,
+    remove_space_member_in,
 };
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use super::{databases, input, member, set};
-use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, state};
+use crate::helpers::{Fixture, Gates, SPACE, TestCallerResolver, state, uid, wait_for_events};
 
 const CODE: &str = "goal.owner_required";
 const DETAIL: &str = "This change would leave a goal without an eligible owner. Arrange an Owner or Admin in the space first.";
@@ -202,4 +206,81 @@ fn assert_problem(error: SpaceRoleCapError) {
     assert_eq!(problem.code.status, 409);
     assert_eq!(problem.code.exit_code, 1);
     assert_eq!(problem.detail, DETAIL);
+}
+
+#[tokio::test]
+async fn read_notifications_denies_org_removed_transfer_after_leaving_space() {
+    databases(async |f| {
+        f.space().await;
+        let bob = member(f, "bob", SpaceRole::Owner).await;
+        let ren = member(f, "ren", SpaceRole::Contributor).await;
+        question(f, &f.agent, &ren).await;
+        f.state
+            .run_write(async |write| remove_person_as(write, &f.person, ren.person_id()).await)
+            .await
+            .unwrap();
+        let ev = removed_transfer_event(f).await;
+        let to = ev.metadata["passed_requests"][0]["to"].as_str().unwrap();
+        let (recipient, actor) = if to == bob.person_id() {
+            (&bob, &f.person)
+        } else {
+            (&f.person, &bob)
+        };
+        let space_id = ev.refs.space_id.unwrap();
+        let cand = NotificationReadCandidate::builder()
+            .id(Uuid::now_v7())
+            .agent_id(None)
+            .event_id(Some(ev.id))
+            .kind(NotificationObjectKind::Notice)
+            .refs(vec![("space".into(), space_id)])
+            .space_id(Some(space_id))
+            .type_key("spaces.removed")
+            .build();
+        let before = read_transfer_decision(f, recipient.person_id(), &cand).await;
+        assert!(matches!(
+            before,
+            Some(NotificationReadDecision::Ready { .. })
+        ));
+        f.state
+            .run_write(async |write| {
+                remove_space_member_in(
+                    write,
+                    actor,
+                    SPACE,
+                    ("", Some(uid(recipient.person_id()))),
+                    (RemovalConfirmation::Confirmed, None),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let after = read_transfer_decision(f, recipient.person_id(), &cand).await;
+        assert_eq!(after, Some(NotificationReadDecision::Denied));
+    })
+    .await;
+}
+
+async fn removed_transfer_event(f: &Fixture) -> Event {
+    let is_removed = |ev: &Event| {
+        ev.kind == "member.removed"
+            && ev.metadata.get("cause").and_then(Value::as_str) == Some("person_removed")
+    };
+    let events = wait_for_events(&f.database, 1, is_removed).await.unwrap();
+    events.into_iter().find(is_removed).unwrap()
+}
+
+async fn read_transfer_decision(
+    f: &Fixture,
+    person_id: &str,
+    cand: &NotificationReadCandidate,
+) -> Option<NotificationReadDecision> {
+    let mut decisions = read_notifications_in(
+        &f.database,
+        Some(uid(&f.person.tenant_id)),
+        Some(uid(person_id)),
+        from_ref(cand),
+    )
+    .await
+    .unwrap();
+    decisions.remove(&cand.id)
 }

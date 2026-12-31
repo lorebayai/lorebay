@@ -5,7 +5,9 @@ use anyhow::anyhow;
 use chrono::{DateTime, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
 use lorebay_messages::{Catalogs, Message, TimeStyle, Value, message};
-use lorebay_storage::{Scope, ScopeChain, ScopeKind, StorageError, sealed_len};
+use lorebay_storage::{
+    ErasureCause, Scope, ScopeChain, ScopeKind, StorageError, covering_tombstones, sealed_len,
+};
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::Serialize;
 use serde_json::json;
@@ -92,6 +94,8 @@ pub struct Export {
     pub space: Option<String>,
     pub name: String,
     pub state: ExportState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval: Option<u64>,
     pub progress: Option<ExportProgress>,
     #[schema(value_type = String, format = "uuid")]
     pub started_by: Uuid,
@@ -134,6 +138,8 @@ pub enum ExportError {
     Tenant(#[from] TenantError),
     #[error("{}", self.message().english())]
     Voided { name: String },
+    #[error("{}", self.message().english())]
+    VoidedSpaceDeleted,
 }
 
 impl ExportError {
@@ -194,6 +200,7 @@ impl ExportError {
                 "core-export-voided",
                 name = Value::Text(name.clone()),
             ),
+            Self::VoidedSpaceDeleted => message!(messages, "core-export-voided-space-deleted"),
         }
     }
 }
@@ -205,6 +212,7 @@ struct ScopeAccess {
     own_org_of: Option<String>,
     space: Option<(Uuid, String, SpaceRole)>,
     personal_owner: Option<Uuid>,
+    space_deleted: bool,
 }
 
 impl ScopeAccess {
@@ -213,7 +221,7 @@ impl ScopeAccess {
     }
 
     fn answer(self, row: Model, voided: bool, now: DateTime<Utc>) -> Export {
-        let state = if voided {
+        let state = if voided || self.space_deleted {
             ExportState::Voided
         } else if row.ready_at.is_some() {
             ExportState::Ready
@@ -224,15 +232,23 @@ impl ScopeAccess {
         };
         Export {
             id: row.id,
-            scope: if row.space_id.is_some() {
+            scope: if self.space_deleted || row.space_id.is_some() {
                 ExportScopeKind::Space
             } else {
                 ExportScopeKind::Namespace
             },
             namespace: self.namespace,
-            space: self.space.map(|(_, slug, _)| slug),
-            name: self.name,
+            space: (!self.space_deleted)
+                .then(|| self.space.map(|(_, slug, _)| slug))
+                .flatten(),
+            name: if self.space_deleted {
+                String::new()
+            } else {
+                self.name
+            },
             state,
+            interval: matches!(state, ExportState::Running)
+                .then_some(crate::EXPORT_POLL_INTERVAL_SECONDS),
             progress: row
                 .progress_done
                 .zip(row.progress_total)
@@ -305,6 +321,7 @@ async fn insert_export(
         id: Uuid::now_v7(),
         tenant_id: tenant,
         space_id: space,
+        space_deleted: false,
         running_scope: Some(running_scope.clone()),
         started_by: require_stored_id(caller.person_id())?,
         started_at: now.fixed_offset(),
@@ -458,6 +475,11 @@ async fn scope_access(
         own_org_of = None;
         Some((authorized.space.id, authorized.slug, authorized.role))
     } else {
+        if let Some(error) =
+            super::space_access::token_outside_space(handle.transaction(), caller, None).await?
+        {
+            return Err(error.into());
+        }
         None
     };
     Ok(ScopeAccess {
@@ -466,6 +488,7 @@ async fn scope_access(
         namespace: tenant.slug,
         personal_owner: tenant.creator_person_id,
         space,
+        space_deleted: false,
     })
 }
 
@@ -523,8 +546,11 @@ async fn read_export(
             let now = database_now(tx).await?;
             let policy = state.caller_policy();
             let (row, access) = own_export(policy, handle, caller, read, now).await?;
-            let voided = connection.is_voided(&row).await?;
             // Voided outranks expired, and nobody signs in again for a file they can't have.
+            if content && access.space_deleted {
+                return Err(ExportError::VoidedSpaceDeleted);
+            }
+            let voided = access.space_deleted || connection.is_voided(&row).await?;
             if content && voided {
                 return Err(ExportError::Voided { name: access.name });
             }
@@ -561,6 +587,12 @@ async fn own_export(
     let tenant = require_stored_id(&caller.tenant_id)?;
     let person = require_stored_id(caller.person_id())?;
     let (row, access) = export_for_read(handle, caller, read, (tenant, person)).await?;
+    if access.space_deleted {
+        if row.started_by != person {
+            return Err(ExportError::NotFound);
+        }
+        return Ok((row, access));
+    }
     if row.started_by != person {
         // Only its starter learns what became of an export once its time is over.
         if has_ended(&row, now) {
@@ -598,6 +630,7 @@ pub async fn savable_exports_in(
     };
     if ids.is_empty()
         || caller.person().is_err()
+        || caller.token.is_some()
         || policy.allow(tx, &download).await? != Allowance::Allowed
     {
         return Ok(savable);
@@ -610,6 +643,9 @@ pub async fn savable_exports_in(
         let read = ExportRead::Id(&id.to_string());
         match own_export(policy, handle, caller, read, now).await {
             Ok((row, access)) => {
+                if access.space_deleted {
+                    continue;
+                }
                 let stored = row.ready_at.is_some() && row.storage_key.is_some();
                 let stored = stored && !has_ended(&row, now);
                 if stored && !repository.is_voided(&row).await? {
@@ -649,6 +685,27 @@ async fn export_for_read(
                 .by_id(tenant, stored_id(id).ok_or(ExportError::NotFound)?)
                 .await?
                 .ok_or(ExportError::NotFound)?;
+            if space_was_deleted(handle.transaction(), &row).await? {
+                check_active_person(handle, caller).await?;
+                let namespace = TenantRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(&caller.tenant_id)
+                    .await?
+                    .ok_or(TenantError::NotFound)?
+                    .slug;
+                return Ok((
+                    row,
+                    ScopeAccess {
+                        namespace,
+                        name: String::new(),
+                        own_org_of: None,
+                        space: None,
+                        personal_owner: None,
+                        space_deleted: true,
+                    },
+                ));
+            }
             let space = row.space_id.map(|id| id.to_string());
             let scope = space
                 .as_deref()
@@ -665,6 +722,25 @@ async fn export_for_read(
             Ok((row, access))
         }
     }
+}
+
+async fn space_was_deleted(tx: &DatabaseTransaction, row: &Model) -> Result<bool, ExportError> {
+    if row.space_deleted {
+        return Ok(true);
+    }
+    let Some(space_id) = row.space_id else {
+        return Ok(false);
+    };
+    Ok(covering_tombstones(
+        tx,
+        &[Scope {
+            kind: ScopeKind::Space,
+            id: space_id,
+        }],
+    )
+    .await?
+    .iter()
+    .any(|tombstone| tombstone.cause == ErasureCause::Deletion))
 }
 
 /// Whether a ready export is past its keeping, or an unready one past its build.

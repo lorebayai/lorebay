@@ -23,7 +23,7 @@ use super::task_review::{
     ReviewAskOutcome, ReviewerRef, ask_task_review, direct_delivery_say, no_reviewer_say,
     prelock_review_space, returned_by, validate_reviewer_ref,
 };
-use super::task_state::change_state;
+use super::task_state::{change_state, record_goal_states};
 use super::tasks::{settle_task_requests, task_write_response};
 use super::{
     CancelTaskInput, ParentTask, TaskError, TaskNote, TaskReason, TaskResultInput, TaskState,
@@ -173,13 +173,17 @@ pub async fn finish_task_transition(
     if matches!(input.ending, TaskEnding::Done) {
         prelock_review_space(write, caller, target).await?;
     }
-    let (mut task, goal) = super::task_access::check_task_spend(
+    let (mut task, goal) = super::task_access::check_task_with_goal(
         write.access(),
         caller,
         target.check(TaskAction::Change),
-        input.spend.as_ref(),
+        &[],
     )
     .await?;
+    if input.spend.is_some() {
+        super::goals::hold_after_close(write, &goal.iter().map(|g| g.id).collect::<Vec<_>>())
+            .await?;
+    }
     renew(write, caller, &mut task).await?;
     if task.state == "done"
         && matches!(input.ending, TaskEnding::Done)
@@ -197,17 +201,16 @@ pub async fn finish_task_transition(
         return Err(TaskAccessError::StateInvalid(task.state).into());
     }
     let mut input = input;
-    if let Some(spend) = input.spend.take() {
-        super::goals::record_task_spend(
-            write,
-            caller,
-            goal.as_ref(),
-            spend,
-            super::goals::SpendSource::Task,
-        )
-        .await?;
-    }
+    let pending = super::goals::record_task_spend(
+        write,
+        caller,
+        goal.as_ref(),
+        input.spend.take(),
+        super::goals::SpendSource::Task,
+    )
+    .await?;
     let response = boxed(|| finish_active_task(write, caller, task, input)).await?;
+    super::goals::finish_task_spend(write, caller, goal.as_ref(), pending).await?;
     Ok((response, true))
 }
 
@@ -293,6 +296,7 @@ async fn finish_active_task(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
+    record_goal_states(write.transaction(), from_ref(&task), task.state_changed_at).await?;
     let task = settle_task_requests(write, caller, task, has_result).await?;
     boxed(|| finish_review_and_events(write, caller, task, (before_state, now, sanitizer), review))
         .await

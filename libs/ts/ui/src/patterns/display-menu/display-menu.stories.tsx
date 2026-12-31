@@ -22,16 +22,19 @@ function InteractiveDisplayMenu({
   defaultOpen = false,
   initialChanged = false,
   withAllParts = false,
+  withAlsoShow = false,
 }: {
   presentation?: "popover" | "sheet";
   defaultOpen?: boolean;
   initialChanged?: boolean;
   withAllParts?: boolean;
+  withAlsoShow?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const [view, setView] = useState("list");
   const [group, setGroup] = useState("status");
   const [sort, setSort] = useState(initialChanged ? "role" : "name");
+  const [alsoShow, setAlsoShow] = useState("nothing");
   const [facts, setFacts] = useState<DisplayFact[]>([
     { id: "work", label: "Work", shown: initialChanged },
     { id: "former", label: "Former members", shown: false },
@@ -92,6 +95,19 @@ function InteractiveDisplayMenu({
           value: sort,
           onChange: setSort,
         }}
+        alsoShow={
+          withAlsoShow
+            ? {
+                options: [
+                  { id: "nothing", label: "Nothing" },
+                  { id: "goal", label: "Goal" },
+                  { id: "agent", label: "Agent’s name" },
+                ],
+                value: alsoShow,
+                onChange: setAlsoShow,
+              }
+            : undefined
+        }
         facts={facts}
         onFactChange={(id, shown) => {
           setFacts((current) =>
@@ -144,4 +160,69 @@ export const PhoneSheet: Story = {
   tags: ["rtl"],
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => <InteractiveDisplayMenu presentation="sheet" defaultOpen />,
+};
+
+export const PhoneAlsoShow: Story = {
+  name: "Phone with Also show",
+  tags: ["rtl"],
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <InteractiveDisplayMenu presentation="sheet" withAlsoShow defaultOpen />
+  ),
+};
+
+function MultiFilterDisplayMenu({
+  presentation = "popover",
+  markAllDisabled = false,
+}: {
+  presentation?: "popover" | "sheet";
+  markAllDisabled?: boolean;
+}) {
+  const [kinds, setKinds] = useState<string[]>(["results", "answers"]);
+  const [open, setOpen] = useState(true);
+  return (
+    <DisplayMenu
+      presentation={presentation}
+      open={presentation === "sheet" ? open : undefined}
+      onOpenChange={presentation === "sheet" ? setOpen : undefined}
+      defaultOpen={presentation === "popover" ? true : undefined}
+      filters={[
+        {
+          id: "kind",
+          label: "Kind",
+          multiple: true,
+          options: [
+            { id: "results", label: "Results" },
+            { id: "answers", label: "Requests" },
+            { id: "knowledge", label: "Knowledge" },
+          ],
+          values: kinds,
+          onValuesChange: setKinds,
+        },
+      ]}
+      onMarkAllRead={() => {}}
+      markAllLabel="Mark all seen"
+      markAllDisabled={markAllDisabled}
+      changed={kinds.length > 0}
+      onReset={() => {
+        setKinds([]);
+      }}
+    />
+  );
+}
+
+export const MultiSelectAndMarkAll: Story = {
+  name: "Multi-select filter and mark all",
+  render: () => <MultiFilterDisplayMenu />,
+};
+
+export const MarkAllDisabled: Story = {
+  name: "Mark all disabled",
+  render: () => <MultiFilterDisplayMenu markAllDisabled />,
+};
+
+export const PhoneMultiSelectAndMarkAll: Story = {
+  name: "Phone multi-select filter and mark all",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <MultiFilterDisplayMenu presentation="sheet" />,
 };

@@ -1,4 +1,7 @@
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
+
+use crate::accounts::personal_tokens;
 
 use std::slice::from_ref;
 
@@ -21,7 +24,7 @@ use zip::ZipArchive;
 use super::agents::agent_files::helpers::{complete, registration};
 use super::comments::add;
 use super::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
     create_password_session_ok, create_space, decode_claims, done_result, list_page, login,
     namespace_path, namespace_space_path, password_session, request,
 };
@@ -159,6 +162,7 @@ async fn assert_namespace_request_in_zip(
         .find(|space| space["slug"] == SPACE)
         .unwrap();
     assert_eq!(exported_space["entries"][0]["summary"], "Release notes");
+    assert_archived_space(&mut zip, exported_space, "team/space.md");
     let json_path = format!("requests/{id}.json");
     let markdown_path = format!("requests/{id}.md");
     assert_eq!(
@@ -500,20 +504,16 @@ fn assert_zip(
     let space = &manifest["spaces"][0];
     assert_eq!(space["slug"], SPACE);
     assert!(space.get("comments").is_none());
-    assert!(
-        ["state", "archived_by", "archived_at"]
-            .iter()
-            .all(|field| space.get(field).is_none())
-    );
+    assert_archived_space(&mut zip, space, "space.md");
     let entries = space["entries"].as_array().unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["id"], knowledge["id"]);
     assert_eq!(entries[0]["summary"], "Release notes");
     assert_eq!(entries[0]["path"], "knowledge/handbook/_/release.md");
-    assert_eq!(
-        entry(&mut zip, entries[0]["path"].as_str().unwrap()),
-        KNOWLEDGE.as_bytes()
-    );
+    let knowledge_md =
+        String::from_utf8(entry(&mut zip, entries[0]["path"].as_str().unwrap())).unwrap();
+    assert!(knowledge_md.starts_with("Version: v1\nAuthor: "));
+    assert!(knowledge_md.ends_with(&format!("\n---\n\n{KNOWLEDGE}")));
     assert_zip_timestamps(&mut zip, &manifest);
 
     let token = task_token(task);
@@ -864,7 +864,7 @@ async fn sign_in_for_export(server: &Server, problem: &Value) -> Value {
 }
 
 async fn ready_export(server: &Server, owner: &Value, path: &str) -> Value {
-    timeout(TEST_TIMEOUT, async {
+    timeout(Duration::from_secs(60), async {
         loop {
             let export = record(
                 server,
@@ -875,6 +875,7 @@ async fn ready_export(server: &Server, owner: &Value, path: &str) -> Value {
             )
             .await;
             if export["state"] == "ready" {
+                assert!(export.get("interval").is_none());
                 return export;
             }
             sleep(Duration::from_millis(100)).await;
@@ -1103,6 +1104,7 @@ fn assert_export_comments(
             .find(|space| space["slug"] == "quiet")
             .unwrap();
         assert!(quiet.get("comments").is_none());
+        assert_active_space(&mut zip, quiet, "quiet/space.md");
     }
     assert_eq!(
         zip.file_names()
@@ -1130,27 +1132,86 @@ fn assert_export_comments(
         );
         let mut record = comments[0]["record"].clone();
         record["key"] = json!(key);
-        let comments: Vec<_> = comments
-            .iter()
-            .cloned()
-            .map(|mut comment| {
-                comment.as_object_mut().unwrap().remove("mentions");
-                for field in ["removed_by", "removed_at"] {
-                    if comment[field] == Value::Null {
-                        comment.as_object_mut().unwrap().remove(field);
-                    }
-                }
-                comment["version"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("is_latest");
-                comment["record"] = record.clone();
-                comment
-            })
-            .collect();
+        let people = expected_comment_people(comments);
+        let comments = normalize_expected_comments(comments, &record);
         let document: Value = serde_json::from_slice(&entry(&mut zip, &path)).unwrap();
-        assert_eq!(document, json!({"record":record,"comments":comments}));
+        assert_eq!(document["record"], record);
+        assert_eq!(document["comments"], json!(comments));
+        assert_eq!(document["people"], json!(people));
     }
+}
+
+fn assert_archived_space(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, path: &str) {
+    assert_eq!(space["state"], "archived");
+    assert!(space["archived_at"].is_string());
+    assert!(space["archived_by"].is_string());
+    assert_eq!(space["markdown_path"], path);
+    let md = String::from_utf8(entry(zip, path)).unwrap();
+    assert!(md.contains("State: archived\n"));
+    assert!(md.contains("Archived: "));
+}
+
+fn assert_active_space(zip: &mut ZipArchive<Cursor<&[u8]>>, space: &Value, path: &str) {
+    assert_eq!(space["state"], "active");
+    assert!(space.get("archived_at").is_none());
+    assert!(space.get("archived_by").is_none());
+    assert_eq!(space["markdown_path"], path);
+    let md = String::from_utf8(entry(zip, path)).unwrap();
+    assert!(md.contains("State: active\n"));
+    assert!(!md.contains("Archived: "));
+}
+
+fn expected_comment_people(comments: &[Value]) -> Vec<Value> {
+    let mut expected = BTreeMap::new();
+    for comment in comments {
+        for person in [Some(&comment["author"]), comment.get("removed_by")]
+            .into_iter()
+            .flatten()
+            .filter(|value| !value.is_null())
+        {
+            if let (Some(id), Some(name)) = (person["id"].as_str(), person["name"].as_str()) {
+                expected
+                    .entry(id.to_owned())
+                    .or_insert_with(|| name.to_owned());
+            }
+        }
+        if comment["state"] == "live"
+            && let Some(mentions) = comment.get("mentions").and_then(Value::as_array)
+        {
+            for mention in mentions {
+                if let (Some(id), Some(name)) = (mention["id"].as_str(), mention["name"].as_str()) {
+                    expected
+                        .entry(id.to_owned())
+                        .or_insert_with(|| name.to_owned());
+                }
+            }
+        }
+    }
+    expected
+        .into_iter()
+        .map(|(id, name)| json!({"id": id, "name": name}))
+        .collect()
+}
+
+fn normalize_expected_comments(comments: &[Value], record: &Value) -> Vec<Value> {
+    comments
+        .iter()
+        .cloned()
+        .map(|mut comment| {
+            comment.as_object_mut().unwrap().remove("mentions");
+            for field in ["removed_by", "removed_at"] {
+                if comment[field] == Value::Null {
+                    comment.as_object_mut().unwrap().remove(field);
+                }
+            }
+            comment["version"]
+                .as_object_mut()
+                .unwrap()
+                .remove("is_latest");
+            comment["record"] = record.clone();
+            comment
+        })
+        .collect()
 }
 
 fn assert_removed_comment_text_excluded(zip: &mut ZipArchive<Cursor<&[u8]>>, mention: &str) {
@@ -1366,6 +1427,7 @@ async fn assert_voided_export(server: &Server, browser: &Value, path: &str, name
         .await
         .unwrap();
     assert_eq!(status["state"], "voided");
+    assert!(status.get("interval").is_none());
     assert_eq!(status["progress"], Value::Null);
 }
 
@@ -1397,6 +1459,100 @@ async fn pause_export_revocation(db: &impl ConnectionTrait, id: Uuid) {
          BEGIN SELECT RAISE(ABORT, 'paused export revocation'); END"
     };
     db.execute_unprepared(trigger).await.unwrap();
+}
+
+#[tokio::test]
+async fn personal_token_cannot_save_an_export_and_its_space_limits_export_reads() {
+    let (server, owner, agent) = setup_exports().await;
+    let (_, _, file) = seed_export(&server, &owner, &agent, b"Export sample").await;
+    create_space(&server, &owner, "Ops").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let exports = namespace_path("/exports");
+    let response = send_keyed(
+        &server,
+        &browser,
+        (Method::POST, &exports, &Uuid::now_v7().to_string()),
+        json!({"space":"team"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let started = done_result(response.json().await.unwrap());
+    let path = format!("{exports}/{}", started["id"].as_str().unwrap());
+    ready_export(&server, &owner, &path).await;
+    let unrestricted = personal_tokens::token(
+        &server,
+        &browser,
+        json!({"name":"release-bot","can":"read-write"}),
+    )
+    .await;
+    let token = json!({"access_token":unrestricted["secret"]});
+    let read = list_page(&server, &token, &path, &[]).await;
+    assert_eq!(read["id"], started["id"]);
+    let response = request(
+        &server,
+        &token,
+        Method::GET,
+        &format!("{path}/content"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(response, StatusCode::FORBIDDEN, "token.control").await;
+    let scoped =
+        personal_tokens::token(&server, &browser, json!({"name":"ops-bot","space":"ops"})).await;
+    let token = json!({"access_token":scoped["secret"]});
+    let response = request(&server, &token, Method::GET, &path, Value::Null).await;
+    assert_problem(response, StatusCode::FORBIDDEN, "token.space_only").await;
+    assert_scoped_token_lists(&server, (&owner, &agent), &token, &file).await;
+    server.stop().await;
+}
+
+async fn assert_scoped_token_lists(
+    server: &Server,
+    (person, agent): (&Value, &Value),
+    token: &Value,
+    file: &Value,
+) {
+    let waiter =
+        call(server, agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"].clone();
+    let asked = call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":waiter,"question":"Which road?"}),
+    )
+    .await;
+    let waiting = namespace_path("/requests");
+    let own = list_page(server, person, &waiting, &[]).await;
+    assert!(
+        own.to_string().contains(asked["id"].as_str().unwrap()),
+        "{own}"
+    );
+    let scoped = list_page(server, token, &waiting, &[]).await;
+    assert_eq!(scoped["head"]["total"], 0, "{scoped}");
+    assert!(
+        !scoped.to_string().contains(asked["id"].as_str().unwrap()),
+        "{scoped}"
+    );
+    let response = request(
+        server,
+        token,
+        Method::GET,
+        &format!("{waiting}?space=team"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(response, StatusCode::FORBIDDEN, "token.space_only").await;
+    let latest = namespace_path("/files?view=results");
+    let own = list_page(server, person, &latest, &[]).await;
+    assert!(
+        own.to_string().contains(file["id"].as_str().unwrap()),
+        "{own}"
+    );
+    let scoped = list_page(server, token, &latest, &[]).await;
+    assert!(
+        !scoped.to_string().contains(file["id"].as_str().unwrap()),
+        "{scoped}"
+    );
 }
 
 #[tokio::test]

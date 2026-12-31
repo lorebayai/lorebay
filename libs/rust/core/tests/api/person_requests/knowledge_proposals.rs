@@ -1190,6 +1190,7 @@ async fn assert_record_views_skips_stale_hash(fixture: &Fixture) -> anyhow::Resu
                 SPACE,
                 req_id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: prop_id.clone(),
                     changes: Some(KnowledgeChanges::new(
                         None,

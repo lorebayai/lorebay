@@ -8,16 +8,22 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        unique_key = "space_knowledge_proposal_tenant_id_id_key"
+        unique_key = "space_knowledge_proposal_entry_id_key"
     )]
     pub id: Uuid,
-    #[sea_orm(unique_key = "space_knowledge_proposal_tenant_id_id_key")]
+    #[sea_orm(unique_key = "space_knowledge_proposal_entry_id_key")]
     pub tenant_id: Uuid,
+    #[sea_orm(unique_key = "space_knowledge_proposal_entry_id_key")]
     pub space_id: Uuid,
     pub request_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub action: String,
+    #[sea_orm(unique_key = "space_knowledge_proposal_entry_id_key")]
     pub knowledge_id: Uuid,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub attached_file_ids: Option<Json>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub removed_file_ids: Option<Json>,
     pub base_version: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
     pub base_path: Option<String>,
@@ -64,6 +70,8 @@ pub struct Model {
     pub decided_device: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub decided_tool: Option<String>,
+    pub erased_by: Option<Uuid>,
+    pub erased_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -76,6 +84,8 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     Space,
+    #[sea_orm(has_many = "super::space_agent_file::Entity")]
+    SpaceAgentFile,
     #[sea_orm(
         belongs_to = "super::space_knowledge::Entity",
         from = "(Column::TenantId, Column::DeclineDuplicateOf)",
@@ -153,6 +163,12 @@ impl Related<super::space::Entity> for Entity {
 impl Related<super::space_knowledge_approval_outcome::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceKnowledgeApprovalOutcome.def()
+    }
+}
+
+impl Related<super::space_agent_file::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceAgentFile.def()
     }
 }
 

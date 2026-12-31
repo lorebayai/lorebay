@@ -7,40 +7,57 @@ use crate::fold_letters;
 
 /// The passage of `content` around `word`, already folded, with `…` where text is left out.
 pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> Option<String> {
+    if word.is_ascii() && !word.is_empty() {
+        let target = word.as_bytes();
+        let line = content.lines().find(|line| {
+            if line.is_ascii() {
+                ascii_find_folded(line.as_bytes(), target).is_some()
+            } else {
+                fold_letters(line).contains(word)
+            }
+        })?;
+        if line.is_ascii() {
+            let start = ascii_find_folded(line.as_bytes(), target)?;
+            return Some(format_snippet(line, start..start + word.len(), characters));
+        }
+        return snippet_on_line(line, characters, |folded| {
+            folded.find(word).map(|at| at..at + word.len())
+        });
+    }
     matching_snippet_by(content, characters, |folded| {
-        folded.find(word).map(|at| (true, at..at + word.len()))
+        folded.find(word).map(|at| at..at + word.len())
     })
 }
 
-/// The passage of `content` around the best span `find_match` picks, preferring the first exact
-/// match (`true`) over any earlier partial match (`false`).
+/// The passage of `content` around the first span `find_match` picks.
 pub(super) fn matching_snippet_by(
     content: &str,
     characters: usize,
-    find_match: impl Fn(&str) -> Option<(bool, Range<usize>)>,
+    find_match: impl Fn(&str) -> Option<Range<usize>>,
 ) -> Option<String> {
-    let mut fallback = None;
-    let mut chosen = None;
-    for line in content.lines() {
+    let line = content.lines().find(|line| {
         let folded = fold_letters(line);
-        let Some((exact, _)) = find_match(&folded) else {
-            continue;
-        };
-        if exact {
-            chosen = Some(line);
-            break;
-        }
-        fallback.get_or_insert(line);
-    }
-    let line = chosen.or(fallback)?;
+        find_match(&folded).is_some()
+    })?;
+    snippet_on_line(line, characters, find_match)
+}
+
+fn snippet_on_line(
+    line: &str,
+    characters: usize,
+    find_match: impl Fn(&str) -> Option<Range<usize>>,
+) -> Option<String> {
     let (folded, pieces) = fold_with_pieces(line);
-    let (_, span) = find_match(&folded)?;
+    let span = find_match(&folded)?;
     if span.start >= span.end {
         return None;
     }
     let first = pieces.iter().rfind(|(start, _)| *start <= span.start)?;
     let last = pieces.iter().rfind(|(start, _)| *start < span.end)?;
-    let span = first.1.start..last.1.end;
+    Some(format_snippet(line, first.1.start..last.1.end, characters))
+}
+
+fn format_snippet(line: &str, span: Range<usize>, characters: usize) -> String {
     let before = line[..span.start].chars().count();
     let length = line[span].chars().count();
     // A long match leaves less room, or none, for the words before it.
@@ -50,7 +67,13 @@ pub(super) fn matching_snippet_by(
     let start = if from > 0 { "…" } else { "" };
     let cut = line.chars().nth(from + characters).is_some();
     let end = if cut { "…" } else { "" };
-    Some(format!("{start}{}{end}", taken.trim()))
+    format!("{start}{}{end}", taken.trim())
+}
+
+fn ascii_find_folded(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
 }
 
 /// Folds `line` alongside the byte spans in `line` that each folded piece came from.
@@ -84,7 +107,7 @@ fn joins_previous(character: char) -> bool {
 mod tests {
     use crate::fold_letters;
 
-    use super::{matching_snippet, matching_snippet_by};
+    use super::matching_snippet;
 
     #[test]
     fn matching_snippet_keeps_the_match_in_the_passage() {
@@ -116,12 +139,5 @@ mod tests {
             assert_eq!(snippet, Some(expected), "{typed}");
         }
         assert_eq!(matching_snippet("Nothing here", "refund", 40), None);
-        let exact = matching_snippet_by("Card payments\nKeep cards secure", 40, |folded| {
-            folded
-                .find("cards")
-                .map(|at| (true, at..at + 5))
-                .or_else(|| folded.find("card").map(|at| (false, at..at + 4)))
-        });
-        assert_eq!(exact.as_deref(), Some("Keep cards secure"));
     }
 }

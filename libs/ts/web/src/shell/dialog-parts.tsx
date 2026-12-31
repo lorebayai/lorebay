@@ -123,6 +123,7 @@ export function ActionDialog({
   onClose,
   finalFocus,
   appearance,
+  className,
   description,
   open = true,
   onOpenChangeComplete,
@@ -136,6 +137,7 @@ export function ActionDialog({
   onClose: () => void;
   finalFocus?: () => HTMLElement | null;
   appearance?: "form";
+  className?: string;
   description?: ReactNode;
   open?: boolean;
   onOpenChangeComplete?: (open: boolean) => void;
@@ -149,7 +151,7 @@ export function ActionDialog({
   );
   return (
     <Dialog
-      key={phone ? "phone" : "desktop"}
+      key={phone && !full ? "sheet" : "dialog"}
       open={open}
       onOpenChangeComplete={onOpenChangeComplete}
       presentation={phone && !full ? "sheet" : "dialog"}
@@ -159,6 +161,7 @@ export function ActionDialog({
     >
       <DialogBackdrop />
       <DialogContent
+        className={className}
         inert={!open}
         data-phone={phone || undefined}
         layout={fullPanel ? "full" : (appearance ?? "divided")}

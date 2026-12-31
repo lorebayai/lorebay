@@ -25,6 +25,7 @@ import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
 import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
 import {
   AccountStoreUnreachable,
@@ -191,14 +192,15 @@ const answerSchema = z
     option: z.string().min(1).optional(),
     text: z.string().trim().min(1).optional(),
     undo: z.literal(true).optional(),
+    held: z.uuidv7().optional(),
     idempotencyKey: z.uuidv7(),
   })
   .refine(
-    ({ option, text, undo }) =>
+    ({ option, text, undo, held }) =>
       Number(option !== undefined) +
         Number(text !== undefined) +
         Number(!!undo) ===
-      1,
+        1 && !(option !== undefined && held !== undefined),
   );
 
 export async function answerTaskRequestAction(
@@ -216,6 +218,7 @@ const approvalSchema = z.strictObject({
   operation: z.enum(["approve_request", "decline_request"]),
   version: z.int().positive(),
   reason: z.string().optional(),
+  held: z.uuidv7().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
@@ -357,7 +360,10 @@ export async function reportTaskUploadAction(
   const { accountId, idempotencyKey, ...target } = checked.data;
   return runTaskUploadAction(async () => {
     await checkUploadAccess(accountId);
-    const answer = await call(reportUpload, target, { idempotencyKey });
+    const answer = await call(reportUpload, target, {
+      idempotencyKey,
+      timeoutMs: getConfig().api.uploadReportTimeoutMs,
+    });
     if (
       answer.namespace_id !== target.namespace ||
       answer.space_id !== target.space ||

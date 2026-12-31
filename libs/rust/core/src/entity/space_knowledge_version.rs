@@ -26,10 +26,14 @@ pub struct Model {
     pub content: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub summary: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub file_ids: Option<Json>,
     pub rule: bool,
     pub applied_by: Uuid,
     pub person_request_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
+    pub erased_by: Option<Uuid>,
+    pub erased_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

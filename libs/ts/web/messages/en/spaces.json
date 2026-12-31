@@ -18,7 +18,6 @@
   "spacePanel": {
     "fileLabel": "File {name}",
     "fileFallback": "File",
-    "taskLabel": "Task {key}",
     "recordFallback": "Record"
   },
   "spaceNotice": {
@@ -51,8 +50,8 @@
     "nameLabel": "Name",
     "nameRequired": "Enter a space name.",
     "addressLabel": "Address",
-    "editAddress": "Edit address",
-    "visibilityLabel": "Who can find it?",
+    "editAddress": "Change address",
+    "visibilityLabel": "Who can find it",
     "visibilityOpen": "Open",
     "visibilityPrivate": "Private"
   },
@@ -86,12 +85,8 @@
     "unavailable": "{brand} couldn’t get the result of this change. Try again."
   },
   "settingsLoading": {
-    "title": "Space settings",
+    "title": "Settings",
     "ariaLabel": "Loading space settings"
-  },
-  "widgets": {
-    "latestResults": "Latest results",
-    "pinned": "Pinned"
   },
   "spaceAction": {
     "unavailable": "{brand} couldn’t get the result of this change. Try again.",
@@ -116,30 +111,32 @@
     "namedSettingsTitle": "{name} settings"
   },
   "orgSpaces": {
-    "allVisibility": "All visibility",
     "open": "Open",
     "private": "Private",
     "archived": "Archived",
-    "openVisibility": "Open visibility",
-    "privateVisibility": "Private visibility",
-    "archivedVisibility": "Archived visibility",
+    "display": "Display",
+    "visibilityFilter": "Visibility",
+    "showPeopleAndAgents": "People and agents",
+    "showAbout": "About",
+    "clear": "Clear",
     "previous": "Previous",
     "previousPage": "Previous page of spaces",
     "next": "Next",
     "nextPage": "Next page of spaces",
     "pageLabel": "Spaces page {page}",
     "pageRange": "<range></range> of <total></total> spaces",
-    "moreIn": "More in <bdi>{organization}</bdi>",
-    "morePagesLabel": "More in {organization} pages",
+    "youCanJoin": "You can join",
+    "youCanJoinPages": "You can join pages",
+    "joinOrCreate": "Join or create a space",
+    "browseJoinable": "Browse joinable spaces",
     "joinAsOwnerLabel": "Join as Space owner… {space}",
     "joinLabel": "Join {space}",
     "joinAsOwner": "Join as Space owner…",
     "join": "Join",
     "createSpace": "Create a space",
     "searchSpaces": "Search spaces",
-    "spaceVisibility": "Space visibility",
     "noMatch": "No match",
-    "allSpaces": "All spaces",
+    "allSpaces": "Spaces",
     "back": "Back",
     "loadErrorTitle": "Couldn’t load spaces",
     "loadErrorLine": "The server couldn’t load your spaces right now. Try again or reload the page.",
@@ -156,9 +153,6 @@
   },
   "filePanelError": {
     "title": "This file didn’t load"
-  },
-  "taskPanelError": {
-    "title": "This task didn’t load"
   },
   "taskLoading": {
     "label": "Loading the task…"

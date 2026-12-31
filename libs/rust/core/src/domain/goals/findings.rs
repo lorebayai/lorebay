@@ -2,13 +2,10 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::slice::from_ref;
 use std::time::SystemTime;
 
-use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use lorebay_messages::{Message, Value, message};
-use lorebay_storage::{
-    Location, ObjectKind, PurgeClass, Scope, ScopeKind, StorageError, record_bytes,
-};
-use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
+use lorebay_storage::{PurgeClass, StorageError};
+use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -37,13 +34,10 @@ use super::{
 use crate::domain::agent_file_links::LinkAddress;
 use crate::domain::agent_file_stores::{
     ExtractFence, PreparedVersion, check_extract_fence, check_scopes, check_store_owner_pub,
-    end_store, ended_store_error, goal_store_answer, new_multipart_json, part_open,
-    person_store_sign_in, preflight_store_hold, publish_goal_file,
-    queue_version_bytes_for_deletion, received,
+    create_attachment_store, end_store, ended_store_error, goal_store_answer, part_open,
+    preflight_store_hold, publish_goal_file, queue_version_bytes_for_deletion, received,
 };
-use crate::domain::agent_files::{
-    GoalFileRegistration, insert_goal_file_registration, numbered_file_name,
-};
+use crate::domain::agent_files::{AttachmentParent, numbered_file_name};
 use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::live::readable_live_tasks;
@@ -51,6 +45,7 @@ use crate::domain::pins::target::Resolver;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
 use crate::domain::stored::{require_stored_id, stored_id};
+use crate::domain::suggestions::next_unread_back_suggestion;
 use crate::entity::{
     space_agent_file, space_agent_file_version, space_goal, space_goal_check, space_goal_finding,
     space_goal_pursuit, space_goal_term_check, space_goal_verifier,
@@ -84,7 +79,7 @@ pub async fn add_finding(
         .as_ref()
         .filter(|pursuit| pursuit.ended_at.is_none());
     require_role(write, caller, &row, pursuer).await?;
-    let draft = draft(write, &row).await?;
+    let draft = draft(write.transaction(), &row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()
@@ -105,6 +100,7 @@ pub async fn add_finding(
             input,
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_file_id: None,
             has_file: false,
         }],
@@ -137,6 +133,7 @@ pub(super) struct FindingInput<'a> {
     pub input: NewFinding,
     pub round_id: Option<Uuid>,
     pub evidence_agent_id: Option<Uuid>,
+    pub evidence_token: Option<(Uuid, String, Uuid)>,
     pub evidence_version_id: Option<Uuid>,
     pub evidence_file_id: Option<Uuid>,
     pub has_file: bool,
@@ -158,6 +155,7 @@ struct ValidatedFinding<'a> {
     check: &'a space_goal_term_check::Model,
     round_id: Option<Uuid>,
     evidence_agent_id: Option<Uuid>,
+    evidence_token: Option<(Uuid, String, Uuid)>,
     evidence_version_id: Option<Uuid>,
     evidence_file_id: Option<Uuid>,
     verdict: &'static str,
@@ -242,6 +240,7 @@ fn validate_finding<'a>(
         check: item.check,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        evidence_token: item.evidence_token,
         evidence_version_id: item.evidence_version_id,
         evidence_file_id: item.evidence_file_id,
         verdict,
@@ -254,6 +253,7 @@ fn validate_finding<'a>(
 struct FindingWriteContext {
     person_id: Uuid,
     now: chrono::DateTime<chrono::FixedOffset>,
+    from: Option<chrono::DateTime<chrono::FixedOffset>>,
     pursuit_independent: bool,
     served_checks: HashSet<Uuid>,
     absent: HashMap<Uuid, super::check_state::Absence>,
@@ -267,7 +267,11 @@ async fn load_write_context(
     validated: &[ValidatedFinding<'_>],
 ) -> Result<FindingWriteContext, GoalError> {
     let person_id = require_stored_id(caller.person_id())?;
+    let bounds =
+        super::periods::finding_bounds(write.transaction(), &[row.id], health::now(write)?).await?;
+    let from = bounds.get(&row.id).map(|(from, _)| *from);
     let now = health::now(write)?.fixed_offset();
+    let now = from.map_or(now, |from| from.max(now));
     let pursuit_independent = independent(write, caller, row.id).await?;
     let served_checks = if pursuit_independent && let Some(agent) = caller.agent_id() {
         let pairs: Vec<_> = validated
@@ -287,7 +291,7 @@ async fn load_write_context(
     };
     let decider_checks: Vec<_> = validated
         .iter()
-        .filter_map(|item| item.check.decider_person_id.map(|_| item.check.clone()))
+        .filter_map(|item| item.check.decider_person_id)
         .collect();
     let absent = if caller.is_agent() || decider_checks.is_empty() {
         HashMap::new()
@@ -298,7 +302,7 @@ async fn load_write_context(
     let latest_rows = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_by_wording(row.id)
+        .latest_by_wording(row.id, None)
         .await?;
     let mut latest_by_check: HashMap<Uuid, space_goal_finding::Model> = HashMap::new();
     for existing in latest_rows {
@@ -314,6 +318,7 @@ async fn load_write_context(
     Ok(FindingWriteContext {
         person_id,
         now,
+        from,
         pursuit_independent,
         served_checks,
         absent,
@@ -329,7 +334,7 @@ fn build_finding_row(
 ) -> (space_goal_finding::Model, String) {
     let sets_state = match item.check.decider_person_id {
         None => true,
-        Some(_) if caller.is_agent() => false,
+        Some(_) if caller.is_agent() || caller.token.is_some() => false,
         Some(named) => {
             Some(deciding(named, row.owner_person_id, &context.absent))
                 == stored_id(caller.person_id())
@@ -360,12 +365,20 @@ fn build_finding_row(
         failing_since: None,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        token_id: caller.token.as_ref().and_then(|token| stored_id(&token.id)),
+        token_name: caller.token.as_ref().map(|token| token.name.clone()),
+        evidence_token_id: item.evidence_token.as_ref().map(|token| token.0),
+        evidence_token_name: item.evidence_token.as_ref().map(|token| token.1.clone()),
+        evidence_token_person_id: item.evidence_token.as_ref().map(|token| token.2),
         evidence_version_id: item.evidence_version_id,
         created_at: context.now,
     };
     let last = context.latest_by_check.get(&finding.check_id).cloned();
     finding.number = last.as_ref().map_or(0, |last| last.number) + 1;
-    let previous = last.filter(|last| last.wording_version == finding.wording_version);
+    let previous = last.filter(|last| {
+        last.wording_version == finding.wording_version
+            && context.from.is_none_or(|from| last.created_at >= from)
+    });
     advance(previous.as_ref(), &mut finding);
     let before = previous.map_or_else(|| NOT_CHECKED.into(), |previous| previous.state);
     context
@@ -583,6 +596,9 @@ async fn require_role(
 
 /// A person's finding is independent; an agent's only outside every pursuer's party.
 async fn independent(write: &Write<'_>, caller: &Caller, goal: Uuid) -> Result<bool, GoalError> {
+    if caller.token.is_some() {
+        return Ok(false);
+    }
     let Some(agent) = caller.agent_id() else {
         return Ok(true);
     };
@@ -867,10 +883,13 @@ pub(super) async fn recorded(
     space: &AuthorizedSpace,
     finding: space_goal_finding::Model,
 ) -> Result<RecordedFinding, GoalError> {
-    recorded_many((tx, state), caller, row, space, vec![finding])
+    let next = next_unread_back_suggestion(state, tx, caller, &row).await?;
+    let mut recorded = recorded_many((tx, state), caller, row, space, vec![finding])
         .await?
         .pop()
-        .ok_or(GoalError::NotFound)
+        .ok_or(GoalError::NotFound)?;
+    recorded.next = next;
+    Ok(recorded)
 }
 
 /// Renders a batch of stored findings on one goal, loading shared check and name state once.
@@ -896,7 +915,7 @@ pub(super) async fn recorded_many(
         (tx, state, Some(caller)),
         &row,
         &space.space.name,
-        (&unique_checks, row.terms_version),
+        (&unique_checks, row.terms_version, Vec::new()),
         &findings,
     )
     .await?;
@@ -927,6 +946,7 @@ pub(super) async fn recorded_many(
                 .ok_or(GoalError::NotFound)?;
             let reason = claim_reason(&claims, &row, &finding, (&board, &names), number)?;
             Ok(RecordedFinding {
+                next: None,
                 namespace_id: finding.evidence_file_id.map(|_| row.tenant_id),
                 space_id: finding.evidence_file_id.map(|_| row.space_id),
                 finding: board.finding(&finding, &names)?,
@@ -1333,13 +1353,16 @@ pub async fn start_finding_file(
     .await?;
     let (number, worded) =
         validate_attach_start(write, caller, &row, target_check.check, &input.finding).await?;
-    let person_sign_in = person_store_sign_in(caller)?;
     let attach_json = build_attach_call_json(worded.check_id, number, input.finding)?;
-    let (file, version) = create_goal_store_rows(
+    let parent = AttachmentParent::Check {
+        goal: row.id,
+        check: worded.check_id,
+    };
+    let (file, version) = create_attachment_store(
         write,
         streams,
         caller,
-        (&row, worded.check_id, store_id, person_sign_in),
+        (row.space_id, parent, store_id),
         (input.file.name, input.file.size, attach_json),
     )
     .await?;
@@ -1380,7 +1403,7 @@ async fn validate_attach_start(
         .as_ref()
         .filter(|pursuit| pursuit.ended_at.is_none());
     require_role(write, caller, row, pursuer).await?;
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1399,6 +1422,7 @@ async fn validate_attach_start(
             input: finding.clone(),
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_version_id: None,
             evidence_file_id: None,
             has_file: true,
@@ -1407,55 +1431,6 @@ async fn validate_attach_start(
     .await
     .map_err(|(_, err)| err)?;
     Ok((number, wording))
-}
-
-async fn create_goal_store_rows(
-    write: &mut Write<'_>,
-    streams: &FileStreams,
-    caller: &Caller,
-    (row, check_id, store_id, person_sign_in): (&space_goal::Model, Uuid, Uuid, Uuid),
-    (name, size, attach_json): (crate::AgentFileName, u64, serde_json::Value),
-) -> Result<(space_agent_file::Model, space_agent_file_version::Model), GoalError> {
-    let location = Location::new(
-        &streams.root,
-        &Scope {
-            kind: ScopeKind::Tenant,
-            id: require_stored_id(&caller.tenant_id)?,
-        },
-        ObjectKind::Versions,
-        Uuid::now_v7(),
-    )
-    .map_err(AgentFileError::from)?;
-    let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
-    let store = space_agent_file_version::ActiveModel {
-        id: Set(store_id),
-        person_sign_in_id: Set(Some(person_sign_in)),
-        storage_key: Set(Some(location.as_str().to_owned())),
-        declared_size: Set(Some(size as i64)),
-        received: Set(Some(0)),
-        expires_at: Set(Some(DateTime::<Utc>::from(expires).fixed_offset())),
-        multipart: Set(Some(new_multipart_json()?)),
-        ..Default::default()
-    };
-    let (file, version) = insert_goal_file_registration(
-        write,
-        caller,
-        GoalFileRegistration {
-            tenant_id: row.tenant_id,
-            space_id: row.space_id,
-            goal_id: row.id,
-            check_id,
-            file_name: name,
-            store,
-            attach_call: attach_json,
-        },
-    )
-    .await?;
-    check_scopes(write.transaction(), &version).await?;
-    record_bytes(write.transaction(), &location, PurgeClass::Hour, expires)
-        .await
-        .map_err(AgentFileError::from)?;
-    Ok((file, version))
 }
 
 /// Verifies a goal attachment store can still land before reading or scanning its bytes.
@@ -1525,6 +1500,7 @@ fn preflight_finding_input(
         },
         round_id: None,
         evidence_agent_id: None,
+        evidence_token: None,
         evidence_version_id: None,
         evidence_file_id: Some(file_id),
         has_file: true,
@@ -1839,6 +1815,7 @@ async fn commit_goal_finding(
             },
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_version_id: evidence_version(write, caller, space, call.evidence.as_deref())
                 .await?,
             evidence_file_id: Some(parent.id),
@@ -1862,7 +1839,7 @@ async fn check_goal_commit_ready(
     call: &StoredAttachCall,
 ) -> Result<space_goal_term_check::Model, GoalError> {
     require_state(write, row).await?;
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let worded = draft
         .checks
         .into_iter()
@@ -1884,6 +1861,7 @@ async fn check_goal_commit_ready(
             },
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_version_id: None,
             evidence_file_id: None,
             has_file: true,

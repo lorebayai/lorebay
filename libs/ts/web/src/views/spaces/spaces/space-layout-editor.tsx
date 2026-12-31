@@ -68,11 +68,21 @@ export type SpaceLayout = {
     };
   };
 };
+export type SpaceLayoutState = Pick<
+  WidgetPageProps,
+  "items" | "onEdit" | "edit"
+> & {
+  template?: string;
+  applyTemplate?: (id: string) => void;
+  resetTemplate?: () => void;
+  toggleWidget?: (id: string, on: boolean) => void;
+};
+
 export function useSpaceLayout(
   layout: SpaceLayout,
   preview: (kind: string) => ReactNode,
   versionsReleased: boolean,
-): Pick<WidgetPageProps, "items" | "onEdit" | "edit"> {
+): SpaceLayoutState {
   const t = useTranslations();
   const editor = layout.editor;
   const session = editor ? (editor.session ?? "") : null;
@@ -80,11 +90,15 @@ export function useSpaceLayout(
   const [draft, setDraft] = useState(layout.items);
   const [template, setTemplate] = useState(editor?.template);
   const [replaced, setReplaced] = useState(false);
+  const [removed, setRemoved] = useState<
+    Readonly<Record<string, { item: PageWidget; index: number }>>
+  >({});
   if (started !== session) {
     setStarted(session);
     setDraft(layout.items);
     setTemplate(editor?.template);
     setReplaced(false);
+    setRemoved({});
   }
   const isEditing = Boolean(editor);
   const draftKindsKey = editor
@@ -103,6 +117,50 @@ export function useSpaceLayout(
       setTemplate(next.id);
       setDraft(next.items);
       setReplaced(true);
+      setRemoved({});
+    }
+  }
+  function toggleWidget(id: string, on: boolean) {
+    if (on) {
+      const kind = id.replace(/^off:/u, "");
+      const remembered = removed[kind];
+      if (remembered) {
+        setDraft((rows) => {
+          if (rows.some((row) => row.id === remembered.item.id)) return rows;
+          const next = [...rows];
+          const at = Math.min(Math.max(0, remembered.index), next.length);
+          next.splice(at, 0, remembered.item);
+          return next;
+        });
+        setRemoved((current) =>
+          Object.fromEntries(
+            Object.entries(current).filter(([key]) => key !== kind),
+          ),
+        );
+        return;
+      }
+      setDraft((rows) =>
+        rows.some((row) => row.kind === kind)
+          ? rows
+          : [
+              ...rows,
+              {
+                id: `${kind}-${crypto.randomUUID()}`,
+                kind,
+                size: "M" as const,
+              },
+            ],
+      );
+    } else {
+      const index = draft.findIndex((item) => item.id === id);
+      const found = index >= 0 ? draft[index] : undefined;
+      if (found) {
+        setRemoved((current) => ({
+          ...current,
+          [found.kind]: { item: found, index },
+        }));
+      }
+      setDraft((rows) => rows.filter((item) => item.id !== id));
     }
   }
   function chooser(templates: boolean) {
@@ -234,5 +292,13 @@ export function useSpaceLayout(
         }
       : undefined,
   };
-  return { items: layout.items, edit, onEdit: layout.onEdit };
+  return {
+    items: layout.items,
+    edit,
+    onEdit: layout.onEdit,
+    template,
+    applyTemplate,
+    resetTemplate: reset,
+    toggleWidget,
+  };
 }

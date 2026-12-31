@@ -10,19 +10,30 @@ import {
   ListChecks,
   Target,
 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { z } from "zod";
 import {
   useAsyncOptions,
   type CommandPaletteGroup,
+  type CommandPaletteItem,
 } from "@lorebay/ui/command-palette";
 
 import {
+  searchHit,
   searchResults,
   type SearchHit,
   type SearchKind,
   type SearchResults,
 } from "../../api/search";
 import type { RouteId } from "../../routes";
+import {
+  forgetRecentVisits,
+  readRecentVisits,
+  recentVisitsChangedEvent,
+  recentVisitsStorageKey,
+} from "../../shell/recent-visits";
 import { basedRouteHref } from "../../shell/route-navigation";
+import { useWebSettings } from "../../shell/web-settings";
 import { entryPlace } from "../../views/spaces/knowledge/library/model";
 
 const labelKeys = {
@@ -102,9 +113,32 @@ function moreHref(
     namespace: namespace.slug,
     space: space.slug,
   });
-  return (route === "tasks" || route === "knowledge") && href
+  return (route === "tasks" || route === "knowledge" || route === "goals") &&
+    href
     ? `${href}?${new URLSearchParams({ q }).toString()}`
     : href;
+}
+
+function toPaletteItem(
+  id: string,
+  hit: SearchHit,
+  spaceId: string | undefined,
+  includeKey: boolean,
+): CommandPaletteItem {
+  const isCurrent = hit.space.id === spaceId;
+  return {
+    id,
+    title: hit.name,
+    key: includeKey ? (hit.key ?? undefined) : undefined,
+    description:
+      hit.kind === "knowledge" && hit.path
+        ? entryPlace("", hit.path)
+        : undefined,
+    trailing: hit.kind === "space" || isCurrent ? undefined : hit.space.name,
+    current: isCurrent,
+    archived: hit.space_archived,
+    icon: icons[hit.kind],
+  };
 }
 
 /** Finds the namespace's records for what is typed, the current space's first. */
@@ -164,20 +198,7 @@ export function useRecordSearch(
         : undefined;
       if (!href) continue;
       hrefs.set(id, href);
-      rows.push({
-        id,
-        title: hit.name,
-        key: hit.key ?? undefined,
-        description:
-          hit.kind === "space"
-            ? undefined
-            : hit.kind === "knowledge" && hit.path
-              ? entryPlace(hit.space.name, hit.path)
-              : hit.space.name,
-        current: hit.space.id === spaceId,
-        archived: hit.space_archived,
-        icon: icons[hit.kind],
-      });
+      rows.push(toPaletteItem(id, hit, spaceId, true));
     }
     const rest =
       group.more && answer && reaches(moreRoutes[group.kind])
@@ -205,4 +226,122 @@ export function useRecordSearch(
     onQueryChange: setQuery,
     retry: reload,
   };
+}
+
+const recentResponse = z.object({
+  items: z.array(searchHit),
+  gone: z.array(z.string()),
+});
+
+const recentBatchSize = 10;
+
+/** Resolves ID-only recent visits under current permissions when Search opens. */
+export function useRecentVisits(
+  base: string,
+  viewerId: string,
+  { namespace, space }: Scope,
+  enabled: boolean,
+  open: boolean,
+  reaches: (route: RouteId) => boolean,
+) {
+  const limit = useWebSettings().lists.recentVisits;
+  const [version, setVersion] = useState(0);
+  const [resolved, setResolved] = useState<{
+    key: string;
+    hits: readonly SearchHit[];
+  }>();
+  const namespaceId = namespace.id;
+  const spaceId = space?.id;
+  const scopeKey = `${viewerId}:${namespaceId}:${String(version)}`;
+
+  useEffect(() => {
+    const refresh = () => {
+      setVersion((n) => n + 1);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === null || event.key === recentVisitsStorageKey) refresh();
+    };
+    window.addEventListener(recentVisitsChangedEvent, refresh);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(recentVisitsChangedEvent, refresh);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || !open || !viewerId || !namespaceId) return;
+    const stored = readRecentVisits(viewerId, namespaceId, limit);
+    if (!stored.length) {
+      const handle = requestAnimationFrame(() => {
+        setResolved({ key: scopeKey, hits: [] });
+      });
+      return () => {
+        cancelAnimationFrame(handle);
+      };
+    }
+    const controller = new AbortController();
+    const batches: (typeof stored)[] = [];
+    for (let i = 0; i < stored.length; i += recentBatchSize) {
+      batches.push(stored.slice(i, i + recentBatchSize));
+    }
+    void Promise.all(
+      batches.map(async (batch) => {
+        const url = new URL(base + "/web/search");
+        url.searchParams.set("in", "recent");
+        url.searchParams.set("namespace", namespaceId);
+        url.searchParams.set(
+          "items",
+          batch
+            .map((entry) =>
+              entry.folder !== undefined
+                ? `${entry.kind}:${entry.spaceId}:${entry.id}:${encodeURIComponent(entry.folder)}`
+                : `${entry.kind}:${entry.spaceId}:${entry.id}`,
+            )
+            .join(","),
+        );
+        const response = await fetch(url, { signal: controller.signal });
+        if (response.status !== 200) return null;
+        const parsed = recentResponse.safeParse(await response.json());
+        return parsed.success ? parsed.data : null;
+      }),
+    )
+      .then((results) => {
+        if (controller.signal.aborted) return;
+        if (results.some((part) => part === null)) {
+          setResolved(undefined);
+          return;
+        }
+        const hits: SearchHit[] = [];
+        const gone: string[] = [];
+        for (const part of results) {
+          if (!part) continue;
+          hits.push(...part.items);
+          gone.push(...part.gone);
+        }
+        if (gone.length) forgetRecentVisits(viewerId, namespaceId, gone);
+        setResolved({ key: scopeKey, hits });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setResolved(undefined);
+      });
+    return () => {
+      controller.abort();
+      setResolved(undefined);
+    };
+  }, [base, viewerId, namespaceId, enabled, open, limit, scopeKey]);
+
+  const hits =
+    enabled && open && resolved?.key === scopeKey ? resolved.hits : [];
+  const hrefs = new Map<string, string>();
+  const items: CommandPaletteItem[] = [];
+  for (const hit of hits) {
+    if (!reaches(hit.kind)) continue;
+    const href = hitHref(base, namespace.slug, hit);
+    if (!href) continue;
+    const id = `recent:${hit.kind}:${hit.id}`;
+    hrefs.set(id, href);
+    items.push(toPaletteItem(id, hit, spaceId, false));
+  }
+  return { items, hrefs };
 }

@@ -1,5 +1,7 @@
 # The refusals lorebay-core words for goals.
 
+goal-token-source = { $token } ({ $person }'s token)
+
 core-access-role-not-allowed-goal-answer = Only { $owner } can answer it.
 core-access-role-not-allowed-goal-confirm = { $goal } isn't confirmed. Only { $owner } can confirm it.
 core-access-role-not-allowed-goal-edit-owner = { $goal } is not changed. Only { $owner } can edit { $goal }.
@@ -86,7 +88,10 @@ goal-check-changed-finding = { $kind ->
    *[other] { $check } changed since you read it. At version { $version } it reads: '{ $wording }'. Read it, then record a pass or a fail again.
 }
 goal-check-changed-preview = { $goal }'s checks changed since you read them. Read them, then confirm again.
-goal-confirm-claimed-many = Only { $count } agents report { $keys } { $pass ->
+goal-confirm-claimed-many = Only { $count } { $kind ->
+    [sources] sources
+   *[agents] agents
+} report { $keys } { $pass ->
     [one] passes
    *[other] pass
 }
@@ -263,6 +268,7 @@ goal-take-back-proposal = Returns { $goal } to Proposed and cancels { $count } p
 core-validation-failed-goal-proposal-clean-parts = Remove hidden text or secrets from quoted and inferred parts before proposing the goal.
 
 goal-proposal-version-changed = { $goal }'s proposal is at v{ $current } now; this decision names v{ $given }. Read { $goal } again and send version { $current }.
+goal-revision-changed = { $goal } changed since you read it; it is at revision { $current } now, not { $given }. Read { $goal } again and send revision { $current }.
 
 goal-state-invalid-proposal = { $goal } is { $state }. There isn't a goal proposal waiting to decide.
 core-validation-failed-goal-proposal-request = More than one goal request is waiting: { $requests }. Give the request ID or key you read.
@@ -317,6 +323,7 @@ goal-change-field-outcome = Outcome
 goal-change-field-constraints = Constraints
 goal-change-field-deadline = Deadline
 goal-change-field-cadence = Cadence
+goal-change-field-period = Period
 goal-change-field-budget = Budget
 goal-change-field-budget-words = Budget words
 goal-change-field-evidence = evidence
@@ -377,6 +384,17 @@ goal-health-ended = { $state ->
    *[dropped] Dropped
 }
 
+core-validation-failed-goal-drop-edit = A proposed drop can't be edited. Approve it or decline it.
+goal-edited-before-approving = Edited by { $owner } before approving
+goal-health-spend-ahead = { $spent }% of budget spent, { $time }% of time gone
+goal-health-no-check-passed = No check passed at { $share }% of time
+goal-health-failed-in-row = { $count } tasks in a row failed on { $check }
+goal-health-silent-pursuer = { $agent } has written nothing for { $days } d
+goal-health-question-shared = A question waiting { $days } d
+goal-health-question-waiter = { " " }on { $person }
+goal-health-question-waiting = { $request } waiting { $days } d{ $waiter }
+goal-spend-partly-reported = { $total } · spend partly reported
+goal-spend-reports-stopped = reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
 goal-block-select-request = Choose the request to answer: { $requests }. Give its ID or key.
 request-withdrawn-goal-ended = { $goal } is { $state ->
     [achieved] achieved
@@ -442,3 +460,220 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+core-validation-failed-goal-sponsor-agent = Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
+
+goal-ack-future = Give an answer time in the future.
+goal-block-seen = Seen · by { $by }
+
+goal-outline-request-asked = { $kind ->
+    [achievement] Asked the owner to confirm { $goal }
+    [knowledge] Asked for knowledge { $key }
+   *[other] Asked { $kind } { $key }
+    }
+goal-outline-waiting-at-close = { $words } · still waiting when the chapter closed
+
+goal-outline-outcome = { $status ->
+    [withdrawn] Withdrawn
+    [stale] Out of date
+   *[other] { $outcome }
+    }
+
+goal-standing-exclusive = Give a period instead of a deadline and cadence.
+goal-standing-fixed-period = A standing goal keeps its period. Drop it and set a new goal to change that period.
+goal-standing-finite-only = Only an active finite goal can be made standing.
+goal-standing-period = Give day, week, two_weeks or month.
+goal-standing-spend-period = Name a period that has begun.
+goal-standing-spend-amount = Give exactly one of period_amount and unsplit, at least zero.
+goal-standing-spend-finite = A finite goal does not take period spending.
+request-stale-goal-standing = { $goal } repeats now
+
+goal-standing-held = Held { $held } of { $total }
+goal-standing-label = { $period ->
+    [day] day { $number }
+    [week] wk { $number }
+    [month] month { $number }
+   *[other] period { $number }
+    }
+goal-standing-no-report = { $label } · no report run
+goal-standing-dates = { $label } · { $from }–{ $to }
+goal-standing-unsplit = { $amount } reported { $date } not split between { $from } and { $to }
+goal-standing-partial = spend partly reported
+goal-standing-burn = spend { $percent }% of { $period ->
+    [day] this day's
+    [week] this week's
+    [month] this month's
+   *[other] this period's
+    } pace
+
+goal-standing-result = Period ended · { $result }
+
+goal-offer-owner-only = Only the goal's owner or a space Owner or Admin may offer it.
+goal-offer-already-owner = That person already owns the goal.
+goal-offer-already-open = This goal already has an open ownership offer.
+goal-offer-viewer = A Viewer cannot accept ownership of a goal.
+goal-offer-no-version = An ownership offer takes no version.
+goal-proposal-needs-version = Give the version of the goal proposal to decline.
+goal-offer-restore-preview = Return the goal to { $person }.
+goal-offer-withdraw-preview = Withdraw the open ownership offer.
+request-withdrawn-goal-offer = The person who made this offer took it back.
+request-withdrawn-goal-offer-superseded = Another offer or a later ownership change supersedes this offer.
+request-withdrawn-goal-offer-owner = The person offered { $goal } already owns it.
+request-withdrawn-already-owns-goal = { $name } already owns the goal.
+goal-offer-cannot-withdraw = An ownership offer cannot be withdrawn as a request.
+goal-offer-words = { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-words-hidden = { $offerer } asks you to own { $goal }.
+goal-offer-withdrawn-words = { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
+goal-offer-withdrawn-words-hidden = { $offerer } offered you ownership of { $goal }.
+goal-offer-decide-as-goal = Use the goal ownership decision to accept or decline this offer.
+goal-history-offered = { $offerer } offered ownership of the goal.
+goal-history-owner-changed = { $person } took over from { $previous }.
+goal-history-offer-declined = { $person } declined ownership of the goal.
+
+goal-offer-person-only = Only a person can own a goal.
+goal-offer-member-only = Only people in { $space } can own a goal.
+goal-offer-non-viewer = Viewers in { $space } cannot own a goal.
+
+export-goal-checks = ### Checks
+export-goal-constraints = Constraints: { $words }
+export-goal-deadline = Deadline: { $date }
+export-goal-findings = ## Findings
+export-goal-state = State: { $state }
+export-goal-terms = ## Terms v{ $version }
+export-goal-updates = ## Updates
+export-goal-agent-author = { $agent } (for { $person })
+export-goal-budget = Budget: { $amount } { $unit }
+export-goal-cadence = Update cadence: { $cadence }
+export-goal-check-kind =
+    { $kind ->
+        [pass_fail] Pass/fail
+        [target] Target
+        [judgment] Judgment
+       *[other] { $kind }
+    }
+export-goal-decider = Decider: { $person }
+export-goal-evidence-by = Evidence from { $agent }
+export-goal-evidence-file = Evidence file: { $path }
+export-goal-evidence-missing = Evidence file unavailable in the archive
+export-goal-evidence-needed = Evidence needed: { $words }
+export-goal-finished = Finished: { $at }
+export-goal-finished-by = Finished: { $at } by { $person }
+export-goal-former-agent = a former agent
+export-goal-gates = ### Ask-first gates
+export-goal-not-yet = Not yet
+export-goal-not-yet-at = Not yet at { $at }
+export-goal-not-yet-by = Not yet by { $person }
+export-goal-not-yet-by-at = Not yet by { $person } at { $at }
+export-goal-not-yet-reason = Reason: { $reason }
+export-goal-owner = Owner: { $person }
+export-goal-period = Period: { $period }
+export-goal-period-ended = Ended: { $at }
+export-goal-period-ended-by = Ended: { $at } ({ $state }) by { $person }
+export-goal-period-ended-state = Ended: { $at } ({ $state })
+export-goal-period-heading = Period { $number }
+export-goal-period-health = Health: { $health }
+export-goal-period-health-reason = Health reason: { $text }
+export-goal-period-outcome =
+    { $outcome ->
+        [closed] Closed
+        [missing] Missing
+        [skipped] Skipped
+        [ended] Ended
+        [open] Open
+       *[other] { $outcome }
+    }
+export-goal-period-reason = Reason: { $text }
+export-goal-period-result = Result: { $result }
+export-goal-period-result-label =
+    { $result ->
+        [held] Held
+        [failed] Failed
+        [update_missing] Update missing
+       *[other] { $result }
+    }
+export-goal-period-window = Starts { $starts } · Due { $due } · Missing after { $missing } ({ $zone })
+export-goal-periods = ## Reporting periods
+export-goal-plan = Plan rev { $number }
+export-goal-plan-base = Base rev { $base }
+export-goal-plan-drop-outcome =
+    { $outcome ->
+        [canceled] Canceled
+        [left_out] Left out
+       *[other] { $outcome }
+    }
+export-goal-plan-drops = #### Dropped items
+export-goal-plan-follows-up = Follows up { $key }
+export-goal-plan-for = For { $person }
+export-goal-plan-items = #### Items
+export-goal-plan-milestone = M{ $number }
+export-goal-plan-milestones = #### Milestones
+export-goal-plan-reason = Reason: { $text }
+export-goal-plan-round-cap = Round cap: { $cap }
+export-goal-plan-serves = Serves: { $checks }
+export-goal-plan-verifies = Verifies: { $checks }
+export-goal-plans = ## Plans
+export-goal-pursuit-active = { $author } · { $started } (active)
+export-goal-pursuit-end-reason = Reason: { $reason }
+export-goal-pursuit-ended = { $author } · { $started } to { $ended }
+export-goal-pursuit-mode = Mode: { $mode } · set at { $at }
+export-goal-pursuits = ## Pursuits
+export-goal-reading = Reading: { $value } { $unit }
+export-goal-round = Round { $number }
+export-goal-round-decisions = #### Decisions
+export-goal-round-evidence = Evidence: { $link }
+export-goal-round-found = #### Discoveries
+export-goal-round-plan = Plan read-back: { $text }
+export-goal-rounds = ## Rounds
+export-goal-spend = ## Spending reports
+export-goal-spend-basis =
+    { $basis ->
+        [metered] Metered
+        [estimated] Estimated
+        [subscription_share] Share of cost
+       *[other] { $basis }
+    }
+export-goal-spend-checkpoint = Checkpoint: { $id }
+export-goal-spend-entry = { $amount } { $unit } ({ $basis }) · as of { $as_of } · { $author }
+export-goal-spend-period = Period { $number }
+export-goal-spend-period-amount = Period amount: { $amount } { $unit }
+export-goal-spend-recorded = Recorded: { $at }
+export-goal-spend-round-id = Round { $id }
+export-goal-spend-unsplit-amount = Unsplit amount: { $amount } { $unit }
+export-goal-target = { $name } must be { $direction } { $target } { $unit } (baseline { $baseline } { $unit })
+export-goal-terms-author = Set by { $person } at { $at }
+export-goal-update-done = The agent reported done.
+export-goal-update-health =
+    { $health ->
+        [on_track] On track
+        [at_risk] At risk
+        [off_track] Off track
+       *[other] { $health }
+    }
+export-goal-update-next = Next: { $text }
+export-goal-update-plan = Plan: { $text }
+export-goal-update-remaining = Remaining: { $text }
+export-goal-update-result = Result: { $key } v{ $version }
+export-goal-update-stopped = Stopped: { $text }
+export-goal-update-verified = Verified { $check }: { $text }
+export-goal-verifier = { $author } · Joined { $at }
+export-goal-verifiers = ## Verifiers
+
+export-goal-update-pursuit = Pursuit started { $at }
+export-goal-passed-on = Passed to { $to } from { $from } at { $at } · { $reason }
+export-goal-passed-cause =
+    { $cause ->
+        [accepted] { $to } accepted
+        [acceptance_taken_back] { $from } took back the acceptance
+        [member_left] { $from } left the space
+        [member_removed] { $from } was removed from the space
+        [person_left] { $from } left the organization
+        [person_removed] { $from } was removed from the organization
+       *[other] { $from } became a Viewer
+    }
+export-goal-proposals = ## Proposed changes
+export-goal-proposal = ### { $key } · version { $version } · { $status }
+export-goal-proposal-title = Proposed title: { $title }
+export-goal-proposal-rationale = Reason given: { $text }
+export-goal-proposal-drop = Proposed: drop the goal
+export-goal-proposal-drop-reason = Reason for dropping: { $text }
+export-goal-proposal-gates = #### Ask-first gates
+export-goal-proposal-checks = #### Checks

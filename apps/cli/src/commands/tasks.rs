@@ -1,6 +1,7 @@
 use reqwest::Method;
 use serde_json::{Value, json};
 use std::io::{IsTerminal, stdin};
+use std::path::Path;
 use typed_builder::TypedBuilder;
 use url::form_urlencoded;
 
@@ -8,7 +9,7 @@ use crate::addressing::Space;
 use crate::args::{
     CheckpointOptions, ContentOptions, OutlineOptions, OutputMode, Page, TaskChangeOptions,
     TaskClaimOptions, TaskCommand, TaskCreateOptions, TaskFilters, TaskFinishOptions,
-    TaskShowOptions, TaskStartOptions,
+    TaskShowOptions, TaskStartOptions, TaskSuggestOptions,
 };
 use crate::constants::{CLI_CONNECTION, CLI_USAGE, TASK_GROUP};
 use crate::credentials::Store;
@@ -16,6 +17,7 @@ use crate::error::{Failure, Result};
 use crate::http::{self, Http, required_text};
 use crate::output::{self, Field, Fields, Outcome, Render, Table};
 
+use super::agent_files::format_link_reports;
 use super::knowledge_health::space_by_ids;
 use super::not_me;
 use super::pages::Paging;
@@ -28,6 +30,10 @@ use super::{
 
 pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -> Result<Outcome> {
     match command {
+        TaskCommand::Address { .. }
+        | TaskCommand::DeclineSuggestion { .. }
+        | TaskCommand::Suggest(_)
+        | TaskCommand::Withdraw { .. } => run_suggestion(command, store).await,
         TaskCommand::Accept { .. } | TaskCommand::Decline { .. } | TaskCommand::Return { .. } => {
             run_verdict(command, store).await
         }
@@ -50,10 +56,7 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             space,
             page,
             filters,
-        } => {
-            let space = Space::required(store, space.as_deref(), TASK_GROUP).await?;
-            list(&space, page, filters, mode).await
-        }
+        } => run_list(store, space.as_deref(), page, filters, mode).await,
         TaskCommand::NotMe {
             space,
             task,
@@ -83,6 +86,37 @@ pub(super) async fn run(command: TaskCommand, store: &Store, mode: OutputMode) -
             ..
         } => run_verify(space, task, (item, pass, evidence, note, version), store).await,
     }
+}
+
+async fn run_suggestion(command: TaskCommand, store: &Store) -> Result<Outcome> {
+    match command {
+        TaskCommand::Suggest(options) => suggest(store, options).await,
+        TaskCommand::Withdraw { space, suggestion } => {
+            withdraw_suggestion(store, space.as_deref(), &suggestion).await
+        }
+        TaskCommand::Address {
+            space,
+            suggestion,
+            by,
+        } => address_suggestion(store, space.as_deref(), &suggestion, &by).await,
+        TaskCommand::DeclineSuggestion {
+            space,
+            suggestion,
+            reason,
+        } => decline_suggestion(store, space.as_deref(), &suggestion, &reason).await,
+        _ => Err(Failure::local(CLI_USAGE, "expected suggestion subcommand")),
+    }
+}
+
+async fn run_list(
+    store: &Store,
+    space: Option<&str>,
+    page: Page,
+    filters: TaskFilters,
+    mode: OutputMode,
+) -> Result<Outcome> {
+    let space = Space::required(store, space, TASK_GROUP).await?;
+    list(&space, page, filters, mode).await
 }
 
 async fn ask_sponsor(
@@ -281,7 +315,25 @@ fn checkpoint_output(body: Value) -> Outcome {
     }
     fields.push(Field::SingleLine("Saved at", display_time(&saved["at"])));
     fields.push(Field::SingleLine("ID", display_value(&saved["id"])));
+    if let Some(next) = body["next"].as_str() {
+        fields.push(Field::SingleLine("Next", next.to_owned()));
+    }
     Outcome::new(body, Fields::builder().values(fields).build())
+}
+
+pub(super) async fn suggestion_named(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+) -> Result<(Space, String)> {
+    let named = records::named(store, space, suggestion, RecordKind::Suggestion).await?;
+    Space::item(
+        &named.store,
+        named.space.as_deref(),
+        &named.item,
+        TASK_GROUP,
+    )
+    .await
 }
 
 async fn task_named(store: &Store, space: Option<&str>, task: &str) -> Result<(Space, String)> {
@@ -436,7 +488,7 @@ fn verdict_output(body: Value) -> Outcome {
 }
 
 async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
-    let (space, task, verb, payload) = match command {
+    let (space, task, verb, mut payload) = match command {
         TaskCommand::Accept {
             space,
             task,
@@ -487,6 +539,10 @@ async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
         _ => return Err(Failure::local(CLI_USAGE, "Unknown task verdict command.")),
     };
     let (space, task) = task_named(store, space.as_deref(), &task).await?;
+    if let Some(of) = payload["of"].as_str().map(str::to_owned) {
+        let resolved = records::same_space_item(&space, &of, RecordKind::Task, "--of").await?;
+        payload["of"] = json!(resolved);
+    }
     post_verdict(&space, &task, verb, payload).await
 }
 
@@ -609,7 +665,14 @@ async fn change(space: &Space, task_id: &str, options: TaskChangeOptions) -> Res
 
 async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
     let http = Http::new()?;
-    let path = space.path(&[TASKS, task_id, "cancel"])?;
+    let (space, id) = super::pin_target(
+        &http,
+        space,
+        Some((&space.path(&[TASKS, task_id])?, "task_id")),
+    )
+    .await?;
+    let id = id.ok_or_else(http::invalid_response)?;
+    let path = space.path(&[TASKS, &id, "cancel"])?;
     if !yes {
         let preview = match http
             .authorized(
@@ -985,6 +1048,15 @@ fn task_output(body: Value, take_back: Option<Field>) -> Outcome {
         push_standard_field(&body, &mut fields, label, field);
     }
     push_result_fields(&body, &mut fields);
+    let suggestions = body["suggestions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(suggestion_line)
+        .collect::<Vec<_>>();
+    if !suggestions.is_empty() {
+        fields.push(Field::Multiline("Suggestions", suggestions.join("\n")));
+    }
     if let Some(take_back) = take_back {
         fields.push(take_back);
     }
@@ -1244,7 +1316,11 @@ fn format_deliverables(value: &Value) -> String {
             }
             let title = display_value(&item["title"]);
             if let Some(address) = item["link"]["address"].as_str() {
-                format!("{key} {title} (link: {address})")
+                let mut line = format!("{key} {title} (link: {address})");
+                if let Some(reports) = format_link_reports(&item["link"]["reports"]) {
+                    line.push_str(&format!(" — {reports}"));
+                }
+                line
             } else {
                 let role = display_value(&item["role"]);
                 let size = display_value(&item["size"]);
@@ -1355,6 +1431,26 @@ fn append_checkpoint(line: &mut String, item: &Value) {
     }
 }
 
+fn task_file_name_and_size(file: &Value) -> (String, String) {
+    let link = &file["link"];
+    if link.is_object() {
+        let mut name = link["title"]
+            .as_str()
+            .or_else(|| link["address"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        if let Some(reports) = format_link_reports(&link["reports"]) {
+            name = format!("{name} ({reports})");
+        }
+        (name, "link".to_owned())
+    } else {
+        (
+            display_value(&file["file_name"]),
+            format!("{} bytes", display_value(&file["size"])),
+        )
+    }
+}
+
 fn task_files(files: &Value) -> String {
     let files = files.as_array().map(Vec::as_slice).unwrap_or_default();
     let author_column = if files.iter().any(|file| file["added_by"].is_object()) {
@@ -1365,20 +1461,7 @@ fn task_files(files: &Value) -> String {
     let rows: Vec<_> = files
         .iter()
         .map(|file| {
-            let link = &file["link"];
-            let (name, size) = if link.is_object() {
-                let name = link["title"]
-                    .as_str()
-                    .or_else(|| link["address"].as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                (name, "link".to_owned())
-            } else {
-                (
-                    display_value(&file["file_name"]),
-                    format!("{} bytes", display_value(&file["size"])),
-                )
-            };
+            let (name, size) = task_file_name_and_size(file);
             vec![
                 display_value(&file["key"]),
                 name,
@@ -1475,4 +1558,212 @@ async fn finish(store: &Store, options: TaskFinishOptions) -> Result<Outcome> {
             .values(vec![Field::SingleLine("State", state)])
             .build(),
     ))
+}
+
+async fn suggest(store: &Store, options: TaskSuggestOptions) -> Result<Outcome> {
+    let TaskSuggestOptions {
+        space,
+        task,
+        on,
+        words,
+    } = options;
+    let words = read_suggestion_words(words)?;
+    let anchors = parse_suggestion_anchors(on)?;
+    let (space, task) = task_named(store, space.as_deref(), &task).await?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&[TASKS, &task, "suggestions"])?,
+            Some(&json!({"words":words,"on":anchors})),
+        )
+        .await?;
+    let line = suggestion_line(&body);
+    Ok(Outcome::new(
+        body,
+        Fields::builder()
+            .values(vec![Field::Multiline("Suggestion", line)])
+            .build(),
+    ))
+}
+
+pub(super) fn read_suggestion_words(words: Option<String>) -> Result<String> {
+    match words {
+        Some(words) => Ok(words),
+        None if stdin().is_terminal() => Err(Failure::local(
+            CLI_USAGE,
+            "Pass --words or pipe the suggestion on standard input.",
+        )),
+        None => content::read_source(Path::new("-")),
+    }
+}
+
+pub(super) fn parse_suggestion_anchors(on: Vec<String>) -> Result<Vec<Value>> {
+    on.into_iter()
+        .map(|anchor| {
+            if let Some((record, revision)) = anchor.rsplit_once('@') {
+                let revision = revision
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|revision| *revision > 0)
+                    .ok_or_else(|| {
+                        Failure::local(CLI_USAGE, "An anchor revision must be a positive number.")
+                    })?;
+                Ok(json!({"record":record,"revision":revision}))
+            } else {
+                Ok(json!({"record":anchor}))
+            }
+        })
+        .collect()
+}
+
+pub(super) async fn withdraw_suggestion(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+) -> Result<Outcome> {
+    run_suggestion_action(store, space, suggestion, "withdraw", None).await
+}
+
+pub(super) async fn address_suggestion(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+    by: &str,
+) -> Result<Outcome> {
+    run_suggestion_action(store, space, suggestion, "address", Some(&json!({"by":by}))).await
+}
+
+pub(super) async fn decline_suggestion(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+    reason: &str,
+) -> Result<Outcome> {
+    run_suggestion_action(
+        store,
+        space,
+        suggestion,
+        "decline",
+        Some(&json!({"reason":reason})),
+    )
+    .await
+}
+
+pub(super) async fn run_suggestion_action(
+    store: &Store,
+    space: Option<&str>,
+    suggestion: &str,
+    action: &str,
+    payload: Option<&Value>,
+) -> Result<Outcome> {
+    let (space, suggestion) = suggestion_named(store, space, suggestion).await?;
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::POST,
+            &space.path(&["suggestions", &suggestion, action])?,
+            payload,
+        )
+        .await?;
+    let line = suggestion_line(&body);
+    Ok(Outcome::new(
+        body,
+        Fields::builder()
+            .values(vec![Field::Multiline("Suggestion", line)])
+            .build(),
+    ))
+}
+
+pub(super) fn suggestion_detail(suggestion: &Value) -> String {
+    if let Some(say) = suggestion["say"].as_str() {
+        return say.to_owned();
+    }
+    let mut lines = vec![
+        suggestion_heading(suggestion),
+        display_field(suggestion, "words"),
+    ];
+    for anchor in suggestion["on"].as_array().into_iter().flatten() {
+        let key = anchor["key"]
+            .as_str()
+            .or_else(|| anchor["record"].as_str())
+            .unwrap_or_default();
+        lines.push(format!(
+            "On {key}@{}: {}",
+            display_value(&anchor["revision"]),
+            display_field(anchor, "words")
+        ));
+    }
+    for receipt in suggestion["receipts"].as_array().into_iter().flatten() {
+        let mut line = format!(
+            "{} {}{}",
+            display_field(receipt, "kind"),
+            display_time(&receipt["at"]),
+            suggestion_receipt_detail(Some(receipt))
+        );
+        if let Some(words) = receipt["line"].as_str() {
+            line.push_str(&format!(" · restated: {words}"));
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
+pub(super) fn suggestion_line(suggestion: &Value) -> String {
+    if let Some(say) = suggestion["say"].as_str() {
+        return say.to_owned();
+    }
+    let receipt = suggestion["receipts"]
+        .as_array()
+        .and_then(|receipts| receipts.last());
+    let kind = receipt
+        .and_then(|receipt| receipt["kind"].as_str())
+        .unwrap_or("sent");
+    let at = receipt.map_or_else(String::new, |receipt| display_time(&receipt["at"]));
+    let detail = suggestion_receipt_detail(receipt);
+    let waiting = suggestion["waiting"]
+        .as_str()
+        .map_or_else(String::new, |words| format!(" · {words}"));
+    let read_back = suggestion["receipts"]
+        .as_array()
+        .and_then(|receipts| {
+            receipts
+                .iter()
+                .find(|receipt| receipt["kind"] == "read_back")
+                .and_then(|receipt| receipt["line"].as_str())
+        })
+        .map_or_else(String::new, |line| format!("\nrestated: {line}"));
+    format!(
+        "{} · {kind} {at}{detail}{waiting}\n{}{read_back}",
+        suggestion_heading(suggestion),
+        display_field(suggestion, "words")
+    )
+}
+
+fn suggestion_heading(suggestion: &Value) -> String {
+    let relay = suggestion["relayed_by"]["name"]
+        .as_str()
+        .map_or_else(String::new, |name| format!(" (relayed by {name})"));
+    let corrects = suggestion["corrects"]
+        .as_str()
+        .map_or_else(String::new, |key| format!(" · corrects {key}"));
+    format!(
+        "{} · {}{relay}{corrects}",
+        display_field(suggestion, "key"),
+        display_field(&suggestion["author"], "name")
+    )
+}
+
+fn suggestion_receipt_detail(receipt: Option<&Value>) -> String {
+    let detail = receipt
+        .and_then(|receipt| {
+            receipt["by"]["label"]
+                .as_str()
+                .or_else(|| receipt["reason"].as_str())
+        })
+        .map_or_else(String::new, |words| format!(" ({words})"));
+    let note = receipt
+        .and_then(|receipt| receipt["note"].as_str())
+        .map_or_else(String::new, |note| format!(" · {note}"));
+    format!("{detail}{note}")
 }

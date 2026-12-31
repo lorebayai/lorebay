@@ -1,9 +1,14 @@
 # The sentences lorebay-core words for requests.
 
+core-feed-approval-decided = { $verdict } “{ $prompt }”
+core-feed-approval-decided-words = { $verdict } “{ $prompt }” · { $words }
+core-feed-approval-decided-plain-words = { $verdict } a request · { $words }
+
 request-channel-chat-relay = in chat, relayed by { $agent }
 request-channel-cli = CLI
 request-channel-cli-device = CLI, { $device }
 request-channel-cli-relay = relayed by { $agent }
+request-channel-form = in a form in { $tool }
 request-channel-relayer = { $agent } ({ $vendor })
 request-channel-step-up = on the step-up page
 request-channel-step-up-tool = on the step-up page, opened from { $tool }
@@ -31,6 +36,10 @@ core-offer-decline = No thanks
 request-withdrawn-task-claimed = { $task } was claimed by { $agent }
 request-withdrawn-task-deleted = the task was deleted
 request-withdrawn-not-me = taken back by { $name } (Not me)
+export-request-withdrawn-by = Withdrawn by { $name } at { $at }.
+export-request-withdrawn-at = Withdrawn at { $at }.
+export-request-closed-at = Closed at { $at }.
+export-request-reason = Reason: { $reason }
 request-withdrawn-offered-again = { $task } was offered again
 request-withdrawn-offerer-is-next-owner = it would have passed back to { $name }, who offered it
 request-withdrawn-member-removed = { $name } was removed from the space
@@ -56,6 +65,8 @@ core-validation-failed-future-version = The answer names a future version.
 core-validation-failed-held-decision = { $request } already has a held decision; wait for it or undo it.
 core-validation-failed-held-quote = A held Not me takes no quote.
 core-validation-failed-hold-and-undo = Send hold or undo, not both.
+core-validation-failed-hold-and-held = Send hold or held, not both.
+core-validation-failed-held-id = Provide a hold UUID.
 core-validation-failed-host-reason-code = Reason code must be 1 to 100 portable ASCII key characters.
 core-validation-failed-host-withdrawal = Host withdrawal applies only to host request kinds.
 core-validation-failed-kind-achievement = { $request } asks you to confirm a goal. Use lorebay request confirm or lorebay request not-yet.
@@ -82,6 +93,7 @@ core-validation-failed-people-kind-space = A kind that changes people is approve
 core-validation-failed-pick-held = This Question already has a held pick.
 core-validation-failed-pick-option = A held pick requires an option.
 core-validation-failed-preview-only = A { $kind ->
+    [goal-offer] goal offer
     [goal] goal confirmation
     [offer] task offer
    *[verdict] verdict
@@ -94,6 +106,7 @@ core-validation-failed-recipient-listed = Ask an active Owner, Admin, or Contrib
 core-validation-failed-recipient-more = Ask an active Owner, Admin, or Contributor in this space. Eligible people: { $people }, and { $count } more.
 core-validation-failed-recipient-namespace = Ask an active person in this workspace.
 core-validation-failed-recipient-required = Name who to ask.
+core-validation-failed-request-approve-preview = Send the preview of the change as you read it.
 core-validation-failed-request-decline-reason = Choose duplicate, not_true, wrong_place or not_needed.
 core-validation-failed-required-part = Provide { $part }.
 core-validation-failed-reversing-proposal = { $request } reverses a change taken back by Not me; approve it or dismiss it.
@@ -142,7 +155,10 @@ request-approval-rule-step-up = { $request } changes a Rule, so it steps up. App
 request-approval-unapprovable = Nobody can approve { $request } now: this Lorebay server shows no page for it. It can still be declined.
 # What Not me calls a decision, inside another sentence.
 request-decision-noun = { $operation ->
+    [accept_goal] acceptance
+    [offer_goal] offer
     [accept_task] acceptance
+    [ack_goal] acknowledgment
     [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
@@ -169,7 +185,7 @@ request-decision-outcome = { $decision ->
    *[declined] Declined
 }
 request-invalid-body-empty-batch = Provide at least one proposal.
-request-invalid-query-request-filter = Expected a valid status, a keyword of 1 to 200 characters without NUL bytes, and space and agent filters without NUL bytes.
+request-invalid-query-request-filter = Expected a valid status, a nonempty keyword without NUL bytes, and space and agent filters without NUL bytes.
 request-relayed-ambiguous-agent = More than one agent has this name. Use the agent ID.
 request-not-decider =
     .title = Request waits on someone else
@@ -187,6 +203,8 @@ request-change-private = Only its members and anyone with reach into every space
 request-archive-prompt = Archive this space
 request-archive-label-effect = What happens
 request-archive-effect = Archiving makes this space read-only and removes it from the space switcher. An Owner can restore it. Restoring keeps canceled tasks canceled, withdrawn requests withdrawn, and agents disconnected.
+request-archive-label-told = Notice
+request-archive-told = Members and the people who run its agents are told.
 request-archive-label-agents = Agents to disconnect
 request-archive-label-tasks = Tasks to cancel
 request-archive-label-planned = Planned tasks to return
@@ -204,7 +222,13 @@ request-leave-agent-preview = Agent { $name } leaves: { $goals } goals released,
 request-leave-label-requests = Open requests
 request-leave-requests-pass = { $count } pass to { $name } (@{ $username }).
 request-leave-requests-named = Pass to { $name } (@{ $username }).
+request-leave-label-withdrawn = Requests withdrawn
+request-leave-requests-withdrawn = { $count ->
+    [one] { $count } request withdrawn.
+   *[other] { $count } requests withdrawn.
+}
 request-leave-preview-changed = What leaving { $space } does changed, so nothing was recorded. Decline this request and ask your agent for a fresh one to review.
+request-change-grew = Nothing was applied. Changed since you read it: { $lines }
 request-relay-not-allowed =
     .title = Relay not allowed
 request-take-back-activates-goal = Makes { $goal } active again with its checks as they were
@@ -264,6 +288,11 @@ request-unnamed-person = { $who ->
 request-version-changed =
     .title = Request version changed
 request-version-changed-answer = Nothing was recorded. { $request } is at v{ $latest }; the answer was for v{ $given }.
+request-held-changed =
+    .title = Held answer changed
+request-held-changed-pick = Nothing was changed. Another answer is held on { $request }: '{ $option }'.
+request-held-changed-not-me = Nothing was changed. A Not me decision is already held on { $request }.
+request-held-changed-none = Nothing was changed. The answer this was made against is no longer held on { $request }.
 
 core-validation-failed-kind-goal-proposal = Use goal approve or goal decline with the proposal version to decide a goal proposal.
 
@@ -294,11 +323,18 @@ core-request-already-stale-reason = Nothing was recorded. { $request } went stal
 request-already-withdrawn-reason-period = Nothing was recorded. { $request } was withdrawn: { $reason }.
 work-end-task-ended = { $task } ended
 
+request-channel-cli-token = CLI, token { $token }
 core-validation-failed-kind-blocked-goal = { $request } asks for an answer on a blocked goal. Use lorebay request answer.
 
 request-stale-goal-ended = { $goal } was { $state }
 request-stale-goal-terms-changed = { $goal } is at terms v{ $version }
 request-feed-taken-back = { $answer } · taken back by { $name } (Not me)
+request-passed-role-changed = their space role changed
+request-passed-goal-accepted = the goal changed owners
+request-passed-member-removed = they were removed from the space
+request-passed-member-left = they left the space
+request-passed-person-removed = they were removed from the org
+request-passed-person-left = they left the org
 request-feed-taken-back-unnamed = { $answer } · taken back (Not me)
 request-relayed-answer-quote = Relayed words “{ $quote }”
 
@@ -306,6 +342,7 @@ task-take-back-leaves-returned = Takes { $task } out of Returned
 request-take-back-withdraws-result = Withdraws { $request }, since nobody waits for it
 task-take-back-use-request = Use not_me_request to take back a verdict that resolved a Result request.
 
+request-relayed-acknowledgment = Acknowledged
 request-agent-departure-label = Effects
 request-agent-departure-effects = { $spaces } spaces, { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
 request-agent-departure-tasks = Tasks canceled
@@ -314,6 +351,15 @@ request-agent-departure-requests = Requests withdrawn
 request-agent-departure-goals = Goals released
 request-agent-departure-key = { $key } in { $space }
 
+core-validation-failed-gate-needs-goal = Name the goal when naming a gate.
+core-validation-failed-gate-task-goal = The task belongs to another goal.
+core-validation-failed-gate-decider = This gate waits on its designated person; omit to or name that person.
+core-validation-failed-goal-approval-no-gate = { $goal } has no such gate. Its gates: { $gates }.
+goal-state-invalid-gate-approval = { $goal } is not active, so it takes no Approval asks.
+request-approval-gate = { $goal } · Ask before: '{ $wording }'
+request-approval-gate-unlisted = { $goal } · Ask before: not listed
+request-stale-goal-gate-changed = The gate's wording or person changed
+request-stale-goal-gate-removed = The gate was removed
 core-validation-failed-hand-off-no-deciders = Nobody else may decide this request.
 core-validation-failed-hand-off-deciders = Choose someone who may decide this request: { $people }.
 core-validation-failed-hand-off-deciders-more = Choose someone who may decide this request: { $people }, and { $count } more.

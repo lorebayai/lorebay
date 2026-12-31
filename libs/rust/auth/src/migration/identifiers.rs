@@ -198,6 +198,7 @@ pub(super) enum AccountChange {
     FinishedTenantId,
     Id,
     Kind,
+    OperatorActId,
     ReleaseSlug,
     Revision,
     Table,
@@ -267,6 +268,7 @@ pub(super) enum Session {
     EndReason,
     EndedAt,
     FreshChallenge,
+    FreshChallengeHash,
     Id,
     LastUsedAt,
     Method,
@@ -440,5 +442,26 @@ pub(crate) enum AccountLink {
     Purpose,
     SignUpHash,
     Table,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+pub(super) enum PersonalToken {
+    AccountId,
+    Can,
+    CreatedAt,
+    EndState,
+    EndedAt,
+    ExpiresAt,
+    Id,
+    LastUsedAt,
+    Name,
+    PersonId,
+    ReasonCode,
+    ReasonName,
+    SecretHash,
+    SpaceId,
+    Table,
+    TenantId,
     UpdatedAt,
 }

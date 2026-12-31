@@ -9,11 +9,11 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::agent_names::{agent_name, agent_names_for_caller};
+use super::agent_names::{agent_name, agent_names_for_caller, former_person_name};
 use super::id::primary_key;
 use super::key::{KeyKind, format_key};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
-use super::people::people_names;
+use super::people::names_and_former;
 use super::task_marks::{add_agent_marks, result_slots};
 use super::task_passages::ResolvedPassage;
 use super::task_result_sections::{
@@ -65,6 +65,9 @@ pub struct TaskResultVersion {
     pub verdicts: Vec<TaskVerdict>,
     pub person: String,
     pub person_id: String,
+    #[builder(default = false)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub person_former: bool,
     pub agent_id: String,
     pub agent_name: String,
     #[builder(default = None)]
@@ -923,7 +926,7 @@ pub(super) async fn build_result_versions(
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    let names = people_names(handle.transaction(), tenant, &ids).await?;
+    let (names, former) = names_and_former(handle.transaction(), tenant, &ids).await?;
     let agents = agent_names_for_caller(handle.transaction(), &[task.space_id], caller).await?;
     let mut hydrated = hydrate_task_results(
         handle.transaction(),
@@ -937,6 +940,7 @@ pub(super) async fn build_result_versions(
         load_result_reviews(handle.transaction(), (state, caller), task, &rows).await?;
     let context = ResultVersionContext {
         names: &names,
+        former: &former,
         agents: &agents,
         open_result: open_result.as_ref(),
         last_accepted,
@@ -960,6 +964,7 @@ pub(super) async fn build_result_versions(
 
 pub(super) struct ResultVersionContext<'a> {
     pub names: &'a HashMap<String, String>,
+    pub former: &'a HashSet<String>,
     pub agents: &'a HashMap<Uuid, String>,
     pub open_result: Option<&'a space_person_request::Model>,
     pub last_accepted: Option<i64>,
@@ -977,12 +982,15 @@ pub(super) fn result_version(
         .iter()
         .rfind(|verdict| verdict.voided_by.is_none())
         .map_or(0, |verdict| verdict.sequence);
+    let person_id = row.person_id.to_string();
     let person = context
         .names
-        .get(&row.person_id.to_string())
+        .get(&person_id)
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?;
-    let planner = task_planner_name(task, context.names, context.agents);
+    let person_former = context.former.contains(&person_id);
+    let shown_person = former_person_name(&person, person_former);
+    let planner = task_planner_name(task, context.names, context.former, context.agents);
     let used_by = row
         .used_by_agent_id
         .map(|id| {
@@ -997,7 +1005,7 @@ pub(super) fn result_version(
         review,
         (context.open_result, context.last_accepted),
         (
-            &person,
+            &shown_person,
             planner.as_deref(),
             used_by.as_ref().map(|agent| agent.name.as_str()),
         ),
@@ -1011,7 +1019,8 @@ pub(super) fn result_version(
         used_by,
         verdicts,
         person,
-        person_id: row.person_id.to_string(),
+        person_id,
+        person_former,
         agent_id: row.agent_id.to_string(),
         agent_name: agent_name(context.agents, row.agent_id)?,
         agent_mark: None,
@@ -1088,13 +1097,17 @@ async fn load_result_reviews(
 fn task_planner_name(
     task: &space_task::Model,
     names: &HashMap<String, String>,
+    former: &HashSet<String>,
     agents: &HashMap<Uuid, String>,
 ) -> Option<String> {
     task.planner_agent_id
         .and_then(|id| agents.get(&id).cloned())
         .or_else(|| {
-            task.planner_person_id
-                .and_then(|id| names.get(&id.to_string()).cloned())
+            task.planner_person_id.and_then(|id| {
+                let key = id.to_string();
+                let name = names.get(&key)?;
+                Some(former_person_name(name, former.contains(&key)))
+            })
         })
 }
 

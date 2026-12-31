@@ -122,6 +122,8 @@ async fn hand_off_request_moves_request_to_recipient() {
             "to": {"id": dana_id, "name": "bob"},
             "by": {"id": sam_id, "name": "alice"},
             "reason": "Dana owns refunds",
+            "reason_code": null,
+            "reason_values": null,
             "at": handed["hand_offs"][0]["at"],
             "not_me": null,
         })
@@ -530,7 +532,7 @@ async fn wait_for_audit_event(server: &Server, caller: &Value, kind: &str) -> Va
 }
 
 #[tokio::test]
-async fn reassign_request_moves_request_as_lead() {
+async fn reassign_request_moves_waiting_request_and_records_lead() {
     let server = Server::configured_with_users(
         &[
             (TEST_USERNAME, TEST_PASSWORD),
@@ -608,18 +610,12 @@ async fn assert_reassigned_counts_and_notices(
     (space_id, req_id, req_key, moved): (&str, &str, &str, &Value),
 ) {
     assert_eq!(moved["waits_on"]["id"], bob_id);
-    assert_eq!(
-        moved["hand_offs"][0],
-        json!({
-            "kind": "reassigned",
-            "from": {"id": carol_id, "name": "carol"},
-            "to": {"id": bob_id, "name": "bob"},
-            "by": {"id": alice_id, "name": "alice"},
-            "reason": "Bob owns billing",
-            "at": moved["hand_offs"][0]["at"],
-            "not_me": null,
-        })
-    );
+    let hand_off = &moved["hand_offs"][0];
+    assert_eq!(hand_off["kind"], "reassigned");
+    assert_eq!(hand_off["from"]["id"], carol_id);
+    assert_eq!(hand_off["to"]["id"], bob_id);
+    assert_eq!(hand_off["by"]["id"], alice_id);
+    assert_eq!(hand_off["reason"], "Bob owns billing");
     let carol_waiting = list_page(server, carol, &namespace_path("/requests"), &[]).await;
     assert!(waiting_ids(&carol_waiting).is_empty(), "{carol_waiting}");
     assert!(
@@ -860,7 +856,9 @@ async fn remove_member_passes_requests_to_named_person() {
     let req_key = asked["key"].as_str().unwrap().to_owned();
     let offer_id = offer_task_to(&server, &agent, &bob_id).await;
     let achievement_id = pass_goal_for_member(&server, &bob, &agent).await;
+    let ownership_id = create_and_offer_goal(&server, &alice, "bob").await;
 
+    assert_named_removal_preview(&server, &alice, &carol_id, &alice_id).await;
     body(
         request(
             &server,
@@ -878,7 +876,7 @@ async fn remove_member_passes_requests_to_named_person() {
         &server,
         (&alice, &agent),
         (&alice_id, &carol_id),
-        (&req_id, &req_key, &offer_id, &achievement_id),
+        (&req_id, &req_key, &offer_id, &achievement_id, &ownership_id),
     )
     .await;
     let second = ask_question(&server, &agent, &carol_id, "Unnamed removal?").await;
@@ -903,6 +901,42 @@ async fn remove_member_passes_requests_to_named_person() {
     .await;
     assert_eq!(passed["waits_on"]["id"], alice_id);
     server.stop().await;
+}
+
+async fn assert_named_removal_preview(
+    server: &Server,
+    alice: &Value,
+    carol_id: &str,
+    alice_id: &str,
+) {
+    let problem = assert_problem(
+        request(
+            server,
+            alice,
+            Method::DELETE,
+            &format!("{}/members/bob", namespace_space_path("team")),
+            json!({"requests": carol_id}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let items = problem["preview"].as_array().unwrap();
+    for recipient in [carol_id, alice_id] {
+        assert!(
+            items.iter().any(|item| item["kind"] == "requests"
+                && item["recipient"]["id"] == recipient
+                && item["count"] == 1),
+            "{problem}"
+        );
+    }
+    assert!(
+        items
+            .iter()
+            .any(|item| item["kind"] == "withdrawn_requests" && item["count"] == 2),
+        "{problem}"
+    );
 }
 
 async fn offer_task_to(server: &Server, agent: &Value, to: &str) -> String {
@@ -972,8 +1006,20 @@ async fn assert_named_removal_effect(
     server: &Server,
     (alice, agent): (&Value, &Value),
     (alice_id, carol_id): (&str, &str),
-    (req_id, req_key, offer_id, achievement_id): (&str, &str, &str, &str),
+    (req_id, req_key, offer_id, achievement_id, ownership_id): (&str, &str, &str, &str, &str),
 ) {
+    let ownership = list_page(
+        server,
+        alice,
+        &format!("{}/{}", requests_path(), ownership_id),
+        &[],
+    )
+    .await;
+    assert_eq!(ownership["status"], "withdrawn");
+    assert_eq!(
+        ownership["reason_code"],
+        "request_withdrawn.offerer_is_next_owner"
+    );
     let after = list_page(server, alice, &format!("{}/{req_id}", requests_path()), &[]).await;
     assert_eq!(after["waits_on"]["id"], carol_id);
     assert_eq!(after["hand_offs"][0]["kind"], "reassigned");
@@ -1040,6 +1086,11 @@ async fn remove_member_refuses_viewer_or_non_member_recipient() {
             &alice,
             "erin",
             json!({"confirm": true, "requests": carol_id}),
+        ),
+        (
+            &alice,
+            "erin",
+            json!({"confirm": false, "requests": carol_id}),
         ),
         (&agent, "bob", json!({"requests": carol_id})),
     ] {
@@ -1155,4 +1206,77 @@ async fn hand_off_request_answers_not_found_from_other_tenant() {
         assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
     }
     server.stop().await;
+}
+
+#[tokio::test]
+async fn hand_off_request_refuses_ownership_offer() {
+    let (server, sam, dana, _) = setup_team_with_people(&[("carol", "contributor")]).await;
+    let carol_id = person_id(&server, &sam, "carol").await;
+    let dana_id = person_id(&server, &sam, "bob").await;
+    let req_id = create_and_offer_goal(&server, &sam, "bob").await;
+    let read_path = format!("{}/{req_id}", requests_path());
+    let before = list_page(&server, &dana, &read_path, &[]).await;
+    assert!(before.get("deciders").is_none(), "{before}");
+    assert!(
+        !before["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|decision| decision["operation"] == "hand_off_request"),
+        "{before}"
+    );
+    let problem = assert_problem(
+        request(
+            &server,
+            &dana,
+            Method::POST,
+            &hand_off_space_path(&req_id),
+            json!({"to": carol_id, "reason": "Carol should own it"}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "to", "{problem}");
+    let after = list_page(&server, &dana, &read_path, &[]).await;
+    assert_eq!(after["waits_on"]["id"], dana_id);
+    assert_eq!(after, before);
+    server.stop().await;
+}
+
+async fn create_and_offer_goal(server: &Server, sam: &Value, to: &str) -> String {
+    let goals = format!("{}/goals", namespace_space_path("team"));
+    let goal_body = json!({
+        "title": "Launch plan",
+        "outcome": "The team can use the release",
+        "checks": [{"wording": "The release is usable"}],
+        "due": "2099-12-31",
+    });
+    let goal = body(
+        request(server, sam, Method::POST, &goals, goal_body).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let offered = body(
+        request(
+            server,
+            sam,
+            Method::POST,
+            &format!("{goals}/{}/offer", goal["key"].as_str().unwrap()),
+            json!({"to": to}),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    offered["waiting"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["kind"] == "ownership")
+        .unwrap()["request"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }

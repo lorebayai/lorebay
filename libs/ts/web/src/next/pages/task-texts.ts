@@ -22,6 +22,14 @@ export function taskFileContentUrl(
   return url;
 }
 
+export type FailedResultFile = {
+  id: string;
+  key: string;
+  name: string;
+  version: number;
+  status?: number;
+};
+
 export function useTaskFiles(
   source: TaskSource,
   version: number | undefined,
@@ -38,20 +46,69 @@ export function useTaskFiles(
   return useFreshRead(url.href, revision, async (signal) => {
     const response = await fetch(url, { signal, cache: "no-store" });
     if (!response.ok) throw new Error(t("web.tasks.taskPage.readFilesFailed"));
-    const { files, result } = (await response.json()) as TaskFilesRead;
+    const {
+      files,
+      result,
+      hidden_runs: hiddenRunsRecord,
+      hidden_runs_unavailable: hiddenRunsUnavailable,
+    } = (await response.json()) as TaskFilesRead;
     const texts = new Map<string, string>();
     const refused = new Map<string, number>();
-    if (!result || version === undefined) return { files, result, texts };
+    const failedFiles: FailedResultFile[] = [];
+    const hiddenRuns = new Map<string, number>();
+    for (const [key, count] of Object.entries(hiddenRunsRecord)) {
+      if (typeof count === "number" && Number.isFinite(count) && count >= 0) {
+        hiddenRuns.set(key, count);
+      }
+    }
+    const unavailableHidden = new Set(hiddenRunsUnavailable);
+    if (!result || version === undefined)
+      return {
+        files,
+        result,
+        texts,
+        failedFiles,
+        hiddenRuns,
+        unavailableHidden,
+      };
 
+    const deliverableNames = new Map(
+      result.deliverables.flatMap((item) =>
+        "id" in item ? [[item.id, { key: item.key, name: item.name }]] : [],
+      ),
+    );
     await Promise.all(
-      readingFiles(result).map(async ({ id, version }) => {
-        const file = await fetch(taskFileContentUrl(source, id, version), {
-          signal,
-          cache: "no-store",
-        });
-        if (file.ok) texts.set(`${id}:${String(version)}`, await file.text());
-        else if ([401, 403, 404, 409].includes(file.status))
-          refused.set(id, file.status);
+      readingFiles(result).map(async ({ id, version: fileVersion }) => {
+        const meta = deliverableNames.get(id);
+        try {
+          const file = await fetch(
+            taskFileContentUrl(source, id, fileVersion),
+            {
+              signal,
+              cache: "no-store",
+            },
+          );
+          if (file.ok)
+            texts.set(`${id}:${String(fileVersion)}`, await file.text());
+          else if ([401, 403, 404, 409].includes(file.status))
+            refused.set(id, file.status);
+          else
+            failedFiles.push({
+              id,
+              key: meta?.key ?? id,
+              name: meta?.name ?? id,
+              version: fileVersion,
+              status: file.status,
+            });
+        } catch (error) {
+          if (signal.aborted) throw error;
+          failedFiles.push({
+            id,
+            key: meta?.key ?? id,
+            name: meta?.name ?? id,
+            version: fileVersion,
+          });
+        }
       }),
     );
     const refreshed = new Map<string, TaskResult["deliverables"][number]>();
@@ -72,12 +129,30 @@ export function useTaskFiles(
         const status = refused.get(item.id);
         if (status === undefined) return [item];
         const tombstone = refreshed.get(item.key);
-        return tombstone ? [tombstone] : [];
+        if (tombstone) return [tombstone];
+        failedFiles.push({
+          id: item.id,
+          key: item.key,
+          name: item.name,
+          version: item.version ?? version,
+          status,
+        });
+        return [item];
       },
     );
     const open = result.open.filter(
-      ({ passage }) => !passage || !refused.has(passage.file.id),
+      ({ passage }) =>
+        !passage ||
+        !refused.has(passage.file.id) ||
+        failedFiles.some((file) => file.id === passage.file.id),
     );
-    return { files, result: { deliverables, open }, texts };
+    return {
+      files,
+      result: { deliverables, open },
+      texts,
+      failedFiles,
+      hiddenRuns,
+      unavailableHidden,
+    };
   });
 }

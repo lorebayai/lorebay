@@ -138,6 +138,7 @@ async fn count_waiting_requests_at(
     now: DateTime<Utc>,
 ) -> Result<BTreeMap<Uuid, u64>, PersonRequestError> {
     Ok(WaitingRequestRepository::builder()
+        .token_space(caller.token_space())
         .now(now)
         .connection(tx)
         .tenant(caller.tenant_id.as_str())
@@ -205,6 +206,9 @@ pub(super) async fn resolve_request_space(
         },
     };
     let id = space.id;
+    if let Some(error) = super::space_access::token_outside_space(tx, caller, Some(id)).await? {
+        return Err(error.into());
+    }
     let roles = readable_space_roles(tx, caller, &[id]).await?;
     if !roles.get(&id).is_some_and(|role| READ_ROLES.contains(role))
         || !read_operation_allowed(
@@ -272,6 +276,7 @@ async fn waiting_page(
     let db_now = super::request_decide::live_database_now(handle.transaction()).await?;
     let now = db_now.timestamp_millis();
     let repository = WaitingRequestRepository::builder()
+        .token_space(caller.token_space())
         .now(db_now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
@@ -532,7 +537,10 @@ impl WaitingRequestsHead {
                 answer: count("question") + count("blocked_goal"),
                 approve: count("approval") + count("agent_join"),
                 review: count("knowledge") + count("result"),
-                decide: count("achievement") + count("goal_proposal") + count("goal_change"),
+                decide: count("ownership")
+                    + count("achievement")
+                    + count("goal_proposal")
+                    + count("goal_change"),
             },
         }
     }
@@ -559,6 +567,7 @@ pub(super) fn validate_request_filters(
     let kinds = [
         "achievement",
         "blocked_goal",
+        "ownership",
         "proposal",
         "question",
         "approval",

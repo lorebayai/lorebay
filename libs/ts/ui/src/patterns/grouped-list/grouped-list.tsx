@@ -10,11 +10,12 @@ import {
   renderElement,
   type PartProps,
 } from "@ui-sdk/react/primitive";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { Children, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { Children, useState, type MouseEvent, type ReactNode } from "react";
 import { useTranslations } from "#translator";
 import { useFormats } from "../../format";
 import { Icon } from "../../icon";
+import { Badge } from "../../primitives/badge";
 import { partClassName } from "../../styles/part-class-name";
 import styles from "./grouped-list.module.css";
 
@@ -29,6 +30,19 @@ export type GroupedListGroup = {
   defaultOpen?: boolean;
   collapsedSummary?: ReactNode;
   disabled?: boolean;
+  /** Sheet variant: whether the heading folds its rows. Defaults to true when `defaultOpen` is false. */
+  collapsible?: boolean;
+  /** Sheet variant: orange attention badge beside the heading (for example "3" or "100+"). */
+  badgeCount?: string | number;
+  /** Sheet variant: sunken 36px group band or flat closed disclosure line. */
+  band?: "header" | "closed";
+  /** Explicit task count separate from trailing control nodes in `footer`. */
+  /** Pass `null` to omit the count on a closed disclosure row (e.g. past-7-day unopened items). */
+  count?: number | null;
+  /** Rendered after the rows without being counted as a row or folded behind overflow. */
+  footer?: ReactNode;
+  /** Keeps the group mounted when zero loaded rows match but a continuation/retry footer exists. */
+  showWhenEmpty?: boolean;
 };
 
 export interface GroupedListLabels {
@@ -46,7 +60,111 @@ export type GroupedListProps = Omit<PartProps<"div">, "children"> & {
   columns?: ReactNode;
   headingLevel?: 2 | 3 | 4 | 5 | 6;
   labels?: Partial<GroupedListLabels>;
+  variant?: "default" | "sheet";
+  phone?: boolean;
 };
+
+export type GroupedListRowProps = {
+  mark?: ReactNode;
+  title: ReactNode;
+  /** Optional facts shown on desktop before the reason; dropped from the end when narrow. */
+  facts?: readonly ReactNode[];
+  /** Non-hideable reason and wait age kept at the end of the row. */
+  reason?: ReactNode;
+  /** Trailing 24px agent square or person face (omitted on phone). */
+  trailing?: ReactNode;
+  href?: string;
+  onOpen?: () => void;
+  selected?: boolean;
+  kept?: boolean;
+  phone?: boolean;
+  layout?: "default" | "fit";
+  className?: string;
+  "aria-label"?: string;
+  "data-row-id"?: string;
+};
+
+export function GroupedListRow({
+  mark,
+  title,
+  facts,
+  reason,
+  trailing,
+  href,
+  onOpen,
+  selected,
+  kept,
+  phone,
+  layout,
+  className,
+  "aria-label": ariaLabel,
+  "data-row-id": dataRowId,
+}: GroupedListRowProps) {
+  const showFacts = !phone && facts && facts.length > 0;
+  const content = (
+    <>
+      {mark != null && <span className={styles.rowMark}>{mark}</span>}
+      <span className={styles.rowTitle}>{title}</span>
+      {showFacts && (
+        <span className={styles.rowFacts}>
+          {facts.map((fact, index) => (
+            <span key={index} className={styles.rowFact}>
+              {fact}
+            </span>
+          ))}
+        </span>
+      )}
+      {reason != null && <span className={styles.rowReason}>{reason}</span>}
+      {!phone && trailing != null && (
+        <span className={styles.rowTrailing}>{trailing}</span>
+      )}
+    </>
+  );
+  const shared = {
+    className: partClassName(styles.sheetRow, className),
+    "data-phone": phone || undefined,
+    "data-layout": layout === "fit" ? "fit" : undefined,
+    "data-selected": selected || undefined,
+    "data-kept": kept || undefined,
+    "data-row-id": dataRowId,
+    "aria-label": ariaLabel,
+    "aria-current": selected ? ("true" as const) : undefined,
+  };
+
+  if (href) {
+    return (
+      <a
+        {...shared}
+        href={href}
+        onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+          if (
+            !onOpen ||
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return;
+          }
+          event.preventDefault();
+          onOpen();
+        }}
+      >
+        {content}
+      </a>
+    );
+  }
+  if (onOpen) {
+    return (
+      <button {...shared} type="button" onClick={onOpen}>
+        {content}
+      </button>
+    );
+  }
+  return <div {...shared}>{content}</div>;
+}
 
 function Rows({ rows }: { rows: readonly ReactNode[] }) {
   return (
@@ -111,6 +229,112 @@ function OverflowRows({
   );
 }
 
+function SheetGroup({
+  group,
+  headingLevel,
+  phone,
+}: {
+  group: GroupedListGroup;
+  headingLevel: NonNullable<GroupedListProps["headingLevel"]>;
+  phone?: boolean;
+}) {
+  const { number } = useFormats();
+  const {
+    title,
+    defaultOpen = true,
+    disabled,
+    badgeCount,
+    band = defaultOpen ? "header" : "closed",
+    count,
+    footer,
+    showWhenEmpty,
+  } = group;
+  const collapsible = group.collapsible ?? !defaultOpen;
+  const rows = Children.toArray(group.rows);
+  const [open, setOpen] = useState(defaultOpen);
+  const Heading = headingTags[headingLevel];
+
+  if (rows.length === 0 && !showWhenEmpty && !footer) return null;
+
+  const displayedCount =
+    count === null
+      ? undefined
+      : count !== undefined
+        ? number(count, { useGrouping: false })
+        : band === "closed"
+          ? number(rows.length, { useGrouping: false })
+          : undefined;
+
+  if (!collapsible) {
+    return (
+      <section className={styles.sheetGroup} data-band={band}>
+        <Heading
+          className={styles.sheetHeading}
+          data-band={band}
+          data-phone={phone || undefined}
+        >
+          <span className={styles.sheetHeadingInner}>
+            <span className={styles.title}>{title}</span>
+            {badgeCount !== undefined && (
+              <Badge variant="count" size="sm">
+                {String(badgeCount)}
+              </Badge>
+            )}
+            {badgeCount === undefined && displayedCount !== undefined && (
+              <span className={styles.count}>{displayedCount}</span>
+            )}
+          </span>
+        </Heading>
+        {rows.length > 0 && <Rows rows={rows} />}
+        {footer != null && <div className={styles.sheetFooter}>{footer}</div>}
+      </section>
+    );
+  }
+
+  return (
+    <Collapsible
+      className={styles.sheetGroup}
+      data-band={band}
+      data-open={open || undefined}
+      open={open}
+      onOpenChange={setOpen}
+      disabled={disabled}
+    >
+      <Heading
+        className={styles.sheetHeading}
+        data-band={band}
+        data-phone={phone || undefined}
+      >
+        <CollapsibleTrigger
+          className={styles.sheetTrigger}
+          data-band={band}
+          data-phone={phone || undefined}
+        >
+          <span className={styles.title}>{title}</span>
+          {badgeCount !== undefined && (
+            <Badge variant="count" size="sm">
+              {String(badgeCount)}
+            </Badge>
+          )}
+          {badgeCount === undefined && displayedCount !== undefined && (
+            <span className={styles.count}>{displayedCount}</span>
+          )}
+          <Icon icon={ChevronDown} className={styles.sheetChevron} />
+        </CollapsibleTrigger>
+      </Heading>
+      <CollapsiblePanel
+        keepMounted
+        className={styles.panel}
+        inert={!open}
+        aria-hidden={!open || undefined}
+      >
+        {rows.length > 0 && <Rows rows={rows} />}
+        {footer != null && <div className={styles.sheetFooter}>{footer}</div>}
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
+
 function Group({
   group,
   headingLevel,
@@ -142,7 +366,7 @@ function Group({
           <Icon icon={ChevronRight} className={styles.chevron} />
           <span className={styles.title}>{title}</span>
           <span className={styles.count}>
-            {number(rows.length, { useGrouping: false })}
+            {number(group.count ?? rows.length, { useGrouping: false })}
           </span>
           {collapsedSummary && (
             <span className={styles.summary}>{collapsedSummary}</span>
@@ -174,6 +398,8 @@ export function GroupedList({
   columns,
   headingLevel = 4,
   labels,
+  variant = "default",
+  phone,
   render,
   className,
   ...props
@@ -184,6 +410,8 @@ export function GroupedList({
       {
         className: partClassName(styles.list, className),
         "data-with-columns": columns != null ? "" : undefined,
+        "data-variant": variant,
+        "data-phone": phone || undefined,
         children: (
           <>
             {columns != null && (
@@ -191,14 +419,23 @@ export function GroupedList({
                 {columns}
               </div>
             )}
-            {groups.map((group) => (
-              <Group
-                key={group.id}
-                group={group}
-                headingLevel={headingLevel}
-                labels={labels}
-              />
-            ))}
+            {variant === "sheet"
+              ? groups.map((group) => (
+                  <SheetGroup
+                    key={group.id}
+                    group={group}
+                    headingLevel={headingLevel}
+                    phone={phone}
+                  />
+                ))
+              : groups.map((group) => (
+                  <Group
+                    key={group.id}
+                    group={group}
+                    headingLevel={headingLevel}
+                    labels={labels}
+                  />
+                ))}
           </>
         ),
       },
