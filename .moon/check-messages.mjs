@@ -239,6 +239,7 @@ for (const file of globSync("libs/rust/*/messages/*/mail.ftl")) {
       problems.push(`${file}:${index + 1}: asks a person to run a command`);
   }
 }
+checkRequestCardMessages();
 const keys = new Set(
   roots.flatMap((root) =>
     catalog(root, "en").map(
@@ -866,6 +867,120 @@ function checkRouteMessages() {
       for (const [key, reader] of traceKeys(branch.seeds, skipReaders))
         if (!covered(branchAreas, key))
           problems.push(`${page}#${index}: ${reader} reads ${key} (not sent)`);
+    }
+  }
+}
+
+function checkRequestCardMessages() {
+  const pluralCategories = new Set([
+    "zero",
+    "one",
+    "two",
+    "few",
+    "many",
+    "other",
+  ]);
+  const isPlainObject = (value) =>
+    Boolean(value) && typeof value === "object" && !Array.isArray(value);
+  const placeholders = (text) =>
+    [
+      ...new Set(
+        [...text.matchAll(/\{([a-zA-Z][a-zA-Z0-9_]*)\}/gu)].map((m) => m[1]),
+      ),
+    ]
+      .sort()
+      .join(" ");
+  const readTable = (locale) => {
+    const file = `libs/rust/mcp/messages/${locale}/request-card.json`;
+    if (!existsSync(file)) {
+      problems.push(`${file}: missing request card message table`);
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(read(file));
+      if (!isPlainObject(parsed)) {
+        problems.push(`${file}: must be a JSON object`);
+        return null;
+      }
+      return { file, table: parsed };
+    } catch (error) {
+      problems.push(`${file}: invalid JSON: ${String(error)}`);
+      return null;
+    }
+  };
+  const checkString = (file, key, value, expected) => {
+    if (typeof value !== "string" || value.length === 0) {
+      problems.push(`${file}: ${key} must be a non-empty string`);
+      return;
+    }
+    if (namesCommand.test(value))
+      problems.push(`${file}: ${key} asks a person to run a command`);
+    const found = placeholders(value);
+    if (found !== expected)
+      problems.push(
+        `${file}: ${key} takes [${found}], and English takes [${expected}]`,
+      );
+  };
+
+  const english = readTable("en");
+  if (!english) return;
+  const englishKeys = Object.keys(english.table);
+  for (const key of englishKeys) {
+    const value = english.table[key];
+    if (typeof value === "string") {
+      if (!value.length)
+        problems.push(`${english.file}: ${key} must be a non-empty string`);
+      if (namesCommand.test(value))
+        problems.push(`${english.file}: ${key} asks a person to run a command`);
+    } else if (isPlainObject(value)) {
+      if (!Object.hasOwn(value, "other"))
+        problems.push(`${english.file}: ${key} must include "other"`);
+    } else {
+      problems.push(`${english.file}: ${key} must be a string or object`);
+    }
+  }
+
+  for (const locale of [...new Set([...locales, "qaa"])]) {
+    const loaded = locale === "en" ? english : readTable(locale);
+    if (!loaded) continue;
+    const { file, table } = loaded;
+    for (const key of englishKeys)
+      if (!Object.hasOwn(table, key))
+        problems.push(`${file}: ${key} is missing`);
+    for (const key of Object.keys(table)) {
+      if (!Object.hasOwn(english.table, key)) {
+        problems.push(`${file}: ${key} has no English message`);
+        continue;
+      }
+      const value = table[key];
+      const base = english.table[key];
+      if (typeof base === "string") {
+        checkString(file, key, value, placeholders(base));
+      } else if (isPlainObject(base)) {
+        if (!isPlainObject(value)) {
+          problems.push(`${file}: ${key} must be a plural object`);
+          continue;
+        }
+        const expected =
+          typeof base.other === "string" ? placeholders(base.other) : "";
+        const required = new Intl.PluralRules(
+          locale === "qaa" ? "en" : locale,
+        ).resolvedOptions().pluralCategories;
+        if (!Object.hasOwn(value, "other"))
+          problems.push(`${file}: ${key} must include "other"`);
+        for (const cat of required)
+          if (!Object.hasOwn(value, cat))
+            problems.push(
+              `${file}: ${key} is missing plural category "${cat}"`,
+            );
+        for (const [cat, form] of Object.entries(value)) {
+          if (!pluralCategories.has(cat)) {
+            problems.push(`${file}: ${key}.${cat} is not a plural category`);
+            continue;
+          }
+          checkString(file, `${key}.${cat}`, form, expected);
+        }
+      }
     }
   }
 }
