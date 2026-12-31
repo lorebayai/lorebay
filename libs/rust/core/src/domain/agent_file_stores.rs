@@ -17,8 +17,8 @@ use lorebay_storage::{
     ByteStream, ErasureCause, FRAME_LEN, KeyRange, Location, LocationOwner, ObjectHeader,
     ObjectKind, Part, PartBounds, PurgeClass, PurgeFunction, PurgeRequest, PurgeStep, Root, Scope,
     ScopeChain, ScopeKey, ScopeKind, SealedPart, StorageError, Upload, covering_tombstones,
-    lock_scope_for_publish, open, open_range, record_bytes, record_bytes_many, seal, seal_part,
-    sealed_len, take_bytes, write as write_blob,
+    lock_scope_for_publish, open, open_range, queue_erased_bytes, record_bytes, record_bytes_many,
+    seal, seal_part, sealed_len, take_bytes, write as write_blob,
 };
 use lorebay_types::{Clock, Secret, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, LockType, Query};
@@ -2875,6 +2875,7 @@ async fn queue_version_locations(
         jobs.delete_for_versions(tenant, &ids).await?;
     }
     let mut locations = Vec::new();
+    let mut staged_texts = Vec::new();
     for row in rows.iter().filter(|row| row.erased_at.is_none()) {
         let original = row
             .storage_key
@@ -2887,6 +2888,11 @@ async fn queue_version_locations(
         {
             take_bytes(tx, location).await?;
         }
+        if row.completed_at.is_none()
+            && let Some((_, content)) = staged_content(row)?
+        {
+            staged_texts.extend(prepared_text_location(&content));
+        }
         locations.extend(original);
         locations.extend(
             row.text_storage_key
@@ -2898,6 +2904,9 @@ async fn queue_version_locations(
     }
     for chunk in locations.chunks(RESULT_BATCH) {
         record_bytes_many(tx, chunk, class, deadline, now).await?;
+    }
+    for chunk in staged_texts.chunks(RESULT_BATCH) {
+        queue_erased_bytes(tx, chunk, class, now).await?;
     }
     Ok(())
 }

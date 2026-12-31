@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::SystemTime;
 
-use lorebay_storage::{PurgeClass, queue_erased_bytes};
+use lorebay_storage::PurgeClass;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -9,7 +9,7 @@ use uuid::Uuid;
 
 use super::agent_file_stores::{
     CompleteUploadError, PreparedVersion, create_attachment_store, end_store_single,
-    goal_store_answer, queue_version_bytes_for_deletion, staged_content,
+    goal_store_answer, queue_version_bytes_for_deletion,
 };
 use super::agent_files::AttachmentParent;
 use super::knowledge::{clean_changes, lock_changed_entry};
@@ -327,17 +327,7 @@ pub(super) async fn end_knowledge_call_stores(
     }
     let tx = write.transaction();
     let now = database_now(tx).await?;
-    let mut texts = Vec::new();
-    for row in rows
-        .iter()
-        .filter(|row| row.completed_at.is_none() && row.refused_at.is_none())
-    {
-        if let Some((_, content)) = staged_content(row)? {
-            texts.extend(super::agent_file_stores::prepared_text_location(&content));
-        }
-    }
     queue_version_bytes_for_deletion(tx, &rows, PurgeClass::Hour, now.into()).await?;
-    queue_erased_bytes(tx, &texts, PurgeClass::Hour, now.into()).await?;
     for row in rows
         .iter()
         .filter(|row| row.completed_at.is_none() && row.refused_at.is_none())
