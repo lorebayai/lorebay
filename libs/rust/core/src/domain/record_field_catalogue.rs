@@ -60,6 +60,7 @@ pub(super) enum FieldColumn {
     ResultHeadline,
     Sequence,
     SideEffects,
+    SpaceId,
     StateReason,
     TaskId,
     TaskResultId,
@@ -213,6 +214,9 @@ fn catalogue(
     };
     if !matches!(table, T::Outcome) {
         query.and_where(Expr::col(parent).eq(record.db_id));
+    }
+    if matches!(table, T::Suggestion) {
+        query.and_where(Expr::col(C::SpaceId).eq(record.space_id));
     }
     if let Some(number) = number {
         query.and_where(

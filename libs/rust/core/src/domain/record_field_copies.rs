@@ -14,6 +14,7 @@ use crate::entity::{
     space_person_request as request, space_search_name as name, space_task as task,
     space_task_result as result,
 };
+use crate::repository::NameKind;
 
 pub(super) async fn copy_rows(
     tx: &DatabaseTransaction,
@@ -84,6 +85,7 @@ pub(super) async fn rewrite_names(
     name::Entity::update_many()
         .col_expr(name::Column::Name, Expr::value(text))
         .filter(name::Column::TenantId.eq(tenant))
+        .filter(name::Column::Kind.eq(NameKind::Task.as_str()))
         .filter(name::Column::ObjectId.eq(task))
         .exec(tx)
         .await?;
