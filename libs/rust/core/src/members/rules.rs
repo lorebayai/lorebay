@@ -1394,17 +1394,14 @@ async fn prepare_agent_viewer_departure(
     (space_id, sponsor_id, agent_id): (Uuid, Uuid, Uuid),
 ) -> Result<Option<crate::DepartureRows>, SpaceMemberError> {
     match confirmation {
-        RemovalConfirmation::Preview => {
-            preview_agent_viewer(
-                write.transaction(),
-                caller,
-                input,
-                (agent_name.to_owned(), space_name.to_owned()),
-                (space_id, sponsor_id, agent_id),
-            )
-            .await?;
-            Err(SpaceMemberError::NotFound)
-        }
+        RemovalConfirmation::Preview => Err(preview_agent_viewer(
+            write.transaction(),
+            caller,
+            input,
+            (agent_name.to_owned(), space_name.to_owned()),
+            (space_id, sponsor_id, agent_id),
+        )
+        .await),
         RemovalConfirmation::Confirmed(token) => verify_agent_viewer_confirmation(
             write,
             caller,
@@ -1424,24 +1421,21 @@ async fn preview_agent_viewer(
     input: &AgentDepartureInput,
     (agent_name, space_name): (String, String),
     (space_id, sponsor_id, agent_id): (Uuid, Uuid, Uuid),
-) -> Result<SpaceMember, SpaceMemberError> {
-    let effects = preview_agent_departure(tx, &caller.tenant_id, input)
-        .await
-        .map_err(agent_member_error)?;
-    let preview = agent_viewer_preview(input, agent_name, space_name, effects);
+) -> SpaceMemberError {
+    let effects = match preview_agent_departure(tx, &caller.tenant_id, input).await {
+        Ok(effects) => effects,
+        Err(error) => return agent_member_error(error),
+    };
+    let mut preview = agent_viewer_preview(input, agent_name, space_name, effects);
     let target = ConfirmationTarget::AgentMember {
         space: space_id,
         sponsor: sponsor_id,
         agent: agent_id,
     };
-    verify_member_preview(
-        MemberPreviewKind::Viewer,
-        ConfirmationOperation::MakeAgentViewer,
-        target,
-        preview,
-        None,
-    )?;
-    Err(SpaceMemberError::NotFound)
+    match build_member_confirmation(ConfirmationOperation::MakeAgentViewer, target, &mut preview) {
+        Ok(_) => MemberPreviewKind::Viewer.confirm_error(preview),
+        Err(error) => error,
+    }
 }
 
 async fn verify_agent_viewer_confirmation(
@@ -1746,6 +1740,21 @@ pub(super) fn verify_person_member_preview(
     )
 }
 
+fn build_member_confirmation(
+    operation: ConfirmationOperation,
+    target: ConfirmationTarget,
+    preview: &mut MemberRemovalPreview,
+) -> Result<Confirmation, SpaceMemberError> {
+    let facts = MemberFacts::capture(preview).map_err(|error| anyhow::anyhow!("{error}"))?;
+    let expected = Confirmation {
+        operation,
+        target,
+        facts: ConfirmationFacts::Member(facts),
+    };
+    preview.confirmation = expected.encode()?;
+    Ok(expected)
+}
+
 pub(super) fn verify_member_preview(
     kind: MemberPreviewKind,
     operation: ConfirmationOperation,
@@ -1753,13 +1762,7 @@ pub(super) fn verify_member_preview(
     mut preview: MemberRemovalPreview,
     token: Option<&str>,
 ) -> Result<(), SpaceMemberError> {
-    let facts = MemberFacts::capture(&preview).map_err(|error| anyhow::anyhow!("{error}"))?;
-    let expected = Confirmation {
-        operation,
-        target,
-        facts: ConfirmationFacts::Member(facts),
-    };
-    preview.confirmation = expected.encode()?;
+    let expected = build_member_confirmation(operation, target, &mut preview)?;
     match token {
         None => Err(kind.confirm_error(preview)),
         Some(submitted) if Confirmation::verify(submitted, &expected) => Ok(()),
