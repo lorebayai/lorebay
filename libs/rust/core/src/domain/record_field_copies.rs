@@ -100,12 +100,15 @@ pub(super) async fn rewrite_names(
         .filter(scope::Column::ScopeId.eq(task))
         .into_query();
     // Each event keeps a different map of names; retain all unrelated entries.
+    // Seek by PK `event_id` rather than `tenant_id` to avoid a tenant-wide scan.
     for row in fact::Entity::find()
-        .filter(fact::Column::TenantId.eq(tenant))
         .filter(fact::Column::EventId.in_subquery(events))
         .all(tx)
         .await?
     {
+        if row.tenant_id != Some(tenant) {
+            continue;
+        }
         let mut names = row.names.clone();
         if let Some(value) = names.get_mut(task.to_string()) {
             *value = json!(text);

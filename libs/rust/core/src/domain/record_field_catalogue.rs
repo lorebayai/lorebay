@@ -117,23 +117,8 @@ pub(super) async fn select_field(
     }
     let (writer_person, writer_agent) = writer(tx, record, table, column, &row).await?;
     let mut ids = vec![row.try_get("", "id")?];
-    if record.kind == "result" && !matches!(table, T::Verdict) {
-        let mut earlier = select(table, record.tenant_id);
-        if matches!(table, T::Result) {
-            earlier.and_where(Expr::col(C::Id).is_in(versions));
-        } else {
-            let parent = if matches!(table, T::Outcome) {
-                C::VerifiedItemId
-            } else {
-                C::TaskResultId
-            };
-            if matches!(table, T::Outcome) {
-                earlier.and_where(Expr::col(parent).in_subquery(all_verified_items(&versions)));
-            } else {
-                earlier.and_where(Expr::col(parent).is_in(versions));
-            }
-            earlier.and_where(Expr::col(column).eq(old));
-        }
+    if record.kind == "result" && !matches!(table, T::Verdict) && !versions.is_empty() {
+        let earlier = earlier_versions(record.tenant_id, table, column, &versions, &old);
         ids.extend(
             tx.query_all(&earlier)
                 .await?
@@ -149,6 +134,31 @@ pub(super) async fn select_field(
         writer_person,
         writer_agent,
     })
+}
+
+fn earlier_versions(
+    tenant: Uuid,
+    table: FieldTable,
+    column: FieldColumn,
+    versions: &[Uuid],
+    old: &str,
+) -> SelectStatement {
+    use FieldColumn as C;
+    use FieldTable as T;
+    if matches!(table, T::Result) {
+        let mut query = select(table, tenant);
+        query.and_where(Expr::col(C::Id).is_in(versions.iter().copied()));
+        return query;
+    }
+    // `versions` is already scoped to `tenant`, so omitting `tenant_id` seeks the result FK index.
+    let mut query = Query::select().column(Asterisk).from(table).to_owned();
+    if matches!(table, T::Outcome) {
+        query.and_where(Expr::col(C::VerifiedItemId).in_subquery(all_verified_items(versions)));
+    } else {
+        query.and_where(Expr::col(C::TaskResultId).is_in(versions.iter().copied()));
+    }
+    query.and_where(Expr::col(column).eq(old));
+    query
 }
 
 pub(super) async fn apply_rows(
