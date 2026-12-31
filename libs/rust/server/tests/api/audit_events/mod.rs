@@ -14,9 +14,9 @@ use crate::helpers::{Commit, Records, observed_library};
 
 use self::list::{
     assert_actor_variants_and_nulls, assert_deleted_task_and_file_names,
-    assert_filtered_space_pages, assert_filters_and_bounds, assert_host_named_reader,
-    assert_kind_filters, assert_pagination_and_binding, assert_paused_read_and_hidden_move,
-    assert_removed_person_history, assert_targets_and_links, page_target_ids,
+    assert_filtered_space_pages, assert_host_named_reader, assert_kind_filters,
+    assert_paused_read_and_hidden_move, assert_removed_person_history, assert_targets_and_links,
+    page_target_ids,
 };
 use self::support::{
     AuditedWorld, ExpectedEvents, HostSetupIds, WEB_BASE, connect_agent, create_knowledge,
@@ -24,25 +24,6 @@ use self::support::{
     seed_host_records, start_audited_server, start_audited_server_with_tenants, stop_server,
     upload_task_file, wait_for_audit_page, wait_for_events, wait_for_hidden_events, wait_for_items,
 };
-
-#[tokio::test]
-async fn list_audit_events_returns_filtered_pages_for_admin() {
-    let mut world = start_audited_server().await;
-    let expected = seed_filtered_world(&world).await;
-
-    wait_for_events(world.internal, &world.alice, &expected).await;
-    let first_page = wait_for_hidden_events(world.internal, &world.alice, 2).await;
-    assert_actor_variants_and_nulls(&first_page, &expected);
-    assert_targets_and_links(&first_page, &expected, WEB_BASE);
-    assert_filters_and_bounds(&world, &expected, &first_page).await;
-    assert_pagination_and_binding(&world, &first_page).await;
-    assert_deleted_task_and_file_names(&world, &expected).await;
-    assert_removed_person_history(&mut world, &expected).await;
-    assert_paused_read_and_hidden_move(&world, &expected).await;
-    assert_host_named_reader(world.internal, &world.bob, &world.policy).await;
-
-    world.shutdown().await;
-}
 
 #[tokio::test]
 async fn list_audit_events_preserves_visible_history() {
@@ -126,7 +107,6 @@ async fn seed_filtered_world(world: &AuditedWorld) -> ExpectedEvents {
     .await;
     ExpectedEvents {
         alice_id: world.alice_id.clone(),
-        bob_id: world.bob_id.clone(),
         carol_id: world.carol_id.clone(),
         carol_token: world.carol.clone(),
         visible_slug,

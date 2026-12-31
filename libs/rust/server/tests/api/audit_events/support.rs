@@ -52,7 +52,6 @@ pub struct AuditedWorld {
     pub bob: String,
     pub carol: String,
     pub alice_id: String,
-    pub bob_id: String,
     pub carol_id: String,
     pub tenant_id: String,
     pub public: SocketAddr,
@@ -88,7 +87,6 @@ pub struct HostEventIds {
 
 pub struct ExpectedEvents {
     pub alice_id: String,
-    pub bob_id: String,
     pub carol_id: String,
     pub carol_token: String,
     pub visible_slug: String,
@@ -136,8 +134,7 @@ pub async fn start_audited_server_with_tenants(tenants: Vec<NewTenant>) -> Audit
     let [alice, bob, carol] = sign_in_users(&auth).await;
     let ns = json_get(internal, "/v1/namespaces/team", &alice).await;
     let people = json_get(internal, "/v1/namespaces/team/people", &alice).await;
-    let [alice_id, bob_id, carol_id] =
-        ["alice", "bob", "carol"].map(|name| person_id_of(&people, name));
+    let [alice_id, carol_id] = ["alice", "carol"].map(|name| person_id_of(&people, name));
     promote_admin(&fixture, &alice_id).await;
     AuditedWorld {
         fixture,
@@ -149,7 +146,6 @@ pub async fn start_audited_server_with_tenants(tenants: Vec<NewTenant>) -> Audit
         bob,
         carol,
         alice_id,
-        bob_id,
         carol_id,
         tenant_id: ns["id"].as_str().unwrap().to_owned(),
         public,
