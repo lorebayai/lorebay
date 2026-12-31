@@ -5,10 +5,14 @@ use lorebay_core::{
     NewCheckpoint, NotePassageInput, OpenNoteInput, OpenNoteKind, PersonRequestStatus,
     ResultConfidence, ResultDeliverable, ResultSection, TaskChanges, TaskInclude, TaskResultDraft,
     TaskResultInput, TaskState, VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint,
-    ask_question, change_task, link_agent_file, read_person_request, read_task, read_task_history,
-    read_task_results, start_agent_file_store,
+    ask_question, change_task, decode_task_id, erase_record_field, link_agent_file,
+    read_person_request, read_task, read_task_history, read_task_results, resolve_operator_record,
+    start_agent_file_store,
 };
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::json;
+use uuid::Uuid;
 
 use super::helpers::{self, Fixture, SPACE, page, target, with_postgres, with_sqlite};
 
@@ -28,6 +32,148 @@ async fn checkpoint_with_result_stales_open_request() {
 async fn deleted_file_tombstones_snapshot_deliverable_and_drops_passage() {
     with_sqlite(async |fixture, _| verify_deleted_file_in_snapshot(fixture).await).await;
     with_postgres(verify_deleted_file_in_snapshot).await;
+}
+
+#[tokio::test]
+async fn erase_draft_result_section_erases_checkpoint_snapshots() {
+    with_sqlite(async |fixture, _| verify_draft_snapshot_erasure(fixture).await).await;
+    with_postgres(verify_draft_snapshot_erasure).await;
+}
+
+#[tokio::test]
+async fn erase_checkpoint_snapshot_keeps_newer_snapshots_and_draft() {
+    with_sqlite(async |fixture, _| verify_snapshot_chronology(fixture).await).await;
+    with_postgres(verify_snapshot_chronology).await;
+}
+
+async fn draft_result_id(fixture: &Fixture, task: &CreatedTask) -> Uuid {
+    fixture
+        .database
+        .query_one(
+            Query::select()
+                .column((Alias::new("r"), Alias::new("id")))
+                .from_as(Alias::new("space_task_result"), Alias::new("r"))
+                .inner_join(
+                    Alias::new("space_task"),
+                    Expr::col((Alias::new("r"), Alias::new("task_id")))
+                        .equals((Alias::new("space_task"), Alias::new("id"))),
+                )
+                .and_where(
+                    Expr::col((Alias::new("space_task"), Alias::new("random_id")))
+                        .eq(decode_task_id(task.task_id.expose()).unwrap()),
+                )
+                .and_where(Expr::col((Alias::new("r"), Alias::new("version"))).eq(0))
+                .and_where(Expr::col((Alias::new("r"), Alias::new("checkpoint_id"))).is_null()),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
+}
+
+async fn snapshot_result_id(fixture: &Fixture, checkpoint_id: &str) -> Uuid {
+    let cp = Uuid::parse_str(checkpoint_id).unwrap();
+    fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("space_task_result"))
+                .and_where(Expr::col(Alias::new("checkpoint_id")).eq(cp)),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
+}
+
+async fn verify_snapshot_chronology(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Snapshot chronology").await;
+    let first = checkpoint_with(fixture, &task, "First draft", result_b()).await;
+    change_result(fixture, &task, between_a_and_b()).await;
+    let _second = checkpoint_with(fixture, &task, "Second draft", result_b()).await;
+    change_result(fixture, &task, result_c()).await;
+    let snap_id = snapshot_result_id(fixture, &first.checkpoint.id).await;
+    let record = resolve_operator_record(&fixture.database, &snap_id.to_string())
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            erase_record_field(
+                write,
+                &record,
+                "headline",
+                (Uuid::now_v7(), lorebay_types::now_millis()?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let history = read_task_history(
+        &fixture.state,
+        &fixture.person,
+        target(&task),
+        HistoryPageInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        history.items[1]
+            .result
+            .as_ref()
+            .unwrap()
+            .result
+            .headline
+            .as_deref(),
+        Some("Result B"),
+    );
+    let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        read.task.result.as_ref().unwrap().headline.as_deref(),
+        Some("Result C")
+    );
+}
+
+async fn verify_draft_snapshot_erasure(fixture: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Draft snapshot erase").await;
+    checkpoint_with(fixture, &task, "First draft", result_b()).await;
+    let draft_id = draft_result_id(fixture, &task).await;
+    let record = resolve_operator_record(&fixture.database, &draft_id.to_string())
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            erase_record_field(
+                write,
+                &record,
+                "decisions.1.choice",
+                (Uuid::now_v7(), lorebay_types::now_millis()?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let history = read_task_history(
+        &fixture.state,
+        &fixture.person,
+        target(&task),
+        HistoryPageInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let choice = &history.items[0].result.as_ref().unwrap().result.decisions[0].choice;
+    assert!(
+        choice.starts_with("Erased by the server's operator"),
+        "{choice}"
+    );
 }
 
 async fn verify_checkpoint_stales_open_request(fixture: &Fixture) {

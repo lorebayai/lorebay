@@ -1,12 +1,17 @@
 use anyhow::{Context, Result, bail, ensure};
 use sea_orm::DeriveIden;
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Asterisk, Expr, ExprTrait, Iden, Query, SelectStatement};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, QueryResult};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryResult,
+    QuerySelect,
+};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::operator_record::OperatorRecord;
+use crate::entity::space_checkpoint as checkpoint;
 use crate::search_text::folded_text;
 
 #[derive(Clone, Copy, Debug, DeriveIden, Deserialize, Serialize)]
@@ -39,6 +44,7 @@ pub(super) enum FieldColumn {
     Body,
     Brief,
     CancelWords,
+    CheckpointId,
     Choice,
     ConfidenceReason,
     DeadEnds,
@@ -355,14 +361,109 @@ async fn result_versions(
     let mut query = select(FieldTable::Result, record.tenant_id);
     query.and_where(Expr::col(C::Id).eq(record.db_id));
     let row = tx.query_one(&query).await?.context("record not found")?;
+    let version: i64 = row.try_get("", "version")?;
+    let checkpoint_id: Option<Uuid> = row.try_get("", "checkpoint_id")?;
+    let created_at: DateTimeWithTimeZone = row.try_get("", "created_at")?;
+    let include_self = matches!(table, FieldTable::Result);
+
+    if version == 0 {
+        return version_zero_results(tx, record, checkpoint_id, include_self).await;
+    }
+
+    let mut ids = submitted_results(tx, record, version, include_self).await?;
+    let snapshot_cps: Vec<Uuid> = checkpoint::Entity::find()
+        .select_only()
+        .column(checkpoint::Column::Id)
+        .filter(checkpoint::Column::TenantId.eq(record.tenant_id))
+        .filter(checkpoint::Column::TaskId.eq(record.outermost_id))
+        .filter(checkpoint::Column::CreatedAt.lte(created_at))
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if !snapshot_cps.is_empty() {
+        ids.extend(checkpoint_snapshot_results(tx, record, &snapshot_cps).await?);
+    }
+    Ok(ids)
+}
+
+async fn version_zero_results(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    checkpoint_id: Option<Uuid>,
+    include_self: bool,
+) -> Result<Vec<Uuid>> {
+    use FieldColumn as C;
+    if let Some(cp_id) = checkpoint_id {
+        let cp = checkpoint::Entity::find_by_id(cp_id)
+            .one(tx)
+            .await?
+            .context("checkpoint not found")?;
+        let mut cps_query = checkpoint::Entity::find()
+            .select_only()
+            .column(checkpoint::Column::Id)
+            .filter(checkpoint::Column::TenantId.eq(record.tenant_id))
+            .filter(checkpoint::Column::TaskId.eq(record.outermost_id));
+        cps_query = if include_self {
+            cps_query.filter(checkpoint::Column::Chapter.lte(cp.chapter))
+        } else {
+            cps_query.filter(checkpoint::Column::Chapter.lt(cp.chapter))
+        };
+        let cps: Vec<Uuid> = cps_query.into_tuple().all(tx).await?;
+        return checkpoint_snapshot_results(tx, record, &cps).await;
+    }
     let mut query = select(FieldTable::Result, record.tenant_id);
     query
         .and_where(Expr::col(C::TaskId).eq(record.outermost_id))
-        .and_where(if matches!(table, FieldTable::Result) {
-            Expr::col(C::Version).lte(row.try_get::<i64>("", "version")?)
+        .and_where(Expr::col(C::Version).eq(0));
+    if !include_self {
+        query.and_where(Expr::col(C::CheckpointId).is_not_null());
+    }
+    Ok(tx
+        .query_all(&query)
+        .await?
+        .into_iter()
+        .map(|r| r.try_get("", "id"))
+        .collect::<Result<_, _>>()?)
+}
+
+async fn submitted_results(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    version: i64,
+    include_self: bool,
+) -> Result<Vec<Uuid>> {
+    use FieldColumn as C;
+    let mut query = select(FieldTable::Result, record.tenant_id);
+    query
+        .and_where(Expr::col(C::TaskId).eq(record.outermost_id))
+        .and_where(Expr::col(C::Version).gt(0))
+        .and_where(if include_self {
+            Expr::col(C::Version).lte(version)
         } else {
-            Expr::col(C::Version).lt(row.try_get::<i64>("", "version")?)
+            Expr::col(C::Version).lt(version)
         });
+    Ok(tx
+        .query_all(&query)
+        .await?
+        .into_iter()
+        .map(|r| r.try_get("", "id"))
+        .collect::<Result<_, _>>()?)
+}
+
+async fn checkpoint_snapshot_results(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    checkpoint_ids: &[Uuid],
+) -> Result<Vec<Uuid>> {
+    use FieldColumn as C;
+    if checkpoint_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut query = select(FieldTable::Result, record.tenant_id);
+    query
+        .and_where(Expr::col(C::TaskId).eq(record.outermost_id))
+        .and_where(Expr::col(C::Version).eq(0))
+        .and_where(Expr::col(C::CheckpointId).is_in(checkpoint_ids.iter().copied()));
     Ok(tx
         .query_all(&query)
         .await?
