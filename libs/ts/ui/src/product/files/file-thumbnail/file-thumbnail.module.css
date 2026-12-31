@@ -198,11 +198,6 @@
   font-size: 5.6cqw;
   line-height: 1.2;
 }
-.hash {
-  color: var(--color-on-surface-muted);
-  font-family: var(--font-ibm-plex-mono);
-  font-weight: 500;
-}
 .paragraph {
   color: var(--color-on-surface-muted);
   font-size: 3.6cqw;
@@ -533,7 +528,6 @@
   .gridHeader > .text {
     background: var(--color-on-surface-subtle);
   }
-  .hash,
   .lineNumber,
   .highlight {
     color: transparent;

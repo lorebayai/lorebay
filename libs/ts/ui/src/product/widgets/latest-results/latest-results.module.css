@@ -177,22 +177,12 @@
   --thumbnail-radius: var(--radius-md);
 }
 
-.plainMeta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2xs) var(--space-xs);
-  min-inline-size: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
-}
-
 .plainReview {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
+  font: var(--type-body-sm);
 }
 
 .plainReview::before {

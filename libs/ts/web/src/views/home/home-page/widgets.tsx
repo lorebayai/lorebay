@@ -677,6 +677,7 @@ export function WaitingContents({
               {phone &&
                 primaryOption.recommended &&
                 (() => {
+                  const bareName = first.who ?? first.asker;
                   const recommender =
                     first.who ?? first.askerLabel ?? first.asker;
                   const recommenderHarness = first.who
@@ -688,14 +689,14 @@ export function WaitingContents({
                         <Tile
                           className={css.recommendsTile}
                           size="sm"
-                          letter={personInitials(recommender, 1)}
+                          letter={personInitials(bareName, 1)}
                           tone={widgetTint[actor?.tint ?? 1]}
                         />
                         {recommenderHarness && (
                           <span className={css.recommendsBadge}>
                             <HarnessLogo
                               harness={recommenderHarness}
-                              namedBy={recommender}
+                              namedBy={bareName}
                               presentation="nested"
                             />
                           </span>
@@ -725,6 +726,7 @@ export function WaitingContents({
               >
                 {!phone && primaryOption.recommended
                   ? (() => {
+                      const bareName = first.who ?? first.asker;
                       const recommender =
                         first.who ?? first.askerLabel ?? first.asker;
                       const recommenderHarness = first.who
@@ -741,14 +743,14 @@ export function WaitingContents({
                               <Tile
                                 className={css.recommendsTile}
                                 size="sm"
-                                letter={personInitials(recommender, 1)}
+                                letter={personInitials(bareName, 1)}
                                 tone={widgetTint[actor?.tint ?? 1]}
                               />
                               {recommenderHarness && (
                                 <span className={css.recommendsBadge}>
                                   <HarnessLogo
                                     harness={recommenderHarness}
-                                    namedBy={recommender}
+                                    namedBy={bareName}
                                     presentation="nested"
                                   />
                                 </span>

@@ -1409,8 +1409,9 @@ here.
   no sideways scroll.
 - **Since you looked.** Figure card showing counts by space (Home) or by goal
   (Overview), ordered worst health first on first visit.
-- **Latest results.** Result previews with file cover, agent (with tool mark)
-  and review state. Declined and canceled work is omitted.
+- **Latest results.** Compact cards show two previews with their names and
+  what waits; who made a result stands in the opened list and on the result's
+  page. Declined and canceled work is omitted.
 - **Can't open.** Reported and access-unknown links, links backing a check
   first, then newest.
 - **Evidence for checks.** Checks grouped by evidence state, access gaps first.

@@ -261,15 +261,12 @@ function ResultCard({
           </span>
         </>
       ) : (
-        <span className={styles.plainMeta}>
-          <AgentMark className={styles.agent} {...agent} nested />
-          {(review === "to-review" || review === "returned") && (
-            <span className={styles.plainReview} data-review={review}>
-              {resolveStatusLabel(t, { object: "review", state: review })
-                ?.label ?? review}
-            </span>
-          )}
-        </span>
+        (review === "to-review" || review === "returned") && (
+          <span className={styles.plainReview} data-review={review}>
+            {resolveStatusLabel(t, { object: "review", state: review })
+              ?.label ?? review}
+          </span>
+        )
       )}
       {cantOpenNotice && (
         <span className={styles.cantOpenNotice}>

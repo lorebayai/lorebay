@@ -256,22 +256,15 @@ export function HomeLatestResults({
                   </span>
                 </>
               )}
-              {!fullList && !phone && (
-                <span className={css.resultCompactMeta}>
-                  <ResultByline
-                    name={record.agent}
-                    bareName={record.agentBareName}
-                    agentId={record.agentId}
-                    harness={record.harness}
-                    contributors={contributors}
-                  />
-                  {(state === "to-review" || state === "returned") && (
+              {!fullList &&
+                !phone &&
+                (state === "to-review" || state === "returned") && (
+                  <span className={css.resultStateRow}>
                     <span className={css.resultState} data-review={state}>
                       {stateLabel(state)}
                     </span>
-                  )}
-                </span>
-              )}
+                  </span>
+                )}
               {!fullList && !phone && record.cantOpenNotice && (
                 <span
                   className={[css.resultCantOpenNotice, css.resultCantOpenWrap]
