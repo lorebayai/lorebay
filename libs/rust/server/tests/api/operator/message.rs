@@ -343,7 +343,7 @@ async fn seed_message_exclusions(auth: &AuthState) -> Result<Uuid> {
     Ok(bob)
 }
 
-fn configure_message(cfg: &mut ServerConfig, base: Url) -> Result<()> {
+pub(super) fn configure_message(cfg: &mut ServerConfig, base: Url) -> Result<()> {
     cfg.bases.web = Some("http://localhost:8080".parse()?);
     cfg.help_email = Some("help@example.com".to_owned());
     cfg.notifier.adapter = NotifierAdapter::Mailgun;

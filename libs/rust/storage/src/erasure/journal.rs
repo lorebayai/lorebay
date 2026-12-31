@@ -63,6 +63,8 @@ struct TombstoneForm {
     scope_id: Uuid,
     tenant_id: Option<Uuid>,
     space_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    covers_record_id: Option<Uuid>,
     class: String,
 }
 
@@ -76,6 +78,9 @@ impl TombstoneForm {
             scope_id: row.try_get("", "scope_id").map_err(database_error)?,
             tenant_id: row.try_get("", "tenant_id").map_err(database_error)?,
             space_id: row.try_get("", "space_id").map_err(database_error)?,
+            covers_record_id: row
+                .try_get("", "covers_record_id")
+                .map_err(database_error)?,
         })
     }
 
@@ -87,6 +92,7 @@ impl TombstoneForm {
             },
             tenant_id: self.tenant_id,
             space_id: self.space_id,
+            covers_record: self.covers_record_id,
             cause: ErasureCause::parse(&self.cause)?,
             class: PurgeClass::parse(&self.class)?,
         })
@@ -272,6 +278,7 @@ pub(super) fn check_entry_size(
             scope_id: erasure.scope.id,
             tenant_id: Some(erasure.tenant_id.unwrap_or(Uuid::nil())),
             space_id: Some(erasure.space_id.unwrap_or(Uuid::nil())),
+            covers_record_id: erasure.covers_record,
             class: erasure.class.as_str().to_owned(),
         })
         .collect();
@@ -301,6 +308,7 @@ pub(super) async fn entry_forms<C: ConnectionTrait>(
                 T::ScopeKind,
                 T::ScopeId,
                 T::TenantId,
+                T::CoversRecordId,
             ]
             .map(|column| (Tombstones, column)),
         )

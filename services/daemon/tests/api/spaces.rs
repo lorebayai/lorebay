@@ -416,10 +416,13 @@ async fn private_space_answers_the_generic_answer_to_outsiders() {
     let alice_shared = create_space(&server, &alice, "Alice shared").await;
     create_space(&server, &alice, "Alice other").await;
     let agent = server.authorize_agent("Research agent").await;
-    let own_spaces =
-        list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"].clone();
-    let agent_spaces =
-        list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"].clone();
+    // Background catch_up updates last_change_at asynchronously after agent join.
+    let own_spaces = without_join_times(
+        &list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"],
+    );
+    let agent_spaces = without_join_times(
+        &list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"],
+    );
     let mut alice_shared_with_agent = alice_shared.clone();
     alice_shared_with_agent["counts"]["agents"] = json!(1);
     let spaces = namespace_path("/spaces");
@@ -504,11 +507,15 @@ async fn private_space_answers_the_generic_answer_to_outsiders() {
     assert_eq!(read(&server, &bob, "bob-only").await, renamed);
     assert_private_read_boundaries(&server, &alice, refusal.as_ref().unwrap()).await;
     assert_eq!(
-        list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"],
+        without_join_times(
+            &list_page(&server, &alice, &namespace_path("/spaces"), &[]).await["items"]
+        ),
         own_spaces
     );
     assert_eq!(
-        list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"],
+        without_join_times(
+            &list_page(&server, &agent.tokens, &namespace_path("/spaces"), &[]).await["items"]
+        ),
         agent_spaces
     );
     server.stop().await;

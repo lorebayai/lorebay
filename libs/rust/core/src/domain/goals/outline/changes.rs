@@ -7,6 +7,7 @@ use super::{
     Chapter, GoalOutlineChapter, GoalOutlineContent as Content, Objects, Read, Records, from_task,
 };
 use crate::domain::goals::GoalError;
+use crate::domain::goals::periods::StandingClock;
 use crate::domain::person_request_list::project_picks;
 use crate::domain::request_decide::live_database_now;
 use crate::domain::task_outline::changes::{
@@ -14,7 +15,7 @@ use crate::domain::task_outline::changes::{
     request_count_reader, request_id, reset,
 };
 use crate::domain::task_outline::cursor::{Revision, Walk};
-use crate::entity::space_task;
+use crate::entity::{space_goal_period, space_task};
 use crate::events::{Event, TASK_PLANNED};
 use crate::repository::{
     PersonRequestRepository, RESULT_BATCH, TaskBlockerRepository, TaskRepository,
@@ -31,6 +32,7 @@ struct Changes {
     tasks: BTreeSet<Uuid>,
     renamed_tasks: BTreeSet<Uuid>,
     planned: BTreeSet<Uuid>,
+    standing_active: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -119,23 +121,7 @@ impl Changes {
             .as_ref()
             .is_some_and(|r| r.kind == "goal" && r.id == goal)
         {
-            goal_event(event, &mut self.ids)?;
-            if event.kind == "goal.terms_changed" {
-                self.tasks.extend(sources.tasks.keys());
-                self.ids.extend(sources.tasks.values());
-            }
-            if event.kind == "round.added" {
-                let round = metadata_id(event, "round_id");
-                self.rounds_at.extend(
-                    objects
-                        .keys()
-                        .filter(|key| Some(key.3) == round)
-                        .map(|key| key.2),
-                );
-            }
-            chapter_boundaries(event, chapters, objects, &mut self.boundaries);
-            select_events(event, objects, records, &mut self.events)?;
-            return Ok(());
+            return self.goal_record_event(event, sources, (chapters, records, objects));
         }
         let request = request_id(event);
         let task = event_task(event, request, &sources.requests);
@@ -158,6 +144,39 @@ impl Changes {
             }
         }
         Ok(())
+    }
+
+    fn goal_record_event(
+        &mut self,
+        event: &Event,
+        sources: &Sources,
+        (chapters, records, objects): (&[Chapter], &Records, &Objects),
+    ) -> Result<(), GoalError> {
+        goal_event(event, &mut self.ids)?;
+        if event.kind == "goal.terms_changed" {
+            self.tasks.extend(sources.tasks.keys());
+            self.ids.extend(sources.tasks.values());
+        }
+        if event.operation == "MakeGoalStanding" {
+            self.standing_active = true;
+        }
+        if event.kind == "round.added" {
+            let round = metadata_id(event, "round_id");
+            self.rounds_at.extend(
+                objects
+                    .keys()
+                    .filter(|key| Some(key.3) == round)
+                    .map(|key| key.2),
+            );
+        }
+        chapter_boundaries(
+            event,
+            chapters,
+            records.standing.as_ref().filter(|_| self.standing_active),
+            objects,
+            &mut self.boundaries,
+        );
+        select_events(event, objects, records, &mut self.events)
     }
 
     async fn refresh_requests(
@@ -309,7 +328,20 @@ pub(super) async fn select(
             .map_err(from_task)?
     };
     let sources = Sources::load(read, &events).await?;
-    let mut changes = Changes::default();
+    // Track standing conversion by log order rather than timestamps because event.occurred_at uses wall clock.
+    let converted_in_window = events.iter().any(|e| {
+        e.operation == "MakeGoalStanding"
+            && e.refs.space_id == Some(read.goal.space_id)
+            && !OUTSIDE_OUTLINE.contains(&e.kind.as_str())
+            && e.refs
+                .record
+                .as_ref()
+                .is_some_and(|r| r.kind == "goal" && r.id == read.goal.id)
+    });
+    let mut changes = Changes {
+        standing_active: records.standing.is_some() && !converted_in_window,
+        ..Default::default()
+    };
     changes.boundaries.extend(chapters.iter().filter_map(|c| {
         c.end
             .filter(|end| end.timestamp_millis() > base.issued_at)
@@ -367,7 +399,7 @@ fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> 
         | "goal.achieved"
         | "goal.dropped"
         | "goal.reopened" => {}
-        "goal.update_missed" => {}
+        "goal.update_missed" | "goal.period_ended" => {}
         "goal.not_yet"
         | "goal.offered"
         | "goal.offer_declined"
@@ -390,6 +422,7 @@ fn metadata_id(event: &Event, name: &str) -> Option<Uuid> {
 fn chapter_boundaries(
     event: &Event,
     chapters: &[Chapter],
+    standing: Option<&StandingClock>,
     objects: &Objects,
     boundaries: &mut BTreeSet<i64>,
 ) {
@@ -416,7 +449,11 @@ fn chapter_boundaries(
                 boundaries.extend(
                     chapters
                         .iter()
-                        .filter(|c| c.periods.iter().any(|p| p.number == number))
+                        .filter(|c| {
+                            c.periods
+                                .iter()
+                                .any(|p| period_matches(p, number, standing))
+                        })
                         .map(|c| c.number),
                 );
             }
@@ -439,6 +476,17 @@ fn chapter_boundaries(
         }
         _ => {}
     }
+}
+
+fn period_matches(
+    period: &space_goal_period::Model,
+    number: i64,
+    standing: Option<&StandingClock>,
+) -> bool {
+    if let Some(clock) = standing {
+        return period.number >= clock.first_number && clock.number(period) == number;
+    }
+    period.number == number
 }
 
 fn closing_update_chapter(id: Uuid, chapters: &[Chapter], objects: &Objects) -> Option<i64> {
@@ -493,6 +541,20 @@ fn select_events(
             &["pursuit_ended"],
             [metadata_id(event, "pursuit_id").ok_or_else(|| from_task(reset()))?].into(),
         ),
+        "goal.period_ended" => {
+            let number = event
+                .metadata
+                .get("period")
+                .and_then(serde_json::Value::as_i64)
+                .ok_or_else(|| from_task(reset()))?;
+            let id = records
+                .standing
+                .as_ref()
+                .and_then(|clock| clock.rows.iter().find(|p| clock.number(p) == number))
+                .map(|p| p.id)
+                .ok_or_else(|| from_task(reset()))?;
+            (&["period_ended"], [id].into())
+        }
         "goal.achieved" => (&["achieved"], BTreeSet::new()),
         "goal.dropped" => (&["dropped"], BTreeSet::new()),
         _ => return Ok(()),

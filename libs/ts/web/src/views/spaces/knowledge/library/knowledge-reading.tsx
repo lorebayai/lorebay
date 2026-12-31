@@ -56,6 +56,7 @@ export function KnowledgeReading({
   onMarkUpToDate,
   onReviewDate,
   onNotMeMark,
+  notMeDisabled,
   markPending = false,
   waiting,
   waitingActor: entryWaitingActor,
@@ -85,6 +86,7 @@ export function KnowledgeReading({
   onMarkUpToDate?: (entry: Entry) => void;
   onReviewDate?: (entry: Entry) => void;
   onNotMeMark?: (entry: Entry, mark: string) => void;
+  notMeDisabled?: boolean;
   markPending?: boolean;
   waiting?: Waiting;
   waitingActor?: WaitingEntryActor;
@@ -283,6 +285,7 @@ export function KnowledgeReading({
           ...row,
           action: {
             label: t("web.library.reading.notMe"),
+            disabled: notMeDisabled,
             onClick: () => {
               onNotMeMark(entry, notMeMark);
             },

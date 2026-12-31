@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
 use lorebay_auth::{AuthState, delete_account};
@@ -11,6 +13,7 @@ use lorebay_core::{
     read_person_request_by_id, read_task, remove_space_member, submit_person_request,
 };
 use lorebay_http::PageSizes;
+use lorebay_types::{Released, Surface};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -922,6 +925,44 @@ async fn ask_to_remove_person_counts_private_spaces_only() -> Result<()> {
         assert!(
             words.contains("1 spaces") && words.contains("1 tasks canceled"),
             "{words}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn create_token_approval_stays_readable_when_token_name_length_shrinks() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let auth = harness.with_released(
+            &auth,
+            Released::builder()
+                .surfaces(HashSet::from([Surface("tokens"), Surface("short_links")]))
+                .build(),
+        )?;
+        let auth = harness.with_step_up(&auth)?;
+        let request = ask(
+            &auth,
+            &agent,
+            "create_token",
+            json!({"name": "release-script", "expires": "30d"}),
+        )
+        .await?;
+        let mut shrunk = auth.clone();
+        shrunk.settings.token_name_length = 5;
+        let shrunk = harness.with_step_up(&shrunk)?;
+        let (read, _) = read_person_request_by_id(&shrunk.library, &person, &request).await?;
+        let Some(lorebay_core::RequestWords::Approval(words)) = read.details.words else {
+            anyhow::bail!("create_token has no approval words");
+        };
+        assert!(
+            words
+                .values
+                .iter()
+                .any(|line| line.name == "Expires" && line.value == "30 days"),
+            "{:?}",
+            words.values
         );
         Ok(())
     })

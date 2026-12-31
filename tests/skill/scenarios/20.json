@@ -1,7 +1,7 @@
 {
   "number": 20,
   "name": "Ask for a space settings change and leave the click to the person",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

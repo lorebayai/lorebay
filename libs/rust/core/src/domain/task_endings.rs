@@ -259,11 +259,14 @@ async fn finish_active_task(
     let key = format_key(KeyKind::Task, task.number);
     if let Some(title) = input.title {
         apply_title(
+            caller,
             &mut task,
             title,
-            &key,
-            &mut sanitizer,
-            write.state().settings().core.texts.title,
+            (
+                &key,
+                &mut sanitizer,
+                write.state().settings().core.texts.title,
+            ),
         )?;
     }
     let has_result = input.result.is_some();
@@ -445,11 +448,10 @@ async fn apply_ending(
 }
 
 pub(super) fn apply_title(
+    caller: &Caller,
     task: &mut task::Model,
     title: TaskTitle,
-    key: &str,
-    sanitizer: &mut TextSanitizer,
-    limit: usize,
+    (key, sanitizer, limit): (&str, &mut TextSanitizer, usize),
 ) -> Result<(), TaskError> {
     let mut title = String::from(title);
     sanitizer.clean(&mut title, &format!("{key}'s title"));
@@ -457,12 +459,15 @@ pub(super) fn apply_title(
         field: "title",
         error: TaskTextError::TooLong(length),
     })?;
-    task.title = TaskTitle::try_from(title)
-        .map_err(|error| TaskError::Text {
-            field: "title",
-            error,
-        })?
-        .into();
+    let next = String::from(TaskTitle::try_from(title).map_err(|error| TaskError::Text {
+        field: "title",
+        error,
+    })?);
+    if next != task.title {
+        task.title = next;
+        task.title_person_id = Some(require_stored_id(&caller.person_id)?);
+        task.title_agent_id = caller.agent_id();
+    }
     Ok(())
 }
 

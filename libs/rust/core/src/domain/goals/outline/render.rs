@@ -16,13 +16,13 @@ use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::{
     AgentForms, BOUNDED_NAME_CHARS, BOUNDED_TITLE_CHARS, cap_one_line,
     format_asked_request_line_capped, format_outcome_line_capped, format_waiting_request_whole,
-    truncate_chars,
+    format_waiting_suggestion_whole, truncate_chars,
 };
 use crate::domain::person_request_list::RequestWords;
 use crate::domain::stored::stored_id;
 use crate::{
-    AgentFileRole, OpenNoteKind, PersonRequestStatus, ResultDeliverable, TaskResult, TaskState,
-    TaskVerdict,
+    AgentFileRole, OpenNoteKind, PersonRequestStatus, RequestRead, ResultDeliverable,
+    SUGGESTIONS_SURFACE, TaskResult, TaskState, TaskVerdict,
 };
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -161,6 +161,17 @@ pub(super) fn waiting(data: &Loaded, forms: AgentForms<'_>, newest: bool) -> Vec
         notices.reverse();
     }
     lines.extend(notices);
+    let mut suggestions = data.suggestions.iter().collect::<Vec<_>>();
+    suggestions.sort_by_key(|s| (s.sent_at, s.id));
+    if newest {
+        suggestions.reverse();
+    }
+    lines.extend(suggestions.into_iter().map(|s| match &s.item {
+        RequestRead::Waiting { say, .. } => Marked::from(say.as_str()),
+        RequestRead::Full(suggestion) => {
+            format_waiting_suggestion_whole(suggestion, s.recipient_agent_id, s.picked_up_at, forms)
+        }
+    }));
     lines
 }
 
@@ -689,6 +700,16 @@ pub(super) fn whole(
     out.push(goal.checks_passed.as_str().into());
     if waiting.chars() > 0 {
         out.push(waiting.clone());
+    }
+    if read
+        .cursor
+        .state
+        .settings()
+        .released
+        .contains(SUGGESTIONS_SURFACE)
+        && data.suggestions.is_empty()
+    {
+        out.push("No suggestions wait.".into());
     }
     let due = goal
         .next_update_due

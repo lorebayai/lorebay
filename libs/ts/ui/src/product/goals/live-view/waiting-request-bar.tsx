@@ -15,6 +15,7 @@ export interface WaitingRequestBarProps {
   position: number;
   total: number;
   phone: boolean;
+  disabled?: boolean;
   layout?: "canvas" | "outline";
   enlargedText?: boolean;
   neutral?: boolean;
@@ -32,6 +33,7 @@ export function WaitingRequestBar({
   position,
   total,
   phone,
+  disabled,
   layout,
   enlargedText,
   neutral,
@@ -117,6 +119,7 @@ export function WaitingRequestBar({
         density={taskRequest ? "compact" : undefined}
         variant={quiet ? "ghost" : neutral || held ? "secondary" : "primary"}
         trailingIcon={quiet ? ChevronRight : undefined}
+        disabled={disabled}
         onClick={onOpen}
         data-live-request-action=""
       >

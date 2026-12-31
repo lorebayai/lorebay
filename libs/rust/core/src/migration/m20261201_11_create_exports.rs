@@ -56,6 +56,7 @@ fn exports() -> TableCreateStatement {
         .col(uuid_null(Export::RevokedByTombstoneId))
         .col(timestamp_with_time_zone_null(Export::CaughtUpAt))
         .col(timestamp_with_time_zone(Export::RevocationSince))
+        .col(timestamp_with_time_zone(Export::RecordErasureSince))
         .check((
             Alias::new("export_revoked_check"),
             paired(Export::RevokedAt, Export::RevokedByTombstoneId),

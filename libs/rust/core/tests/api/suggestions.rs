@@ -12,14 +12,14 @@ use lorebay_core::{
     ReadBackSuggestionInput, RelaySignIn, RelayVendor, RequestAudience, ReturnTaskInput,
     SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput, Suggestion, SuggestionAnchorInput,
     SuggestionTarget, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
-    TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskSettings, VerifiedAgentOutcome, VerifiedItemInput, add_person, add_round, add_space_member,
-    address_suggestion, ask_question, cancel_task, change_goal, claim_task, correct_suggestion,
-    decline_suggestion, delete_file_version, deliver_ordinary_arrivals, erase_knowledge,
-    finish_task, get_goal, list_arrivals, pursue_goal, read_back_suggestion, read_suggestion,
-    read_task_by_id, read_task_outline, release_goal, resolve_short_link, return_task, revise_plan,
-    set_goal, submit_person_requests, suggest_goal, suggest_task, take_over_task,
-    withdraw_suggestion,
+    TaskOutlineContent, TaskOutlineInput, TaskOutlineTextInput, TaskReason, TaskResultDraft,
+    TaskResultInput, TaskSettings, VerifiedAgentOutcome, VerifiedItemInput, add_person, add_round,
+    add_space_member, address_suggestion, ask_question, cancel_task, change_goal, claim_task,
+    correct_suggestion, decline_suggestion, delete_file_version, deliver_ordinary_arrivals,
+    erase_knowledge, finish_task, get_goal, list_arrivals, pursue_goal, read_back_suggestion,
+    read_suggestion, read_task_by_id, read_task_outline, read_task_outline_text, release_goal,
+    resolve_short_link, return_task, revise_plan, set_goal, submit_person_requests, suggest_goal,
+    suggest_task, take_over_task, withdraw_suggestion,
 };
 use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
@@ -1477,6 +1477,7 @@ async fn concealed_suggestion_stays_unacknowledged_until_personal_session_picks_
                 .all(|item| item.kind != "suggestion")
         );
 
+        assert_shared_outline_concealed(&state, &shared_agent, &task, (true, false)).await;
         assert_personal_pickup_and_shared_waiting_wording(
             f,
             &state,
@@ -1485,6 +1486,7 @@ async fn concealed_suggestion_stays_unacknowledged_until_personal_session_picks_
             &sent,
         )
         .await;
+        assert_shared_outline_concealed(&state, &shared_agent, &task, (false, true)).await;
         assert_shared_result_concealed(f, &state, &task, (&shared_agent, &personal_agent)).await;
     })
     .await;
@@ -1566,6 +1568,44 @@ fn concealed_test_agents(f: &Fixture) -> (LibraryState, Caller, Caller) {
     (state, shared_agent, personal_agent)
 }
 
+async fn assert_shared_outline_concealed(
+    state: &LibraryState,
+    shared_agent: &Caller,
+    task: &CreatedTask,
+    (expect_waiting, expect_picked_up): (bool, bool),
+) {
+    let outline = read_task_outline_text(
+        state,
+        shared_agent,
+        target(task),
+        TaskOutlineTextInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        outline
+            .text
+            .contains("A suggestion is waiting · open in Lorebay: "),
+        expect_waiting,
+        "{}",
+        outline.text
+    );
+    assert_eq!(
+        outline
+            .text
+            .contains("A suggestion has ended · open in Lorebay: "),
+        expect_picked_up,
+        "{}",
+        outline.text
+    );
+    assert!(
+        !outline.text.contains("Keep the private hint"),
+        "{}",
+        outline.text
+    );
+    assert!(!outline.text.contains("S-1"), "{}", outline.text);
+}
+
 async fn assert_shared_suggestion_say(
     state: &LibraryState,
     shared_agent: &Caller,
@@ -1624,6 +1664,7 @@ async fn assert_personal_pickup_and_shared_waiting_wording(
         "A suggestion is waiting · open in Lorebay: ",
     )
     .await;
+    assert_shared_outline_concealed(state, shared_agent, task, (true, true)).await;
 
     assert_shared_decline_concealed(state, shared_agent, &sent.id).await;
     assert_shared_suggestion_say(
@@ -1721,6 +1762,7 @@ async fn takeover_holder_sees_checkpoint_next_and_answers_prior_suggestions() {
             clock: Some(clock.clone()),
             task_timers: Some(timers),
             surfaces: vec![SUGGESTIONS_SURFACE],
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
             ..Gates::default()
         });
         lorebay_core::record_agent_call(&state, &f.agent)
@@ -1849,6 +1891,67 @@ async fn assert_takeover_holder_declines_second(
         s2,
         &cp_done.checkpoint.id,
     )
+    .await;
+}
+
+#[tokio::test]
+async fn erase_declined_suggestion_notifies_declining_agent() {
+    databases(async |f| {
+        f.space().await;
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let timers = TaskSettings::builder()
+            .claim_lease(Duration::from_secs(10))
+            .lapse(Duration::from_secs(86_400))
+            .build();
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: Some(timers),
+            surfaces: vec![SUGGESTIONS_SURFACE],
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
+            ..Gates::default()
+        });
+        lorebay_core::record_agent_call(&state, &f.agent)
+            .await
+            .unwrap();
+        let task = new_task(&state, &f.agent, "Takeover decline writer").await;
+        let s1 = send(&state, &f.person, &task, "Check this").await;
+        deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
+
+        let other_agent = f.agent_named(&f.person, "Second agent").await;
+        lorebay_core::record_agent_call(&state, &other_agent)
+            .await
+            .unwrap();
+        clock.advance(15);
+        state
+            .run_write(async |write| take_over_task(write, &other_agent, target(&task)).await)
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| {
+                decline_suggestion(
+                    write,
+                    &other_agent,
+                    suggestion_target(&s1.id),
+                    DeclineSuggestionInput::builder()
+                        .reason("Declined by takeover holder")
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let record = lorebay_core::resolve_operator_record(&f.database, task.task_id.expose())
+            .await
+            .unwrap();
+        let now = (Uuid::now_v7(), lorebay_types::now_millis().unwrap());
+        let erased = state
+            .run_write(async |write| {
+                lorebay_core::erase_record_field(write, &record, "suggestions.1.reason", now).await
+            })
+            .await
+            .unwrap();
+        assert_eq!(erased.writer_agent, other_agent.agent_id());
+    })
     .await;
 }
 

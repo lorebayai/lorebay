@@ -10,7 +10,8 @@ import { partClassName } from "../../styles/part-class-name";
 import styles from "./link.module.css";
 
 export type LinkProps = PartProps<"a"> & {
-  variant?: "interface" | "prose" | "ink" | "inline" | "quiet";
+  variant?:
+    "interface" | "prose" | "ink" | "inline" | "quiet" | "place" | "action";
 };
 
 export function Link({

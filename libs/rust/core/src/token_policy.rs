@@ -153,6 +153,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::DismissSetupCard
         | WriteOperation::EndAbandonedStores
         | WriteOperation::EraseKnowledge
+        | WriteOperation::EraseRecordField
         | WriteOperation::HideHomeSuggestion
         | WriteOperation::HideSetupCard
         | WriteOperation::JoinSpaceAsOwner

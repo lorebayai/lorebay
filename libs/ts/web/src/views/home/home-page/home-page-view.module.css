@@ -882,6 +882,10 @@ button.requestLine:hover {
   }
 }
 
+.panel.panel:has(> .knowledgePanel) {
+  gap: 0;
+}
+
 .knowledgePanel {
   display: flex;
   min-block-size: 0;

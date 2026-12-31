@@ -1184,6 +1184,7 @@ async fn seed_exports(
                 Alias::new("storage_key"),
                 Alias::new("retain_until"),
                 Alias::new("revocation_since"),
+                Alias::new("record_erasure_since"),
             ])
             .values([
                 id.into(),
@@ -1195,6 +1196,7 @@ async fn seed_exports(
                 16_i64.into(),
                 key.clone().into(),
                 later.into(),
+                now.into(),
                 now.into(),
             ])?
             .to_owned();

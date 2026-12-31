@@ -412,5 +412,5 @@ called out in Notes. Errors return `application/problem+json`.
 
 | Method | Path | Operation | Auth | Scope | Statuses | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `POST` | `/v1/namespaces/{namespace}/tokens/{token}/revoke` | `revoke_token` | Bearer | Public | 200, 401, 403, 404, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/tokens/{token}/revoke` | `revoke_token` | Bearer | Public | 200, 202, 401, 403, 404, 501 | — |
 | `POST` | `/v1/namespaces/{namespace}/write-keys/{write_key}/outcome` | `write_key_outcome` | Bearer | Public | 200, 401, 403, 404, 422, 500, 503 | — |

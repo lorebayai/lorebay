@@ -399,6 +399,7 @@ const demoProposals = [
         context: crewBody.split("\n\n")[0],
         placement: "Pricing › Crew plan limits › Users per crew",
         effects: ["The pricing FAQ will show 25 users."],
+        breaks: [{ entry: "Press contacts", links: 1 }],
       },
       {
         id: "r34-phone",
@@ -1563,6 +1564,14 @@ const users: ReviewProposal = {
   changes: [seatsChange],
 };
 
+const commentsBatch: ReviewProposal = {
+  ...crew,
+  changes: [
+    ...crew.changes.slice(1, 2),
+    ...crew.changes.filter((_, index) => index !== 1),
+  ],
+};
+
 const proposalStates: Readonly<Record<string, ReviewProposal>> = {
   "proposal-comments": users,
   "proposal-comments-empty": users,
@@ -1571,7 +1580,8 @@ const proposalStates: Readonly<Record<string, ReviewProposal>> = {
   "proposal-comments-failed": users,
   "proposal-comments-viewer": { ...users, condition: "viewer" },
   "proposal-comments-decided-viewer": { ...users, condition: "viewer" },
-  "proposal-comments-batch": crew,
+  "proposal-comments-batch": commentsBatch,
+  "proposal-comments-batch-linked": commentsBatch,
   "proposal-comments-rule": rule,
   "request-erased": {
     ...users,
@@ -1610,6 +1620,7 @@ export function proposalCommentScenario(state: string) {
     "proposal-comments-viewer": "viewer",
     "proposal-comments-decided-viewer": "viewer",
     "proposal-comments-batch": "populated",
+    "proposal-comments-batch-linked": "linked",
     "proposal-comments-rule": "populated",
   };
   return scenarios[state];
@@ -1617,13 +1628,18 @@ export function proposalCommentScenario(state: string) {
 
 export function proposalCommentRecord(state: string) {
   const proposal = proposalStates[state];
-  return (
-    proposal && {
-      id: proposal.id,
-      label: proposal.title,
-      named: `the Knowledge proposal ${proposal.title} (${proposal.id})`,
-    }
-  );
+  if (!proposal) return undefined;
+  const [first, second, third] = proposal.changes.map(({ id, title }) => ({
+    id,
+    label: title,
+    named: `the Knowledge proposal ${title} (${proposal.id})`,
+  }));
+  return {
+    proposalId: proposal.id,
+    primary: second ?? first,
+    before: second ? first : undefined,
+    after: third,
+  };
 }
 
 const mixed: ReviewProposal = {
@@ -1635,7 +1651,6 @@ const mixed: ReviewProposal = {
 
 export const reviewOptions = {
   review: "Review · by batch",
-  "review-folder": "Review · by folder",
   focused: "R-34 · 1 of 3 viewed",
   "review-unread": "R-34 · 0 of 3 viewed",
   "review-ready": "R-34 · 3 of 3 viewed",
@@ -1675,6 +1690,7 @@ export const reviewOptions = {
   "proposal-comments-viewer": "R-55 · Viewer",
   "proposal-comments-decided-viewer": "R-55 · approved · Viewer",
   "proposal-comments-batch": "R-34 · Comments on a batch",
+  "proposal-comments-batch-linked": "R-34 · Linked comment in a batch",
   "proposal-comments-rule": "R-15 · Comments on a Rule change",
   "proposal-erased": "R-55 · erased",
   "request-erased": "R-55 · erased request",
@@ -1794,7 +1810,7 @@ export function reviewFixture(state: string) {
   const alone = proposalStates[state];
   if (alone)
     return {
-      queue: state === "proposal-comments-batch" ? [alone, rule] : [alone],
+      queue: [alone],
       initial: alone.id,
       others:
         state === "proposal-comments-viewer"
@@ -1849,8 +1865,7 @@ export function reviewFixture(state: string) {
     example?.id ??
     (state === "review-end" ||
     state === "focused" ||
-    (state.startsWith("review-") &&
-      !["review-folder", "review-empty"].includes(state))
+    (state.startsWith("review-") && state !== "review-empty")
       ? "R-34"
       : undefined);
   const seen =
