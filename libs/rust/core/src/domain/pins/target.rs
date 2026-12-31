@@ -6,7 +6,8 @@ use uuid::Uuid;
 
 use super::super::agent_files::file_display_name;
 use super::super::key::{ItemRef, KeyKind, is_key_shaped as key, parse_key};
-use super::super::knowledge::{find_entry_in_space, resolved_display_name};
+use super::super::knowledge::{entry_removed_error, find_entry_in_space, resolved_display_name};
+use super::super::knowledge_error::KnowledgeError;
 use super::super::knowledge_proposals::proposal_visible;
 use super::super::person_requests::request_in_space;
 use super::super::short_links::{FoundLink, find_space_item_link};
@@ -84,7 +85,6 @@ impl Resolver<'_> {
         } else {
             self.path(input, true, version).await?
         };
-        // TODO(#1181): Refuse a file in an open Knowledge proposal.
         Ok(target)
     }
 
@@ -284,6 +284,7 @@ impl Resolver<'_> {
                 }
                 Ok(entry) => found = Some(entry),
                 Err(PinError::NotFound) => {}
+                Err(PinError::EntryRemoved) if found.is_some() => {}
                 Err(error) => return Err(error),
             }
         }
@@ -318,15 +319,30 @@ impl Resolver<'_> {
         if !self.allowed_in_space("get_file").await? {
             return Err(PinError::NotFound);
         }
-        let file = AgentFileRepository::builder()
+        let files = AgentFileRepository::builder()
             .connection(self.handle.transaction())
-            .build()
+            .build();
+        let file = files
             .in_space(
                 &self.space.space.id.to_string(),
                 ItemRef::parse(KeyKind::File, input),
             )
             .await?
             .ok_or(PinError::NotFound)?;
+        if file.knowledge_id.is_some() && !files.attachment_readable(&file, None).await? {
+            if matches!(selection, FileSelection::Version(_)) && !self.caller.is_agent() {
+                let reader = (
+                    super::super::stored::require_stored_id(self.caller.person_id())?,
+                    self.space.role,
+                );
+                if files.attachment_readable(&file, Some(reader)).await? {
+                    return Err(PinError::InOpenProposal {
+                        name: file_display_name(&file),
+                    });
+                }
+            }
+            return Err(PinError::NotFound);
+        }
         match selection {
             FileSelection::Record => {
                 if file.latest_version.is_none() && file.completed_at.is_none() {
@@ -355,21 +371,16 @@ impl Resolver<'_> {
         let versions = AgentFileVersionRepository::builder()
             .connection(self.handle.transaction())
             .build();
+        let scope = (file.tenant_id, file.id);
         let current = match version {
             Some(number) => Some(number),
             None => versions
-                .latest_pin_visible_version(file.id)
+                .latest_pin_visible_version(scope)
                 .await?
                 .map(|(_, number)| number),
         };
         let stored = match current {
-            Some(number) => {
-                AgentFileVersionRepository::builder()
-                    .connection(self.handle.transaction())
-                    .build()
-                    .by_file_and_number(file.id, number)
-                    .await?
-            }
+            Some(number) => versions.in_tenant_by_file_and_number(scope, number).await?,
             None => None,
         };
         let version = match stored.as_ref().filter(|row| live_version(row)) {
@@ -402,10 +413,21 @@ impl Resolver<'_> {
             &target,
         )
         .await?
-        .filter(|entry| entry.latest_version.is_some() && entry.deleted_at.is_none())
+        .filter(|entry| entry.latest_version.is_some())
         .ok_or(PinError::NotFound)?;
         self.require_live(&[scope(ScopeKind::Record, entry.id)])
             .await?;
+        if entry.deleted_at.is_some() {
+            return Err(
+                match entry_removed_error(self.state, self.handle.transaction(), self.caller, entry)
+                    .await
+                {
+                    KnowledgeError::EntryRemoved => PinError::EntryRemoved,
+                    KnowledgeError::Internal(error) => PinError::Internal(error),
+                    _ => PinError::NotFound,
+                },
+            );
+        }
         Ok(Target {
             kind: PinTargetKind::Entry,
             id: entry.id,
@@ -591,15 +613,20 @@ fn file_target(file: &space_agent_file::Model, version: Option<Uuid>) -> Target 
     } else {
         PinTargetKind::File
     };
-    let outer_kind = match (file.task_id, file.goal_id) {
-        (Some(_), None) => Some("task"),
-        (None, Some(_)) => Some("goal"),
+    let outer_kind = match (file.task_id, file.goal_id, file.knowledge_id) {
+        (Some(_), None, None) => Some("task"),
+        (None, Some(_), None) => Some("goal"),
+        (None, None, Some(_)) => Some("knowledge"),
         _ => None,
     };
     Target {
         kind,
         id: file.id,
-        outer: file.task_id.or(file.goal_id).unwrap_or(file.id),
+        outer: file
+            .task_id
+            .or(file.goal_id)
+            .or(file.knowledge_id)
+            .unwrap_or(file.id),
         outer_kind,
         version,
         name: file_display_name(file),

@@ -43,7 +43,8 @@ use super::agent_names::{check_new_agent_name, choose_default_agent_name, refuse
 use super::agent_session_start::discover_agent_caller;
 use super::agents::{holds_current_refresh, is_unattended_run, is_waiting_run};
 use super::authorization::{
-    AuthorizationDecision, AuthorizationError, validate_agent_name, wrong_account,
+    AuthorizationDecision, AuthorizationError, validate_agent_name, validate_agent_name_form,
+    wrong_account,
 };
 use super::caller::VerifiedCaller;
 use super::personal_context::is_personal_tool;
@@ -821,8 +822,10 @@ async fn join_name(
             (agent.name.clone(), Some(agent))
         }
     };
-    validate_agent_name(&name)
-        .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
+    if inferred.is_none() {
+        validate_agent_name_form(&name)
+            .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
+    }
     Ok((name, inferred))
 }
 
@@ -1341,7 +1344,7 @@ pub async fn create_space_as_named(
     keyed: Option<KeyedWrite>,
 ) -> Result<CreateSpaceOutcome, NamedAgentError> {
     check_create_target(state, caller, &input)?;
-    validate_agent_name(agent_name)
+    validate_agent_name_form(agent_name)
         .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
     let (_, connection) = discover_agent_caller(state, caller).await?;
     create_with_departure(state, (caller, connection, Some(agent_name)), input, keyed).await
@@ -1740,8 +1743,11 @@ async fn resolve_named_creator(
             agent_counts_as_new(transaction, &connection.tenant_id, Some(&agent)).await?;
         return Ok(FirstAgent::Ready(agent, new_agent));
     }
+    let name_limit = state.library.settings().core.texts.name;
     match name {
-        Some(name) => name_first_agent(transaction, connection, rows, (name, now)).await,
+        Some(name) => {
+            name_first_agent(transaction, connection, rows, (name, now), name_limit).await
+        }
         None => name_default_agent(state, transaction, connection, rows, now).await,
     }
 }
@@ -1931,10 +1937,12 @@ async fn name_default_agent(
         .filter(|agent| !same_vendor(agent, sign_in))
         .map(|agent| agent.name_key)
         .collect();
+    let name_limit = state.library.settings().core.texts.name;
     let chosen = match choose_default_agent_name(
         transaction,
         (tenant, tool_base_name(&sign_in.vendor_name), &fallback),
         &other_vendor_keys,
+        name_limit,
     )
     .await?
     {
@@ -1952,7 +1960,7 @@ async fn name_default_agent(
             ))));
         }
     };
-    name_first_agent(transaction, connection, rows, (&chosen, now)).await
+    name_first_agent(transaction, connection, rows, (&chosen, now), name_limit).await
 }
 
 /// The agent a sign-in with none takes by `name`: a new one, one refused before any sign-in
@@ -1962,6 +1970,7 @@ async fn name_first_agent(
     connection: &AgentCaller,
     rows: &[agent_sign_in::Model],
     (name, now): (&str, i64),
+    name_limit: usize,
 ) -> Result<FirstAgent, NamedAgentError> {
     let tenant = require_stored_id(&connection.tenant_id)?;
     let sponsor = require_stored_id(&connection.person_id)?;
@@ -1974,8 +1983,12 @@ async fn name_first_agent(
     // Read before the agent is made or revived, as the server is asked about it as it stood.
     let new_agent = agent_counts_as_new(transaction, &connection.tenant_id, named.as_ref()).await?;
     let Some(named) = named else {
+        validate_agent_name(name, name_limit)
+            .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
         let (owner, vendor) = ((tenant, sponsor), &sign_in.vendor_name);
-        if let Some(sentence) = check_new_agent_name(transaction, owner, name, vendor).await? {
+        if let Some(sentence) =
+            check_new_agent_name(transaction, owner, name, vendor, name_limit).await?
+        {
             return Err(NamedAgentError::InvalidName(sentence));
         }
         return match create_named_agent(transaction, connection, sign_in, name, now).await {
@@ -3942,6 +3955,7 @@ async fn finish_join(
         caller,
         (connection, &carried),
         &intent.input,
+        write.state().settings().core.texts.name,
     )
     .await?;
     if !carried.is_empty() {
@@ -3956,11 +3970,20 @@ async fn finish_join(
     )
     .await?;
     if !matches!(intent.allowance, Allowance::Refused(_)) {
-        write
-            .charge_agent_write(&named.id.to_string(), &named.name)
-            .await??;
+        charge_agent(write, &named).await?;
     }
     Box::pin(attach_and_admit(write, caller, named, intent)).await
+}
+
+async fn charge_agent(write: &mut Write<'_>, agent: &agent::Model) -> Result<(), NamedAgentError> {
+    write
+        .charge_agent_write(
+            (agent.tenant_id, agent.sponsor_person_id),
+            &agent.id.to_string(),
+            &agent.name,
+        )
+        .await??;
+    Ok(())
 }
 
 /// A run is one agent's sign-in, so no join code gives it another.
@@ -3990,11 +4013,21 @@ async fn refuse_join_name(
     caller: &AgentCaller,
     (connection, carried): (&agent_sign_in::Model, &[agent::Model]),
     input: &NamedJoinInput,
+    name_limit: usize,
 ) -> Result<(), NamedAgentError> {
+    validate_agent_name(&input.name, name_limit)
+        .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
     // A sign-in that has an agent already is told so before anyone's name is compared.
     let refused = if carried.is_empty() || input.new_agent {
         let owner = (connection.tenant_id, require_stored_id(&caller.person_id)?);
-        check_new_agent_name(transaction, owner, &input.name, &connection.vendor_name).await?
+        check_new_agent_name(
+            transaction,
+            owner,
+            &input.name,
+            &connection.vendor_name,
+            name_limit,
+        )
+        .await?
     } else {
         refused_name_text(&input.name)
     };
@@ -4023,14 +4056,15 @@ async fn rename_join(
             .await;
     }
     intent.graph_changed = target.name != intent.input.name;
-    if intent.graph_changed
-        && let Some(sentence) = refused_name_text(&intent.input.name)
-    {
-        return Err(NamedAgentError::InvalidName(sentence));
+    let name_limit = write.state().settings().core.texts.name;
+    if intent.graph_changed {
+        validate_agent_name(&intent.input.name, name_limit)
+            .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
+        if let Some(sentence) = refused_name_text(&intent.input.name) {
+            return Err(NamedAgentError::InvalidName(sentence));
+        }
     }
-    write
-        .charge_agent_write(&target.id.to_string(), &target.name)
-        .await??;
+    charge_agent(write, target).await?;
     let mut renamed = target.clone();
     renamed.name = intent.input.name;
     let library_caller = VerifiedCaller::Agent(caller.clone()).library_caller();
@@ -4047,7 +4081,7 @@ async fn rename_join(
     )
     .await?;
     if intent.graph_changed {
-        store_checked_name(write.transaction(), &renamed, intent.now).await?;
+        store_checked_name(write.transaction(), &renamed, intent.now, name_limit).await?;
     }
     Ok(JoinAttempt::Answer(Box::new(
         NamedJoin::builder()
@@ -4066,10 +4100,17 @@ async fn store_checked_name(
     transaction: &DatabaseTransaction,
     renamed: &agent::Model,
     now: i64,
+    name_limit: usize,
 ) -> Result<(), NamedAgentError> {
     let owner = (renamed.tenant_id, renamed.sponsor_person_id);
-    let refused =
-        check_new_agent_name(transaction, owner, &renamed.name, &renamed.vendor_name).await?;
+    let refused = check_new_agent_name(
+        transaction,
+        owner,
+        &renamed.name,
+        &renamed.vendor_name,
+        name_limit,
+    )
+    .await?;
     if let Some(sentence) = refused {
         return Err(NamedAgentError::InvalidName(sentence));
     }
@@ -4097,9 +4138,7 @@ async fn continue_named_join(
     }
     if carried.iter().any(|agent| agent.id == named.id) && named.disconnected_at.is_none() {
         if !matches!(intent.allowance, Allowance::Refused(_)) {
-            write
-                .charge_agent_write(&named.id.to_string(), &named.name)
-                .await??;
+            charge_agent(write, &named).await?;
         }
         return Box::pin(attach_and_admit(write, caller, named, intent)).await;
     }
@@ -4111,9 +4150,7 @@ async fn continue_named_join(
     if named.refusal_code.is_some() && history.is_empty() && same_tool_name(&named, connection) {
         if carried.is_empty() {
             if !matches!(intent.allowance, Allowance::Refused(_)) {
-                write
-                    .charge_agent_write(&named.id.to_string(), &named.name)
-                    .await??;
+                charge_agent(write, &named).await?;
             }
             return Box::pin(attach_and_admit(write, caller, named, intent)).await;
         }
@@ -4670,6 +4707,7 @@ async fn confirm_link(
             (tenant, sponsor),
             name,
             &connection.vendor_name,
+            write.state().settings().core.texts.name,
         )
         .await?;
         if let Some(detail) = refusal {
@@ -5642,8 +5680,12 @@ async fn resolve_codeless_rename(
         transaction.commit().await?;
         return Err(missing_rename_name_error());
     };
-    validate_agent_name(&name)
-        .map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
+    let name_check = if name == target.name {
+        validate_agent_name_form(&name)
+    } else {
+        validate_agent_name(&name, state.library.settings().core.texts.name)
+    };
+    name_check.map_err(|error| NamedAgentError::InvalidName(agent_only(error.to_string())))?;
     let tenant = require_stored_id(&caller.tenant_id)?;
     let sponsor = require_stored_id(&caller.person_id)?;
     let Some(space) = agent_rename_space(&transaction, (tenant, sponsor), target.id).await? else {

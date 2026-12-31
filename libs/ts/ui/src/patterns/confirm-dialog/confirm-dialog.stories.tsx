@@ -345,8 +345,8 @@ export const FullScreenOnAPhone: Story = {
       {
         heading: "Who takes over",
         rows: [
-          ["1 goal · Launch FAQ", "Jordan Ellis"],
-          ["1 request · Crew copy review", "Jordan Ellis"],
+          ["Crew launch · 1 goal (Launch FAQ)", "Jordan Ellis"],
+          ["Crew launch · 1 request (Crew copy review)", "Jordan Ellis"],
         ],
       },
     ],
@@ -480,7 +480,7 @@ export const SectionedEffectsOnPhone: Story = {
       },
       {
         heading: "Who takes over",
-        rows: [["1 goal in 1 private space", "Its space owner"]],
+        rows: [["1 private space · 1 goal", "Its space owner"]],
       },
     ],
   },
@@ -540,8 +540,8 @@ export const LeaveWithCountedEffectsOnPhone: Story = {
       {
         heading: "Who takes over",
         rows: [
-          ["2 goals", "Jordan Ellis"],
-          ["1 space request", "Its space owner"],
+          ["Crew launch · 2 goals", "Jordan Ellis"],
+          ["1 private space · 1 space request", "Its space owner"],
         ],
       },
     ],
@@ -575,5 +575,82 @@ export const EnlargedCountedEffectsOnPhone: Story = {
     title: "Remove Miles Carter from Crew launch?",
     description:
       "If you remove Miles, he will lose access. His work stays attributed to him.",
+  },
+};
+
+const questionSheetArgs = {
+  defaultOpen: true,
+  presentation: "dialog",
+  tone: "danger",
+  title: "Remove Priya Nair?",
+  description: "Priya and Tide lose access to Rowanfield now.",
+  facts: [
+    ["Tide’s open task, 1 request", "Canceled / Withdrawn", "canceled"],
+    ["4 goals, 3 requests", "Go to Miles Carter and others", "handoffs"],
+    ["1 request", "Waiting on nobody yet", "unassigned"],
+  ],
+  details: [
+    {
+      id: "tide",
+      heading: "Tide",
+      rows: [
+        ["Tide", "Disconnected", "tide-disc"],
+        ["1 planned task, 1 goal it worked on", "Free for others", "tide-free"],
+      ],
+    },
+    {
+      id: "crew",
+      heading: "Crew launch",
+      rows: [["Launch FAQ, 2 requests", "Miles Carter", "crew-handoff"]],
+    },
+    {
+      id: "priya",
+      heading: "Priya",
+      rows: [
+        ["What Priya made", "Stays", "priya-stays"],
+        ["Personal token, Command line, Webhook", "Ends", "priya-ends"],
+      ],
+    },
+  ],
+  cancelLabel: "Cancel",
+  confirmLabel: "Remove",
+} satisfies ConfirmDialogProps;
+
+export const FactsAndDetails: Story = {
+  args: questionSheetArgs,
+};
+
+export const FactsAndDetailsOpen: Story = {
+  args: questionSheetArgs,
+  play: async ({ canvasElement }) => {
+    const dialog = await within(canvasElement.ownerDocument.body).findByRole(
+      "alertdialog",
+    );
+    await storyUserEvent.click(
+      within(dialog).getByRole("button", { name: "See what changes" }),
+    );
+  },
+};
+
+export const FactsAndDetailsOnPhone: Story = {
+  args: {
+    ...questionSheetArgs,
+    presentation: "sheet",
+    description:
+      "Priya and Tide lose access to Rowanfield now. Tide’s open task is canceled and 1 request is withdrawn. Priya’s 4 goals and 3 requests go to Miles Carter and others.",
+    facts: [["1 request", "Waiting on nobody yet", "unassigned"]],
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const FactsAndDetailsOnPhoneOpen: Story = {
+  ...FactsAndDetailsOnPhone,
+  play: async ({ canvasElement }) => {
+    const dialog = await within(canvasElement.ownerDocument.body).findByRole(
+      "alertdialog",
+    );
+    await storyUserEvent.click(
+      within(dialog).getByRole("button", { name: "See what changes" }),
+    );
   },
 };

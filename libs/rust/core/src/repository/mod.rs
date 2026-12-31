@@ -1,3 +1,7 @@
+pub(crate) use member_suggestion::*;
+mod member_suggestion;
+pub(crate) use member_suggestion_anchor::*;
+mod member_suggestion_anchor;
 use std::collections::{BTreeMap, HashMap};
 use std::iter::from_fn;
 
@@ -62,9 +66,12 @@ pub(crate) use agent_activity::AgentActivityRepository;
 pub(crate) use agent_approval::AgentApprovalRepository;
 pub(crate) use agent_arrival::{AckSessionKey, AgentArrivalRepository};
 pub(crate) use agent_file::{
-    AgentFileRepository, SpaceFileAfter, SpaceFileListRequest, TaskFileAfter,
-    listed_file_condition, live_version_condition, task_file_rank, visible_files_query,
+    AgentFileRepository, RankedFileListRequest, SpaceFileAfter, SpaceFileListRequest,
+    TaskFileAfter, listed_file_condition, live_version_condition, published_attachment_condition,
+    readable_attachment_condition, review_attachment_condition, task_file_rank,
+    visible_files_query,
 };
+pub(crate) use agent_file_report::AgentFileReportRepository;
 pub(crate) use agent_file_version::{AgentFileVersionRepository, NamedVersion, live_versions};
 pub(crate) use agent_org_join::AgentOrgJoinRepository;
 pub(crate) use checkpoint::CheckpointRepository;
@@ -72,7 +79,7 @@ pub(crate) use comment::{CommentRecordKey, CommentRepository, CommentThreadSize,
 pub(crate) use comment_target::{CommentTargetRepository, lock_comments};
 pub(crate) use knowledge::{
     KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository, KnowledgeRuleRow,
-    PublishedFolderEntryRow, folded_entry_name,
+    KnowledgeSearchRow, PublishedFolderEntryRow, folded_entry_name,
 };
 pub(crate) use knowledge_mark::KnowledgeMarkRepository;
 pub(crate) use knowledge_read::{KnowledgeReadRepository, ReadKey};
@@ -87,7 +94,8 @@ pub(crate) use member::{
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{
-    OutsideAsker, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
+    OpenGoalBlock, OutsideAsker, PersonRequestAfter, PersonRequestListRequest,
+    PersonRequestRepository,
 };
 pub(crate) use personal_context::PersonalContextRepository;
 pub(crate) use short_link::ShortLinkRepository;
@@ -104,6 +112,7 @@ pub(crate) use task::{
     TaskSnapshot,
 };
 pub(crate) use task_blocker::TaskBlockerRepository;
+pub(crate) use task_goal_history::TaskGoalHistoryRepository;
 pub(crate) use task_knowledge::TaskKnowledgeRepository;
 pub(crate) use task_outline::{OutlineChildRow, ResultSectionTimes, TaskOutlineRepository};
 pub(crate) use task_result::TaskResultRepository;
@@ -125,6 +134,7 @@ pub(crate) use agent_departure_notice::AgentDepartureNoticeRepository;
 mod render_job;
 pub(crate) use render_job::RenderJobRepository;
 mod agent_file;
+mod agent_file_report;
 pub(crate) mod agent_file_version;
 mod checkpoint;
 mod comment;
@@ -164,6 +174,7 @@ pub(crate) use space_hold::{
 mod space_slug;
 mod task;
 mod task_blocker;
+mod task_goal_history;
 mod task_knowledge;
 mod task_outline;
 mod task_result;
@@ -179,7 +190,7 @@ mod tenant_slug;
 
 mod request_assignment;
 mod request_hold;
-pub(crate) use request_hold::{RequestHoldRepository, ResolvedPick};
+pub(crate) use request_hold::{RequestHoldRepository, ResolvedPick, held_void_scope};
 mod request_rotation;
 pub(crate) use request_assignment::RequestAssignmentRepository;
 pub(crate) use request_rotation::RequestRotationRepository;
@@ -379,3 +390,10 @@ pub(crate) use goal_update::GoalUpdateRepository;
 
 mod goal_update_result;
 pub(crate) use goal_update_result::GoalUpdateResultRepository;
+
+mod trim_plan;
+mod trim_plan_version;
+mod trim_run;
+pub(crate) use trim_plan::TrimPlanRepository;
+pub(crate) use trim_plan_version::TrimPlanVersionRepository;
+pub(crate) use trim_run::TrimRunRepository;

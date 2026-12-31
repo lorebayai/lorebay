@@ -55,9 +55,11 @@ pub async fn remove_applied_previous_account_addresses(
     library: &LibraryState,
     consumer: &str,
     after: Option<Uuid>,
+    batch: u64,
 ) -> anyhow::Result<PreviousEmailCleanup> {
     let transaction = database.begin_write().await?;
-    let result = remove_applied_previous_account_addresses_in(&transaction, consumer, after).await;
+    let result =
+        remove_applied_previous_account_addresses_in(&transaction, consumer, after, batch).await;
     if result.as_ref().is_ok_and(|page| page.removed == 0) {
         transaction.rollback().await?;
         return result.map_err(Into::into);
@@ -74,18 +76,21 @@ pub async fn remove_applied_previous_account_addresses(
 }
 
 /// Claims one bounded batch after the supplied active consumer has fully applied each event.
+// No database parameter limit requires 250: delete binds at most one ID per row,
+// and `applied_event_ids_in` chunks its lookups at 500.
 pub async fn remove_applied_previous_account_addresses_in(
     transaction: &DatabaseTransaction,
     consumer: &str,
     after: Option<Uuid>,
+    batch: u64,
 ) -> Result<PreviousEmailCleanup, DbErr> {
     let repository = AccountPreviousEmailRepository::builder()
         .connection(transaction)
         .build();
-    let rows = repository.page(after, CLEANUP_BATCH).await?;
+    let rows = repository.page(after, batch).await?;
     let next = rows
         .last()
-        .filter(|_| rows.len() as u64 == CLEANUP_BATCH)
+        .filter(|_| rows.len() as u64 == batch)
         .map(|row| row.event_id);
     let positions = rows
         .iter()
@@ -134,5 +139,4 @@ pub(crate) async fn keep_previous_account_address(
         .await
 }
 
-const CLEANUP_BATCH: u64 = 250;
 const READ_BATCH: usize = 500;

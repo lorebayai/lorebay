@@ -315,7 +315,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         memberPage.getByRole("button", { name: /^Role for /i }),
       ).toHaveCount(0);
       await expect(
-        memberPage.getByRole("button", { name: "Remove" }),
+        memberPage.getByRole("button", { name: "Remove…" }),
       ).toHaveCount(0);
 
       if (targetRecord) {
@@ -378,7 +378,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
           auditEvents
             .or(
               auditLog.getByRole("heading", {
-                name: "No events yet",
+                name: "Nothing happened yet.",
                 exact: true,
               }),
             )
@@ -386,6 +386,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
             .first(),
         ).toBeVisible();
 
+        await signedIn.getByRole("button", { name: /^Filter\b/ }).click();
         await signedIn.getByRole("combobox", { name: /^Actor, / }).click();
         await signedIn
           .getByRole("option", { name: "People", exact: true })
@@ -398,10 +399,11 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
           .getByRole("option", { name: "People and agents", exact: true })
           .click();
         await signedIn.waitForURL((url) => !url.searchParams.has("actor"));
+        await signedIn.keyboard.press("Escape");
 
         const downloadPromise = signedIn.waitForEvent("download");
         await signedIn
-          .getByRole("button", { name: "Export CSV", exact: true })
+          .getByRole("button", { name: "Export", exact: true })
           .click();
         const download = await downloadPromise;
         expect(download.suggestedFilename()).toBe("audit-log.csv");
@@ -410,7 +412,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         const csv = await readFile(csvPath, "utf8");
         expect(csv.startsWith("event_id,occurred_at,kind,")).toBe(true);
         const exportEntry = auditEvents
-          .getByText(/Exported the audit log/)
+          .getByText(/exported the audit log/)
           .first();
         await expect(exportEntry).toBeVisible();
 

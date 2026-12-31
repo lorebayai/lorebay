@@ -9,11 +9,12 @@ import type {
   InboxStatus,
   InboxTab,
   InboxWriteReceipt,
-  InboxWriteRetry,
   OlderStatus,
 } from "../views/catch-up/notifications/inbox/inbox-model";
 import { InboxView } from "../views/catch-up/notifications/inbox/inbox-view";
 import { TakeBackDialog } from "../views/spaces/requests/take-back-dialog";
+import type { ClosedQuestion } from "../views/spaces/requests/request";
+import { useStoryRevision } from "./story-revision";
 import { SampleAppFrame } from "./frame-search";
 import { sampleCounts, sampleNavigation, sharedFrame } from "./frame";
 import {
@@ -91,6 +92,9 @@ export type InboxStatesStoryProps = {
   /** Opens the take-back dialog with this many effects. */
   takeBack?: number;
   takeBackEnds?: WriteOutcome["kind"];
+  staleAddress?: boolean;
+  /** Closes the first question once the story types an answer. */
+  closeFirstQuestion?: ClosedQuestion;
 };
 
 const firstPage = 4;
@@ -143,7 +147,10 @@ export function InboxStatesStory({
   failedWrites = 0,
   takeBack,
   takeBackEnds,
+  staleAddress,
+  closeFirstQuestion,
 }: InboxStatesStoryProps) {
+  const revised = useStoryRevision();
   const [tab, setTab] = useState(initialTab);
   const [filters, setFilters] = useState(initialFilters);
   const [order, setOrder] = useState<InboxOrder>("default");
@@ -191,22 +198,26 @@ export function InboxStatesStory({
       (!kindFilter || group === kindFilter) &&
       (!filters.unread?.length || unread.has(id)),
   );
-  const writeRetries: InboxWriteRetry[] = failed.map(({ id, action }) => ({
-    id,
-    key: id,
-    action,
-    detail: noAnswer,
-    disabled: sending !== undefined,
-    sending: sending === id,
-    run: () => {
-      setSending(id);
-      setTimeout(() => {
-        setSending(undefined);
-        setFailed((before) => before.filter((item) => item.id !== id));
-        if (id === "mark-all") setUnread(new Set());
-      }, 800);
-    },
-  }));
+  const firstQuestion = shown[0];
+  const closingNoAccess = Boolean(
+    revised && closeFirstQuestion?.reason === "no-access" && firstQuestion,
+  );
+  const visibleRequests = closingNoAccess ? shown.slice(1) : shown;
+  const closedState =
+    revised && closeFirstQuestion && firstQuestion
+      ? { id: firstQuestion.id, ...closeFirstQuestion }
+      : undefined;
+  const closedActivity =
+    closingNoAccess && firstQuestion
+      ? {
+          id: firstQuestion.id,
+          actor: firstQuestion.asker,
+          space: firstQuestion.target.spaceId,
+          note: "",
+          minutes: firstQuestion.minutes,
+          request: firstQuestion,
+        }
+      : undefined;
   return (
     <SampleAppFrame
       {...frame}
@@ -222,7 +233,24 @@ export function InboxStatesStory({
         status={status}
         readError={readError}
         receipt={receipt}
-        writeRetries={writeRetries}
+        closed={closedState}
+        focusedActivity={closedActivity}
+        writeRetries={failed.map(({ id, action }) => ({
+          id,
+          key: id,
+          action,
+          detail: noAnswer,
+          disabled: sending !== undefined,
+          sending: sending === id,
+          run: () => {
+            setSending(id);
+            setTimeout(() => {
+              setSending(undefined);
+              setFailed((before) => before.filter((item) => item.id !== id));
+              if (id === "mark-all") setUnread(new Set());
+            }, 800);
+          },
+        }))}
         recordDialog={
           dialog
             ? {
@@ -257,11 +285,15 @@ export function InboxStatesStory({
               }
             : undefined
         }
-        requests={orderRows(shown, order, ({ minutes, target, kind }) => ({
-          minutes,
-          space: spaceNames[target.spaceId],
-          kind,
-        }))}
+        requests={orderRows(
+          visibleRequests,
+          order,
+          ({ minutes, target, kind }) => ({
+            minutes,
+            space: spaceNames[target.spaceId],
+            kind,
+          }),
+        )}
         updates={orderRows(
           visibleUpdates,
           order,
@@ -306,7 +338,14 @@ export function InboxStatesStory({
           },
         ]}
         order={order}
-        selected={selected}
+        selected={
+          selected ??
+          (closeFirstQuestion && firstQuestion
+            ? { id: firstQuestion.id, section: "queue" }
+            : undefined)
+        }
+        initiallyOpen={Boolean(closeFirstQuestion)}
+        linkedClosed={staleAddress && !selected ? "stale" : undefined}
         markThrough={recent.find(({ updateId }) => updateId)?.updateId}
         older={older}
         onTabChange={(next) => {

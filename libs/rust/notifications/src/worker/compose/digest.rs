@@ -5,6 +5,7 @@ use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use lorebay_core::{InboxTask, ProposalFacts};
 use lorebay_database::Database;
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, message};
+use lorebay_storage::restore_released_at;
 use url::Url;
 use uuid::Uuid;
 
@@ -22,8 +23,8 @@ use crate::{
     DigestAsk, DigestContributions, DigestRequest, DigestUpdateLine, DigestUpdates, Fields, Link,
     NotificationCandidate, NotificationFacts, NotificationReadKind, NotificationReader,
     NotificationSource, RenderContext, RenderedText, SPACES_ADDED, SPACES_REMOVED, TaskNames,
-    added_to, addition, delivered_result, email_quote, format_email_quote, is_erased, messages,
-    open_label, readable_fields, with_moment_facts,
+    UpdateKind, added_to, addition, delivered_result, email_quote, format_email_quote, is_erased,
+    messages, open_label, readable_fields, with_moment_facts,
 };
 
 use super::{Content, Reason, Resolution, WAITING_PATH, named, reader, unrenderable};
@@ -125,6 +126,8 @@ impl DeliveryWorker {
                     .await?
                     .unwrap_or(floor);
                 let start = restarted.map_or(start, |at| start.max(at.fixed_offset()));
+                let released = restore_released_at(tx).await?;
+                let start = released.map_or(start, |at| start.max(at));
                 let owned = rows.freeze_digest_start(row, start, now).await?;
                 Ok::<_, sea_orm::DbErr>(owned.then_some(start))
             })
@@ -254,6 +257,7 @@ impl DeliveryWorker {
             }
             let kept = kept.get(&update.row.event_id);
             let context = RenderContext {
+                cut_title: None,
                 comment: digest_comment(facts, limit),
                 decision: facts.decision.clone(),
                 goal: facts.goal.clone(),
@@ -280,9 +284,11 @@ impl DeliveryWorker {
         let fields = serde_json::from_value::<Fields>(update.row.fields.clone()).ok()?;
         let row = (&*update.row.type_key, update.row.record_id);
         let fields = readable_fields(row, fields, &facts.names);
-        let text = self
-            .registry
-            .render(&update.row.type_key, &fields, context)?;
+        let ctx = RenderContext {
+            recipient_person_id: update.row.person_id,
+            ..context.clone()
+        };
+        let text = self.registry.render(&update.row.type_key, &fields, &ctx)?;
         Some((fields, text))
     }
 
@@ -837,10 +843,11 @@ fn readable<'a>(
 
 /// The space a row may link: the read names it only for a reader who may see it now.
 fn linkable_space(update: &StoredUpdate, facts: &NotificationFacts) -> Option<Uuid> {
-    update
-        .row
-        .space_id
-        .filter(|space| update.row.type_key != SPACES_REMOVED && facts.names.contains_key(space))
+    update.row.space_id.filter(|space| {
+        (update.row.type_key != SPACES_REMOVED
+            || update.row.kind.as_deref() == Some(UpdateKind::Org.key()))
+            && facts.names.contains_key(space)
+    })
 }
 
 fn row_paths(

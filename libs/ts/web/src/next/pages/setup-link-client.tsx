@@ -118,6 +118,7 @@ export function SetupLinkClient({
   const [switchPressed, setSwitchPressed] = useState(false);
   const [offline, setOffline] = useState(false);
   const noticeRef = useRef<HTMLDivElement>(null);
+  const openSpacesRef = useRef<HTMLDetailsElement>(null);
   const draft = join.result?.draft ?? initial;
   const [picked, setPicked] = useState<{ draft: OfferDraft; ids: string[] }>();
   const selected =
@@ -131,7 +132,9 @@ export function SetupLinkClient({
       : null;
 
   useLayoutEffect(() => {
-    if (refreshed) noticeRef.current?.focus();
+    if (!refreshed) return;
+    if (openSpacesRef.current) openSpacesRef.current.open = true;
+    noticeRef.current?.focus();
   }, [refreshed]);
 
   useEffect(() => {
@@ -253,6 +256,8 @@ export function SetupLinkClient({
         offline={offline}
         notice={joinNotice}
         noticeRef={noticeRef}
+        reviewOpenSpaces={refreshed !== null}
+        openSpacesRef={openSpacesRef}
         refresh={refresh !== undefined}
         native={!hydrated}
         selected={selected}

@@ -2,11 +2,10 @@ use sea_orm::ExprTrait;
 use std::net::{IpAddr, Ipv4Addr};
 
 use anyhow::{Result, ensure};
-use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_types::sha256_hex;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query, SimpleExpr};
@@ -361,35 +360,6 @@ impl Server {
         database.close().await.unwrap();
     }
 
-    /// Ends every stored lifetime that runs out by `deadline`, as though that time had come.
-    pub async fn lapse_through(&self, table: &str, column: &str, deadline: DateTime<FixedOffset>) {
-        let database = self.open_database().await;
-        let statement = Query::update()
-            .table(Alias::new(table))
-            .value(
-                Alias::new(column),
-                Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
-            )
-            .and_where(Expr::col(Alias::new(column)).lte(deadline))
-            .to_owned();
-        database.execute(&statement).await.unwrap();
-        database.close().await.unwrap();
-    }
-
-    pub async fn set_timestamp_by_hash(
-        &self,
-        (table, hash_column, time_column): (&str, &str, &str),
-        raw_value: &str,
-        timestamp: DateTime<FixedOffset>,
-    ) {
-        self.set_timestamp(
-            (table, hash_column, time_column),
-            Expr::value(sha256_hex(raw_value)),
-            timestamp,
-        )
-        .await;
-    }
-
     pub async fn set_timestamp_by_id(
         &self,
         (table, time_column): (&str, &str),
@@ -398,15 +368,6 @@ impl Server {
     ) {
         self.set_timestamp((table, "id", time_column), Expr::value(id), timestamp)
             .await;
-    }
-
-    pub async fn age_rotated_at(&self, prior_refresh: &str) {
-        self.set_timestamp_by_hash(
-            ("refresh_token_history", "token_hash", "rotated_at"),
-            prior_refresh,
-            (Utc::now() - TimeDelta::seconds(15)).fixed_offset(),
-        )
-        .await;
     }
 
     async fn set_timestamp(

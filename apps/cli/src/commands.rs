@@ -1,13 +1,19 @@
 use std::env;
 
+use reqwest::Method;
+use uuid::Uuid;
+
+use crate::addressing::Space;
 use crate::agent_shell::{self, Source};
 use crate::args::{Command, OutputMode, SpaceCommand};
-use crate::constants::{CALLER_PERSON_ONLY, CLI_USAGE, FEATURE_UNSUPPORTED};
+use crate::constants::{CALLER_PERSON_ONLY, CLI_USAGE, FEATURE_UNSUPPORTED, NOT_FOUND_EXIT};
 use crate::credentials::Store;
 use crate::device;
 use crate::error::{Failure, Result};
+use crate::http::{Http, required_text};
 use crate::output::Outcome;
 use crate::personal_token::{self, TOKEN_ENV};
+use crate::writes::WriteKey;
 
 mod account;
 mod agent_files;
@@ -18,6 +24,7 @@ mod content;
 mod context;
 mod exports;
 mod feed;
+mod file_trim;
 mod goals;
 mod knowledge;
 mod knowledge_erase;
@@ -48,8 +55,9 @@ mod uploads;
 mod users;
 
 pub(super) use pages::{
-    Listing, api_path, display_field, display_time, display_value, format_age, list_page,
-    list_page_with_total, next_page, page_outcome, person_name, read_page, shown_of_total,
+    Listing, api_path, display_day, display_field, display_time, display_value, format_age,
+    is_agent_clocks, list_page, list_page_with_total, next_page, page_outcome, person_name,
+    read_page, shown_of_total,
 };
 
 pub(crate) async fn run(
@@ -90,7 +98,9 @@ pub(crate) async fn run(
         Command::Member { command } => space_members::run(command, &store, mode).await,
         Command::Namespace { command } => namespaces::run(command, &store).await,
         Command::Open { link, space } => open::run(&store, &link, space.as_deref()).await,
-        Command::PersonRequest { command } => person_requests::run(command, &store, mode).await,
+        Command::PersonRequest { command } => {
+            person_requests::run(command, &store, mode, matches).await
+        }
         Command::Pin { command } => pins::run(command, &store, mode).await,
         Command::Profile { command } => profile::run(command, &store).await,
         Command::Search { words, space } => search::run(&store, &words, space.as_deref()).await,
@@ -116,6 +126,9 @@ pub(crate) async fn run(
 async fn selected_store(command: &Command, namespace: Option<String>) -> Result<Store> {
     let mut store = Store::from_environment()?;
     (store.namespace, store.agent) = (namespace, agent_shell::from_environment().await?);
+    if store.agent.is_some() {
+        pages::use_agent_clocks();
+    }
     if let Some(value) = env::var_os(TOKEN_ENV) {
         match store.agent.as_ref().map(|a| &a.source) {
             Some(Source::Run(_)) => {}
@@ -163,4 +176,50 @@ pub(crate) fn unsupported(arguments: &[String]) -> Failure {
         FEATURE_UNSUPPORTED,
         format!("This Lorebay server doesn't support `{group}`."),
     )
+}
+
+/// Pins `space` and an optional item path to server IDs before a confirmation preview.
+pub(super) async fn pin_target(
+    http: &Http,
+    space: &Space,
+    item: Option<(&str, &str)>,
+) -> Result<(Space, Option<String>)> {
+    if let Some((path, id_field)) = item {
+        let current = http
+            .authorized(&space.session, Method::GET, path, None)
+            .await?;
+        if !(id_field == "id" && current["tombstone"].is_string()) {
+            let space_id = required_text(&current["space"], "id")?;
+            let id = required_text(&current, id_field)?.to_owned();
+            let space = knowledge_health::space_by_ids(http, space, space_id).await?;
+            return Ok((space, Some(id)));
+        }
+    }
+    let space_id = match space.id.as_deref() {
+        Some(id) => id.to_owned(),
+        None if Uuid::parse_str(&space.slug).is_ok() => space.slug.clone(),
+        None => {
+            let current = http
+                .authorized(&space.session, Method::GET, &space.path(&[])?, None)
+                .await?;
+            required_text(&current, "id")?.to_owned()
+        }
+    };
+    let space = knowledge_health::space_by_ids(http, space, &space_id).await?;
+    Ok((space, None))
+}
+
+/// Pins `space` to IDs, falling back on 404 when a confirmed write's retry key is still pending.
+pub(super) async fn pin_space_for_retry(http: &Http, space: &Space) -> Result<Space> {
+    match pin_target(http, space, None).await {
+        Ok((space, _)) => Ok(space),
+        Err(error)
+            if error.exit_code() == NOT_FOUND_EXIT
+                && WriteKey::has_pending(&space.session.store, &space.session.sign_in, None)
+                    .await? =>
+        {
+            Ok(space.clone())
+        }
+        Err(error) => Err(error),
+    }
 }

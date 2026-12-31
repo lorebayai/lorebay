@@ -75,16 +75,6 @@ ordinary live-view hints while suppressing presence announcements and delivery.
 
 ## Configuration
 
-| Key | Default | Values |
-| --- | --- | --- |
-| `live.bus` | `in_process` | `in_process` or `postgres`; processes on one database share `postgres` |
-| `live.replay_seconds` | `30` | How long a process remembers what it heard, for a stream that opens late; at least 1 |
-| `live.replay_margin_ms` | `2000` | Added to a page's read age to cover its stream's request; below `live.replay_seconds` |
-| `live.advanced.viewer_shown_for` | `30s` | How long a viewer is shown after the last word of them, `10s` to `5m` |
-| `live.advanced.reload.after` | `10s` | How late hints may run before every open page reloads, `5s` to `5m` and more than `capacity.advanced.database.write_time` and 500ms together; unset, the larger of `10s` and twice that sum |
-| `live.advanced.reload.at_most_every` | `5s` | The least time between two reloads of a page, and the time pages spread one over, `1s` to `60s` |
-| `live.advanced.recheck_access` | `1s` | How often a stream checks again that its person may read it, `100ms` to `3s` |
-| `live.advanced.keep_alive` | `15s` | How long an idle stream waits to send a keep-alive, `5s` to `60s`; keep it under the proxy's idle limit |
-| `live.advanced.spaces_followed` | `100` | Spaces one page follows, `1` to `500` |
-| `live.advanced.queued_changes` | `100` | Changes a page queues before it reloads, `10` to `10000`; the live bus holds ten times this |
-| `live.advanced.viewers_asked` | `20` | People one question about viewers names, `1` to `100` |
+See [Database and processes](../../../docs/configuration.md#database-and-processes)
+for `live.bus` and [Live](../../../docs/configuration.md#live) for replay and
+`live.advanced.*` keys.

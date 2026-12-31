@@ -34,6 +34,7 @@ import {
   type RosterAgent,
   type RosterPerson,
   type SpaceRole,
+  type WaitingMemberItem,
 } from "../../views/spaces/spaces/members/members-model";
 import {
   MembersAddDock,
@@ -84,6 +85,9 @@ export function SpaceMembersClient({
   webBase,
   connectCheck,
   rows,
+  waiting,
+  waitingInbox,
+  waitingIncomplete,
   query,
   add,
   spaceBanner,
@@ -103,7 +107,6 @@ export function SpaceMembersClient({
     name: string;
     closed?: WritesClosed;
     holdSentence?: string;
-    visibility?: "Open" | "Private";
     /** The reader's own role. */
     role: AgentMemberSpace["role"];
   };
@@ -112,6 +115,9 @@ export function SpaceMembersClient({
   webBase: string;
   connectCheck: ConnectCheck;
   rows: readonly RosterPerson[];
+  waiting?: readonly WaitingMemberItem[];
+  waitingInbox?: string;
+  waitingIncomplete?: boolean;
   query: MembersQuery;
   add?: {
     candidates: readonly AddPersonCandidate[];
@@ -127,8 +133,9 @@ export function SpaceMembersClient({
   const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
-  const phone = usePhone();
+  const narrow = usePhone();
   const compact = useAppFrameCompact();
+  const phone = narrow || compact;
   const join = useSpaceJoin({
     namespace,
     space: {
@@ -144,35 +151,55 @@ export function SpaceMembersClient({
   });
   const [shownQuery, changeQuery] = useAddressQuery(query, membersSearch);
   const [record, setRecord] = useState<string>();
-  const [agentOffsets, setAgentOffsets] =
-    useState<Readonly<Record<string, number>>>();
   const [dialog, setDialog] = useState<MemberDialog>();
   const [removal, setRemoval] = useState<RemovalData>();
   const [confirmPending, setConfirmPending] = useState(false);
   const [confirmError, setConfirmError] = useState<string>();
+  const [previewPending, setPreviewPending] = useState(false);
+  const [previewError, setPreviewError] = useState<string>();
+  const [previewReset, setPreviewReset] = useState<{
+    id: number;
+    recipients: Readonly<Record<string, string>>;
+  }>();
   const [receipt, setReceipt] = useState<ReactNode>();
   const [refusal, setRefusal] = useState<string>();
   const inFlightRef = useRef(false);
-  const leaveDefaultsRef = useRef<Readonly<Record<string, string>>>({});
+  const leavePreviewSeqRef = useRef(0);
+  const previewResetSeqRef = useRef(0);
+  const lastReviewedRef = useRef<
+    | { data: RemovalData; recipients: Readonly<Record<string, string>> }
+    | undefined
+  >(undefined);
+  const pendingRecipientsRef = useRef<Readonly<Record<string, string>>>({});
+  const writeUnresolvedRef = useRef(false);
   const confirmKeyRef = useRef<{ scope: string; key: string } | undefined>(
     undefined,
   );
   const addKeysRef = useRef(new Map<string, string>());
   const roleKeysRef = useRef(new Map<string, { role: string; key: string }>());
 
+  const canAddAgent = !space.closed && namespace.kind !== "personal";
+  const onAgentsTab = shownQuery.show === "agents";
   const showPhoneAddDock = Boolean(
     compact &&
     phone &&
     !space.closed &&
     namespace.kind !== "personal" &&
-    add &&
-    navigation.permissions?.has("write_content") &&
-    rows.length > 0 &&
-    !record,
+    !record &&
+    (onAgentsTab
+      ? canAddAgent
+      : add && navigation.permissions?.has("write_content") && rows.length > 0),
   );
 
   function clearConfirmationState() {
+    leavePreviewSeqRef.current += 1;
     confirmKeyRef.current = undefined;
+    lastReviewedRef.current = undefined;
+    pendingRecipientsRef.current = {};
+    writeUnresolvedRef.current = false;
+    setPreviewPending(false);
+    setPreviewError(undefined);
+    setPreviewReset(undefined);
     setConfirmPending(false);
     setConfirmError(undefined);
     setRemoval(undefined);
@@ -190,13 +217,84 @@ export function SpaceMembersClient({
 
   function handleAddress(next: MembersAddress) {
     setRecord(next.record);
-    setAgentOffsets(next.agentOffsets);
     changeQuery(queryPatchFromAddress(next, shownQuery));
+  }
+
+  async function refreshLeavePreview(
+    person: RosterPerson,
+    recipients: Readonly<Record<string, string>>,
+  ) {
+    const seq = ++leavePreviewSeqRef.current;
+    pendingRecipientsRef.current = recipients;
+    if (!writeUnresolvedRef.current) {
+      setConfirmError(undefined);
+    }
+    setPreviewPending(true);
+    setPreviewError(undefined);
+    const goals: Record<string, string> = {};
+    let requests: string | undefined;
+    for (const [key, value] of Object.entries(recipients)) {
+      if (key.startsWith("goal:") && value) {
+        goals[key.slice("goal:".length)] = value;
+      } else if (key === "requests" && value) {
+        requests = value;
+      }
+    }
+    try {
+      const answer = await leaveSpaceAction({
+        namespace: namespace.id,
+        space: space.id,
+        idempotencyKey: newIdempotencyKey(),
+        ...(Object.keys(goals).length > 0 ? { goals } : {}),
+        ...(requests ? { requests } : {}),
+      });
+      if (seq !== leavePreviewSeqRef.current) return;
+      if (answer.ok && answer.value.kind === "preview") {
+        const nextData = buildLeaveData(
+          t,
+          answer.value,
+          person,
+          rows,
+          {
+            label: (count) =>
+              t("web.spaceManage.leave.requestsPassingOn", { count }),
+            fallback: t("web.spaceManage.leave.requestsFallback"),
+          },
+          requests,
+        );
+        setRemoval(nextData);
+        lastReviewedRef.current = { data: nextData, recipients };
+        setPreviewPending(false);
+        setPreviewError(undefined);
+        return;
+      }
+      setPreviewPending(false);
+      setPreviewError(t("web.spaceManage.removeSomeone.previewRefreshFailed"));
+    } catch {
+      if (seq !== leavePreviewSeqRef.current) return;
+      setPreviewPending(false);
+      setPreviewError(t("web.spaceManage.removeSomeone.previewRefreshFailed"));
+    }
+  }
+
+  function restoreLeavePreview() {
+    leavePreviewSeqRef.current += 1;
+    setPreviewPending(false);
+    setPreviewError(undefined);
+    const last = lastReviewedRef.current;
+    if (!last) return;
+    setRemoval(last.data);
+    previewResetSeqRef.current += 1;
+    setPreviewReset({
+      id: previewResetSeqRef.current,
+      recipients: last.recipients,
+    });
   }
 
   async function openLeaveDialog(person: RosterPerson) {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
+    leavePreviewSeqRef.current += 1;
     confirmKeyRef.current = undefined;
     setConfirmPending(false);
     setConfirmError(undefined);
@@ -238,12 +336,11 @@ export function SpaceMembersClient({
           t("web.spaceManage.leave.requestsPassingOn", { count }),
         fallback: t("web.spaceManage.leave.requestsFallback"),
       });
-      leaveDefaultsRef.current = Object.fromEntries(
-        (data.requestGroups ?? []).map((group) => [
-          group.id,
-          group.defaultId ?? "",
-        ]),
-      );
+      lastReviewedRef.current = { data, recipients: {} };
+      pendingRecipientsRef.current = {};
+      setPreviewPending(false);
+      setPreviewError(undefined);
+      setPreviewReset(undefined);
       setRemoval(data);
       setDialog({ kind: "leave", id: person.id });
     } catch (error) {
@@ -587,11 +684,7 @@ export function SpaceMembersClient({
       for (const [key, value] of Object.entries(recipients)) {
         if (key.startsWith("goal:") && value) {
           goals[key.slice("goal:".length)] = value;
-        } else if (
-          key === "requests" &&
-          value &&
-          value !== leaveDefaultsRef.current.requests
-        ) {
+        } else if (key === "requests" && value) {
           requests = value;
         }
       }
@@ -620,21 +713,17 @@ export function SpaceMembersClient({
           return;
         }
         if (answer.code === "unavailable") {
+          writeUnresolvedRef.current = true;
           setConfirmError(
             refusalText(t, answer) ??
               t("web.spaceManage.leave.unavailable", { brand: t("brand") }),
           );
           return;
         }
+        writeUnresolvedRef.current = false;
         confirmKeyRef.current = undefined;
-        setConfirmError(undefined);
-        setRemoval((current) => ({
-          agents: current?.agents ?? [],
-          goals: current?.goals ?? [],
-          ...(current?.requestGroups
-            ? { requestGroups: current.requestGroups }
-            : {}),
-          refusal: memberActionRefusal(
+        setConfirmError(
+          memberActionRefusal(
             t,
             answer,
             t("web.spaceManage.leave.confirmError", { brand: t("brand") }),
@@ -643,12 +732,13 @@ export function SpaceMembersClient({
               spaceName: space.name,
             },
           ),
-        }));
+        );
       } catch (error) {
         if (isRedirect(error)) {
           redirecting = true;
           return;
         }
+        writeUnresolvedRef.current = true;
         setConfirmError(
           t("web.spaceManage.leave.unavailable", { brand: t("brand") }),
         );
@@ -702,11 +792,8 @@ export function SpaceMembersClient({
           return;
         }
         confirmKeyRef.current = undefined;
-        setConfirmError(undefined);
-        setRemoval({
-          agents: [],
-          goals: [],
-          refusal: memberActionRefusal(
+        setConfirmError(
+          memberActionRefusal(
             t,
             answer,
             t("web.spaceManage.membersClient.changeRoleError", {
@@ -719,7 +806,7 @@ export function SpaceMembersClient({
               agent: isAgent(person.id),
             },
           ),
-        });
+        );
         return;
       }
 
@@ -763,15 +850,8 @@ export function SpaceMembersClient({
         return;
       }
       confirmKeyRef.current = undefined;
-      setConfirmError(undefined);
-      setRemoval((current) => ({
-        agents: current?.agents ?? [],
-        goals: current?.goals ?? [],
-        ...(current?.requests ? { requests: current.requests } : {}),
-        ...(current?.requestGroups
-          ? { requestGroups: current.requestGroups }
-          : {}),
-        refusal: memberActionRefusal(
+      setConfirmError(
+        memberActionRefusal(
           t,
           answer,
           t("web.spaceManage.membersClient.removeError", { brand: t("brand") }),
@@ -781,7 +861,7 @@ export function SpaceMembersClient({
             spaceName: space.name,
           },
         ),
-      }));
+      );
     } catch (error) {
       if (isRedirect(error)) {
         keepPending = true;
@@ -856,7 +936,7 @@ export function SpaceMembersClient({
           : undefined
       }
       leaveId={leaveId}
-      visibility={space.visibility}
+      readerId={reader}
       organization={namespace.name}
       personal={
         namespace.kind === "personal" && reader
@@ -869,14 +949,21 @@ export function SpaceMembersClient({
       spaceMembersEnd={spaceMembersEnd}
       workspaceDock={showPhoneAddDock}
       rows={rows}
-      address={membersAddress(shownQuery, { record, agentOffsets })}
+      waiting={waiting}
+      waitingInbox={waitingInbox}
+      waitingIncomplete={waitingIncomplete}
+      address={membersAddress(shownQuery, { record })}
       dialog={targetGoneRefusal ? undefined : dialog}
       removal={removal}
       add={add}
+      onAddAgent={canAddAgent ? join.open : undefined}
       receipt={receipt}
       refusal={refusal ?? targetGoneRefusal}
       confirmPending={confirmPending}
       confirmError={confirmError}
+      previewPending={previewPending}
+      previewError={previewError}
+      previewReset={previewReset}
       onAddress={handleAddress}
       onDialog={handleDialog}
       onRole={(target, role) => {
@@ -888,6 +975,15 @@ export function SpaceMembersClient({
       onChange={(change, recipients) => {
         void handleConfirmChange(change, recipients);
       }}
+      onRefreshPreview={(recipients) => {
+        const self = rows.find((entry) => entry.id === leaveId && !entry.left);
+        if (self) void refreshLeavePreview(self, recipients);
+      }}
+      onRetryPreview={() => {
+        const self = rows.find((entry) => entry.id === leaveId && !entry.left);
+        if (self) void refreshLeavePreview(self, pendingRecipientsRef.current);
+      }}
+      onRestorePreview={restoreLeavePreview}
       onDecideJoin={noop}
       onAnswer={noop}
       onRetry={refresh}
@@ -905,8 +1001,15 @@ export function SpaceMembersClient({
       {showPhoneAddDock && (
         <PhoneWorkspaceFooter>
           <MembersAddDock
+            agent={onAgentsTab}
+            label={
+              onAgentsTab
+                ? t("web.spaceManage.members.addAgent")
+                : t("web.spaceManage.members.addPeople")
+            }
             onAdd={() => {
-              handleDialog({ kind: "add" });
+              if (onAgentsTab) join.open();
+              else handleDialog({ kind: "add" });
             }}
           />
         </PhoneWorkspaceFooter>

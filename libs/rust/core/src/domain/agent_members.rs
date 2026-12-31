@@ -41,13 +41,9 @@ use crate::repository::{
 use crate::{
     ActorChannel, AgentIdentity, ApprovalValue, CallContext, CallTarget, Caller, CallerError,
     HeldJoin, HostTarget, LibrarySettings, LibraryState, MEMBER_JOINED, RequestForm, RouteAsk,
-    SHORT_LINKS_SURFACE, SpaceAccessError, SpaceIdentity, SpaceInputError, SpaceRole, Write,
-    WriteOperation, fold_letters, lock_tenant_for_write, messages, person_by_id, read_role,
-    require_live_tenant,
+    SHORT_LINKS_SURFACE, SpaceAccessError, SpaceIdentity, SpaceRole, Write, WriteOperation,
+    fold_letters, lock_tenant_for_write, messages, person_by_id, read_role, require_live_tenant,
 };
-
-/// Longest agent name, in characters.
-pub const AGENT_NAME_MAX_CHARS: usize = 100;
 
 #[derive(Debug, Error)]
 pub enum AgentMembershipError {
@@ -535,7 +531,6 @@ pub async fn admit_named_agent(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
-    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     check_join_target(write, caller, &input.code, &input.agent.name, None).await?;
     let found = space_for_join(write.transaction(), caller, &input.code, &input.agent.name).await?;
     let agent = require_stored_id(&input.agent.id)?;
@@ -624,20 +619,6 @@ async fn finish_new_admission(
         format!("{name} was added to {shown} as {}.", role.label())
     });
     Ok(admitted)
-}
-
-pub(super) fn check_agent_name(name: &str) -> Result<(), SpaceInputError> {
-    if name.chars().count() > AGENT_NAME_MAX_CHARS {
-        let field = "agent_name";
-        return Err(SpaceInputError::TooManyChars(
-            field,
-            crate::OverLimit {
-                actual: name.chars().count(),
-                limit: AGENT_NAME_MAX_CHARS,
-            },
-        ));
-    }
-    Ok(())
 }
 
 async fn add_joining_sponsor(
@@ -811,7 +792,6 @@ pub async fn rename_agent_memberships(
     caller: &Caller,
     input: AgentAdmissionInput,
 ) -> Result<AgentAdmission, AgentMembershipError> {
-    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     let transaction = write.transaction();
     lock_tenant_for_write(transaction, &caller.tenant_id)
         .await
@@ -913,6 +893,7 @@ async fn lock_rename_memberships(
     Ok(member_ids)
 }
 
+/// Owners and Admins decide pending joins (including returns after removal); the assigned lead keeps waits and notices, and Host approvals are independent with at most one OK per person.
 pub async fn decide_agent_join(
     state: &LibraryState,
     caller: &Caller,
@@ -2118,6 +2099,7 @@ fn build_host_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: None,
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
@@ -2150,6 +2132,8 @@ fn build_host_request_model(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         prompt: Some(format!("Allow {} to join", identity.name)),
         why: None,
         meanwhile: None,
@@ -2341,6 +2325,7 @@ fn join_request_model(
         from_task_id: None,
         open_task_id: None,
         goal_id: None,
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
@@ -2373,6 +2358,8 @@ fn join_request_model(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         prompt: None,
         why: None,
         meanwhile: None,
@@ -2962,6 +2949,8 @@ async fn save_agent_membership(
             returning.map_or_else(|| role.as_str().into(), |member| member.own_role.clone())
         ),
         through_reach: Set(false),
+        lowered_role: Set(None),
+        lowered_at: Set(None),
         state: Set(state.into()),
         created_at: Set(existing.as_ref().map_or(now, |member| member.created_at)),
         updated_at: Set(now),

@@ -11,13 +11,24 @@ pub struct Model {
     pub request_id: Uuid,
     pub from_person_id: Option<Uuid>,
     pub to_person_id: Option<Uuid>,
+    pub by_person_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub cause: String,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub reason: Option<String>,
     pub created_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::ByPersonId)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson3,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::FromPersonId)",

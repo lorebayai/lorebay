@@ -1,3 +1,4 @@
+use crate::{OverLimit, TaskTextError};
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
@@ -14,7 +15,6 @@ use uuid::Uuid;
 
 use super::CallerError;
 use super::TaskKeyword;
-use super::agent_members::check_agent_name;
 use super::agent_space_access::ended_host_join;
 use super::agent_waiting::{SESSION_START_OPERATION, session_start_space_allowed};
 use super::id::primary_key;
@@ -45,15 +45,13 @@ use crate::repository::{
 use crate::{
     CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
     MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject, fold_letters, folded_words,
-    lock_tenant_for_space_state, messages, read_memberships, slug_from_name, space_of_target,
+    TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject, check_changed, check_length,
+    fold_letters, folded_words, lock_tenant_for_space_state, messages, read_memberships,
+    slug_from_name, space_of_target,
 };
 
 mod discovery;
 pub use discovery::*;
-
-pub const SPACE_NAME_MAX_CHARS: usize = 100;
-pub const SPACE_ABOUT_MAX_CHARS: usize = 120;
 
 #[derive(Debug, Error)]
 #[error("{}", self.message().english())]
@@ -75,6 +73,8 @@ pub enum SpaceError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
+    #[error("{}", self.message().english())]
+    KeywordTooLong(OverLimit),
     NameChanged {
         name: String,
     },
@@ -90,6 +90,7 @@ pub enum SpaceError {
 impl SpaceError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::KeywordTooLong(_) => "request.invalid_query",
             Self::Access(error) => error.code(),
             Self::ArchiveConfirm(_) | Self::DeleteConfirm(_) => "validation.failed",
             Self::Caller(error) => error.code(),
@@ -107,6 +108,7 @@ impl SpaceError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
         match self {
+            Self::KeywordTooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::Access(error) => error.message(),
             Self::ArchiveConfirm(_) => {
                 message!(messages, "core-validation-failed-space-archive-confirm")
@@ -858,7 +860,6 @@ impl SpaceChanges {
         if let Some(Some(about)) = &mut about {
             TextSanitizer::new().clean(about, "about");
             validate_required("about", about)?;
-            validate_length("about", about, SPACE_ABOUT_MAX_CHARS)?;
         }
         if agent_role
             .is_some_and(|role| !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer))
@@ -979,6 +980,8 @@ pub(crate) async fn create_begun_space(
     input: NewSpace,
     space_id: Uuid,
 ) -> Result<(AuthorizedSpace, space_person::Model, SpaceReference), SpaceError> {
+    check_length(&input.name, write.state().settings().core.texts.name)
+        .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
     let caller_person = PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -1346,6 +1349,15 @@ pub async fn change_space(
         .begin_operation(caller, WriteOperation::ChangeSpace, CallTarget::Space(slug))
         .await??;
     let locked = lock_space_for_change(write, caller, slug, &changes).await?;
+    let texts = &write.state().settings().core.texts;
+    if let Some(name) = changes.name.as_deref() {
+        check_changed(name, Some(&locked.space.name), texts.name)
+            .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
+    }
+    if let Some(Some(about)) = &changes.about {
+        check_changed(about, locked.space.about.as_deref(), texts.about)
+            .map_err(|over| SpaceInputError::TooManyChars("about", over))?;
+    }
     let caller_person = person_for(write.handle(), caller).await?;
     let updated = apply_space_changes(write, caller, locked, changes).await?;
     build_space(
@@ -1801,6 +1813,7 @@ async fn insert_space(
             next_knowledge_number: Set(1),
             next_agent_file_number: Set(1),
             next_person_request_number: Set(1),
+            next_suggestion_number: Set(1),
             next_decision_number: Set(1),
             created_at: Set(stored_time(now)?),
             updated_at: Set(stored_time(now)?),
@@ -1928,30 +1941,13 @@ fn clean_space_name(name: &mut String) -> Result<(), SpaceInputError> {
     if !name.chars().any(|c| !is_unseen(c) && is_visible(c)) {
         return Err(SpaceInputError::Empty("name"));
     }
-    validate_length("name", name, SPACE_NAME_MAX_CHARS)
+    Ok(())
 }
 
 fn validate_required(field: &'static str, value: &str) -> Result<(), SpaceInputError> {
     super::reject_nul(value, || SpaceInputError::NulByte(field))?;
     if value.trim().is_empty() {
         return Err(SpaceInputError::Empty(field));
-    }
-    Ok(())
-}
-
-fn validate_length(
-    field: &'static str,
-    value: &str,
-    max_chars: usize,
-) -> Result<(), SpaceInputError> {
-    if value.chars().count() > max_chars {
-        return Err(SpaceInputError::TooManyChars(
-            field,
-            crate::OverLimit {
-                actual: value.chars().count(),
-                limit: max_chars,
-            },
-        ));
     }
     Ok(())
 }
@@ -2080,6 +2076,8 @@ pub async fn begin_agent_space(
     write
         .begin_space_for_agent(caller, input.visibility)
         .await?;
+    check_length(&input.name, write.state().settings().core.texts.name)
+        .map_err(|over| SpaceInputError::TooManyChars("name", over))?;
     PersonRepository::builder()
         .connection(write.transaction())
         .build()
@@ -2097,7 +2095,6 @@ pub async fn create_begun_agent_space(
     new_agent: bool,
 ) -> Result<CreatedAgentSpace, SpaceError> {
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    check_agent_name(&agent.name)?;
     // Creating a space joins it, and the write above is authorized as the sponsor alone.
     if let Some(error @ SpaceAccessError::AgentJoinWithdrawn { .. }) = Box::pin(ended_host_join(
         (write.transaction(), write.handle().catalogs()),
@@ -2116,7 +2113,13 @@ pub async fn create_begun_agent_space(
     write
         .ask_created_space_join(caller, &target, (&agent.name, new_agent))
         .await?;
-    write.charge_agent_write(&agent.id, &agent.name).await??;
+    let owner = (
+        require_stored_id(&caller.tenant_id)?,
+        require_stored_id(caller.person_id())?,
+    );
+    write
+        .charge_agent_write(owner, &agent.id, &agent.name)
+        .await??;
     let (authorized, caller_person, _) = create_begun_space(write, caller, input, space_id).await?;
     super::agent_members::admit_created_agent(write, caller, authorized.space.clone())
         .await
@@ -2177,50 +2180,59 @@ fn repeat_roles(
     use WriteOperation::{
         AcceptTask, AddAccountEvent, AddCheckpoint, AddComment, AddExportContents, AddFileTexts,
         AddHomeOpen, AddMember, AddPerson, AddPin, AddRenditions, AddRequestReminders, AddRun,
-        AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal, ApproveRequest,
-        ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, BindGoal, CancelTask,
-        ChangeAccountStop, ChangeAppearance, ChangeConnectTool, ChangeHomeLayout, ChangeHomePins,
-        ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
+        AddressSuggestion, AnswerRequest, ApprovePersonRequest, ApprovePersonalContextProposal,
+        ApproveRequest, ArchiveSpace, AskApproval, AskQuestion, BindAgentSession, BindGoal,
+        CancelTask, ChangeAccountStop, ChangeAppearance, ChangeConnectTool, ChangeHomeLayout,
+        ChangeHomePins, ChangeHomeTemplate, ChangeKnowledgeEntry, ChangeLapsedClaims, ChangeMember,
         ChangeNotificationSettings, ChangePassword, ChangePerson, ChangePersonGrants,
         ChangeProfile, ChangeQuietFlags, ChangeSession, ChangeSpace, ChangeSpaceHold,
         ChangeSpaceLayout, ChangeSpaceRoleCap, ChangeSpaceTemplate, ChangeTask, ChangeTenant,
-        ChangeViewChoice, ClaimTask, CompleteAgentFile, CreateAccount, CreateAgentSignIn,
-        CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout, CreateKnowledgeEntry,
-        CreateSession, CreateSetupLink, CreateSpace, CreateStepUp, CreateTask, CreateTenant,
-        CreateToken, DeclineAgent, DeclinePersonalContextProposal, DeclineRequest, DeclineTask,
-        DeleteAccount, DeleteCliSignIn, DeleteComment, DeleteExpiredAccountLinks,
-        DeleteExpiredAuthorizationCodes, DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs,
-        DeleteExpiredSignIns, DeleteFile, DeleteKnowledgeEntry, DeletePersonalContext,
-        DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask,
-        DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge,
-        DismissSetupCard, EditComment, EndAbandonedStores, EraseKnowledge, FinishTask,
+        ChangeViewChoice, ClaimTask, CompleteAgentFile, CorrectSuggestion, CreateAccount,
+        CreateAgentSignIn, CreateCliSignIn, CreateConfirmLink, CreateExport, CreateHomeLayout,
+        CreateKnowledgeEntry, CreateSession, CreateSetupLink, CreateSpace, CreateStepUp,
+        CreateTask, CreateTenant, CreateToken, DeclineAgent, DeclinePersonalContextProposal,
+        DeclineRequest, DeclineSuggestion, DeclineTask, DeleteAccount, DeleteCliSignIn,
+        DeleteComment, DeleteExpiredAccountLinks, DeleteExpiredAuthorizationCodes,
+        DeleteExpiredDeviceSignInRequests, DeleteExpiredHandOffs, DeleteExpiredSignIns, DeleteFile,
+        DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
+        DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
+        DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
+        EditComment, EndAbandonedStores, EraseKnowledge, FinishTask, HandOffRequest,
         HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
         LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
         NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, RecordKnowledgeReads, RecordRequestPickup,
-        RecordSpaceContextDelivery, RecordStepUpOpener, RefuseAgentFile, RegisterAgentFile,
-        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember,
-        RemovePerson, RemovePin, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout,
-        ReturnTask, ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports,
-        RevokeToken, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, UpToDateKnowledge, VerifyTask,
-        WithdrawPersonRequest, WithdrawRequest,
+        ProposePersonalContext, PursueGoal, ReadBackSuggestion, RecordKeyOutcome,
+        RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
+        RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
+        ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
+        ReportFile, RestoreFile, RestoreHomeLayout, RestoreSpace, RestoreSpaceLayout, ReturnTask,
+        ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports, RevokeToken,
+        RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
+        StartTask, SubmitPersonRequest, SuggestGoal, SuggestTask, UpToDateKnowledge, VerifyTask,
+        WithdrawPersonRequest, WithdrawReport, WithdrawRequest, WithdrawSuggestion,
     };
     match operation {
-        WriteOperation::ChangeGoal
+        WriteOperation::MakeGoalStanding
+        | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
         | WriteOperation::DropGoal
         | WriteOperation::ReopenGoal => Ok(RepeatAccess::GoalOwner),
         WriteOperation::ApproveGoal
         | WriteOperation::DeclineGoal
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AckGoal
+        | WriteOperation::AnswerGoal
+        | WriteOperation::AcceptGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::NotYetGoal => Ok(RepeatAccess::GoalDecision),
         WriteOperation::AddFinding
+        | WriteOperation::BlockGoal
         | WriteOperation::AddRound
         | WriteOperation::AddGoalUpdate
         | WriteOperation::AddSpendReport
         | WriteOperation::RevisePlan
         | WriteOperation::ChangeGoalHealth
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::JoinGoal
         | PursueGoal
         | BindGoal
@@ -2248,9 +2260,13 @@ fn repeat_roles(
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
-        AddComment
+        CorrectSuggestion
+        | SuggestGoal
+        | SuggestTask
+        | AddComment
         | DismissKnowledge
         | ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | CreateKnowledgeEntry
         | CreateSpace
         | DeclineAgent
@@ -2287,7 +2303,7 @@ fn repeat_roles(
         | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice
         | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout
         | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard
-        | DismissSetupCard => {
+        | DismissSetupCard | ReportFile | WithdrawReport => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
@@ -2301,7 +2317,8 @@ fn repeat_roles(
             Ok(RepeatAccess::Leave)
         }
         // An approval's own change can leave its approver a Viewer, who still reads its outcome.
-        ApproveRequest | WithdrawRequest => Ok(RepeatAccess::Roles(READ_ROLES)),
+        ApproveRequest | WithdrawRequest | WithdrawSuggestion | ReadBackSuggestion
+        | AddressSuggestion | DeclineSuggestion => Ok(RepeatAccess::Roles(READ_ROLES)),
         ApprovePersonalContextProposal => Ok(RepeatAccess::PersonalContext(
             PersonalContextAction::ApproveProposal,
         )),
@@ -2370,6 +2387,9 @@ fn repeat_roles(
         | JoinSpace
         | MarkUnusedAgentSignIn
         | PassPersonRequest
+        | HandOffRequest
+        | RecordKeyOutcome
+        | RecordSuggestionPickup
         | RecordRequestPickup
         | MarkRequestOpened
         | RecordSpaceContextDelivery

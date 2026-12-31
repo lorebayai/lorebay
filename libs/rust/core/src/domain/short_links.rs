@@ -29,8 +29,8 @@ use crate::members::person_join_target;
 use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::{
-    AgentFileRepository, GoalRepository, KnowledgeRepository, PersonRequestRepository,
-    ShortLinkRepository, SpaceRepository, TaskRepository,
+    AgentFileRepository, GoalRepository, KnowledgeRepository, KnowledgeVersionRepository,
+    PersonRequestRepository, ShortLinkRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     CallContext, CallOperation, CallTarget, Caller, FoundSpace, LibrarySettings, LibraryState,
@@ -58,6 +58,7 @@ pub enum LinkKind {
     Request,
     Space,
     StepUpHandOff,
+    Suggestion,
     Task,
 }
 
@@ -85,6 +86,13 @@ pub enum FoundLink {
         tenant_id: String,
     },
     StepUpHandOff,
+    Suggestion {
+        tenant_id: String,
+        space_id: String,
+        id: String,
+        task_id: Option<String>,
+        goal_id: Option<String>,
+    },
     Task {
         tenant_id: String,
         space_id: String,
@@ -234,6 +242,7 @@ async fn find_item_link<C: ConnectionTrait>(
     token: &str,
 ) -> Result<Option<FoundLink>, DbErr> {
     match kind {
+        "n" => find_suggestion_link(connection, token).await,
         "f" => Ok(AgentFileRepository::builder()
             .connection(connection)
             .build()
@@ -266,6 +275,49 @@ async fn find_item_link<C: ConnectionTrait>(
             })),
         _ => Ok(None),
     }
+}
+
+async fn find_suggestion_link<C: ConnectionTrait>(
+    connection: &C,
+    token: &str,
+) -> Result<Option<FoundLink>, DbErr> {
+    let Some(row) = crate::repository::MemberSuggestionRepository::builder()
+        .connection(connection)
+        .build()
+        .by_link_token(token)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if let Some(task_id) = row.task_id {
+        let task = TaskRepository::builder()
+            .connection(connection)
+            .build()
+            .by_id(&task_id.to_string())
+            .await?;
+        return Ok(task.map(|task| FoundLink::Suggestion {
+            tenant_id: row.tenant_id.to_string(),
+            space_id: row.space_id.to_string(),
+            id: row.id.to_string(),
+            task_id: Some(encode_task_id(task.random_id)),
+            goal_id: None,
+        }));
+    }
+    if let Some(goal_id) = row.goal_id {
+        let goal = GoalRepository::builder()
+            .connection(connection)
+            .build()
+            .by_id(&goal_id.to_string())
+            .await?;
+        return Ok(goal.map(|goal| FoundLink::Suggestion {
+            tenant_id: row.tenant_id.to_string(),
+            space_id: row.space_id.to_string(),
+            id: row.id.to_string(),
+            task_id: None,
+            goal_id: Some(goal.id.to_string()),
+        }));
+    }
+    Ok(None)
 }
 
 pub fn short_link_address(web_base: &str, kind: LinkKind, token: &str) -> String {
@@ -345,43 +397,27 @@ pub async fn read_item_link(
     token: &str,
     version: Option<i64>,
 ) -> Result<Value, LinkReadError> {
-    let settings = state.settings();
-    let web = &settings.web_base;
     match found {
+        FoundLink::Suggestion {
+            space_id,
+            id,
+            task_id,
+            goal_id,
+            ..
+        } => {
+            read_suggestion_link(
+                state,
+                reader,
+                token,
+                (space_id, id, task_id.as_deref(), goal_id.as_deref()),
+            )
+            .await
+        }
         FoundLink::Task { space_id, id, .. } => {
-            let read = read_task_by_id(state, reader, id, None)
-                .await
-                .map_err(|error| link_read_error(error.code(), error.into()))?;
-            let space = read_item_space(state, reader, space_id).await?;
-            let link = short_link(settings, LinkKind::Task, token);
-            Ok(task_link_value(
-                web,
-                &space.namespace,
-                &read,
-                link.as_deref(),
-            ))
+            read_task_link(state, reader, token, (space_id, id)).await
         }
         FoundLink::File { space_id, id, .. } => {
-            let at = FileAt::builder()
-                .space(space_id.as_str())
-                .file(id.as_str())
-                .build();
-            let (detail, not_kept) = read_linked_file(state, reader, at, version)
-                .await
-                .map_err(|error| link_read_error(error.code(), error.into()))?;
-            let FileDetailBody::Live(detail) = detail else {
-                return Err(LinkReadError::NotFound);
-            };
-            let space = read_item_space(state, reader, space_id).await?;
-            let link = short_link(settings, LinkKind::File, token);
-            let task_key = detail.task.as_ref().map(|task| task.key.as_str());
-            file_link_value(
-                web,
-                (&space.namespace, &detail.space),
-                (&detail.file.file, task_key),
-                (&detail.versions, version, not_kept),
-                link.as_deref(),
-            )
+            read_file_link(state, reader, token, (space_id, id), version).await
         }
         FoundLink::Knowledge { space_id, id, .. } => {
             let entry = read_knowledge_entry_by_id(state, reader, id)
@@ -390,16 +426,7 @@ pub async fn read_item_link(
             if reader.is_agent() && entry.removed.is_some() {
                 return Err(LinkReadError::NotFound);
             }
-            let kept = version.is_none_or(|requested| knowledge_version_kept(&entry, requested));
-            let space = read_item_space(state, reader, space_id).await?;
-            let link = short_link(settings, LinkKind::Knowledge, token);
-            knowledge_link_value(
-                web,
-                &space.namespace,
-                &entry,
-                (version, kept),
-                link.as_deref(),
-            )
+            knowledge_read_value(state, reader, (space_id, &entry), (token, version)).await
         }
         _ => Err(LinkReadError::NotFound),
     }
@@ -484,9 +511,36 @@ pub fn file_link_value(
     Ok(body)
 }
 
-/// Requires a positive requested number; versions are consecutive from one.
-pub fn knowledge_version_kept(entry: &KnowledgeEntry, requested: i64) -> bool {
-    entry.version.is_some_and(|latest| requested <= latest)
+/// Checks whether a requested version still holds text or the entry's removal.
+pub async fn knowledge_version_kept(
+    state: &LibraryState,
+    caller: &Caller,
+    entry: &KnowledgeEntry,
+    requested: Option<i64>,
+) -> Result<bool, KnowledgeError> {
+    let Some(requested) = requested else {
+        return Ok(true);
+    };
+    if requested < 1 {
+        return Ok(false);
+    }
+    let space = entry.space.as_ref().ok_or(KnowledgeError::NotFound)?;
+    state
+        .run_read(
+            caller,
+            "get_knowledge",
+            CallTarget::Space(&space.id),
+            async |handle| {
+                check_space(OperationAccess::Read(handle), caller, &space.id, READ_ROLES).await?;
+                let row = KnowledgeVersionRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .find_by_number(&entry.id, requested)
+                    .await?;
+                Ok(row.is_some_and(|row| row.erased_at.is_none()))
+            },
+        )
+        .await
 }
 
 pub(super) fn knowledge_version_not_kept_notice(requested: i64, current: i64) -> Message {
@@ -726,6 +780,11 @@ pub async fn resolve_short_link(
                 .await
                 .map_err(|error| link_read_error(error.code(), error.into()))?;
             Ok(request_link_json(web, token, link))
+        }
+        Some(item @ FoundLink::Suggestion { tenant_id, .. })
+            if expected_kind == "n" && tenant_id == &caller.tenant_id =>
+        {
+            read_item_link(state, caller, item, token, version).await
         }
         Some(item @ FoundLink::Task { tenant_id, .. })
             if expected_kind == "t" && tenant_id == &caller.tenant_id =>
@@ -989,7 +1048,11 @@ async fn read_file_or_miss(
         | Err(AgentFileError::Access(
             TaskAccessError::NotFound | TaskAccessError::Space(SpaceAccessError::NotFound),
         )) => {
-            return Ok(ReadOutcome::NotMember(space_id.to_owned()));
+            return if file_can_offer_join(state, reader, id).await? {
+                Ok(ReadOutcome::NotMember(space_id.to_owned()))
+            } else {
+                Ok(ReadOutcome::NotFound)
+            };
         }
         Err(error) if error.code() == SERVER_INTERNAL.code => {
             return Err(LinkReadError::Internal(error.into()));
@@ -1007,6 +1070,28 @@ async fn read_file_or_miss(
         link.as_deref(),
     )?;
     Ok(ReadOutcome::Found(value))
+}
+
+async fn file_can_offer_join(
+    state: &LibraryState,
+    reader: &Caller,
+    id: &str,
+) -> Result<bool, LinkReadError> {
+    let (Some(tenant), Some(id)) = (stored_id(&reader.tenant_id), stored_id(id)) else {
+        return Ok(false);
+    };
+    Ok(state
+        .run_server_read(async |handle| {
+            let files = AgentFileRepository::builder()
+                .connection(handle.transaction())
+                .build();
+            let mut rows = files.in_tenant(tenant, &[id]).await?;
+            let Some(file) = rows.pop() else {
+                return Ok::<_, anyhow::Error>(false);
+            };
+            Ok(file.knowledge_id.is_none() || files.attachment_readable(&file, None).await?)
+        })
+        .await?)
 }
 
 async fn read_knowledge_or_miss(
@@ -1028,16 +1113,7 @@ async fn read_knowledge_or_miss(
         }
         Err(_) => return Ok(ReadOutcome::NotFound),
     };
-    let kept = version.is_none_or(|requested| knowledge_version_kept(&entry, requested));
-    let space = read_item_space(state, reader, space_id).await?;
-    let link = short_link(state.settings(), LinkKind::Knowledge, token);
-    let value = knowledge_link_value(
-        &state.settings().web_base,
-        &space.namespace,
-        &entry,
-        (version, kept),
-        link.as_deref(),
-    )?;
+    let value = knowledge_read_value(state, reader, (space_id, &entry), (token, version)).await?;
     Ok(ReadOutcome::Found(value))
 }
 
@@ -1218,6 +1294,7 @@ impl FoundLink {
                 | (Self::Request { .. }, LinkKind::Request)
                 | (Self::Space { .. }, LinkKind::Space)
                 | (Self::StepUpHandOff, LinkKind::StepUpHandOff)
+                | (Self::Suggestion { .. }, LinkKind::Suggestion)
                 | (Self::Task { .. }, LinkKind::Task)
         )
     }
@@ -1229,6 +1306,7 @@ impl FoundLink {
             | Self::Goal { tenant_id, .. }
             | Self::Knowledge { tenant_id, .. }
             | Self::Request { tenant_id, .. }
+            | Self::Suggestion { tenant_id, .. }
             | Self::Space { tenant_id }
             | Self::Task { tenant_id, .. } => Some(tenant_id.as_str()),
         }
@@ -1244,6 +1322,7 @@ impl LinkKind {
             "k" => Some(Self::Knowledge),
             "r" => Some(Self::Request),
             "s" => Some(Self::Space),
+            "n" => Some(Self::Suggestion),
             "u" => Some(Self::StepUpHandOff),
             "t" => Some(Self::Task),
             _ => None,
@@ -1258,8 +1337,133 @@ impl LinkKind {
             Self::Knowledge => "k",
             Self::Request => "r",
             Self::Space => "s",
+            Self::Suggestion => "n",
             Self::StepUpHandOff => "u",
             Self::Task => "t",
         }
     }
+}
+
+async fn read_file_link(
+    state: &LibraryState,
+    reader: &Caller,
+    token: &str,
+    (space_id, id): (&str, &str),
+    version: Option<i64>,
+) -> Result<Value, LinkReadError> {
+    let at = FileAt::builder().space(space_id).file(id).build();
+    let (detail, not_kept) = read_linked_file(state, reader, at, version)
+        .await
+        .map_err(|error| link_read_error(error.code(), error.into()))?;
+    let FileDetailBody::Live(detail) = detail else {
+        return Err(LinkReadError::NotFound);
+    };
+    let space = read_item_space(state, reader, space_id).await?;
+    let link = short_link(state.settings(), LinkKind::File, token);
+    let task_key = detail.task.as_ref().map(|task| task.key.as_str());
+    file_link_value(
+        &state.settings().web_base,
+        (&space.namespace, &detail.space),
+        (&detail.file.file, task_key),
+        (&detail.versions, version, not_kept),
+        link.as_deref(),
+    )
+}
+
+async fn knowledge_read_value(
+    state: &LibraryState,
+    reader: &Caller,
+    (space_id, entry): (&str, &KnowledgeEntry),
+    (token, version): (&str, Option<i64>),
+) -> Result<Value, LinkReadError> {
+    let kept = knowledge_version_kept(state, reader, entry, version)
+        .await
+        .map_err(|error| link_read_error(error.code(), error.into()))?;
+    let space = read_item_space(state, reader, space_id).await?;
+    let link = short_link(state.settings(), LinkKind::Knowledge, token);
+    knowledge_link_value(
+        &state.settings().web_base,
+        &space.namespace,
+        entry,
+        (version, kept),
+        link.as_deref(),
+    )
+}
+
+async fn read_suggestion_link(
+    state: &LibraryState,
+    reader: &Caller,
+    token: &str,
+    (space_id, id, task_id, goal_id): (&str, &str, Option<&str>, Option<&str>),
+) -> Result<Value, LinkReadError> {
+    if let Some(task_id) = task_id {
+        let read = read_task_by_id(state, reader, task_id, None)
+            .await
+            .map_err(|error| link_read_error(error.code(), error.into()))?;
+        let suggestion = read
+            .suggestions
+            .iter()
+            .filter_map(super::RequestRead::full)
+            .find(|row| row.id == id)
+            .ok_or(LinkReadError::NotFound)?;
+        let space = read_item_space(state, reader, space_id).await?;
+        let address = format!(
+            "{}/tasks/{}#{}",
+            space_address(
+                &state.settings().web_base,
+                &space.namespace.slug,
+                &read.space.slug
+            ),
+            read.task.key,
+            suggestion.key
+        );
+        return Ok(
+            json!({ "kind": "suggestion", "id": suggestion.id, "key": suggestion.key, "short_link": short_link(state.settings(), LinkKind::Suggestion, token), "namespace": space.namespace, "space": item_space_json(&read.space), "target": { "kind": "task", "task_id": read.task.task_id.expose(), "key": read.task.key }, "address": address, "notice": null }),
+        );
+    }
+    if let Some(goal_id) = goal_id {
+        let read = get_goal_by_id(state, reader, goal_id, None)
+            .await
+            .map_err(goal_link_error)?;
+        let suggestion = read
+            .suggestions
+            .iter()
+            .filter_map(super::RequestRead::full)
+            .find(|row| row.id == id)
+            .ok_or(LinkReadError::NotFound)?;
+        let space = read_item_space(state, reader, space_id).await?;
+        let address = format!(
+            "{}/goals/{}#{}",
+            space_address(
+                &state.settings().web_base,
+                &space.namespace.slug,
+                &read.goal.space.slug
+            ),
+            read.goal.key,
+            suggestion.key
+        );
+        return Ok(
+            json!({ "kind": "suggestion", "id": suggestion.id, "key": suggestion.key, "short_link": short_link(state.settings(), LinkKind::Suggestion, token), "namespace": space.namespace, "space": {"id": space.id, "slug": space.slug, "name": space.name}, "target": { "kind": "goal", "goal_id": read.goal.id, "key": read.goal.key }, "address": address, "notice": null }),
+        );
+    }
+    Err(LinkReadError::NotFound)
+}
+
+async fn read_task_link(
+    state: &LibraryState,
+    reader: &Caller,
+    token: &str,
+    (space_id, id): (&str, &str),
+) -> Result<Value, LinkReadError> {
+    let read = read_task_by_id(state, reader, id, None)
+        .await
+        .map_err(|error| link_read_error(error.code(), error.into()))?;
+    let space = read_item_space(state, reader, space_id).await?;
+    let link = short_link(state.settings(), LinkKind::Task, token);
+    Ok(task_link_value(
+        &state.settings().web_base,
+        &space.namespace,
+        &read,
+        link.as_deref(),
+    ))
 }

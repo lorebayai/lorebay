@@ -7,15 +7,16 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Datelike, SecondsFormat};
 use lorebay_core::{
-    CallerError, PersonError, Refusal, ServerWordPlace, ServerWords, ServerWordsInput, TenantError,
+    CallerError, OverLimit, PersonError, Refusal, ServerWordPlace, ServerWords, ServerWordsInput,
+    TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::{
     AUTH_UNAUTHORIZED, ApiJson, ApiTime, CALLER_BROWSER_ONLY, IDEMPOTENCY_IN_PROGRESS,
-    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IdempotencyError, NOT_FOUND_GENERIC,
-    ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED, browser_only_detail,
-    feature_unsupported, invalid_cursor, invalid_limit, prepend_problem_notice, server_internal,
-    server_timeout, validation_failed,
+    IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_NOT_RECORDED, IdempotencyError,
+    NOT_FOUND_GENERIC, ProblemNotice, ProblemResponse, SESSION_FRESH_SIGN_IN_REQUIRED,
+    browser_only_detail, feature_unsupported, invalid_cursor, invalid_limit,
+    prepend_problem_notice, server_internal, server_timeout, validation_failed,
 };
 use lorebay_messages::{Message, TimeStyle, Value as MessageValue, ceil_minute, message};
 use lorebay_problem::{ErrorCode, ExitCodes, InvalidField, PROBLEM_JSON, Problem, ProblemMembers};
@@ -33,7 +34,6 @@ use crate::domain::device_sign_in::DeviceError;
 use crate::domain::email_change::EmailChangeError;
 use crate::domain::password_change::PasswordChangeError;
 use crate::domain::person_sign_in::LoginError;
-use crate::domain::profile::MAX_NAME_CHARS;
 use crate::domain::session::SessionError;
 use crate::{AuthState, InboundError, messages};
 
@@ -55,6 +55,10 @@ impl AuthProblem {
 
     pub fn into_problem(self) -> Problem {
         self.inner.problem
+    }
+
+    pub(crate) fn problem(&self) -> &Problem {
+        &self.inner.problem
     }
 
     pub(crate) fn with_departure(mut self, sentence: &str) -> Self {
@@ -443,7 +447,7 @@ impl From<AuthorizationError> for AuthProblem {
             AuthorizationError::Tenant(error) => error.into(),
             AuthorizationError::Unauthorized => Self::unauthorized(),
             AuthorizationError::Caller(error) => error.into(),
-            AuthorizationError::AgentNameTooLong => {
+            AuthorizationError::AgentNameTooLong(_) => {
                 field_problem("agent_name", "too_long", error.message()).into()
             }
             AuthorizationError::Idempotency(error) => idempotency_problem(error),
@@ -645,6 +649,9 @@ pub(crate) fn person_problem(error: PersonError) -> ProblemResponse {
             field_problem(field, "invalid", detail).into()
         }
         PersonError::InvalidName => field_problem("name", "invalid", error.message()).into(),
+        PersonError::NameTooLong(over) => {
+            field_problem("name", "invalid", name_too_long_message(over)).into()
+        }
         PersonError::InvalidPageSize(error) => invalid_limit(error.largest),
         PersonError::UsernameTaken => Problem::builder()
             .code(PERSON_USERNAME_TAKEN)
@@ -699,6 +706,7 @@ pub(crate) fn idempotency_problem(error: IdempotencyError) -> AuthProblem {
         IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
         IdempotencyError::KeyExpired(_) => IDEMPOTENCY_KEY_EXPIRED,
         IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+        IdempotencyError::NotRecorded => IDEMPOTENCY_NOT_RECORDED,
         error => return internal_problem(&error, "idempotency check failed").into(),
     };
     Problem::builder().code(code).detail(detail).build().into()
@@ -792,11 +800,16 @@ pub(crate) fn field_not_accepted_message(field: &str) -> Message {
     )
 }
 
-pub(crate) fn name_length_message() -> Message {
+pub(crate) fn person_name_message() -> Message {
+    message!(messages, "auth-validation-failed-person-name")
+}
+
+pub(crate) fn name_too_long_message(over: OverLimit) -> Message {
     message!(
         messages,
         "auth-validation-failed-name-length",
-        max = MessageValue::Count(i64::try_from(MAX_NAME_CHARS).unwrap_or(i64::MAX))
+        actual = MessageValue::Count(i64::try_from(over.actual).unwrap_or(i64::MAX)),
+        max = MessageValue::Count(i64::try_from(over.limit).unwrap_or(i64::MAX))
     )
 }
 

@@ -22,7 +22,8 @@ use super::{GoalAgent, GoalError, GoalMode, GoalPursuer, GoalReleased, GoalWrite
 use crate::StoredReason;
 use crate::domain::agent_members::AgentMembershipError;
 use crate::domain::agent_names::{
-    agent_name, agent_names, agent_names_for_reader, qualified_agent_name, qualifies_for_caller,
+    agent_name, agent_names, agent_names_for_reader, former_person_name, qualified_agent_name,
+    qualifies_for_caller,
 };
 use crate::domain::id::primary_key;
 use crate::domain::notification_reads::format_month_day;
@@ -33,16 +34,16 @@ use crate::domain::space_access::{
 };
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::task_input::validate_one_line_form;
-use crate::entity::{space_goal, space_goal_pursuit, space_person_request};
+use crate::entity::{space_goal, space_goal_pursuit, space_person_request, space_task};
 use crate::operation::object_refs;
 use crate::repository::{
     GoalFindingRepository, GoalPursuitRepository, GoalRepository, GoalVerifierRepository,
-    MemberRepository, unique_uuids,
+    MemberRepository, TaskRepository, unique_uuids,
 };
 use crate::{
-    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, PersonRequestError,
-    SpaceAccessError, SpaceEntry, SpaceRole, TargetKind, TaskTextError, TextSanitizer, Write,
-    WriteOperation, check_changed, messages, open_space,
+    CallTarget, Caller, GOAL_PURSUIT_RELEASED, LibraryState, PersonRef, SpaceAccessError,
+    SpaceEntry, SpaceRole, TargetKind, TaskTextError, TextSanitizer, Write, WriteOperation,
+    check_changed, messages, open_space, tool_beside,
 };
 
 /// Names a goal by its ID, or by its key in a space.
@@ -74,22 +75,22 @@ pub struct BoundGoal {
 }
 
 /// A goal's latest pursuit with the names its words need.
-pub(super) struct Pursuit {
-    pub(super) row: space_goal_pursuit::Model,
-    pub(super) agent: GoalAgent,
+pub(in crate::domain) struct Pursuit {
+    pub(in crate::domain) row: space_goal_pursuit::Model,
+    pub(in crate::domain) agent: GoalAgent,
     bare_name: String,
-    pub(super) addressed_name: String,
+    pub(in crate::domain) addressed_name: String,
     sponsor: String,
     sponsor_former: bool,
+    other_sponsor: bool,
 }
 
 impl GoalAgent {
     /// The agent's name with its vendor, such as `Quill (Codex)`.
     pub(in crate::domain) fn label(&self) -> String {
-        if self.vendor.is_empty() {
-            self.name.clone()
-        } else {
-            format!("{} ({})", self.name, self.vendor)
+        match tool_beside(&self.name, &self.vendor) {
+            Some(vendor) => format!("{} ({vendor})", self.name),
+            None => self.name.clone(),
         }
     }
 }
@@ -149,6 +150,14 @@ impl Pursuit {
         let reason = StoredReason::pursuit(&self.row)?
             .message(catalogs)
             .english();
+        let name = if self.sponsor_former && self.other_sponsor {
+            qualified_agent_name(
+                &self.bare_name,
+                Some(&former_person_name(&self.sponsor, true)),
+            )
+        } else {
+            self.addressed_name.clone()
+        };
         (goal.state == "active" && at >= goal.active_since).then(|| GoalReleased {
             agent: PersonRef {
                 id: self.agent.id,
@@ -156,11 +165,7 @@ impl Pursuit {
                 former: false,
             },
             sponsor: self.sponsor_ref(),
-            words: format!(
-                "{} stopped working on {}: '{reason}'",
-                self.addressed_name,
-                goal_key(goal)
-            ),
+            words: format!("{name} stopped working on {}: '{reason}'", goal_key(goal)),
             reason: reason.clone(),
             reason_code: self.row.end_reason_code.clone(),
             reason_values: self.row.end_reason_values.clone(),
@@ -201,6 +206,30 @@ async fn latest_pursuits(
         .collect())
 }
 
+fn build_pursuit(
+    row: space_goal_pursuit::Model,
+    agent: &GoalAgent,
+    bare_name: String,
+    (sponsor, sponsor_former): (String, bool),
+    (qualified, reader_person): (bool, Option<Uuid>),
+) -> Pursuit {
+    let other_sponsor = Some(row.sponsor_person_id) != reader_person;
+    let addressed_name = if qualified {
+        agent.name.clone()
+    } else {
+        qualified_agent_name(&agent.name, other_sponsor.then_some(sponsor.as_str()))
+    };
+    Pursuit {
+        agent: agent.clone(),
+        bare_name,
+        addressed_name,
+        sponsor,
+        sponsor_former,
+        other_sponsor,
+        row,
+    }
+}
+
 /// Names each row's agent and sponsor, keeping the rows' order.
 async fn with_names(
     (tx, state): (&DatabaseTransaction, &LibraryState),
@@ -211,21 +240,25 @@ async fn with_names(
         return Ok(Vec::new());
     }
     let tenant = &caller.tenant_id;
-    let spaces: Vec<_> = rows.iter().map(|row| row.space_id).collect();
-    let unique_spaces = unique_uuids(&spaces);
+    let unique_spaces = unique_uuids(&rows.iter().map(|row| row.space_id).collect::<Vec<_>>());
     let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
-    let reader = qualifies_for_caller(caller).then_some(caller);
+    let qualified = qualifies_for_caller(caller);
+    let reader = qualified.then_some(caller);
     let agents = named_agents((tx, state), tenant, &unique_spaces, &ids, reader).await?;
-    let bare_names = if reader.is_some() {
+    let bare_names = if qualified {
         Some(agent_names(tx, &unique_spaces).await?)
     } else {
         None
     };
-    let sponsors: Vec<_> = rows.iter().map(|row| row.sponsor_person_id).collect();
-    let sponsors: Vec<_> = unique_uuids(&sponsors)
-        .iter()
-        .map(Uuid::to_string)
-        .collect();
+    let sponsors: Vec<_> = unique_uuids(
+        &rows
+            .iter()
+            .map(|row| row.sponsor_person_id)
+            .collect::<Vec<_>>(),
+    )
+    .iter()
+    .map(Uuid::to_string)
+    .collect();
     let sponsors = people_with_former(tx, tenant, &sponsors).await?;
     let reader_person = stored_id(caller.person_id());
     rows.into_iter()
@@ -237,26 +270,17 @@ async fn with_names(
                 Some(names) => agent_name(names, row.agent_id)?,
                 None => agent.name.clone(),
             };
-            let (sponsor, sponsor_former) = sponsors
+            let sponsor = sponsors
                 .get(&row.sponsor_person_id.to_string())
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
-            let addressed_name = if qualifies_for_caller(caller) {
-                agent.name.clone()
-            } else {
-                let person =
-                    (Some(row.sponsor_person_id) != reader_person).then_some(sponsor.as_str());
-                qualified_agent_name(&agent.name, person)
-            };
-            let pursuit = Pursuit {
-                agent: agent.clone(),
-                bare_name,
-                addressed_name,
-                sponsor,
-                sponsor_former,
+            Ok(build_pursuit(
                 row,
-            };
-            Ok(pursuit)
+                agent,
+                bare_name,
+                sponsor,
+                (qualified, reader_person),
+            ))
         })
         .collect()
 }
@@ -324,7 +348,7 @@ pub(super) async fn named_agents_and_sponsors(
     Ok((agents, sponsors))
 }
 
-pub(super) async fn latest_pursuit(
+pub(in crate::domain) async fn latest_pursuit(
     (tx, state): (&DatabaseTransaction, &LibraryState),
     caller: &Caller,
     goal: Uuid,
@@ -361,7 +385,10 @@ pub async fn pursue_goal(
     let now = health::now(write)?;
     let started = insert_pursuit(write, caller, &row, (agent, now)).await?;
     let updated = update_goal(write, &row, Some(&started), now).await?;
-    let mut metadata = BTreeMap::from([("agent_id".into(), json!(agent))]);
+    let mut metadata = BTreeMap::from([
+        ("agent_id".into(), json!(agent)),
+        ("pursuit_id".into(), json!(started.id)),
+    ]);
     if let Some(previous) = latest.filter(|latest| latest.agent_id != agent) {
         metadata.insert("took_over_from".into(), json!(previous.agent_id));
     }
@@ -495,7 +522,7 @@ pub(super) async fn begin_goal_operation(
 }
 
 /// Locks the caller's membership and the goal, then refuses callers who can't write here.
-pub(super) async fn lock_and_authorize_goal(
+pub(in crate::domain) async fn lock_and_authorize_goal(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
@@ -548,12 +575,15 @@ pub(super) async fn lock_and_authorize_goal(
 }
 
 /// Checks caller policy, locks the caller's membership and the goal, then refuses callers who can't write here.
-pub(super) async fn enter(
+pub(in crate::domain) async fn enter(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
     operation: WriteOperation,
 ) -> Result<(AuthorizedSpace, space_goal::Model), GoalError> {
+    if operation == WriteOperation::BlockGoal {
+        return super::confirm::lock_decided_goal(write, caller, target, operation).await;
+    }
     begin_goal_operation(write, caller, target, operation).await?;
     lock_and_authorize_goal(write, caller, target, operation).await
 }
@@ -595,6 +625,31 @@ pub(super) async fn latest_row(
         .latest_for(&[goal])
         .await?
         .pop())
+}
+
+pub(super) async fn latest_at(
+    tx: &DatabaseTransaction,
+    goals: &[Uuid],
+    at: DateTime<Utc>,
+) -> Result<Vec<space_goal_pursuit::Model>, DbErr> {
+    let rows = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(goals)
+        .await?;
+    Ok(goals
+        .iter()
+        .filter_map(|goal| {
+            rows.iter()
+                .filter(|p| p.goal_id == *goal && p.started_at <= at)
+                .cloned()
+                .map(|mut p| {
+                    p.ended_at = p.ended_at.filter(|end| *end <= at);
+                    p
+                })
+                .max_by_key(|p| (p.ended_at.is_none(), p.ended_at, p.started_at, p.id))
+        })
+        .collect())
 }
 
 async fn already_pursued(
@@ -786,7 +841,7 @@ pub(super) async fn queue_goal_agent_notices(
     let findings = GoalFindingRepository::builder()
         .connection(write.transaction())
         .build()
-        .latest_by_wording(goal.id)
+        .latest_by_wording(goal.id, None)
         .await?;
     let mut agents: BTreeSet<Uuid> = verifiers.into_iter().map(|row| row.agent_id).collect();
     agents.extend(findings.into_iter().filter_map(|row| row.agent_id));
@@ -835,7 +890,11 @@ pub(super) async fn end_pursuits(
             tenant,
             (
                 vec![object_refs("goal", row.goal_id, Some(row.space_id))],
-                [("agent_id".into(), json!(row.agent_id))].into(),
+                [
+                    ("agent_id".into(), json!(row.agent_id)),
+                    ("pursuit_id".into(), json!(row.id)),
+                ]
+                .into(),
             ),
         );
     }
@@ -849,7 +908,7 @@ fn release_operation(write: &Write<'_>) -> WriteOperation {
         .unwrap_or(WriteOperation::RemoveMember)
 }
 
-/// Ends the pursuits of agents that lost access and refreshes their goals, which the caller locked.
+/// Ends the pursuits of agents that lost access; the caller locks and refreshes all affected goals.
 pub(in crate::domain) async fn end_departed_pursuits(
     write: &mut Write<'_>,
     tenant: &str,
@@ -866,40 +925,48 @@ pub(in crate::domain) async fn end_departed_pursuits(
     }
     let now = stored_time(write.now_millis()?)?.to_utc();
     end_pursuits(write, tenant, &groups, now).await?;
-    let ended: HashMap<_, _> = pursuits
-        .iter()
-        .map(|row| {
-            let ended = space_goal_pursuit::Model {
-                ended_at: Some(now.fixed_offset()),
-                ..row.clone()
-            };
-            (row.goal_id, ended)
-        })
-        .collect();
-    refresh_released_goals(write, &ended, now).await?;
     Ok(())
 }
 
-pub(in crate::domain) async fn refresh_if_reopened(
+pub(in crate::domain) async fn refresh_request_goals(
     write: &mut Write<'_>,
-    before_status: &str,
-    row: &space_person_request::Model,
-) -> Result<(), PersonRequestError> {
-    if row.kind == "achievement"
-        && before_status == "resolved"
-        && row.status == "pending"
-        && let Some(goal_id) = row.goal_id
-    {
-        refresh_reopened_many(write, &[goal_id]).await?;
-    }
-    Ok(())
+    rows: &[space_person_request::Model],
+) -> anyhow::Result<()> {
+    let tasks = TaskRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(
+            &rows
+                .iter()
+                .filter_map(|r| r.from_task_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let ids = unique_uuids(
+        &rows
+            .iter()
+            .filter_map(|r| r.goal_id)
+            .chain(tasks.iter().filter_map(|t| t.goal_id))
+            .collect::<Vec<_>>(),
+    );
+    refresh_goals(write, &ids).await
 }
 
-/// Refreshes health in bulk for goals whose Achievement request just reopened.
-pub(in crate::domain) async fn refresh_reopened_many(
+pub(in crate::domain) async fn refresh_task_goals(
+    write: &mut Write<'_>,
+    tasks: &[space_task::Model],
+) -> anyhow::Result<()> {
+    refresh_goals(
+        write,
+        &unique_uuids(&tasks.iter().filter_map(|t| t.goal_id).collect::<Vec<_>>()),
+    )
+    .await
+}
+
+pub(in crate::domain) async fn refresh_goals(
     write: &mut Write<'_>,
     goal_ids: &[Uuid],
-) -> Result<(), PersonRequestError> {
+) -> anyhow::Result<()> {
     if goal_ids.is_empty() {
         return Ok(());
     }
@@ -917,16 +984,6 @@ pub(in crate::domain) async fn refresh_reopened_many(
     let now = stored_time(write.now_millis()?)?.to_utc();
     refresh_goals_health(write, &ids, &latest, now).await?;
     Ok(())
-}
-
-// Goals that derive the same health share one update, however many agents left.
-async fn refresh_released_goals(
-    write: &mut Write<'_>,
-    ended: &HashMap<Uuid, space_goal_pursuit::Model>,
-    now: DateTime<Utc>,
-) -> Result<(), DbErr> {
-    let ids: Vec<_> = ended.keys().copied().collect();
-    refresh_goals_health(write, &ids, ended, now).await
 }
 
 async fn refresh_goals_health(
@@ -947,9 +1004,14 @@ async fn refresh_goals_health(
     for goal in &goals {
         let derived = loaded.derive(goal, pursuits.get(&goal.id), at)?;
         if goal.health != derived.health() {
-            health::record_change(write, operation, goal, &derived);
+            health::record_change(write, operation, goal, &goal.state, &derived);
         }
-        updates.entry(derived).or_default().push(goal.id);
+        if goal.health != derived.health()
+            || goal.health_rules != derived.rules_json()
+            || goal.health_due_at.map(|at| at.to_utc()) != derived.due_at
+        {
+            updates.entry(derived).or_default().push(goal.id);
+        }
     }
     for (derived, ids) in updates {
         let mut changes = space_goal::ActiveModel {

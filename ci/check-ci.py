@@ -9,7 +9,6 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GATES = {"lint", "integration", "integration-postgres"}
 PG_EXPR = re.compile(r"github\.event_name == 'merge_group' && '([^']+)' \|\| '([^']+)'")
 
 
@@ -23,7 +22,7 @@ def load_batch():
 def check_needs(jobs, errors):
     needs = jobs["ci"]["needs"]
     needs = {needs} if isinstance(needs, str) else set(needs)
-    if missing := sorted(set(jobs) - GATES - {"ci"} - needs):
+    if missing := sorted(set(jobs) - {"ci"} - needs):
         errors.append(f"ci.needs missing jobs: {', '.join(missing)}")
     if unknown := sorted(needs - set(jobs)):
         errors.append(f"ci.needs names unknown jobs: {', '.join(unknown)}")

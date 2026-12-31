@@ -28,7 +28,7 @@ use crate::domain::access::{
     read_caller_in_transaction, refresh_caller_in_transaction, request_audience_in_transaction,
     signed_in_agent, signed_in_person, verified_agent_sign_in,
 };
-use crate::domain::agents::{holds_current_refresh, is_unattended_run};
+use crate::domain::agents::{agent_has_live_sign_in, holds_current_refresh, is_unattended_run};
 use crate::domain::caller::load_verified_caller;
 use crate::domain::named_agents;
 use crate::domain::person_sign_in::LoginError;
@@ -69,6 +69,7 @@ pub struct SecondStepRoute;
 pub(crate) struct VerifierParts {
     pub caller_policy: Arc<dyn CallerPolicy>,
     pub released: Released,
+    pub org_objectors: Option<crate::OrgObjectorsHook>,
     pub connection: DatabaseConnection,
     pub database: Database,
     pub clock: Arc<dyn Clock>,
@@ -85,6 +86,7 @@ impl VerifierParts {
                     .get::<Arc<dyn CallerPolicy>>()
                     .context("missing CallerPolicy")?,
             )
+            .org_objectors(parts.get::<crate::OrgObjectorsHook>())
             .connection(
                 parts
                     .get::<DatabaseConnection>()
@@ -177,6 +179,13 @@ pub fn caller_resolver(parts: &Parts, surface: Surface) -> Result<Arc<dyn Caller
             )
             .server_words(parts.get::<ServerWords>().unwrap_or_default())
             .limits(identity.settings.clone())
+            .cut_label(
+                parts
+                    .get::<lorebay_core::Settings>()
+                    .unwrap_or_default()
+                    .texts
+                    .cut_label,
+            )
             .fresh_settings(
                 parts
                     .get::<Settings>()
@@ -450,6 +459,7 @@ struct SignInResolver {
     clock: Arc<dyn Clock>,
     agent_timers: AgentSignInTimers,
     server_words: ServerWords,
+    cut_label: usize,
     fresh_settings: Option<(Settings, HashKey, Arc<Catalogs>)>,
     /// The idle limits, from `Identity`.
     limits: Arc<Settings>,
@@ -579,6 +589,7 @@ impl CallerResolver for SignInResolver {
                 limits: &self.limits,
                 clock: self.clock.as_ref(),
                 catalogs,
+                cut_label: self.cut_label,
             };
             let caller = FreshCaller {
                 account_id,
@@ -666,6 +677,20 @@ impl CallerResolver for SignInResolver {
                 .map(|agent| (agent.id, agent.name))
                 .collect())
         })
+    }
+
+    fn agent_has_live_sign_in<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        tenant_id: Uuid,
+        agent_id: Uuid,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(agent_has_live_sign_in(
+            transaction,
+            tenant_id,
+            agent_id,
+            self.clock.now(),
+        ))
     }
 
     fn sponsored_agents<'a>(

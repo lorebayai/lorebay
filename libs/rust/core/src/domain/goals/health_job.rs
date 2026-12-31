@@ -113,7 +113,10 @@ async fn refresh_health(
     row: space_goal::Model,
     now: DateTime<Utc>,
 ) -> anyhow::Result<bool> {
-    let period_changed = super::periods::advance(write, &row, now).await?;
+    let rest = super::requests::rest_until(write.transaction(), &[row.id], now)
+        .await?
+        .remove(&row.id);
+    let period_changed = super::periods::advance(write, &row, now, rest).await?;
     let latest = latest_row(write, row.id).await?;
     let loaded = health::load_facts(write, from_ref(&row)).await?;
     let at = (now, write.task_settings().stalled_after);
@@ -142,7 +145,13 @@ async fn refresh_health(
         .await?;
     super::update_reads::capture(write, &updated, now).await?;
     if row.health != derived.health() {
-        health::record_change(write, WriteOperation::ChangeGoalHealth, &row, &derived);
+        health::record_change(
+            write,
+            WriteOperation::ChangeGoalHealth,
+            &row,
+            &updated.state,
+            &derived,
+        );
     } else {
         write.finish_without_record();
     }

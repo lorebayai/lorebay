@@ -16,7 +16,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { FactList } from "@lorebay/ui/fact-list";
+import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Link } from "@lorebay/ui/link";
 import { DotValues, LtrValue } from "@lorebay/ui/ltr-value";
@@ -62,6 +62,7 @@ import {
   actInText,
   actText,
   ChangeToDecide,
+  sheetDetailLabels,
   topLevelText,
   writtenForText,
   type ChangeAct,
@@ -167,11 +168,22 @@ function Evidence({
   );
 }
 
-function TextLines({ lines }: { lines: readonly string[] }) {
+function TextLines({
+  lines,
+  reading,
+}: {
+  lines: readonly string[];
+  reading?: boolean;
+}) {
   return (
-    <ul className={css.lines} role="list">
+    <ul
+      className={reading ? [css.lines, css.readingLines].join(" ") : css.lines}
+      role="list"
+    >
       {lines.map((line, index) => (
-        <li key={index}>{line}</li>
+        <li key={index} dir={reading ? "auto" : undefined}>
+          {line}
+        </li>
       ))}
     </ul>
   );
@@ -532,6 +544,9 @@ export function ResultReview({
                       role: file.role,
                     })}
                   </span>
+                  {file.cant_open_notice && (
+                    <p className={css.muted}>{file.cant_open_notice}</p>
+                  )}
                   {file.tombstone && (
                     <p className={css.muted}>{file.tombstone}</p>
                   )}
@@ -862,15 +877,26 @@ function proposalFacts(
 export function RevisedNotice({
   proposer,
   revised,
+  titles,
+  multiple,
   className,
   onShow,
 }: {
   proposer: KnowledgeReview["proposed_by"];
   revised: { at?: string | null; show: () => void };
+  titles?: string;
+  multiple?: boolean;
   className?: string;
   onShow: () => void;
 }) {
   const t = useTranslations();
+  const byline = {
+    name: () => (
+      <bdi>{proposer.kind === "lorebay" ? t("brand") : proposer.name}</bdi>
+    ),
+    when: () =>
+      revised.at && <RelativeTime dateTime={revised.at} variant="sentence" />,
+  };
   return (
     <Notice
       className={className}
@@ -881,19 +907,20 @@ export function RevisedNotice({
         onClick: onShow,
       }}
     >
-      {revised.at
-        ? t.rich("web.requestReview.evidence.revisedSince", {
-            name: () => (
-              <bdi>
-                {proposer.kind === "lorebay" ? t("brand") : proposer.name}
-              </bdi>
-            ),
-            when: () =>
-              revised.at && (
-                <RelativeTime dateTime={revised.at} variant="sentence" />
-              ),
-          })
-        : t("web.requestReview.evidence.entryChanged")}
+      {multiple
+        ? t("web.requestReview.evidence.batchRevised", { titles: titles ?? "" })
+        : revised.at
+          ? titles
+            ? t.rich("web.requestReview.evidence.namedRevisedSince", {
+                ...byline,
+                title: titles,
+              })
+            : t.rich("web.requestReview.evidence.revisedSince", byline)
+          : titles
+            ? t("web.requestReview.evidence.namedEntryChanged", {
+                title: titles,
+              })
+            : t("web.requestReview.evidence.entryChanged")}
     </Notice>
   );
 }
@@ -913,6 +940,7 @@ export function KnowledgeProposal({
   declineDrafts,
   around,
   sheet,
+  ruleSheet,
   headingLevel = 3,
   ...context
 }: ReviewNavigation & {
@@ -921,7 +949,19 @@ export function KnowledgeProposal({
   /** Set where the page already gives the space and the asker: its why, and whether it names this proposal. */
   around?: { why?: string; named?: boolean };
   /** Draws the evidence on a decision's own sheet, around what that page adds. */
-  sheet?: { why?: ReactNode; details?: ReactNode; notice?: ReactNode };
+  sheet?: {
+    why?: ReactNode;
+    details?: ReactNode;
+    detailRows?: readonly Fact[];
+    notice?: ReactNode;
+  };
+  /** Approval-sheet metadata for streamlined Rule approval sheets (`listed` keeps title and full text visible even when ineligible). */
+  ruleSheet?: {
+    eligible: boolean;
+    listed?: boolean;
+    hideMeta?: boolean;
+    heading?: ReactNode;
+  };
   headingLevel?: EvidenceHeadingLevel;
   proposal: Proposal;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
@@ -1023,8 +1063,24 @@ export function KnowledgeProposal({
       !saidRow.test(row) &&
       (entry || !row.startsWith("Removes ")),
   );
+  const eligibleRuleSheet = Boolean(sheet && ruleSheet?.eligible);
+  const listedRuleSheet = Boolean(
+    sheet && (ruleSheet?.eligible || ruleSheet?.listed),
+  );
+  // A move, rename or Rule-flag change can leave text_changed false, so the Rule sheet still shows entry.body.
   const showsNewText =
-    !before || (change.text_changed && !body && !spacing.length);
+    !before ||
+    (change.text_changed && !body && !spacing.length) ||
+    (listedRuleSheet &&
+      !body &&
+      !spacing.length &&
+      !tooLarge &&
+      Boolean(entry));
+  const removalText = !entry
+    ? (proposal.previousBody ?? body?.before)
+    : undefined;
+  const showsRemovalBody =
+    listedRuleSheet && !entry && !tooLarge && Boolean(removalText);
   const act: ChangeAct = !before
     ? "new"
     : !entry
@@ -1066,15 +1122,126 @@ export function KnowledgeProposal({
   );
   const isNewRule = !before && Boolean(entry?.rule);
   const kindLine =
-    sheet && spaceName
+    sheet && spaceName && !listedRuleSheet
       ? actInText(t, act, spaceName, { newRule: isNewRule })
       : undefined;
-  const facts = proposalFacts(proposal, {
+  const rawFacts = proposalFacts(proposal, {
     around,
     sheet: Boolean(sheet),
     topLevel: topLevelText(t),
-    newRuleShown: Boolean(kindLine && isNewRule),
+    newRuleShown: Boolean(kindLine && isNewRule) || listedRuleSheet,
   });
+  const folderDetail =
+    proposal.placement ||
+    (eligibleRuleSheet ? (rawFacts.movesTo ?? rawFacts.goesIn) : undefined);
+  const movedEffects = eligibleRuleSheet ? (rawFacts.effects ?? []) : [];
+  const facts: ChangeFacts = eligibleRuleSheet
+    ? {
+        ...rawFacts,
+        goesIn: undefined,
+        movesTo: undefined,
+        effects: undefined,
+        title: !before ? undefined : rawFacts.title,
+        removes: false,
+        rule:
+          rawFacts.rule === "changes" || (!entry && rawFacts.rule === "stops")
+            ? undefined
+            : rawFacts.rule,
+      }
+    : listedRuleSheet
+      ? {
+          ...rawFacts,
+          movesTo: folderDetail ? undefined : rawFacts.movesTo,
+          title: !before ? undefined : rawFacts.title,
+          removes: false,
+          rule: !entry && rawFacts.rule === "stops" ? undefined : rawFacts.rule,
+        }
+      : rawFacts;
+  const stackedRuleDiff = Boolean(listedRuleSheet && before && entry && body);
+  const isRename = Boolean(before && entry && before.name !== entry.name);
+  const ruleSheetHeading = listedRuleSheet
+    ? (ruleSheet?.heading ??
+      (!isRename && (entry?.name ?? before?.name) ? (
+        <p dir="auto">
+          <strong>{entry?.name ?? before?.name}</strong>
+        </p>
+      ) : undefined))
+    : undefined;
+  const sheetLabels = listedRuleSheet ? sheetDetailLabels(t) : undefined;
+  const wholeTextOnCard =
+    listedRuleSheet &&
+    !tooLarge &&
+    (showsRemovalBody ||
+      stackedRuleDiff ||
+      (showsNewText && (!entry || typeof entry.body === "string")));
+  const summaryOnCard = Boolean(
+    rawFacts.summary || (!before && !eligibleRuleSheet && entry?.summary),
+  );
+  const summaryInPreview = !wholeTextOnCard && Boolean(entry);
+  const movedSummary =
+    listedRuleSheet && !summaryOnCard && !summaryInPreview
+      ? (entry?.summary ?? before?.summary)
+      : undefined;
+  const isMoved = Boolean(before && entry && before.path !== entry.path);
+  const detailAddress = before
+    ? proposal.entry.path
+    : (entry?.path ?? proposal.entry.path);
+  const sheetDetailRows: Fact[] = listedRuleSheet
+    ? [
+        ...(movedSummary
+          ? [
+              {
+                id: "about",
+                label: sheetLabels?.about ?? "",
+                value: <span dir="auto">{movedSummary}</span>,
+              },
+            ]
+          : []),
+        ...(folderDetail
+          ? [
+              {
+                id: "folder",
+                label: sheetLabels?.folder ?? "",
+                value: <span dir="auto">{folderDetail}</span>,
+              },
+            ]
+          : []),
+        ...(detailAddress && !isMoved
+          ? [
+              {
+                id: "address",
+                label: sheetLabels?.address ?? "",
+                value: (
+                  <ReviewLink {...context} url={proposal.entry.short_link}>
+                    <LtrValue>{detailAddress}</LtrValue>
+                  </ReviewLink>
+                ),
+              },
+            ]
+          : []),
+        ...(movedEffects.length > 0
+          ? [
+              {
+                id: "after-approval",
+                label: sheetLabels?.afterApproval ?? "",
+                value: <span dir="auto">{movedEffects.join(" ")}</span>,
+              },
+            ]
+          : []),
+        ...(proposal.similar?.length
+          ? [
+              {
+                id: "similar",
+                label: sheetLabels?.similar ?? "",
+                value: (
+                  <span dir="auto">{format.list(proposal.similar, "dot")}</span>
+                ),
+              },
+            ]
+          : []),
+        ...(sheet?.detailRows ?? []),
+      ]
+    : [];
   const isRule = Boolean(proposal.rule_change || entry?.rule);
   const soleDecidable = !decidable || decidable === proposal.id;
   const revisedAt = proposal.revised_at;
@@ -1100,7 +1267,31 @@ export function KnowledgeProposal({
       <ChangeToDecide
         kindLine={kindLine}
         ruleText={isRule}
-        sheet={sheet}
+        sheet={
+          sheet
+            ? {
+                ...sheet,
+                heading: ruleSheetHeading,
+                stacked: stackedRuleDiff,
+                quiet: listedRuleSheet,
+                hideSummary: eligibleRuleSheet && !before,
+                phone: listedRuleSheet ? phone : undefined,
+                hideMeta: ruleSheet?.hideMeta,
+                disclosureLabel: sheetLabels?.seeDetails,
+                phoneLabel: sheetLabels?.whyAndDetails,
+                details: listedRuleSheet ? (
+                  <>
+                    {sheetDetailRows.length > 0 && (
+                      <FactList variant="sheet" facts={sheetDetailRows} />
+                    )}
+                    {sheet.details}
+                  </>
+                ) : (
+                  sheet.details
+                ),
+              }
+            : undefined
+        }
         attachments={
           <Attached {...context} rows={serverRows} files={entry?.files ?? []} />
         }
@@ -1157,84 +1348,107 @@ export function KnowledgeProposal({
             ? undefined
             : (proposal.rationale ?? undefined)
         }
-        facts={sheet ? withReplaced(proposal, facts) : facts}
+        facts={
+          sheet
+            ? withReplaced(
+                proposal,
+                facts,
+                isMoved ? (
+                  <ReviewLink {...context} url={proposal.entry.short_link}>
+                    <LtrValue>{proposal.before?.path ?? ""}</LtrValue>
+                  </ReviewLink>
+                ) : undefined,
+              )
+            : facts
+        }
         details={
-          <>
-            <p className={css.muted} dir="auto">
-              <ReviewLink {...context} url={proposal.entry.short_link}>
-                {proposal.entry.key}
-              </ReviewLink>
-              {keepTogether(" · ")}
-              <LtrValue>{proposal.entry.path}</LtrValue>
-              {proposal.placement && keepTogether(` · ${proposal.placement}`)}
-            </p>
-            {proposal.written_for !== null && !proposal.out_of_date && (
-              <p className={css.muted} dir="auto">
-                {writtenForText(t, proposal.written_for)}
-              </p>
-            )}
-            {proposal.similar && (
-              <p className={css.muted}>
-                {keepTogether(
-                  t("web.requestReview.evidence.similarEntries", {
-                    entries: proposal.similar.length
-                      ? format.list(proposal.similar, "dot")
-                      : t("web.requestReview.evidence.noneStated"),
-                  }),
-                )}
-              </p>
-            )}
-            <section
-              aria-label={t("web.requestReview.evidence.entryAfterApproval")}
-              className={css.preview}
-            >
-              <Sub className={css.previewTitle}>
-                {t("web.requestReview.evidence.previewAsApproved")}
-              </Sub>
-              {entry ? (
+          listedRuleSheet && wholeTextOnCard ? undefined : (
+            <>
+              {!listedRuleSheet && (
                 <>
-                  <p className={css.muted}>
-                    {keepTogether(
-                      format.list(
-                        [
-                          entry.path,
-                          t("web.requestReview.evidence.entryKind", {
-                            rule: entry.rule ? "yes" : "no",
-                          }),
-                        ],
-                        "dot",
-                      ),
+                  <p className={css.muted} dir="auto">
+                    <ReviewLink {...context} url={proposal.entry.short_link}>
+                      {proposal.entry.key}
+                    </ReviewLink>
+                    {!(sheet && isMoved) && (
+                      <>
+                        {keepTogether(" · ")}
+                        <LtrValue>{proposal.entry.path}</LtrValue>
+                      </>
                     )}
+                    {proposal.placement &&
+                      keepTogether(` · ${proposal.placement}`)}
                   </p>
-                  <p>
-                    <strong>{entry.name}</strong>
-                  </p>
-                  <p dir="auto">{entry.summary}</p>
-                  {typeof entry.body === "string" ? (
-                    <MarkdownView
-                      markdown={entry.body}
-                      entries={entries}
-                      headingLevel={sub}
-                      variant="review"
-                    />
-                  ) : (
-                    <LargeText which="text" {...entry.body.too_large} />
+                  {proposal.written_for !== null && !proposal.out_of_date && (
+                    <p className={css.muted} dir="auto">
+                      {writtenForText(t, proposal.written_for)}
+                    </p>
                   )}
-                  <Attached {...context} files={entry.files} />
+                  {proposal.similar && (
+                    <p className={css.muted}>
+                      {keepTogether(
+                        t("web.requestReview.evidence.similarEntries", {
+                          entries: proposal.similar.length
+                            ? format.list(proposal.similar, "dot")
+                            : t("web.requestReview.evidence.noneStated"),
+                        }),
+                      )}
+                    </p>
+                  )}
                 </>
-              ) : (
-                <p>{t("web.requestReview.evidence.removesEntry")}</p>
               )}
-              {!!change.folder.length && (
-                <>
-                  <p className={css.muted}>
-                    {t("web.requestReview.evidence.folderAfterApproval")}
-                  </p>
-                  <TextLines lines={change.folder} />
-                </>
-              )}
-            </section>
-          </>
+              <section
+                aria-label={t("web.requestReview.evidence.entryAfterApproval")}
+                className={css.preview}
+              >
+                <Sub className={css.previewTitle}>
+                  {t("web.requestReview.evidence.previewAsApproved")}
+                </Sub>
+                {entry ? (
+                  <>
+                    <p className={css.muted}>
+                      {keepTogether(
+                        format.list(
+                          [
+                            entry.path,
+                            t("web.requestReview.evidence.entryKind", {
+                              rule: entry.rule ? "yes" : "no",
+                            }),
+                          ],
+                          "dot",
+                        ),
+                      )}
+                    </p>
+                    <p>
+                      <strong>{entry.name}</strong>
+                    </p>
+                    <p dir="auto">{entry.summary}</p>
+                    {typeof entry.body === "string" ? (
+                      <MarkdownView
+                        markdown={entry.body}
+                        entries={entries}
+                        headingLevel={sub}
+                        variant="review"
+                      />
+                    ) : (
+                      <LargeText which="text" {...entry.body.too_large} />
+                    )}
+                    <Attached {...context} files={entry.files} />
+                  </>
+                ) : (
+                  <p>{t("web.requestReview.evidence.removesEntry")}</p>
+                )}
+                {!!change.folder.length && (
+                  <>
+                    <p className={css.muted}>
+                      {t("web.requestReview.evidence.folderAfterApproval")}
+                    </p>
+                    <TextLines lines={change.folder} />
+                  </>
+                )}
+              </section>
+            </>
+          )
         }
       >
         {tooLarge && <LargeText which="difference" {...tooLarge} />}
@@ -1251,6 +1465,15 @@ export function KnowledgeProposal({
           ) : (
             <LargeText which="text" {...entry.body.too_large} />
           ))}
+        {showsRemovalBody && removalText && (
+          <MarkdownView
+            markdown={removalText}
+            entries={entries}
+            headingLevel={sub}
+            topDepth="first"
+            variant="review"
+          />
+        )}
         {tooLarge && !!proposal.previousBody && (
           <EvidenceSection
             {...section}
@@ -1266,12 +1489,13 @@ export function KnowledgeProposal({
           </EvidenceSection>
         )}
         {!!spacing.length && <TextLines lines={spacing} />}
-        {before && body && (
+        {before && body && !(listedRuleSheet && !entry) && (
           <DiffView
             path=""
             title=""
             entries={entries}
             changes={[{ byline: null, body }]}
+            layout={stackedRuleDiff ? "stacked" : "inline"}
             surface="embedded"
             context={proposal.rule_change ? "full" : "folded"}
             header="legend"
@@ -1388,15 +1612,29 @@ export function KnowledgeProposal({
   );
   if (around?.named)
     return (
-      <div ref={root} className={css.proposal}>
+      <div
+        ref={root}
+        className={css.proposal}
+        data-change={proposal.id}
+        tabIndex={-1}
+      >
         {takenBack && <p className={css.muted}>{takenBack}</p>}
         {evidence}
       </div>
     );
   return (
-    <Disclosure defaultOpen className={css.proposal}>
+    <Disclosure
+      defaultOpen
+      className={css.proposal}
+      data-change={proposal.id}
+      tabIndex={-1}
+    >
       <Title className={css.title}>
-        <DisclosureTrigger ref={heading} className={css.trigger}>
+        <DisclosureTrigger
+          ref={heading}
+          className={css.trigger}
+          data-change-trigger=""
+        >
           <span className={css.sectionHead}>
             <span>{proposal.title}</span>
             {state}
@@ -1414,6 +1652,7 @@ export function KnowledgeProposal({
 function withReplaced(
   { before, change: { entry } }: Proposal,
   facts: ChangeFacts,
+  addressHref?: ReactNode,
 ): ChangeFacts {
   if (!before || !entry) return facts;
   const moved = before.path !== entry.path;
@@ -1423,6 +1662,7 @@ function withReplaced(
     was: {
       title: before.name === entry.name ? undefined : before.name,
       address: moved ? before.path : undefined,
+      addressHref: moved ? addressHref : undefined,
     },
   };
 }
@@ -1576,10 +1816,9 @@ const goalHealth = {
   proposed: "proposed",
 } as const;
 const checkStates: Record<
-  Extract<
-    DecisionReview,
-    { kind: "goal" }
-  >["change"]["preview"]["checks"][number]["state"],
+  NonNullable<
+    Extract<DecisionReview, { kind: "goal" }>["change"]["preview"]
+  >["checks"][number]["state"],
   CheckPipState
 > = {
   passed: "passed",
@@ -1593,12 +1832,21 @@ export function GoalProposal({
   showPreview = true,
   headingLevel = 3,
   sheet,
+  approved = false,
+  handoffAvailable = false,
+  proposalVersion,
 }: {
+  /** Heads terms that are already approved. */
+  approved?: boolean;
   headingLevel?: EvidenceHeadingLevel;
   /** Draws the changed fields in a band, for a decision's own sheet. */
   sheet?: { why?: ReactNode; claim?: string };
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   showPreview?: boolean;
+  /** Mentions the step-up page only when the link can open it. */
+  handoffAvailable?: boolean;
+  /** Overrides terms.version when a revised goal proposal keeps terms v1+. */
+  proposalVersion?: number;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -1607,16 +1855,27 @@ export function GoalProposal({
   const Sub = headingTags[headingLevel === 2 ? 3 : 4];
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
+    const shownVersion = proposalVersion ?? terms.version;
     return (
       <section
-        aria-label={t("web.requestReview.evidence.goal.termsLabel")}
+        aria-label={t(
+          approved
+            ? "web.requestReview.evidence.goal.approvedTermsLabel"
+            : "web.requestReview.evidence.goal.termsLabel",
+        )}
         className={css.review}
       >
         <Title className={css.title}>
           {keepTogether(
-            t("web.requestReview.evidence.goal.termsTitle", {
-              version: terms.version,
-            }),
+            t(
+              approved
+                ? "web.requestReview.evidence.goal.approvedTermsTitle"
+                : "web.requestReview.evidence.goal.termsTitle",
+              {
+                version: shownVersion,
+                showVersion: shownVersion >= 2 ? "yes" : "no",
+              },
+            ),
           )}
         </Title>
         <DescriptionList
@@ -1742,35 +2001,61 @@ export function GoalProposal({
     );
   }
   const { change } = review;
-  const { agent, for: person, at } = change.proposed_by;
+  const proposer = change.proposed_by;
+  const serverLines = "difference" in change;
   const head = (
     <>
       <Title className={css.title}>
         {keepTogether(
-          t("web.requestReview.evidence.goal.changeTitle", {
-            title: change.title,
-            version: change.version,
-          }),
+          serverLines
+            ? t("web.requestReview.evidence.goal.versionedChangeTitle", {
+                version: change.version,
+                terms: change.termsVersion,
+              })
+            : t("web.requestReview.evidence.goal.changeTitle", {
+                title: change.title,
+                version: change.version,
+              }),
         )}
       </Title>
-      <ProposedBy
-        author={<AgentAuthor name={agent.name} tool={agent.vendor.name} />}
-        person={person.name}
-        at={at}
-      />
+      {proposer && (
+        <ProposedBy
+          author={
+            proposer.agent.vendor &&
+            proposer.agent.vendor.name !== proposer.agent.name ? (
+              <AgentAuthor
+                name={proposer.agent.name}
+                tool={proposer.agent.vendor.name}
+              />
+            ) : (
+              <bdi>{proposer.agent.name}</bdi>
+            )
+          }
+          person={proposer.for.name}
+          at={proposer.at}
+        />
+      )}
     </>
   );
   const rationale = (
     <p>
-      {t.rich("web.requestReview.evidence.goal.rationale", {
-        agent: agent.name,
-        text: change.rationale,
-        bdi: (chunks) => <bdi>{chunks}</bdi>,
-        q: (chunks) => <q dir="auto">{chunks}</q>,
-      })}
+      {proposer ? (
+        t.rich("web.requestReview.evidence.goal.rationale", {
+          agent: proposer.agent.name,
+          text: change.rationale,
+          bdi: (chunks) => <bdi>{chunks}</bdi>,
+          q: (chunks) => <q dir="auto">{chunks}</q>,
+        })
+      ) : (
+        <bdi>{change.rationale}</bdi>
+      )}
     </p>
   );
-  const fields = (
+  const fields = serverLines ? (
+    change.difference.length > 0 && (
+      <TextLines lines={change.difference} reading />
+    )
+  ) : (
     <dl className={css.changes}>
       {change.fields.map((field, index) => (
         <div key={index}>
@@ -1804,9 +2089,12 @@ export function GoalProposal({
         <>
           <SheetBand>
             {head}
+            {serverLines &&
+              !(proposer && sheet.claim !== undefined) &&
+              rationale}
             {fields}
           </SheetBand>
-          {change.rationale !== sheet.claim && rationale}
+          {!serverLines && change.rationale !== sheet.claim && rationale}
           {sheet.why}
         </>
       ) : (
@@ -1816,8 +2104,10 @@ export function GoalProposal({
           {fields}
         </>
       )}
-      {!!change.effects.length && <TextLines lines={change.effects} />}
-      {showPreview && (
+      {!!change.effects.length && (
+        <TextLines lines={change.effects} reading={serverLines} />
+      )}
+      {showPreview && change.preview && (
         <>
           <Sub className={css.title}>
             {t("web.requestReview.evidence.goal.afterApproval")}
@@ -1832,16 +2122,28 @@ export function GoalProposal({
             <span className={css.muted}>{change.preview.reason}</span>
           </p>
           <ul className={css.pips} role="list">
-            {change.preview.checks.map(({ key, state }) => (
-              <li key={key}>
-                <CheckPip state={checkStates[state]} aria-hidden="true" /> {key}{" "}
-                <span className={css.muted}>
-                  {t("web.requestReview.evidence.goal.checkState", { state })}
-                </span>
-              </li>
-            ))}
+            {change.preview.checks.map((check) => {
+              const { key, state } = check;
+              return (
+                <li key={check.id ?? key}>
+                  <CheckPip state={checkStates[state]} aria-hidden="true" />{" "}
+                  {key}{" "}
+                  <span className={css.muted}>
+                    {t("web.requestReview.evidence.goal.checkState", { state })}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </>
+      )}
+      {sheet?.claim === undefined && serverLines && change.freshSignIn && (
+        <Notice tone="warning">
+          {t("web.requestReview.evidence.goal.freshSignIn", {
+            handoff: handoffAvailable ? "yes" : "no",
+            refusal: proposer ? "decline" : "dismiss",
+          })}
+        </Notice>
       )}
     </section>
   );
@@ -1849,6 +2151,7 @@ export function GoalProposal({
 
 export function SelectedReview({
   request,
+  headingLevel,
   navigation,
   phone,
   spaceName,
@@ -1860,6 +2163,7 @@ export function SelectedReview({
   sheet,
 }: {
   request: Request;
+  headingLevel?: EvidenceHeadingLevel;
   navigation: RouteNavigation;
   phone: boolean;
   /** Resolved space name shown in the sheet band's opening line. */
@@ -1888,18 +2192,26 @@ export function SelectedReview({
       return (
         <ResultReview
           {...context}
+          headingLevel={headingLevel}
           phone={phone}
           review={review}
           sheet={sheet}
         />
       );
     case "goal":
-      return <GoalProposal review={review} sheet={sheet} />;
+      return (
+        <GoalProposal
+          review={review}
+          sheet={sheet}
+          headingLevel={headingLevel}
+          handoffAvailable={Boolean(request.stepUpHref)}
+        />
+      );
     case "goal-terms":
       return (
         <>
           {sheet?.why}
-          <GoalProposal review={review} />
+          <GoalProposal review={review} headingLevel={headingLevel} />
         </>
       );
     case "knowledge": {
@@ -1916,6 +2228,7 @@ export function SelectedReview({
         <KnowledgeProposal
           key={`${proposal.id}:${proposal.change.hash}`}
           {...context}
+          headingLevel={headingLevel}
           spaceName={spaceName}
           phone={phone}
           proposal={proposal}

@@ -2,19 +2,25 @@ use std::collections::HashSet;
 
 mod attached_files;
 mod bearings;
+mod blocking;
 mod changes;
 mod confirming;
 mod departure;
 mod digest;
 mod findings;
+mod gates;
 mod health;
 mod history;
+mod offers;
+mod outline;
 mod plans;
 mod proposed_changes;
 mod proposing;
 mod pursuit;
 mod rounds;
 mod spend;
+mod sponsor_questions;
+mod standing;
 mod tasks;
 mod updates;
 mod verifying;
@@ -43,6 +49,8 @@ async fn databases(run: impl AsyncFn(&Fixture)) {
 
 pub(crate) fn input() -> NewGoal {
     NewGoal {
+        period: None,
+        offer_to: None,
         title: "Launch plan".into(),
         outcome: "The team can use the release".into(),
         constraints: None,
@@ -173,7 +181,7 @@ fn assert_record(value: &Value) {
     }
     assert_eq!(
         value["spend"],
-        json!({"words":"100 EUR budget · nothing reported", "budget": value["terms"]["budget"],"total":null,"other_units":[],"figures":[],"coverage":null,"stopped":[],"bounds":null})
+        json!({"words":"100 EUR budget · nothing reported", "budget": value["terms"]["budget"],"total":null,"other_units":[],"figures":[],"coverage":true,"stopped":[],"bounds":null})
     );
     assert_goal_optional_terms(value);
     assert_eq!(value["waiting"], json!([]));
@@ -502,6 +510,10 @@ fn target_check(baseline_unit: Option<&str>) -> NewGoalCheck {
 }
 
 async fn assert_namespace_pages(f: &Fixture, first: uuid::Uuid) {
+    let mut standing = input();
+    standing.due.clear();
+    standing.period = Some("week".into());
+    let repeating = set(f, &f.person, SPACE, standing).await.unwrap();
     let mut cursor = None;
     let mut ids = Vec::new();
     loop {
@@ -509,7 +521,10 @@ async fn assert_namespace_pages(f: &Fixture, first: uuid::Uuid) {
             &f.state,
             &f.person,
             None,
-            GoalQuery::default(),
+            GoalQuery {
+                order: Some("deadline".into()),
+                ..GoalQuery::default()
+            },
             PageOptions {
                 page_size: 1,
                 cursor,
@@ -527,10 +542,11 @@ async fn assert_namespace_pages(f: &Fixture, first: uuid::Uuid) {
             break;
         }
     }
-    assert_eq!(ids.len(), 3);
+    assert_eq!(ids.len(), 4);
     let unique: HashSet<_> = ids.iter().collect();
-    assert_eq!(unique.len(), 3);
+    assert_eq!(unique.len(), 4);
     assert!(ids.contains(&first));
+    assert_eq!(ids.last(), Some(&repeating.id));
 }
 
 async fn assert_versions_and_empty_space(f: &Fixture, viewer: &Caller) {

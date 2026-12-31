@@ -9,6 +9,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
+use super::agent_file_reports::{LinkReport, LinkReports};
 use super::agent_file_stores::unknown_file;
 use super::agent_files::{agent_file_refs, file_person_names, record_file_work};
 use super::agent_names::agent_names_for_caller;
@@ -20,15 +21,17 @@ use super::task_access::{TaskAction, check_task};
 use super::turned_down::TurnedDown;
 use super::{
     AGENT_FILE_NAME_MAX_BYTES, AgentFile, AgentFileError, AgentFileSummary, AgentFileTextError,
-    LINK_ADDRESS_MAX_BYTES, LinkRole, TaskTarget,
+    LinkRole, TaskTarget,
 };
 use crate::entity::{space, space_agent_file as agent_file, space_task};
 use crate::operation::OperationAccess;
-use crate::repository::{AgentFileRepository, SpaceRepository};
+use crate::repository::{
+    AgentArrivalRepository, AgentFileReportRepository, AgentFileRepository, SpaceRepository,
+};
 use crate::text_safety::strip_hidden_text;
 use crate::{
-    CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, Write, WriteOperation,
-    find_first_secret,
+    CallTarget, Caller, LibraryState, TargetKind, TextSanitizer, TextSettings, Write,
+    WriteOperation, check_bytes_changed, check_changed, find_first_secret,
 };
 
 const VERSION_PROMPT: &str = "Record a version or \"live\" if this link follows the latest.";
@@ -103,6 +106,9 @@ pub struct AgentFileLink {
     #[builder(default = false)]
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub recorded_for_former: bool,
+    #[builder(default = Vec::new())]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub reports: Vec<LinkReport>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -142,9 +148,6 @@ impl TryFrom<String> for LinkAddress {
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
         }
-        if value.len() > LINK_ADDRESS_MAX_BYTES {
-            return Err(AgentFileTextError::TooManyBytes(LINK_ADDRESS_MAX_BYTES));
-        }
         if value.trim() != value {
             return Err(AgentFileTextError::NotHttpAddress);
         }
@@ -173,9 +176,6 @@ impl TryFrom<String> for LinkText {
         if value.trim().is_empty() {
             return Err(AgentFileTextError::Empty);
         }
-        if value.len() > AGENT_FILE_NAME_MAX_BYTES {
-            return Err(AgentFileTextError::TooManyBytes(AGENT_FILE_NAME_MAX_BYTES));
-        }
         Ok(Self { value })
     }
 }
@@ -201,7 +201,10 @@ impl LinkAudience {
                 return Err(AgentFileTextError::Empty);
             }
             if person.len() > AGENT_FILE_NAME_MAX_BYTES {
-                return Err(AgentFileTextError::TooManyBytes(AGENT_FILE_NAME_MAX_BYTES));
+                return Err(AgentFileTextError::TooManyBytes(crate::OverLimit {
+                    actual: person.len(),
+                    limit: AGENT_FILE_NAME_MAX_BYTES,
+                }));
             }
         }
         Ok(())
@@ -268,29 +271,28 @@ async fn save_link(
     input: NewAgentFileLink,
     now: i64,
 ) -> Result<(agent_file::Model, bool, Vec<String>), AgentFileError> {
-    let repo = AgentFileRepository::builder()
+    let existing = AgentFileRepository::builder()
         .connection(write.transaction())
-        .build();
-    let existing = repo
+        .build()
         .by_task_and_link_address(task.id, input.address.as_str())
         .await?;
     // Reserve before next_or_existing_number locks space to keep short_link -> space lock order.
-    let link_token = if existing.is_none() {
-        Some(
-            reserve_link_token(
-                write.transaction(),
-                LinkKind::File,
-                write.state().settings().core.short_link_tries,
-            )
-            .await?,
-        )
-    } else {
-        None
-    };
+    let link_token = reserve_if_new(write, existing.is_none()).await?;
     let number =
         next_or_existing_number(write.transaction(), existing.as_ref(), task.space_id).await?;
     let most = write.state().settings().core.files.link_people;
-    let cleaned = clean_link_input(input, &format_key(KeyKind::File, number), most)?;
+    let texts = write.state().settings().core.texts.clone();
+    let cleaned = clean_link_input(
+        input,
+        &format_key(KeyKind::File, number),
+        most,
+        existing.as_ref(),
+        &texts,
+    )?;
+    let previous_agent_id = existing.as_ref().and_then(|row| row.agent_id);
+    let repo = AgentFileRepository::builder()
+        .connection(write.transaction())
+        .build();
     let (row, created) = persist_link(
         &repo,
         existing,
@@ -307,7 +309,49 @@ async fn save_link(
         },
     )
     .await?;
+    // Clear after persist_link locks `space_agent_file` so lock order matches report/withdraw.
+    if !created {
+        clear_reports_for_link(write, task.tenant_id, previous_agent_id, row.id).await?;
+    }
     Ok((row, created, cleaned.removed))
+}
+
+async fn reserve_if_new(
+    write: &mut Write<'_>,
+    is_new: bool,
+) -> Result<Option<String>, AgentFileError> {
+    if !is_new {
+        return Ok(None);
+    }
+    Ok(Some(
+        reserve_link_token(
+            write.transaction(),
+            LinkKind::File,
+            write.state().settings().core.short_link_tries,
+        )
+        .await?,
+    ))
+}
+
+async fn clear_reports_for_link(
+    write: &mut Write<'_>,
+    tenant_id: Uuid,
+    previous_agent_id: Option<Uuid>,
+    file_id: Uuid,
+) -> Result<(), DbErr> {
+    AgentFileReportRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .clear_for_file(tenant_id, file_id)
+        .await?;
+    if let Some(previous_agent_id) = previous_agent_id {
+        AgentArrivalRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .delete_unacknowledged_link_reports(tenant_id, previous_agent_id, file_id, None)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Reads a committed link record for idempotent write replay.
@@ -344,6 +388,7 @@ pub async fn read_linked_agent_file(
                 super::agent_file_stores::resolve_file_version(handle.transaction(), &row, None)
                     .await?;
                 let turned_down = TurnedDown::load(handle.transaction(), from_ref(&row)).await?;
+                let reports = LinkReports::load(handle.transaction(), from_ref(&row)).await?;
                 let id = row.id;
                 let mut outcome = build_link_outcome(
                     handle.transaction(),
@@ -358,6 +403,7 @@ pub async fn read_linked_agent_file(
                 )
                 .await?;
                 turned_down.mark(id, &mut outcome.file);
+                reports.mark(id, &mut outcome.file);
                 Ok(outcome)
             },
         )
@@ -418,24 +464,44 @@ fn clean_link_input(
     input: NewAgentFileLink,
     key: &str,
     most_people: usize,
+    existing: Option<&agent_file::Model>,
+    texts: &TextSettings,
 ) -> Result<CleanedLinkInput, AgentFileError> {
     let mut sanitizer = TextSanitizer::new();
+    let (source, source_kind) =
+        clean_link_byte_fields(&input, existing, texts, key, &mut sanitizer)?;
     let audience = clean_audience(input.audience, most_people, key, &mut sanitizer)?;
-    let source = clean_link_text(input.source, "source", key, &mut sanitizer)?;
-    let source_kind = clean_link_text(input.source_kind, "source_kind", key, &mut sanitizer)?;
-    let title = clean_link_text(input.title, "title", key, &mut sanitizer)?;
-    let summary = clean_link_summary(input.summary, key, &mut sanitizer)?;
-    let version = clean_link_text(input.version, "version", key, &mut sanitizer)?;
-    let status = clean_link_text(input.status, "status", key, &mut sanitizer)?;
-    let status_at = input
-        .status_at
-        .map(|millis| {
-            stored_time(millis).map_err(|_| AgentFileError::Text {
-                field: "status_at",
-                error: AgentFileTextError::InvalidTimestamp,
-            })
-        })
-        .transpose()?;
+    let title = clean_link_text(
+        (input.title, "title", key),
+        &mut sanitizer,
+        (
+            existing.and_then(|row| row.link_title.as_deref()),
+            texts.link_detail,
+        ),
+    )?;
+    let summary = clean_link_summary(
+        input.summary,
+        key,
+        &mut sanitizer,
+        existing.and_then(|row| row.summary.as_deref()),
+        texts.summary,
+    )?;
+    let version = clean_link_text(
+        (input.version, "version", key),
+        &mut sanitizer,
+        (
+            existing.and_then(|row| row.link_version.as_deref()),
+            texts.link_detail,
+        ),
+    )?;
+    let status = clean_link_text(
+        (input.status, "status", key),
+        &mut sanitizer,
+        (
+            existing.and_then(|row| row.link_status.as_deref()),
+            texts.link_detail,
+        ),
+    )?;
     let (audience, audience_people) = encode_audience(audience)?;
     Ok(CleanedLinkInput {
         fields: CleanedLinkFields {
@@ -447,12 +513,52 @@ fn clean_link_input(
             role: input.role.map(|role| role.as_str().to_owned()),
             version,
             status,
-            status_at,
+            status_at: input.status_at.map(stored_time).transpose().map_err(|_| {
+                AgentFileError::Text {
+                    field: "status_at",
+                    error: AgentFileTextError::InvalidTimestamp,
+                }
+            })?,
             audience,
             audience_people,
         },
         removed: sanitizer.into_removals(),
     })
+}
+
+fn clean_link_byte_fields(
+    input: &NewAgentFileLink,
+    existing: Option<&agent_file::Model>,
+    texts: &TextSettings,
+    key: &str,
+    sanitizer: &mut TextSanitizer,
+) -> Result<(Option<String>, Option<String>), AgentFileError> {
+    check_bytes_changed(
+        input.address.as_str(),
+        existing.and_then(|row| row.link_address.as_deref()),
+        texts.link_address,
+    )
+    .map_err(|over| AgentFileError::Text {
+        field: "address",
+        error: AgentFileTextError::TooManyBytes(over),
+    })?;
+    let source = clean_link_text(
+        (input.source.clone(), "source", key),
+        sanitizer,
+        (
+            existing.and_then(|row| row.link_source.as_deref()),
+            texts.link_detail,
+        ),
+    )?;
+    let source_kind = clean_link_text(
+        (input.source_kind.clone(), "source_kind", key),
+        sanitizer,
+        (
+            existing.and_then(|row| row.link_source_kind.as_deref()),
+            texts.link_detail,
+        ),
+    )?;
+    Ok((source, source_kind))
 }
 
 fn clean_audience(
@@ -484,34 +590,50 @@ fn clean_audience(
 }
 
 fn clean_link_text(
-    value: Option<LinkText>,
-    field: &'static str,
-    key: &str,
+    (value, field, key): (Option<LinkText>, &'static str, &str),
     sanitizer: &mut TextSanitizer,
+    (stored, limit): (Option<&str>, usize),
 ) -> Result<Option<String>, AgentFileError> {
     let mut text = value.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s {field}"));
-    text.map(LinkText::try_from)
+    let cleaned = text
+        .map(LinkText::try_from)
         .transpose()
         .map(|text| text.map(String::from))
-        .map_err(|error| AgentFileError::Text { field, error })
+        .map_err(|error| AgentFileError::Text { field, error })?;
+    if let Some(value) = cleaned.as_deref() {
+        check_bytes_changed(value, stored, limit).map_err(|over| AgentFileError::Text {
+            field,
+            error: AgentFileTextError::TooManyBytes(over),
+        })?;
+    }
+    Ok(cleaned)
 }
 
 fn clean_link_summary(
     value: Option<AgentFileSummary>,
     key: &str,
     sanitizer: &mut TextSanitizer,
+    stored: Option<&str>,
+    limit: usize,
 ) -> Result<Option<String>, AgentFileError> {
     let mut summary = value.map(String::from);
     sanitizer.clean_optional(&mut summary, &format!("{key}'s summary"));
-    summary
+    let cleaned = summary
         .map(AgentFileSummary::try_from)
         .transpose()
         .map(|summary| summary.map(String::from))
         .map_err(|error| AgentFileError::Text {
             field: "summary",
             error,
-        })
+        })?;
+    if let Some(value) = cleaned.as_deref() {
+        check_changed(value, stored, limit).map_err(|over| AgentFileError::Text {
+            field: "summary",
+            error: AgentFileTextError::TooManyCharacters(over),
+        })?;
+    }
+    Ok(cleaned)
 }
 
 fn encode_audience(
@@ -583,6 +705,7 @@ async fn persist_link(
         link_status_at: Set(fields.status_at),
         link_audience: Set(fields.audience),
         link_audience_people: Set(fields.audience_people),
+        ..Default::default()
     };
     Ok((repo.insert(active).await?, true))
 }

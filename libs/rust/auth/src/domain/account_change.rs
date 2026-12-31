@@ -4,19 +4,22 @@ use std::slice::from_ref;
 use anyhow::{Context, Result};
 use futures_util::stream::{self, StreamExt};
 use lorebay_core::{
-    PersonDetails, Tenant, TenantError, change_person, lock_tenant_for_person_change,
-    lock_tenant_for_rename, person_by_id, release_tenant_slug, remove_person, tenants_by_id,
-    unjournaled_person_personal_context_erasures,
+    OperationWriteRecord, PersonDetails, Tenant, TenantError, change_person, leave_person,
+    lock_tenant_for_person_change, lock_tenant_for_rename, person_by_id, release_tenant_slug,
+    tenants_by_id, unjournaled_person_personal_context_erasures,
 };
 use lorebay_jobs::JobContext;
 use lorebay_types::now_millis;
 use sea_orm::{ActiveEnum as _, ConnectionTrait, DatabaseExecutor, DatabaseTransaction};
+use serde_json::json;
 use tokio::time::sleep;
 use uuid::Uuid;
 
 use super::account_deletion::run_deletion_step;
+use super::agent_ending::AgentEnding;
+use super::operator::OPERATOR_ACT_METADATA_KEY;
 use super::stored::{require_stored_id, stored_time};
-use super::tenant_deletion::{CliTenantEnding, end_tenant_credentials};
+use super::tenant_deletion::{AgentTenantEnding, CliTenantEnding, end_tenant_credentials};
 use super::write::{PreparedWrite, finish_optional_write};
 use crate::AuthState;
 use crate::entity::{account, account_change, account_person};
@@ -272,7 +275,7 @@ async fn apply_tenant_change(
         transaction,
         (&account, tenant),
         (&tenant_id, locked_link.person_id),
-        kind,
+        (kind, change.operator_act_id),
     )
     .await?;
     if kind == AccountChangeKind::Deletion && !outcome.erasure_records.is_empty() {
@@ -377,7 +380,7 @@ async fn run_tenant_write(
     transaction: &DatabaseTransaction,
     (account, locked_tenant): (&account::Model, Tenant),
     (tenant_id, person_id): (&str, Uuid),
-    kind: AccountChangeKind,
+    (kind, operator_act_id): (AccountChangeKind, Option<Uuid>),
 ) -> Result<PreparedWrite<()>> {
     let details = match kind {
         AccountChangeKind::Profile => {
@@ -394,26 +397,45 @@ async fn run_tenant_write(
                 change_person(write, tenant_id, &person_id_str, details).await?;
             } else {
                 let tenant_uuid = require_stored_id(tenant_id)?;
+                let actor = operator_act_id.is_none().then_some(person_id);
+                let ending = AgentEnding::new(
+                    lorebay_types::unix_millis(state.clock.now())?,
+                    "account_deleted",
+                    actor,
+                )
+                .with_operator_act(operator_act_id);
                 end_tenant_credentials(
                     &state.library,
                     write.transaction(),
                     (tenant_uuid, Some(account.id)),
                     CliTenantEnding::Erase,
-                    super::tenant_deletion::AgentTenantEnding::Retain(
-                        super::agent_ending::AgentEnding::new(
-                            lorebay_types::unix_millis(state.clock.now())?,
-                            "account_deleted",
-                            Some(person_id),
-                        ),
-                    ),
+                    AgentTenantEnding::Retain(ending),
                 )
                 .await?;
-                remove_person(write, tenant_id, &person_id_str).await?;
+                leave_person(write, tenant_id, &person_id_str).await?;
             }
             Ok::<_, anyhow::Error>(())
         })
         .await?;
-    Ok(PreparedWrite::from(outcome))
+    let mut prepared = PreparedWrite::from(outcome);
+    if let Some(act_id) = operator_act_id {
+        stamp_operator_act(&mut prepared.records, act_id);
+    }
+    Ok(prepared)
+}
+
+pub(super) fn stamp_operator_act(records: &mut [OperationWriteRecord], act_id: Uuid) {
+    let value = json!(act_id);
+    for record in records {
+        record
+            .metadata
+            .insert(OPERATOR_ACT_METADATA_KEY.into(), value.clone());
+        for transition in &mut record.work_transitions {
+            transition
+                .metadata
+                .insert(OPERATOR_ACT_METADATA_KEY.into(), value.clone());
+        }
+    }
 }
 
 async fn personal_slug(

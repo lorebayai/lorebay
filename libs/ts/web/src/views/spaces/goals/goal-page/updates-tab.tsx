@@ -15,13 +15,13 @@ type Update = {
   date: string;
   title: string;
   text: string;
-  health: { label: string; tone: "positive" | "warning" | "danger" };
+  health?: { label: string; tone: "positive" | "warning" | "danger" };
   reportedHealth?: string;
 };
 
 export interface UpdatesTabProps {
   byline?: readonly ProvenanceSegment[];
-  current?: { title: string; age: string };
+  current?: { title: string; age: string; ageText?: string };
   updates: readonly Update[];
   next?: string;
 }
@@ -42,23 +42,26 @@ function UpdateRow({
 }: Update & { next?: string }) {
   const t = useTranslations();
   const locale = useLocale();
+  const nextText = next
+    ? t("web.goalPages.updates.nextUpdate", {
+        date: formats(locale, "UTC").monthDay(next),
+      })
+    : undefined;
+  const healthMeta = [health?.label, reportedHealth, nextText]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
   return (
     <li>
       <time dateTime={date}>{formats(locale, "UTC").monthDay(date)}</time>
       <div>
         <h2>{title}</h2>
         <p dir="auto">{text}</p>
-        <p className={css.updateHealth} data-tone={health.tone}>
-          <Icon icon={healthMarks[health.tone]} />
-          <span>
-            {health.label}
-            {reportedHealth && ` · ${reportedHealth}`}
-            {next &&
-              ` · ${t("web.goalPages.updates.nextUpdate", {
-                date: formats(locale, "UTC").monthDay(next),
-              })}`}
-          </span>
-        </p>
+        {healthMeta && (
+          <p className={css.updateHealth} data-tone={health?.tone}>
+            {health && <Icon icon={healthMarks[health.tone]} />}
+            <span>{healthMeta}</span>
+          </p>
+        )}
       </div>
     </li>
   );
@@ -89,10 +92,11 @@ export function UpdatesTab({
             <div>
               <h2>{current.title}</h2>
               <p>
-                {t.rich("web.goalPages.updates.ageAgo", {
-                  age: current.age,
-                  v: bdi,
-                })}
+                {current.ageText ??
+                  t.rich("web.goalPages.updates.ageAgo", {
+                    age: current.age,
+                    v: bdi,
+                  })}
               </p>
             </div>
           </li>

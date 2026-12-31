@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { Button } from "@lorebay/ui/button";
 import { TrailRow, useColumnPageLabels } from "@lorebay/ui/column";
 import { Delayed } from "@lorebay/ui/delayed";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -25,6 +26,7 @@ export type KnowledgeSearch =
   | { state: "failed"; onRetry: () => void }
   | {
       state: "ready";
+      words: string;
       hits: readonly KnowledgeSearchHit[];
       /** The hits shown are about to be replaced. */
       busy?: boolean;
@@ -39,37 +41,50 @@ const isolate = (value: string) => `\u2068${value}\u2069`;
 export interface KnowledgeResultsProps {
   search: KnowledgeSearch;
   root: Folder;
+  place: string;
+  folder?: boolean;
+  limit?: number;
   baseHref: string;
   phone: boolean;
   columnOptions: ColumnOptions;
   onClear: () => void;
+  onSearchAll?: () => void;
   onOpen: (hit: KnowledgeSearchHit, href: string, keyboard: boolean) => void;
 }
 
 export function KnowledgeResults(props: KnowledgeResultsProps) {
   const t = useTranslations();
-  const { search } = props;
+  const { search, limit } = props;
   const found = search.state === "ready" ? search : undefined;
   return (
     <section
       className={styles.results}
       aria-label={t("web.library.view.searchResults")}
-      aria-busy={search.state === "loading" || Boolean(found?.busy)}
     >
-      {search.state === "loading" ? (
-        <Delayed className={styles.resultsLoading}>
-          <Skeleton />
-          <Skeleton />
-          <Skeleton />
-        </Delayed>
-      ) : search.state === "failed" ? (
-        // A line rather than a picture, which would not load offline.
-        <div className={styles.resultHead}>
-          <OutcomeLine outcome={{ kind: "failed" }} onRetry={search.onRetry} />
-        </div>
-      ) : (
-        <Found {...props} found={search} />
+      {limit !== undefined && (
+        <p className={styles.searchCut}>
+          {t("web.library.view.searchCut", { limit })}
+        </p>
       )}
+      <div aria-busy={search.state === "loading" || Boolean(found?.busy)}>
+        {search.state === "loading" ? (
+          <Delayed className={styles.resultsLoading}>
+            <Skeleton />
+            <Skeleton />
+            <Skeleton />
+          </Delayed>
+        ) : search.state === "failed" ? (
+          // A line rather than a picture, which would not load offline.
+          <div className={styles.resultHead}>
+            <OutcomeLine
+              outcome={{ kind: "failed" }}
+              onRetry={search.onRetry}
+            />
+          </div>
+        ) : (
+          <Found {...props} found={search} />
+        )}
+      </div>
     </section>
   );
 }
@@ -77,10 +92,13 @@ export function KnowledgeResults(props: KnowledgeResultsProps) {
 function Found({
   found,
   root,
+  place,
+  folder,
   baseHref,
   phone,
   columnOptions,
   onClear,
+  onSearchAll,
   onOpen,
 }: KnowledgeResultsProps & {
   found: Extract<KnowledgeSearch, { state: "ready" }>;
@@ -97,19 +115,52 @@ function Found({
   const entries = new Map(entriesIn(root).map((entry) => [entry.id, entry]));
   if (!hits.length && page === 1)
     return (
-      <NoListMatches
-        message={t("web.library.view.noMatch")}
-        onClear={onClear}
-      />
+      <div className={styles.resultEmpty}>
+        <NoListMatches
+          message={t("web.library.view.noMatch", {
+            words: isolate(found.words),
+            place: isolate(place),
+          })}
+          onClear={onClear}
+          action={
+            folder && onSearchAll ? (
+              <Button variant="ghost" size="sm" onClick={onSearchAll}>
+                {t("web.library.view.searchAll")}
+              </Button>
+            ) : undefined
+          }
+        />
+      </div>
     );
   const paged = page > 1 || onNext !== undefined;
   return (
     <>
-      {!paged && (
+      {(folder || !paged) && (
         <div className={styles.resultHead}>
           <p role="status">
-            {t("web.library.view.foundCount", { count: hits.length })}
+            {folder
+              ? paged
+                ? t.rich("web.library.view.searchingPlace", {
+                    place,
+                    value: (value) => <bdi>{value}</bdi>,
+                  })
+                : t.rich("web.library.view.foundInPlace", {
+                    count: hits.length,
+                    place,
+                    value: (value) => <bdi>{value}</bdi>,
+                  })
+              : t("web.library.view.foundCount", { count: hits.length })}
           </p>
+          {folder && onSearchAll && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className={styles.searchAll}
+              onClick={onSearchAll}
+            >
+              {t("web.library.view.searchAll")}
+            </Button>
+          )}
         </div>
       )}
       <ul

@@ -1,10 +1,4 @@
 import { sampleNavigation } from "./frame";
-import {
-  overviewQuestionSubject,
-  type OverviewQuestionReceipt,
-  type OverviewUndo,
-} from "../views/spaces/spaces/space-overview/overview-widgets";
-import { matchedQuestion } from "../views/spaces/tasks/task-page/model";
 import type { SceneNavigation } from "../shell/route-navigation";
 import { matchRoute, routePath } from "../routes";
 import { projectStoryPinRecords } from "./story-pin-projection";
@@ -35,7 +29,6 @@ import {
   type SpaceOverviewViewProps,
 } from "../views/spaces/spaces/space-overview/space-overview-view";
 import { type OverviewBody } from "../views/spaces/spaces/space-overview/overview-widgets";
-import type { Request } from "../views/spaces/requests/request";
 import { countPeopleRequestVerbs } from "../views/spaces/requests/waiting-on-people/waiting-on-people-view";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import {
@@ -49,7 +42,6 @@ import {
 } from "../views/spaces/knowledge/library/model";
 import { spaceActivityAddress } from "../shell/app-frame";
 import { SampleAppFrame } from "./frame-search";
-import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { type DeadlineRecord } from "@lorebay/ui/deadlines";
@@ -74,7 +66,6 @@ import {
   currentSpaceFrame,
   heldSpaceRequest,
   savedSpaceRequest,
-  writeSpaceAnswer,
   spaceWaitingRequests,
   spaceRequestAuthority,
   spaceRequestConnections,
@@ -201,19 +192,6 @@ const galleryQuestions: Record<string, string> = {
   Shortcuts: "Where do I go next?",
 };
 const goalKeys = ["G-1", "G-4", "G-5"];
-
-function Actor({ name, person }: { name: string; person?: boolean }) {
-  const actor = spaceActor(name, person);
-  if (actor.kind === "agent") return <AgentMark {...actor.agent} nested />;
-  return (
-    <span className={css.actor}>
-      <Avatar size="sm" aria-hidden="true">
-        <AvatarFallback>{actor.person.initial}</AvatarFallback>
-      </Avatar>
-      {actor.person.name}
-    </span>
-  );
-}
 
 function Faces({
   names,
@@ -468,7 +446,6 @@ function OverviewStory({
   const [chosen, openRecord] = useState(
     state === "live-tasks-panel" ? "live-tasks" : "",
   );
-  const [decision, setDecision] = useState(false);
   const [streamGroup, setStreamGroup] = useState<"Kind" | "Person" | "Goal">(
     "Kind",
   );
@@ -480,11 +457,6 @@ function OverviewStory({
   const [failed, setFailed] = useState(state === "failed");
   const [suggestion, setSuggestion] = useState(state === "widget-suggestion");
   const [receipt, setReceipt] = useState("");
-  const [submitted, setSubmitted] = useState<{
-    request: Request;
-    reader: string;
-    words: string;
-  }>();
   const [shortcuts, setShortcuts] = useState(true);
   const [phoneFooter, setPhoneFooter] = useState<HTMLDivElement | null>(null);
   const readOnly =
@@ -576,30 +548,6 @@ function OverviewStory({
     request &&
     assignment &&
     heldSpaceRequest(linkSession, request, assignment.access);
-  const answerSubject =
-    request && overviewQuestionSubject(world.org.slug, spaceId, request);
-  const undo: OverviewUndo | undefined =
-    mayAct && held
-      ? ({ subject, optionId }) => {
-          if (
-            matchedQuestion(answerSubject, subject, optionId) &&
-            optionId === held.optionId
-          )
-            writeSpaceAnswer(linkSession, request, state, requestReader);
-        }
-      : undefined;
-  const heldReceipt: OverviewQuestionReceipt | undefined =
-    held?.optionId && answerSubject
-      ? {
-          subject: answerSubject,
-          optionId: held.optionId,
-          outcome: held.outcome,
-        }
-      : undefined;
-  const questionReceipt: OverviewQuestionReceipt | undefined =
-    answer && answerSubject
-      ? { subject: answerSubject, state: "settled", outcome: answer }
-      : heldReceipt;
   const spaceMembers = membersOf(linkSession, spaceId);
   const baseGoals = listGoalFixtures("default", mayAct, spaceId, profile.name);
   const savedGoals = spaceMembers.findings.collection(spaceId)?.goals;
@@ -793,39 +741,6 @@ function OverviewStory({
   ).map(({ verb, count }) => ({ label: "to " + verb, count }));
   const blockingCount = pending.filter(({ record }) => record.blocking).length;
   const oldestWait = pending[0]?.record.age;
-  const decide: NonNullable<SpaceOverviewViewProps["waiting"]>["decide"] = (
-    subject,
-    answer,
-    optionId,
-  ) => {
-    if (
-      !request ||
-      !matchedQuestion(answerSubject, subject, optionId) ||
-      !mayAct ||
-      !assignment?.canAct ||
-      held ||
-      savedSpaceRequest(linkSession, request)
-    )
-      return;
-    writeSpaceAnswer(
-      linkSession,
-      request,
-      state,
-      requestReader,
-      { verb: "Answered", answer },
-      { pickedOptionId: optionId },
-    );
-    setDecision(false);
-    setSubmitted(
-      optionId ? undefined : { request, reader: profile.name, words: answer },
-    );
-  };
-  const submittedAnswer =
-    submitted &&
-    submitted.reader === profile.name &&
-    submitted.request.target.spaceId === spaceId
-      ? savedSpaceRequest(linkSession, submitted.request)
-      : undefined;
   const activeCards = cards.flatMap((card) => {
     if (card.space !== (worldSpace?.id ?? "crew") || card.pending) return [];
     const shown = visibleCard(
@@ -1086,7 +1001,6 @@ function OverviewStory({
         feed: spaceActivityAddress(href),
         knowledge: href + "/knowledge",
       };
-  const waitingInLayout = items.some(({ kind }) => kind === "waiting");
   const cardsByKey = Object.fromEntries(
     Object.entries(widgets).map(([kind, [title, , , icon]]) => [
       kind,
@@ -1290,13 +1204,6 @@ function OverviewStory({
         ].flatMap((name) => (name ? [[name, spaceActor(name)]] : [])),
       ),
       shortcuts,
-      decide: mayAct && assignment?.canAct ? decide : undefined,
-      held: heldReceipt,
-      undo,
-      openQuestion: () => {
-        setDecision(true);
-      },
-      hasReceipt: Boolean(answer && answer.verb !== "Withdrawn"),
     },
     agents: {
       type: "agents",
@@ -1713,6 +1620,10 @@ function OverviewStory({
         </Button>
       </Notice>
     ),
+    failedTasks:
+      state === "answerable"
+        ? { count: 2, href: href + "/tasks?state=failed" }
+        : undefined,
     waiting:
       hasRequest &&
       request &&
@@ -1720,17 +1631,36 @@ function OverviewStory({
       mayAct &&
       answer?.verb !== "Withdrawn"
         ? {
-            request,
-            chatHint,
-            actor: <Actor name={request.asker} />,
-            inLayout: waitingInLayout,
-            open: decision,
-            onOpenChange: (open) => {
-              setDecision(open);
-            },
-            decide,
-            outcome: questionReceipt,
-            onUndo: undo,
+            request: held?.optionId
+              ? {
+                  ...request,
+                  answerVersion: request.answerVersion ?? 1,
+                  hold: {
+                    id: "01940000-0000-7000-8000-000000000001",
+                    state: "held",
+                    optionId: held.optionId,
+                    optionLabel: held.outcome.answer,
+                  },
+                }
+              : state === "answerable"
+                ? { ...request, answerVersion: request.answerVersion ?? 1 }
+                : request,
+            actor: (() => {
+              const info = spaceActor(request.asker);
+              return info.kind === "agent"
+                ? {
+                    name: info.agent.name,
+                    bareName: request.asker,
+                    harness: info.agent.harness,
+                    isAgent: true,
+                    tone: info.agent.tone,
+                  }
+                : {
+                    name: info.person.name,
+                    bareName: request.asker,
+                    isAgent: false,
+                  };
+            })(),
           }
         : undefined,
     record:
@@ -1848,13 +1778,7 @@ function OverviewStory({
     onCloseRecord: () => {
       openRecord("");
     },
-    receipt:
-      submitted &&
-      submittedAnswer?.verb === "Answered" &&
-      submittedAnswer.actor === submitted.reader &&
-      submittedAnswer.answer === submitted.words
-        ? `Answer sent to ${submitted.request.asker}.`
-        : receipt,
+    receipt,
   };
   if (spaceMenu.route) return spaceMenu.route;
   if (destination)

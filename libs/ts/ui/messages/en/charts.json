@@ -34,7 +34,10 @@
     "notSet": "{period} not set yet",
     "todayBy": "today by {time}",
     "itemDetail": "{label}: {detail}",
-    "itemWithState": "{label}<sr>, {state}</sr>"
+    "itemWithState": "{label}<sr>, {state}</sr>",
+    "fromTo": "From {start} to {due}",
+    "dueOn": "Due {due}",
+    "blocked": "Blocked"
   },
   "lineChart": {
     "today": "Today",

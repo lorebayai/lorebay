@@ -22,10 +22,12 @@ use crate::output::{self, Field, Fields, Outcome};
 use crate::writes::WriteKey;
 use uuid::Uuid;
 
+use super::person_remove::and_list;
 use super::records::{self, RecordKind};
 use super::search::Lines;
 use super::{
-    Listing, display_field, display_time, display_value, page_outcome, person_name, read_page,
+    Listing, display_day, display_field, display_time, display_value, page_outcome, person_name,
+    read_page,
 };
 use super::{next_page, unsupported};
 
@@ -45,16 +47,16 @@ pub(super) async fn run(
             space,
             file,
             version,
+            superseded,
             reason,
             yes,
         } => {
-            delete(
-                store,
-                (space.as_deref(), &file),
-                (version, reason),
-                (mode, yes),
-            )
-            .await
+            if superseded {
+                return super::file_trim::run(store, space.as_deref(), reason, (mode, yes)).await;
+            }
+            let file = file.ok_or_else(invalid_response)?;
+            let target = (space.as_deref(), file.as_str());
+            delete(store, target, (version, reason), (mode, yes)).await
         }
         AgentFileCommand::Download {
             space,
@@ -62,16 +64,15 @@ pub(super) async fn run(
             version,
             to,
             replace,
-        } => {
-            let (space, file, link_version) = locate(store, space.as_deref(), &file).await?;
-            let version = records::merge_version(link_version, version)?;
-            download(&space, &file, version, (&to, replace)).await
-        }
+        } => download_named(store, (space.as_deref(), &file), version, (&to, replace)).await,
         AgentFileCommand::List { space, task, page } => {
             list(store, space.as_deref(), task, page).await
         }
         AgentFileCommand::Remove { space, file, yes } => {
             remove_command(store, space.as_deref(), &file, (yes, mode)).await
+        }
+        AgentFileCommand::Report { space, file } => {
+            report_link(store, space.as_deref(), &file, "report").await
         }
         AgentFileCommand::Restore {
             space,
@@ -83,22 +84,43 @@ pub(super) async fn run(
             space,
             options,
         } => search(store, space.as_deref(), &words.join(" "), options).await,
-        AgentFileCommand::Show { space, file } => {
-            let (space, file, version) = locate(store, space.as_deref(), &file).await?;
-            read(&space, &file, version).await
-        }
+        AgentFileCommand::Show { space, file } => show_named(store, space.as_deref(), &file).await,
         AgentFileCommand::Storage { space } => storage(store, space.as_deref()).await,
+        AgentFileCommand::WithdrawReport { space, file } => {
+            report_link(store, space.as_deref(), &file, "withdraw-report").await
+        }
     }
+}
+
+async fn download_named(
+    store: &Store,
+    (space, file): (Option<&str>, &str),
+    version: Option<i64>,
+    target: (&Path, bool),
+) -> Result<Outcome> {
+    let (space, file, link_version) = locate(store, space, file).await?;
+    let version = records::merge_version(link_version, version)?;
+    download(&space, &file, version, target).await
+}
+
+async fn show_named(store: &Store, space: Option<&str>, file: &str) -> Result<Outcome> {
+    let (space, file, version) = locate(store, space, file).await?;
+    read(&space, &file, version).await
 }
 
 async fn restore_named(
     store: &Store,
     (space, file): (Option<&str>, &str),
-    version: i64,
+    version: Option<i64>,
 ) -> Result<Outcome> {
     let (space, file, link_version) = locate(store, space, file).await?;
-    records::merge_version(link_version, Some(version))?;
-    restore(&space, store, &file, version).await
+    let version = required_version(link_version, version)?;
+    restore(&space, &space.session.store, &file, version).await
+}
+
+fn required_version(link: Option<i64>, flag: Option<i64>) -> Result<i64> {
+    records::merge_version(link, flag)?
+        .ok_or_else(|| Failure::local(CLI_USAGE, "Pass --version <N>, or a file link with ?v=<N>."))
 }
 
 async fn compare(
@@ -107,10 +129,19 @@ async fn compare(
     (from, to): (i64, i64),
 ) -> Result<Outcome> {
     let (space, file, _) = locate(store, space, file).await?;
+    compare_versions(&space, &file, (from, to)).await
+}
+
+pub(super) async fn compare_versions(
+    space: &Space,
+    file: &str,
+    (from, to): (i64, i64),
+) -> Result<Outcome> {
     if let Credential::Agent(agent) = &space.session.sign_in.credential {
-        return agent_shell::refuse_person_only(store, agent, "file compare", None).await;
+        return agent_shell::refuse_person_only(&space.session.store, agent, "file compare", None)
+            .await;
     }
-    let path = space.path(&[FILES, &file, "compare"])?;
+    let path = space.path(&[FILES, file, "compare"])?;
     let body = Http::new()?
         .authorized(
             &space.session,
@@ -160,6 +191,104 @@ fn comparison_unavailable(body: &Value) -> Option<String> {
     let from = body["from"]["download"].as_str()?;
     let to = body["to"]["download"].as_str()?;
     Some(format!("{line} Downloads · {from} · {to}"))
+}
+
+async fn report_link(
+    store: &Store,
+    supplied_space: Option<&str>,
+    file: &str,
+    route: &str,
+) -> Result<Outcome> {
+    if supplied_space.is_none() {
+        records::reject_short_file_version(store, file, route)?;
+    }
+    let (space, file, link_version) = locate(store, supplied_space, file).await?;
+    if let Some(version) = link_version {
+        return Err(Failure::local(
+            CLI_USAGE,
+            format!(
+                "This link names version {version}; file {route} is for the whole link. Pass the file key or ID, or a link without ?v=."
+            ),
+        ));
+    }
+    if let Credential::Agent(agent) = &space.session.sign_in.credential {
+        return agent_shell::refuse_person_only(store, agent, &format!("file {route}"), None).await;
+    }
+    let http = Http::new()?;
+    let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
+    let result = async {
+        let path = report_target(&http, &space, store, &write, (&file, route)).await?;
+        let body = http
+            .authorized_write(&space.session, (Method::POST, &path), &json!({}), &write)
+            .await?;
+        Ok(file_output(body))
+    }
+    .await;
+    write
+        .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
+        .await?;
+    result
+}
+
+async fn report_target(
+    http: &Http,
+    space: &Space,
+    store: &Store,
+    write: &WriteKey,
+    (file, route): (&str, &str),
+) -> Result<String> {
+    if let Some(target) = write.target(store).await? {
+        return target.path.ok_or_else(invalid_response);
+    }
+    let lookup = space.path(&[FILES, file])?;
+    let current = http
+        .authorized(&space.session, Method::GET, &lookup, None)
+        .await?;
+    if current["tombstone"].is_string() {
+        return space.path(&[FILES, file, route]);
+    }
+    let ns = space
+        .session
+        .sign_in
+        .namespace_id()
+        .ok_or_else(invalid_response)?;
+    let space_id = required_text(&current["space"], "id")?;
+    let id = required_text(&current, "id")?;
+    let path = format!("/v1/namespaces/{ns}/spaces/{space_id}/files/{id}/{route}");
+    let target = WriteTarget::builder()
+        .id(Uuid::parse_str(id).map_err(|_| invalid_response())?)
+        .path(Some(path.clone()))
+        .build();
+    write
+        .bind_target(store, target)
+        .await?
+        .path
+        .ok_or_else(invalid_response)
+}
+
+pub(super) fn format_link_reports(reports: &Value) -> Option<String> {
+    let items = reports.as_array()?;
+    if items.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = items
+        .iter()
+        .map(|report| person_name(&report["name"], report["former"] == true))
+        .collect();
+    let mut dates = Vec::new();
+    for report in items {
+        let day = display_day(&report["reported_at"]);
+        if !day.is_empty() && !dates.contains(&day) {
+            dates.push(day);
+        }
+    }
+    let when = dates.join(", ");
+    let line = if names.len() == 1 {
+        format!("{} can't open this · {when}", names[0])
+    } else {
+        format!("{} can't open this · reported {when}", and_list(&names))
+    };
+    Some(line)
 }
 
 async fn restore(space: &Space, store: &Store, file: &str, version: i64) -> Result<Outcome> {
@@ -382,8 +511,14 @@ fn search_line(row: &Value) -> String {
             };
             format!(" · searched the first {amount} {unit}")
         });
+    let reports = if row["link"].is_object() {
+        format_link_reports(&row["link"]["reports"])
+            .map_or_else(String::new, |line| format!(" ({line})"))
+    } else {
+        String::new()
+    };
     format!(
-        "  {} {}{version} · {place}: {}{cut}",
+        "  {} {}{version} · {place}: {}{cut}{reports}",
         display_value(&row["key"]),
         display_value(&row["title"]),
         display_value(&matched["snippet"])
@@ -406,9 +541,10 @@ async fn remove_command(
         ));
     }
     if let Credential::Agent(agent) = &space.session.sign_in.credential {
-        return agent_shell::refuse_person_only(store, agent, "file remove", None).await;
+        return agent_shell::refuse_person_only(&space.session.store, agent, "file remove", None)
+            .await;
     }
-    remove(&space, store, &file, (yes, mode)).await
+    remove(&space, &space.session.store, &file, (yes, mode)).await
 }
 
 async fn remove(
@@ -635,6 +771,16 @@ async fn locate(
         }
         _ => Space::item(store, named.space.as_deref(), &named.item, FILE_GROUP).await?,
     };
+    let item = match item.split_once('/') {
+        Some((task, name)) => {
+            let task = records::canonical_key(task, 'T').ok_or_else(Failure::not_found)?;
+            if name.is_empty() || name.contains('\0') {
+                return Err(Failure::not_found());
+            }
+            exact_file_id_on_task(&space, &task, name).await?
+        }
+        None => item,
+    };
     Ok((space, item, named.revision))
 }
 
@@ -671,7 +817,20 @@ async fn list(
     task: Option<String>,
     page: Page,
 ) -> Result<Outcome> {
-    let space = Space::required(store, input, FILE_GROUP).await?;
+    let (space, task) = match task {
+        Some(task) => {
+            let named = records::named(store, input, &task, RecordKind::Task).await?;
+            let (space, task) = Space::item(
+                &named.store,
+                named.space.as_deref(),
+                &named.item,
+                FILE_GROUP,
+            )
+            .await?;
+            (space, Some(task))
+        }
+        None => (Space::required(store, input, FILE_GROUP).await?, None),
+    };
     let mut command = format!("file list --space {}", space.argument());
     let mut query = Vec::new();
     if let Some(task) = task {
@@ -721,6 +880,12 @@ fn files_with_task(group: &Value) -> impl Iterator<Item = Value> {
 fn listed_field(item: &Value, field: &str) -> String {
     if field == "task" {
         return display_value(&item["task"]["key"]);
+    }
+    if field == "name"
+        && item["link"].is_object()
+        && let Some(reports) = format_link_reports(&item["link"]["reports"])
+    {
+        return format!("{} ({reports})", display_field(item, field));
     }
     display_field(item, field)
 }
@@ -903,12 +1068,8 @@ fn file_output(body: Value) -> Outcome {
     if body["link"].is_object() {
         return link_output(body);
     }
-    if let Some(tombstone) = body["tombstone"].as_str() {
-        let values = vec![
-            Field::SingleLine("Version", display_field(&body, "number")),
-            Field::SingleLine("Tombstone", tombstone.to_owned()),
-        ];
-        return Outcome::new(body, Fields::builder().values(values).build());
+    if body["tombstone"].is_string() {
+        return tombstone_output(body);
     }
     let mut values: Vec<_> = FILE_FIELDS
         .into_iter()
@@ -959,6 +1120,18 @@ fn file_output(body: Value) -> Outcome {
         values.push(Field::SingleLine("Restored", line.to_owned()));
     }
     push_file_text(&body, &mut values);
+    Outcome::new(body, Fields::builder().values(values).build())
+}
+
+fn tombstone_output(body: Value) -> Outcome {
+    let mut values = Vec::new();
+    if body["id"].is_string() {
+        values.push(Field::SingleLine("ID", display_field(&body, "id")));
+    }
+    values.extend([
+        Field::SingleLine("Version", display_field(&body, "number")),
+        Field::SingleLine("Tombstone", display_field(&body, "tombstone")),
+    ]);
     Outcome::new(body, Fields::builder().values(values).build())
 }
 
@@ -1018,6 +1191,9 @@ fn link_output(body: Value) -> Outcome {
     }
     if let Some(summary) = body["summary"].as_str() {
         values.push(Field::SingleLine("Summary", summary.to_owned()));
+    }
+    if let Some(reports) = format_link_reports(&link["reports"]) {
+        values.push(Field::SingleLine("Reports", reports));
     }
     push_link_metadata(link, &mut values);
     values.push(Field::SingleLine(
@@ -1214,14 +1390,14 @@ fn invalid_download() -> Failure {
 async fn delete(
     store: &Store,
     (space, file): (Option<&str>, &str),
-    (version, reason): (i64, String),
+    (version, reason): (Option<i64>, String),
     (mode, yes): (OutputMode, bool),
 ) -> Result<Outcome> {
     let (space, file, linked) = locate(store, space, file).await?;
-    records::merge_version(linked, Some(version))?;
-    let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
+    let version = required_version(linked, version)?;
     let http = Http::new()?;
     if store.agent.is_some() {
+        let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
         let body = http
             .authorized(
                 &space.session,
@@ -1232,6 +1408,11 @@ async fn delete(
             .await?;
         return Ok(file_output(body));
     }
+    let label = file.clone();
+    let (space, pinned_file) =
+        super::pin_target(&http, &space, Some((&space.path(&[FILES, &file])?, "id"))).await?;
+    let file = pinned_file.unwrap_or(file);
+    let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
     let body = json!({"reason": reason, "confirm": false});
     match http
         .authorized_without_key(&space.session, Method::DELETE, &path, Some(&body))
@@ -1251,7 +1432,7 @@ async fn delete(
                 preview,
                 (mode, yes),
                 "",
-                ("Delete", &format!("{file} v{version}")),
+                ("Delete", &format!("{label} v{version}")),
             )?;
         }
         Err(error) => return Err(error),

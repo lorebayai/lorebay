@@ -18,27 +18,65 @@ export function spaceRoleName(t: Translate, role: string) {
   const name = Object.hasOwn(roleNames, role) ? roleNames[role] : undefined;
   return name ? t(name) : role;
 }
+export type MemberTaskState =
+  "planned" | "working" | "waiting" | "done" | "failed" | "canceled";
+
 interface MemberTask {
   id: string;
   title: string;
   name?: string;
   href?: string;
+  state?: MemberTaskState;
 }
 export interface RoleChoice {
   role: SpaceRole;
   disabled?: boolean;
 }
+export type SpaceAgentState = {
+  kind:
+    | "waiting_on_you"
+    | "waiting_on_join"
+    | "waiting_on_other"
+    | "failed"
+    | "quiet"
+    | "blocked"
+    | "working"
+    | "idle";
+  who?: string;
+  label: string;
+  tone: Tone;
+  since?: string;
+  requiresWork?: boolean;
+};
+
+export interface WaitingMemberItem {
+  id: string;
+  askerKind: "agent" | "person";
+  askerId: string;
+  question?: string;
+  blocking?: boolean;
+  name: string;
+  harness?: string;
+  tint?: 1 | 2 | 3;
+  href: string;
+}
+
 export interface RosterAgent {
   id: string;
   name: string;
   harness?: string;
   tint?: 1 | 2 | 3;
   role: SpaceRole;
+  pending?: boolean;
   status: string;
   tone?: Tone;
+  spaceState?: SpaceAgentState;
+  href?: string;
   reason: string;
   joined?: string;
   left?: string;
+  leftAt?: string;
+  leftMonth?: string;
   task?: MemberTask;
   waiting?: Request;
   waitingFor?: string;
@@ -55,6 +93,8 @@ export interface RosterPerson {
   role: SpaceRole;
   joined: string;
   left?: string;
+  leftAt?: string;
+  leftMonth?: string;
   tasks?: readonly MemberTask[];
   passedRequests?: readonly MemberTask[];
   workSummary?: string;

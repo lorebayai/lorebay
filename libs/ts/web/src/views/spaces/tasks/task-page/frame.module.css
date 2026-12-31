@@ -1,3 +1,12 @@
+.verdictLine {
+  display: inline;
+  text-wrap: balance;
+}
+
+.verdictLine > button {
+  margin-inline-start: var(--space-xs);
+}
+
 .why {
   min-inline-size: 0;
 }
@@ -40,6 +49,72 @@
   gap: var(--space-2xs);
   align-items: center;
   min-inline-size: 0;
+}
+
+.markWrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  vertical-align: middle;
+}
+
+.mark-lg {
+  --tile-edge: var(--task-phone-mark-lg-size);
+  --tile-radius: var(--task-phone-mark-lg-rounded);
+  --tile-type: var(--task-phone-mark-lg-typography);
+
+  inline-size: var(--task-phone-mark-lg-size);
+  block-size: var(--task-phone-mark-lg-size);
+  font: var(--task-phone-mark-lg-typography);
+}
+
+.mark-xl {
+  --tile-edge: var(--task-phone-mark-xl-size);
+  --tile-radius: var(--task-phone-mark-xl-rounded);
+  --tile-type: var(--task-phone-mark-xl-typography);
+
+  inline-size: var(--task-phone-mark-xl-size);
+  block-size: var(--task-phone-mark-xl-size);
+  font: var(--task-phone-mark-xl-typography);
+}
+
+.markBadge {
+  position: absolute;
+  inset-block-end: -5px;
+  inset-inline-end: -6px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  inline-size: var(--task-phone-badge-sm-size);
+  block-size: var(--task-phone-badge-sm-size);
+  padding: 2px;
+  background: var(--color-surface-raised);
+  border-radius: var(--task-phone-badge-sm-rounded);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+}
+
+.markBadge[data-size="lg"] {
+  inset-block-end: -6px;
+  inset-inline-end: -7px;
+  inline-size: var(--task-phone-badge-lg-size);
+  block-size: var(--task-phone-badge-lg-size);
+  padding: 3px;
+  border-radius: var(--task-phone-badge-lg-rounded);
+}
+
+.markBadge[data-size="xl"] {
+  inset-block-end: -7px;
+  inset-inline-end: -9px;
+  inline-size: var(--task-phone-badge-xl-size);
+  block-size: var(--task-phone-badge-xl-size);
+  padding: 4px;
+  background: var(--color-surface);
+  border-radius: var(--task-phone-badge-xl-rounded);
+}
+
+.markBadge svg {
+  inline-size: 100%;
+  block-size: 100%;
 }
 
 .who > span:last-child {

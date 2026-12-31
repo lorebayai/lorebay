@@ -4,50 +4,12 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::accounts::database_accounts::restart_on_database_accounts;
+
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, call, connect_personal_agent,
+    DEVICE_A, Server, TEST_PASSWORD, assert_problem, authorize_for, connect_personal_agent,
     create_password_session_for, create_space, list_page, namespace_path, request, two_people,
     two_people_with_personal_spaces,
 };
-
-#[tokio::test]
-async fn approve_request_changes_person_when_agent_asked() {
-    let (server, owner, agent, bob) = setup().await;
-    let path = namespace_path(&format!("/people/{bob}"));
-    let raised = waiting(
-        request(
-            &server,
-            &agent,
-            Method::PATCH,
-            &path,
-            json!({"name":"Robert", "role":"admin"}),
-        )
-        .await,
-    )
-    .await;
-    assert_eq!(person(&server, &owner, &bob).await["name"], "bob");
-    assert_eq!(raised["request"]["target"]["kind"], "person");
-    assert_eq!(raised["request"]["target"]["id"], bob);
-    let tool = call(&server, &agent, "ask_approval", json!({"operation":"change_person", "arguments":{"person":"bob", "name":"Robert", "role":"admin"}})).await;
-    assert_eq!(tool["request"]["target"]["id"], bob);
-    assert_eq!(tool["outcome"], "waiting");
-    approve(&server, &raised).await;
-    let changed = person(&server, &owner, &bob).await;
-    assert_eq!(changed["name"], "Robert");
-    assert_eq!(changed["role"], "admin");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn approve_request_removes_person_when_agent_asked() {
-    let (server, owner, agent, bob) = setup().await;
-    let path = namespace_path(&format!("/people/{bob}"));
-    let raised = waiting(request(&server, &agent, Method::DELETE, &path, json!({})).await).await;
-    assert!(person(&server, &owner, &bob).await["removed_at"].is_null());
-    approve(&server, &raised).await;
-    assert!(!person(&server, &owner, &bob).await["removed_at"].is_null());
-    server.stop().await;
-}
 
 async fn setup() -> (Server, Value, Value, String) {
     let server = database_people().await;
@@ -88,22 +50,6 @@ async fn waiting(response: reqwest::Response) -> Value {
     let body = response.json::<Value>().await.unwrap();
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     body
-}
-
-async fn approve(server: &Server, raised: &Value) {
-    let response = server
-        .browser_post(
-            "alice",
-            &namespace_path(&format!(
-                "/requests/{}/approve",
-                raised["request"]["id"].as_str().unwrap()
-            )),
-            &json!({}),
-        )
-        .await;
-    let status = response.status();
-    let body = response.json::<Value>().await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

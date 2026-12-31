@@ -68,6 +68,7 @@ export type AgentsQuery = {
   space: readonly string[];
   q: string;
   sort: AgentSortCode;
+  sortExplicit?: boolean;
 };
 
 export const agentPageFactsSchema = z.object({
@@ -128,7 +129,7 @@ function unique<T extends string>(values: readonly T[]): T[] {
   return [...new Set(values)];
 }
 
-function toneFor(id: string): (typeof tones)[number] {
+export function toneFor(id: string): (typeof tones)[number] {
   let hash = 0;
   for (let index = 0; index < id.length; index++) {
     hash = (hash * 31 + id.charCodeAt(index)) >>> 0;
@@ -190,6 +191,40 @@ export function harnessFor(item: ListedAgent): string {
   return signIn
     ? harnessForSignIn(signIn)
     : item.vendor.code?.trim() || item.vendor.name;
+}
+
+export function spaceAgentStatusLabel(
+  t: Translate,
+  status:
+    | "waiting_on_you"
+    | "waiting_on"
+    | "failed"
+    | "quiet"
+    | "blocked"
+    | "working"
+    | "idle",
+  who?: string,
+): string {
+  switch (status) {
+    case "waiting_on_you":
+      return t("web.agents.myAgents.waitingOnYou");
+    case "waiting_on":
+      return who
+        ? t("web.agents.myAgents.statusWaitingOnPerson", {
+            name: `\u2068${who}\u2069`,
+          })
+        : t("web.agents.myAgents.waiting");
+    case "failed":
+      return t("web.agents.myAgents.statusFailed");
+    case "quiet":
+      return t("web.agents.myAgents.statusQuiet");
+    case "blocked":
+      return t("web.agents.myAgents.statusBlockedByTask");
+    case "working":
+      return t("web.agents.myAgents.statusWorking");
+    case "idle":
+      return t("web.agents.myAgents.statusIdle");
+  }
 }
 
 function statusDisplay(
@@ -765,6 +800,7 @@ export function agentsQuery(
     space,
     q: typeof qRaw === "string" ? qRaw.replaceAll("\0", "") : "",
     sort: sortParsed.success ? sortParsed.data : "attention",
+    sortExplicit: sortParsed.success,
   };
 }
 
@@ -856,6 +892,17 @@ export function agentRow(
   const pluginSignIn = item.sign_ins.find((signIn) => signIn.plugin_request);
   const statusTask = agentStatusTask(item, namespaceSlug, webBase);
   const failure = statusTask && facts?.failedTasks[statusTask.id];
+  const latestSignInAt = item.sign_ins
+    .filter((signIn) => signIn.state !== "disconnected" && signIn.last_used_at)
+    .map((signIn) => signIn.last_used_at)
+    .filter((value): value is string => Boolean(value))
+    .sort((a, b) => (parseIsoMs(b) ?? 0) - (parseIsoMs(a) ?? 0))[0];
+  const lastSeenIso =
+    latestSignInAt ?? item.last_used_at ?? item.last_task_at ?? undefined;
+  const lastSeen =
+    lastSeenIso && t && format
+      ? sentenceAge(lastSeenIso, nowMs, format, t)
+      : undefined;
   const record: AgentRecord = {
     id: item.id,
     name: item.name,
@@ -874,6 +921,7 @@ export function agentRow(
       status === "Failed" && statusTask
         ? { ...statusTask, title: failure?.title, reason: failure?.reason }
         : undefined,
+    lastSeen,
     line: lineDisplay(item, nowMs, format, t, facts),
     task: item.current_task
       ? {
@@ -1110,7 +1158,7 @@ function signInPostsLine(
   });
 }
 
-function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
+export function pluginToolForSignIn(signIn: AgentSignIn): PluginTool {
   const code = signIn.tool.software_id;
   if (code === "codex" || code === "claude-code") return code;
   const base = signIn.tool.name

@@ -28,8 +28,8 @@ use crate::entity::{
 };
 use crate::operation::object_refs;
 use crate::repository::{
-    GoalCheckRepository, GoalFindingRepository, GoalPeriodRepository, GoalRoundRepository,
-    GoalUpdateRepository, GoalUpdateResultRepository, TaskRepository, TaskResultRepository,
+    GoalCheckRepository, GoalFindingRepository, GoalRoundRepository, GoalUpdateRepository,
+    GoalUpdateResultRepository, TaskRepository, TaskResultRepository,
 };
 use crate::{
     CallTarget, Caller, GOAL_UPDATE_ADDED, LibraryState, StoredReason, TargetKind, TextSanitizer,
@@ -51,14 +51,13 @@ pub async fn add_goal_update(
     let results = resolve_results(write, &row, &input).await?;
     let now = health::now(write)?;
     let counts = counts(write, &row).await?;
-    while periods::advance(write, &row, now).await? {
+    let rest = super::requests::rest_until(write.transaction(), &[row.id], now)
+        .await?
+        .remove(&row.id);
+    while periods::advance(write, &row, now, rest).await? {
         capture_elapsed_period(write, &row, now).await?;
     }
-    let all = GoalPeriodRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .for_goals(&[row.id])
-        .await?;
+    let all = periods::health_rows(write.transaction(), &[row.id], now).await?;
     let active = periods::active_periods(&all, row.active_since.with_timezone(&Utc));
     let period = active
         .iter()
@@ -83,7 +82,7 @@ pub async fn add_goal_update(
         None,
     )
     .await?;
-    let answer = answer(
+    let mut answer = answer(
         &updated,
         &rendered,
         (
@@ -93,11 +92,12 @@ pub async fn add_goal_update(
         ),
         counts,
     )?;
+    answer.period = periods::report_number(write.transaction(), row.id, period, now).await?;
     save_answer(write, caller, (&updated, update), (&input, &answer)).await?;
     Ok(answer)
 }
 
-async fn capture_elapsed_period(
+pub(super) async fn capture_elapsed_period(
     write: &Write<'_>,
     row: &space_goal::Model,
     now: DateTime<Utc>,
@@ -222,7 +222,7 @@ async fn resolve_verified(
     row: &space_goal::Model,
     input: &mut NewGoalUpdate,
 ) -> Result<(), GoalError> {
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let checks = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()
@@ -437,6 +437,9 @@ async fn write_report(
     if period.outcome.is_none() {
         let close = periods::close_time(write, row, now).await?;
         periods::settle(write, period, "closed", close).await?;
+        let mut closed = period.clone();
+        closed.outcome = Some("closed".into());
+        periods::finish_result(write, row, &closed).await?;
     }
     let mut base = row.clone();
     if let Some(spend) = input.spend.take() {

@@ -10,9 +10,11 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_names::{
-    agent_names, agent_names_for_caller, qualified_agent_name, qualifies_for_caller,
+    agent_names, agent_names_for_caller, former_person_name, qualified_agent_name,
+    qualifies_for_caller,
 };
 use super::decision_channel::DecisionChannel;
+use super::export_build::load_export_people;
 use super::people::people_with_former;
 use super::person_request_list::own_party_approval_mark;
 use super::request_not_me::NotMe;
@@ -95,6 +97,7 @@ pub enum KnowledgePutBackChange {
 pub struct KnowledgePutBack {
     pub change: KnowledgePutBackChange,
     pub version: i64,
+    pub from_version: i64,
     pub by: PersonRequestPerson,
     /// When the restore or take-back took force, in milliseconds since the epoch.
     pub at: i64,
@@ -247,6 +250,78 @@ pub(super) async fn read_provenance(
         .collect();
     add_agent_marks(state, transaction, tenant, slots).await?;
     Ok(read)
+}
+
+/// Names who wrote and approved each version for an export without a caller.
+pub(super) async fn read_export_provenance(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    space: Uuid,
+    sources: &[ProvenanceSource],
+) -> anyhow::Result<Vec<KnowledgeProvenance>> {
+    if sources.is_empty() {
+        return Ok(Vec::new());
+    }
+    let tenant = tenant_id.to_string();
+    let origins = resolve_origins(tx, &tenant, sources).await?;
+    let lookups = read_export_lookups(tx, &tenant, space, (sources, &origins)).await?;
+    sources
+        .iter()
+        .zip(&origins)
+        .map(|(own, origin)| lookups.provenance(own, origin))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(Into::into)
+}
+
+async fn read_export_lookups(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    space: Uuid,
+    (sources, origins): (&[ProvenanceSource], &[ProvenanceSource]),
+) -> anyhow::Result<Lookups> {
+    let (request_ids, pairs) = lookup_ids(sources, origins);
+    let requests = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .by_ids(&request_ids)
+        .await?;
+    let proposals = KnowledgeProposalRepository::builder()
+        .connection(tx)
+        .build()
+        .requesters(&request_ids)
+        .await?;
+    let relays = RequestRelayRepository::builder()
+        .connection(tx)
+        .build()
+        .by_knowledge_pairs(&pairs)
+        .await?;
+    let person_ids: Vec<Uuid> = sources
+        .iter()
+        .chain(origins)
+        .map(|source| source.applied_by)
+        .chain(proposals.iter().map(|row| row.requested_by))
+        .chain(
+            relays
+                .iter()
+                .flat_map(|relay| [Some(relay.person_id), relay.voided_by])
+                .flatten(),
+        )
+        .collect();
+    let people = load_export_people(tx, tenant, person_ids).await?;
+    let by_an_agent = proposals.iter().any(|row| row.requester_agent_id.is_some());
+    let agents = if by_an_agent || !relays.is_empty() {
+        agent_names(tx, &[space]).await?
+    } else {
+        HashMap::new()
+    };
+    Ok(Lookups {
+        requests,
+        proposals,
+        relays,
+        people,
+        bare_agents: agents.clone(),
+        agents,
+    })
 }
 
 fn copied_version(source: &ProvenanceSource) -> Option<i64> {
@@ -432,17 +507,18 @@ impl Lookups {
             return Ok(None);
         }
         let by = self.person(own.applied_by)?;
+        let shown_by = former_person_name(&by.name, by.former);
         let (change, version, line) = if let Some(version) = own.takes_back {
             (
                 KnowledgePutBackChange::TakenBack,
                 version,
-                taken_back_line(version, &by.name),
+                taken_back_line(version, &shown_by),
             )
         } else if let Some(version) = own.restored_from {
             (
                 KnowledgePutBackChange::Restored,
                 version,
-                restored_line(version, &by.name),
+                restored_line(version, &shown_by),
             )
         } else {
             return Ok(None);
@@ -450,6 +526,7 @@ impl Lookups {
         Ok(Some(KnowledgePutBack {
             change,
             version,
+            from_version: origin.version,
             by,
             at: wire_time(own.created_at),
             line,
@@ -690,7 +767,7 @@ fn find_relay<'a>(
 }
 
 /// The changes that made this version: the one its relay names, or else the approved ones.
-fn applied_proposals<'a>(
+pub(super) fn applied_proposals<'a>(
     proposals: &'a [ProposalRequester],
     relays: &[space_request_relay::Model],
     request: Uuid,
@@ -702,18 +779,19 @@ fn applied_proposals<'a>(
     if let Some(id) = find_relay(relays, source).and_then(|relay| relay.proposal_id) {
         return rows.filter(|row| row.id == id).collect();
     }
-    // A change is approved only onto the version it was written for; a new entry has none.
+    // Erasure can rewind the base while new version numbers keep increasing.
     let (changes, creations): (Vec<_>, Vec<_>) = rows
         .filter(|row| row.status == "approved")
-        .filter(|row| {
-            row.base_version
-                .is_none_or(|base| base.checked_add(1) == Some(source.version))
-        })
+        .filter(|row| row.base_version.is_none_or(|base| base < source.version))
         .partition(|row| row.base_version.is_some());
     if changes.is_empty() {
         creations
     } else {
+        let base = changes.iter().filter_map(|row| row.base_version).max();
         changes
+            .into_iter()
+            .filter(|row| row.base_version == base)
+            .collect()
     }
 }
 

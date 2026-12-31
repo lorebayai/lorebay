@@ -7,7 +7,7 @@ import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { refusalText } from "../../../../shell/action-result";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
-import { Provenance } from "./evidence";
+import { Provenance, RuleActionsMenu } from "./evidence";
 import { AccountPasswordField } from "../../../account/accounts/sign-up/account-parts";
 import { BackLink, Frame } from "./step-up-view";
 import type {
@@ -24,7 +24,10 @@ export function StepUpShell({
   model,
   title,
   headingId,
+  subtitle,
   kind = "rule",
+  hideAskerPrefix = false,
+  isReversal = false,
   online,
   allDecided,
   refreshFailed,
@@ -36,7 +39,10 @@ export function StepUpShell({
   model: StepUpShared;
   title: string;
   headingId?: string;
-  kind?: "rule" | "goal";
+  subtitle?: ReactNode;
+  kind?: "rule" | "goal" | "goal-decision";
+  hideAskerPrefix?: boolean;
+  isReversal?: boolean;
   online: boolean;
   allDecided: boolean;
   refreshFailed?: boolean;
@@ -83,33 +89,42 @@ export function StepUpShell({
         return t("web.stepUp.signInOtherAccount");
       case "cant_approve":
         return t(
-          kind === "goal"
-            ? "web.goalStepUp.signInCantApprove"
-            : "web.requestStepUp.dialog.signInCantApprove",
+          kind === "goal-decision"
+            ? "web.goalStepUp.decisionSignInCantApprove"
+            : kind === "goal"
+              ? "web.goalStepUp.signInCantApprove"
+              : "web.requestStepUp.dialog.signInCantApprove",
           {
             brand: t("brand"),
             kind,
+            refusal: isReversal ? "dismiss" : "decline",
           },
         );
       case "check_request":
         return t(
-          kind === "goal"
-            ? "web.goalStepUp.signInCheckRequest"
-            : "web.requestStepUp.dialog.signInCheckRequest",
+          kind === "goal-decision"
+            ? "web.goalStepUp.decisionSignInCheckRequest"
+            : kind === "goal"
+              ? "web.goalStepUp.signInCheckRequest"
+              : "web.requestStepUp.dialog.signInCheckRequest",
           { kind },
         );
       case "check_request_expired":
         return t(
-          kind === "goal"
-            ? "web.goalStepUp.signInCheckRequestExpired"
-            : "web.requestStepUp.dialog.signInCheckRequestExpired",
+          kind === "goal-decision"
+            ? "web.goalStepUp.decisionSignInCheckRequestExpired"
+            : kind === "goal"
+              ? "web.goalStepUp.signInCheckRequestExpired"
+              : "web.requestStepUp.dialog.signInCheckRequestExpired",
           { kind },
         );
       case "other_account_sent":
         return t(
-          kind === "goal"
-            ? "web.goalStepUp.signInOtherAccountSent"
-            : "web.requestStepUp.dialog.signInOtherAccountSent",
+          kind === "goal-decision"
+            ? "web.goalStepUp.decisionSignInOtherAccountSent"
+            : kind === "goal"
+              ? "web.goalStepUp.signInOtherAccountSent"
+              : "web.requestStepUp.dialog.signInOtherAccountSent",
           { kind },
         );
       case "missing":
@@ -121,8 +136,24 @@ export function StepUpShell({
     <Frame
       title={title}
       headingId={headingId}
+      subtitle={subtitle}
+      inFrame={kind === "rule"}
+      className={kind === "rule" ? ruleCss.rulePage : undefined}
       back={
-        <BackLink href={model.inboxHref} onNavigate={navigation.onNavigate} />
+        <BackLink
+          href={model.inboxHref}
+          onNavigate={navigation.onNavigate}
+          iconOnly={kind === "rule"}
+        />
+      }
+      topActions={
+        kind === "rule" ? (
+          <RuleActionsMenu
+            targetHref={model.target.href}
+            inboxHref={model.inboxHref}
+            navigation={navigation}
+          />
+        ) : undefined
       }
       who={
         <Provenance
@@ -132,21 +163,12 @@ export function StepUpShell({
             requestKey: model.requestKey ?? undefined,
             target: model.target,
           }}
-          showTargetKey={kind === "goal"}
+          compactRule={kind === "rule"}
+          hideAskerPrefix={hideAskerPrefix}
+          inboxHref={kind === "rule" ? model.inboxHref : undefined}
+          showTargetKey={kind === "goal" || kind === "goal-decision"}
           navigation={navigation}
         />
-      }
-      closing={
-        model.hears && (
-          <span dir="auto">
-            {model.hears.kind === "both"
-              ? t("web.stepUp.hearsBoth", {
-                  agent: model.hears.agent,
-                  person: model.hears.person,
-                })
-              : t("web.stepUp.hears", { name: model.hears.name })}
-          </span>
-        )
       }
     >
       {!online && !allDecided && (
@@ -180,7 +202,7 @@ export function StepUpShell({
       )}
       {model.status === "withdrawn" && (
         <Notice tone="stale" title={t("web.stepUp.withdrawnTitle")}>
-          {t("web.stepUp.withdrawnDetail")}
+          {model.reason ?? t("web.stepUp.withdrawnDetail")}
         </Notice>
       )}
       {children}
@@ -188,12 +210,41 @@ export function StepUpShell({
   );
 }
 
-/** Where a request was opened from, for a sheet's Details. */
-export function useOpenerLine(opener: StepUpShared["opener"]) {
+/** Labeled opener and recipient rows for a step-up sheet's Details. */
+export function useRequestFactRows(
+  opener: StepUpShared["opener"],
+  hears: StepUpShared["hears"],
+) {
   const t = useTranslations();
-  if (!opener) return undefined;
-  if (opener.kind === "cli") return t("web.stepUp.openerCli");
-  return t("web.stepUp.openerTool", { tool: opener.name });
+  const rows = [];
+  if (opener) {
+    rows.push({
+      id: "opener",
+      label: t("web.stepUp.openedFromLabel"),
+      value: (
+        <bdi>
+          {opener.kind === "cli" ? t("web.stepUp.commandLine") : opener.name}
+        </bdi>
+      ),
+    });
+  }
+  if (hears) {
+    rows.push({
+      id: "hears",
+      label: t("web.stepUp.notifiedLabel"),
+      value: (
+        <bdi>
+          {hears.kind === "both"
+            ? t("web.stepUp.hearsBothValue", {
+                agent: hears.agent,
+                person: hears.person,
+              })
+            : hears.name}
+        </bdi>
+      ),
+    });
+  }
+  return rows;
 }
 
 /** The buttons that end a sheet: two share its width, one takes it all. */
@@ -263,15 +314,17 @@ export function StepUpRefusal({
 
 export function StepUpPassword({
   value,
+  label,
   onChange,
 }: {
   value: string;
+  label?: string;
   onChange: (value: string) => void;
 }) {
   const t = useTranslations();
   return (
     <AccountPasswordField
-      label={t("web.stepUp.passwordLabel")}
+      label={label ?? t("web.stepUp.passwordLabel")}
       required
       autoComplete="current-password"
       value={value}

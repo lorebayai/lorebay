@@ -2,10 +2,12 @@ import { agentName } from "../agent-name";
 import "server-only";
 
 import { host } from "@host";
+import { cache } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
+import type { GoalEdits } from "../api/decision-review";
 import { getLink } from "../api/keys";
 import { targetWrites } from "../api/inbox-decisions";
 import { goalConfirmationPreview } from "../api/goal-confirmation";
@@ -13,6 +15,7 @@ import { newIdempotencyKey } from "../shell/action-result";
 import { WebApiError } from "./caller";
 import { withPageQuery } from "../routes/web-address";
 import { getNamespace } from "../api/namespaces";
+import { getGoal } from "../api/objects";
 import {
   getPersonRequest,
   type PersonRequestDetail,
@@ -28,11 +31,12 @@ import { routePath } from "../routes";
 import type { RouteNavigation } from "../shell/route-navigation";
 import { initials } from "../views/people/members/model";
 import type {
+  GoalDecisionStepUpModel,
+  GoalStepUpModel,
+  RequestStepUpModel,
   RuleStepUpAsker,
   RuleStepUpChange,
   RuleStepUpHears,
-  GoalStepUpModel,
-  RequestStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
 import { webAddress } from "./address";
 import { call } from "./caller";
@@ -44,6 +48,7 @@ import { pageNamespace, type PageNamespace } from "./namespace";
 import { readSpace } from "./space";
 
 export type {
+  GoalDecisionStepUpModel,
   GoalStepUpModel,
   RequestStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
@@ -180,7 +185,22 @@ function requestAsTitle(proposal: RequestKnowledgeProposal): string {
   return newName || proposedPath || proposal.target.title;
 }
 
+const readRuleStepUpOnce = cache((token: string, allowClosed: boolean) =>
+  readRuleStepUpImpl(token, { allowClosed }),
+);
+
 export async function readRuleStepUp(
+  token: string,
+  options: { allowClosed?: boolean; shown?: readonly string[] } = {},
+): Promise<
+  RequestStepUpModel | { kind: "redirect"; href: string } | undefined
+> {
+  if (!options.shown?.length)
+    return readRuleStepUpOnce(token, Boolean(options.allowClosed));
+  return readRuleStepUpImpl(token, options);
+}
+
+async function readRuleStepUpImpl(
   token: string,
   options: { allowClosed?: boolean; shown?: readonly string[] } = {},
 ): Promise<
@@ -201,10 +221,13 @@ export async function readRuleStepUp(
     request: resolved.requestId,
   });
 
+  const isGoalDecision =
+    request.kind === "proposal" && request.target?.kind === "goal";
   if (
     !options.allowClosed &&
     !request.step_up &&
-    request.kind !== "achievement"
+    request.kind !== "achievement" &&
+    !isGoalDecision
   )
     return undefined;
 
@@ -213,7 +236,8 @@ export async function readRuleStepUp(
   if (
     !options.allowClosed &&
     ruleProposals.length === 0 &&
-    request.kind !== "achievement"
+    request.kind !== "achievement" &&
+    !isGoalDecision
   )
     return undefined;
 
@@ -276,9 +300,20 @@ export async function readRuleStepUp(
       };
     }
     let preview: GoalStepUpModel["preview"];
+    let goalRevision: number | undefined;
+    let goalTitle: string | undefined;
+    let goalKey: string | undefined;
     const goal = request.target?.id;
     if (!goal) return undefined;
     if (!closed) {
+      const goalRecord = await call(getGoal, {
+        namespace: resolved.namespaceId,
+        space: resolved.spaceId,
+        goal,
+      });
+      goalRevision = goalRecord.revision;
+      goalTitle = goalRecord.title;
+      goalKey = goalRecord.key;
       try {
         await call(
           targetWrites.confirm_goal,
@@ -306,6 +341,7 @@ export async function readRuleStepUp(
       kind: "goal",
       changes: [],
       goal,
+      goalRevision,
       preview,
       token,
       namespaceId: resolved.namespaceId,
@@ -314,6 +350,7 @@ export async function readRuleStepUp(
       requestId: request.id,
       requestKey: request.key,
       status: request.status,
+      reason: request.reason,
       age: fmt.age(
         Math.max(0, (Date.now() - Date.parse(request.created_at)) / 60000),
       ),
@@ -327,7 +364,7 @@ export async function readRuleStepUp(
               {
                 kind: "unlisted_open",
                 id: request.id,
-                title: request.target?.title ?? "",
+                title: goalTitle ?? request.target?.title ?? "",
               },
             ],
             viewerPersonId,
@@ -335,14 +372,250 @@ export async function readRuleStepUp(
       opener: request.step_up?.opener ?? null,
       waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
       target: {
-        title: request.target?.title ?? space.name,
-        objectKey: request.target?.key ?? undefined,
+        title: goalTitle ?? request.target?.title ?? space.name,
+        objectKey: goalKey ?? request.target?.key ?? undefined,
         space: space.name,
       },
       inboxHref: isReleased("inbox", released)
         ? inboxAddress(resolved.namespaceSlug).href
         : undefined,
       canNotYet: hasOp(request.decisions, "not_yet_goal"),
+      resolution: request.resolution,
+      decidedAt: request.decided_at,
+      time: request.decided_at ? fmt.time(request.decided_at) : "",
+      released: [...released],
+      navigation: {
+        permissions: [...record.permissions],
+        restrictedTo,
+        spaces,
+      },
+    };
+  }
+  if (isGoalDecision) {
+    const closed = request.status !== "pending";
+    const stepUpApprove = request.step_up?.decisions.find(
+      (decision) => decision.operation === "approve_goal",
+    );
+    const approveDecision = request.decisions.find(
+      (decision) => decision.operation === "approve_goal",
+    );
+    const declineDecision = request.decisions.find(
+      (decision) => decision.operation === "decline_goal",
+    );
+    if (!options.allowClosed && (closed || !stepUpApprove)) {
+      return {
+        kind: "redirect",
+        href: requestLinkDestination(
+          {
+            id: request.id,
+            namespace: {
+              id: resolved.namespaceId,
+              slug: resolved.namespaceSlug,
+            },
+            space,
+          },
+          new URLSearchParams(),
+        ),
+      };
+    }
+    const goal = request.target?.id;
+    if (!goal) return undefined;
+    const proposal =
+      request.words && "proposals" in request.words
+        ? request.words.proposals[0]
+        : undefined;
+    const isGoalChange =
+      Boolean(proposal && "rationale" in proposal) ||
+      request.resolution?.drops_goal === true;
+    const proposalVersion = request.target?.version ?? 1;
+    const requiresStepUp = Boolean(
+      stepUpApprove?.requires_step_up ?? approveDecision?.requires_step_up,
+    );
+    const canApprove =
+      !closed && Boolean(approveDecision) && Boolean(stepUpApprove);
+    const canDecline = !closed && Boolean(declineDecision);
+    const readOnly = !closed && !canApprove && !canDecline;
+    const isReversal = isGoalChange && request.asker?.kind === "person";
+    const isDrop = closed
+      ? request.resolution?.drops_goal === true
+      : isGoalChange &&
+        proposal !== undefined &&
+        "preview" in proposal &&
+        proposal.preview === null &&
+        !("goal" in proposal && proposal.goal !== undefined);
+    const t = await getTranslations();
+    const asker = askerOf(t, request, viewerPersonId);
+    const fmt = formats(locale, timeZone);
+    const goalKey = request.target?.key ?? undefined;
+    const goalTitle = request.target?.title ?? space.name;
+    const targetHref =
+      isReleased("goal_page", released) && goalKey
+        ? webAddress(
+            host.bases,
+            routePath("goal", {
+              namespace: resolved.namespaceSlug,
+              space: space.slug,
+              key: goalKey,
+            }),
+          ).href
+        : undefined;
+    let review: GoalDecisionStepUpModel["review"];
+    let termsVersion: number | undefined;
+    let carriedEdit: GoalEdits | undefined;
+    let editHash: string | undefined;
+    if (!closed && isGoalChange && proposal && "rationale" in proposal) {
+      termsVersion = proposal.base_version;
+      const serverEdit = request.step_up?.edit ?? undefined;
+      if (serverEdit) {
+        const edits: GoalEdits = {};
+        if (serverEdit.title !== null && serverEdit.title !== undefined)
+          edits.title = serverEdit.title;
+        if (serverEdit.outcome !== null && serverEdit.outcome !== undefined)
+          edits.outcome = serverEdit.outcome;
+        if ("constraints" in serverEdit && serverEdit.constraints !== undefined)
+          edits.constraints = serverEdit.constraints;
+        if (serverEdit.due !== null && serverEdit.due !== undefined)
+          edits.due = serverEdit.due;
+        if (serverEdit.cadence !== null && serverEdit.cadence !== undefined)
+          edits.cadence = serverEdit.cadence;
+        if ("budget" in serverEdit && serverEdit.budget !== undefined)
+          edits.budget = serverEdit.budget;
+        if (serverEdit.checks?.length) edits.checks = serverEdit.checks;
+        if (serverEdit.remove?.length) edits.remove = serverEdit.remove;
+        if (serverEdit.gates !== null && serverEdit.gates !== undefined)
+          edits.gates = serverEdit.gates;
+        carriedEdit = edits;
+        editHash = serverEdit.review.edit_hash ?? undefined;
+      }
+      const preview = serverEdit
+        ? serverEdit.review.preview
+          ? {
+              health: serverEdit.review.preview.health,
+              reason: serverEdit.review.preview.reason,
+              checks: [],
+            }
+          : null
+        : "preview" in proposal &&
+            proposal.preview &&
+            "goal" in proposal &&
+            proposal.goal &&
+            "terms" in proposal.goal
+          ? {
+              ...proposal.preview,
+              checks: proposal.goal.terms.checks.filter(
+                (
+                  check,
+                ): check is typeof check & {
+                  state: "passed" | "failed" | "claimed_pass" | "not_checked";
+                } => "state" in check && typeof check.state === "string",
+              ),
+            }
+          : null;
+      const proposedBy =
+        !isReversal && request.asker?.kind === "agent"
+          ? {
+              agent: {
+                id: request.asker.id,
+                name: agentName(
+                  t,
+                  request.asker.name,
+                  request.asker.sponsor,
+                  viewerPersonId,
+                ),
+                vendor: request.asker.vendor,
+              },
+              for: request.asker.sponsor,
+              at: request.created_at,
+            }
+          : undefined;
+      review = {
+        kind: "goal",
+        change: {
+          id: goal,
+          title: goalTitle,
+          version: proposalVersion,
+          termsVersion: proposal.base_version,
+          rationale: proposal.rationale,
+          difference: serverEdit
+            ? serverEdit.review.difference
+            : proposal.difference,
+          effects: serverEdit
+            ? serverEdit.review.effects
+            : "effects" in proposal && proposal.effects
+              ? proposal.effects
+              : [],
+          preview,
+          proposed_by: proposedBy,
+          freshSignIn: requiresStepUp,
+        },
+      };
+    } else if (
+      !closed &&
+      !isGoalChange &&
+      proposal &&
+      "goal" in proposal &&
+      proposal.goal &&
+      "owner" in proposal.goal
+    ) {
+      review = {
+        kind: "goal-terms",
+        owner: proposal.goal.owner,
+        terms: proposal.goal.terms,
+      };
+    }
+    return {
+      kind: isGoalChange ? "goal-change" : "goal-proposal",
+      changes: [],
+      goal,
+      proposalVersion,
+      termsVersion,
+      isDrop,
+      isReversal,
+      requiresStepUp,
+      canApprove,
+      canDecline,
+      readOnly,
+      edit: carriedEdit,
+      editHash,
+      review,
+      token,
+      namespaceId: resolved.namespaceId,
+      namespaceSlug: resolved.namespaceSlug,
+      spaceId: resolved.spaceId,
+      requestId: request.id,
+      requestKey: request.key,
+      status: request.status,
+      reason: request.reason,
+      age: fmt.age(
+        Math.max(0, (Date.now() - Date.parse(request.created_at)) / 60_000),
+      ),
+      asker,
+      hears:
+        closed || isReversal
+          ? null
+          : hearsOf(
+              request,
+              asker,
+              [
+                {
+                  kind: "unlisted_open",
+                  id: request.id,
+                  title: goalTitle,
+                },
+              ],
+              viewerPersonId,
+            ),
+      opener: request.step_up?.opener ?? null,
+      waitsOnReader: !closed && request.waits_on?.id === viewerPersonId,
+      target: {
+        title: goalTitle,
+        href: targetHref,
+        objectKey: goalKey,
+        space: space.name,
+      },
+      inboxHref: isReleased("inbox", released)
+        ? inboxAddress(resolved.namespaceSlug, request.id).href
+        : undefined,
       resolution: request.resolution,
       decidedAt: request.decided_at,
       time: request.decided_at ? fmt.time(request.decided_at) : "",
@@ -495,6 +768,7 @@ export async function readRuleStepUp(
     requestId: request.id,
     requestKey: request.key,
     status: request.status,
+    reason: request.reason,
     age: fmt.age(ageMinutes),
     asker,
     hears: hearsOf(request, asker, changes, viewerPersonId),
@@ -510,7 +784,7 @@ export async function readRuleStepUp(
       space: space.name,
     },
     inboxHref: isReleased("inbox", released)
-      ? inboxAddress(resolved.namespaceSlug).href
+      ? inboxAddress(resolved.namespaceSlug, request.id).href
       : undefined,
     ...(batch?.kind === "knowledge" && batch.entries
       ? { knowledgeEntries: batch.entries }

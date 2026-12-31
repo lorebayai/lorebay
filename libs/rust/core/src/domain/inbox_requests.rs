@@ -11,6 +11,7 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_decide::live_database_now;
 use super::space_access::check_active_person;
+use super::stored::wire_time;
 use super::waiting_requests::{resolve_request_space, validate_request_filters};
 use crate::repository::{InboxAfter, WaitingRequestRepository, WaitingSelection, WaitingSpace};
 use crate::{
@@ -48,6 +49,10 @@ pub struct InboxRequestItem {
     #[serde(flatten)]
     pub request: PersonRequestListItem,
     pub position: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shown_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decided_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -68,7 +73,9 @@ impl InboxRequestFilters {
     }
 }
 
-async fn inbox_now(handle: OperationHandle<'_>) -> Result<DateTime<Utc>, PersonRequestError> {
+pub(super) async fn inbox_now(
+    handle: OperationHandle<'_>,
+) -> Result<DateTime<Utc>, PersonRequestError> {
     if handle.transaction().get_database_backend() != DbBackend::Sqlite {
         return Ok(live_database_now(handle.transaction()).await?);
     }
@@ -190,7 +197,18 @@ pub async fn list_inbox_requests(
                         ),
                         row.id,
                     );
-                    InboxRequestItem { request, position }
+                    let shown_at_ms =
+                        (row.status == "withdrawn").then_some(shown_at.timestamp_millis());
+                    let decided_at = (row.status == "withdrawn")
+                        .then_some(row.decided_at)
+                        .flatten()
+                        .map(wire_time);
+                    InboxRequestItem {
+                        request,
+                        position,
+                        shown_at: shown_at_ms,
+                        decided_at,
+                    }
                 })
                 .collect();
             let next_cursor = more

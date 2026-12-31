@@ -22,9 +22,10 @@ use crate::domain::task_verified::TASK_ITEM_VERIFIED;
 use crate::events::{
     Event, FILE_LINKED, FILE_RESTORED, FILE_UPLOADED, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED,
     KNOWLEDGE_DISMISSED, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, Position, REQUEST_CREATED,
-    REQUEST_PASSED_ON, REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE, REQUEST_WITHDRAWN,
-    TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_PLANNED, TASK_STARTED,
-    TASK_UNCLAIMED, has_uncommitted_space_event, head_event, head_position, outline_event_by_id,
+    REQUEST_HANDED_OFF, REQUEST_PASSED_ON, REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE,
+    REQUEST_WITHDRAWN, TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED,
+    TASK_PLANNED, TASK_STARTED, TASK_UNCLAIMED, has_uncommitted_space_event, head_event,
+    head_position, outline_event_by_id,
 };
 use crate::repository::{KnowledgeProposalRepository, TaskResultRepository};
 
@@ -270,6 +271,7 @@ fn apply_task_event(
     if is_unrebuildable_base(event)
         || event.kind == REQUEST_REVISED.name
         || event.kind == REQUEST_PASSED_ON.name
+        || event.kind == REQUEST_HANDED_OFF.name
     {
         return Err(reset_revision());
     }
@@ -305,6 +307,9 @@ fn apply_request_event(
     } else if kind == KNOWLEDGE_PROPOSED.name {
         batch.proposed_requests.insert(id);
     } else if kind == REQUEST_WITHDRAWN.name {
+        if event.operation == "WithdrawRequest" {
+            return Err(reset_revision());
+        }
         let waits_on = uuid_meta(event, "waits_on_before").ok_or_else(reset_revision)?;
         rebuilt
             .reopened_requests

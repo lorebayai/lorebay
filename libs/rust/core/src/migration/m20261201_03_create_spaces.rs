@@ -84,7 +84,7 @@ fn short_link() -> TableCreateStatement {
         .col(text(ShortLink::Kind))
         .check((
             "short_link_kind_check",
-            Expr::col(ShortLink::Kind).is_in(["c", "f", "g", "k", "r", "s", "t", "u"]),
+            Expr::col(ShortLink::Kind).is_in(["c", "f", "g", "k", "n", "r", "s", "t", "u"]),
         ))
         .to_owned()
 }
@@ -116,6 +116,7 @@ fn space() -> TableCreateStatement {
         .col(big_integer(Space::NextKnowledgeNumber).default(1))
         .col(big_integer(Space::NextAgentFileNumber).default(1))
         .col(big_integer(Space::NextPersonRequestNumber).default(1))
+        .col(big_integer(Space::NextSuggestionNumber).default(1))
         .col(timestamp_with_time_zone(Space::CreatedAt))
         .col(timestamp_with_time_zone(Space::UpdatedAt))
         .col(text(Space::State).default("active"))
@@ -289,6 +290,8 @@ fn member() -> TableCreateStatement {
         // Core authorizes with the capped role.
         .col(text(Member::Role))
         .col(text(Member::OwnRole))
+        .col(text_null(Member::LoweredRole))
+        .col(timestamp_with_time_zone_null(Member::LoweredAt))
         .col(boolean(Member::ThroughReach).default(false))
         .col(timestamp_with_time_zone_null(Member::AdmittedAt))
         .col(timestamp_with_time_zone_null(Member::RemovedAt))
@@ -299,6 +302,17 @@ fn member() -> TableCreateStatement {
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))
         .col(uuid_null(Member::ContextRevision))
+        .check((
+            "member_lowered_role_check",
+            Expr::col(Member::LoweredRole)
+                .is_null()
+                .and(Expr::col(Member::LoweredAt).is_null())
+                .or(Expr::col(Member::AgentId)
+                    .is_null()
+                    .and(Expr::col(Member::LoweredRole).is_not_null())
+                    .and(Expr::col(Member::LoweredRole).is_in(["admin", "contributor", "viewer"]))
+                    .and(Expr::col(Member::LoweredAt).is_not_null())),
+        ))
         .check((
             "member_lead_removed_check",
             Expr::col(Member::RemovedCause)

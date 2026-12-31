@@ -73,7 +73,7 @@ function Example({
     id: label,
     label,
     recommended: recommended && index === 1,
-    ...(label === "Write my own answer" ? { own: true as const } : {}),
+    ...(label === "Write another answer" ? { own: true as const } : {}),
   }));
   const [first, second] = options;
   const own = options.at(-1);
@@ -303,15 +303,15 @@ const nineOptions = world.requests
   .flatMap(({ options }) => options)
   .filter(
     (option, index, all) =>
-      option !== "Write my own answer" && all.indexOf(option) === index,
+      option !== "Write another answer" && all.indexOf(option) === index,
   )
   .slice(0, 8)
-  .concat("Write my own answer")
+  .concat("Write another answer")
   .map((label, index) => ({
     id: label,
     label,
     recommended: index === 4,
-    ...(label === "Write my own answer" ? { own: true as const } : {}),
+    ...(label === "Write another answer" ? { own: true as const } : {}),
   }));
 
 function NarrowOptions({
@@ -331,7 +331,7 @@ function NarrowOptions({
         id: label,
         label,
         recommended: index === 1,
-        ...(label === "Write my own answer" ? { own: true as const } : {}),
+        ...(label === "Write another answer" ? { own: true as const } : {}),
       }));
   const pane = (
     <RequestPane

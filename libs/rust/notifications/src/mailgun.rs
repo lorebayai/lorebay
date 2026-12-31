@@ -231,10 +231,14 @@ fn message_form(email: &RenderedEmail) -> Result<Form, reqwest::Error> {
             .mime_str("image/png")?;
         Ok::<_, reqwest::Error>(form.part("inline", part))
     })?;
-    Ok(match &email.unsubscribe {
+    let form = match &email.unsubscribe {
         Some(url) => form
             .text("h:List-Unsubscribe", format!("<{url}>"))
             .text("h:List-Unsubscribe-Post", "List-Unsubscribe=One-Click"),
+        None => form,
+    };
+    Ok(match &email.reply_to {
+        Some(reply_to) => form.text("h:Reply-To", reply_to.clone()),
         None => form,
     })
 }
@@ -332,4 +336,37 @@ fn sending_domain(address: &str) -> Option<&str> {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     });
     (valid_local && valid_domain).then_some(domain)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use super::MAILGUN_API_URL;
+
+    #[test]
+    fn configuration_page_mailgun_api_url_matches_code_default() {
+        let page = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../docs/configuration.md");
+        let text = fs::read_to_string(&page).expect("read docs/configuration.md");
+        let default = table_default(&text, "notifier.mailgun_api_url");
+        assert_eq!(default, MAILGUN_API_URL);
+    }
+
+    fn table_default(markdown: &str, key: &str) -> String {
+        let row = markdown
+            .lines()
+            .find_map(|line| {
+                let mut cells = line.trim().strip_prefix('|')?.split('|').map(str::trim);
+                let first = cells.next()?;
+                let second = cells.next()?;
+                (first.strip_prefix('`')?.strip_suffix('`')? == key).then_some(second)
+            })
+            .unwrap_or_else(|| panic!("missing row for {key} in docs/configuration.md"));
+        row.strip_prefix('`')
+            .and_then(|s| s.strip_suffix('`'))
+            .filter(|s| !s.contains('`'))
+            .unwrap_or_else(|| panic!("expected backticked default for {key}, found {row}"))
+            .to_owned()
+    }
 }

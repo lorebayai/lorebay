@@ -2,6 +2,7 @@ import { agentName } from "../../agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
+import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import type { Translate } from "@lorebay/ui/messages";
 
 import type { TaskDetail, TaskSummary } from "../../api/tasks";
@@ -23,9 +24,10 @@ import {
   taskFile,
   type TaskClock,
 } from "./task-projection";
-import { standingVerdict } from "./task-review";
+import { resolveTaskVerdicts } from "./task-verdicts";
 import { isQuietTask, quietWords } from "./tasks-data";
 import { channelWords } from "../../views/spaces/requests/goal-outcome";
+import { ifNoAnswerBy } from "./inbox-projection";
 
 type OutlineObject = Outline["objects"][number];
 type OutlineFile = NonNullable<NonNullable<Outline["header"]>["files"]>[number];
@@ -133,6 +135,7 @@ function status(task: TaskDetail): TaskLiveScene["status"] {
 }
 
 interface FileSource {
+  t: Translate;
   task: TaskDetail;
   clock: TaskClock;
   download: (file: string, version: number) => string;
@@ -140,14 +143,18 @@ interface FileSource {
 }
 
 function fileRecord(file: OutlineFile, source: FileSource) {
-  const { task, download, fileHref } = source;
+  const { t, clock, task, download, fileHref } = source;
   const link = file.link;
   return taskFile(
     link
       ? {
           id: file.id,
           summary: file.summary,
-          link: { address: link.address, title: link.title ?? file.title },
+          link: {
+            address: link.address,
+            title: link.title ?? file.title,
+            reports: link.reports,
+          },
         }
       : {
           id: file.id,
@@ -168,6 +175,8 @@ function fileRecord(file: OutlineFile, source: FileSource) {
         },
     task,
     {
+      t,
+      clock,
       fileHref,
       downloadUrl: (id, version) =>
         version === undefined ? undefined : { url: download(id, version) },
@@ -426,7 +435,14 @@ function record(
                   version: row.record.version,
                 })
               : undefined,
-        detail: row.record.summary,
+        detail: [
+          row.record.summary,
+          row.record.link
+            ? formatLinkReports(t, fmt, row.record.link.reports)
+            : undefined,
+        ]
+          .filter(Boolean)
+          .join(" · "),
       };
     default:
       return undefined;
@@ -525,6 +541,7 @@ function sceneChapters(
         time: moment(chapter.at, clock),
         href: chapterHref(chapter.number),
         count: chapter.count,
+        failed: Boolean(chapter.has_failure),
         body:
           checkpoint?.kind === "checkpoint"
             ? (checkpoint.record.body ?? undefined)
@@ -616,6 +633,12 @@ function questions(
       meanwhile: words?.meanwhile ?? "",
       fallback:
         words && "if_no_answer" in words ? words.if_no_answer?.text : undefined,
+      fallbackBy: ifNoAnswerBy(
+        words && "if_no_answer" in words ? words.if_no_answer?.by : undefined,
+        clock.locale,
+        clock.now,
+        clock.timeZone,
+      ),
       chat: false,
       reviewHref: isReview(request) ? taskHref : undefined,
       kind: liveRequestKind(request),
@@ -801,7 +824,9 @@ export function projectLiveScene({
   download: FileSource["download"];
   fileHref: FileSource["fileHref"];
 }): TaskLiveScene {
-  const task = liveTask(detail, index);
+  const { task, standing: verdict } = resolveTaskVerdicts(
+    liveTask(detail, index),
+  );
   const liveStatus = status(task);
   // `detail.result` may hold a version-0 draft when `detail.state` is not `done`.
   // Failed and canceled tasks fall back to `result_version` only when the header confirms no draft.
@@ -842,11 +867,6 @@ export function projectLiveScene({
   const steps = loadedRows
     .filter((row) => row.kind === "checkpoint")
     .find((row) => row.chapter === latest)?.record.steps;
-  const verdict = standingVerdict(
-    task.verdicts,
-    task.result_version,
-    task.review,
-  );
   return {
     id: task.task_id,
     spaceId: task.space.id,
@@ -877,6 +897,7 @@ export function projectLiveScene({
     attempt: task.attempt,
     version: task.result_version || undefined,
     steps: steps ? { done: steps.done, total: steps.of } : undefined,
+    next: (task.result?.next ?? task.failure?.next)?.trim() || undefined,
     tested: task.result
       ? (() => {
           const versions = savedDeliverableVersions(task.result);
@@ -899,6 +920,7 @@ export function projectLiveScene({
       : [],
     chapters,
     files: shelfFiles(index?.header?.files ?? [], loadedRows, {
+      t,
       task,
       clock,
       download,

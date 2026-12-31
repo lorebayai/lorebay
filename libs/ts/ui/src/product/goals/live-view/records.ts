@@ -105,6 +105,7 @@ export interface Chapter {
   tasksOpen?: number;
   ended?: string;
   live?: boolean;
+  hasFailure?: boolean;
   /** Who sent the update that closed it. */
   by?: string;
   events?: readonly ChapterEvent[];

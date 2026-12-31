@@ -5,10 +5,11 @@ use crate::{Membership, MembershipPage, OperationHandle, SpaceRole, TenantError}
 pub use crate::repository::SpaceMemberCounts;
 pub use create_space::{create_space_as_owner, create_space_as_owner_in};
 pub use departure::{
-    PersonDeparturePreview, PrivateAgentWorkPreview, PrivateRequestsPreview,
-    PrivateSpaceOwnersPreview, SpaceOwnersPreview, SpacePassingRequestsPreview,
-    SpaceWithdrawnRequestsPreview, check_person_goal_departure, check_person_goal_departure_read,
-    lock_person_control_change, preview_person_departure,
+    PersonDeparturePreview, PrivateAgentWorkPreview, PrivateGoalsPreview, PrivateRequestsPreview,
+    PrivateSpaceOwnersPreview, SpaceOwnersPreview, SpacePassingGoalPreview,
+    SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, check_person_goal_departure,
+    check_person_goal_departure_read, lock_person_control_change, preview_person_departure,
+    preview_person_departure_in,
 };
 pub use host_checks::{check_may_add_to_space, read_roles_in_spaces};
 pub use join::{join_space_at_in, join_space_in, resolve_person_join_space};
@@ -91,6 +92,7 @@ mod setup_link;
 
 mod departure;
 pub(crate) use departure::{
-    assign_owners, depart_memberships, goal_departure_roster, successor_people,
+    assign_owners, depart_memberships, goal_departure_roster, goal_departure_roster_in,
+    successor_people,
 };
 pub(crate) use person_roles::{PersonMemberRoles, parse_role};

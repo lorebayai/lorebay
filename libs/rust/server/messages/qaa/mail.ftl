@@ -15,3 +15,13 @@ server-existing-account-body = [qaa] Someone tried to sign up for Lorebay with t
 server-existing-account-action = [qaa] Sign in
 server-email-change-subject = [qaa] Confirm your new email for Lorebay
 server-email-change-body = [qaa] Someone asked to use this address for a Lorebay account. This link works once, until { $time }. If it wasn't you, ignore this email.
+server-account-close-subject = [qaa] The server's operator started closing your Lorebay account
+server-account-close-body = [qaa] The operator gave this reason: { $reason }. Your account will close after { $wait } unless you reply to this email or sign in before then.
+server-account-close-action = [qaa] Open Lorebay
+
+# The operator supplies these words; only the footer is translated.
+server-operator-message-text = { $text }
+server-org-owner-subject = Ownership of { $org }
+server-org-owner-target-body = The server's operator will add you to { $org } as an admin after { $wait }. Reason: { $reason }. Reply to this email if you object.
+server-org-owner-admin-body = The server's operator will give { $org } a new admin after { $wait }. Reason: { $reason }. Signing in or using your session stops this act. Reply to this email if you object.
+server-org-owner-done-body = The server's operator gave { $org } a new admin. Reason: { $reason }.

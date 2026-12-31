@@ -9,7 +9,9 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::{DepartureSpaces, agent_active_spaces, reader_spaces_within};
+use super::{
+    DepartureSpaces, RESULT_BATCH, agent_active_spaces, reader_spaces_within, unique_uuids,
+};
 use crate::StoredReason;
 use crate::entity::space_goal_pursuit::{ActiveModel, Column, Entity, Model};
 
@@ -54,6 +56,28 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .filter(Column::GoalId.is_in(goals.iter().copied()))
             .all(self.connection)
             .await
+    }
+
+    /// Every pursuit the given goals have had in a tenant, in start order.
+    pub async fn for_goals_in_tenant(
+        &self,
+        tenant: Uuid,
+        goals: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for batch in unique_uuids(goals).chunks(RESULT_BATCH) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::TenantId.eq(tenant))
+                    .filter(Column::GoalId.is_in(batch.iter().copied()))
+                    .order_by_asc(Column::GoalId)
+                    .order_by_asc(Column::StartedAt)
+                    .order_by_asc(Column::Id)
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
     }
 
     /// Reopens a pursuit that ended when its goal was prematurely confirmed.

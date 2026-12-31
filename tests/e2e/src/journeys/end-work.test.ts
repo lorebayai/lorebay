@@ -101,8 +101,10 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
     session.page.getByRole("link", { name: new RegExp(title) }),
   ).toBeVisible();
   await expect(moved).toHaveCount(0);
-  const panel = await view.openPanel(key, title);
-  await view.closePanel(panel, `${now}/tasks`);
+  await session.page.getByRole("link", { name: new RegExp(title) }).click();
+  await expect(session.page).toHaveURL(
+    new RegExp(`/${now}/tasks/${key}$`, "u"),
+  );
   await expect(moved).toHaveCount(0);
   await view.openAt(
     `${old}/knowledge?view=review`,
@@ -140,14 +142,21 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
     );
     await view.open(org.slug, renamed, asking.key);
     const card = view.waitingCard();
-    await card.getByRole("button", { name: /Write my own answer/u }).click();
+    await card.getByRole("button", { name: /Write another answer/u }).click();
     await card.getByRole("textbox").fill("After the launch");
     const drawer = new FocusedRequestPage(
       session.page,
       org.web ?? discovery.bases.web,
     );
     const loads = countPageLoads(asking.key);
-    await session.page
+    const details = card.getByRole("button", {
+      name: "See details",
+      exact: true,
+    });
+    if ((await details.getAttribute("aria-expanded")) !== "true") {
+      await details.click();
+    }
+    await card
       .getByRole("link", { name: new RegExp(question.key, "u") })
       .first()
       .click();

@@ -1,9 +1,7 @@
 mod read;
 pub(super) mod typos;
 
-use std::time::Duration;
-
-use lorebay_messages::{Message, Value, message};
+use lorebay_messages::{Message, message};
 use lorebay_problem::Problem;
 use sea_orm::DbErr;
 use serde::Serialize;
@@ -21,19 +19,17 @@ use crate::problems::search_problem;
 use crate::repository::SearchRow;
 use crate::search_text::fold;
 use crate::{
-    CallTarget, Caller, CallerError, LibraryState, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE,
-    SpaceAccessError, SpaceError, TenantError,
+    CallTarget, Caller, CallerError, LibraryState, OverLimit, SEARCH_BY_KEY_SURFACE,
+    SEARCH_BY_NAME_SURFACE, SpaceAccessError, SpaceError, TaskTextError, TenantError, check_length,
 };
 
-pub(super) const QUERY_MAX_CHARS: usize = 200;
 pub(super) const QUERY_MAX_WORDS: usize = 10;
-pub(super) const SLOT_WAIT: Duration = Duration::from_secs(2);
 
 /// What a search asks for.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SearchQuery {
-    /// 1 to 200 characters: words of a name, or a key such as `T-41` or `ops#T-41`.
+    /// 1 to 200 characters by default (a server may set another): words of a name, or a key such as `T-41` or `ops#T-41`.
     pub q: String,
     /// The space the caller is in, by slug or ID; its hits come first.
     #[builder(default = None)]
@@ -111,6 +107,8 @@ pub enum SearchError {
     #[error("{}", self.message().english())]
     InvalidQuery,
     #[error("{}", self.message().english())]
+    TooLong(OverLimit),
+    #[error("{}", self.message().english())]
     Unsupported,
 }
 
@@ -122,11 +120,8 @@ impl SearchError {
             Self::Busy => message!(messages, "core-search-busy"),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::InvalidQuery => message!(
-                messages,
-                "core-search-invalid-query",
-                max = Value::Count(i64::try_from(QUERY_MAX_CHARS).unwrap_or(i64::MAX)),
-            ),
+            Self::InvalidQuery => message!(messages, "core-search-invalid-query"),
+            Self::TooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::Unsupported => message!(messages, "core-search-unsupported"),
         }
     }
@@ -173,20 +168,17 @@ pub async fn search_records(
     }
     let q = query.q.trim();
     // Postgres refuses a NUL in a text value.
-    if q.is_empty() || q.chars().count() > QUERY_MAX_CHARS || q.contains('\0') {
+    if q.is_empty() || q.contains('\0') {
         return Err(SearchError::InvalidQuery);
     }
+    check_length(q, state.settings().core.texts.search).map_err(SearchError::TooLong)?;
     let folded = fold(q);
     let words = folded
         .split(' ')
         .filter(|word| !word.is_empty())
         .take(QUERY_MAX_WORDS)
         .collect::<Vec<_>>();
-    // Taken before the read, so waiting searches hold no connection.
-    let slot = timeout(SLOT_WAIT, state.search_slots.clone().acquire_owned())
-        .await
-        .map_err(|_| SearchError::Busy)?
-        .map_err(anyhow::Error::from)?;
+    let slot = acquire_search_slot(state).await?;
     let space = query.space.as_deref();
     let (mut found, names, current, sees_open) = state
         .run_read(caller, "search_records", CallTarget::None, async |handle| {
@@ -224,6 +216,19 @@ pub async fn search_records(
         }
     }
     Ok(found.into_results())
+}
+
+/// Taken before the read, so waiting searches hold no connection.
+pub(super) async fn acquire_search_slot(
+    state: &LibraryState,
+) -> Result<OwnedSemaphorePermit, SearchError> {
+    Ok(timeout(
+        state.settings().core.paces.search_wait,
+        state.search_slots.clone().acquire_owned(),
+    )
+    .await
+    .map_err(|_| SearchError::Busy)?
+    .map_err(anyhow::Error::from)?)
 }
 
 async fn closest_names(

@@ -6,14 +6,13 @@ use serde_json::{Value, json};
 pub use addresses::*;
 pub use database::{
     Directory, backdate_device_last_signed_in, demote_space_owners, grant_org_admin, grant_reach,
-    promote_person_admin,
 };
 pub use files::*;
-pub use fixtures::{password_hash, write_users};
+pub use fixtures::write_users;
 pub use mcp::*;
 pub use server::{
-    Server, assert_problem, create_space, create_space_with_slug, done_result, list, list_page,
-    list_response, request, two_people, two_people_with_personal_spaces, walk, web_page,
+    Server, approval, assert_problem, create_space, create_space_with_slug, done_result, list,
+    list_page, list_response, request, two_people, two_people_with_personal_spaces, walk, web_page,
     web_response, without_join_times,
 };
 pub use sign_in::*;
@@ -78,3 +77,16 @@ mod mcp;
 pub mod server;
 mod sign_in;
 mod worker_events;
+
+/// A failed finish with all eight note-sized text sections present.
+pub fn full_failed_finish() -> Value {
+    let note = "😀".repeat(20_000);
+    json!({"state":"failed", "reason":"The service needs another review", "tried":note, "needs":note, "next":note,
+        "result":{"headline":"Recorded the partial result", "decisions":[{"choice":note}],
+        "verified":[{"what":note,"outcome":"pass"}], "open":[{"text":note}],
+        "next":note,"confidence":{"level":"high","reason":note}}})
+}
+
+pub fn escaped_notes(body: &Value) -> String {
+    body.to_string().replace('😀', "\\ud83d\\ude00")
+}

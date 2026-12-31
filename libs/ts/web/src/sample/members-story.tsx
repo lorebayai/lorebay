@@ -36,6 +36,7 @@ import {
   type RosterAgent,
   type RosterPerson,
   type SpaceRole,
+  type WaitingMemberItem,
 } from "../views/spaces/spaces/members/members-model";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
@@ -352,15 +353,27 @@ function MembersScenario({
     (): MembersAddress =>
       restoredAddress ?? {
         query: state === "no-match" ? "Unlisted person" : "",
-        filters: state === "former" ? { access: ["Former"] } : {},
-        sort: "role",
+        filters: {},
+        show:
+          state === "agents" ||
+          state === "work-on" ||
+          state === "no-agents" ||
+          state === "agents-quiet" ||
+          state === "agent-linked" ||
+          state === "agent-plain"
+            ? "agents"
+            : "people",
+        former: state === "former" ? true : undefined,
+        sort: state === "display-changed" ? "role" : undefined,
         page: 0,
         record:
           state === "personal-details"
             ? personalSpaceHolder.agents[0]?.id
             : state === "details" || (!phone && state === "as-served")
               ? "miles"
-              : state === "offline-harbor" ||
+              : state === "agent-linked" ||
+                  state === "agent-plain" ||
+                  state === "offline-harbor" ||
                   (!phone && ["lead", "offline", "read-only"].includes(state))
                 ? "harbor"
                 : undefined,
@@ -538,10 +551,10 @@ function MembersScenario({
               task: undefined,
             },
             effects: [
-              { label: "1 goal loses its agent" },
-              { label: "2 tasks will be canceled" },
-              { label: "1 planned task will be free for others to take" },
-              { label: "1 request will be withdrawn" },
+              { label: "1 goal", outcome: "Loses its agent" },
+              { label: "2 open tasks", outcome: "Canceled" },
+              { label: "1 planned task", outcome: "Free for others" },
+              { label: "1 request", outcome: "Withdrawn" },
             ],
           })),
           goals: world.goals
@@ -1593,7 +1606,128 @@ function MembersScenario({
         }),
       }))
     : allRows;
-  const selectedAgent = servedRows
+  const storyRows: readonly RosterPerson[] = (() => {
+    if (state === "no-agents") {
+      return servedRows.map((person) => ({
+        ...person,
+        agents: [],
+        formerAgents: undefined,
+      }));
+    }
+    const enrichAgent = (agent: RosterAgent): RosterAgent => {
+      if (state === "agents-quiet" || agent.left) {
+        return { ...agent, href: undefined, spaceState: undefined };
+      }
+      const href =
+        state === "agent-plain"
+          ? undefined
+          : state === "agent-linked" || agent.mayAnswer
+            ? routePath("agent", { name: agent.id })
+            : undefined;
+      if (agent.status === "Waiting on you" || agent.waiting) {
+        return {
+          ...agent,
+          href,
+          spaceState: {
+            kind: "waiting_on_you",
+            label: "Waiting on you",
+            tone: "attention",
+            since:
+              state === "waiting" || state === "agents" ? "2 days" : undefined,
+          },
+        };
+      }
+      if (agent.join) {
+        return {
+          ...agent,
+          href,
+          spaceState: {
+            kind: "waiting_on_join",
+            label: "Waiting for an OK",
+            tone: "quiet",
+          },
+        };
+      }
+      if (agent.status === "Failed") {
+        return {
+          ...agent,
+          href,
+          ...(agent.task ? { task: { ...agent.task, state: "failed" } } : {}),
+          spaceState: { kind: "failed", label: "Failed", tone: "off" },
+        };
+      }
+      if (agent.status === "Working") {
+        return {
+          ...agent,
+          href,
+          spaceState: {
+            kind: "working",
+            label: "Working",
+            tone: "good",
+            requiresWork: true,
+          },
+        };
+      }
+      return {
+        ...agent,
+        href,
+        spaceState: {
+          kind: "idle",
+          label: "Idle",
+          tone: "quiet",
+          requiresWork: true,
+        },
+      };
+    };
+    const baseRows = servedRows.map((person) => ({
+      ...person,
+      ...(person.left && !person.leftMonth && !person.leftAt
+        ? {
+            leftMonth:
+              person.left.split(" ")[0] === "Nov" ? "November" : person.left,
+          }
+        : {}),
+      agents: person.agents.map(enrichAgent),
+      formerAgents: person.formerAgents?.map(enrichAgent),
+    }));
+    if (state !== "over-20" || !baseRows.length) return baseRows;
+    const extras: RosterPerson[] = [];
+    for (let index = 0; index < 22; index++) {
+      const source = baseRows[index % baseRows.length];
+      if (!source) continue;
+      extras.push({
+        ...source,
+        id: `extra-${String(index + 1)}`,
+        name: `${source.name} ${String(index + 2)}`,
+        agents: [],
+        formerAgents: undefined,
+      });
+    }
+    return [...baseRows, ...extras];
+  })();
+  const storyWaiting: readonly WaitingMemberItem[] =
+    state === "waiting" || state === "agents"
+      ? storyRows
+          .flatMap(({ agents }) => agents)
+          .filter(
+            (agent) =>
+              agent.spaceState?.kind === "waiting_on_you" ||
+              agent.join !== undefined,
+          )
+          .slice(0, 3)
+          .map((agent) => ({
+            id: `wait-${agent.id}`,
+            askerKind: "agent" as const,
+            askerId: agent.id,
+            name: agent.name,
+            harness: agent.harness,
+            tint: agent.tint,
+            question: agent.waiting?.question ?? agent.join?.title,
+            blocking: agent.waiting?.blocking,
+            href: `${routePath("inbox")}?request=wait-${agent.id}`,
+          }))
+      : [];
+  const selectedAgent = storyRows
     .flatMap(({ agents }) => agents)
     .find(({ id }) => id === address.record);
   const requestId = selectedAgent?.waiting?.id;
@@ -1622,9 +1756,15 @@ function MembersScenario({
           }
       : undefined;
   const phoneAdd =
-    phone && canAdd && writable && allRows.length > 0 && !address.record ? (
+    phone &&
+    (address.show === "agents"
+      ? !personal && !readOnly && availability === "ready"
+      : canAdd && writable && allRows.length > 0) &&
+    !address.record ? (
       <MembersAddDock
+        label={address.show === "agents" ? "Add an agent" : "Add people"}
         onAdd={() => {
+          if (address.show === "agents") return;
           setDialog({ kind: "add" });
         }}
       />
@@ -1711,9 +1851,7 @@ function MembersScenario({
             personal={
               personal ? { holderId: personalSpaceHolder.id } : undefined
             }
-            visibility={
-              asServed ? undefined : spaceId === "research" ? "Private" : "Open"
-            }
+            readerId={readerId}
             state={
               personalGone
                 ? "unknown"
@@ -1727,7 +1865,14 @@ function MembersScenario({
             recordUnavailableReason={
               readOnly ? "Read-only. Ask Jordan Ellis." : undefined
             }
-            rows={servedRows}
+            rows={storyRows}
+            waiting={storyWaiting}
+            waitingInbox={routePath("inbox")}
+            onAddAgent={
+              !personal && !readOnly && availability === "ready"
+                ? () => {}
+                : undefined
+            }
             address={address}
             dialog={dialog}
             removal={removal}
@@ -1947,6 +2092,8 @@ export function OrgMembersStory({
   addressedUsername,
   receipt,
   membersHeader,
+  membersAction,
+  membersWaiting,
   memberRowEnd,
   membersFooter,
 }: {
@@ -1958,6 +2105,8 @@ export function OrgMembersStory({
   addressedUsername?: string;
   receipt?: string;
   membersHeader?: ReactNode;
+  membersAction?: ReactNode;
+  membersWaiting?: ReactNode;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
   membersFooter?: ReactNode;
 }) {
@@ -1993,6 +2142,7 @@ export function OrgMembersStory({
     setDemoState("default");
   };
   const privateRolePreview = state === "host-role-private";
+  const threeLineRolePreview = state === "host-role-three-lines";
   const listsCoreRoleIds = state === "host-role-core-ids";
   const resumedPreview = state === "role-resumed-changed-preview";
   const offersHostRole =
@@ -2000,6 +2150,7 @@ export function OrgMembersStory({
     state === "host-role-lift" ||
     state === "host-role-filter" ||
     privateRolePreview ||
+    threeLineRolePreview ||
     listsCoreRoleIds ||
     resumedPreview;
   const orgRoles: readonly HostRole[] =
@@ -2028,12 +2179,6 @@ export function OrgMembersStory({
   });
   const [page, setPage] = useState(
     state === "page-two" ? 2 : state === "page-three" ? 3 : 1,
-  );
-  const [selected, setSelected] = useState(
-    addressedUsername ??
-      (state === "details" || state === "role" || state === "remove"
-        ? "alex"
-        : undefined),
   );
   const records = world.members.flatMap(
     ({ id, role, joined }): MemberRecord[] => {
@@ -2154,6 +2299,13 @@ export function OrgMembersStory({
       });
     }
   }
+  const [selected, setSelected] = useState(() =>
+    addressedUsername
+      ? records.find(({ username }) => username === addressedUsername)?.id
+      : state === "details" || state === "role" || state === "remove"
+        ? "alex"
+        : undefined,
+  );
   const viewer = records.find(({ id }) => id === viewerId);
   const admin = viewer?.role === "admin" && viewer.removed_at === null;
   const canManage = admin && !offline && !stale && state !== "read-only";
@@ -2177,14 +2329,26 @@ export function OrgMembersStory({
             .map(({ id, name }) => ({
               id,
               name,
+              ...(id === "research" && {
+                private: true,
+                gainsAccess: true,
+                gainingOwnerIds: [elena.id],
+              }),
               owners: [
                 id === "research"
-                  ? { id: elena.id, name: elena.name }
-                  : { id: viewer.id, name: viewer.name },
+                  ? { id: elena.id, name: elena.name, username: elena.username }
+                  : {
+                      id: viewer.id,
+                      name: viewer.name,
+                      username: viewer.username,
+                    },
               ],
             }))
         : undefined;
     return {
+      access: transfersPriyaWork
+        ? `${row.name} loses access to ${namespace.name} now; their work stays as a former member’s.`
+        : undefined,
       spaceOwners,
       privateSpaceOwners: spaceOwners && { spaces: 1, yours: 1 },
       agents: row.sponsoredAgents.map((agent) => ({
@@ -2198,16 +2362,23 @@ export function OrgMembersStory({
             {
               id: "priya-launch-faq",
               name: "Launch FAQ",
+              spaceName: "Crew launch",
               recipient: recipient.name,
+              recipientId: recipient.id,
+              recipientUsername: recipient.username,
             },
           ]
         : undefined,
+      privateGoals: transfersPriyaWork ? { goals: 1, spaces: 1 } : undefined,
       requests: transfersPriyaWork
         ? [
             {
-              id: "priya-crew-copy-review",
-              name: "Crew copy review",
+              id: "priya-crew-launch-requests",
+              name: "Crew launch",
+              count: 1,
               recipient: recipient.name,
+              recipientId: recipient.id,
+              recipientUsername: recipient.username,
             },
           ]
         : undefined,
@@ -2216,18 +2387,31 @@ export function OrgMembersStory({
       webhooks: removesPriya ? 1 : undefined,
     };
   }
-  const current = records.find(({ username }) => username === selected);
+  const current = records.find(({ id }) => id === selected);
+  const hostOrdered = state.startsWith("host-role");
   const visible = records.filter(
     (row) =>
       (!row.removed_at || filters.former) &&
       (!filters.role || memberRole(row, orgRoles) === filters.role) &&
       matchesFoldedText(row.name, filters.q ?? ""),
   );
+  if (!hostOrdered)
+    visible.sort(
+      (left, right) =>
+        (filters.sort === "role" ? left.role.localeCompare(right.role) : 0) ||
+        left.name.localeCompare(right.name),
+    );
   function follow(href: string) {
-    const route = matchRoute(new URL(href, window.location.origin).pathname);
+    const url = new URL(href, window.location.origin);
+    const route = matchRoute(url.pathname);
     if (route?.params.namespace === namespace.slug) {
       if (route.id === "member") {
-        setSelected(route.params.username);
+        const id = url.searchParams.get("person");
+        setSelected(
+          id ??
+            records.find(({ username }) => username === route.params.username)
+              ?.id,
+        );
         return;
       }
       if (route.id === "members") {
@@ -2254,9 +2438,9 @@ export function OrgMembersStory({
     },
     scope,
   );
-  const released = offersHostRole
-    ? new Set([...mountedFrame.released, "reader_role"])
-    : mountedFrame.released;
+  const released = new Set(mountedFrame.released);
+  if (offersHostRole) released.add("reader_role");
+  if (state === "host-role-off") released.delete("reader_role");
   const crewSpaceName =
     world.spaces.find(({ id }) => id === "crew")?.name ?? "Crew launch";
   const coreRoleChange: NonNullable<
@@ -2276,7 +2460,7 @@ export function OrgMembersStory({
       person: { id: target.personId, role },
     });
   };
-  function readerChange(privateOnly: boolean) {
+  function readerChange(privateOnly: boolean, threeLines = false) {
     const preview: RoleChangeEffect[] = [];
     if (!privateOnly) {
       preview.push(
@@ -2319,8 +2503,13 @@ export function OrgMembersStory({
     return {
       applied: false,
       preview,
-      access: ["Takes away: writing and deciding in spaces."],
-      hostLines: ["They leave the Weekly digest list."],
+      hostLines: threeLines
+        ? [
+            "They leave the Weekly digest list.",
+            "They lose access to the quarterly forecast report.",
+            "Their scheduled summary email stops.",
+          ]
+        : ["They leave the Weekly digest list."],
     };
   }
   function liftReaderChange() {
@@ -2368,7 +2557,9 @@ export function OrgMembersStory({
     }
     if (!confirm) {
       if (roleId === readerRole.id) {
-        return Promise.resolve(readerChange(privateRolePreview));
+        return Promise.resolve(
+          readerChange(privateRolePreview, threeLineRolePreview),
+        );
       }
       if (hostRoles[target.personId] === readerRole.id) {
         return Promise.resolve(liftReaderChange());
@@ -2392,152 +2583,170 @@ export function OrgMembersStory({
     }
     return Promise.resolve({ applied: true, preview: [], hostLines: [] });
   };
+  function renderFrame(body: ReactNode, headerAction?: ReactNode) {
+    return (
+      <SettingsFrame
+        {...mountedFrame}
+        namespace={
+          organization
+            ? {
+                ...mountedFrame.namespace,
+                name: organization.name,
+                initial: organization.initial,
+              }
+            : mountedFrame.namespace
+        }
+        settingsNavItems={settingsNavItems ?? mountedFrame.settingsNavItems}
+        viewer={person(viewerId) ?? mountedFrame.viewer}
+        settingsNamespace={
+          scope
+            ? mountedFrame.settingsNamespace
+            : storyFrameNamespaceSettings(
+                {
+                  ...sharedFrame,
+                  viewer: person(viewerId) ?? mountedFrame.viewer,
+                },
+                { session },
+              )
+        }
+        initialIndex={state === "settings-index" ? "namespace" : undefined}
+        title="Members"
+        width="list"
+        headerAction={headerAction}
+        hideHeading={phone && Boolean(current)}
+        screen="members"
+        composition="organization"
+      >
+        {receipt && (
+          <Notice role="status" tone="success">
+            {receipt}
+          </Notice>
+        )}
+        {body}
+      </SettingsFrame>
+    );
+  }
+  if (demoState === "loading")
+    return renderFrame(<AddressStateView state="loading" />);
+  if (demoState === "not-found" || demoState === "no-access")
+    return renderFrame(
+      <AddressStateView
+        state={demoState === "not-found" ? "unknown" : "no-access"}
+        phone={phone}
+        onBack={retry}
+      />,
+    );
+  if (offline)
+    return renderFrame(
+      <AddressStateView state="offline" phone={phone} onRetry={retry} />,
+    );
   return (
-    <SettingsFrame
-      {...mountedFrame}
-      namespace={
-        organization
-          ? {
-              ...mountedFrame.namespace,
-              name: organization.name,
-              initial: organization.initial,
-            }
-          : mountedFrame.namespace
+    <OrgRosterView
+      namespace={namespace}
+      released={released}
+      roles={orgRoles}
+      viewerId={viewerId}
+      members={visible.slice((page - 1) * pageSize, page * pageSize)}
+      phone={phone}
+      filters={filters}
+      onFiltersChange={(next) => {
+        setFilters(next);
+        setPage(1);
+      }}
+      page={{ number: page, size: pageSize, total: visible.length }}
+      onPageChange={setPage}
+      selectedMemberId={selected}
+      onNavigate={mountedFrame.onNavigate}
+      availability={listAvailability}
+      onRetry={retry}
+      membersHeader={membersHeader}
+      membersAction={membersAction}
+      membersWaiting={membersWaiting}
+      renderFrame={renderFrame}
+      hostOrdered={hostOrdered}
+      activePeopleCount={records.filter(({ removed_at }) => !removed_at).length}
+      activeAgentsCount={
+        admin
+          ? records.reduce((count, member) => count + member.agents, 0)
+          : undefined
       }
-      settingsNavItems={settingsNavItems ?? mountedFrame.settingsNavItems}
-      viewer={person(viewerId) ?? mountedFrame.viewer}
-      settingsNamespace={
-        scope
-          ? mountedFrame.settingsNamespace
-          : storyFrameNamespaceSettings(
-              {
-                ...sharedFrame,
-                viewer: person(viewerId) ?? mountedFrame.viewer,
-              },
-              { session },
-            )
-      }
-      initialIndex={state === "settings-index" ? "namespace" : undefined}
-      title="Members"
-      hideHeading={phone && Boolean(current)}
-      screen="members"
-      composition="organization"
+      memberRowEnd={memberRowEnd}
+      membersFooter={membersFooter}
     >
-      {receipt && (
-        <Notice role="status" tone="success">
-          {receipt}
-        </Notice>
-      )}
-      {demoState === "loading" ? (
-        <AddressStateView state="loading" />
-      ) : demoState === "not-found" || demoState === "no-access" ? (
-        <AddressStateView
-          state={demoState === "not-found" ? "unknown" : "no-access"}
-          phone={phone}
-          onBack={retry}
-        />
-      ) : offline ? (
-        <AddressStateView state="offline" phone={phone} onRetry={retry} />
-      ) : (
-        <OrgRosterView
+      {current && (
+        <PersonRecordView
           namespace={namespace}
           released={released}
-          roles={orgRoles}
           viewerId={viewerId}
-          members={visible.slice((page - 1) * pageSize, page * pageSize)}
+          roles={orgRoles}
+          member={current}
           phone={phone}
-          filters={filters}
-          onFiltersChange={(next) => {
-            setFilters(next);
-            setPage(1);
-          }}
-          page={{ number: page, size: pageSize, total: visible.length }}
-          onPageChange={setPage}
-          selectedUsername={selected}
-          onNavigate={mountedFrame.onNavigate}
-          availability={listAvailability}
+          availability={recordAvailability}
+          initialOperation={
+            resumedPreview
+              ? {
+                  kind: "role",
+                  intent: {
+                    kind: "role",
+                    from: memberRole(current, orgRoles),
+                    to: readerRole.id,
+                  },
+                  option: readerRole,
+                  change: readerChange(false),
+                  impact: roleImpact(current, readerChange(false)),
+                  previewChanged: true,
+                  confirm: async () => {
+                    const receipt = await hostChangeRole(
+                      { namespaceId: namespace.id, personId: current.id },
+                      readerRole.id,
+                      true,
+                    );
+                    if ("refusal" in receipt) return receipt;
+                    return receipt.applied
+                      ? { role: readerRole.id }
+                      : { preview: receipt };
+                  },
+                }
+              : sampleOperation(state, current, removalImpact(current))
+          }
           onRetry={retry}
-          membersHeader={membersHeader}
-          memberRowEnd={memberRowEnd}
-          membersFooter={membersFooter}
-        >
-          {current && (
-            <PersonRecordView
-              namespace={namespace}
-              released={released}
-              viewerId={viewerId}
-              roles={orgRoles}
-              member={current}
-              phone={phone}
-              availability={recordAvailability}
-              initialOperation={
-                resumedPreview
-                  ? {
-                      kind: "role",
-                      intent: {
-                        kind: "role",
-                        from: memberRole(current, orgRoles),
-                        to: readerRole.id,
-                      },
-                      option: readerRole,
-                      change: readerChange(false),
-                      impact: roleImpact(current, readerChange(false)),
-                      previewChanged: true,
-                      confirm: async () => {
-                        const receipt = await hostChangeRole(
-                          { namespaceId: namespace.id, personId: current.id },
-                          readerRole.id,
-                          true,
-                        );
-                        if ("refusal" in receipt) return receipt;
-                        return receipt.applied
-                          ? { role: readerRole.id }
-                          : { preview: receipt };
-                      },
-                    }
-                  : sampleOperation(state, current, removalImpact(current))
-              }
-              onRetry={retry}
-              canManage={canManage}
-              canReadRegistry={admin}
-              onNavigate={mountedFrame.onNavigate}
-              roleChange={
-                offersHostRole
-                  ? {
-                      core: coreRoleChange,
-                      host: hostChangeRole,
-                    }
-                  : { core: coreRoleChange }
-              }
-              removal={{
-                preview: (target) => {
-                  const row = targetRecord(target);
-                  return Promise.resolve(
-                    canManage && row
-                      ? removalImpact(row)
-                      : {
-                          refusal:
-                            "This member is no longer available to remove.",
-                        },
-                  );
-                },
-                confirm: (target) => {
-                  if (!canManage || !targetRecord(target))
-                    return Promise.resolve({
+          canManage={canManage}
+          canReadRegistry={admin}
+          onNavigate={mountedFrame.onNavigate}
+          roleChange={
+            offersHostRole
+              ? {
+                  core: coreRoleChange,
+                  host: hostChangeRole,
+                }
+              : { core: coreRoleChange }
+          }
+          removal={{
+            preview: (target) => {
+              const row = targetRecord(target);
+              return Promise.resolve(
+                canManage && row
+                  ? removalImpact(row)
+                  : {
                       refusal: "This member is no longer available to remove.",
-                    });
-                  session.account.setRole(
-                    target.namespaceId,
-                    target.personId,
-                    null,
-                  );
-                  return Promise.resolve({ outcome: "done" });
-                },
-              }}
-            />
-          )}
-        </OrgRosterView>
+                    },
+              );
+            },
+            confirm: (target) => {
+              if (!canManage || !targetRecord(target))
+                return Promise.resolve({
+                  refusal: "This member is no longer available to remove.",
+                });
+              session.account.setRole(
+                target.namespaceId,
+                target.personId,
+                null,
+              );
+              return Promise.resolve({ outcome: "done" });
+            },
+          }}
+        />
       )}
-    </SettingsFrame>
+    </OrgRosterView>
   );
 }

@@ -30,10 +30,14 @@ export function drawsNothing(text: string): boolean {
 export const reviewProse = (text: string) =>
   text.replace(/\p{Bidi_Control}/gu, codePoint);
 
-export function reviewText(text: string, escapeWhitespace = false) {
+export function reviewText(
+  text: string,
+  escapeWhitespace = false,
+  escapeLiterals = escapeWhitespace,
+) {
   return text.replace(escapes, (value) =>
     value === "\\" || value.startsWith("[")
-      ? escapeWhitespace
+      ? escapeLiterals
         ? `\\${value}`
         : value
       : !escapeWhitespace && /^[ \t\n]$/u.test(value)

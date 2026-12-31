@@ -3399,7 +3399,7 @@ pub(super) async fn seed_beaten_hold(fixture: &Fixture) -> Uuid {
         channel: Some(ActorChannel::Web),
         ..fixture.person.clone()
     };
-    answer_hold(
+    let held = answer_hold(
         fixture,
         &web,
         &req_id,
@@ -3410,12 +3410,14 @@ pub(super) async fn seed_beaten_hold(fixture: &Fixture) -> Uuid {
         },
     )
     .await;
+    let hold_id = held.request.details.hold.unwrap().id;
     answer_hold(
         fixture,
         &fixture.person,
         &req_id,
         RequestAnswer {
             text: Some("Beat".into()),
+            held: Some(hold_id),
             ..RequestAnswer::default()
         },
     )
@@ -3423,12 +3425,17 @@ pub(super) async fn seed_beaten_hold(fixture: &Fixture) -> Uuid {
     req_id.parse().unwrap()
 }
 
-async fn answer_hold(fixture: &Fixture, caller: &Caller, req_id: &str, answer: RequestAnswer) {
+async fn answer_hold(
+    fixture: &Fixture,
+    caller: &Caller,
+    req_id: &str,
+    answer: RequestAnswer,
+) -> lorebay_core::DecidedRequest {
     fixture
         .state
         .run_write(async |write| answer_request(write, caller, SPACE, req_id, answer).await)
         .await
-        .unwrap();
+        .unwrap()
 }
 
 async fn seed_proposal_and_version(
@@ -3449,6 +3456,7 @@ async fn seed_proposal_and_version(
                 SPACE,
                 &req_id,
                 PersonRequestRevision {
+                    goal: None,
                     proposal_id: prop_id.clone(),
                     changes: Some(KnowledgeChanges::new(
                         None,

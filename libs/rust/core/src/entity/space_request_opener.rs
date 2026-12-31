@@ -12,6 +12,8 @@ pub struct Model {
     pub tenant_id: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub tool_name: Option<String>,
+    #[sea_orm(column_type = "JsonBinary", nullable)]
+    pub edit: Option<Json>,
     pub sent_at: DateTimeWithTimeZone,
 }
 

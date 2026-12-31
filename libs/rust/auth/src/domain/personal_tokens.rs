@@ -13,7 +13,7 @@ use lorebay_http::{
 };
 use lorebay_types::{Secret, Surface, sha256_hex, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{DbErr, Set};
+use sea_orm::{DbErr, Set, SqlErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -33,7 +33,7 @@ use super::named_agents::build_keyed_write;
 use super::person_sign_in::new_refresh_token;
 use super::primary_key;
 use super::stored::{DAY_MILLIS, require_stored_id, stored_time};
-use super::write::{PreparedWrite, finish_write};
+use super::write::{PreparedWrite, finish_write, rollback};
 use crate::AuthState;
 use crate::entity::personal_token::{ActiveModel, Model};
 use crate::repository::personal_token::PersonalTokenRepository;
@@ -227,12 +227,20 @@ pub(crate) async fn revoke(
                 .await?
                 .pop()
                 .ok_or(TenantError::NotFound)?;
-            record(write, &caller, WriteOperation::RevokeToken, &row);
+            write.finish_without_record();
             Ok::<_, PersonalTokenError>(row)
         })
-        .await
-        .map(PreparedWrite::from);
-    finish_write(&state.library, tx, result, "token revocation").await
+        .await;
+    match result {
+        Ok(outcome) => {
+            state.database.commit_write(tx).await?;
+            Ok(outcome.value)
+        }
+        Err(error) => {
+            rollback(tx, "token revocation").await;
+            Err(error)
+        }
+    }
 }
 
 pub(crate) fn identity(row: &Model) -> Result<TokenIdentity, DbErr> {
@@ -483,7 +491,7 @@ async fn create_new(
     let repo = PersonalTokenRepository::builder()
         .connection(write.transaction())
         .build();
-    repo.remove_expired_name(owner, &input.name, now).await?;
+    let removed = repo.remove_expired_name(owner, &input.name, now).await?;
     if repo.by_name(owner, &input.name).await?.is_some() {
         return Err(PersonalTokenError::NameTaken);
     }
@@ -501,11 +509,15 @@ async fn create_new(
         model.reason_code = Set(Some(held.code.into()));
         model.reason_name = Set(Some(held.line.english()));
     }
-    let row = PersonalTokenRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .insert(model)
-        .await?;
+    let row = repo.insert(model).await.map_err(token_insert_error)?;
+    if let Some(removed) = removed {
+        record(
+            write,
+            caller,
+            WriteOperation::DeleteExpiredSignIns,
+            &removed,
+        );
+    }
     Ok(CreatedToken {
         row,
         secret: Some(secret),
@@ -538,6 +550,20 @@ async fn require_fresh_token(
             Err(e) => e.into(),
         })?;
     Ok(())
+}
+
+fn token_insert_error(error: DbErr) -> PersonalTokenError {
+    match error.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(detail))
+            if detail.contains("personal_token_account_id_tenant_id_name_key")
+                || detail.contains(
+                    "personal_token.account_id, personal_token.tenant_id, personal_token.name",
+                ) =>
+        {
+            PersonalTokenError::NameTaken
+        }
+        _ => error.into(),
+    }
 }
 
 fn token_model(

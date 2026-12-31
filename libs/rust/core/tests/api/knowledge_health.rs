@@ -5,7 +5,7 @@ use lorebay_core::{
     Caller, DisplayNameChange, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode,
     KnowledgeHealth, KnowledgeHealthFilters, KnowledgeMarkBatchResult, KnowledgeMarkOutcome,
     KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
-    SpaceRole, VersionedKnowledgeTarget, change_knowledge_entry, create_knowledge_entry,
+    SpaceRole, VersionedKnowledgeTarget, add_pin, change_knowledge_entry, create_knowledge_entry,
     delete_knowledge_entry, mark_knowledge_up_to_date, move_knowledge_entry, read_knowledge_entry,
     read_knowledge_entry_by_id, read_knowledge_health, read_knowledge_mark_run,
     record_knowledge_reads, set_knowledge_review_date,
@@ -14,7 +14,7 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 
 use super::declined_duplicates::RefuseReadTarget;
-use super::helpers::{Fixture, Gates, SPACE, page, with_postgres, with_sqlite};
+use super::helpers::{Fixture, Gates, SPACE, mk_space, page, with_postgres, with_sqlite};
 use super::person_requests::writes::{member, person};
 
 async fn seed_entry(
@@ -295,6 +295,87 @@ async fn assert_denied_source_and_target(fixture: &Fixture, source_id: &str, chi
     .await;
     assert_eq!(after_target_hidden.entries, 1);
     assert_eq!(after_target_hidden.counts.broken_link, 1);
+}
+
+#[tokio::test]
+async fn move_omits_redirect_notice_for_withheld_source() {
+    with_sqlite(async |fixture, _| assert_move_visibility(fixture).await).await;
+    with_postgres(assert_move_visibility).await;
+}
+
+async fn seed_excluded_move_sources(fixture: &Fixture, target: &str) {
+    let contributor = person(fixture, "writer").await.unwrap();
+    member(fixture, "writer", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let content = format!("[Guide](entry:{target})");
+    let input = NewKnowledgeEntry::new(
+        "proposed".to_owned(),
+        None,
+        "Draft".to_owned(),
+        content.clone(),
+    )
+    .unwrap();
+    let proposal = fixture
+        .state
+        .run_write(async |write| create_knowledge_entry(write, &contributor, SPACE, input).await)
+        .await
+        .unwrap();
+    assert!(matches!(proposal, KnowledgeWriteOutcome::Proposed(_)));
+    let other = mk_space(&fixture.state, &fixture.person, "other").await;
+    let input = NewKnowledgeEntry::new("index".to_owned(), None, "Other index".to_owned(), content)
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            create_knowledge_entry(write, &fixture.person, &other, input).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn assert_move_visibility(fixture: &Fixture) {
+    fixture.space().await;
+    let target = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "guide",
+        "[Self](entry:guide)",
+    )
+    .await;
+    seed_excluded_move_sources(fixture, &target.id).await;
+    let source = seed_entry(
+        &fixture.state,
+        &fixture.person,
+        "index",
+        "[Guide](entry:guide)",
+    )
+    .await;
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: source.id,
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    let moved = state
+        .run_write(async |write| {
+            move_knowledge_entry(
+                write,
+                &fixture.person,
+                SPACE,
+                VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(target.id)?, 1)?,
+                "docs/guide".to_owned(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let KnowledgeWriteOutcome::Direct(entry) = moved else {
+        panic!("expected direct move")
+    };
+    assert!(entry.effect.is_none());
 }
 
 #[tokio::test]
@@ -894,4 +975,93 @@ async fn assert_member_agent_refused(fixture: &Fixture) {
     )
     .await;
     assert!(matches!(refused, Err(KnowledgeError::Caller(_))));
+}
+
+#[tokio::test]
+async fn removed_entry_refusals_report_removed_to_readable_person() {
+    with_sqlite(async |fixture, _| assert_removed_entry_refusals(fixture).await).await;
+    with_postgres(assert_removed_entry_refusals).await;
+}
+
+async fn assert_removed_entry_refusals(fixture: &Fixture) {
+    fixture.space().await;
+    let entry = seed_entry(&fixture.state, &fixture.person, "Removed guide", "Body").await;
+    let (id, key) = (&entry.id, &entry.key);
+    let v1 =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(id.clone())).unwrap(), 1)
+            .unwrap();
+    let v2 =
+        VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(id.clone())).unwrap(), 2)
+            .unwrap();
+    fixture
+        .state
+        .run_write(async |write| delete_knowledge_entry(write, &fixture.person, SPACE, v1).await)
+        .await
+        .unwrap();
+    let edit_err = edit_removed(&fixture.state, &fixture.person, &v2).await;
+    let del_err = fixture
+        .state
+        .run_write(async |w| delete_knowledge_entry(w, &fixture.person, SPACE, v2.clone()).await)
+        .await
+        .unwrap_err();
+    let mark_err = mark_entry(fixture, &fixture.person, vec![(id, 2)])
+        .await
+        .unwrap_err();
+    let pin_err = pin_removed(&fixture.state, &fixture.person, key).await;
+    let agent_err = mark_entry(fixture, &fixture.agent, vec![(id, 2)])
+        .await
+        .unwrap_err();
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: id.clone(),
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    assert_eq!(
+        [edit_err.code(), del_err.code(), mark_err.code(), &pin_err],
+        ["knowledge.entry_removed"; 4]
+    );
+    assert_eq!(agent_err.code(), "knowledge.not_found");
+    assert_eq!(
+        edit_removed(&denied, &fixture.person, &v2).await.code(),
+        "knowledge.not_found"
+    );
+    assert_eq!(
+        pin_removed(&denied, &fixture.person, key).await,
+        "not_found.generic"
+    );
+}
+
+async fn pin_removed(state: &LibraryState, caller: &Caller, key: &str) -> String {
+    state
+        .run_write(async |w| add_pin(w, caller, SPACE, (key, None), None).await)
+        .await
+        .unwrap_err()
+        .problem()
+        .unwrap()
+        .code
+        .code
+        .to_owned()
+}
+
+async fn edit_removed(
+    state: &LibraryState,
+    caller: &Caller,
+    target: &VersionedKnowledgeTarget,
+) -> KnowledgeError {
+    state
+        .run_write(async |write| {
+            let changes = KnowledgeChanges::new(
+                None,
+                DisplayNameChange::Keep,
+                None,
+                Some("New".into()),
+                None,
+            )?;
+            change_knowledge_entry(write, caller, SPACE, target.clone(), changes).await
+        })
+        .await
+        .unwrap_err()
 }

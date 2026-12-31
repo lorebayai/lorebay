@@ -5,15 +5,21 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ActorChannel, AgentDepartureInput, AgentMembershipEffect, AllowAll, Allowance,
-    ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, Entitlements,
-    EntitlementsCapabilities, Event, FreedBytes, LibraryState, Limit, LimitSubject, NewSpace,
-    NewTask, PageOptions, PersonRequest, PersonRequestError, PersonRequestFilters,
-    PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval, RequestDecline,
-    SpaceAccessError, SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole,
-    SpaceVisibility, StorageOrigin, StoreAsk, StoredReason, TaskState, TenantKind, WriteAsk,
-    WriteOperation, WriteSubject, agent_join_code, approve_request_in_namespace, ask_approval,
-    ask_control_operation, change_space, claim_task, create_space, decline_request, end_agent_work,
-    list_arrivals, list_person_requests, plan_task, read_person_request_by_id, read_space,
+    ApproveRequestOutcome, AskApproval, AskControlOperation, AskedRequest, Caller, CallerPolicy,
+    CancelTaskInput, CheckpointHeadline, CreatedTask, DecisionBound, DisplayNameChange,
+    Entitlements, EntitlementsCapabilities, Event, FeedFilters, FeedPosition, FreedBytes,
+    KnowledgeChanges, KnowledgeEntry, KnowledgeTarget, LibraryState, Limit, LimitSubject,
+    NewCheckpoint, NewSpace, NewTask, PageOptions, PersonRequest, PersonRequestError,
+    PersonRequestFilters, PersonRequestStatus, Preview, Refusal, RefusalKind, RequestApproval,
+    RequestDecline, RequestNotificationRead, RequestWords, SpaceAccessError, SpaceChanges,
+    SpaceError, SpaceHoldScope, SpaceInputError, SpaceRole, SpaceVisibility, StorageOrigin,
+    StoreAsk, StoredReason, TaskCancelCode, TaskCancelReason, TaskResultDraft, TaskResultInput,
+    TaskState, TenantKind, VersionedKnowledgeTarget, WaitingRequestFilters, WriteAsk,
+    WriteOperation, WriteSubject, add_checkpoint, add_pin, agent_join_code,
+    approve_request_in_namespace, ask_approval, ask_control_operation, cancel_task,
+    change_knowledge_entry, change_space, change_space_hold, claim_task, create_space,
+    decline_request, delete_knowledge_entry, end_agent_work, list_arrivals, list_feed,
+    list_person_requests, list_waiting_requests, plan_task, read_person_request_by_id, read_space,
 };
 use lorebay_http::PageSizes;
 use lorebay_messages::Message;
@@ -22,8 +28,10 @@ use sea_orm::{ConnectionTrait, DatabaseExecutor, DatabaseTransaction, Transactio
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::agent_file_stores::uploaded_as;
-use crate::helpers::with_local_blob_stores;
+use crate::agent_file_stores::{finish_with_deliverables, uploaded_as};
+use crate::catch_up::{flat_lines, index_feed};
+use crate::declined_duplicates::RefuseReadTarget;
+use crate::helpers::{notification_reads, with_local_blob_stores};
 
 use super::super::helpers::{
     Fixture, Gates, SPACE, TENANT_ID, browser, change_space_member_role, target, title,
@@ -517,6 +525,333 @@ async fn refuses_erasure_ask(fixture: &Fixture, contributor: &Caller) -> anyhow:
 }
 
 #[tokio::test]
+async fn erase_approval_hides_identity_where_entry_reads_are_denied() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let (entry, id) = pending_milk_erase(fixture).await;
+        let policy = Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: entry.id.clone(),
+            agent_only: false,
+        });
+        let denied = fixture.state_with(Gates {
+            caller_policy: Some(policy.clone()),
+            ..Gates::default()
+        });
+        let owner = browser(&fixture.person);
+        let request_id = id.parse().unwrap();
+        let visible = format!("Erase Milk ({}, in Dairy) for good", entry.key);
+        let general = "Erase the Knowledge entry for good";
+
+        assert_eq!(erase_title(&denied, &owner, &id).await, general);
+        assert_notification_title(fixture, (&AllowAll, &owner), request_id, &visible).await;
+        assert_notification_title(fixture, (policy.as_ref(), &owner), request_id, general).await;
+        index_feed(fixture, 1, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Asked to approve", &visible).await;
+        assert_feed_erase_title(&denied, &owner, "Asked to approve", general).await;
+
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_eq!(erase_title(&denied, &owner, &id).await, general);
+        index_feed(fixture, 2, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Approved", &visible).await;
+        assert_feed_erase_title(&denied, &owner, "Approved", general).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn pending_erase_approval_names_the_removed_entry() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let (entry, id) = pending_milk_erase(fixture).await;
+        let owner = browser(&fixture.person);
+        let target =
+            VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.id).unwrap(), 1)
+                .unwrap();
+        fixture
+            .state
+            .run_write(async |write| delete_knowledge_entry(write, &owner, SPACE, target).await)
+            .await
+            .unwrap();
+        assert_eq!(
+            erase_title(&fixture.state, &owner, &id).await,
+            format!("Erase Milk ({}, in Dairy) for good", entry.key)
+        );
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn proposal_erase_approval_names_entry_and_gates_reads() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let owner = browser(&fixture.person);
+        let pending = super::submit(&fixture.state, &fixture.person, "Dairy/Milk")
+            .await
+            .unwrap()
+            .person_request;
+        super::relays::decline(&fixture.state, &owner, SPACE, &pending.details.id).await;
+        let child = &pending.details.proposals[0];
+        let entry_id = child.target.id.clone();
+        let key = child.target.key.as_deref().unwrap();
+        let id = ask(
+            fixture,
+            &fixture.agent,
+            "erase_knowledge",
+            json!({"proposal": child.id, "name": "Milk"}),
+        )
+        .await
+        .unwrap()
+        .request
+        .details
+        .id;
+        let policy = Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: entry_id,
+            agent_only: false,
+        });
+        let denied = fixture.state_with(Gates {
+            caller_policy: Some(policy.clone()),
+            ..Gates::default()
+        });
+        let request_id = id.parse().unwrap();
+        let visible = format!("Erase Milk ({key}, in Dairy) for good");
+        let general = "Erase the Knowledge entry for good";
+
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, visible);
+        assert_eq!(erase_title(&denied, &owner, &id).await, general);
+        assert_notification_title(fixture, (&AllowAll, &owner), request_id, &visible).await;
+        assert_notification_title(fixture, (policy.as_ref(), &owner), request_id, general).await;
+        index_feed(fixture, 1, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Asked to approve", &visible).await;
+        assert_feed_erase_title(&denied, &owner, "Asked to approve", general).await;
+
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, visible);
+        assert_eq!(erase_title(&denied, &owner, &id).await, general);
+        index_feed(fixture, 2, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Approved", &visible).await;
+        assert_feed_erase_title(&denied, &owner, "Approved", general).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn approved_version_erase_keeps_recorded_receipt_title() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        fixture.space().await;
+        let owner = browser(&fixture.person);
+        let entry = create_entry(
+            &fixture.state,
+            &fixture.person,
+            "Dairy/milk",
+            "Summary",
+            "# milk",
+        )
+        .await
+        .unwrap();
+        update_entry(fixture, &owner, &entry.id, "# Milk").await;
+        let id = ask(
+            fixture,
+            &fixture.agent,
+            "erase_knowledge",
+            json!({"entry": entry.id, "version": 2, "name": "Milk"}),
+        )
+        .await
+        .unwrap()
+        .request
+        .details
+        .id;
+        let request_id: Uuid = id.parse().unwrap();
+        let expected = format!("Erase v2 of Milk ({}, in Dairy) for good", entry.key);
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+
+        assert_resolved(&approve(&fixture.state, &owner, &id).await.unwrap());
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+        move_entry_to(fixture, &owner, &entry.id, "Pantry/Oat milk").await;
+        assert_eq!(erase_title(&fixture.state, &owner, &id).await, expected);
+        index_feed(fixture, 2, |record| record.id == request_id).await;
+        assert_feed_erase_title(&fixture.state, &owner, "Approved", &expected).await;
+    })
+    .await;
+}
+
+async fn move_entry_to(fixture: &Fixture, owner: &Caller, entry_id: &str, to: &str) {
+    let target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap(),
+        1,
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::move_knowledge_entry(write, owner, SPACE, target, to.to_owned()).await
+        })
+        .await
+        .unwrap();
+}
+
+async fn update_entry(fixture: &Fixture, owner: &Caller, entry_id: &str, body: &str) {
+    let target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap(),
+        1,
+    )
+    .unwrap();
+    let changes = lorebay_core::KnowledgeChanges::new(
+        None,
+        lorebay_core::DisplayNameChange::Keep,
+        None,
+        Some(body.to_owned()),
+        None,
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::change_knowledge_entry(write, owner, SPACE, target, changes).await
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn pending_erase_approval_omits_short_link_on_removed_entry() {
+    with_local_blob_stores(async |store| {
+        let fixture = &store.fixture;
+        let (entry, erase_id) = pending_milk_erase(fixture).await;
+        let owner = browser(&fixture.person);
+        let proposal_id = declined_change_on_entry(fixture, &owner, &entry.id).await;
+        let target =
+            VersionedKnowledgeTarget::new(KnowledgeTarget::from_reference(entry.id).unwrap(), 1)
+                .unwrap();
+        fixture
+            .state
+            .run_write(async |write| delete_knowledge_entry(write, &owner, SPACE, target).await)
+            .await
+            .unwrap();
+
+        let (record, _) = read_person_request_by_id(&fixture.state, &owner, &erase_id)
+            .await
+            .unwrap();
+        assert!(record.details.target.unwrap().short_link.is_none());
+
+        let page = list_person_requests(
+            &fixture.state,
+            &owner,
+            SPACE,
+            PageOptions::new(None, None, PageSizes::default()).unwrap(),
+            PersonRequestFilters::new(None, None).unwrap(),
+        )
+        .await
+        .unwrap();
+        for id in [erase_id, proposal_id] {
+            let item = page.items.iter().find(|item| item.id == id).unwrap();
+            assert!(item.target.as_ref().unwrap().short_link.is_none(), "{id}");
+        }
+    })
+    .await;
+}
+
+async fn declined_change_on_entry(fixture: &Fixture, owner: &Caller, entry_id: &str) -> String {
+    let proposal = fixture
+        .state
+        .run_write(async |write| {
+            lorebay_core::submit_person_request(
+                write,
+                &fixture.person,
+                lorebay_core::PersonRequestSource::Space(SPACE),
+                lorebay_core::PersonRequestContent::Change {
+                    target: VersionedKnowledgeTarget::new(
+                        KnowledgeTarget::from_reference(entry_id.to_owned()).unwrap(),
+                        1,
+                    )
+                    .unwrap(),
+                    changes: lorebay_core::KnowledgeChanges::new(
+                        None,
+                        lorebay_core::DisplayNameChange::Keep,
+                        None,
+                        Some("Updated".to_owned()),
+                        None,
+                    )
+                    .unwrap(),
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .person_request;
+    super::relays::decline(&fixture.state, owner, SPACE, &proposal.details.id).await;
+    proposal.details.id
+}
+
+async fn pending_milk_erase(fixture: &Fixture) -> (KnowledgeEntry, String) {
+    fixture.space().await;
+    let entry = create_entry(
+        &fixture.state,
+        &fixture.person,
+        "Dairy/Milk",
+        "Summary",
+        "Stock",
+    )
+    .await
+    .unwrap();
+    let request = ask(
+        fixture,
+        &fixture.agent,
+        "erase_knowledge",
+        json!({"entry":entry.id,"name":"Milk"}),
+    )
+    .await
+    .unwrap();
+    (entry, request.request.details.id)
+}
+
+async fn erase_title(state: &LibraryState, owner: &Caller, id: &str) -> String {
+    let (record, _) = read_person_request_by_id(state, owner, id).await.unwrap();
+    let Some(RequestWords::Approval(words)) = record.details.words else {
+        panic!("Expected an approval")
+    };
+    words.action
+}
+
+async fn assert_notification_title(
+    fixture: &Fixture,
+    reader: (&dyn CallerPolicy, &Caller),
+    id: Uuid,
+    title: &str,
+) {
+    let reads = notification_reads(fixture, reader, &[id]).await.unwrap();
+    let Some(RequestNotificationRead::Open(facts)) = reads.get(&id) else {
+        panic!("{reads:?}");
+    };
+    assert_eq!(facts.words, title);
+}
+
+async fn assert_feed_erase_title(state: &LibraryState, reader: &Caller, action: &str, title: &str) {
+    let page = list_feed(
+        state,
+        reader,
+        "team",
+        FeedFilters::default(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    let lines: Vec<_> = page
+        .items
+        .iter()
+        .flat_map(|card| flat_lines(&card.lines))
+        .collect();
+    let expected = format!("{action} “{title}”");
+    assert!(lines.iter().any(|line| line.text == expected), "{lines:?}");
+}
+
+#[tokio::test]
 async fn approve_request_withdraws_change_already_made() {
     with_postgres(async |fixture| withdraws_made(fixture).await.unwrap()).await;
     with_sqlite(async |fixture, _| withdraws_made(fixture).await.unwrap()).await;
@@ -544,6 +879,246 @@ async fn withdraws_made(fixture: &Fixture) -> anyhow::Result<()> {
     let locale = catalogs.negotiate(["qaa"].into_iter(), 1).unwrap();
     let words = catalogs.stored("work_end.no_change", values.as_object().unwrap());
     assert!(words.render(&locale).unwrap().contains("[qaa] Crew"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_setting_changed_since_read() {
+    with_postgres(async |fixture| refuses_new_setting(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_setting(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_setting(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let id = ask_change(fixture, &fixture.agent, json!({"name": "Crew"})).await?;
+    let person = browser(&fixture.person);
+    let preview = read_preview(&fixture.state, &person, &id).await;
+    let changes = SpaceChanges::new(Some("Squad".into()), None, None, None, None)?;
+    fixture
+        .state
+        .run_write(async |w| change_space(w, &person, SPACE, changes).await)
+        .await?;
+
+    let error = approve_as_read(&fixture.state, &person, (&id, preview))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("Name: Squad → Crew"), "{error}");
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.name, "Squad");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_erasure_takes_more_than_read() {
+    with_postgres(async |fixture| refuses_new_version(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_version(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_version(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let entry = create_entry(state, owner, "Guide", "Summary", "Private text").await?;
+    let arguments = json!({"entry":entry.id,"name":"Guide"});
+    let asked = ask(fixture, &fixture.agent, "erase_knowledge", arguments).await?;
+    let id = asked.request.details.id;
+    let person = browser(owner);
+    let preview = read_preview(state, &person, &id).await;
+    publish(fixture, &entry.id, (1, "More text")).await?;
+
+    let error = approve_as_read(state, &person, (&id, preview))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("Versions: 2"), "{error}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_erases_version_when_another_was_published_since_read() {
+    with_postgres(async |fixture| erases_read_version(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| erases_read_version(fixture).await.unwrap()).await;
+}
+
+async fn erases_read_version(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let entry = create_entry(state, owner, "Guide", "Summary", "Private text").await?;
+    publish(fixture, &entry.id, (1, "More text")).await?;
+    let arguments = json!({"entry":entry.id,"name":"Guide","version":1});
+    let asked = ask(fixture, &fixture.agent, "erase_knowledge", arguments).await?;
+    let id = asked.request.details.id;
+    let person = browser(owner);
+    let preview = read_preview(state, &person, &id).await;
+    publish(fixture, &entry.id, (2, "Latest text")).await?;
+
+    assert_resolved(&approve_as_read(state, &person, (&id, preview)).await?);
+    Ok(())
+}
+
+async fn publish(fixture: &Fixture, entry: &str, (base, text): (i64, &str)) -> anyhow::Result<()> {
+    let text = Some(text.into());
+    let changes = KnowledgeChanges::new(None, DisplayNameChange::Keep, None, text, None)?;
+    let found = KnowledgeTarget::from_reference(entry.to_string())?;
+    let target = VersionedKnowledgeTarget::new(found, base)?;
+    let owner = &fixture.person;
+    fixture
+        .state
+        .run_write(async |w| change_knowledge_entry(w, owner, SPACE, target, changes).await)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_the_entry_to_erase_was_renamed_since_read() {
+    with_postgres(async |fixture| refuses_renamed_entry(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_renamed_entry(fixture).await.unwrap()).await;
+}
+
+async fn refuses_renamed_entry(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let (state, owner) = (&fixture.state, &fixture.person);
+    let entry = create_entry(state, owner, "Guide", "Summary", "Private text").await?;
+    let arguments = json!({"entry":entry.id,"name":"Guide"});
+    let asked = ask(fixture, &fixture.agent, "erase_knowledge", arguments).await?;
+    let id = asked.request.details.id;
+    let person = browser(owner);
+    let preview = read_preview(state, &person, &id).await;
+    rename_entry(fixture, &entry.id, "Handbook").await?;
+
+    let error = approve_as_read(state, &person, (&id, preview))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("Erases: Handbook"), "{error}");
+    let preview = read_preview(state, &person, &id).await;
+    assert_resolved(&approve_as_read(state, &person, (&id, preview)).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_refusal_omits_the_entry_name_where_entry_reads_are_denied() {
+    with_postgres(async |fixture| refuses_unreadable_entry(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_unreadable_entry(fixture).await.unwrap()).await;
+}
+
+async fn refuses_unreadable_entry(fixture: &Fixture) -> anyhow::Result<()> {
+    let (entry, id) = pending_milk_erase(fixture).await;
+    let policy = Arc::new(RefuseReadTarget {
+        operation: "get_knowledge",
+        target: entry.id.clone(),
+        agent_only: false,
+    });
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(policy),
+        ..Gates::default()
+    });
+    let person = browser(&fixture.person);
+    let read = read_preview(&denied, &person, &id).await;
+    rename_entry(fixture, &entry.id, "Cream").await?;
+
+    for preview in [Some("{}".to_owned()), read] {
+        let error = approve_as_read(&denied, &person, (&id, preview))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), "request.preview_changed");
+        let shown = format!("{error} {error:?}");
+        assert!(!shown.contains("Cream"), "{shown}");
+        assert!(!shown.contains("Milk"), "{shown}");
+    }
+    Ok(())
+}
+
+async fn rename_entry(fixture: &Fixture, entry: &str, name: &str) -> anyhow::Result<()> {
+    let renamed = DisplayNameChange::Set(name.to_owned());
+    let changes = KnowledgeChanges::new(None, renamed, None, None, None)?;
+    let found = KnowledgeTarget::from_reference(entry.to_owned())?;
+    let target = VersionedKnowledgeTarget::new(found, 1)?;
+    let owner = &fixture.person;
+    fixture
+        .state
+        .run_write(async |w| change_knowledge_entry(w, owner, SPACE, target, changes).await)
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_without_preview() {
+    with_postgres(async |fixture| refuses_no_preview(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_no_preview(fixture).await.unwrap()).await;
+}
+
+async fn refuses_no_preview(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let id = asked.request.details.id;
+    let person = browser(&fixture.person);
+
+    let error = approve_as_read(&fixture.state, &person, (&id, None))
+        .await
+        .unwrap_err();
+    let field = match &error {
+        PersonRequestError::Validation { field, .. } => Some(*field),
+        _ => None,
+    };
+    assert_eq!(field, Some("preview"), "{error}");
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.state, "active");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_work_started_since_read() {
+    with_postgres(async |fixture| refuses_new_work(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| refuses_new_work(fixture).await.unwrap()).await;
+}
+
+async fn refuses_new_work(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let id = asked.request.details.id;
+    let person = browser(&fixture.person);
+    let preview = read_preview(&fixture.state, &person, &id).await;
+    fixture.task("Draft the release note").await;
+
+    let error = approve_as_read(&fixture.state, &person, (&id, preview))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code(), "request.preview_changed");
+    assert!(error.to_string().contains("Tasks to cancel: 1"), "{error}");
+    let space = read_space(&fixture.state, &fixture.person, SPACE).await?;
+    assert_eq!(space.state, "active");
+    Ok(())
+}
+
+#[tokio::test]
+async fn approve_request_archives_space_when_work_ended_since_read() {
+    with_postgres(async |fixture| archives_less(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| archives_less(fixture).await.unwrap()).await;
+}
+
+async fn archives_less(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let task = fixture.task("Draft the release note").await;
+    let asked = ask(fixture, &fixture.agent, "archive_space", json!({})).await?;
+    let id = asked.request.details.id;
+    let person = browser(&fixture.person);
+    let preview = read_preview(&fixture.state, &person, &id).await;
+    let cancel = CancelTaskInput {
+        reason: TaskCancelReason::Agent {
+            code: TaskCancelCode::Stopped,
+            words: "Stopped".to_owned().try_into()?,
+            of: None,
+        },
+        side_effects: None,
+        confirm: true,
+    };
+    fixture
+        .state
+        .run_write(async |w| cancel_task(w, &fixture.agent, target(&task), cancel).await)
+        .await?;
+
+    assert_resolved(&approve_as_read(&fixture.state, &person, (&id, preview)).await?);
     Ok(())
 }
 
@@ -630,6 +1205,37 @@ async fn shows_every_setting(fixture: &Fixture) -> anyhow::Result<()> {
     Ok(())
 }
 
+async fn check_in_with_result(f: &Fixture, task: &CreatedTask) {
+    let draft = TaskResultDraft::builder().headline(Some("Draft".to_owned()));
+    let checkpoint = NewCheckpoint::builder()
+        .headline(CheckpointHeadline::try_from("Draft ready".to_owned()).unwrap())
+        .body(None)
+        .steps(None)
+        .result(Some(TaskResultInput::try_new(draft.build()).unwrap()))
+        .build();
+    f.state
+        .run_write(async |w| add_checkpoint(w, &f.agent, target(task), checkpoint).await)
+        .await
+        .unwrap();
+}
+
+/// Asks to delete each file's first version while the tenant holds agent changes for review.
+async fn ask_held_deletions<const N: usize>(f: &Fixture, asks: [(&str, &str); N]) -> [String; N] {
+    hold_for_review(&f.state, TENANT_ID, SpaceHoldScope::Tenant)
+        .await
+        .unwrap();
+    let mut ids = [const { String::new() }; N];
+    for (id, (file, reason)) in ids.iter_mut().zip(asks) {
+        let arguments = json!({"file": file, "version": 1, "reason": reason});
+        let asked = ask(f, &f.agent, "delete_file", arguments).await.unwrap();
+        *id = asked.request.details.id;
+    }
+    change_space_hold(&f.state, TENANT_ID, SpaceHoldScope::Tenant, None)
+        .await
+        .unwrap();
+    ids
+}
+
 async fn ask(
     fixture: &Fixture,
     agent: &Caller,
@@ -670,15 +1276,49 @@ async fn ask_change(
     Ok(asked.request.details.id)
 }
 
-pub(super) async fn approve(
+pub(crate) async fn approve(
     state: &LibraryState,
     caller: &Caller,
     id: &str,
 ) -> Result<ApproveRequestOutcome, PersonRequestError> {
-    let input = RequestApproval::default();
+    let preview = read_preview(state, caller, id).await;
+    approve_as_read(state, caller, (id, preview)).await
+}
+
+/// Approves as a page that read `preview` earlier would.
+pub(super) async fn approve_as_read(
+    state: &LibraryState,
+    caller: &Caller,
+    (id, preview): (&str, Option<String>),
+) -> Result<ApproveRequestOutcome, PersonRequestError> {
+    let input = RequestApproval {
+        preview,
+        ..RequestApproval::default()
+    };
     state
         .run_write(async |write| approve_request_in_namespace(write, caller, id, input).await)
         .await
+}
+
+/// The preview of the change as `caller`'s waiting list words it now.
+pub(super) async fn read_preview(
+    state: &LibraryState,
+    caller: &Caller,
+    id: &str,
+) -> Option<String> {
+    let page = PageOptions::new(None, None, PageSizes::default()).ok()?;
+    let filters = WaitingRequestFilters::default();
+    let waiting = list_waiting_requests(state, caller, page, filters, None)
+        .await
+        .ok()?;
+    let item = waiting.items.into_iter().find(|item| item.id == id)?;
+    item.decisions.into_iter().find_map(|decision| {
+        if let DecisionBound::Reading { preview, .. } = decision.bound {
+            Some(preview)
+        } else {
+            None
+        }
+    })
 }
 
 pub(super) fn assert_resolved(outcome: &ApproveRequestOutcome) {
@@ -774,7 +1414,7 @@ fn limited(fixture: &Fixture) -> LibraryState {
 }
 
 #[tokio::test]
-async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
+async fn approve_request_is_refused_when_file_version_was_pinned_since_read() {
     with_local_blob_stores(async |store| {
         let f = &store.fixture;
         f.space().await;
@@ -784,17 +1424,51 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
             .await
             .unwrap();
         let arguments = json!({"file": file.file_id, "version": 1, "reason": "Outdated"});
-        let first = ask(f, &f.agent, "delete_file", arguments.clone())
+        let asked = ask(f, &f.agent, "delete_file", arguments).await.unwrap();
+        let id = asked.request.details.id;
+        let person = browser(&f.person);
+        let preview = read_preview(&f.state, &person, &id).await;
+        change_space_hold(&f.state, TENANT_ID, SpaceHoldScope::Tenant, None)
             .await
             .unwrap();
-        let second = ask(
+        let target = (file.key.as_str(), None);
+        f.state
+            .run_write(async |w| add_pin(w, &f.person, SPACE, target, None).await)
+            .await
+            .unwrap();
+
+        let error = approve_as_read(&f.state, &person, (&id, preview))
+            .await
+            .unwrap_err();
+
+        assert_eq!(error.code(), "request.preview_changed");
+        assert!(error.to_string().contains("Pins: pin "), "{error}");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
+    with_local_blob_stores(async |store| {
+        let f = &store.fixture;
+        f.space().await;
+        let task = f.task("Reviewed deletion").await;
+        let file = uploaded_as(store, (&f.agent, SPACE), &task, "report.txt", b"Report").await;
+        let other = uploaded_as(store, (&f.agent, SPACE), &task, "other.txt", b"Other").await;
+        check_in_with_result(f, &task).await;
+        let [first, second, third] = ask_held_deletions(
             f,
-            &f.agent,
-            "delete_file",
-            json!({"file": file.file_id, "version": 1, "reason": "Old draft"}),
+            [
+                (&file.file_id, "Outdated"),
+                (&file.file_id, "Old draft"),
+                (&other.file_id, "Outdated"),
+            ],
         )
-        .await
-        .unwrap();
+        .await;
+        let person = browser(&f.person);
+        let preview = read_preview(&f.state, &person, &first).await;
+        let other_preview = read_preview(&f.state, &person, &third).await;
+        check_in_with_result(f, &task).await;
         let at = lorebay_core::FileAt {
             space: SPACE,
             file: &file.key,
@@ -803,11 +1477,8 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
             .await
             .unwrap();
         assert!(matches!(read, lorebay_core::FileDetailBody::Live(_)));
-        assert_resolved(
-            &approve(&f.state, &browser(&f.person), &first.request.details.id)
-                .await
-                .unwrap(),
-        );
+        let approved = approve_as_read(&f.state, &person, (&first, preview)).await;
+        assert_resolved(&approved.unwrap());
         let read = lorebay_core::read_space_file_detail(&f.state, &f.person, at, None)
             .await
             .unwrap();
@@ -816,16 +1487,126 @@ async fn file_deletion_waits_for_approval_and_withdraws_when_version_is_gone() {
         };
         assert_eq!(gone.tombstone_values["reason"], "Outdated");
         assert_eq!(gone.tombstone_values["by"], "alice");
-        let outcome = approve(&f.state, &browser(&f.person), &second.request.details.id)
-            .await
-            .unwrap();
+        let outcome = approve(&f.state, &person, &second).await.unwrap();
         assert!(matches!(outcome, ApproveRequestOutcome::Withdrawn(_)));
-        let withdrawn = request(f, &second.request.details.id).await.unwrap();
+        let withdrawn = request(f, &second).await.unwrap();
         assert_eq!(withdrawn.details.status, PersonRequestStatus::Withdrawn);
         assert_eq!(
             withdrawn.details.cause.as_deref(),
             Some("file.version_deleted")
         );
+        finish_with_deliverables(f, &task).await;
+        let refused = approve_as_read(&f.state, &person, (&third, other_preview)).await;
+        assert_eq!(refused.unwrap_err().code(), "request.preview_changed");
     })
     .await;
+}
+
+#[tokio::test]
+async fn knowledge_erasure_approval_withdraws_when_scope_expands() {
+    with_sqlite(async |f, _| withdraws_expanded_erasure(f).await.unwrap()).await;
+    with_postgres(async |f| withdraws_expanded_erasure(f).await.unwrap()).await;
+}
+
+async fn withdraws_expanded_erasure(f: &Fixture) -> anyhow::Result<()> {
+    let (asked, target) = expanded_erasure(f).await?;
+    let owner = browser(&f.person);
+    let outcome = approve(&f.state, &owner, &asked.request.details.id).await?;
+    let ApproveRequestOutcome::Withdrawn(withdrawn) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(
+        withdrawn.request.details.reason_code.as_deref(),
+        Some("knowledge.erasure_scope_expanded")
+    );
+    let current =
+        lorebay_core::read_knowledge_entry(&f.state, &owner, SPACE, target.clone()).await?;
+    assert_eq!(current.version, Some(2));
+    assert_eq!(current.content.as_deref(), Some("Second"));
+    let fresh = ask(
+        f,
+        &f.agent,
+        "erase_knowledge",
+        json!({"entry":current.id,"name":"Guide","version":2}),
+    )
+    .await?;
+    let words = serde_json::to_value(fresh.request.details.words)?;
+    assert!(
+        words.to_string().contains("only remaining version"),
+        "{words}"
+    );
+    assert_resolved(&approve(&f.state, &owner, &fresh.request.details.id).await?);
+    assert!(matches!(
+        lorebay_core::read_knowledge_entry(&f.state, &owner, SPACE, target).await,
+        Err(lorebay_core::KnowledgeError::NotFound)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn knowledge_erasure_approval_read_withdraws_expanded_scope() {
+    with_sqlite(async |f, _| reads_expanded_erasure(f).await.unwrap()).await;
+    with_postgres(async |f| reads_expanded_erasure(f).await.unwrap()).await;
+}
+
+async fn reads_expanded_erasure(f: &Fixture) -> anyhow::Result<()> {
+    let (asked, _) = expanded_erasure(f).await?;
+    let read = request(f, &asked.request.details.id).await?;
+    assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
+    assert_eq!(
+        read.details.reason_code.as_deref(),
+        Some("knowledge.erasure_scope_expanded")
+    );
+    Ok(())
+}
+
+async fn expanded_erasure(
+    f: &Fixture,
+) -> anyhow::Result<(AskedRequest, lorebay_core::KnowledgeTarget)> {
+    f.space().await;
+    let entry = create_entry(&f.state, &f.person, "Guide", "Summary", "First").await?;
+    let target = lorebay_core::KnowledgeTarget::from_reference(entry.id.clone())?;
+    f.state
+        .run_write(async |w| {
+            lorebay_core::change_knowledge_entry(
+                w,
+                &f.person,
+                SPACE,
+                lorebay_core::VersionedKnowledgeTarget::new(target.clone(), 1)?,
+                lorebay_core::KnowledgeChanges::new(
+                    None,
+                    lorebay_core::DisplayNameChange::Keep,
+                    None,
+                    Some("Second".into()),
+                    None,
+                )?,
+            )
+            .await
+        })
+        .await?;
+    let asked = ask(
+        f,
+        &f.agent,
+        "erase_knowledge",
+        json!({"entry":entry.id,"name":"Guide","version":2}),
+    )
+    .await?;
+    f.state
+        .run_write(async |w| {
+            lorebay_core::erase_knowledge(
+                w,
+                &f.person,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    target: Some(target.clone()),
+                    proposal: None,
+                    version: Some(1),
+                    confirm: true,
+                    name: Some("Guide".into()),
+                },
+            )
+            .await
+        })
+        .await?;
+    Ok((asked, target))
 }

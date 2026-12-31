@@ -3,6 +3,7 @@
 import { useTranslations } from "#translator";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useRouter } from "next/navigation";
 import {
   useContext,
@@ -14,7 +15,12 @@ import {
   type ReactNode,
 } from "react";
 
-import { releasedRoles, type HostRole, type RoleChange } from "../../host";
+import {
+  releasedRoles,
+  type HostRole,
+  type MemberDisplayColumn,
+  type RoleChange,
+} from "../../host";
 import { newIdempotencyKey } from "../../shell/action-result";
 import { FrameContext, useFrameLeave } from "../../shell/frame-context";
 import { basedRouteHref } from "../../shell/route-navigation";
@@ -121,7 +127,14 @@ export function MembersClient({
   selectedMember,
   canManage,
   canReadRegistry,
+  agentDetailsUnavailable,
   membersHeader,
+  membersAction,
+  membersWaiting,
+  memberColumns,
+  hostOrdered,
+  activePeopleCount,
+  activeAgentsCount,
   memberRowEnd,
   membersFooter,
 }: {
@@ -141,7 +154,14 @@ export function MembersClient({
   selectedMember?: MemberRecord;
   canManage: boolean;
   canReadRegistry: boolean;
+  agentDetailsUnavailable: boolean;
   membersHeader?: ReactNode;
+  membersAction?: ReactNode;
+  membersWaiting?: ReactNode;
+  memberColumns?: readonly MemberDisplayColumn[];
+  hostOrdered: boolean;
+  activePeopleCount: number;
+  activeAgentsCount?: number;
   memberRowEnd?: Readonly<Record<string, ReactNode>>;
   membersFooter?: ReactNode;
 }) {
@@ -253,13 +273,15 @@ export function MembersClient({
     q: shown.q,
     role: shown.role,
     former: shown.former,
+    sort: shown.sort,
   };
 
   function handleFiltersChange(next: MembersFilters) {
     changeQuery({
       q: words(next.q),
       role: next.role,
-      former: next.former ? true : undefined,
+      former: next.former,
+      sort: next.sort,
       page: 1,
     });
   }
@@ -840,7 +862,7 @@ export function MembersClient({
     setResumed({
       id: `loading:${entry.key}:${attempt}`,
       personId: target.personId,
-      operation: { kind: "loading", intent },
+      operation: { kind: "loading", intent, resumed: true },
     });
     const expireRemovalResume = (
       key: string,
@@ -875,6 +897,12 @@ export function MembersClient({
       url.searchParams.set("person", latest.personId);
       window.location.assign(url.href);
     };
+    const dismissPreview = () => {
+      dropResume(entry.key);
+      stripResumeParam();
+      removeKey.current = undefined;
+      setResumed(undefined);
+    };
     let previewResult: Awaited<ReturnType<typeof removePersonAction>>;
     try {
       previewResult = await removePersonAction({
@@ -902,6 +930,7 @@ export function MembersClient({
               "web.people.personRecordView.couldntCheckWhatThisRemoval",
           },
           retry: retryPreview,
+          dismiss: dismissPreview,
         },
       });
       return;
@@ -1363,64 +1392,92 @@ export function MembersClient({
     }
   }
 
-  return (
-    <SettingsSection
-      title={t("web.people.membersClient.members")}
-      hideHeading={phone && Boolean(selectedMember)}
-    >
-      {resumeNotice && (
-        <Notice role="status" tone="warning">
-          {t(resumeNotice)}
-        </Notice>
-      )}
-      <MembersView
-        namespace={namespace}
-        viewerId={viewerId}
-        roles={roles}
-        released={releasedSet}
-        restrictedTo={restrictedTo}
-        webBase={webBase}
-        onNavigate={onNavigate}
-        members={members}
-        phone={phone}
-        filters={filters}
-        onFiltersChange={handleFiltersChange}
-        page={{ ...page, number: shown.page }}
-        onPageChange={(nextPage) => {
-          changeQuery({ page: nextPage });
-        }}
-        selectedMemberId={selectedMember?.id}
-        membersHeader={membersHeader}
-        memberRowEnd={memberRowEnd}
-        membersFooter={membersFooter}
+  function renderFrame(body: ReactNode, headerAction: ReactNode) {
+    return (
+      <SettingsSection
+        width="list"
+        headerAction={headerAction}
+        title={t("web.people.membersClient.members")}
+        hideHeading={phone && Boolean(selectedMember)}
       >
-        {selectedMember && (
-          <PersonRecordView
-            namespace={namespace}
-            viewerId={viewerId}
-            roles={roles}
-            released={releasedSet}
-            restrictedTo={restrictedTo}
-            webBase={webBase}
-            onNavigate={onNavigate}
-            member={selectedMember}
-            phone={phone}
-            canManage={canManage}
-            canReadRegistry={canReadRegistry}
-            resumed={
-              resumed?.personId === selectedMember.id ? resumed : undefined
-            }
-            roleChange={{
-              core: changeCoreRole,
-              ...(hostRoleChanges && { host: changeHostRole }),
+        {resumeNotice && (
+          <Notice role="status" tone="warning">
+            {t(resumeNotice)}
+          </Notice>
+        )}
+        {agentDetailsUnavailable && (
+          <OutcomeLine
+            outcome={{
+              kind: "failed",
+              message: t("web.people.membersClient.agentDetailsUnavailable"),
             }}
-            removal={{
-              preview: previewRemoval,
-              confirm: confirmRemoval,
+            onRetry={() => {
+              router.refresh();
             }}
           />
         )}
-      </MembersView>
-    </SettingsSection>
+        {body}
+      </SettingsSection>
+    );
+  }
+
+  return (
+    <MembersView
+      namespace={namespace}
+      viewerId={viewerId}
+      roles={roles}
+      released={releasedSet}
+      restrictedTo={restrictedTo}
+      webBase={webBase}
+      onNavigate={onNavigate}
+      members={members}
+      phone={phone}
+      filters={filters}
+      onFiltersChange={handleFiltersChange}
+      page={{ ...page, number: shown.page }}
+      onPageChange={(nextPage) => {
+        changeQuery({ page: nextPage });
+      }}
+      selectedMemberId={selectedMember?.id}
+      membersHeader={membersHeader}
+      membersAction={membersAction}
+      membersWaiting={membersWaiting}
+      memberColumns={memberColumns}
+      renderFrame={renderFrame}
+      hostOrdered={hostOrdered}
+      activePeopleCount={activePeopleCount}
+      activeAgentsCount={activeAgentsCount}
+      canReadRegistry={canReadRegistry}
+      memberRowEnd={memberRowEnd}
+      membersFooter={membersFooter}
+    >
+      {selectedMember && (
+        <PersonRecordView
+          namespace={namespace}
+          viewerId={viewerId}
+          roles={roles}
+          released={releasedSet}
+          restrictedTo={restrictedTo}
+          webBase={webBase}
+          onNavigate={onNavigate}
+          member={selectedMember}
+          factsFromHost={memberColumns}
+          phone={phone}
+          canManage={canManage}
+          canReadRegistry={canReadRegistry}
+          resumed={
+            resumed?.personId === selectedMember.id ? resumed : undefined
+          }
+          roleChange={{
+            core: changeCoreRole,
+            ...(hostRoleChanges && { host: changeHostRole }),
+          }}
+          removal={{
+            preview: previewRemoval,
+            confirm: confirmRemoval,
+          }}
+        />
+      )}
+    </MembersView>
   );
 }

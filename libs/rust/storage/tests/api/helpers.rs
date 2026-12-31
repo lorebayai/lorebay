@@ -14,7 +14,7 @@ use lorebay_storage::{
     default_blob_store,
 };
 use lorebay_storage::{LocalKeyFile, Scope, ScopeChain, ScopeKind, migrations};
-use lorebay_testkit::database::{PostgresDatabase, postgres};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteTemplate};
 use lorebay_testkit::object_store::{TestObjectStore, object_store};
 use lorebay_types::Clock;
 use sea_orm::DatabaseConnection;
@@ -99,28 +99,25 @@ impl Write for LogWriter {
 
 impl KeyDatabase {
     pub async fn new() -> Self {
+        static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+        static SQLITE: SqliteTemplate = SqliteTemplate::new();
         let directory = tempdir().unwrap();
         let uses_postgres = env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres");
-        let postgres = if uses_postgres {
-            Some(postgres().await.unwrap())
+        let (postgres, url) = if uses_postgres {
+            let postgres = POSTGRES.copy(migrate_schema).await.unwrap();
+            let url = postgres.url().to_owned();
+            (Some(postgres), url)
         } else {
-            None
+            let path = directory.path().join("lorebay.sqlite3");
+            SQLITE
+                .copy_to(&path, async |template| {
+                    migrate_schema(&format!("sqlite://{}", template.display())).await
+                })
+                .await
+                .unwrap();
+            (None, format!("sqlite://{}", path.display()))
         };
-        let url = postgres.as_ref().map_or_else(
-            || {
-                format!(
-                    "sqlite://{}",
-                    directory.path().join("lorebay.sqlite3").display()
-                )
-            },
-            |postgres| postgres.url().to_owned(),
-        );
         let options = DatabaseOptions::from_url(url.into()).unwrap();
-        let database = options.connect_for_migrations().await.unwrap();
-        migrate(&database, StorageMigrator, HostMigrations::default())
-            .await
-            .unwrap();
-        database.close().await.unwrap();
         let runtime = RuntimeDatabase::connect(&options).await.unwrap();
         Self {
             database: runtime.connection().clone(),
@@ -144,6 +141,15 @@ impl KeyDatabase {
             postgres.remove().await.unwrap();
         }
     }
+}
+
+async fn migrate_schema(url: &str) -> anyhow::Result<()> {
+    let options = DatabaseOptions::from_url(url.to_owned().into())?;
+    let database = options.connect_for_migrations().await?;
+    let migrated = migrate(&database, StorageMigrator, HostMigrations::default()).await;
+    database.close().await?;
+    migrated?;
+    Ok(())
 }
 
 impl TestClock {

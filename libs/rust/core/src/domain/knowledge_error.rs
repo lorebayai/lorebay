@@ -1,3 +1,4 @@
+use crate::{OverLimit, TaskTextError};
 use lorebay_messages::{Message, Value, message};
 use sea_orm::DbErr;
 use thiserror::Error;
@@ -17,7 +18,11 @@ pub enum KnowledgeError {
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error("{}", self.message().english())]
+    EntryRemoved,
+    #[error("{}", self.message().english())]
     EraseConfirm(super::EraseKnowledgePreview),
+    #[error(transparent)]
+    File(#[from] super::AgentFileError),
     #[error(transparent)]
     Input(#[from] KnowledgeInputError),
     #[error(transparent)]
@@ -45,6 +50,8 @@ pub enum KnowledgeError {
     #[error("{}", self.message().english())]
     InvalidReviewDate,
     #[error("{}", self.message().english())]
+    KeywordTooLong(OverLimit),
+    #[error("{}", self.message().english())]
     MergeAvailable(i64, String),
     #[error("{}", self.message().english())]
     NameTaken { deleted: bool },
@@ -57,6 +64,8 @@ pub enum KnowledgeError {
     NotFound,
     #[error("{}", self.message().english())]
     OwnVersionMark,
+    #[error("{}", self.message().english())]
+    ProposalOpen { proposal: String },
     #[error("{}", self.message().english())]
     RelayNotAllowed(Message),
     #[error("{}", self.message().english())]
@@ -72,10 +81,14 @@ impl KnowledgeError {
     pub fn message(&self) -> Message {
         let count = |value: u64| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
         match self {
+            Self::KeywordTooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
-            Self::EraseConfirm(_) => message!(messages, "knowledge-erase-confirm"),
+            Self::EntryRemoved => message!(messages, "knowledge-entry-removed"),
+            Self::EraseConfirm(preview) => preview.confirm_message(),
+            Self::File(error) => error.message(),
+            Self::ProposalOpen { proposal } => proposal_open_message(proposal),
             Self::ConfirmMismatch => message!(messages, "knowledge-confirm-mismatch"),
             Self::Input(error) => error.message(),
             Self::InvalidCursor => message!(messages, "request-invalid-query-invalid-cursor"),
@@ -130,12 +143,16 @@ impl KnowledgeError {
 
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::KeywordTooLong(_) => "request.invalid_query",
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::File(error) => error.code(),
             Self::Input(_) => "request.invalid_body",
             Self::EraseConfirm(_) => "validation.failed",
             Self::ConfirmMismatch => "knowledge.confirm_mismatch",
+            Self::EntryRemoved => "knowledge.entry_removed",
+            Self::ProposalOpen { .. } => "knowledge.proposal_open",
             Self::InvalidCursor
             | Self::InvalidFilter
             | Self::InvalidHealthFlag
@@ -154,4 +171,12 @@ impl KnowledgeError {
             Self::VersionChanged { .. } | Self::MergeAvailable(..) => "knowledge.version_changed",
         }
     }
+}
+
+fn proposal_open_message(proposal: &str) -> Message {
+    message!(
+        messages,
+        "knowledge-proposal-open",
+        proposal = Value::Text(proposal.to_owned())
+    )
 }

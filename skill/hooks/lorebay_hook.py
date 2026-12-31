@@ -3539,7 +3539,7 @@ def _apply_task_lease_change(
             if state in HELD_TASK_STATES:
                 task_rec["state"] = state
         elif bare_name in {"ask_question", "ask_approval"} and result:
-            if result.get("blocking") is True:
+            if result.get("blocking") is True and result.get("status") == "pending":
                 task_rec["state"] = "waiting"
 
         if "acquired_at" not in task_rec:
@@ -4900,7 +4900,7 @@ def handle_stop(payload: dict[str, Any]) -> int:
         since_ts = rec.get("checkpoint_at") or rec.get("acquired_at") or rec.get("touched_at") or now
         if not isinstance(since_ts, (int, float)) or isinstance(since_ts, bool):
             since_ts = now
-        clock = _format_clock(time.localtime(float(since_ts)))
+        clock = f"{_format_clock(time.gmtime(float(since_ts)))} UTC"
         reminded.append((tid, f"{key} has no checkpoint since {clock}."))
 
     if not reminded:

@@ -65,6 +65,48 @@
   white-space: nowrap;
 }
 
+.whoCompact {
+  display: flex;
+  align-items: center;
+  gap: 1.1rem;
+  min-inline-size: 0;
+}
+
+.whoCompactText {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+  gap: 2px;
+}
+
+.contextCompact {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-button-touch);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.spaceLine {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.whoCompactMore {
+  align-self: start;
+  margin-block-start: calc(-1 * var(--space-3xs));
+  margin-inline-end: calc(-1 * var(--space-2xs));
+  color: var(--color-on-surface-muted);
+}
+
+@container (width <= 640px) {
+  .whoCompactMore {
+    display: none;
+  }
+}
+
 .details {
   display: grid;
   gap: var(--space-xs);
@@ -82,26 +124,27 @@
   column-gap: var(--space-2xs);
 }
 
-.successor {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: var(--space-2xs);
-}
-
 .receipt:focus {
   outline: none;
 }
 
-.claim,
+.claim {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-button-touch);
+  font-weight: 400;
+  line-height: 1.5;
+}
+
 .claim blockquote {
+  display: inline;
   margin: 0;
 }
 
 .claim figcaption {
-  margin-block-end: var(--space-2xs);
+  display: inline;
   color: var(--color-on-surface-muted);
-  font: var(--type-label-md);
+  font: inherit;
 }
 
 .policy {
@@ -211,7 +254,7 @@
 .loading {
   display: grid;
   align-content: start;
-  inline-size: min(100%, var(--focused-page-sheet-width));
+  inline-size: min(100%, var(--sheet-read-width));
   min-inline-size: 0;
   min-block-size: min(76dvh, 660px);
   gap: var(--space-md);

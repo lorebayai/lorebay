@@ -3,9 +3,10 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+use crate::comments::add;
 use crate::exports::browser_request;
 use crate::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, approval, assert_problem, authorize_for, call,
     call_error, create_password_session_for, create_password_session_ok, create_space, list_page,
     named_agent_id, namespace_space_path, request, two_people, two_people_with_personal_spaces,
 };
@@ -180,7 +181,8 @@ async fn approve_request_repeat_checks_access_after_its_change() {
         let session = create_password_session_ok(&server, DEVICE_A).await;
         let path = approve_path(&id);
         let key = Uuid::now_v7().to_string();
-        let approve = || send(&server, &session, (Method::POST, &path, &key), json!({}));
+        let body = approval(&server, &session, &by_key(&id)).await;
+        let approve = || send(&server, &session, (Method::POST, &path, &key), body.clone());
         assert_eq!(approve().await.status(), StatusCode::OK);
         assert_eq!(approve().await.status(), repeat);
         server.stop().await;
@@ -259,14 +261,27 @@ fn approve_path(id: &str) -> String {
 async fn erase_knowledge_waits_for_owner_browser_approval() {
     let (server, owner, agent) = setup_agent(two_people().await).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
-    for selector in ["id", "key", "path"] {
+    for (selector, suffix) in [
+        ("id", "history"),
+        ("key", "versions/1"),
+        ("path", "history"),
+    ] {
         let name = format!("Discounts-{selector}");
         let mut entry = knowledge::seed(&server, &owner, &name).await;
         let path = knowledge::by_key(entry[selector].as_str().unwrap());
-        if selector == "path" {
-            entry = knowledge::change(&server, &owner, &path, json!({"path":"Moved"})).await;
+        if selector == "key" {
+            entry = knowledge::change(&server, &owner, &path, json!({"summary":"Current"})).await;
         }
-        let erase = format!("{path}/history");
+        if selector == "path" {
+            entry = knowledge::change(
+                &server,
+                &owner,
+                &path,
+                json!({"path":"Dairy/Supplies/Moved"}),
+            )
+            .await;
+        }
+        let erase = format!("{path}/{suffix}");
         let key = Uuid::now_v7().to_string();
         let body = json!({"confirm":true,"name":entry["name"]});
         let asked = waiting(
@@ -284,25 +299,167 @@ async fn erase_knowledge_waits_for_owner_browser_approval() {
             knowledge::read(&server, &owner, &path).await["content"],
             entry["content"]
         );
-        assert_eq!(
-            browser_request(&server, &browser, Method::POST, &approve_path(id))
-                .json(&json!({}))
-                .send()
-                .await
-                .unwrap()
-                .status(),
-            StatusCode::OK
-        );
-        assert_problem(
-            request(&server, &owner, Method::GET, &path, Value::Null).await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
+        let approved = approve_after_reading(&server, &browser, id).await;
+        assert_eq!(approved.status(), StatusCode::OK);
+        assert_erasure_target(&server, &owner, &path, suffix).await;
         let replay =
             waiting(send(&server, &agent, (Method::DELETE, &erase, &key), body).await).await;
         assert_eq!(replay["request"]["id"], id);
         assert_eq!(replay["request"]["status"], "resolved");
+        if selector == "path" {
+            assert_erase_receipt(&server, &browser, id, &moved_erase_title(&entry)).await;
+        }
     }
+    assert_mcp_erase_approval(&server, &owner, &agent, &browser).await;
+    server.stop().await;
+}
+
+async fn approve_after_reading(server: &Server, browser: &Value, id: &str) -> Response {
+    browser_request(server, browser, Method::POST, &approve_path(id))
+        .json(&approval(server, browser, &by_key(id)).await)
+        .send()
+        .await
+        .unwrap()
+}
+
+fn moved_erase_title(entry: &Value) -> String {
+    let name = entry["name"].as_str().unwrap();
+    let key = entry["key"].as_str().unwrap();
+    format!("Erase {name} ({key}, in Dairy/Supplies) for good")
+}
+
+async fn assert_erase_receipt(server: &Server, browser: &Value, id: &str, expected: &str) {
+    let approved = browser_request(server, browser, Method::GET, &by_key(id))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json::<Value>()
+        .await
+        .unwrap();
+    assert_eq!(approved["words"]["action"], expected, "{approved}");
+}
+
+async fn assert_erasure_target(server: &Server, owner: &Value, path: &str, suffix: &str) {
+    if suffix == "history" {
+        assert_problem(
+            request(server, owner, Method::GET, path, Value::Null).await,
+            StatusCode::NOT_FOUND,
+            "not_found.generic",
+        )
+        .await;
+    } else {
+        assert_eq!(knowledge::read(server, owner, path).await["version"], 2);
+    }
+}
+
+async fn assert_mcp_erase_approval(server: &Server, owner: &Value, agent: &Value, browser: &Value) {
+    let entry = knowledge::seed(server, owner, "Discounts-mcp").await;
+    let key = Uuid::now_v7().to_string();
+    let ask_args = json!({
+        "operation": "erase_knowledge",
+        "arguments": { "entry": entry["id"], "name": entry["name"] },
+        "idempotency_key": key,
+    });
+    let asked = call(server, agent, "ask_approval", ask_args.clone()).await;
+    assert_eq!(asked["outcome"], "waiting", "{asked}");
+    let target = &asked["request"]["target"];
+    assert_eq!(target["kind"], "entry", "{asked}");
+    assert_eq!(target["id"], entry["id"]);
+    assert_eq!(target["key"], entry["key"]);
+    assert_eq!(target["path"], entry["path"]);
+    assert_eq!(target["version"], 1);
+    assert!(target["short_link"].as_str().is_some(), "{asked}");
+    let id = asked["request"]["id"].as_str().unwrap();
+    let approved = approve_after_reading(server, browser, id).await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    let replay = call(server, agent, "ask_approval", ask_args).await;
+    assert_eq!(replay["request"]["id"], id, "{replay}");
+    assert_eq!(replay["request"]["status"], "resolved", "{replay}");
+}
+
+async fn refuse_after_comment(
+    server: &Server,
+    (owner, browser): (&Value, &Value),
+    (id, child): (&str, &Value),
+) {
+    let read_before_comment = approval(server, browser, &by_key(id)).await;
+    let comments = format!(
+        "{}/knowledge/proposals/{}/comments",
+        namespace_space_path("team"),
+        child["id"].as_str().unwrap()
+    );
+    let comment = json!({"body":"Keep a copy first."});
+    add(server, owner, &comments, comment).await;
+    let refused = browser_request(server, browser, Method::POST, &approve_path(id))
+        .json(&read_before_comment)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    let refused: Value = refused.json().await.unwrap();
+    assert_eq!(refused["code"], "request.preview_changed", "{refused}");
+}
+
+#[tokio::test]
+async fn erase_proposal_waits_for_owner_browser_approval() {
+    let users = [TEST_USERNAME, "bob"].map(|name| (name, TEST_PASSWORD));
+    let server = Server::configured_with_users(&users, |config| {
+        config["release"]["comments"] = json!(true);
+    })
+    .await;
+    let (server, owner, agent) = setup_agent(server).await;
+    let pending = submit(&server, &owner, creation("Private draft")).await;
+    let request_id = pending["id"].as_str().unwrap();
+    reject(&server, &owner, request_id).await;
+    let child = &pending["proposals"][0];
+    let path = format!(
+        "{}/knowledge/proposals/{}/text",
+        namespace_space_path("team"),
+        child["id"].as_str().unwrap()
+    );
+    let asked = waiting(
+        request(
+            &server,
+            &agent,
+            Method::DELETE,
+            &path,
+            json!({"name":child["proposed_title"]}),
+        )
+        .await,
+    )
+    .await;
+    assert_waits_on_alice(&asked);
+    let asked = call(
+        &server,
+        &agent,
+        "ask_approval",
+        json!({"space_id":server.space_id(), "operation":"erase_knowledge",
+            "arguments":{"proposal":child["id"], "name":child["proposed_title"]}}),
+    )
+    .await;
+    assert_waits_on_alice(&asked);
+    let title = child["proposed_title"].as_str().unwrap();
+    let key = child["target"]["key"].as_str().unwrap();
+    let expected = format!("Erase {title} ({key}) for good");
+    assert_eq!(asked["request"]["words"]["action"], expected, "{asked}");
+    assert!(
+        read(&server, &owner, request_id).await["proposals"][0]
+            .get("erased")
+            .is_none()
+    );
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let id = asked["request"]["id"].as_str().unwrap();
+    refuse_after_comment(&server, (&owner, &browser), (id, child)).await;
+    let approved = approve_after_reading(&server, &browser, id).await;
+    assert_eq!(
+        approved.status(),
+        StatusCode::OK,
+        "{}",
+        approved.text().await.unwrap()
+    );
+    assert!(read(&server, &owner, request_id).await["proposals"][0]["erased"].is_object());
+    assert_erase_receipt(&server, &browser, id, &expected).await;
     server.stop().await;
 }

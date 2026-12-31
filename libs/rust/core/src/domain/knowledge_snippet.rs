@@ -7,10 +7,57 @@ use crate::fold_letters;
 
 /// The passage of `content` around `word`, already folded, with `…` where text is left out.
 pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> Option<String> {
-    let line = content
-        .lines()
-        .find(|line| fold_letters(line).contains(word))?;
-    let span = source_span(line, word).unwrap_or(0..0);
+    if word.is_ascii() && !word.is_empty() {
+        let target = word.as_bytes();
+        let line = content.lines().find(|line| {
+            if line.is_ascii() {
+                ascii_find_folded(line.as_bytes(), target).is_some()
+            } else {
+                fold_letters(line).contains(word)
+            }
+        })?;
+        if line.is_ascii() {
+            let start = ascii_find_folded(line.as_bytes(), target)?;
+            return Some(format_snippet(line, start..start + word.len(), characters));
+        }
+        return snippet_on_line(line, characters, |folded| {
+            folded.find(word).map(|at| at..at + word.len())
+        });
+    }
+    matching_snippet_by(content, characters, |folded| {
+        folded.find(word).map(|at| at..at + word.len())
+    })
+}
+
+/// The passage of `content` around the first span `find_match` picks.
+pub(super) fn matching_snippet_by(
+    content: &str,
+    characters: usize,
+    find_match: impl Fn(&str) -> Option<Range<usize>>,
+) -> Option<String> {
+    let line = content.lines().find(|line| {
+        let folded = fold_letters(line);
+        find_match(&folded).is_some()
+    })?;
+    snippet_on_line(line, characters, find_match)
+}
+
+fn snippet_on_line(
+    line: &str,
+    characters: usize,
+    find_match: impl Fn(&str) -> Option<Range<usize>>,
+) -> Option<String> {
+    let (folded, pieces) = fold_with_pieces(line);
+    let span = find_match(&folded)?;
+    if span.start >= span.end {
+        return None;
+    }
+    let first = pieces.iter().rfind(|(start, _)| *start <= span.start)?;
+    let last = pieces.iter().rfind(|(start, _)| *start < span.end)?;
+    Some(format_snippet(line, first.1.start..last.1.end, characters))
+}
+
+fn format_snippet(line: &str, span: Range<usize>, characters: usize) -> String {
     let before = line[..span.start].chars().count();
     let length = line[span].chars().count();
     // A long match leaves less room, or none, for the words before it.
@@ -20,11 +67,17 @@ pub(super) fn matching_snippet(content: &str, word: &str, characters: usize) -> 
     let start = if from > 0 { "…" } else { "" };
     let cut = line.chars().nth(from + characters).is_some();
     let end = if cut { "…" } else { "" };
-    Some(format!("{start}{}{end}", taken.trim()))
+    format!("{start}{}{end}", taken.trim())
 }
 
-/// The bytes of `line` that fold to `word`; folding lengthens some letters and shortens others.
-fn source_span(line: &str, word: &str) -> Option<Range<usize>> {
+fn ascii_find_folded(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// Folds `line` alongside the byte spans in `line` that each folded piece came from.
+fn fold_with_pieces(line: &str) -> (String, Vec<(usize, Range<usize>)>) {
     let ends = line
         .char_indices()
         .skip(1)
@@ -39,10 +92,7 @@ fn source_span(line: &str, word: &str) -> Option<Range<usize>> {
         folded.push_str(&fold_letters(&line[from..to]));
         from = to;
     }
-    let at = folded.find(word)?;
-    let first = pieces.iter().rfind(|(start, _)| *start <= at)?;
-    let last = pieces.iter().rfind(|(start, _)| *start < at + word.len())?;
-    Some(first.1.start..last.1.end)
+    (folded, pieces)
 }
 
 // A mark, or a Hangul vowel or final, composes with what precedes it, so the two fold together.

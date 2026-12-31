@@ -23,6 +23,7 @@ import {
 } from "./task-projection";
 import { channelWords } from "../../views/spaces/requests/goal-outcome";
 import { taskAgent, taskOwnerSponsor } from "./tasks-data";
+import type { ResolvedReview } from "./task-verdicts";
 
 export function returnTagLabel(t: Translate, tag: TaskReturnTag): string {
   return t("web.tasks.taskReview.returnTag", { tag });
@@ -48,50 +49,27 @@ function firstName(name: string) {
   return name.split(" ")[0] ?? name;
 }
 
-export function standingVerdict(
-  verdicts: readonly TaskVerdictResponse[],
-  version: number,
-  review: TaskReviewState | null,
-): TaskVerdictResponse | undefined {
-  if (!review || review === "unreviewed" || version <= 0) return undefined;
-  return verdicts
-    .filter(
-      (item) =>
-        item.version === version && item.verdict === review && !item.voided_by,
-    )
-    .reduce<TaskVerdictResponse | undefined>(
-      (best, next) => (!best || next.sequence > best.sequence ? next : best),
-      undefined,
-    );
-}
-
-export function returnedSponsorAsk(
+function nextAttemptAsk(
   t: Translate,
   task: TaskDetail,
   standing: TaskVerdictResponse | undefined,
-  isSponsor: boolean,
-  isCurrentSelection: boolean,
   clock: TaskClock,
-  taskHref?: string,
+  taskShortLink?: string,
 ): Ask | undefined {
-  if (
-    !isCurrentSelection ||
-    task.state !== "done" ||
-    task.review !== "changes_requested" ||
-    !isSponsor
-  )
-    return undefined;
-  const { name: agent, harness } = taskAgent(task);
-  const target = taskHref ? `${task.key}: ${taskHref}` : task.key;
+  const { name, harness } = taskAgent(task);
+  const agent = task.agent_active === false ? undefined : name;
+  const target =
+    taskShortLink ??
+    t("web.tasks.taskReview.returnedPromptTarget", {
+      task: task.task_id,
+      space: task.space.id,
+    });
   const tagKey = task.return_tag ?? standing?.tag;
   const tag = tagKey ? returnTagLabel(t, tagKey) : undefined;
-  const reason = (task.review_reason ?? standing?.reason)?.trim();
   const text = t("web.tasks.taskReview.returnedPrompt", {
     target,
     hasTag: tag ? "yes" : "no",
     tag: tag ?? "",
-    hasReason: reason ? "yes" : "no",
-    reason: reason ?? "",
   });
   return {
     taskId: task.task_id,
@@ -113,60 +91,48 @@ export function returnedSponsorAsk(
       button: agent
         ? t("web.tasks.taskReview.copyPromptForAgent", { agent })
         : t("web.tasks.taskReview.copyPromptToContinue"),
-      text,
-      hint: t("web.tasks.taskPage.pasteInAgentChat"),
+      text:
+        task.agent_active === false && task.sponsor_can_rework
+          ? t("web.tasks.taskReview.returnedPromptForSponsor", {
+              sponsor: task.person_id,
+              prompt: text,
+            })
+          : text,
+      hint: agent
+        ? t("web.tasks.taskPage.pasteInNamedAgentChat", { agent })
+        : t("web.tasks.taskPage.pasteInAgentChat"),
     },
   };
 }
 
-export function mergeEarlierVerdicts(
+export function projectEarlierVerdicts(
   t: Translate,
-  task: TaskDetail,
-  selected: TaskResultVersion | undefined,
-  historyRows: readonly TaskResultVersion[],
-  standingId: string | undefined,
+  verdicts: readonly TaskVerdictResponse[],
   clock: TaskClock,
 ): EarlierVerdict[] {
-  const maxVersion = selected ? selected.version : task.result_version;
-  const byId = new Map<string, TaskVerdictResponse>();
-  for (const row of historyRows) {
-    for (const verdict of row.verdicts) byId.set(verdict.id, verdict);
-  }
-  for (const verdict of task.verdicts) {
-    byId.set(verdict.id, verdict);
-  }
-  return [...byId.values()]
-    .filter(
-      (item) =>
-        item.id !== standingId &&
-        (maxVersion === 0 || item.version <= maxVersion),
-    )
-    .sort((a, b) =>
-      b.version !== a.version ? b.version - a.version : b.sequence - a.sequence,
-    )
-    .map((item) => ({
-      id: item.id,
-      sequence: item.sequence,
-      review: item.verdict,
-      who: item.by.name,
-      version: item.version,
-      when: day(item.at, clock),
-      at: item.at,
-      words: item.words,
-      channel: channelWords(t, item),
-      relayQuote: item.relay?.quote ?? undefined,
-      relayBy: item.relay?.sponsor.name,
-      relayAttribution: item.relay?.attribution ?? undefined,
-      voidedBy: item.voided_by ?? undefined,
-      ownParty: item.own_party,
-      reason: item.reason ?? undefined,
-      tag: item.tag ? returnTagLabel(t, item.tag) : undefined,
-      declineCode: item.decline_reason ?? undefined,
-      declineReason: item.decline_reason
-        ? declineReasonLabel(t, item.decline_reason)
-        : undefined,
-      declineOfKey: item.decline_of?.key,
-    }));
+  return verdicts.map((item) => ({
+    id: item.id,
+    sequence: item.sequence,
+    review: item.verdict,
+    who: item.by.name,
+    version: item.version,
+    when: day(item.at, clock),
+    at: item.at,
+    words: item.words,
+    channel: channelWords(t, item),
+    relayQuote: item.relay?.quote ?? undefined,
+    relayBy: item.relay?.sponsor.name,
+    relayAttribution: item.relay?.attribution ?? undefined,
+    voidedBy: item.voided_by ?? undefined,
+    ownParty: item.own_party,
+    reason: item.reason ?? undefined,
+    tag: item.tag ? returnTagLabel(t, item.tag) : undefined,
+    declineCode: item.decline_reason ?? undefined,
+    declineReason: item.decline_reason
+      ? declineReasonLabel(t, item.decline_reason)
+      : undefined,
+    declineOfKey: item.decline_of?.key,
+  }));
 }
 
 export interface CompletedReviewProjection {
@@ -199,10 +165,10 @@ export interface CompletedReviewProjection {
     | "verdictDeclineReason"
     | "verdictDeclineOfKey"
     | "noReviewerReason"
+    | "settledAge"
   >;
   verdictReason?: string;
   ask?: Ask;
-  standing?: TaskVerdictResponse;
   canAccept: boolean;
   canDecideResult: boolean;
   canAnswer: boolean;
@@ -278,20 +244,22 @@ export function projectCompletedReview(
   task: TaskDetail,
   {
     selected,
+    verdict,
     reader,
     space,
     writable,
     isSponsor,
     clock,
-    taskHref,
+    taskShortLink,
   }: {
     selected: TaskResultVersion | undefined;
+    verdict: ResolvedReview | undefined;
     reader: string | undefined;
     space: TaskSpaceAccess;
     writable: boolean;
     isSponsor: boolean;
     clock: TaskClock;
-    taskHref?: string;
+    taskShortLink?: string;
   },
 ): CompletedReviewProjection {
   const version = selected ? selected.version : task.result_version;
@@ -305,10 +273,9 @@ export function projectCompletedReview(
   const maker = name ? agentName(t, name, sponsor, reader) : task.person;
   const makerHarness = selected ? selected.agent_vendor?.name : latest.harness;
   const result = selected ? selected.result : task.result;
-  const review = selected ? selected.review : task.review;
-  const reviewWords = selected ? selected.review_words : task.review_words;
-  const verdicts = selected ? selected.verdicts : task.verdicts;
-  const standing = standingVerdict(verdicts, version, review);
+  const review = verdict?.state ?? null;
+  const reviewWords = verdict?.words;
+  const standing = verdict?.standing;
   const finishedAt = selected ? selected.created_at : task.state_changed_at;
   const on = day(finishedAt, clock);
   const reviewReason =
@@ -322,6 +289,18 @@ export function projectCompletedReview(
     version,
   });
 
+  const provenance = standing && {
+    statusBy: standing.by.name,
+    standingVerdictId: standing.id,
+    verdictChannel: channelWords(t, standing),
+    verdictRelayQuote: standing.relay?.quote ?? undefined,
+    verdictRelayBy: standing.relay?.sponsor.name,
+    verdictRelayAttribution: standing.relay?.attribution ?? undefined,
+    verdictWords: true,
+    verdictVersion: standing.version,
+    verdictDate: day(standing.at, clock),
+  };
+
   if (review === "accepted") {
     return {
       attempt,
@@ -329,7 +308,6 @@ export function projectCompletedReview(
       maker,
       makerHarness,
       result,
-      standing,
       verdictReason: reviewReason,
       ...authority,
       canAnswer: false,
@@ -341,17 +319,10 @@ export function projectCompletedReview(
         why: standing
           ? `${standing.words} · ${day(standing.at, clock)}`
           : (reviewWords ?? t("web.tasks.taskReview.acceptedOn", { date: on })),
-        statusBy: standing?.by.name,
-        standingVerdictId: standing?.id,
-        verdictChannel: standing && channelWords(t, standing),
-        verdictRelayQuote: standing?.relay?.quote ?? undefined,
-        verdictRelayBy: standing?.relay?.sponsor.name,
-        verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
-        verdictWords: Boolean(standing),
+        settledAge: age(standing?.at ?? finishedAt, clock),
+        ...provenance,
         verdictState: standing ? "accepted" : undefined,
-        verdictVersion: standing?.version,
         verdictOwnParty: standing?.own_party,
-        verdictDate: standing ? day(standing.at, clock) : undefined,
       },
     };
   }
@@ -366,20 +337,17 @@ export function projectCompletedReview(
       maker,
       makerHarness,
       result,
-      standing,
       verdictReason: reviewReason,
       ...authority,
       canAnswer: false,
       sceneStatus: "returned",
-      ask: returnedSponsorAsk(
-        t,
-        task,
-        standing,
-        isSponsor,
-        !selected,
-        clock,
-        taskHref,
-      ),
+      ask:
+        !selected &&
+        writable &&
+        canActInSpace(space) &&
+        (isSponsor || task.agent_active === false)
+          ? nextAttemptAsk(t, task, standing, clock, taskShortLink)
+          : undefined,
       status: {
         kind: "delivered",
         tone: "risk",
@@ -395,16 +363,9 @@ export function projectCompletedReview(
               .filter(Boolean)
               .join(" · ")
           : [tagLabel, reviewWords, when].filter(Boolean).join(" · "),
-        statusBy: standing?.by.name,
-        standingVerdictId: standing?.id,
-        verdictChannel: standing && channelWords(t, standing),
-        verdictRelayQuote: standing?.relay?.quote ?? undefined,
-        verdictRelayBy: standing?.relay?.sponsor.name,
-        verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
-        verdictWords: Boolean(standing),
+        settledAge: age(standing?.at ?? finishedAt, clock),
+        ...provenance,
         verdictState: standing ? "changes_requested" : undefined,
-        verdictVersion: standing?.version,
-        verdictDate: standing ? when : undefined,
         verdictTag: standing ? tagLabel : undefined,
       },
     };
@@ -420,7 +381,6 @@ export function projectCompletedReview(
       maker,
       makerHarness,
       result,
-      standing,
       verdictReason: reviewReason,
       ...authority,
       canAnswer: false,
@@ -435,16 +395,9 @@ export function projectCompletedReview(
             [declineLabel, t("web.tasks.taskReview.declinedOn", { date: on })]
               .filter(Boolean)
               .join(" · ")),
-        statusBy: standing?.by.name,
-        standingVerdictId: standing?.id,
-        verdictChannel: standing && channelWords(t, standing),
-        verdictRelayQuote: standing?.relay?.quote ?? undefined,
-        verdictRelayBy: standing?.relay?.sponsor.name,
-        verdictRelayAttribution: standing?.relay?.attribution ?? undefined,
-        verdictWords: Boolean(standing),
+        settledAge: age(standing?.at ?? finishedAt, clock),
+        ...provenance,
         verdictState: standing ? "declined" : undefined,
-        verdictVersion: standing?.version,
-        verdictDate: standing ? day(standing.at, clock) : undefined,
         verdictDeclineCode: standing?.decline_reason ?? undefined,
         verdictDeclineReason: standing ? declineLabel : undefined,
         verdictDeclineOfKey: standing?.decline_of?.key,
@@ -465,8 +418,7 @@ export function projectCompletedReview(
             name: firstName(waiter.name),
           })
         : t("web.tasks.taskReview.waitingForReviewer");
-    const firstOpen = result?.open[0]?.text.trim();
-    const askText = firstOpen || result?.headline?.trim() || task.title;
+    const askText = result?.headline?.trim() || "";
     return {
       attempt,
       version,
@@ -508,7 +460,6 @@ export function projectCompletedReview(
         why: [
           waiterText,
           waitAge && t("web.tasks.taskReview.ageAgo", { age: waitAge }),
-          reviewWords,
         ]
           .filter(Boolean)
           .join(" · "),

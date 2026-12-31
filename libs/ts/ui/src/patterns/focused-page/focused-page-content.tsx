@@ -42,7 +42,13 @@ type FocusedPageParty = {
   supplement?: ReactNode;
 };
 
-function Party({ name, mark, markLabel, supplement }: FocusedPageParty) {
+function Party({
+  name,
+  mark,
+  markLabel,
+  supplement,
+  showName = true,
+}: FocusedPageParty & { showName?: boolean }) {
   return (
     <div className={styles.party}>
       <span
@@ -56,7 +62,7 @@ function Party({ name, mark, markLabel, supplement }: FocusedPageParty) {
           <span className={styles.partySupplement}>{supplement}</span>
         )}
       </span>
-      <span>{name}</span>
+      {showName && <span>{name}</span>}
     </div>
   );
 }
@@ -65,34 +71,60 @@ export function FocusedPageParties({
   from,
   to,
   direction = "both",
+  showNames = true,
+  caption,
 }: {
   from: FocusedPageParty;
-  to: FocusedPageParty;
+  to?: FocusedPageParty;
   direction?: "both" | "forward";
+  showNames?: boolean;
+  caption?: ReactNode;
 }) {
   return (
-    <div className={styles.parties}>
-      <Party {...from} />
-      <Icon
-        icon={direction === "forward" ? ArrowRight : ArrowLeftRight}
-        className={styles.partyArrow}
-      />
-      <Party {...to} />
+    <div className={styles.partiesGroup}>
+      <div className={styles.parties} data-single={to ? undefined : ""}>
+        <Party {...from} showName={showNames} />
+        {to && (
+          <>
+            <Icon
+              icon={direction === "forward" ? ArrowRight : ArrowLeftRight}
+              className={styles.partyArrow}
+            />
+            <Party {...to} showName={showNames} />
+          </>
+        )}
+      </div>
+      {caption != null && <div className={styles.partyCaption}>{caption}</div>}
     </div>
   );
 }
 
 export function FocusedPagePermissions({
   rows,
+  divided = false,
+  borderTop = true,
 }: {
-  rows: readonly { id: string; icon: LucideIcon; content: ReactNode }[];
+  rows: readonly {
+    id: string;
+    icon: LucideIcon;
+    content: ReactNode;
+    action?: ReactNode;
+  }[];
+  divided?: boolean;
+  borderTop?: boolean;
 }) {
   return (
-    <ul className={styles.permissions} role="list">
-      {rows.map(({ id, icon, content }) => (
-        <li key={id}>
+    <ul
+      className={styles.permissions}
+      data-divided={divided || undefined}
+      data-no-top-border={divided && !borderTop ? "" : undefined}
+      role="list"
+    >
+      {rows.map(({ id, icon, content, action }) => (
+        <li key={id} data-has-action={action != null || undefined}>
           <Icon icon={icon} size="md" />
           <span>{content}</span>
+          {action != null && <span className={styles.rowAction}>{action}</span>}
         </li>
       ))}
     </ul>
@@ -102,12 +134,14 @@ export function FocusedPagePermissions({
 export function FocusedPageFacts({
   className,
   rows,
+  variant = "well",
 }: {
   className?: string;
   rows: readonly (readonly [string, ReactNode])[];
+  variant?: "well" | "rows";
 }) {
   return (
-    <dl className={cx(styles.facts, className)}>
+    <dl className={cx(styles.facts, className)} data-variant={variant}>
       {rows.map(([label, value]) => (
         <Fragment key={label}>
           <dt>{label}</dt>

@@ -16,9 +16,10 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, assert_signed_out, assert_success, assert_usage, body, create,
-    create_person_request, create_task, done_body, knowledge_json, list_items, next_command, oauth,
-    output_args, path_commands, run_list_hint, show_entry, show_person_request,
+    agents_path, api, assert_json_error, assert_signed_out, assert_success, assert_usage, body,
+    create, create_person_request, create_task, done_body, knowledge_json, list_items,
+    next_command, oauth, output_args, path_commands, run_list_hint, show_entry,
+    show_person_request,
 };
 
 #[tokio::test]
@@ -51,22 +52,23 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
     assert_eq!(fs::read(&path).unwrap(), unchanged);
     fs::write(&path, &original).unwrap();
     assert_context_refusals(&proxy, &space, &agent).await;
-    for (group, verb) in [
-        ("knowledge", "show"),
-        ("request", "show"),
-        ("file", "download"),
+    for (group, verb, target, expected_calls) in [
+        ("knowledge", "show", "missing /?&%+é", 1),
+        ("request", "show", "missing /?&%+é", 1),
+        ("file", "download", "missing ?&%+é", 1),
+        ("file", "download", "missing /?&%+é", 0),
     ] {
         let before = proxy.calls.load(Ordering::SeqCst);
         let refused = proxy
             .server
-            .run(&[group, verb, "missing /?&%+é", "--space", &space, "--json"])
+            .run(&[group, verb, target, "--space", &space, "--json"])
             .await;
         assert_eq!(refused.status.code(), Some(4));
         assert_eq!(
             serde_json::from_slice::<Value>(&refused.stderr).unwrap()["code"],
             "not_found.generic"
         );
-        assert_eq!(proxy.calls.load(Ordering::SeqCst), before + 1);
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before + expected_calls);
     }
 
     let shown = proxy.server.run(&["space", "show", &space, "--json"]).await;
@@ -204,6 +206,56 @@ async fn agent_list_recovers_when_refresh_response_was_lost() {
 }
 
 #[tokio::test]
+async fn refresh_reports_deleted_account_for_person_and_run() {
+    let proxy = Proxy::start().await;
+    for run in [false, true] {
+        for mode in ["human", "json"] {
+            proxy.login().await;
+            let mut saved = proxy.server.credentials();
+            saved["expires_at"] = json!(0);
+            proxy.server.save_credentials(&saved);
+            proxy.fault.store(REFRESH_DELETED, Ordering::SeqCst);
+            let args = output_args(mode, &["agent", "list"]);
+            let mut command = proxy.server.cli(&args);
+            if run {
+                command
+                    .env("LOREBAY_RUN_CREDENTIAL", "client.credential")
+                    .env("LOREBAY_SERVER", &proxy.url);
+            }
+            let output = timeout(WAIT, command.output()).await.unwrap().unwrap();
+            assert_eq!(output.status.code(), Some(3));
+            if mode == "json" {
+                let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+                assert_eq!(error["code"], "caller.account_deleted");
+                assert_eq!(error["detail"], "This account was deleted.");
+            } else {
+                assert_eq!(
+                    String::from_utf8_lossy(&output.stderr),
+                    "This account was deleted.\n"
+                );
+            }
+            if !run {
+                assert_signed_out(&proxy.server);
+            }
+        }
+    }
+    proxy.login().await;
+    let mut saved = proxy.server.credentials();
+    saved["expires_at"] = json!(0);
+    proxy.server.save_credentials(&saved);
+    proxy.fault.store(REFRESH_UNKNOWN, Ordering::SeqCst);
+    let output = proxy.server.run(&["agent", "list", "--json"]).await;
+    let error = assert_json_error(&output, 3, "cli.login_required");
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("Not signed in to")
+    );
+    assert_signed_out(&proxy.server);
+}
+
+#[tokio::test]
 async fn agent_list_refuses_redirect_to_another_server() {
     let proxy = Proxy::start().await;
     proxy.login().await;
@@ -311,6 +363,8 @@ const WRITE_IN_PROGRESS: u8 = 34;
 const WRITE_IN_PROGRESS_DEFAULT: u8 = 35;
 const WRITE_IN_PROGRESS_AGAIN: u8 = 37;
 const REFRESH_ENDED: u8 = 38;
+const REFRESH_DELETED: u8 = 83;
+const REFRESH_UNKNOWN: u8 = 84;
 const WRITE_IN_PROGRESS_ZERO: u8 = 39;
 const WRITE_UNAUTHORIZED: u8 = 40;
 const WRITE_DELAY_BODY: u8 = 41;
@@ -331,6 +385,8 @@ pub(super) const LOSE_TASK_NOT_ME: u8 = 75;
 pub(super) const DROP_TASK_NOT_ME: u8 = 76;
 const LOSE_PROPOSAL_APPROVAL: u8 = 77;
 pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
+pub(super) const LOSE_FILE_TRIM: u8 = 83;
+pub(super) const REFUSE_ENCODED_SLASH: u8 = 85;
 
 pub(super) struct Proxy {
     pub(super) server: Server,
@@ -519,6 +575,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     if let Some(response) = write_outcome_response(&state, &headers)
         .or_else(|| request_fault_response(&state, &headers, refresh))
         .or_else(|| file_delete_without_preview(&state, &headers))
+        .or_else(|| refuse_encoded_slash(&state, &headers))
     {
         record_request(&state, &headers, &body, &response).await;
         return socket.write_all(&response).await;
@@ -565,7 +622,9 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
     let path = headers.lines().next().unwrap_or_default();
     (headers.starts_with("DELETE ")
         && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
-            || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))))
+            || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
+            || (path.contains("/files/versions?superseded=true")
+                && take_fault(&state.fault, LOSE_FILE_TRIM))))
         || (headers.starts_with("POST ")
             && ((headers.contains("/personal-context")
                 && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
@@ -617,6 +676,9 @@ async fn write_response(
 }
 
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
+    if refresh && let Some(response) = deleted_refresh_response(state) {
+        return Some(response);
+    }
     if refresh && take_fault(&state.fault, REFRESH_ENDED) {
         let problem = json!({"code":"cli_sign_in.ended", "exit_code":3,
             "detail":"This CLI's sign-in ended: Terminal was signed out. Run lorebay login --server 127.0.0.1."}).to_string();
@@ -937,18 +999,34 @@ async fn assert_local_link_answers(proxy: &Proxy, space: &str) {
     assert_usage(&conflict);
     for link in [
         format!("{base}/tasks/T-1#x"),
+        format!("{}/t/9kd3mx2i", proxy.url),
         "not a link".to_owned(),
         ".".to_owned(),
     ] {
         assert_usage(&proxy.server.run(&["open", &link, "--json"]).await);
     }
+    let missing_ns = proxy.server.run(&["open", "kitchen#T-1", "--json"]).await;
+    assert_usage(&missing_ns);
+    let missing_ns_detail = serde_json::from_slice::<Value>(&missing_ns.stderr).unwrap()["detail"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        missing_ns_detail,
+        "Include the namespace before '/': use namespace/space#key, or #key with --space."
+    );
+    assert_local_open_errors(proxy, &base).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "The scenario reads the refusals' JSON.")]
+async fn assert_local_open_errors(proxy: &Proxy, base: &str) {
     let mut answers = Vec::new();
     for (link, exit, code) in [
         (format!("{base}/goals/G-1"), 4, "not_found.generic"),
         (
             format!("{base}/files/F-1?compare=1..2"),
-            7,
-            "server.feature_unsupported",
+            4,
+            "not_found.generic",
         ),
         (format!("{base}/tasks/T-1?v=2"), 4, "not_found.generic"),
         (format!("{}/g/3vb8yt6c", proxy.url), 4, "not_found.generic"),
@@ -1478,6 +1556,17 @@ async fn request_answer_prints_repeat_notice() {
     );
 }
 
+fn refuse_encoded_slash(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    let path = headers.split_whitespace().nth(1)?.split('?').next()?;
+    if state.fault.load(Ordering::SeqCst) != REFUSE_ENCODED_SLASH
+        || !(path.contains("%2F") || path.contains("%2f"))
+    {
+        return None;
+    }
+    let body = "<html>Not Found</html>";
+    Some(format!("HTTP/1.1 404 Not Found\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
 fn file_delete_without_preview(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
     if !headers.starts_with("DELETE ")
         || !headers.contains("/files/")
@@ -1488,4 +1577,18 @@ fn file_delete_without_preview(state: &ProxyState, headers: &str) -> Option<Vec<
     }
     let body = json!({"outcome":"done"}).to_string();
     Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+fn deleted_refresh_response(state: &ProxyState) -> Option<Vec<u8>> {
+    let fault = state.fault.load(Ordering::SeqCst);
+    if ![REFRESH_DELETED, REFRESH_UNKNOWN].contains(&fault) || !take_fault(&state.fault, fault) {
+        return None;
+    }
+    let mut body =
+        json!({"error":"invalid_grant", "error_description":"This account was deleted."});
+    if fault == REFRESH_DELETED {
+        body["code"] = json!("caller.account_deleted");
+    }
+    let body = body.to_string();
+    Some(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }

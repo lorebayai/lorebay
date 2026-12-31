@@ -6,13 +6,16 @@ import { isReleased } from "../../../../capabilities";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { Button } from "@lorebay/ui/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
 import { Icon } from "@lorebay/ui/icon";
-import { Link } from "@lorebay/ui/link";
-import { ProviderMark } from "@lorebay/ui/provider-mark";
 import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { SettingsTray } from "@lorebay/ui/tray";
-import { KeyRound, Monitor, ShieldCheck, Smartphone } from "lucide-react";
-import { Activity, useCallback, useEffect, useRef } from "react";
+import { Monitor, Smartphone } from "lucide-react";
+import { Activity, useCallback, useEffect, useRef, useState } from "react";
 import { EmailAddress } from "../../../../shell/dialog-parts";
 import {
   AccountPage,
@@ -45,7 +48,6 @@ export type SecurityViewProps = AccountPageProps & {
   requiredBy?: string;
   affectedOrganizations?: readonly string[];
   tokenCount: number;
-  showSecurityEmails?: boolean;
   dialog?: SecurityDialog;
   feedback?: string;
   section?: "sessions" | "two-step";
@@ -93,28 +95,29 @@ function SignInMethodRow({
   const t = useTranslations();
   const { method, value, set, change, blockedReason } = entry;
   const label = securityMethodLabel(method, t);
-  const action = change && (
+  const triggerChange = () => {
+    if (method.kind === "password")
+      onOpen({ kind: "password", isNew: change === "set" });
+    else if (change === "link" || change === "unlink")
+      onOpen({ kind: "provider", provider: method.provider, change });
+  };
+  const actionLabel =
+    method.kind === "password"
+      ? change === "set"
+        ? t("web.account.security.actions.setPassword")
+        : t("web.account.security.actions.changePassword")
+      : t(
+          change === "link"
+            ? "web.account.security.actions.linkLabel"
+            : "web.account.security.actions.unlinkLabel",
+          { name: isolate(label) },
+        );
+  const action = !phone && change && (
     <Button
-      size={phone ? "touch" : "page-action"}
+      size="page-action"
       variant="ghost"
-      aria-label={
-        method.kind === "password"
-          ? change === "set"
-            ? t("web.account.security.actions.setPassword")
-            : t("web.account.security.actions.changePassword")
-          : t(
-              change === "link"
-                ? "web.account.security.actions.linkLabel"
-                : "web.account.security.actions.unlinkLabel",
-              { name: isolate(label) },
-            )
-      }
-      onClick={() => {
-        if (method.kind === "password")
-          onOpen({ kind: "password", isNew: change === "set" });
-        else if (change === "link" || change === "unlink")
-          onOpen({ kind: "provider", provider: method.provider, change });
-      }}
+      aria-label={actionLabel}
+      onClick={triggerChange}
     >
       {change === "set"
         ? t("web.account.security.actions.setPasswordMore")
@@ -143,13 +146,15 @@ function SignInMethodRow({
     <SettingsRow
       className={styles.methodRow}
       data-phone={phone || undefined}
-      data-has-action={change && !blockedReason ? "" : undefined}
       data-has-reason={blockedReason ? "" : undefined}
       label={label}
-      leading={<ProviderMark method={method} decorative />}
       value={reading}
       variant="sign-in"
       stackValue={phone}
+      onActivate={phone && change && !blockedReason ? triggerChange : undefined}
+      activateLabel={
+        phone && change && !blockedReason ? actionLabel : undefined
+      }
       {...(blockedReason ? { reason: blockedReason } : { action })}
     />
   );
@@ -164,7 +169,6 @@ export function SecurityView({
   requiredBy,
   affectedOrganizations = [],
   tokenCount,
-  showSecurityEmails = true,
   dialog,
   feedback,
   section,
@@ -189,6 +193,7 @@ export function SecurityView({
   const orderedBrowsers = [...liveBrowsers].sort(
     (a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)),
   );
+  const [currentExpanded, setCurrentExpanded] = useState(false);
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (feedback) status.current?.focus({ preventScroll: true });
@@ -208,26 +213,24 @@ export function SecurityView({
           (browser) => !browser.current,
         );
         const scrollBrowsers = phone && liveBrowsers.length > 5;
-        const ways =
-          methods.length > 0 ? (
-            <SettingsTray
-              heading={t("web.account.security.waysToSignIn")}
-              icon={KeyRound}
-              trayClassName={phone ? styles.flatTray : undefined}
-            >
-              <SettingsRows>
-                {methods.map((entry) => (
-                  <SignInMethodRow
-                    key={entry.key ?? securityMethodKey(entry.method)}
-                    entry={entry}
-                    phone={phone}
-                    onOpen={openChange}
-                  />
-                ))}
-              </SettingsRows>
-            </SettingsTray>
-          ) : null;
-        const step = showSecondStep && (
+        const methodRows = methods.length > 0 && (
+          <section
+            className={styles.group}
+            aria-label={t("web.account.security.waysToSignIn")}
+          >
+            <SettingsRows>
+              {methods.map((entry) => (
+                <SignInMethodRow
+                  key={entry.key ?? securityMethodKey(entry.method)}
+                  entry={entry}
+                  phone={phone}
+                  onOpen={openChange}
+                />
+              ))}
+            </SettingsRows>
+          </section>
+        );
+        const twoStepRows = showSecondStep && (
           <div
             ref={
               section === "two-step" && !activeDialog ? focusSection : undefined
@@ -237,35 +240,47 @@ export function SecurityView({
             role="group"
             aria-label={t("web.account.security.twoStep.heading")}
           >
-            <SettingsTray
-              heading={t("web.account.security.twoStep.heading")}
-              icon={ShieldCheck}
-              trayClassName={phone ? styles.flatTray : undefined}
-              description={
-                required
-                  ? t("web.account.security.twoStep.requiredBy", {
-                      org: isolate(required),
-                    })
-                  : undefined
-              }
-            >
-              <SettingsRows>
-                <SettingsRow
-                  variant="sign-in"
-                  label={t("web.account.security.twoStep.authenticatorApp")}
-                  value={
-                    authenticator
-                      ? t("web.account.security.twoStep.onSince", {
+            {required && (
+              <p className={styles.requiredNote}>
+                {t("web.account.security.twoStep.requiredBy", {
+                  org: isolate(required),
+                })}
+              </p>
+            )}
+            <SettingsRows>
+              <SettingsRow
+                variant="sign-in"
+                label={t("web.account.security.twoStep.heading")}
+                value={
+                  authenticator ? (
+                    <span className={styles.onState}>
+                      <span className={styles.onDot} aria-hidden="true" />
+                      <span>
+                        {t("web.account.security.twoStep.onSince", {
                           date: authenticator.since,
-                        })
-                      : t("web.account.security.twoStep.off")
-                  }
-                  action={
+                        })}
+                      </span>
+                    </span>
+                  ) : (
+                    t("web.account.security.twoStep.off")
+                  )
+                }
+                onActivate={
+                  phone
+                    ? () => {
+                        openChange({
+                          kind: authenticator ? "remove" : "setup",
+                        });
+                      }
+                    : undefined
+                }
+                action={
+                  phone ? undefined : (
                     <Button
-                      size={phone ? "touch" : "page-action"}
+                      size="page-action"
                       loading={setupStarting}
                       variant={
-                        phone || authenticator
+                        authenticator
                           ? "ghost"
                           : activeDialog
                             ? "secondary"
@@ -281,19 +296,28 @@ export function SecurityView({
                         ? t("web.account.security.twoStep.removeMore")
                         : t("web.account.security.twoStep.setUpMore")}
                     </Button>
+                  )
+                }
+              />
+              {authenticator && (
+                <SettingsRow
+                  variant="sign-in"
+                  label={t("web.account.security.twoStep.backupCodes")}
+                  value={t("web.account.security.twoStep.backupCodesLeft", {
+                    count: authenticator.backupCodesLeft,
+                    total: format.number(10),
+                  })}
+                  onActivate={
+                    phone
+                      ? () => {
+                          openChange({ kind: "new" });
+                        }
+                      : undefined
                   }
-                />
-                {authenticator && (
-                  <SettingsRow
-                    variant="sign-in"
-                    label={t("web.account.security.twoStep.backupCodes")}
-                    value={t("web.account.security.twoStep.backupCodesLeft", {
-                      count: authenticator.backupCodesLeft,
-                      total: format.number(10),
-                    })}
-                    action={
+                  action={
+                    phone ? undefined : (
                       <Button
-                        size={phone ? "touch" : "page-action"}
+                        size="page-action"
                         variant="ghost"
                         onClick={() => {
                           openChange({ kind: "new" });
@@ -301,13 +325,29 @@ export function SecurityView({
                       >
                         {t("web.account.security.twoStep.newCodesMore")}
                       </Button>
-                    }
-                  />
-                )}
-              </SettingsRows>
-            </SettingsTray>
+                    )
+                  }
+                />
+              )}
+            </SettingsRows>
           </div>
         );
+        const ways =
+          methodRows || twoStepRows ? (
+            <SettingsTray>
+              {required || phone ? (
+                <>
+                  {twoStepRows}
+                  {methodRows}
+                </>
+              ) : (
+                <>
+                  {methodRows}
+                  {twoStepRows}
+                </>
+              )}
+            </SettingsTray>
+          ) : null;
         const where = (
           <div
             ref={
@@ -318,11 +358,7 @@ export function SecurityView({
             role="group"
             aria-label={t("web.account.security.sessions.heading")}
           >
-            <SettingsTray
-              heading={t("web.account.security.sessions.heading")}
-              icon={Monitor}
-              trayClassName={phone ? styles.flatTray : undefined}
-            >
+            <SettingsTray heading={t("web.account.security.sessions.heading")}>
               <SettingsRows
                 className={styles.browsers}
                 data-phone={phone || undefined}
@@ -335,94 +371,121 @@ export function SecurityView({
                     : undefined
                 }
               >
-                {orderedBrowsers.map((browser) => (
-                  <SettingsRow
-                    key={browser.id}
-                    label={browser.name}
-                    leading={
-                      <Icon icon={browser.mobile ? Smartphone : Monitor} />
-                    }
-                    value={
-                      <span className={styles.browserFacts}>
-                        {browser.current && (
-                          <strong>
-                            {t("web.account.security.sessions.thisBrowser")}
-                          </strong>
-                        )}
-                        <span>
-                          {t("web.account.security.sessions.signedInAt", {
-                            date: browser.lastSignIn,
-                          })}
-                        </span>
-                      </span>
-                    }
-                    action={
-                      browser.current ? undefined : (
-                        <Button
-                          size={phone ? "touch" : "page-action"}
-                          variant={phone ? "ghost" : "secondary"}
-                          aria-label={t(
-                            "web.account.security.sessions.signOutBrowserLabel",
-                            { name: isolate(browser.name) },
+                {orderedBrowsers.map((browser) => {
+                  const shortDate = browser.lastSignInShort;
+                  const hasShort =
+                    shortDate !== undefined && shortDate !== browser.lastSignIn;
+                  const phoneCurrent = phone && Boolean(browser.current);
+                  const rowActivates = phone && !offline && !browser.current;
+                  const showDetails =
+                    hasShort && !rowActivates && !phoneCurrent;
+                  return (
+                    <SettingsRow
+                      key={browser.id}
+                      label={browser.name}
+                      leading={
+                        <Icon icon={browser.mobile ? Smartphone : Monitor} />
+                      }
+                      value={
+                        <span className={styles.browserFacts}>
+                          {browser.current ? (
+                            <strong>
+                              {t("web.account.security.sessions.thisBrowser")}
+                            </strong>
+                          ) : null}
+                          {!phoneCurrent && (
+                            <span>
+                              {t("web.account.security.sessions.signedInAt", {
+                                date: hasShort ? shortDate : browser.lastSignIn,
+                              })}
+                            </span>
                           )}
-                          onClick={() => {
-                            openChange({
-                              kind: "sign-out-browser",
-                              session: browser,
-                            });
-                          }}
-                        >
-                          {t("web.account.security.sessions.signOutMore")}
-                        </Button>
-                      )
-                    }
-                  />
-                ))}
+                          {phoneCurrent && currentExpanded && (
+                            <span className={styles.sessionExactTime}>
+                              {t("web.account.security.sessions.signedInAt", {
+                                date: browser.lastSignIn,
+                              })}
+                            </span>
+                          )}
+                          {showDetails && (
+                            <Disclosure>
+                              <DisclosureTrigger
+                                variant="inline"
+                                className={styles.sessionDetailsTrigger}
+                              >
+                                {t("web.account.security.sessions.showDetails")}
+                              </DisclosureTrigger>
+                              <DisclosurePanel>
+                                <span className={styles.sessionExactTime}>
+                                  {t(
+                                    "web.account.security.sessions.signedInAt",
+                                    { date: browser.lastSignIn },
+                                  )}
+                                </span>
+                              </DisclosurePanel>
+                            </Disclosure>
+                          )}
+                        </span>
+                      }
+                      onActivate={
+                        phoneCurrent
+                          ? () => {
+                              setCurrentExpanded((open) => !open);
+                            }
+                          : rowActivates
+                            ? () => {
+                                openChange({
+                                  kind: "sign-out-browser",
+                                  session: browser,
+                                });
+                              }
+                            : undefined
+                      }
+                      activateLabel={
+                        phoneCurrent
+                          ? undefined
+                          : rowActivates
+                            ? t(
+                                "web.account.security.sessions.signOutBrowserLabel",
+                                { name: isolate(browser.name) },
+                              )
+                            : undefined
+                      }
+                      action={
+                        phone || browser.current ? undefined : (
+                          <Button
+                            size="page-action"
+                            variant="ghost"
+                            aria-label={t(
+                              "web.account.security.sessions.signOutBrowserLabel",
+                              { name: isolate(browser.name) },
+                            )}
+                            onClick={() => {
+                              openChange({
+                                kind: "sign-out-browser",
+                                session: browser,
+                              });
+                            }}
+                          >
+                            {t("web.account.security.sessions.signOutMore")}
+                          </Button>
+                        )
+                      }
+                    />
+                  );
+                })}
               </SettingsRows>
               {otherLiveBrowsers.length > 0 && (
-                <div
-                  className={styles.sessionsFoot}
-                  data-phone={phone || undefined}
-                >
-                  <Button
-                    className={phone ? styles.sessionsFootAction : undefined}
-                    variant="secondary"
-                    size={phone ? "touch" : "page-action"}
+                <div className={styles.sessionsActionRow}>
+                  <button
+                    type="button"
+                    className={styles.sessionsAction}
                     onClick={() => {
                       openChange({ kind: "sign-out" });
                     }}
                   >
                     {t("web.account.security.sessions.signOutEverywhereMore")}
-                  </Button>
-                  <p>
-                    {t("web.account.security.sessions.everyOtherBrowser", {
-                      count: tokenCount,
-                    })}
-                  </p>
-                  <p>
-                    {t("web.account.security.sessions.agentsStayConnected")}
-                    {agentsHref && (
-                      <>
-                        {" "}
-                        <Link
-                          href={agentsHref}
-                          onClick={(event) => {
-                            if (
-                              event.metaKey ||
-                              event.ctrlKey ||
-                              event.shiftKey ||
-                              event.altKey
-                            )
-                              return;
-                            event.preventDefault();
-                            page.frame.onNavigate(agentsHref);
-                          }}
-                        >
-                          {t("web.account.security.sessions.myAgents")}
-                        </Link>
-                      </>
-                    )}
-                  </p>
+                  </button>
                 </div>
               )}
             </SettingsTray>
@@ -442,7 +505,6 @@ export function SecurityView({
             )}
             {required ? (
               <>
-                {step}
                 {ways}
                 {where}
               </>
@@ -450,19 +512,12 @@ export function SecurityView({
               <>
                 {where}
                 {ways}
-                {step}
               </>
             ) : (
               <>
                 {ways}
-                {step}
                 {where}
               </>
-            )}
-            {showSecurityEmails && (
-              <p className={styles.securityEmails}>
-                {t("web.account.security.securityEmails")}
-              </p>
             )}
             <ConfirmDialogPresence
               selection={activeDialog}
@@ -501,6 +556,8 @@ export function SecurityView({
                       phone={phone}
                       tokenCount={tokenCount}
                       organizations={affectedOrganizations}
+                      agentsHref={agentsHref}
+                      onNavigate={page.frame.onNavigate}
                       onClose={onClose}
                       onQrOpenChange={(open) => {
                         if (allowed) onQrOpenChange(open);

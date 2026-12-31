@@ -43,6 +43,7 @@ import {
 import type { InitialHold } from "./task-projection";
 import { answerResult, useHeldNotes } from "./request-held";
 import { networkResult } from "./network-result";
+import type { ResolvedTaskVerdicts } from "./task-verdicts";
 
 /** The task whose record the browser reads and changes. */
 export interface TaskSource {
@@ -214,8 +215,9 @@ export function resultChoices(
   t: Translate,
   locale: string,
   task: TaskDetail,
-  rows: readonly TaskResultVersion[] = [],
-  timeZone = "UTC",
+  rows: readonly TaskResultVersion[],
+  timeZone: string,
+  verdicts: ResolvedTaskVerdicts,
 ): ResultChoice[] {
   if (task.state === "planned" || task.result_version === 0) return [];
   const saved: ResultChoice[] = Array.from(
@@ -235,12 +237,12 @@ export function resultChoices(
         version,
         attempt: version,
         kind: "saved",
-        ...(row?.review_words
-          ? {
-              review: row.review_words,
-              date: choiceDate(row.created_at, locale, timeZone),
-            }
-          : {}),
+        review:
+          verdicts.versions.get(version)?.words ||
+          (version === task.result_version && verdicts.task.review_request
+            ? t("web.tasks.taskReview.statusToReview")
+            : undefined),
+        date: row && choiceDate(row.created_at, locale, timeZone),
       };
     },
   );
@@ -265,10 +267,9 @@ export function useResultVersions(
   source: TaskSource,
   task: TaskDetail,
   tab: TaskPageViewProps["tab"] = "result",
-  timeZone = "UTC",
+  revalidate?: { id: string; version: number },
 ) {
   const t = useTranslations();
-  const locale = useLocale();
   const newest = task.result_version;
   const scope = `${task.task_id}:${String(newest)}`;
   const [chosen, setChosen] = useState<number>();
@@ -278,9 +279,15 @@ export function useResultVersions(
     firstLoaded: false,
     stale: false,
   });
-  const choices = resultChoices(t, locale, task, read.rows, timeZone);
+  const cachedRows = read.scope === task.task_id ? read.rows : [];
+  const freshRows = read.stale ? [] : cachedRows;
+  const revalidated = useRef<string>(undefined);
   const [loading, setLoading] = useState<number>();
-  const [failure, setFailure] = useState<{ version: number; words: string }>();
+  const [failure, setFailure] = useState<{
+    version: number;
+    select: boolean;
+    words: string;
+  }>();
   const [moreStatus, setMoreStatus] = useState<"idle" | "loading" | "failed">(
     "idle",
   );
@@ -350,12 +357,9 @@ export function useResultVersions(
     task.state === "done" && (chosen === undefined || chosen === newest);
   const chosenSavedVersion = preferFreshDone ? undefined : chosen;
   const rawChosenRow =
-    chosenSavedVersion === undefined ||
-    read.stale ||
-    loading !== undefined ||
-    failure?.version === chosenSavedVersion
-      ? undefined
-      : read.rows.find(({ version }) => version === chosenSavedVersion);
+    loading === undefined
+      ? freshRows.find(({ version }) => version === chosenSavedVersion)
+      : undefined;
 
   function applyRowVerifiedPatch(
     row: TaskResultVersion | undefined,
@@ -482,7 +486,7 @@ export function useResultVersions(
     }
   }
 
-  async function onChoose(version: number | "current") {
+  async function onChoose(version: number | "current", select = true) {
     if (version === "current") {
       setFailure(undefined);
       setChosen(undefined);
@@ -490,15 +494,16 @@ export function useResultVersions(
     }
     if (isPending()) return;
     setFailure(undefined);
-    if (task.state === "done" && version === newest) {
+    if (select && task.state === "done" && version === newest) {
       setChosen(undefined);
       return;
     }
     const callSeq = seqRef.current;
     const callScope = activeScopeRef.current;
     inFlight.current = { seq: callSeq, scope: callScope };
-    setChosen(version);
-    setLoading(version);
+    if (select) setChosen(version);
+    if (select || chosenSavedVersion !== undefined)
+      setLoading(select ? version : chosenSavedVersion);
     let rows: readonly TaskResultVersion[] = [];
     let next: string | undefined;
     try {
@@ -526,6 +531,7 @@ export function useResultVersions(
           });
           setFailure({
             version,
+            select,
             words: t("web.tasks.taskPage.versionNotFound", { version }),
           });
           break;
@@ -535,8 +541,15 @@ export function useResultVersions(
     } catch {
       if (callSeq !== seqRef.current || callScope !== activeScopeRef.current)
         return;
+      setRead((prior) => {
+        const rows = prior.rows.filter((row) => row.version !== version);
+        return rows.length === prior.rows.length
+          ? prior
+          : { ...prior, rows, cursor: undefined, firstLoaded: false };
+      });
       setFailure({
         version,
+        select,
         words: t("web.tasks.taskPage.versionLoadFailed", { version }),
       });
     } finally {
@@ -551,8 +564,14 @@ export function useResultVersions(
     void loadFirstPage();
   });
 
-  const reloadChosenOnRefresh = useEffectEvent((target: number) => {
-    void onChoose(target);
+  const reloadOnRefresh = useEffectEvent(() => {
+    const affected =
+      revalidate?.id !== revalidated.current ? revalidate : undefined;
+    if (affected) revalidated.current = affected.id;
+    const target = affected
+      ? Math.min(affected.version, chosenSavedVersion ?? affected.version)
+      : chosenSavedVersion;
+    if (target !== undefined) void onChoose(target, false);
   });
 
   const hasEarlierHistory = task.state === "done" ? newest > 1 : newest >= 1;
@@ -562,7 +581,9 @@ export function useResultVersions(
       tab !== "details" ||
       !hasEarlierHistory ||
       read.firstLoaded ||
-      (chosenSavedVersion !== undefined && read.stale)
+      (read.stale &&
+        (chosenSavedVersion !== undefined ||
+          (revalidate && revalidate.id !== revalidated.current)))
     )
       return;
     let cancelled = false;
@@ -578,19 +599,20 @@ export function useResultVersions(
     read.firstLoaded,
     chosenSavedVersion,
     read.stale,
+    revalidate,
     tracked.generation,
   ]);
 
   useEffect(() => {
-    if (chosenSavedVersion === undefined || !read.stale) return;
+    if (!read.stale) return;
     let cancelled = false;
     void Promise.resolve().then(() => {
-      if (!cancelled) reloadChosenOnRefresh(chosenSavedVersion);
+      if (!cancelled) reloadOnRefresh();
     });
     return () => {
       cancelled = true;
     };
-  }, [chosenSavedVersion, read.stale, tracked.generation]);
+  }, [chosenSavedVersion, read.stale, revalidate, tracked.generation]);
 
   function applyVerifiedItem(
     version: number,
@@ -630,13 +652,16 @@ export function useResultVersions(
         ? newest > 0
           ? `saved:${String(newest)}`
           : undefined
-        : choices[0]?.key;
+        : task.result_version > 0 && task.state !== "planned"
+          ? "current"
+          : undefined;
 
   const versionPage: TaskPageViewProps["versionPage"] = {
     loading,
+    unavailable: chosenSavedVersion !== undefined && selectedRow === undefined,
     error: failure?.words,
     onRetry: () => {
-      if (failure) void onChoose(failure.version);
+      if (failure) void onChoose(failure.version, failure.select);
     },
   };
 
@@ -657,12 +682,11 @@ export function useResultVersions(
 
   return {
     version: chosenSavedVersion ?? (task.state === "done" ? newest : 0),
-    isCurrentVersion:
-      chosenSavedVersion === undefined && selectedRow === undefined,
+    isCurrentVersion: chosenSavedVersion === undefined,
     selectedChoice,
-    resultChoices: choices,
     selectedRow,
-    historyRows: read.rows,
+    historyRows: freshRows,
+    cachedRows,
     result:
       chosenSavedVersion !== undefined
         ? (selectedRow?.result ?? null)
@@ -1116,6 +1140,8 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     pending.current = true;
     const optionId = "optionId" in input ? input.optionId : undefined;
+    const heldId =
+      optionId === undefined ? entries[ask.id]?.answer?.holdId : undefined;
     const words =
       "text" in input
         ? input.text.trim()
@@ -1125,7 +1151,7 @@ export function useTaskDecision(
       return { ok: false, error: requestUnavailable };
     }
     try {
-      const sig = `${String(version)}|${optionId ?? ""}|${words}`;
+      const sig = [version, optionId ?? "", words, heldId ?? ""].join("|");
       const previous = answerKeys.current.get(ask.id);
       const idempotencyKey =
         previous?.sig === sig ? previous.key : newIdempotencyKey();
@@ -1136,7 +1162,9 @@ export function useTaskDecision(
           space: source.space,
           request: ask.id,
           version,
-          ...(optionId !== undefined ? { option: optionId } : { text: words }),
+          ...(optionId !== undefined
+            ? { option: optionId }
+            : { text: words, ...(heldId !== undefined && { held: heldId }) }),
           idempotencyKey,
         }),
       );
@@ -1220,6 +1248,10 @@ export function useTaskDecision(
         taskId: ask.taskId,
         spaceId: ask.spaceId,
         requestVersion: version,
+        holdId:
+          hold && hold.kind === "pick" && hold.state === "held"
+            ? hold.id
+            : undefined,
         optionId,
         words,
         date: t("web.tasks.taskPage.justNow"),
@@ -1266,6 +1298,7 @@ export function useTaskDecision(
           request: ask.id,
           version,
           undo: true,
+          ...(record.holdId !== undefined && { held: record.holdId }),
           idempotencyKey,
         }),
       );

@@ -7,7 +7,7 @@ comment-not-author = Comment { $number } on { $label } is { $author }'s; only { 
     .title = Comment author only
 comment-not-offered = Comments go on files, Knowledge entries and proposals, and task results.
     .title = Comments unavailable
-comment-too-long = A comment holds up to 5,000 characters; yours has { $actual }.
+comment-too-long = A comment holds up to { $limit } characters; yours has { $actual }.
     .title = Comment too long
 core-access-role-not-allowed-comment-viewer = Viewers in { $space } can read comments but not write them.
 core-comment-text-removed = An Owner removed the text of comment { $number } on { $label }, so it can't be edited.
@@ -105,6 +105,8 @@ layout-changed-minutes =
     }
 pin-not-offered = Pins hold goals, Knowledge entries, live views, files and links.
     .title = Pin not offered
+pin-in-open-proposal = { $name } is in a change still waiting; pin it once the change is approved.
+    .title = File is in an open proposal
 pin-not-pinned = { $target } isn't pinned in { $space }.
     .title = Record not pinned
 pin-place-out-of-range =

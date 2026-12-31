@@ -1,3 +1,6 @@
+pub use suggestions::*;
+mod suggestion_anchors;
+mod suggestions;
 pub use catch_up::*;
 pub(crate) mod agent_approval_departure;
 mod catch_up;
@@ -6,6 +9,7 @@ pub use agent_departure::*;
 pub use agent_departure_notice::*;
 pub use agent_file_input::*;
 pub use agent_file_links::*;
+pub use agent_file_reports::*;
 pub use agent_file_stores::*;
 pub use agent_files::*;
 mod file_deletion;
@@ -30,9 +34,10 @@ pub use file_text_index::FILE_SEARCH_SURFACE;
 pub(crate) use file_text_index::IndexFileTextsJob;
 mod comment_notification_reads;
 mod control_files;
-pub use change_reading::{ChangeReading, change_holds};
+pub use change_reading::{ChangeReading, ReadingLine, change_holds};
 mod change_reading;
 mod control_members;
+pub use control_members::departing_agent_line;
 mod control_operations;
 pub use control_operations::{
     ControlOperation, ControlOperations, ControlRequest, OwnSubject, ResolveAsk, ResolvedAsk,
@@ -40,7 +45,9 @@ pub use control_operations::{
 };
 mod control_agents;
 mod decision_channel;
+mod request_forms;
 pub use decision_notifications::*;
+pub use request_forms::*;
 mod decision_notifications;
 pub use comments::*;
 mod agent_spend;
@@ -49,6 +56,7 @@ mod display_caller;
 mod done_lately;
 mod export_build;
 mod export_comments;
+mod export_goals;
 mod export_storage;
 mod export_tasks;
 mod exports;
@@ -75,6 +83,8 @@ mod knowledge_diff;
 pub use knowledge_erase::*;
 pub use knowledge_erasure::knowledge_erasure_purge_functions;
 pub use knowledge_error::*;
+mod knowledge_files;
+pub use knowledge_files::*;
 pub use knowledge_flags::*;
 pub use knowledge_health::*;
 pub use knowledge_history::*;
@@ -132,6 +142,8 @@ mod request_reads;
 pub use request_reads::*;
 mod request_decide;
 pub(crate) use request_decide::live_database_now;
+mod request_hand_off;
+pub use request_hand_off::*;
 mod request_hold_job;
 mod request_notifications;
 mod request_reminders;
@@ -205,6 +217,7 @@ pub use tenants::*;
 pub use upload_address::upload_address_caller;
 pub use waiting_requests::*;
 
+use jiff::tz::TimeZone;
 use lorebay_http::ApiTime;
 use lorebay_messages::{Message, TimeStyle, Value, ceil_minute, message};
 use lorebay_types::{
@@ -225,6 +238,7 @@ pub enum CliSignInEndReason {
     RefreshReused,
     Removed,
     Reset,
+    Restored,
     SignedOut,
     SignedOutElsewhere,
     Unused,
@@ -252,6 +266,7 @@ pub enum CallerError {
         limit: u32,
         retry_after: Duration,
         retry_at: ApiTime,
+        zone: TimeZone,
     },
     CliConfirmationReplaced {
         challenge: Option<Secret<String>>,
@@ -351,8 +366,9 @@ impl CallerError {
                 agent,
                 limit,
                 retry_at,
+                zone,
                 ..
-            } => agent_write_limit_message(agent, *limit, *retry_at),
+            } => agent_write_limit_message(agent, *limit, *retry_at, zone),
             Self::CliConfirmationReplaced { .. } | Self::FreshSignInRequired { .. } => {
                 message!(messages, "core-session-fresh-sign-in-required")
             }
@@ -460,6 +476,12 @@ pub fn cli_sign_in_ended(
             device = device,
             host = host
         ),
+        CliSignInEndReason::Restored => message!(
+            messages,
+            "core-cli-sign-in-ended-restored",
+            device = device,
+            host = host
+        ),
         CliSignInEndReason::SignedOut => message!(
             messages,
             "core-cli-sign-in-ended-signed-out",
@@ -482,7 +504,12 @@ pub fn cli_sign_in_ended(
     }
 }
 
-fn agent_write_limit_message(agent: &str, limit: u32, retry_at: ApiTime) -> Message {
+fn agent_write_limit_message(
+    agent: &str,
+    limit: u32,
+    retry_at: ApiTime,
+    zone: &TimeZone,
+) -> Message {
     message!(
         messages,
         "agent-too-many-writes",
@@ -490,8 +517,8 @@ fn agent_write_limit_message(agent: &str, limit: u32, retry_at: ApiTime) -> Mess
         limit = Value::Count(i64::from(limit)),
         retry_at = Value::Time {
             at: ceil_minute(retry_at.0),
-            zone: None,
-            style: TimeStyle::Time,
+            zone: Some(zone.clone()),
+            style: TimeStyle::Offset,
         }
     )
 }
@@ -505,6 +532,7 @@ pub(super) fn reject_nul<E>(value: &str, error: impl FnOnce() -> E) -> Result<()
 
 mod agent_file_input;
 mod agent_file_links;
+mod agent_file_reports;
 mod agent_file_stores;
 mod agent_files;
 mod agent_list;
@@ -520,6 +548,7 @@ mod inbox_tasks;
 pub(crate) mod key;
 mod knowledge;
 mod knowledge_erase;
+mod knowledge_erase_version;
 mod knowledge_erasure;
 mod knowledge_error;
 mod knowledge_flags;
@@ -534,9 +563,11 @@ mod knowledge_list;
 mod knowledge_marks;
 mod knowledge_not_me;
 mod knowledge_part5;
+mod knowledge_proposal_erase;
 mod knowledge_proposals;
 mod knowledge_provenance;
 mod knowledge_reads;
+mod knowledge_search;
 mod knowledge_snippet;
 pub use knowledge_not_me::*;
 mod knowledge_rebase;
@@ -676,3 +707,9 @@ fn caller_header_message(header: &str, too_long: bool) -> Message {
 }
 mod agent_org_join;
 pub use agent_org_join::*;
+
+mod file_trim;
+pub use file_trim::*;
+
+mod file_trim_purge;
+pub use file_trim_purge::trim_purge_functions;

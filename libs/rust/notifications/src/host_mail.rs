@@ -23,11 +23,16 @@ pub struct HostMail {
     /// Overrides the body heading; otherwise it uses the subject.
     #[builder(default = None)]
     pub title: Option<Message>,
+    /// Optional `Reply-To` address; rejects blank values, CR, LF and NUL as `Unrenderable`.
+    #[builder(default = None)]
+    pub reply_to: Option<String>,
 }
 
 /// What a Host's email says under its body.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HostFooter {
+    /// The two lines explaining the operator's always-sent message to every account.
+    OperatorMessage,
     /// One whole line saying why the reader gets the email.
     Reason(Message),
     /// The two lines every security notice ends with.
@@ -65,9 +70,26 @@ pub fn render_host_mail(
     if !valid_email_url_base(web_base) {
         return Err(HostMailError::Unrenderable);
     }
+    let reply_to = match mail.reply_to.as_deref() {
+        None => None,
+        Some(value) if value.contains(['\r', '\n', '\0']) => {
+            return Err(HostMailError::Unrenderable);
+        }
+        Some(value) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                return Err(HostMailError::Unrenderable);
+            }
+            Some(trimmed.to_owned())
+        }
+    };
     let mut text = mail.text.clone();
     retain_local_action(&mut text, web_base);
     let footer = match &mail.footer {
+        HostFooter::OperatorMessage => vec![
+            message!(messages, "notifications-always-operator-message"),
+            message!(messages, "notifications-why-operator-message"),
+        ],
         HostFooter::Reason(reason) => vec![reason.clone()],
         HostFooter::Security => vec![
             message!(messages, "notifications-always-security"),
@@ -80,10 +102,12 @@ pub fn render_host_mail(
         to: mail.to.clone(),
         subject: &text.subject,
         unsubscribe: None,
+        reply_to,
     };
     let context = EmailContext {
         home: Some(web_base.clone()),
         title: mail.title.as_ref(),
+        body_paragraphs: matches!(mail.footer, HostFooter::OperatorMessage),
         ..EmailContext::default()
     };
     render_email(envelope, &text, &footer, &context, locale)

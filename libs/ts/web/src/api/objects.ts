@@ -9,6 +9,7 @@ import { spaceRole } from "./space-members";
 import { spaceAccessRecord } from "./space-settings";
 import { foundSpace, memberSpace, openSpace } from "./spaces";
 
+const time = z.iso.datetime({ precision: 3 });
 const scope = z.object({ namespace: z.string(), space: z.string() });
 const space = z.object({ id: z.string(), slug: z.string() });
 const namedSpace = space.extend({ name: z.string() });
@@ -113,8 +114,9 @@ export const getGoal = {
       .enum(["proposed", "active", "achieved", "dropped", "declined"])
       .optional(),
     owner: z.object({ id: z.uuidv7(), name: z.string() }).optional(),
-    terms: goalTerms.optional(),
+    terms: goalTerms.extend({ made: z.object({ at: time }) }).optional(),
     proposed: z.object({ version: z.number().int().positive() }).nullish(),
+    revision: z.number().int().positive(),
   }),
   surface: "web_api",
   caller: "web_session",
@@ -177,6 +179,7 @@ const request = z.object({
     .object({
       question: z.string().optional(),
       action: z.string().optional(),
+      erased_at: time.optional(),
     })
     .nullish(),
   decisions: z.array(requestDecision),

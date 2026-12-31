@@ -2,22 +2,28 @@ use chrono::{DateTime, Utc};
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::stored::stored_time;
+use crate::entity::space_goal;
 use crate::entity::{
     member, space_agent_approval, space_person_request, space_request_assignment,
     space_request_hold, space_request_rotation,
 };
+use crate::events::REQUEST_ASKER_AGENT;
 use crate::operation::object_refs;
 use crate::repository::{
     AgentApprovalRepository, GoalRepository, KnowledgeProposalRepository, KnowledgeRepository,
     MemberRepository, PersonRepository, PersonRequestRepository, RequestAssignmentRepository,
     RequestHoldRepository, RequestRotationRepository, TaskRepository,
 };
-use crate::{Caller, CallerError, LibraryState, Refs, TenantError, Write, WriteOperation};
+use crate::{
+    Caller, CallerError, EventKind, LibraryState, Refs, TenantError, Write, WriteOperation,
+};
 
 use super::id::primary_key;
+use super::key::{KeyKind, format_key};
 use super::knowledge::SpaceWriteLock;
 use super::people::people_names;
 use super::request_arrivals::NewArrival;
@@ -29,7 +35,7 @@ use super::request_not_me::{apply_due_void, closing_voids};
 use super::space_access::{
     AuthorizedSpace, SpaceAccessError, SpaceRole, check_space_membership, tenant_space,
 };
-use super::stored::require_stored_id;
+use super::stored::{require_stored_id, stored_id};
 use super::task_leases::reconcile_request;
 use super::task_offers::end_lost_keeping;
 use super::time::now_millis;
@@ -64,7 +70,9 @@ pub(super) async fn lock_request_space_with_lock(
         .connection(write.transaction())
         .build();
     match lock {
-        SpaceWriteLock::Exclusive => members.lock_space(&observed.id.to_string()).await?,
+        SpaceWriteLock::Exclusive | SpaceWriteLock::ExclusivePins => {
+            members.lock_space(&observed.id.to_string()).await?
+        }
         SpaceWriteLock::Share | SpaceWriteLock::SharePins => {
             members.share_space(&observed.id.to_string()).await?;
         }
@@ -128,7 +136,10 @@ pub(super) async fn lock_control_caller(
     lock_caller(write, caller).await
 }
 
-async fn lock_caller_account(write: &Write<'_>, caller: &Caller) -> Result<(), PersonRequestError> {
+pub(super) async fn lock_caller_account(
+    write: &Write<'_>,
+    caller: &Caller,
+) -> Result<(), PersonRequestError> {
     if let Some(account) = &caller.account_id {
         write
             .state()
@@ -207,12 +218,11 @@ pub(super) async fn next_leads_excluding(
         .collect())
 }
 
-fn assignment_model(
+pub(super) fn assignment_model(
     tenant_id: Uuid,
     request: Uuid,
-    from: Option<Uuid>,
-    to: Option<Uuid>,
-    cause: &str,
+    (from, to, by): (Option<Uuid>, Option<Uuid>, Option<Uuid>),
+    (cause, reason): (&str, Option<String>),
 ) -> Result<space_request_assignment::Model, PersonRequestError> {
     Ok(space_request_assignment::Model {
         id: primary_key(),
@@ -220,7 +230,9 @@ fn assignment_model(
         request_id: request,
         from_person_id: from,
         to_person_id: to,
+        by_person_id: by,
         cause: cause.to_owned(),
+        reason,
         created_at: stored_time(now_millis()?)?,
     })
 }
@@ -232,65 +244,267 @@ pub(crate) async fn pass_ineligible_requests(
     spaces: &[Uuid],
     person: Uuid,
     (cause, removing_lead): (&str, Option<Uuid>),
-) -> anyhow::Result<()> {
-    let (mut handoffs, mut arrivals) = (Vec::new(), Vec::new());
-    let (mut changes, mut assignments, mut returned_offers) = (Vec::new(), Vec::new(), Vec::new());
+) -> anyhow::Result<BTreeMap<(Uuid, Uuid), u64>> {
     clear_lost_held_edits(write.transaction(), tenant, spaces, person).await?;
     let (mut pending, waiting, rosters, rule_requests) =
         pending_rosters(write, tenant, spaces, person).await?;
     // Holds end before the handoffs below, whose task reconciles would settle a sibling still
     // read there.
     take_back_lost_holds(write, &mut pending, person, (&rosters, &rule_requests)).await?;
+    let (approvals, goal_owners, mut holds, accounts, now) =
+        load_passing_extras(write, tenant, &pending).await?;
+    let affected_goals = pending.clone();
+    let mut state = DeparturePass::builder()
+        .org_departure(matches!(cause, "person_left" | "person_removed"))
+        .build();
+    let context = DepartureRoutingContext::builder()
+        .waiting(&waiting)
+        .rosters(&rosters)
+        .rule_requests(&rule_requests)
+        .approvals(&approvals)
+        .goal_owners(&goal_owners)
+        .accounts(&accounts)
+        .person(person)
+        .removing_lead(removing_lead)
+        .cause(cause)
+        .now(now)
+        .build();
+    for row in pending {
+        route_departure_row(write, &mut state, &mut holds, row, &context).await?;
+    }
+    let summary = finish_departure_pass(write, tenant, spaces, (person, now), state).await?;
+    super::goals::refresh_request_goals(write, &affected_goals).await?;
+    Ok(summary)
+}
+
+async fn finish_departure_pass(
+    write: &mut Write<'_>,
+    tenant: &str,
+    spaces: &[Uuid],
+    (person, now): (Uuid, DateTime<Utc>),
+    state: DeparturePass,
+) -> anyhow::Result<BTreeMap<(Uuid, Uuid), u64>> {
+    withdraw_returned_offers(write, tenant, state.returned_offers, now).await?;
+    commit_handoffs(
+        write,
+        tenant,
+        (WriteOperation::PassPersonRequest, crate::REQUEST_PASSED_ON),
+        &state.changes,
+        (state.assignments, state.handoffs, state.arrivals),
+    )
+    .await?;
+    end_lost_keeping(write, tenant, spaces, person).await?;
+    Ok(state.departure_summary)
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DepartureRoutingContext<'a> {
+    waiting: &'a BTreeSet<Uuid>,
+    rosters: &'a SpaceRosters,
+    rule_requests: &'a HashSet<Uuid>,
+    approvals: &'a BTreeMap<Uuid, Vec<space_agent_approval::Model>>,
+    goal_owners: &'a HashMap<Uuid, Uuid>,
+    accounts: &'a HashMap<Uuid, Uuid>,
+    person: Uuid,
+    removing_lead: Option<Uuid>,
+    cause: &'a str,
+    now: DateTime<Utc>,
+}
+
+async fn route_departure_row(
+    write: &mut Write<'_>,
+    state: &mut DeparturePass,
+    holds: &mut BTreeMap<Uuid, space_request_hold::Model>,
+    mut row: space_person_request::Model,
+    context: &DepartureRoutingContext<'_>,
+) -> anyhow::Result<()> {
+    let Some(space_id) = row.space_id else {
+        return Ok(());
+    };
+    if row.status != "pending"
+        || !(context.waiting.contains(&row.id) || row.waits_on == Some(context.person))
+    {
+        return Ok(());
+    }
+    let roster = context
+        .rosters
+        .get(&space_id)
+        .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
+    let rule_change = context.rule_requests.contains(&row.id);
+    let goal_owner = row
+        .goal_id
+        .and_then(|id| context.goal_owners.get(&id))
+        .copied();
+    let Some((from, to, waiter)) = next_waiter(
+        write,
+        &row,
+        roster,
+        (context.person, context.removing_lead),
+        (rule_change, context.approvals.get(&row.id), goal_owner),
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let hold = holds.remove(&row.id);
+    settle_passing_request(
+        write,
+        &mut row,
+        (hold, context.accounts),
+        (context.now, context.cause, context.person),
+    )
+    .await?;
+    record_passing_row(
+        state,
+        row,
+        (space_id, from, to, waiter),
+        (context.cause, goal_owner),
+    )
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct DeparturePass {
+    #[builder(default = Vec::new())]
+    changes: Vec<(Uuid, Option<Uuid>)>,
+    #[builder(default = Vec::new())]
+    assignments: Vec<space_request_assignment::ActiveModel>,
+    #[builder(default = Vec::new())]
+    returned_offers: Vec<space_person_request::Model>,
+    #[builder(default = Vec::new())]
+    handoffs: Vec<(Refs, BTreeMap<String, Value>)>,
+    #[builder(default = Vec::new())]
+    arrivals: Vec<NewArrival>,
+    #[builder(default = BTreeMap::new())]
+    departure_summary: BTreeMap<(Uuid, Uuid), u64>,
+    org_departure: bool,
+}
+
+fn record_passing_row(
+    state: &mut DeparturePass,
+    mut row: space_person_request::Model,
+    (space_id, from, to, waiter): (Uuid, Option<Uuid>, Option<Uuid>, Option<Uuid>),
+    (cause, goal_owner): (&str, Option<Uuid>),
+) -> anyhow::Result<()> {
+    if row.status != "pending" {
+        return Ok(());
+    }
+    if returned_offer(&row, waiter, goal_owner) {
+        row.waits_on = waiter;
+        state.returned_offers.push(row);
+        return Ok(());
+    }
+    let assignment = assignment_model(row.tenant_id, row.id, (from, to, None), (cause, None))?;
+    push_handoff_arrivals(&mut state.arrivals, &row, &assignment);
+    state.assignments.push(assignment.into_active_model());
+    state.changes.push((row.id, waiter));
+    state.handoffs.push(handoff_record(&row, waiter, cause));
+    if state.org_departure
+        && let Some(recipient) = to
+    {
+        *state
+            .departure_summary
+            .entry((space_id, recipient))
+            .or_default() += 1;
+    }
+    Ok(())
+}
+
+type PassingExtras = (
+    BTreeMap<Uuid, Vec<space_agent_approval::Model>>,
+    HashMap<Uuid, Uuid>,
+    BTreeMap<Uuid, space_request_hold::Model>,
+    HashMap<Uuid, Uuid>,
+    DateTime<Utc>,
+);
+
+async fn load_passing_extras(
+    write: &mut Write<'_>,
+    tenant: &str,
+    pending: &[space_person_request::Model],
+) -> anyhow::Result<PassingExtras> {
     let approvals = join_approvals(write.transaction(), pending.iter()).await?;
-    let goal_owners = proposal_goal_owners(write.transaction(), &pending).await?;
-    let mut holds = RequestHoldRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .active_for_requests(&pending.iter().map(|row| row.id).collect::<Vec<_>>())
-        .await?;
+    let goal_owners = proposal_goal_owners(write.transaction(), pending).await?;
+    let holds = active_holds(write.transaction(), pending).await?;
     let accounts = pick_holder_accounts(write, require_stored_id(tenant)?, &holds).await?;
     let now = stored_time(write.now_millis()?)?.with_timezone(&Utc);
-    for mut row in pending {
-        let Some(space_id) = row.space_id else {
-            continue;
-        };
-        let roster = rosters
-            .get(&space_id)
-            .ok_or_else(|| anyhow::anyhow!("Space roster is missing"))?;
-        let rule_change = rule_requests.contains(&row.id);
-        if row.status != "pending" || !(waiting.contains(&row.id) || row.waits_on == Some(person)) {
-            continue;
-        }
-        let goal_owner = row.goal_id.and_then(|id| goal_owners.get(&id)).copied();
-        let Some((from, to, waiter)) = next_waiter(
-            write,
-            &row,
-            roster,
-            (person, removing_lead),
-            (rule_change, approvals.get(&row.id), goal_owner),
+    Ok((approvals, goal_owners, holds, accounts, now))
+}
+
+async fn active_holds(
+    transaction: &DatabaseTransaction,
+    pending: &[space_person_request::Model],
+) -> anyhow::Result<BTreeMap<Uuid, space_request_hold::Model>> {
+    let ids: Vec<_> = pending.iter().map(|row| row.id).collect();
+    Ok(RequestHoldRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_for_requests(&ids)
+        .await?)
+}
+
+fn returned_offer(
+    row: &space_person_request::Model,
+    to: Option<Uuid>,
+    owner: Option<Uuid>,
+) -> bool {
+    (row.take_option_id.is_some() && to == Some(row.requested_by))
+        || (row.kind == "ownership"
+            && to.is_some()
+            && (to == Some(row.requested_by) || to == owner))
+}
+
+pub(super) async fn pass_goal_owner_requests(
+    write: &mut Write<'_>,
+    goal: &space_goal::Model,
+    to: Uuid,
+) -> anyhow::Result<()> {
+    let rows = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_goal_owner_requests(
+            goal.id,
+            stored_time(write.now_millis()?)?.with_timezone(&Utc),
         )
-        .await?
-        else {
-            continue;
-        };
-        let hold = holds.remove(&row.id);
-        settle_passing_request(write, &mut row, (hold, &accounts), (now, cause, person)).await?;
-        if row.status != "pending" {
-            continue;
-        }
-        if row.take_option_id.is_some() && waiter == Some(row.requested_by) {
-            returned_offers.push(row);
-            continue;
-        }
-        let assignment = assignment_model(row.tenant_id, row.id, from, to, cause)?;
+        .await?;
+    let (mut changes, mut assignments, mut records, mut arrivals) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for row in rows.into_iter().filter(|row| {
+        row.waits_on != Some(to)
+            && (matches!(row.kind.as_str(), "achievement" | "goal_change")
+                || owner_fallback_gate(row, goal.owner_person_id))
+    }) {
+        let assignment = assignment_model(
+            row.tenant_id,
+            row.id,
+            (row.waits_on, Some(to), None),
+            ("goal_accepted", None),
+        )?;
         push_handoff_arrivals(&mut arrivals, &row, &assignment);
         assignments.push(assignment.into_active_model());
-        changes.push((row.id, waiter));
-        handoffs.push(handoff_record(&row, waiter, cause));
+        changes.push((row.id, Some(to)));
+        records.push(handoff_record(&row, Some(to), "goal_accepted"));
     }
-    withdraw_returned_offers(write, tenant, returned_offers, now).await?;
-    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await?;
-    end_lost_keeping(write, tenant, spaces, person).await
+    commit_handoffs(
+        write,
+        &goal.tenant_id.to_string(),
+        (WriteOperation::PassPersonRequest, crate::REQUEST_PASSED_ON),
+        &changes,
+        (assignments, records, arrivals),
+    )
+    .await
+}
+
+fn owner_fallback_gate(row: &space_person_request::Model, owner: Uuid) -> bool {
+    row.kind == "approval"
+        && row.waits_on == Some(owner)
+        && row
+            .gate
+            .as_ref()
+            .and_then(|gate| gate["person_id"].as_str())
+            .and_then(stored_id)
+            .is_some_and(|person| person != owner)
 }
 
 async fn clear_lost_held_edits(
@@ -368,25 +582,48 @@ async fn withdraw_returned_offers(
     }
     let offerer_ids: Vec<String> = rows
         .iter()
-        .map(|row| row.requested_by.to_string())
+        .flat_map(|row| {
+            [Some(row.requested_by), row.waits_on]
+                .into_iter()
+                .flatten()
+                .map(|id| id.to_string())
+        })
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
     let names = people_names(write.transaction(), tenant, &offerer_ids).await?;
     let mut pairs = Vec::with_capacity(rows.len());
     for row in rows {
-        let key = row.requested_by.to_string();
+        let same_maker = row.waits_on == Some(row.requested_by);
+        let key = if same_maker {
+            row.requested_by
+        } else {
+            row.waits_on
+                .ok_or_else(|| anyhow::anyhow!("Missing offer recipient"))?
+        }
+        .to_string();
         let name = names
             .get(&key)
             .ok_or_else(|| anyhow::anyhow!("Offerer name is missing"))?;
-        let reason = crate::StoredReason::coded(
-            "request_withdrawn.offerer_is_next_owner",
-            message!(
-                messages,
-                "request-withdrawn-offerer-is-next-owner",
-                name = MessageValue::Text(name.clone())
-            ),
-        );
+        let reason = if same_maker {
+            crate::StoredReason::coded(
+                "request_withdrawn.offerer_is_next_owner",
+                message!(
+                    messages,
+                    "request-withdrawn-offerer-is-next-owner",
+                    name = MessageValue::Text(name.clone())
+                ),
+            )
+        } else {
+            crate::StoredReason::coded(
+                "request_withdrawn.already_owns_goal",
+                message!(
+                    messages,
+                    "request-withdrawn-already-owns-goal",
+                    name = MessageValue::Text(name.clone())
+                ),
+            )
+        };
         pairs.push((row, reason));
     }
     withdraw_offer_rows(write, tenant, pairs, "offerer_is_next_owner", now).await?;
@@ -428,24 +665,40 @@ pub(super) async fn pass_rule_requests(
         else {
             continue;
         };
-        let assignment = assignment_model(row.tenant_id, row.id, from, to, "role_changed")?;
+        let assignment = assignment_model(
+            row.tenant_id,
+            row.id,
+            (from, to, None),
+            ("role_changed", None),
+        )?;
         push_handoff_arrivals(&mut arrivals, row, &assignment);
         assignments.push(assignment.into_active_model());
         changes.push((row.id, waiter));
         handoffs.push(handoff_record(row, waiter, "role_changed"));
         row.waits_on = waiter;
     }
-    commit_handoffs(write, tenant, &changes, assignments, (handoffs, arrivals)).await
+    commit_handoffs(
+        write,
+        tenant,
+        (WriteOperation::PassPersonRequest, crate::REQUEST_PASSED_ON),
+        &changes,
+        (assignments, handoffs, arrivals),
+    )
+    .await
 }
 
-type HandoffBatch = (Vec<(Refs, BTreeMap<String, Value>)>, Vec<NewArrival>);
+type HandoffItems = (
+    Vec<space_request_assignment::ActiveModel>,
+    Vec<(Refs, BTreeMap<String, Value>)>,
+    Vec<NewArrival>,
+);
 
-async fn commit_handoffs(
+pub(super) async fn commit_handoffs(
     write: &mut Write<'_>,
     tenant: &str,
+    (operation, kind): (WriteOperation, EventKind),
     changes: &[(Uuid, Option<Uuid>)],
-    assignments: Vec<space_request_assignment::ActiveModel>,
-    (handoffs, arrivals): HandoffBatch,
+    (assignments, handoffs, arrivals): HandoffItems,
 ) -> anyhow::Result<()> {
     if changes.is_empty() {
         return Ok(());
@@ -461,18 +714,13 @@ async fn commit_handoffs(
         .insert_many(assignments)
         .await?;
     for (refs, metadata) in handoffs {
-        write.record_metadata(
-            WriteOperation::PassPersonRequest,
-            tenant,
-            vec![refs],
-            metadata,
-        );
+        write.record_kind_metadata(operation, kind, tenant, (vec![refs], metadata));
     }
     write.queue_arrivals(require_stored_id(tenant)?, arrivals);
     Ok(())
 }
 
-fn push_handoff_arrivals(
+pub(super) fn push_handoff_arrivals(
     arrivals: &mut Vec<NewArrival>,
     row: &space_person_request::Model,
     assignment: &space_request_assignment::Model,
@@ -497,23 +745,34 @@ fn push_handoff_arrivals(
     }
 }
 
-fn handoff_record(
+pub(super) fn handoff_record(
     row: &space_person_request::Model,
     waiter: Option<Uuid>,
     cause: &str,
 ) -> (Refs, BTreeMap<String, Value>) {
+    let mut refs = object_refs("request", row.id, row.space_id);
+    if let Some(record) = refs.record.as_mut() {
+        record.key = row
+            .number
+            .map(|number| format_key(KeyKind::Request, number));
+    }
     (
-        object_refs("request", row.id, row.space_id),
+        refs,
         [
             (
                 "kind".to_owned(),
                 json!(super::person_request_list::request_wire_kind(row)),
             ),
+            ("blocking".to_owned(), json!(row.blocking)),
             ("before".to_owned(), json!({"waits_on": row.waits_on})),
             ("after".to_owned(), json!({"waits_on": waiter})),
             ("cause".to_owned(), json!(cause)),
         ]
         .into_iter()
+        .chain(
+            row.requester_agent_id
+                .map(|id| (REQUEST_ASKER_AGENT.to_owned(), json!(id))),
+        )
         .chain(row.goal_id.map(|id| ("goal_id".into(), json!(id))))
         .collect(),
     )
@@ -595,8 +854,17 @@ fn planned_pass(
     {
         return None;
     }
-    if row.kind == "goal_proposal" || row.kind == "goal_change" {
-        return Some(goal_recipient.or_else(|| {
+    if row.kind == "goal_proposal" || row.kind == "goal_change" || row.gate.is_some() {
+        let recipient = goal_recipient.filter(|id| {
+            *id != person
+                && roster.iter().any(|member| {
+                    member.account_id == *id
+                        && member.space_id == row.space_id.unwrap_or_default()
+                        && member.agent_id.is_none()
+                        && member.role != "viewer"
+                })
+        });
+        return Some(recipient.or_else(|| {
             row.space_id
                 .and_then(|space| super::goals::goal_successor(roster, space, removing_lead).ok())
         }));
@@ -636,12 +904,12 @@ pub(crate) async fn preview_passing_requests(
         PlannedRoster<'_>,
         &[crate::PassingGoalPreview],
     ),
-) -> anyhow::Result<Vec<crate::PassingRequestsPreview>> {
+) -> anyhow::Result<(Vec<crate::PassingRequestsPreview>, u64)> {
     let transaction = write.transaction();
     let departed = (departing.0, withdrawn, now);
     let pending = previewed_requests(write.state(), transaction, &[space], departed).await?;
     if pending.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     let mut roster = MemberRepository::builder()
         .connection(transaction)
@@ -650,15 +918,17 @@ pub(crate) async fn preview_passing_requests(
         .await?;
     apply_planned_roster(&mut roster, departing.0, change);
     let mut routing = PreviewRouting::read(transaction, &pending).await?;
-    routing.goal_recipients = goals
-        .iter()
-        .map(|goal| {
-            Ok((
-                require_stored_id(&goal.goal_id)?,
-                require_stored_id(&goal.recipient.id)?,
-            ))
-        })
-        .collect::<Result<_, sea_orm::DbErr>>()?;
+    routing.goal_recipients.extend(
+        goals
+            .iter()
+            .map(|goal| {
+                Ok((
+                    require_stored_id(&goal.goal_id)?,
+                    require_stored_id(&goal.recipient.id)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, sea_orm::DbErr>>()?,
+    );
     let mut counts = SpacePassingCounts::default();
     for row in &pending {
         if let Some(pass) = routing.plan(row, &roster, departing) {
@@ -666,20 +936,33 @@ pub(crate) async fn preview_passing_requests(
         }
     }
     let people = preview_recipients(transaction, tenant, counts.assigned.keys().copied()).await?;
-    Ok(passing_request_groups(counts.assigned, &people))
+    Ok((
+        passing_request_groups(counts.assigned, &people),
+        counts.withdrawn,
+    ))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PlannedHandoff {
+    Pass(Option<Uuid>),
+    Withdraw,
 }
 
 #[derive(Default)]
 pub(crate) struct SpacePassingCounts {
     pub(crate) assigned: BTreeMap<Uuid, u64>,
     pub(crate) unassigned: u64,
+    pub(crate) withdrawn: u64,
 }
 
 impl SpacePassingCounts {
-    fn record(&mut self, pass: Option<Uuid>) {
-        match pass {
-            Some(recipient) => *self.assigned.entry(recipient).or_default() += 1,
-            None => self.unassigned += 1,
+    fn record(&mut self, handoff: PlannedHandoff) {
+        match handoff {
+            PlannedHandoff::Pass(Some(recipient)) => {
+                *self.assigned.entry(recipient).or_default() += 1;
+            }
+            PlannedHandoff::Pass(None) => self.unassigned += 1,
+            PlannedHandoff::Withdraw => self.withdrawn += 1,
         }
     }
 }
@@ -696,7 +979,10 @@ impl PreviewRouting {
         pending: &[space_person_request::Model],
     ) -> anyhow::Result<Self> {
         Ok(Self {
-            goal_recipients: BTreeMap::new(),
+            goal_recipients: proposal_goal_owners(transaction, pending)
+                .await?
+                .into_iter()
+                .collect(),
             approvals: join_approvals(transaction, pending.iter()).await?,
             rule_requests: pending_rule_requests(transaction, pending).await?,
         })
@@ -707,7 +993,7 @@ impl PreviewRouting {
         row: &space_person_request::Model,
         roster: &[member::Model],
         departing: (Uuid, Option<Uuid>),
-    ) -> Option<Option<Uuid>> {
+    ) -> Option<PlannedHandoff> {
         let pass = planned_pass(
             row,
             roster,
@@ -720,10 +1006,15 @@ impl PreviewRouting {
             ),
         )?;
         // An offer that would pass back to its maker is withdrawn instead of handed over.
-        if row.take_option_id.is_some() && pass == Some(row.requested_by) {
-            return None;
+        if returned_offer(
+            row,
+            pass,
+            row.goal_id
+                .and_then(|id| self.goal_recipients.get(&id).copied()),
+        ) {
+            return Some(PlannedHandoff::Withdraw);
         }
-        Some(pass)
+        Some(PlannedHandoff::Pass(pass))
     }
 }
 
@@ -869,11 +1160,6 @@ async fn take_back_lost_holds(
     person: Uuid,
     (rosters, rule_requests): (&SpaceRosters, &HashSet<Uuid>),
 ) -> Result<(), PersonRequestError> {
-    let was_resolved: HashSet<Uuid> = pending
-        .iter()
-        .filter(|row| row.status == "resolved" && row.goal_id.is_some())
-        .map(|row| row.id)
-        .collect();
     let held: Vec<_> = pending
         .iter()
         .filter(|row| row.status == "resolved")
@@ -892,14 +1178,6 @@ async fn take_back_lost_holds(
         }
     })
     .await?;
-    let reopened: Vec<Uuid> = pending
-        .iter()
-        .filter(|row| {
-            row.kind == "achievement" && was_resolved.contains(&row.id) && row.status == "pending"
-        })
-        .filter_map(|row| row.goal_id)
-        .collect();
-    super::goals::refresh_reopened_many(write, &reopened).await?;
     Ok(())
 }
 
@@ -924,7 +1202,21 @@ async fn pending_rosters(
     for member in members.active_in_spaces(tenant, spaces).await? {
         rosters.entry(member.space_id).or_default().push(member);
     }
-    let mut goals: Vec<_> = pending.iter().filter_map(|row| row.goal_id).collect();
+    let request_tasks = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(
+            &pending
+                .iter()
+                .filter_map(|r| r.from_task_id)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    let mut goals: Vec<_> = pending
+        .iter()
+        .filter_map(|row| row.goal_id)
+        .chain(request_tasks.iter().filter_map(|t| t.goal_id))
+        .collect();
     goals.sort();
     goals.dedup();
     GoalRepository::builder()
@@ -1019,7 +1311,7 @@ pub(crate) async fn previewed_requests(
     Ok(rows)
 }
 
-async fn pending_rule_requests(
+pub(super) async fn pending_rule_requests(
     transaction: &DatabaseTransaction,
     pending: &[space_person_request::Model],
 ) -> anyhow::Result<HashSet<Uuid>> {
@@ -1069,7 +1361,7 @@ pub(super) fn holder_may_wait(
     eligible(&settled, roster, rule_change)
 }
 
-fn eligible(
+pub(super) fn eligible(
     request: &space_person_request::Model,
     roster: &[member::Model],
     rule_change: bool,
@@ -1082,7 +1374,9 @@ fn eligible(
                         && member.role == "contributor"
                         && (matches!(
                             request.kind.as_str(),
-                            "achievement"
+                            "ownership"
+                                | "blocked_goal"
+                                | "achievement"
                                 | "goal_proposal"
                                 | "goal_change"
                                 | "approval"
@@ -1098,7 +1392,12 @@ async fn proposal_goal_owners(
 ) -> Result<HashMap<Uuid, Uuid>, DbErr> {
     let ids: Vec<_> = pending
         .iter()
-        .filter(|r| matches!(r.kind.as_str(), "goal_proposal" | "goal_change"))
+        .filter(|r| {
+            matches!(
+                r.kind.as_str(),
+                "goal_proposal" | "goal_change" | "ownership"
+            ) || r.gate.is_some()
+        })
         .filter_map(|r| r.goal_id)
         .collect();
     Ok(GoalRepository::builder()
@@ -1109,4 +1408,103 @@ async fn proposal_goal_owners(
         .into_iter()
         .map(|goal| (goal.id, goal.owner_person_id))
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pending_join(space_id: Uuid, requested_by: Uuid) -> space_person_request::Model {
+        let now = Utc::now().fixed_offset();
+        space_person_request::Model {
+            id: Uuid::now_v7(),
+            tenant_id: Uuid::now_v7(),
+            space_id: Some(space_id),
+            number: Some(1),
+            link_token: "token".into(),
+            requested_by,
+            requester_agent_id: None,
+            operation: None,
+            arguments: None,
+            opened_for_join: true,
+            reverses_decision: None,
+            from_task_id: None,
+            from_task_deleted: false,
+            open_task_id: None,
+            goal_id: None,
+            gate: None,
+            waits_on: None,
+            status: "pending".into(),
+            kind: "agent_join".into(),
+            cause: None,
+            reason: None,
+            reason_code: None,
+            reason_values: None,
+            decided_by: None,
+            decided_at: None,
+            created_at: now,
+            host_kind: None,
+            host_target: None,
+            host_target_kind: None,
+            target_version: 1,
+            blocking: false,
+            if_no_answer_at: None,
+            options: None,
+            values: None,
+            details: None,
+            decision_id: None,
+            resolution_option_id: None,
+            take_option_id: None,
+            take_ended_at: None,
+            picked_up_at: None,
+            reminded_at: None,
+            text_folded: String::new(),
+            prompt: None,
+            why: None,
+            meanwhile: None,
+            if_no_answer_text: None,
+            decided_device: None,
+            decided_tool: None,
+            decided_channel: None,
+            resolution_decision: None,
+            resolution_text: None,
+            opened_by: None,
+            opened_at: None,
+            opening_id: None,
+            acknowledged_for: None,
+            acknowledged_decision_id: None,
+        }
+    }
+
+    #[test]
+    fn record_passing_row_counts_assignment_recipient_not_waiter() {
+        let (space, from, to, waiter, requester) = (
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+        );
+        let mut state = DeparturePass::builder().org_departure(true).build();
+        let row = pending_join(space, requester);
+        record_passing_row(
+            &mut state,
+            row.clone(),
+            (space, Some(from), Some(to), Some(waiter)),
+            ("person_removed", None),
+        )
+        .unwrap();
+        record_passing_row(
+            &mut state,
+            row,
+            (space, Some(from), None, Some(waiter)),
+            ("person_removed", None),
+        )
+        .unwrap();
+        assert_eq!(state.departure_summary.get(&(space, to)), Some(&1));
+        assert_eq!(state.departure_summary.get(&(space, waiter)), None);
+        assert_eq!(state.assignments.len(), 2);
+        assert_eq!(state.changes.len(), 2);
+        assert_eq!(state.changes[0].1, Some(waiter));
+    }
 }

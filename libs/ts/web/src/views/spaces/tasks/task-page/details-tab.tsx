@@ -3,7 +3,7 @@ import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { useState } from "react";
-import { Who } from "./frame";
+import { TaskFold } from "../tasks-list/task-fold";
 import { PriorVerdict } from "./prior-verdict";
 import { Row, Says, StaticRow, WhenAppeared } from "./tabs";
 import { ResultRecord } from "./task-record";
@@ -42,7 +42,7 @@ function orderedUniqueVerdicts(
   });
 }
 
-function EarlierVerdictsStatus({
+export function EarlierVerdictsStatus({
   resultsPage,
   buttonSize,
 }: {
@@ -80,49 +80,103 @@ function EarlierVerdictsStatus({
   );
 }
 
-export function DetailsTab({ view }: { view: TaskView }) {
+export function EarlierVerdictsFold({ view }: { view: TaskView }) {
   const t = useTranslations();
-  const format = useFormats();
   const { voidedVerdict, resultsPage } = view;
   const returns = orderedUniqueVerdicts(
     view.earlierVerdicts,
     view.version,
     voidedVerdict,
   );
-  const matchingNotMe = Boolean(
-    view.canTakeBackVerdict &&
-    view.takeBackVerdictId &&
-    returns.some(
-      (entry) => !entry.voidedBy && entry.id === view.takeBackVerdictId,
-    ),
+  const matchingNotMe = returns.some(
+    (entry) => entry.id !== undefined && entry.id === view.focusVerdictId,
   );
-  const [open, setOpen] = useState<string | null>(
-    matchingNotMe ? "earlier" : null,
-  );
+  const [open, setOpen] = useState(matchingNotMe);
   const [openedForNotMe, setOpenedForNotMe] = useState<string | undefined>(
-    matchingNotMe ? view.takeBackVerdictId : undefined,
+    matchingNotMe ? view.focusVerdictId : undefined,
   );
-  if (matchingNotMe && openedForNotMe !== view.takeBackVerdictId) {
-    setOpenedForNotMe(view.takeBackVerdictId);
-    setOpen("earlier");
+  if (matchingNotMe && openedForNotMe !== view.focusVerdictId) {
+    setOpenedForNotMe(view.focusVerdictId);
+    setOpen(true);
   }
-  const [latestReturn] = returns;
-  const latestRecord = voidedVerdict ?? latestReturn;
-  const sameVersionHistory =
-    latestRecord?.version === view.version && Boolean(latestRecord.id);
-  const showEarlier =
-    Boolean(latestRecord) &&
-    (view.version > 1 ||
-      view.version === 0 ||
-      Boolean(voidedVerdict) ||
-      sameVersionHistory);
+  const count = returns.length + Number(Boolean(voidedVerdict));
+  const hasHistoryControls = Boolean(
+    resultsPage &&
+    ((resultsPage.error && !resultsPage.loading) ||
+      resultsPage.loading ||
+      resultsPage.hasMore),
+  );
+  const showStandaloneHistory = Boolean(
+    resultsPage &&
+    ((count === 0 && hasHistoryControls) ||
+      (count > 0 && !open && resultsPage.error && !resultsPage.loading)),
+  );
+  if (count === 0 && !showStandaloneHistory) return null;
+  return (
+    <>
+      {count > 0 && (
+        <TaskFold
+          label={t("web.tasks.taskReview.earlierVerdicts")}
+          count={count}
+          open={open}
+          onOpenChange={setOpen}
+        >
+          <div className={css.moreVerdicts}>
+            {voidedVerdict && <PriorVerdict record={voidedVerdict} />}
+            {returns.map((entry) => (
+              <PriorVerdict
+                key={entry.id ?? entry.version}
+                record={entry}
+                buttonSize={view.buttonSize}
+                onNotMe={view.takeBackVerdict(entry.id)}
+                notMePending={view.pendingTakeBackVerdictId === entry.id}
+              >
+                {entry.version === 1 &&
+                  view.historyLocations?.verdict !== undefined && (
+                    <Button
+                      variant="ghost"
+                      size={view.buttonSize}
+                      onClick={() => {
+                        view.whenAppeared("verdict");
+                      }}
+                    >
+                      {t("web.tasks.taskPage.whenAppeared")}
+                    </Button>
+                  )}
+              </PriorVerdict>
+            ))}
+            {resultsPage && (
+              <EarlierVerdictsStatus
+                resultsPage={resultsPage}
+                buttonSize={view.buttonSize}
+              />
+            )}
+          </div>
+        </TaskFold>
+      )}
+      {showStandaloneHistory && resultsPage && (
+        <div className={css.moreVerdicts}>
+          <EarlierVerdictsStatus
+            resultsPage={resultsPage}
+            buttonSize={view.buttonSize}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+export function DetailsTab({ view }: { view: TaskView }) {
+  const t = useTranslations();
+  const format = useFormats();
+  const [open, setOpen] = useState<string | null>(null);
   const { details } = view;
   const reviewerQuestion = view.reading?.places
     .flatMap(({ notes }) => notes)
     .find((note) => Boolean(note.reviewLine))?.words;
   const noteCount =
     Number(Boolean(reviewerQuestion)) + (details?.notes.length ?? 0);
-  const recorded = details
+  const items = details
     ? [
         {
           id: "next",
@@ -204,88 +258,6 @@ export function DetailsTab({ view }: { view: TaskView }) {
         },
       ].filter(({ body }) => Boolean(body))
     : [];
-  const hasEarlier = Boolean(showEarlier && latestRecord);
-  const hasHistoryControls = Boolean(
-    resultsPage &&
-    ((resultsPage.error && !resultsPage.loading) ||
-      resultsPage.loading ||
-      resultsPage.hasMore),
-  );
-  const latestReviewState =
-    voidedVerdict || latestRecord?.voidedBy
-      ? "voided"
-      : latestRecord?.review === "accepted" ||
-          latestRecord?.review === "changes_requested" ||
-          latestRecord?.review === "declined"
-        ? latestRecord.review
-        : "none";
-  const items = [
-    ...recorded,
-    ...(hasEarlier && latestRecord
-      ? [
-          {
-            id: "earlier",
-            name: t("web.tasks.taskReview.earlierVerdicts"),
-            meta: (
-              <Who
-                name={latestRecord.who}
-                words={t("web.tasks.taskReview.latestVerdictSummary", {
-                  version: latestRecord.version,
-                  state: latestReviewState,
-                })}
-              />
-            ),
-            body: (
-              <>
-                {voidedVerdict && <PriorVerdict record={voidedVerdict} />}
-                {returns.map((entry) => (
-                  <PriorVerdict
-                    key={entry.id ?? entry.version}
-                    record={entry}
-                    buttonSize={view.buttonSize}
-                    onNotMe={
-                      view.canTakeBackVerdict &&
-                      !entry.voidedBy &&
-                      entry.id !== undefined &&
-                      entry.id === view.takeBackVerdictId
-                        ? view.takeBackVerdict
-                        : undefined
-                    }
-                  >
-                    {entry.version === 1 &&
-                      view.historyLocations?.verdict !== undefined && (
-                        <Button
-                          variant="ghost"
-                          size={view.buttonSize}
-                          onClick={() => {
-                            view.whenAppeared("verdict");
-                          }}
-                        >
-                          {t("web.tasks.taskPage.whenAppeared")}
-                        </Button>
-                      )}
-                  </PriorVerdict>
-                ))}
-                {resultsPage && (
-                  <EarlierVerdictsStatus
-                    resultsPage={resultsPage}
-                    buttonSize={view.buttonSize}
-                  />
-                )}
-              </>
-            ),
-          },
-        ]
-      : []),
-  ];
-  const showStandaloneHistory = Boolean(
-    resultsPage &&
-    ((!hasEarlier && hasHistoryControls) ||
-      (hasEarlier &&
-        open !== "earlier" &&
-        resultsPage.error &&
-        !resultsPage.loading)),
-  );
   return (
     <>
       {items.length > 0 && (
@@ -308,14 +280,6 @@ export function DetailsTab({ view }: { view: TaskView }) {
             ),
           )}
         </ul>
-      )}
-      {showStandaloneHistory && resultsPage && (
-        <div className={css.moreVerdicts}>
-          <EarlierVerdictsStatus
-            resultsPage={resultsPage}
-            buttonSize={view.buttonSize}
-          />
-        </div>
       )}
       <ResultRecord view={view} />
     </>

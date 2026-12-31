@@ -18,7 +18,10 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   signIn,
   connect,
 }) => {
-  const org = await target.makeOrg(1);
+  const org = await target.makeOrg(
+    1,
+    discovery.capabilities.org_join_prompt ? { own: true } : undefined,
+  );
   if (
     !(await needsWithRefusals(
       { discovery, page, org },
@@ -34,16 +37,19 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
   const address = new URL("/agents", org.web ?? discovery.bases.web);
   address.searchParams.set("namespace", org.slug);
   await session.page.goto(address.href);
-  const spaces = cliItems<{ readonly role?: string }>(
-    await session.cli.run("space", "list"),
-  );
-  if (spaces.some(({ role }) => role !== undefined)) return;
   if (!test.needs("org_join_prompt")) {
     await expect(offer(session.page)).toHaveCount(0);
     const agent = await connect(org, person, "Codex");
     await expectOrgJoinUnavailable(discovery.bases.api, org.slug, agent.token);
     return;
   }
+  const spaces = cliItems<{ readonly role?: string }>(
+    await session.cli.run("space", "list"),
+  );
+  expect(
+    spaces.some(({ role }) => role !== undefined),
+    "org_join_prompt journey requires a fresh org with no member spaces",
+  ).toBe(false);
   await checkOfflineAndConnectOffer(session.page);
   const agent = await connect(org, person, "Codex");
   await session.page.goto(address.href);
@@ -113,13 +119,14 @@ async function checkOfflineAndConnectOffer(page: Page) {
     .click();
   await expect(
     page.getByRole("heading", {
-      name: "Set up with your agent",
+      name: "Add an agent",
       exact: true,
     }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Codex", exact: true }).click();
+  await page.getByRole("combobox", { name: "Tool" }).click();
+  await page.getByRole("option", { name: "Codex" }).click();
   await expect(
-    page.getByRole("button", { name: "Copy the message", exact: true }),
+    page.getByRole("button", { name: "Copy message", exact: true }),
   ).toBeVisible();
 }
 
@@ -128,13 +135,9 @@ async function copyAccountJoinPrompt(page: Page) {
   const prompt = page.getByLabel("Prompt", { exact: true });
   await expect(prompt).toContainText("join_org");
   await expect(prompt).not.toContainText("code ");
-  await page
-    .getByRole("button", { name: "Copy a prompt for your agent", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Copy prompt", exact: true }).click();
   await expect(
-    page.getByText("Copied. Paste it into a new chat in your tool.", {
-      exact: true,
-    }),
+    page.getByRole("button", { name: "Copied", exact: true }),
   ).toBeVisible();
 }
 

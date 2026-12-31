@@ -14,6 +14,7 @@ import {
 } from "../../agents/harness-logo";
 import { personInitials } from "../../shared/person-initials";
 import { personLabel } from "../../shared/person-label";
+import { Button } from "../../../primitives/button";
 import { IconButton } from "../../../primitives/icon-button";
 import {
   Popover,
@@ -54,6 +55,11 @@ export interface ProvenanceFact extends ProvenanceActor {
 
 export interface ProvenanceRow extends ProvenanceFact {
   label: string;
+  action?: {
+    label: string;
+    onClick: () => void;
+    disabled?: boolean;
+  };
 }
 
 export interface BylineProps {
@@ -77,6 +83,7 @@ export interface BylineProps {
   phone?: boolean;
   actions?: ReactNode;
   defaultProvenanceOpen?: boolean;
+  compact?: boolean;
 }
 
 const actorTints = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
@@ -147,12 +154,14 @@ function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
     .join(" · ");
 }
 
-function ReadCount({
+export function ReadCount({
   activity,
   phone,
+  chart = true,
 }: {
   activity: NonNullable<BylineProps["activity"]>;
   phone?: boolean;
+  chart?: boolean;
 }) {
   const t = useTranslations();
   const formats = useFormats();
@@ -195,11 +204,61 @@ function ReadCount({
             },
           )}
         </span>
-        <DailyBars counts={activity.counts} variant="byline" />
+        {chart && <DailyBars counts={activity.counts} variant="byline" />}
         <VisuallyHidden>{label}</VisuallyHidden>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
+  );
+}
+
+export function ProvenanceDetails({
+  rows,
+  phone,
+}: {
+  rows: readonly ProvenanceRow[];
+  phone?: boolean;
+}) {
+  const t = useTranslations();
+  return (
+    <ul className={styles.provenanceFacts}>
+      {rows.map((row) => {
+        const sponsor = row.forWhom;
+        return (
+          <li
+            key={row.label}
+            className={row.action ? styles.detailRow : undefined}
+          >
+            {face(row)}
+            <span className={styles.detailValue}>
+              <strong>
+                {row.label} {actorName(t, row)}
+              </strong>
+              {sponsor && (
+                <small className={styles.sponsor}>
+                  {face(sponsor)}{" "}
+                  {t.rich("ui.knowledge.byline.forSponsor", {
+                    actor: () => actorName(t, sponsor),
+                  })}
+                </small>
+              )}
+              {row.note && <small>{row.note}</small>}
+              <small>{row.date}</small>
+            </span>
+            {row.action && (
+              <Button
+                variant="ghost"
+                size={phone ? "touch" : "sm"}
+                disabled={row.action.disabled}
+                onClick={row.action.onClick}
+              >
+                {row.action.label}
+              </Button>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -213,9 +272,10 @@ export function Byline({
   phone,
   actions,
   defaultProvenanceOpen,
+  compact,
 }: BylineProps) {
   const t = useTranslations();
-  if (author)
+  if (author && !compact)
     return (
       <div className={styles.inline}>
         <span className={styles.inlineActor}>
@@ -232,7 +292,37 @@ export function Byline({
         agent: proposer.agent,
         harness: proposer.harness,
       }
-    : (approver ?? provenance[0]);
+    : compact && putBack
+      ? provenance.at(-1)
+      : (approver ?? author ?? provenance[0]);
+  if (compact) {
+    const line = proposer
+      ? t("ui.knowledge.byline.proposedAgo", { age: proposer.age })
+      : (putBack ??
+        (approver
+          ? t(
+              phone
+                ? "ui.knowledge.byline.approvedByShort"
+                : "ui.knowledge.byline.approvedByOn",
+              {
+                name: personLabel(t, approver),
+                date: approver.date,
+              },
+            )
+          : author &&
+            t("ui.knowledge.byline.writtenByOn", {
+              name: personLabel(t, author),
+              date: author.date,
+            })));
+    return line && visible ? (
+      <div className={styles.inline}>
+        {face(visible, "sm")} <span>{line}</span>
+        {actions}
+      </div>
+    ) : (
+      actions
+    );
+  }
   if (!visible && !activity && !actions) return null;
   const onlyPutBack = Boolean(
     putBack && !approver && !proposer && provenance.length === 1,
@@ -275,21 +365,21 @@ export function Byline({
       </span>
     </>
   );
-  const reads = activity && !proposer && (
+  const inlineReads = activity?.onOpen && !proposer && (
     <ReadCount activity={activity} phone={phone} />
   );
-
+  const hasDetails = provenance.length > 0;
   return (
     <div className={styles.byline} data-phone={phone || undefined}>
       {identity &&
-        (provenance.length ? (
+        (hasDetails ? (
           <Popover
             presentation={phone ? "sheet" : "popover"}
             defaultOpen={defaultProvenanceOpen}
           >
             <PopoverTrigger className={styles.identity}>
               {identity}
-              {!onlyPutBack && (
+              {!onlyPutBack && provenance.length > 0 && (
                 <VisuallyHidden>
                   {" "}
                   · {provenanceLabel(t, provenance)}
@@ -311,31 +401,7 @@ export function Byline({
                   }
                 />
               </div>
-              <ul className={styles.provenanceFacts}>
-                {provenance.map((row) => {
-                  const sponsor = row.forWhom;
-                  return (
-                    <li key={row.label}>
-                      {face(row)}
-                      <span>
-                        <strong>
-                          {row.label} {actorName(t, row)}
-                        </strong>
-                        {sponsor && (
-                          <small className={styles.sponsor}>
-                            {face(sponsor)}{" "}
-                            {t.rich("ui.knowledge.byline.forSponsor", {
-                              actor: () => actorName(t, sponsor),
-                            })}
-                          </small>
-                        )}
-                        {row.note && <small>{row.note}</small>}
-                        <small>{row.date}</small>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
+              <ProvenanceDetails rows={provenance} phone={phone} />
             </PopoverContent>
           </Popover>
         ) : (
@@ -343,11 +409,11 @@ export function Byline({
         ))}
       {actions ? (
         <div className={styles.tools}>
-          {reads}
+          {inlineReads}
           <span className={styles.action}>{actions}</span>
         </div>
       ) : (
-        reads
+        inlineReads
       )}
     </div>
   );

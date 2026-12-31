@@ -34,7 +34,7 @@ test("web/account/accounts: Turn on two step sign in, replace its codes and turn
   const codes = dialog.getByRole("list", { name: "10 backup codes" });
   const codeLabel = "Code from your authenticator app";
 
-  await page.getByRole("button", { name: "Set up…" }).click();
+  await page.getByRole("button", { name: "Set up" }).click();
   await fillCode(dialog, codeLabel, "000000");
   await dialog.getByRole("button", { name: "Turn on and view codes" }).click();
   await expect(dialog.getByText(secondStepFixture.refusal)).toBeVisible();
@@ -45,7 +45,7 @@ test("web/account/accounts: Turn on two step sign in, replace its codes and turn
   await expect(page.getByText("On since Nov 19")).toBeVisible();
   await expect(page.getByText(secondStepFixture.codes[0] ?? "")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "New codes…" }).click();
+  await page.getByRole("button", { name: "New codes" }).click();
   await fillCode(dialog, codeLabel, secondStepFixture.code);
   await dialog.getByRole("button", { name: "Make new backup codes" }).click();
   await expect(codes).toContainText(secondStepFixture.newCodes[0] ?? "");
@@ -53,10 +53,10 @@ test("web/account/accounts: Turn on two step sign in, replace its codes and turn
   await dialog.getByRole("button", { name: "I saved them" }).click();
   await expect(codes).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Remove…" }).click();
+  await page.getByRole("button", { name: "Remove" }).click();
   await fillCode(dialog, codeLabel, secondStepFixture.code);
   await dialog.getByRole("button", { name: "Remove two-step sign-in" }).click();
-  await expect(page.getByRole("button", { name: "Set up…" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Set up" })).toBeVisible();
 });
 
 test("web/account/accounts: Finish a held session with a code and land on the page asked for", async ({
@@ -168,9 +168,7 @@ test("web/account/accounts: Set up a new authenticator after a backup code", asy
   await expect(
     page.getByRole("list", { name: "10 backup codes" }),
   ).toBeVisible();
-  await expect(
-    page.getByRole("combobox", { name: "Language", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Language:/ })).toHaveCount(0);
   expect(
     (await page.context().cookies(web)).find(
       ({ name }) => name === "__Host-lorebay-language",

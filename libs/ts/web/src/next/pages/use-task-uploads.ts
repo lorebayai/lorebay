@@ -6,13 +6,47 @@ import {
   UPLOAD_PART_BYTES,
   uploadProgressSchema,
 } from "../../api/files";
-import { newIdempotencyKey } from "../../shell/action-result";
+import {
+  draftSignedOutKey,
+  newIdempotencyKey,
+  SessionEndedError,
+} from "../../shell/action-result";
+import { useWebSettings } from "../../shell/web-settings";
 import type { TaskUploadRowData } from "../../views/spaces/tasks/task-page/add-file";
 import {
   reportTaskUploadAction,
   startTaskUploadAction,
   type TaskUploadActionResult,
 } from "../actions/task";
+import type { TaskFilesRead } from "../handlers/task-results";
+
+// `Retry-After` counts whole seconds, so no server asks for a shorter wait.
+const REPORT_RETRY_DELAY_MS = 1_000;
+
+type TaskUploadStore = NonNullable<TaskUploadRowData["store"]>;
+type TaskUploadFailure = Extract<
+  TaskUploadActionResult<unknown>,
+  { ok: false }
+>;
+
+function retryDelayMs(retryAfter = "") {
+  const ms = /^\d+$/u.test(retryAfter)
+    ? Number(retryAfter) * 1_000
+    : Date.parse(retryAfter) - Date.now();
+  return Number.isNaN(ms)
+    ? REPORT_RETRY_DELAY_MS
+    : Math.max(REPORT_RETRY_DELAY_MS, ms);
+}
+
+/** Whether a failed report leaves it open that the server added the file. */
+function leavesReportUnknown({ status, code }: TaskUploadFailure) {
+  return (
+    code === "server.unreachable" ||
+    code === "server.invalid_answer" ||
+    status === 408 ||
+    (status >= 500 && status !== 501)
+  );
+}
 
 interface UploadMeta {
   accountId: string;
@@ -76,6 +110,7 @@ export function useTaskUploads({
   const accountIdRef = useRef(accountId);
   const onRefreshRef = useRef(onRefresh);
   const webBaseRef = useRef(webBase);
+  const reportRetryMs = useWebSettings().forms.uploadReportRetryMs;
 
   useEffect(() => {
     canAddRef.current = canAdd;
@@ -104,6 +139,7 @@ export function useTaskUploads({
           ? {
               ...row,
               phase: "refused",
+              status: undefined,
               code: code ?? "viewer.changed",
               detail,
               messageKey: "web.tasks.taskPage.viewerChanged",
@@ -113,10 +149,7 @@ export function useTaskUploads({
     );
   }
 
-  function applyFailure(
-    key: string,
-    failure: Extract<TaskUploadActionResult<unknown>, { ok: false }>,
-  ) {
+  function applyFailure(key: string, failure: TaskUploadFailure) {
     if (failure.code === "viewer.changed") {
       refuseForViewer(failure.code, failure.detail);
       return;
@@ -124,6 +157,7 @@ export function useTaskUploads({
     if (failure.status === 401) onRefreshRef.current();
     patch(key, {
       phase: failure.kind,
+      status: failure.status,
       code: failure.code,
       detail: failure.detail,
       messageKey: failure.messageKey,
@@ -138,11 +172,96 @@ export function useTaskUploads({
       fileId,
       assignedName: name,
       received: size,
+      status: undefined,
       code: undefined,
       detail: undefined,
       messageKey: undefined,
     });
     onRefreshRef.current();
+  }
+
+  async function settleFromTaskFiles(
+    key: string,
+    size: number,
+    store: TaskUploadStore,
+    meta: UploadMeta,
+  ) {
+    const query = new URLSearchParams({
+      namespace: meta.target.namespaceId,
+      space: meta.target.spaceId,
+      task: meta.target.taskId,
+      view: "files",
+    });
+    const url = `${webBaseRef.current.replace(/\/+$/u, "")}/web/task-results?${query.toString()}`;
+    try {
+      const response = await fetch(url, { cache: "no-store" });
+      if (response.ok) {
+        const { files } = (await response.json()) as TaskFilesRead;
+        const added = files.find((file) => file.id === store.fileId);
+        if (added && "file_name" in added) {
+          finish(key, added.id, added.file_name, size);
+          return;
+        }
+      }
+    } catch {
+      // An unread list leaves the outcome unknown.
+    }
+    patch(key, { phase: "failed", code: "report.unknown" });
+  }
+
+  // The same idempotency key makes every repeat settle the same report.
+  async function reportUntilSettled(
+    { key, size }: TaskUploadRowData,
+    store: TaskUploadStore,
+    meta: UploadMeta,
+  ) {
+    let deadline: number | undefined;
+    for (;;) {
+      if (accountIdRef.current !== meta.accountId) {
+        refuseForViewer();
+        return;
+      }
+      let reported: Awaited<ReturnType<typeof reportTaskUploadAction>>;
+      try {
+        reported = await reportTaskUploadAction({
+          accountId: meta.accountId,
+          namespace: store.namespaceId,
+          space: store.spaceId,
+          file: store.fileId,
+          store: store.storeId,
+          sent: size,
+          idempotencyKey: meta.reportKey,
+        });
+      } catch (error) {
+        if (error instanceof SessionEndedError) {
+          patch(key, {
+            phase: "refused",
+            status: 401,
+            messageKey: draftSignedOutKey,
+          });
+          return;
+        }
+        break;
+      }
+      if (reported.ok) {
+        finish(key, reported.value.id, reported.value.name, size);
+        return;
+      }
+      if (
+        reported.status !== 503 ||
+        reported.code !== "idempotency.in_progress"
+      ) {
+        if (leavesReportUnknown(reported)) break;
+        applyFailure(key, reported);
+        return;
+      }
+      const now = Date.now();
+      deadline ??= now + reportRetryMs;
+      const delay = retryDelayMs(reported.retryAfter);
+      if (now + delay > deadline) break;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    await settleFromTaskFiles(key, size, store, meta);
   }
 
   async function processRow(initial: TaskUploadRowData): Promise<void> {
@@ -156,6 +275,7 @@ export function useTaskUploads({
     let row = initial;
     patch(row.key, {
       phase: "sending",
+      status: undefined,
       code: undefined,
       detail: undefined,
       messageKey: undefined,
@@ -280,31 +400,7 @@ export function useTaskUploads({
       patch(row.key, { received: row.received });
     }
 
-    if (accountIdRef.current !== meta.accountId) {
-      refuseForViewer();
-      return;
-    }
-
-    let reported: Awaited<ReturnType<typeof reportTaskUploadAction>>;
-    try {
-      reported = await reportTaskUploadAction({
-        accountId: meta.accountId,
-        namespace: store.namespaceId,
-        space: store.spaceId,
-        file: store.fileId,
-        store: store.storeId,
-        sent: row.size,
-        idempotencyKey: meta.reportKey,
-      });
-    } catch {
-      patch(row.key, { phase: "failed", code: "network" });
-      return;
-    }
-    if (!reported.ok) {
-      applyFailure(row.key, reported);
-      return;
-    }
-    finish(row.key, reported.value.id, reported.value.name, row.size);
+    await reportUntilSettled(row, store, meta);
   }
 
   async function drain() {
@@ -351,6 +447,7 @@ export function useTaskUploads({
     if (!current || current.phase !== "failed") return;
     patch(key, {
       phase: "queued",
+      status: undefined,
       code: undefined,
       detail: undefined,
       messageKey: undefined,
@@ -363,19 +460,33 @@ export function useTaskUploads({
     commit(rowsRef.current.filter((row) => row.key !== key));
   }
 
-  const retire = useCallback((ids: ReadonlySet<string>) => {
-    const next = rowsRef.current.filter((row) => {
-      if (listedUpload(row, ids)) {
-        metaRef.current.delete(row.key);
-        return false;
+  const retire = useCallback(
+    (files: readonly { id: string; file_name?: string }[]) => {
+      const names = new Map(files.map((file) => [file.id, file.file_name]));
+      const ids = new Set(names.keys());
+      const next = rowsRef.current.flatMap((row): TaskUploadRowData[] => {
+        const name = names.get(row.fileId ?? "");
+        // A file whose report stayed unanswered can appear later.
+        const settled: TaskUploadRowData =
+          row.code === "report.unknown" && name !== undefined
+            ? { ...row, phase: "sent", assignedName: name, code: undefined }
+            : row;
+        if (listedUpload(settled, ids)) {
+          metaRef.current.delete(row.key);
+          return [];
+        }
+        return [settled];
+      });
+      if (
+        next.length !== rowsRef.current.length ||
+        next.some((row, index) => row !== rowsRef.current[index])
+      ) {
+        rowsRef.current = next;
+        setRows(next);
       }
-      return true;
-    });
-    if (next.length !== rowsRef.current.length) {
-      rowsRef.current = next;
-      setRows(next);
-    }
-  }, []);
+    },
+    [],
+  );
 
   return { rows, add, retry, dismiss, retire };
 }

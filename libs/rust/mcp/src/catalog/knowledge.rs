@@ -1,11 +1,8 @@
-use lorebay_core::{
-    KEYWORD_MAX_CHARACTERS, KNOWLEDGE_CONTENT_MAX_CHARACTERS, KNOWLEDGE_NAME_MAX_CHARACTERS,
-    KNOWLEDGE_SUMMARY_MAX_CHARACTERS, PersonRequestStatus, TextSettings,
-};
+use lorebay_core::{PersonRequestStatus, TextSettings};
 use rmcp::model::{MetaObject, Tool};
 use serde_json::{Value, json};
 
-use super::{ToolName, paged, space_id, tool};
+use super::{ToolName, count_words, paged, space_id, tool};
 use crate::request_card::URI;
 
 pub(super) fn offer_task(texts: &TextSettings) -> (ToolName, Tool) {
@@ -42,17 +39,18 @@ pub(super) fn ask_question(texts: &TextSettings) -> (ToolName, Tool) {
 pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::AskApproval,
-        "Ask a person for approval before an action, with the exact values it acts on. Leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry and name, the entry’s exact name: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
+        "Ask a person for approval before an action, with the exact values it acts on. Pass goal_id and gate when the goal’s terms list an Ask before gate for the action; to may be omitted to ask that gate’s person. Outside a gate, leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry, optional version for one version, and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits.",
         json!({
-            "space_id":space_id(), "to":{"type":"string", "description":"Optional person ID to ask. Defaults to your own person."}, "action":{"type":"string", "maxLength":texts.title},
+            "goal_id":{"type":"string", "description":"The goal’s UUID."}, "gate":{"type":"string", "description":"Gate ID or 1-based number from the goal’s terms."},
+            "space_id":space_id(), "to":{"type":"string", "description":"Omit or name the gate’s person under a gate. Otherwise defaults to your own person."}, "action":{"type":"string", "maxLength":texts.title},
             "values":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string", "maxLength":texts.title},"value":{"type":"string", "maxLength":texts.reason}},"required":["name","value"],"additionalProperties":false}},
             "meanwhile":{"type":"string", "maxLength":texts.title}, "task_id":{"type":"string"},
             "operation":{"type":"string", "enum":["erase_knowledge","change_space","rotate_join_code","add_member","change_member","remove_member","leave_space","archive_space","restore_space","delete_space","delete_file","remove_agent","disconnect_agent","disconnect_sign_in","add_person","remove_person","change_person"]},
-            "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). delete_file takes file (file ID), version and reason. remove_person takes person; change_person takes person and name, role (admin or member), or both. person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID.", "properties":{
-                "entry":{"type":"string"}, "name":{"type":"string"}, "about":{"type":["string","null"]}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
+            "arguments":{"type":"object", "description":"change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). delete_file takes file (file ID), version and reason, or superseded: true and reason to trim a space's older versions. remove_person takes person; change_person takes person and name, role (admin or member), or both. person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID.", "properties":{
+                "entry":{"type":"string"}, "proposal":{"type":"string"}, "name":{"type":"string", "maxLength":texts.name}, "about":{"type":["string","null"], "maxLength":texts.about}, "slug":{"type":"string"}, "agent_ok":{"type":"boolean"},
                 "agent_role":{"type":"string","enum":["contributor","viewer"]}, "visibility":{"type":"string","enum":["open","private"]},
                 "joining_role":{"type":"string","enum":["admin","contributor","viewer"]}, "adders":{"type":"string","enum":["leads","contributors"]},
-                "file":{"type":"string"}, "version":{"type":"integer"}, "reason":{"type":"string", "maxLength":texts.reason},
+                "superseded":{"type":"boolean"}, "file":{"type":"string"}, "version":{"type":"integer", "minimum":1}, "reason":{"type":"string", "maxLength":texts.reason},
                 "agent":{"type":"string"}, "sign_in":{"type":"string"}, "person":{"type":"string"}, "member":{"type":"string"}, "sponsor":{"type":"string"},
                 "id":{"type":"string"}, "username":{"type":"string"},
                 "role":{"type":"string","enum":["owner","admin","member","contributor","viewer"]},
@@ -64,14 +62,14 @@ pub(super) fn ask_approval(texts: &TextSettings) -> (ToolName, Tool) {
     ))
 }
 
-pub(super) fn list_knowledge() -> (ToolName, Tool) {
+pub(super) fn list_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ListKnowledge,
-        "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold each of its words in their names, summaries or content across the space, those with a word in a name or summary first, each with the matching text; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
+        "List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. Leave out space_id if you have only one space (active or waiting). With no prefix, list the top level; pass a returned prefix to go down one level. A keyword finds the entries that hold at least one of its words in their names, summaries or content across the space; a word also finds its other forms, such as card and cards or cleared and clearing. A word that most entries hold finds nothing by itself while another typed word is rarer. Best matches first (entries matching every typed word exactly, then more and rarer matched words, then matches in a name or summary, then exact words), each with a matching text snippet when a word appears only in the body; prefix and keyword cannot combine. Repeat the same filters with cursor to read the next page.",
         paged(json!({
             "space_id":space_id(),
-            "prefix":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS + 1},
-            "keyword":keyword()
+            "prefix":{"type":"string", "minLength":1},
+            "keyword":keyword(texts)
         })),
         &[],
         true,
@@ -81,26 +79,29 @@ pub(super) fn list_knowledge() -> (ToolName, Tool) {
 pub(super) fn get_knowledge() -> (ToolName, Tool) {
     tool(
         ToolName::GetKnowledge,
-        "Read the latest version of one Knowledge entry. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Entries you can read that were removed have state removed and say who removed them and when. Their content and summary are omitted. Entries you cannot read are not found. A path an entry left opens the entry; moved_notice names its current path.",
-        json!({"entry_id":entry_id(), "space_id":space_id(), "path":path()}),
+        "Read the latest version of one Knowledge entry. Provide entry_id, or path (with space_id when you have more than one space, active or waiting). files gives each attached file by ID, name and short link. state says change_waiting while a change waits for review. provenance says who wrote the text and for whom, and who approved it and how; put_back says who restored it or took a change back. Entries you can read that were removed have state removed and say who removed them and when. Their content and summary are omitted. Entries you cannot read are not found. A path an entry left opens the entry; moved_notice names its current path.",
+        json!({"entry_id":entry_id(), "space_id":space_id(), "path":read_path()}),
         &[],
         true,
     )
 }
 
 pub(super) fn propose_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
+    let limit = count_words(texts.knowledge_entry);
     with_request_card(tool(
         ToolName::ProposeKnowledge,
-        "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary, content or rule. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most 50,000 characters. A link to another entry is [name](entry:<entry ID>) or [Onboarding](entry:guides/onboarding). Only your party's tasks accept submissions, including finished tasks. Knowledge proposals never hold a task Waiting. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it.",
+        format!(
+            "Request a Knowledge change using task_id, not a space ID or task key. action create requires path, summary and content. action change requires exactly one of target_path or target_entry_id and at least one replacement path, name, summary, content or rule. action delete requires exactly one target and no replacement fields. Content is nonempty Markdown, at most {limit} characters. A link to another entry is [name](entry:<entry ID>) or [Onboarding](entry:guides/onboarding). Only your party's tasks accept submissions, including finished tasks. Knowledge proposals never hold a task Waiting. Only the holder submits from a held task. Returns the pending request and task title; Knowledge changes only after a person approves it."
+        ),
         json!({
             "task_id":{"type":"string"},
             "action":{"type":"string", "enum":["change", "create", "delete"]},
             "version":{"type":"integer", "minimum":1, "maximum":i64::MAX, "description":"Entry version read, required for change or delete; refused if it is no longer in force."},
             "rationale":{"type":"string", "minLength":1, "maxLength":texts.title, "description":"One-line reason for the proposal."},
-            "target_path":path(), "target_entry_id":entry_id(), "name":display_name(), "path":path(),
-            "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
-            "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS,
-                "description":"Nonempty Markdown, at most 50,000 characters."},
+            "target_path":read_path(), "target_entry_id":entry_id(), "name":display_name(texts), "path":write_path(texts),
+            "summary":{"type":"string", "minLength":1, "maxLength":texts.about},
+            "content":{"type":"string", "minLength":1, "maxLength":texts.knowledge_entry,
+                "description":format!("Nonempty Markdown, at most {limit} characters.")},
             "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only with action change."}
         }),
         &["task_id", "action", "rationale"],
@@ -108,12 +109,15 @@ pub(super) fn propose_knowledge(texts: &TextSettings) -> (ToolName, Tool) {
     ))
 }
 
-pub(super) fn list_person_requests() -> (ToolName, Tool) {
+pub(super) fn list_person_requests(texts: &TextSettings) -> (ToolName, Tool) {
     with_request_card(tool(
         ToolName::ListPersonRequests,
-        "List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page.",
+        "List a space's requests, newest first, with action, status, revision, outdated mark, submitting and last revising agents, requester, target and proposed name and summary. Leave out space_id if you have only one space (active or waiting). Filter by status and keyword; a keyword finds requests of every kind by their own words: a question, its options and its why; what an approval is for and its values; a result's headline; a goal's checks and evidence; a proposal's path, name, summary or target name. Case and accents don't count. It doesn't search the title of the task or goal, or an agent's request to join. Repeat the same filters with cursor to read the next page. Use view relayed to read decisions recorded in your person's name, newest first. For relayed, omit space_id to read across admitted spaces. Narrow by kind or by the relaying agent's UUID in agent.",
         paged(json!({
-            "space_id":space_id(), "keyword":keyword(),
+            "space_id":space_id(), "keyword":keyword(texts),
+            "view":{"type":"string", "enum":["all", "relayed"]},
+            "agent":{"type":"string", "format":"uuid", "description":"Relaying agent filter for view relayed."},
+            "kind":{"type":"string", "enum":["achievement", "blocked_goal", "ownership", "proposal", "question", "approval", "result"]},
             "status":{"type":"string", "enum":[PersonRequestStatus::Pending.as_str(),
                 PersonRequestStatus::Resolved.as_str()]}
         })),
@@ -133,15 +137,32 @@ pub(super) fn get_person_request() -> (ToolName, Tool) {
 }
 
 pub(super) fn revise_person_request(texts: &TextSettings) -> (ToolName, Tool) {
+    let mut goal = super::goals::propose_goal_change(texts)
+        .1
+        .input_schema
+        .as_ref()
+        .clone();
+    let mut goal = goal.remove("properties").unwrap_or_default();
+    if let Some(fields) = goal.as_object_mut() {
+        fields.remove("goal_id");
+        fields.remove("version");
+    }
+    let knowledge = json!({"request_id":request_id(),
+        "proposal_id":{"type":"string","format":"uuid","description":"The Knowledge child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."},
+        "name":display_name(texts),"path":write_path(texts),
+        "summary":{"type":"string","minLength":1,"maxLength":texts.about},
+        "content":{"type":"string","minLength":1,"maxLength":texts.knowledge_entry},
+        "rule":{"type":"boolean","description":"Whether the entry is a Rule; accepted only when revising a Knowledge change proposal."}});
+    if let (Some(goal), Some(knowledge)) = (goal.as_object_mut(), knowledge.as_object()) {
+        goal.extend(knowledge.clone());
+    }
+    goal["rationale"]["description"] =
+        json!("Reason for the revised proposal; use one line for Knowledge.");
     with_request_card(tool(
         ToolName::RevisePersonRequest,
-        "Revise one pending child you proposed with propose_knowledge by request_id and proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. A revision that changes a proposed value drops the earlier rationale unless you give a new one. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. A stale proposal answers knowledge.proposal_stale.",
-        json!({"request_id":request_id(), "proposal_id": {"type":"string","format":"uuid","description":"The child proposal ID returned by propose_knowledge or get_request, whose proposal includes its current hash."}, "name":display_name(), "path":path(),
-            "summary":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_SUMMARY_MAX_CHARACTERS},
-            "content":{"type":"string", "minLength":1, "maxLength":KNOWLEDGE_CONTENT_MAX_CHARACTERS},
-            "rule":{"type":"boolean", "description":"Whether the entry is a Rule; accepted only when revising a change proposal."},
-            "rationale":{"type":"string","minLength":1,"maxLength":texts.title, "description":"One-line reason for the revised proposal."}}),
-        &["request_id", "proposal_id"],
+        "Revise your own pending goal proposal, goal change, or Knowledge proposal. Goal fields keep their marked words and omitted values; a stale goal change must be proposed again. Knowledge requires proposal_id. Replace any provided path, name, summary, content or rule (change proposals only); omit replacement fields to refresh a fresh proposal or a delete request. An outdated change proposal requires content after reading the version in force. A delete request takes no replacement fields. A Knowledge revision that changes a proposed value drops the earlier rationale unless you give a new one. A goal revision keeps its rationale unless you replace it. Keeps the key, raises the revision and records your agent name. Returns was_outdated for the request before this revision and outdated for the request after it. A stale proposal answers knowledge.proposal_stale.",
+        goal,
+        &["request_id"],
         false,
     ))
 }
@@ -166,13 +187,13 @@ pub(super) fn get_personal_context() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn set_personal_context() -> (ToolName, Tool) {
+pub(super) fn set_personal_context(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::SetPersonalContext,
         "Directly save your sponsoring person's private Personal context in a space (leave out space_id if you have only one space, active or waiting), full replacement text, and current revision from get_personal_context. Keep unrelated lines intact and show the save disclosure. Save only when the person explicitly asks in the same private chat or clearly agrees to a pending proposal (passing its proposal_id and the exact proposed text; on a stale revision, read again and get a new choice rather than retrying without proposal_id). Never store transcripts, never open or cancel a task solely for Personal context, and never submit private text to shared Knowledge.",
         json!({
             "space_id": personal_context_space_id(),
-            "text": {"type": "string"},
+            "text": {"type": "string", "maxLength": texts.personal_context},
             "revision": {"type": "string", "format": "uuid"},
             "proposal_id": {"type": "string", "format": "uuid"}
         }),
@@ -181,13 +202,13 @@ pub(super) fn set_personal_context() -> (ToolName, Tool) {
     )
 }
 
-pub(super) fn propose_personal_context() -> (ToolName, Tool) {
+pub(super) fn propose_personal_context(texts: &TextSettings) -> (ToolName, Tool) {
     tool(
         ToolName::ProposePersonalContext,
         "Suggest one pending private Personal context replacement in a space (leave out space_id if you have only one space, active or waiting), full distilled text, and current revision from get_personal_context when the agent judges a preference belongs there without an explicit ask to save. Keep unrelated lines intact, never submit raw transcripts, and show the person the exact Current and Proposed texts with the returned save disclosure. Only one proposal may wait per revision; Rules win on conflict, and never submit private text to shared Knowledge or open a task solely for Personal context.",
         json!({
             "space_id": personal_context_space_id(),
-            "text": {"type": "string"},
+            "text": {"type": "string", "maxLength": texts.personal_context},
             "revision": {"type": "string", "format": "uuid"}
         }),
         &["text", "revision"],
@@ -205,8 +226,13 @@ fn with_request_card((name, tool): (ToolName, Tool)) -> (ToolName, Tool) {
     (name, tool.with_meta(meta))
 }
 
-fn path() -> Value {
-    json!({"type":"string", "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS,
+fn read_path() -> Value {
+    json!({"type":"string", "minLength":1,
+        "description":"Entry name with nonempty slash-separated levels; no dot levels, control characters or surrounding whitespace."})
+}
+
+fn write_path(texts: &TextSettings) -> Value {
+    json!({"type":"string", "minLength":1, "maxLength":texts.knowledge_path,
         "description":"Entry name with nonempty slash-separated levels; no dot levels, control characters or surrounding whitespace."})
 }
 
@@ -218,12 +244,12 @@ fn request_id() -> Value {
     json!({"type":"string", "description":"Request ID from list_requests."})
 }
 
-fn keyword() -> Value {
-    json!({"type":"string", "minLength":1, "maxLength":KEYWORD_MAX_CHARACTERS})
+fn keyword(texts: &TextSettings) -> Value {
+    json!({"type":"string", "minLength":1, "maxLength":texts.search})
 }
 
-fn display_name() -> Value {
-    json!({"type":["string", "null"], "minLength":1, "maxLength":KNOWLEDGE_NAME_MAX_CHARACTERS,
+fn display_name(texts: &TextSettings) -> Value {
+    json!({"type":["string", "null"], "minLength":1, "maxLength":texts.knowledge_path,
         "description":"Display name override. Null clears the override."})
 }
 

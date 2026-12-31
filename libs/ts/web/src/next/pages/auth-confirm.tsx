@@ -72,6 +72,7 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       <NewPasswordClient
         action={recoveryLinkAction.bind(null, code.data)}
         passwordRule={host.passwordRule?.(locale).sentence}
+        signInHref={signInHref}
         recovery={{
           forgotPasswordHref: entryAddress("forgot_password"),
           newerEmail: true,
@@ -81,18 +82,25 @@ const Page = withAuthPageRetry(async function AuthConfirmPage() {
       />,
     );
   }
-  if (!hostedSignUpLink(kind.data, discovery))
+  if (!hostedSignUpLink(kind.data, discovery)) {
+    const profileHref = releasedEntryAddress("settings_profile", released);
+    const continueHref = access.viewer
+      ? profileHref
+      : releasedEntryAddress(
+          "sign_in",
+          released,
+          profileHref ? new URL(profileHref).pathname : undefined,
+        );
     return wrap(
       <AuthConfirmClient
         action={confirmAuthAction.bind(null, link)}
         kind={kind.data}
-        newLinkHref={
-          kind.data === "recovery"
-            ? forgotPassword
-            : releasedEntryAddress("sign_in", released)
-        }
+        newLinkHref={kind.data === "recovery" ? forgotPassword : signInHref}
+        signInHref={kind.data === "recovery" ? signInHref : undefined}
+        continueHref={kind.data === "email_change" ? continueHref : undefined}
       />,
     );
+  }
   const email = emailInput.safeParse(singleQuery(url.searchParams, "email"));
   if (!email.success) return wrap(<InvalidAuthLink href={signInHref} />);
   const signUpAgain =

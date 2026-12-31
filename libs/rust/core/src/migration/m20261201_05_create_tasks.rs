@@ -17,6 +17,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(task()).await?;
         manager.create_table(task_blocker()).await?;
+        manager.create_table(task_goal_history()).await?;
         manager.create_table(checkpoint()).await?;
         manager.create_table(task_result()).await?;
         manager.create_table(task_verdict()).await?;
@@ -33,8 +34,10 @@ impl MigrationTrait for Migration {
         task_indexes(manager).await?;
         task_verdict_indexes(manager).await?;
         manager.create_index(task_blocker_index()).await?;
+        manager.create_index(task_goal_history_index()).await?;
         result_section_indexes(manager).await?;
         goal_plan_indexes(manager).await?;
+        create_member_suggestions(manager).await?;
         Ok(())
     }
 }
@@ -70,6 +73,11 @@ async fn task_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
             "space_task_space_person",
             SpaceTask::Table,
             [SpaceTask::SpaceId, SpaceTask::PersonId, SpaceTask::State],
+        ),
+        index(
+            "space_checkpoint_tenant_task",
+            SpaceCheckpoint::Table,
+            [SpaceCheckpoint::TenantId, SpaceCheckpoint::TaskId],
         ),
         index(
             "space_checkpoint_task_time",
@@ -275,6 +283,57 @@ fn task_blocker_index() -> IndexCreateStatement {
         "space_task_blocker_tenant_id_blocked_by_id_idx",
         B::Table,
         [B::TenantId, B::BlockedById],
+    )
+}
+
+fn task_goal_history() -> TableCreateStatement {
+    use SpaceTaskGoalHistory as H;
+    Table::create()
+        .table(H::Table)
+        .col(uuid(H::Id).primary_key())
+        .col(uuid(H::TenantId))
+        .col(uuid(H::SpaceId))
+        .col(uuid(H::TaskId))
+        .col(uuid_null(H::GoalId))
+        .col(text(H::State))
+        .col(timestamp_with_time_zone(H::ChangedAt))
+        .col(timestamp_with_time_zone(H::CreatedAt))
+        .col(timestamp_with_time_zone(H::UpdatedAt))
+        .check((
+            "space_task_goal_history_state_check",
+            Expr::col(H::State).is_in(["open", "done", "failed", "canceled"]),
+        ))
+        .index(
+            Index::create()
+                .name("space_task_goal_history_tenant_id_task_id_changed_at_key")
+                .unique()
+                .col(H::TenantId)
+                .col(H::TaskId)
+                .col(H::ChangedAt),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_task_goal_history_tenant_id_space_id_task_id_fkey",
+            H::Table,
+            (H::TenantId, H::SpaceId, H::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_task_goal_history_tenant_id_space_id_goal_id_fkey",
+            H::Table,
+            (H::TenantId, H::SpaceId, H::GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .to_owned()
+}
+
+fn task_goal_history_index() -> IndexCreateStatement {
+    use SpaceTaskGoalHistory as H;
+    index(
+        "space_task_goal_history_tenant_id_goal_id_changed_at_idx",
+        H::Table,
+        [H::TenantId, H::GoalId, H::ChangedAt],
     )
 }
 
@@ -1574,6 +1633,50 @@ async fn goal_plan_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     ] {
         manager.create_index(definition).await?;
     }
+    goal_plan_tenant_indexes(manager).await
+}
+
+async fn goal_plan_tenant_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    for definition in [
+        index(
+            "space_goal_plan_tenant_id_goal_id_number_idx",
+            SpaceGoalPlan::Table,
+            [
+                SpaceGoalPlan::TenantId,
+                SpaceGoalPlan::GoalId,
+                SpaceGoalPlan::Number,
+            ],
+        ),
+        index(
+            "space_goal_plan_milestone_check_tenant_id_plan_id_number_idx",
+            SpaceGoalPlanMilestoneCheck::Table,
+            [
+                SpaceGoalPlanMilestoneCheck::TenantId,
+                SpaceGoalPlanMilestoneCheck::PlanId,
+                SpaceGoalPlanMilestoneCheck::Number,
+            ],
+        ),
+        index(
+            "space_goal_plan_item_check_tenant_id_plan_id_task_id_idx",
+            SpaceGoalPlanItemCheck::Table,
+            [
+                SpaceGoalPlanItemCheck::TenantId,
+                SpaceGoalPlanItemCheck::PlanId,
+                SpaceGoalPlanItemCheck::TaskId,
+            ],
+        ),
+        index(
+            "space_goal_plan_drop_tenant_id_plan_id_task_id_idx",
+            SpaceGoalPlanDrop::Table,
+            [
+                SpaceGoalPlanDrop::TenantId,
+                SpaceGoalPlanDrop::PlanId,
+                SpaceGoalPlanDrop::TaskId,
+            ],
+        ),
+    ] {
+        manager.create_index(definition).await?;
+    }
     Ok(())
 }
 
@@ -1594,5 +1697,303 @@ fn task_reason_checks(table: &mut TableCreateStatement) {
             Expr::col(SpaceTask::StateReason)
                 .is_null()
                 .or(Expr::col(SpaceTask::StateReasonCode).is_null()),
+        ));
+}
+
+async fn create_member_suggestions(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use SpaceMemberSuggestion as S;
+    manager.create_table(member_suggestion()).await?;
+    manager.create_table(member_suggestion_anchor()).await?;
+    manager
+        .create_index(index(
+            "space_member_suggestion_tenant_id_space_id_task_id_number_idx",
+            S::Table,
+            [S::TenantId, S::SpaceId, S::TaskId, S::Number],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "space_member_suggestion_tenant_id_space_id_goal_id_number_idx",
+            S::Table,
+            [S::TenantId, S::SpaceId, S::GoalId, S::Number],
+        ))
+        .await?;
+    manager
+        .create_index(
+            index(
+                "space_member_suggestion_unanswered_task_idx",
+                S::Table,
+                [S::TenantId, S::SpaceId, S::TaskId, S::PickedUpAt, S::Number],
+            )
+            .and_where(
+                Expr::col(S::PickedUpAt)
+                    .is_not_null()
+                    .and(Expr::col(S::WithdrawnAt).is_null())
+                    .and(Expr::col(S::AddressedAt).is_null())
+                    .and(Expr::col(S::DeclinedAt).is_null()),
+            )
+            .to_owned(),
+        )
+        .await?;
+    Ok(())
+}
+
+fn member_suggestion() -> TableCreateStatement {
+    use SpaceMemberSuggestion as S;
+    let mut table = TableBuilder::create()
+        .table(S::Table)
+        .col(uuid(S::Id).primary_key())
+        .col(uuid(S::TenantId))
+        .col(uuid(S::SpaceId))
+        .col(big_integer(S::Number))
+        .col(text_uniq(S::LinkToken))
+        .col(uuid_null(S::TaskId))
+        .col(uuid_null(S::GoalId))
+        .col(uuid(S::AuthorPersonId))
+        .col(uuid_null(S::RelayedByAgentId))
+        .col(uuid_null(S::RecipientAgentId))
+        .col(uuid_null(S::RecipientPursuitId))
+        .col(text(S::Words))
+        .col(timestamp_with_time_zone(S::CreatedAt))
+        .col(timestamp_with_time_zone(S::UpdatedAt))
+        .col(timestamp_with_time_zone(S::SentAt))
+        .col(timestamp_with_time_zone_null(S::PickedUpAt))
+        .col(timestamp_with_time_zone_null(S::WithdrawnAt))
+        .col(timestamp_with_time_zone_null(S::ReadBackAt))
+        .col(text_null(S::ReadBackLine))
+        .col(uuid_null(S::CorrectsId))
+        .col(timestamp_with_time_zone_null(S::AddressedAt))
+        .col(uuid_null(S::AnsweringAgentId))
+        .col(timestamp_with_time_zone_null(S::DeclinedAt))
+        .col(text_null(S::AddressedByKind))
+        .col(uuid_null(S::AddressedById))
+        .col(big_integer_null(S::AddressedByNumber))
+        .col(text_null(S::DeclineReason))
+        .to_owned();
+    member_suggestion_indexes(&mut table);
+    member_suggestion_answer_checks(&mut table);
+    member_suggestion_anchor_fks(&mut table);
+    table
+}
+
+fn member_suggestion_indexes(table: &mut TableCreateStatement) {
+    use SpaceMemberSuggestion as S;
+    table
+        .check((
+            "space_member_suggestion_words_check",
+            length(S::Words).between(1, 2000),
+        ))
+        .check((
+            "space_member_suggestion_target_check",
+            Expr::col(S::TaskId)
+                .is_not_null()
+                .and(Expr::col(S::GoalId).is_null())
+                .or(Expr::col(S::TaskId)
+                    .is_null()
+                    .and(Expr::col(S::GoalId).is_not_null())),
+        ))
+        .check((
+            "space_member_suggestion_goal_pursuit_check",
+            Expr::col(S::GoalId)
+                .is_null()
+                .or(Expr::col(S::RecipientPursuitId).is_not_null()),
+        ))
+        .check((
+            "space_member_suggestion_read_back_pair_check",
+            Expr::col(S::ReadBackAt)
+                .is_null()
+                .eq(Expr::col(S::ReadBackLine).is_null()),
+        ))
+        .check((
+            "space_member_suggestion_read_back_line_check",
+            Expr::col(S::ReadBackLine)
+                .is_null()
+                .or(length(S::ReadBackLine).between(1, 2000)),
+        ))
+        .check((
+            "space_member_suggestion_goal_only_fields_check",
+            Expr::col(S::GoalId)
+                .is_not_null()
+                .or(Expr::col(S::RecipientPursuitId)
+                    .is_null()
+                    .and(Expr::col(S::ReadBackAt).is_null())
+                    .and(Expr::col(S::ReadBackLine).is_null())
+                    .and(Expr::col(S::CorrectsId).is_null())),
+        ))
+        .index(
+            Index::create()
+                .name("space_member_suggestion_space_id_number_key")
+                .col(S::SpaceId)
+                .col(S::Number)
+                .unique(),
+        )
+        .index(
+            Index::create()
+                .name("space_member_suggestion_tenant_id_id_key")
+                .col(S::TenantId)
+                .col(S::Id)
+                .unique(),
+        );
+}
+
+fn member_suggestion_anchor_fks(table: &mut TableCreateStatement) {
+    use SpaceMemberSuggestion as S;
+    table
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_task_id_fkey",
+            S::Table,
+            (S::TenantId, S::SpaceId, S::TaskId),
+            SpaceTask::Table,
+            (SpaceTask::TenantId, SpaceTask::SpaceId, SpaceTask::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_goal_id_fkey",
+            S::Table,
+            (S::TenantId, S::SpaceId, S::GoalId),
+            SpaceGoal::Table,
+            (SpaceGoal::TenantId, SpaceGoal::SpaceId, SpaceGoal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_recipient_pursuit_id_fkey",
+            S::Table,
+            (S::TenantId, S::RecipientPursuitId),
+            SpaceGoalPursuit::Table,
+            (SpaceGoalPursuit::TenantId, SpaceGoalPursuit::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_corrects_id_fkey",
+            S::Table,
+            (S::TenantId, S::CorrectsId),
+            S::Table,
+            (S::TenantId, S::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_author_person_id_fkey",
+            S::Table,
+            (S::TenantId, S::AuthorPersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ));
+}
+
+fn member_suggestion_answer_checks(table: &mut TableCreateStatement) {
+    use SpaceMemberSuggestion as S;
+    table
+        .check((
+            "space_member_suggestion_answer_exclusive_check",
+            Expr::col(S::AddressedAt)
+                .is_null()
+                .or(Expr::col(S::DeclinedAt).is_null()),
+        ))
+        .check((
+            "space_member_suggestion_addressed_by_kind_check",
+            Expr::col(S::AddressedByKind)
+                .is_null()
+                .or(Expr::col(S::AddressedByKind).is_in([
+                    "checkpoint",
+                    "decision",
+                    "plan_revision",
+                ])),
+        ))
+        .check((
+            "space_member_suggestion_addressed_by_check",
+            Cond::any()
+                .add(
+                    Cond::all()
+                        .add(Expr::col(S::AddressedAt).is_null())
+                        .add(Expr::col(S::AddressedByKind).is_null())
+                        .add(Expr::col(S::AddressedById).is_null())
+                        .add(Expr::col(S::AddressedByNumber).is_null()),
+                )
+                .add(
+                    Cond::all()
+                        .add(Expr::col(S::AddressedAt).is_not_null())
+                        .add(Expr::col(S::AddressedByKind).is_not_null())
+                        .add(
+                            Expr::col(S::AddressedById)
+                                .is_not_null()
+                                .and(Expr::col(S::AddressedByNumber).is_null())
+                                .or(Expr::col(S::AddressedById)
+                                    .is_null()
+                                    .and(Expr::col(S::AddressedByNumber).is_not_null())),
+                        ),
+                ),
+        ))
+        .check((
+            "space_member_suggestion_decline_reason_check",
+            Expr::col(S::DeclineReason)
+                .is_null()
+                .or(length(S::DeclineReason).between(1, TEXT_CEILING)),
+        ))
+        .check((
+            "space_member_suggestion_declined_pair_check",
+            Expr::col(S::DeclinedAt)
+                .is_null()
+                .eq(Expr::col(S::DeclineReason).is_null()),
+        ));
+}
+
+fn member_suggestion_anchor() -> TableCreateStatement {
+    use SpaceMemberSuggestion as S;
+    use SpaceMemberSuggestionAnchor as A;
+    let mut table = TableBuilder::create()
+        .table(A::Table)
+        .col(uuid(A::TenantId))
+        .col(uuid(A::SpaceId))
+        .col(uuid(A::SuggestionId))
+        .col(big_integer(A::Position))
+        .col(text(A::KeyKind))
+        .col(uuid_null(A::RecordId))
+        .col(big_integer_null(A::RecordNumber))
+        .col(big_integer(A::Revision))
+        .col(timestamp_with_time_zone(A::CreatedAt))
+        .primary_key(
+            Index::create()
+                .name("space_member_suggestion_anchor_pkey")
+                .col(A::SuggestionId)
+                .col(A::Position),
+        )
+        .foreign_key(&mut composite_fk(
+            "space_member_suggestion_anchor_suggestion_id_fkey",
+            A::Table,
+            (A::TenantId, A::SuggestionId),
+            S::Table,
+            (S::TenantId, S::Id),
+        ))
+        .to_owned();
+    member_suggestion_anchor_checks(&mut table);
+    table
+}
+
+fn member_suggestion_anchor_checks(table: &mut TableCreateStatement) {
+    use SpaceMemberSuggestionAnchor as A;
+    table
+        .check((
+            "space_member_suggestion_anchor_record_check",
+            Expr::col(A::RecordId)
+                .is_null()
+                .and(Expr::col(A::RecordNumber).is_not_null())
+                .or(Expr::col(A::RecordId)
+                    .is_not_null()
+                    .and(Expr::col(A::RecordNumber).is_null())),
+        ))
+        .check((
+            "space_member_suggestion_anchor_revision_check",
+            Expr::col(A::Revision).gte(1),
+        ))
+        .check((
+            "space_member_suggestion_anchor_key_kind_check",
+            Expr::col(A::KeyKind).is_in([
+                "task",
+                "file",
+                "checkpoint",
+                "decision",
+                "verified_item",
+                "request",
+                "goal",
+                "check",
+                "milestone",
+                "round",
+            ]),
         ));
 }

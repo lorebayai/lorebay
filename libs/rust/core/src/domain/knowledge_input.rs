@@ -1,14 +1,11 @@
 use icu_casemap::CaseMapper;
 use lorebay_messages::{Message, Value, message};
-use lorebay_types::{Reference, is_id_shaped};
+use lorebay_types::{INDEXED_LINE_CEILING, Reference, is_id_shaped};
 use thiserror::Error;
+use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, is_key_shaped};
-use crate::messages;
-
-pub const KNOWLEDGE_NAME_MAX_CHARACTERS: usize = 200;
-pub const KNOWLEDGE_SUMMARY_MAX_CHARACTERS: usize = 120;
-pub const KNOWLEDGE_CONTENT_MAX_CHARACTERS: usize = 50_000;
+use crate::{check_changed, messages};
 #[derive(Debug, Error)]
 #[non_exhaustive]
 pub enum KnowledgeInputError {
@@ -16,6 +13,8 @@ pub enum KnowledgeInputError {
     DisplayName,
     #[error("{}", self.message().english())]
     Empty(&'static str),
+    #[error("{}", self.message().english())]
+    InvalidFiles,
     #[error("{}", self.message().english())]
     InvalidTarget,
     #[error("{}", self.message().english())]
@@ -56,6 +55,7 @@ impl KnowledgeInputError {
             }
             Self::Empty(_) => message!(messages, "core-validation-failed-empty"),
             Self::InvalidTarget => message!(messages, "core-validation-failed-knowledge-target"),
+            Self::InvalidFiles => message!(messages, "core-validation-failed-knowledge-files"),
             Self::KeyShapedName => {
                 message!(messages, "core-validation-failed-knowledge-key-shaped-name")
             }
@@ -102,6 +102,7 @@ impl KnowledgeInputError {
             | Self::NulByte(field)
             | Self::TooManyCharacters { field, .. } => field,
             Self::InvalidTarget => "target",
+            Self::InvalidFiles => "files",
             Self::KeyShapedName | Self::Name | Self::PathChange | Self::ReservedName => "path",
             Self::NoChanges => "body",
             Self::RollbackVersion | Self::Version => "version",
@@ -198,6 +199,20 @@ pub struct KnowledgeChanges {
     pub(crate) summary: Option<String>,
     pub(crate) content: Option<String>,
     pub(crate) rule: Option<bool>,
+    pub(crate) files: KnowledgeFileChanges,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KnowledgeFileChanges {
+    pub keep: Option<Vec<Uuid>>,
+    pub attach: Vec<Uuid>,
+    pub remove: Vec<Uuid>,
+}
+
+impl KnowledgeFileChanges {
+    pub(crate) fn changes_files(&self) -> bool {
+        !self.attach.is_empty() || !self.remove.is_empty()
+    }
 }
 
 impl KnowledgeChanges {
@@ -208,11 +223,45 @@ impl KnowledgeChanges {
         content: Option<String>,
         rule: Option<bool>,
     ) -> Result<Self, KnowledgeInputError> {
+        Self::with_files(
+            (path, display_name),
+            (summary, content),
+            rule,
+            KnowledgeFileChanges::default(),
+        )
+    }
+
+    /// Supplies the IDs to keep when editing the entry. An empty list removes every attachment.
+    pub fn edit_with_files(
+        display_name: DisplayNameChange,
+        summary: Option<String>,
+        content: Option<String>,
+        keep: Option<Vec<Uuid>>,
+    ) -> Result<Self, KnowledgeInputError> {
+        Self::with_files(
+            (None, display_name),
+            (summary, content),
+            None,
+            KnowledgeFileChanges {
+                keep,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(super) fn with_files(
+        (path, display_name): (Option<String>, DisplayNameChange),
+        (summary, content): (Option<String>, Option<String>),
+        rule: Option<bool>,
+        files: KnowledgeFileChanges,
+    ) -> Result<Self, KnowledgeInputError> {
         if path.is_none()
             && display_name == DisplayNameChange::Keep
             && summary.is_none()
             && content.is_none()
             && rule.is_none()
+            && files.keep.is_none()
+            && !files.changes_files()
         {
             return Err(KnowledgeInputError::NoChanges);
         }
@@ -234,6 +283,7 @@ impl KnowledgeChanges {
             summary,
             content,
             rule,
+            files,
         })
     }
 }
@@ -274,12 +324,15 @@ impl ApprovalEdit {
             summary: self.summary,
             content: self.content,
             rule: None,
+            files: KnowledgeFileChanges::default(),
         }
     }
 }
 
 pub(super) fn validate_knowledge_path(path: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("path", path, KNOWLEDGE_NAME_MAX_CHARACTERS)?;
+    if path.is_empty() {
+        return Err(KnowledgeInputError::Empty("path"));
+    }
     if path.split('/').any(|level| {
         level.is_empty()
             || matches!(level, "." | "..")
@@ -322,23 +375,17 @@ pub(crate) fn validate_rationale(value: &str) -> Result<String, KnowledgeInputEr
     Ok(value.to_owned())
 }
 
-fn validate_characters(
+pub(super) fn check_knowledge_length(
     field: &'static str,
     value: &str,
-    maximum: usize,
+    stored: Option<&str>,
+    limit: usize,
 ) -> Result<(), KnowledgeInputError> {
-    if value.is_empty() {
-        return Err(KnowledgeInputError::Empty(field));
-    }
-    let actual = value.chars().count();
-    if actual > maximum {
-        return Err(KnowledgeInputError::TooManyCharacters {
-            field,
-            actual,
-            limit: maximum,
-        });
-    }
-    Ok(())
+    check_changed(value, stored, limit).map_err(|over| KnowledgeInputError::TooManyCharacters {
+        field,
+        actual: over.actual,
+        limit: over.limit,
+    })
 }
 
 fn reject_nul_byte(field: &'static str, value: &str) -> Result<(), KnowledgeInputError> {
@@ -346,12 +393,16 @@ fn reject_nul_byte(field: &'static str, value: &str) -> Result<(), KnowledgeInpu
 }
 
 fn validate_summary(summary: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("summary", summary, KNOWLEDGE_SUMMARY_MAX_CHARACTERS)?;
+    if summary.is_empty() {
+        return Err(KnowledgeInputError::Empty("summary"));
+    }
     reject_nul_byte("summary", summary)
 }
 
 fn validate_content(content: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("content", content, KNOWLEDGE_CONTENT_MAX_CHARACTERS)?;
+    if content.is_empty() {
+        return Err(KnowledgeInputError::Empty("content"));
+    }
     reject_nul_byte("content", content)
 }
 
@@ -374,7 +425,9 @@ impl From<Option<Option<String>>> for DisplayNameChange {
 }
 
 fn validate_display_name(name: &str) -> Result<(), KnowledgeInputError> {
-    validate_characters("name", name, KNOWLEDGE_NAME_MAX_CHARACTERS)?;
+    if name.is_empty() {
+        return Err(KnowledgeInputError::Empty("name"));
+    }
     if name.trim() != name || name.chars().any(char::is_control) {
         return Err(KnowledgeInputError::DisplayName);
     }
@@ -400,7 +453,7 @@ pub(super) fn derive_knowledge_title(path: &str, content: Option<&str>) -> Strin
         return fallback;
     };
     let caseless = CaseMapper::new();
-    if heading.chars().count() <= KNOWLEDGE_NAME_MAX_CHARACTERS
+    if heading.chars().count() <= INDEXED_LINE_CEILING as usize
         && caseless.fold_string(heading) == caseless.fold_string(&fallback)
     {
         heading.to_owned()

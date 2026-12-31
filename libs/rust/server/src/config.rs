@@ -8,7 +8,7 @@ use lorebay_auth::{AgentSignInTimers, normalized_address};
 use lorebay_config::{
     Checked, Checks, Group, Loaded, SectionSources, SectionsError, comma_list, load_sections,
 };
-use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantSlug};
+use lorebay_core::{TENANT_SLUG_MAX_BYTES, TenantSlug};
 use lorebay_database::{Backend, DatabaseOptions};
 use lorebay_http::HttpSettings;
 use lorebay_jobs::{JobLimits, LeaseBackend, ProcessRole};
@@ -26,6 +26,7 @@ use crate::agents::FeedToolLimits;
 use crate::capacity::ServerLimits;
 use crate::files::BuiltFiles;
 use crate::history::BuiltHistory;
+use crate::operator::{OperatorConfig, OperatorLimits};
 use crate::{Agents, Capacity, Files, History, Timers, bases, catalogs};
 
 /// Persistence, public surface bases, upload settings and each crate's config section.
@@ -93,6 +94,8 @@ pub struct ServerConfig {
     /// The limits of Home, Knowledge comparison and space pages.
     pub spaces: lorebay_core::SpacesConfig,
     pub timers: Timers,
+    /// Limits on operator command arguments.
+    pub operator: OperatorConfig,
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
     pub notifier: lorebay_notifications::NotifierConfig,
@@ -208,9 +211,10 @@ impl ServerConfig {
             &provider_timeout,
             &mut group.group("capacity"),
         );
-        let (mut core, event_poll) = self.check_core(group, write_time.value, &http);
+        let (mut core, event_poll, name_limit) = self.check_core(group, write_time.value, &http);
         let live = self.check_live(group, &write_time, &event_poll);
-        let emails = self.check_emails(group);
+        let mut emails = self.check_emails(group);
+        emails.cut_title = core.texts.cut_title;
         let mut identity = self.check_identity(group, &http, &storage);
         let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
         let server = self.capacity.check_server(&mut group.group("capacity"));
@@ -222,9 +226,8 @@ impl ServerConfig {
         self.spaces.check(&mut group.group("spaces"), &mut core);
         self.http.check(&mut group.group("http"));
         let agent_timers = self.check_agents_and_sign_in(group, &history, &mut core, &mut identity);
-        let feed_limits = self.agents.check_feed(&mut group.group("agents"));
         self.telemetry.check(&mut group.group("telemetry"));
-        self.check_org(&mut group.group("org"));
+        self.check_org(&mut group.group("org"), &name_limit);
         if self.roles.is_empty() {
             group.refuse("roles", "serve, work, or both");
         }
@@ -240,13 +243,14 @@ impl ServerConfig {
             database,
             emails,
             files,
-            feed_limits,
+            feed_limits: self.agents.check_feed(&mut group.group("agents")),
             history,
             http,
             identity,
             jobs,
             live,
             mcp,
+            operator: self.operator.check(&mut group.group("operator")),
             server,
             storage,
         }
@@ -300,9 +304,10 @@ impl ServerConfig {
         group: &mut Group<'_>,
         write_time: Duration,
         http: &HttpSettings,
-    ) -> (lorebay_core::Settings, Checked<Duration>) {
+    ) -> (lorebay_core::Settings, Checked<Duration>, Checked<usize>) {
         let mut core = self.core.check(&mut group.group("core"));
-        core.texts = self.texts.check(&mut group.group("texts"));
+        let (texts, name_limit) = self.texts.check(&mut group.group("texts"));
+        core.texts = texts;
         core.tasks = self.tasks.check(&mut group.group("tasks"));
         core.requests = self.requests.check(&mut group.group("requests"));
         core.write_time = write_time;
@@ -314,7 +319,7 @@ impl ServerConfig {
             .capacity
             .core()
             .check(&mut group.group("capacity"), &mut core);
-        (core, event_poll)
+        (core, event_poll, name_limit)
     }
 
     fn check_audit_export(&self, group: &mut Group<'_>) -> AuditExportBatch {
@@ -467,7 +472,7 @@ impl ServerConfig {
         }
     }
 
-    fn check_org(&self, group: &mut Group<'_>) {
+    fn check_org(&self, group: &mut Group<'_>, name_limit: &Checked<usize>) {
         let slug_reason = format!(
             "a nonreserved slug of 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, not shaped like an ID"
         );
@@ -480,11 +485,8 @@ impl ServerConfig {
             Some(name) if name.trim().is_empty() => {
                 group.refuse("name", "a nonempty organization name");
             }
-            Some(name) if name.chars().count() > TENANT_NAME_MAX_CHARS => {
-                group.refuse(
-                    "name",
-                    format!("at most {TENANT_NAME_MAX_CHARS} characters"),
-                );
+            Some(name) if !name_limit.failed() && name.chars().count() > name_limit.value => {
+                group.refuse("name", format!("at most {} characters", name_limit.value));
             }
             _ => {}
         }
@@ -539,6 +541,7 @@ pub(crate) struct Built {
     jobs: JobLimits,
     live: lorebay_live::Settings,
     mcp: lorebay_mcp::Settings,
+    operator: OperatorLimits,
     server: ServerLimits,
     storage: lorebay_storage::Settings,
 }
@@ -547,6 +550,10 @@ impl Built {
     pub(crate) fn insert_into(self, parts: &mut Parts) {
         parts.insert(self.audit_export);
         parts.insert(self.agent_timers);
+        parts.insert(lorebay_core::RequestSizes::new(
+            &self.core,
+            self.http.limits.body_limit,
+        ));
         parts.insert(self.core);
         // Unset only when the check refused `database_url`, which ends startup.
         if let Some(database) = self.database {
@@ -562,6 +569,7 @@ impl Built {
         parts.insert(self.jobs);
         parts.insert(self.live);
         parts.insert(self.mcp);
+        parts.insert(self.operator);
         parts.insert(self.server);
         parts.insert(self.storage);
     }
@@ -618,3 +626,6 @@ fn release_overrides<'de, D: Deserializer<'de>>(
             .collect()
     })
 }
+
+#[cfg(test)]
+mod tests;

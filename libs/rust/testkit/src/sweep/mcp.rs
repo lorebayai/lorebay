@@ -9,7 +9,14 @@ use super::{Ledger, text};
 
 pub const TOOLS: &[&str] = &[
     "accept_task",
+    "address_suggestion",
     "not_me_task",
+    "suggest_task",
+    "suggest_goal",
+    "withdraw_suggestion",
+    "read_back_suggestion",
+    "correct_suggestion",
+    "decline_suggestion",
     "add_checkpoint",
     "add_finding",
     "add_round",
@@ -69,6 +76,11 @@ pub const TOOLS: &[&str] = &[
     "list_tasks",
     "propose_personal_context",
     "join_goal",
+    "block_goal",
+    "ack_goal",
+    "answer_goal",
+    "accept_goal",
+    "offer_goal",
     "not_yet_goal",
     "pursue_goal",
     "release_goal",
@@ -221,7 +233,7 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
     }
     match name {
         "list_spaces" => json!({}),
-        "list_people" => json!({"person_id":[target.person_id]}),
+        "list_people" => json!({"person_id":[target.goal["owner"]["id"]]}),
         "create_space" => {
             json!({"agent_id":target.agent_id, "name":"foreign space", "slug":"foreign-space"})
         }
@@ -237,6 +249,13 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         | "list_knowledge"
         | "list_requests" => json!({"space_id":target.space["id"]}),
         "set_personal_context" | "propose_personal_context" => personal_context_arguments(target),
+        "suggest_task"
+        | "suggest_goal"
+        | "withdraw_suggestion"
+        | "read_back_suggestion"
+        | "correct_suggestion"
+        | "address_suggestion"
+        | "decline_suggestion" => suggestion_arguments(name, target),
         "add_checkpoint" => {
             json!({"task_id":target.task["task_id"], "headline":"foreign checkpoint","body":"foreign details"})
         }
@@ -245,7 +264,7 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
         "upload_file" => json!({"task_id":target.task["task_id"], "name":"foreign.txt",
             "description":"foreign file", "size":1, "content":"x", "encoding":"utf-8"}),
         "review_task" => {
-            json!({"task_id":target.task["task_id"], "reviewer":target.person_id})
+            json!({"task_id":target.task["task_id"], "reviewer":target.goal["owner"]["id"]})
         }
         "not_me_task" => {
             json!({"task_id":target.task["task_id"], "decision":"01900000-0000-7000-8000-000000000001"})
@@ -263,6 +282,31 @@ pub(super) fn arguments(name: &str, target: &Target) -> Value {
             json!({"task_id":target.task["task_id"], "item":"V-1", "pass":true, "note":"foreign verify"})
         }
         _ => json!({"task_id":target.task["task_id"]}),
+    }
+}
+
+fn suggestion_arguments(name: &str, target: &Target) -> Value {
+    match name {
+        "suggest_task" => {
+            json!({"task_id":target.task["task_id"],"words":"Consider a smaller change"})
+        }
+        "suggest_goal" => {
+            json!({"goal_id":target.goal["id"],"words":"Consider a smaller change"})
+        }
+        "withdraw_suggestion" => json!({"suggestion_id":target.suggestion["id"]}),
+        "read_back_suggestion" => {
+            json!({"suggestion_id":target.suggestion["id"],"as":"Consider a smaller change"})
+        }
+        "correct_suggestion" => {
+            json!({"suggestion_id":target.suggestion["id"],"words":"Clarify the first step"})
+        }
+        "address_suggestion" => {
+            json!({"suggestion_id":target.suggestion["id"],"by":"01900000-0000-7000-8000-000000000001"})
+        }
+        "decline_suggestion" => {
+            json!({"suggestion_id":target.suggestion["id"],"reason":"Not needed"})
+        }
+        _ => json!({}),
     }
 }
 
@@ -286,6 +330,13 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
             json!({"goal_id":target.goal["id"],"version":1,"title":"Updated launch","rationale":"The scope changed"})
         }
         "release_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign release"}),
+        "block_goal" => {
+            json!({"goal_id":target.goal["id"],"on":target.goal["owner"]["id"],"needs":"Vendor login"})
+        }
+        "ack_goal" => json!({"goal_id":target.goal["id"],"by":"2099-12-31T12:00:00Z"}),
+        "accept_goal" => json!({"goal_id":target.goal["id"]}),
+        "offer_goal" => json!({"goal_id":target.goal["id"],"to":"bob"}),
+        "answer_goal" => json!({"goal_id":target.goal["id"],"answer":"Use the team vault"}),
         "not_yet_goal" => json!({"goal_id":target.goal["id"], "reason":"foreign not yet"}),
         "add_finding" => json!({"goal_id":target.goal["id"],
             "check_id":target.goal["terms"]["checks"][0]["id"], "verdict":"pass"}),
@@ -298,13 +349,13 @@ fn goal_arguments(name: &str, target: &Target) -> Option<Value> {
 fn request_arguments(name: &str, target: &Target) -> Option<Value> {
     Some(match name {
         "ask_question" => {
-            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"question":"Which route?","wait":true})
+            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.goal["owner"]["id"],"question":"Which route?","wait":true})
         }
         "offer_task" => {
-            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id})
+            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.goal["owner"]["id"]})
         }
         "ask_approval" => {
-            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.person_id,"action":"Deploy?"})
+            json!({"space_id":target.space["id"],"task_id":target.task["task_id"],"to":target.goal["owner"]["id"],"action":"Deploy?"})
         }
         "propose_knowledge" => {
             json!({"rationale":"Improve the guide","task_id":target.task["task_id"], "action":"create",

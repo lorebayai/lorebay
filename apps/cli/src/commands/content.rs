@@ -59,7 +59,7 @@ pub(super) fn read_json_object(
     let raw = read_source(path)?;
     let body = serde_json::from_str::<serde_json::Map<String, Value>>(&raw)
         .map_err(|_| Failure::local(CLI_USAGE, invalid_message))?;
-    let hash = (path == Path::new("-")).then(|| digest(&raw));
+    let hash = Some(digest(&raw));
     Ok((body, hash))
 }
 

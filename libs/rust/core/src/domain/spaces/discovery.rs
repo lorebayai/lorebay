@@ -98,6 +98,8 @@ pub async fn list_spaces_filtered(
     (view, visibility): (SpaceView, Option<SpaceVisibility>),
 ) -> Result<Page<ListedSpace>, SpaceError> {
     options.validate(state.settings().core.pages.largest)?;
+    TaskKeyword::check_length(q, state.settings().core.texts.search)
+        .map_err(SpaceError::KeywordTooLong)?;
     let hash = space_cursor_scope(caller, q, view, visibility)?;
     let member_binding = cursor_binding(format!("spaces:{hash}"), CURSOR_VERSION, caller);
     let found_binding = cursor_binding(format!("spaces-outside:{hash}"), CURSOR_VERSION, caller);
@@ -118,14 +120,13 @@ pub async fn list_spaces_filtered(
             if found_position.is_some() && !outside {
                 return Err(SpaceError::InvalidCursor);
             }
-            let mut page = if found_position.is_some() {
-                Page {
-                    items: Vec::new(),
-                    next_cursor: None,
-                }
-            } else {
+            let mut page = Page {
+                items: Vec::new(),
+                next_cursor: None,
+            };
+            if found_position.is_none() {
                 let position = space_position(&member_binding, &options)?;
-                let page = space_page_in(
+                let members = space_page_in(
                     state,
                     handle,
                     caller,
@@ -133,11 +134,11 @@ pub async fn list_spaces_filtered(
                     (&member_binding, position),
                 )
                 .await?;
-                Page {
-                    items: page.items.into_iter().map(ListedSpace::Member).collect(),
-                    next_cursor: page.next_cursor,
-                }
-            };
+                page = Page {
+                    items: members.items.into_iter().map(ListedSpace::Member).collect(),
+                    next_cursor: members.next_cursor,
+                };
+            }
             if outside && page.next_cursor.is_none() {
                 let sees_open = state.sees_open_spaces(handle.transaction(), caller).await?;
                 let found = found_space_page(

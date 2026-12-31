@@ -1,7 +1,8 @@
 import { z } from "zod";
 
+import { goalEdits } from "./decision-review";
 import type { Endpoint } from "./endpoint";
-import { requestHold } from "./requests";
+import { requestHold, reversalTaskId } from "./requests";
 
 const id = z.uuidv7();
 const requestRef = z.union([id, z.string().regex(/^R-[1-9][0-9]*$/u)]);
@@ -54,9 +55,11 @@ const request = namespace.extend({
 const requestVersion = request.extend({ version });
 const agent = namespace.extend({ agent: id, space: id });
 const answer = z.union([
-  requestVersion.extend({ text }).strict(),
+  requestVersion.extend({ text, held: id.optional() }).strict(),
   requestVersion.extend({ option: z.string(), hold: z.literal(true) }).strict(),
-  requestVersion.extend({ undo: z.literal(true) }).strict(),
+  requestVersion
+    .extend({ undo: z.literal(true), held: id.optional() })
+    .strict(),
 ]);
 const reversal = request.extend({ decision: id });
 const entry = space.extend({ entry: id });
@@ -69,7 +72,11 @@ const selector = z.union([
     })
     .strict(),
   entry
-    .extend({ mark: z.string(), confirm: z.literal(true).optional() })
+    .extend({
+      mark: z.string(),
+      confirm: z.literal(true).optional(),
+      preview: z.array(z.string()).optional(),
+    })
     .strict(),
 ]);
 
@@ -82,10 +89,13 @@ function requestWrite<Input extends z.ZodType>(tail: string, input: Input) {
 
 export const requestWrites = {
   answer_request: requestWrite("/answer", answer),
-  approve_request: requestWrite("/approve", requestVersion.strict()),
+  approve_request: requestWrite(
+    "/approve",
+    requestVersion.extend({ preview: z.string().optional() }).strict(),
+  ),
   decline_request: requestWrite(
     "/decline",
-    requestVersion.extend({ reason }).strict(),
+    requestVersion.extend({ reason, held: id.optional() }).strict(),
   ),
   hand_off_request: requestWrite(
     "/hand-off",
@@ -101,9 +111,13 @@ export const requestWrites = {
     z.union([
       reversal.strict(),
       reversal.extend({ hold: z.literal(true) }).strict(),
-      reversal.extend({ undo: z.literal(true) }).strict(),
+      reversal.extend({ undo: z.literal(true), held: id.optional() }).strict(),
       reversal
-        .extend({ confirm: z.literal(true), preview: z.array(z.unknown()) })
+        .extend({
+          confirm: z.literal(true),
+          preview: z.array(z.unknown()),
+          held: id.optional(),
+        })
         .strict(),
     ]),
   ),
@@ -153,7 +167,10 @@ export const targetWrites = {
     proposalPath + "/dismiss",
     proposal.omit({ hash: true }).strict(),
   ),
-  approve_goal: write(goalPath + "/approve", goal.extend({ version }).strict()),
+  approve_goal: write(
+    goalPath + "/approve",
+    goal.extend({ version, ...goalEdits.shape }).strict(),
+  ),
   confirm_goal: write(
     goalPath + "/confirm",
     z.union([
@@ -169,12 +186,12 @@ export const targetWrites = {
   ),
   not_yet_goal: write(
     goalPath + "/not-yet",
-    goal.extend({ reason: text }).strict(),
+    goal.extend({ revision: version, reason: text }).strict(),
   ),
   accept_goal: write(goalPath + "/accept", goal.strict()),
   decline_goal: write(
     goalPath + "/decline",
-    goal.extend({ version, reason }).strict(),
+    goal.extend({ version: version.optional(), reason }).strict(),
   ),
   answer_goal: write(
     goalPath + "/answer",
@@ -187,6 +204,20 @@ export const targetWrites = {
     agent.strict(),
   ),
   not_me_knowledge: write(spacePath + "/knowledge/{entry}/not-me", selector),
+  not_me_task: write(
+    taskPath + "/not-me",
+    z.union([
+      space.extend({ task: reversalTaskId, decision: id }).strict(),
+      space
+        .extend({
+          task: reversalTaskId,
+          decision: id,
+          confirm: z.literal(true),
+          preview: z.array(z.string()),
+        })
+        .strict(),
+    ]),
+  ),
 };
 
 export type InboxWriteResult = z.output<typeof result>;

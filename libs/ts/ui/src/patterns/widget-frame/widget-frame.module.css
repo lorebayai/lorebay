@@ -1,19 +1,28 @@
+.frame {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  block-size: 100%;
+}
+
 .frame[data-state="empty"] {
   align-self: start;
 }
 
-.frame[data-size="phone"] {
-  padding-inline: var(--space-xs);
-  padding-block-end: var(--space-xs);
-}
-
 .header {
-  min-block-size: var(--space-control-lg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-block-size: var(--space-control-md);
+  margin-block-end: var(--space-sm);
 }
 
-.frame[data-size="phone"] .header {
-  min-block-size: var(--space-control-lg);
-  padding-block: 0;
+.headIcon {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  color: var(--color-on-surface-muted);
 }
 
 .heading {
@@ -116,13 +125,26 @@
 
 .card {
   container: widget / inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  block-size: 100%;
+}
+
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
 }
 
 .frame[data-size="phone"] .card {
   padding-inline: var(--space-md);
 }
 
-.frame[data-size="phone"][data-state="empty"] .card:has(> .emptyContent) {
+.frame[data-size="phone"][data-state="empty"]
+  .card:has(> .content > .emptyContent) {
   padding-block: calc((var(--space-sm) + var(--space-xs)) / 2);
 }
 
@@ -132,7 +154,7 @@
   min-block-size: var(--space-control-lg);
 }
 
-.card:has(.loadingPlaceholder) {
+.content:has(.loadingPlaceholder) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
@@ -143,7 +165,7 @@
   pointer-events: none;
 }
 
-.card:has(.loadingPlaceholder) > .figure {
+.content:has(.loadingPlaceholder) > .figure {
   grid-area: 1 / 1;
 }
 

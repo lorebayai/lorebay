@@ -85,10 +85,16 @@ Stories in Storybook
 ## Rule step-up: one change
 
 When `step_up` and `short_links` are released and a request read carries
-`step_up`, `/r/<token>` renders the request on one sheet: who asks, a title
-that names the change, what changes in a band, the claim, Details with where
-it was opened, Decline or Dismiss and Continue to approval sharing the width,
-and who hears about the decision.
+`step_up`, `/r/<token>` renders the request on one 560px sheet: who asks
+for your approval and the space, a question title for the act ("Add this
+Rule?", "Change this Rule?", "Remove this Rule?", "Stop following this as a
+Rule?", "Make this a Rule?"), one sentence saying who follows it, the full
+Rule text in one quiet filled area (or stacked "Now" and "New" blocks for a
+changed Rule, with unchanged bodies still shown in full), the asker's
+attributed reason, closed "See details" (About, Folder, server effects,
+Asked, Request, opener, key, path, placement, similar, preview), and
+equal-width Decline and Approve buttons. Approve sends on the first press.
+On a phone, "Why, and details" opens a bottom sheet with Back.
 
 Stories in Storybook
 
@@ -97,8 +103,9 @@ Stories in Storybook
 
 ## Rule step-up: password step
 
-Confirmation opened after the server asked for a password, with the inline
-password field, Approve Rule, and Back.
+Opened in the same sheet after the server asks for a password: "Approve
+with your password", the password field, Back, and Approve. The full Rule
+text and read marker remain mounted above the form.
 
 Stories in Storybook
 
@@ -128,7 +135,8 @@ Stories in Storybook
 ## Rule step-up: two changes
 
 Two pending Rule changes in one request share the sheet, divided by a line,
-each under its own name and decided on its own.
+each in a labeled group naming its question and Rule name with its own
+evidence and equal-width Decline and Approve buttons.
 
 Stories in Storybook
 
@@ -355,3 +363,82 @@ controls. Withdrawn and the sign-in notices use the Rule step-up states.
 Stories in Storybook, under Goal step-up
 
 - Stale
+
+## Goal decision step-up: proposed goal
+
+The goal's owner reviews a proposed goal's terms in authority order with quoted
+words and inferred marks kept apart. Proposal versions from v2 onward appear
+under the title. Approve submits directly without a step-up prompt; Decline
+opens an optional reason form. Opener and who hears stay visible before
+submission.
+
+Stories in Storybook, under Goal decision step-up
+
+- Proposed goal
+- Proposed goal on a phone
+
+## Goal decision step-up: proposed change
+
+Shows the server's field-by-field differences, tags, effects and health preview
+inside the band, with the agent's rationale labeled as its claim outside the
+band. A change that does not reword a check approves directly without a step-up
+prompt.
+
+Stories in Storybook, under Goal decision step-up
+
+- Proposed change without step-up
+
+## Goal decision step-up: reworded check step-up
+
+A change that rewords a check asks for the owner's password before approving.
+Wrong password keeps the request open and clears the field.
+
+Stories in Storybook, under Goal decision step-up
+
+- Reworded check password step
+- Reworded check password step on a phone
+- Reworded check wrong password
+
+## Goal decision step-up: proposed drop
+
+Shows the drop summary and what approving does (who leaves the goal and how
+many planned tasks cancel) before Approve or Decline.
+
+Stories in Storybook, under Goal decision step-up
+
+- Proposed drop
+
+## Goal decision step-up: reversing change
+
+Shows the server's take-back note in place of a proposer and rationale, hides
+the asker prefix, notifies nobody, and offers Dismiss (no reason form) with a
+Dismissed receipt.
+
+Stories in Storybook, under Goal decision step-up
+
+- Reversing change
+- Dismissed receipt
+
+## Goal decision step-up: read-only, stale and receipts
+
+When decision permission is lost while open, the terms or change stay visible
+under a read-only notice with no decision controls. Stale requests show the
+server's reason with no decision controls. Receipts show the server's channel
+words.
+
+Stories in Storybook, under Goal decision step-up
+
+- Read-only
+- Stale with reason
+- Approved receipt from coding tool
+- Approved receipt from command line
+- Approved receipt on the web
+- Goal dropped receipt
+
+## Request result changes, agent gone
+
+The decision page shows the disconnected-agent sentence above the written reason. The closed `Tag (optional)` row opens the tag selector. `Ask for changes` submits the review.
+
+## Request result changes, agent gone on a phone
+
+The same sentence stays with the written reason above `Ask for changes`.

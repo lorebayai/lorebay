@@ -12,6 +12,7 @@ permissions:
   contents: read
 
 env:
+  PROTO_BUILTIN_REGISTRY_NAMESPACE: titon
   # rust-cache hashes CARGO* variables, so workflows sharing its key use the same profiles.
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
@@ -45,7 +46,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked --features lorebay-server/entity-generation -- -D warnings
       - name: Build Unit Tests
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer --no-run
+        run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer -p lorebay-server -p lorebay-telemetry --no-run
       - name: Build CLI Tests
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo test --package lorebay-cli --bins --locked --no-run

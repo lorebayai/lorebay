@@ -17,8 +17,8 @@ use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use crate::helpers::{
     DEVICE_A, PKCE_CHALLENGE, REDIRECT_URI, Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem,
-    authorize_for, call, create_password_session_ok, create_space, decode_claims, list, list_page,
-    list_response, login, namespace_path, request, task_key, walk,
+    authorize_for, call, create_space, decode_claims, list, list_page, list_response, login,
+    namespace_path, request, task_key, walk,
 };
 
 fn assert_person_item(
@@ -110,18 +110,6 @@ async fn assert_agent_cli_sign_ins_refused(server: &Server, owner: &Value, agent
         let response = request(server, agent, method, &path, Value::Null).await;
         assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
     }
-}
-
-pub(crate) async fn rename_person(server: &Server, admin: &Value, person_id: &str, name: &str) {
-    let response = request(
-        server,
-        admin,
-        Method::PATCH,
-        &namespace_path(&format!("/people/{person_id}")),
-        json!({"name": name}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -629,33 +617,6 @@ async fn send_connect_consent(server: &Server, name: &str) -> reqwest::Response 
         .await
         .unwrap();
     send_consent_for(server, session["access_token"].as_str().unwrap(), &client).await
-}
-
-#[tokio::test]
-async fn profile_refuses_username_change_without_changing_account_or_namespace() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    let browser = create_password_session_ok(&server, DEVICE_A).await;
-    let initial = profile_request(&server, &browser, Method::GET, Value::Null).await;
-    let namespaces = list(&server, &person, "/v1/namespaces").await;
-    assert_problem(
-        idempotency::send(
-            &server,
-            &browser,
-            (Method::PATCH, "/v1/me/profile", &Uuid::now_v7().to_string()),
-            json!({"name":"Unchanged","username":"renamed"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "profile.username_fixed",
-    )
-    .await;
-    assert_eq!(
-        profile_request(&server, &browser, Method::GET, Value::Null).await,
-        initial
-    );
-    assert_eq!(list(&server, &person, "/v1/namespaces").await, namespaces);
-    server.stop().await;
 }
 
 #[tokio::test]

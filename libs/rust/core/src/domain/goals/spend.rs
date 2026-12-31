@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::slice::from_ref;
 
 use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_http::ApiTime;
@@ -27,8 +28,6 @@ use crate::{CallTarget, Caller, SPEND_REPORT_ADDED, TargetKind, Write, WriteOper
 
 // All writers compare budget amounts at six decimal places.
 pub(in crate::domain) const AMOUNT_PRECISION: f64 = 1_000_000.0;
-// Reporting status and a goal's spend coverage use the same cutoff.
-pub(in crate::domain) const SPEND_REPORT_COVERAGE: chrono::TimeDelta = chrono::TimeDelta::days(2);
 // A future figure must not mask later reports across servers with different clocks.
 const MAX_REPORT_SKEW: TimeDelta = TimeDelta::minutes(5);
 
@@ -37,6 +36,15 @@ const MAX_REPORT_SKEW: TimeDelta = TimeDelta::minutes(5);
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct SpendInput {
+    /// A standing period number, counted from the first repeating period.
+    #[builder(default = None)]
+    pub period: Option<i64>,
+    /// Spending attributed to this period, at least zero.
+    #[builder(default = None)]
+    pub period_amount: Option<f64>,
+    /// Spending across periods that cannot be split, at least zero.
+    #[builder(default = None)]
+    pub unsplit: Option<f64>,
     /// A finite cumulative amount, at least zero.
     #[builder(default = None)]
     pub amount: Option<f64>,
@@ -119,6 +127,13 @@ pub async fn read_spend_report(
         .await
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(in crate::domain) struct PendingSpend {
+    report: space_goal_spend_report::Model,
+    passed_budget: bool,
+}
+
 pub(super) async fn record(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -126,6 +141,28 @@ pub(super) async fn record(
     input: SpendInput,
     source: SpendSource,
 ) -> Result<(RecordedSpendReport, space_goal::Model), GoalError> {
+    let pending = add(write, caller, goal, input, source).await?;
+    let latest = latest_row(write, goal.id).await?;
+    let now = health::now(write)?;
+    let updated = match columns {
+        Some(columns) => {
+            let (facts, active) = columns.apply(goal);
+            super::pursuit::apply_health(write, (goal, active, &facts), latest.as_ref(), now)
+                .await?
+        }
+        None => update_goal(write, goal, latest.as_ref(), now).await?,
+    };
+    let report = announce(write, caller, (goal, &updated), pending)?;
+    Ok((report, updated))
+}
+
+async fn add(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    input: SpendInput,
+    source: SpendSource,
+) -> Result<PendingSpend, GoalError> {
     check_reporter(write, caller, goal).await?;
     require_state(write, goal).await?;
     let now = health::now(write)?;
@@ -135,6 +172,9 @@ pub(super) async fn record(
         .at_version(goal.id, goal.terms_version)
         .await?
         .ok_or(GoalError::NotFound)?;
+    validate_period(write, goal, &input)
+        .await
+        .map_err(|error| prefixed(error, source))?;
     let input = validate(
         input,
         now,
@@ -142,23 +182,30 @@ pub(super) async fn record(
         terms.budget_unit.as_deref(),
     )
     .map_err(|error| prefixed(error, source))?;
-    let before = budget_total(write, &terms).await?;
+    let before = budget_total(write, goal, &terms).await?;
     let report = insert(write, caller, goal, input, source).await?;
-    let latest = latest_row(write, goal.id).await?;
-    let updated = match columns {
-        Some(columns) => {
-            let (facts, active) = columns.apply(goal);
-            super::pursuit::apply_health(write, (goal, active, &facts), latest.as_ref(), now)
-                .await?
-        }
-        None => update_goal(write, goal, latest.as_ref(), now).await?,
-    };
-    let after = budget_total(write, &terms).await?;
+    let after = budget_total(write, goal, &terms).await?;
     let passed = before
         .zip(after)
         .is_some_and(|((budget, before), (_, after))| {
             !over_budget(before, budget) && over_budget(after, budget)
         });
+    Ok(PendingSpend {
+        report,
+        passed_budget: passed,
+    })
+}
+
+pub(in crate::domain) fn announce(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (goal, updated): (&space_goal::Model, &space_goal::Model),
+    pending: PendingSpend,
+) -> Result<RecordedSpendReport, GoalError> {
+    let PendingSpend {
+        report,
+        passed_budget: passed,
+    } = pending;
     write.record_kind_metadata(
         write
             .current_operation()
@@ -177,7 +224,7 @@ pub(super) async fn record(
             ]),
         ),
     );
-    Ok((recorded(report), updated))
+    Ok(recorded(report))
 }
 
 pub(super) fn over_budget(total: f64, budget: f64) -> bool {
@@ -280,16 +327,19 @@ fn prefixed(error: GoalError, source: SpendSource) -> GoalError {
 
 async fn budget_total(
     write: &Write<'_>,
+    goal: &space_goal::Model,
     terms: &space_goal_terms::Model,
 ) -> Result<Option<(f64, f64)>, GoalError> {
     let Some((budget, unit)) = terms.budget_amount.zip(terms.budget_unit.as_deref()) else {
         return Ok(None);
     };
-    let totals = GoalSpendReportRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .totals(terms.tenant_id, &[terms.goal_id])
-        .await?;
+    let totals = scoped_totals(
+        write.transaction(),
+        from_ref(goal),
+        health::now(write)?,
+        false,
+    )
+    .await?;
     let unit_key = unit.to_lowercase();
     Ok(Some((
         budget,
@@ -320,6 +370,9 @@ async fn insert(
             goal_id: Set(goal.id),
             agent_id: Set(require_stored_id(caller.agent()?)?),
             sponsor_person_id: Set(require_stored_id(caller.person_id())?),
+            period_number: Set(input.period),
+            period_amount: Set(input.period_amount),
+            unsplit_amount: Set(input.unsplit),
             amount: Set(input
                 .amount
                 .ok_or_else(|| anyhow::anyhow!("Missing validated amount"))?),
@@ -364,14 +417,187 @@ pub(in crate::domain) async fn record_task_spend(
     write: &mut Write<'_>,
     caller: &Caller,
     goal: Option<&space_goal::Model>,
-    input: SpendInput,
+    input: Option<SpendInput>,
     source: SpendSource,
-) -> Result<(), crate::TaskError> {
+) -> Result<Option<PendingSpend>, crate::TaskError> {
+    let Some(input) = input else {
+        return Ok(None);
+    };
     let goal = goal.ok_or_else(|| crate::TaskError::Validation {
         field: "spend",
         code: "invalid",
         detail: message!(messages, "goal-spend-task-no-goal"),
     })?;
-    record(write, caller, (goal, None), input, source).await?;
+    Ok(Some(add(write, caller, goal, input, source).await?))
+}
+
+pub(in crate::domain) async fn finish_task_spend(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    goal: Option<&space_goal::Model>,
+    pending: Option<PendingSpend>,
+) -> Result<(), GoalError> {
+    if let Some(goal) = goal {
+        let latest = latest_row(write, goal.id).await?;
+        let updated = update_goal(write, goal, latest.as_ref(), health::now(write)?).await?;
+        if let Some(pending) = pending {
+            announce(write, caller, (goal, &updated), pending)?;
+        }
+    }
     Ok(())
+}
+
+async fn validate_period(
+    write: &Write<'_>,
+    goal: &space_goal::Model,
+    input: &SpendInput,
+) -> Result<(), GoalError> {
+    if goal.kind != "standing" {
+        if input.period.is_some() || input.period_amount.is_some() || input.unsplit.is_some() {
+            return Err(invalid(
+                "period",
+                message!(messages, "goal-standing-spend-finite"),
+            ));
+        }
+        return Ok(());
+    }
+    let clocks =
+        super::periods::standing_clocks(write.transaction(), &[goal.id], health::now(write)?)
+            .await?;
+    let clock = clocks
+        .get(&goal.id)
+        .ok_or_else(|| anyhow::anyhow!("Missing standing period"))?;
+    if !input
+        .period
+        .is_some_and(|p| p >= 1 && p <= clock.number(&clock.current))
+    {
+        return Err(invalid(
+            "period",
+            message!(messages, "goal-standing-spend-period"),
+        ));
+    }
+    let amount = match (input.period_amount, input.unsplit) {
+        (Some(n), None) | (None, Some(n)) => Some(n),
+        _ => None,
+    };
+    if !amount.is_some_and(|n| n.is_finite() && n >= 0.0) {
+        return Err(invalid(
+            if input.unsplit.is_some() {
+                "unsplit"
+            } else {
+                "period_amount"
+            },
+            message!(messages, "goal-standing-spend-amount"),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn scoped_totals(
+    tx: &sea_orm::DatabaseTransaction,
+    goals: &[space_goal::Model],
+    now: DateTime<Utc>,
+    historical: bool,
+) -> Result<Vec<(Uuid, String, f64)>, sea_orm::DbErr> {
+    let Some(first) = goals.first() else {
+        return Ok(Vec::new());
+    };
+    let ids: Vec<_> = goals.iter().map(|g| g.id).collect();
+    let clocks = super::periods::standing_clocks(tx, &ids, now).await?;
+    let finite: Vec<_> = goals
+        .iter()
+        .filter(|g| g.kind != "standing")
+        .map(|g| g.id)
+        .collect();
+    let periods: Vec<_> = clocks
+        .iter()
+        .map(|(g, c)| (*g, c.number(&c.current)))
+        .collect();
+    let repo = GoalSpendReportRepository::builder().connection(tx).build();
+    let mut totals = repo.totals(first.tenant_id, &finite).await?;
+    totals.extend(
+        repo.period_totals(
+            first.tenant_id,
+            &periods,
+            historical.then_some(now.fixed_offset()),
+        )
+        .await?,
+    );
+    Ok(totals)
+}
+
+/// Selects each agent's amount for a period, retaining any unsplit span beside it.
+pub(super) fn period_reports(
+    reports: &[space_goal_spend_report::Model],
+    goal: Uuid,
+    period: i64,
+) -> Vec<space_goal_spend_report::Model> {
+    let mut exact = BTreeMap::new();
+    let mut spans = BTreeMap::new();
+    for r in reports.iter().filter(|r| r.goal_id == goal) {
+        if r.period_number == Some(period) {
+            keep_latest(&mut exact, r);
+        }
+        if r.unsplit_amount.is_some()
+            && r.period_number.is_some_and(|end| end >= period)
+            && unsplit_start(reports, r) <= period
+        {
+            keep_latest(&mut spans, r);
+        }
+    }
+    let extra: Vec<_> = spans
+        .into_iter()
+        .filter(|(key, r)| {
+            exact.get(key).is_none_or(|known| {
+                known.id != r.id
+                    && !(known.period_amount.is_some()
+                        && (known.as_of, known.created_at, known.id)
+                            > (r.as_of, r.created_at, r.id))
+            })
+        })
+        .map(|(_, r)| r)
+        .collect();
+    exact
+        .into_values()
+        .chain(extra)
+        .map(|r| {
+            let mut r = r.clone();
+            r.amount = r.period_amount.unwrap_or(0.0);
+            r
+        })
+        .collect()
+}
+
+fn keep_latest<'a>(
+    rows: &mut BTreeMap<(Uuid, String), &'a space_goal_spend_report::Model>,
+    report: &'a space_goal_spend_report::Model,
+) {
+    let previous = rows
+        .entry((report.agent_id, report.unit_key.clone()))
+        .or_insert(report);
+    if (report.as_of, report.created_at, report.id)
+        > (previous.as_of, previous.created_at, previous.id)
+    {
+        *previous = report;
+    }
+}
+
+pub(super) fn unsplit_start(
+    reports: &[space_goal_spend_report::Model],
+    r: &space_goal_spend_report::Model,
+) -> i64 {
+    let end = r.period_number.unwrap_or(1);
+    reports
+        .iter()
+        .filter(|p| {
+            p.goal_id == r.goal_id
+                && p.agent_id == r.agent_id
+                && p.unit_key == r.unit_key
+                && p.period_number.is_some_and(|n| n < end)
+                && (p.as_of, p.created_at, p.id) < (r.as_of, r.created_at, r.id)
+        })
+        .max_by_key(|p| (p.as_of, p.created_at, p.id))
+        .and_then(|p| p.period_number)
+        .unwrap_or(0)
+        + 1
 }

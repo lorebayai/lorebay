@@ -101,7 +101,7 @@ function Group({
   const locale = useLocale();
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
-  if (!files.length) return null;
+  if (!files.length && !onChoose) return null;
   const firstVersion = files[0]?.version;
   // Other groups' files stand outside the result, and their shared version would read as its.
   const groupVersion =
@@ -145,69 +145,82 @@ function Group({
           </div>
         )}
       </div>
-      <ul className={css.items} id={listId} data-size="small">
-        {visible.map((file) => {
-          const warning = fileWarning(t, file);
-          const sameAsScene =
-            file.mark !== undefined &&
-            ((file.mark === "Accepted" && sceneStatus === "accepted") ||
-              (file.mark === "Returned" && sceneStatus === "returned"));
-          return (
-            <FileListRow
-              key={file.id}
-              id={file.id}
-              title={file.title}
-              description={
-                file.kind === "link" ? (
-                  <span className={css.linkLine}>
-                    {file.host && <HostText host={file.host} />}
-                    {file.host &&
-                      fileLine(t, locale, file, groupVersion) &&
-                      " · "}
-                    {fileLine(t, locale, file, groupVersion)}
-                  </span>
-                ) : (
-                  fileLine(t, locale, file, groupVersion)
-                )
-              }
-              cover={{
-                kind: file.kind,
-                draft: file.draft,
-                preview: file.preview,
-                image: file.asset?.thumbnail ?? file.thumbnail,
-                monogram: file.sourceMark,
-              }}
-              mark={
-                warning ??
-                (sameAsScene || !file.mark
-                  ? undefined
-                  : fileMarkLabel(t, file.mark))
-              }
-              markTone={
-                warning || sameAsScene ? undefined : fileMarkTone(file.mark)
-              }
-              warning={Boolean(warning)}
-              phone={phone}
-              action={fileAction(t, file)}
-              secondaryLink={
-                file.newerCopy && {
-                  label: t("web.tasks.taskPage.newerVersionLink", {
-                    version: file.newerCopy.number,
-                  }),
-                  href: file.newerCopy.href,
+      {files.length > 0 && (
+        <ul className={css.items} id={listId} data-size="small">
+          {visible.map((file) => {
+            const warning = fileWarning(t, file);
+            const sameAsScene =
+              file.mark !== undefined &&
+              ((file.mark === "Accepted" && sceneStatus === "accepted") ||
+                (file.mark === "Returned" && sceneStatus === "returned"));
+            return (
+              <FileListRow
+                key={file.id}
+                id={file.id}
+                title={file.title}
+                description={
+                  <>
+                    {file.kind === "link" ? (
+                      <span className={css.linkLine}>
+                        {file.host && <HostText host={file.host} />}
+                        {file.host &&
+                          fileLine(t, locale, file, groupVersion) &&
+                          " · "}
+                        {fileLine(t, locale, file, groupVersion)}
+                      </span>
+                    ) : (
+                      fileLine(t, locale, file, groupVersion)
+                    )}
+                    {file.cantOpenNotice && (
+                      <span className={css.cantOpenDetail}>
+                        {file.cantOpenNotice}
+                      </span>
+                    )}
+                  </>
                 }
-              }
-              onOpen={
-                openable(file)
-                  ? () => {
-                      onOpen(file);
-                    }
-                  : undefined
-              }
-            />
-          );
-        })}
-      </ul>
+                cover={{
+                  kind: file.kind,
+                  draft: file.draft,
+                  preview: file.preview,
+                  image: file.asset?.thumbnail ?? file.thumbnail,
+                  monogram: file.sourceMark,
+                }}
+                mark={
+                  file.cantOpenNotice
+                    ? t("web.tasks.taskPage.cantOpenLabel")
+                    : (warning ??
+                      (sameAsScene || !file.mark
+                        ? undefined
+                        : fileMarkLabel(t, file.mark)))
+                }
+                markTone={
+                  file.cantOpenNotice || warning || sameAsScene
+                    ? undefined
+                    : fileMarkTone(file.mark)
+                }
+                warning={Boolean(file.cantOpenNotice || warning)}
+                phone={phone}
+                action={fileAction(t, file)}
+                secondaryLink={
+                  file.newerCopy && {
+                    label: t("web.tasks.taskPage.newerVersionLink", {
+                      version: file.newerCopy.number,
+                    }),
+                    href: file.newerCopy.href,
+                  }
+                }
+                onOpen={
+                  openable(file)
+                    ? () => {
+                        onOpen(file);
+                      }
+                    : undefined
+                }
+              />
+            );
+          })}
+        </ul>
+      )}
       {canExpand && (
         <Button
           variant="ghost"
@@ -313,11 +326,8 @@ export function FilesTab({
     if (next) open(next);
   }
 
-  const firstNonEmptyGroup = groupIds.find((groupId) =>
-    files.some((candidate) => candidate.group === groupId),
-  );
   const buttonInGroup =
-    Boolean(adding?.onChoose) && !heading && firstNonEmptyGroup !== undefined;
+    Boolean(adding?.onChoose) && !heading && files.length > 0;
 
   return (
     <div
@@ -378,7 +388,7 @@ export function FilesTab({
                   sceneStatus={sceneStatus}
                   openable={openable}
                   onChoose={
-                    buttonInGroup && groupId === firstNonEmptyGroup
+                    buttonInGroup && groupId === "support"
                       ? adding?.onChoose
                       : undefined
                   }

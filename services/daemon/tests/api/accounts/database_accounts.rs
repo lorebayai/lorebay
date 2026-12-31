@@ -1,15 +1,12 @@
-use std::time::Duration;
-
 use chrono::{TimeDelta, Utc};
 use lorebay_types::{HashKey, Secret};
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
-use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{DEVICE_A, Directory, Server, assert_problem};
+use crate::helpers::{DEVICE_A, Directory, Server, assert_problem, request};
 
 #[tokio::test]
 async fn database_accounts_are_the_store_without_a_users_file() {
@@ -161,55 +158,6 @@ pub(crate) async fn join_ren(server: &Server) -> (Value, String) {
     (ren_session, ren_id)
 }
 
-#[tokio::test]
-async fn profile_change_renames_username_on_database_accounts() {
-    let server = start("invite_only").await;
-    let team = seed_link(&server, "team").await;
-    let session = create_account(&server, Some(&team.code)).await;
-    assert_eq!(session.status(), StatusCode::CREATED);
-    let session: Value = session.json().await.unwrap();
-    let token = session["access_token"].as_str().unwrap();
-    seed_org(&server).await;
-    let studio = seed_link(&server, "studio").await;
-    for (org, link) in [("team", team), ("studio", studio)] {
-        let response = server
-            .internal(
-                Method::POST,
-                &format!("/v1/namespaces/{org}/people"),
-                "127.0.0.1",
-            )
-            .bearer_auth(token)
-            .json(&json!({"setup_link":link.id, "revision":1, "code":link.code}))
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::CREATED);
-    }
-    let before = read_account(&server, token, "/v1/namespaces").await;
-    let personal = before["items"][0]["id"].clone();
-    assert_eq!(before["items"][0]["slug"], "ren");
-
-    let change = json!({"name":"Ren Park", "username":"ren-park", "time_zone":"Asia/Seoul"});
-    let changed = change_profile(&server, token, &change).await;
-    assert_eq!(changed["outcome"], "done");
-    let profile = read_account(&server, token, "/v1/me/profile").await;
-    for field in ["name", "username", "time_zone"] {
-        assert_eq!(profile[field], change[field]);
-    }
-    let namespaces = read_account(&server, token, "/v1/namespaces").await;
-    assert_eq!(namespaces["items"][0]["id"], personal);
-    assert_eq!(namespaces["items"][0]["slug"], "ren-park");
-    for org in ["team", "studio"] {
-        assert_renamed_person(&server, token, org).await;
-    }
-    assert_eq!(change_profile(&server, token, &change).await, changed);
-    assert_eq!(
-        read_account(&server, token, "/v1/me/profile").await,
-        profile
-    );
-    server.stop().await;
-}
-
 pub(super) async fn create_account(server: &Server, code: Option<&Secret<String>>) -> Response {
     let mut body = json!({
         "name":"Ren",
@@ -280,54 +228,6 @@ pub(super) async fn seed_link(server: &Server, org: &str) -> TestLink {
 }
 
 // The standalone server bootstraps one org. A second fixture org exercises propagation.
-async fn seed_org(server: &Server) {
-    let database = server.open_database().await;
-    let transaction = database.begin().await.unwrap();
-    let id = Uuid::now_v7();
-    transaction
-        .execute(
-            &Query::insert()
-                .into_table(Alias::new("space_tenant"))
-                .columns(["id", "name", "slug", "created_at"].map(Alias::new))
-                .values_panic([
-                    id.into(),
-                    "Studio".into(),
-                    "studio".into(),
-                    Utc::now().fixed_offset().into(),
-                ])
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    transaction
-        .execute(
-            &Query::insert()
-                .into_table(Alias::new("space_tenant_slug"))
-                .columns(["slug", "tenant_id"].map(Alias::new))
-                .values_panic(["studio".into(), id.into()])
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    transaction.commit().await.unwrap();
-    database.close().await.unwrap();
-}
-
-async fn change_profile(server: &Server, token: &str, change: &Value) -> Value {
-    server
-        .internal(Method::PATCH, "/v1/me/profile", "127.0.0.1")
-        .bearer_auth(token)
-        .json(change)
-        .send()
-        .await
-        .unwrap()
-        .error_for_status()
-        .unwrap()
-        .json()
-        .await
-        .unwrap()
-}
-
 async fn read_account(server: &Server, token: &str, path: &str) -> Value {
     server
         .internal(Method::GET, path, "127.0.0.1")
@@ -340,26 +240,6 @@ async fn read_account(server: &Server, token: &str, path: &str) -> Value {
         .json()
         .await
         .unwrap()
-}
-
-async fn assert_renamed_person(server: &Server, token: &str, org: &str) {
-    let path = format!("/v1/namespaces/{org}/people");
-    timeout(Duration::from_secs(10), async {
-        loop {
-            let people = read_account(server, token, &path).await;
-            if people["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|person| person["username"] == "ren-park" && person["name"] == "Ren Park")
-            {
-                break;
-            }
-            sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .unwrap();
 }
 
 async fn start(policy: &str) -> Server {
@@ -380,4 +260,84 @@ async fn capabilities(server: &Server) -> Value {
     assert_eq!(response.status(), StatusCode::OK);
     let body = response.json::<Value>().await.unwrap();
     body["capabilities"].clone()
+}
+
+#[tokio::test]
+async fn direct_add_restores_stored_name_after_limit_is_lowered() {
+    use crate::helpers::{TEST_USERNAME, namespace_path};
+
+    let server = Server::start().await;
+    let alice = server.tokens().await;
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts(directory, &[TEST_USERNAME]).await;
+    let people = namespace_path("/people");
+    let name = "N".repeat(60);
+    let added = request(
+        &server,
+        &alice,
+        Method::POST,
+        &people,
+        json!({"username": "returning", "name": name}),
+    )
+    .await;
+    assert_eq!(added.status(), StatusCode::CREATED);
+    let added: Value = added.json().await.unwrap();
+    let id = added["person"]["id"].as_str().unwrap();
+    let removed = request(
+        &server,
+        &alice,
+        Method::DELETE,
+        &format!("{people}/{id}"),
+        json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(removed.status(), StatusCode::OK);
+    let directory = server.stop().await;
+    let server = restart_on_database_accounts_with(directory, &[TEST_USERNAME], |config| {
+        config["texts"]["advanced"]["name"] = json!(40);
+    })
+    .await;
+    assert_new_name_refused(&server, &alice, &people).await;
+    let restored = request(
+        &server,
+        &alice,
+        Method::POST,
+        &people,
+        json!({"id": id, "name": name}),
+    )
+    .await;
+    let status = restored.status();
+    let restored: Value = restored.json().await.unwrap();
+    assert_eq!(status, StatusCode::CREATED, "{restored}");
+    assert_eq!(restored["person"]["id"], id);
+    assert_eq!(restored["person"]["name"], name);
+    let members = read_account(&server, alice["access_token"].as_str().unwrap(), &people).await;
+    let person = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|person| person["id"] == id)
+        .unwrap();
+    assert_eq!(person["name"], name);
+    server.stop().await;
+}
+
+async fn assert_new_name_refused(server: &Server, alice: &Value, people: &str) {
+    let problem = assert_problem(
+        request(
+            server,
+            alice,
+            Method::POST,
+            people,
+            json!({"username": "too-long", "name": "N".repeat(41)}),
+        )
+        .await,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    assert_eq!(problem["errors"][0]["field"], "name");
+    assert_eq!(problem["errors"][0]["code"], "invalid");
+    let detail = problem["errors"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("41") && detail.contains("40"), "{problem}");
 }

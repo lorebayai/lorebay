@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::slice::from_ref;
 
 use lorebay_messages::{Value, message};
-use sea_orm::{ActiveModelTrait, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, IntoActiveModel};
 use serde_json::{Map, Value as JsonValue, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -12,22 +12,25 @@ use super::key::{KeyKind, format_key};
 use super::live::can_read_live_task;
 use super::people::people_names;
 use super::request_decide::{end_offer_rows, pending_offers};
+use super::space_access::WRITE_ROLES;
 use super::space_state::{SpaceEntry, open_space};
-use super::task_access::{TaskAction, check_task, check_task_party, claim_state_error};
+use super::task_access::{TaskAction, check_task_party, claim_state_error};
 use super::task_leases::{
     current_claim, current_flags, flag_event, reconcile_wait, renew, renew_lease_only,
     require_live_claim, settle_task_voids,
 };
 use super::task_offers::{latest_offer, taker};
-use super::task_state::record_state_change;
+use super::task_state::{record_goal_states, record_state_change};
 use super::tasks::{TaskError, TaskRead, TaskTarget, ToolMarks, full_task};
 use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
 use crate::events::REQUEST_STALE;
 use crate::operation::object_refs;
-use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
-use crate::{Caller, Write, WriteOperation, messages};
+use crate::repository::{
+    MemberRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
+};
+use crate::{Caller, SpaceRole, Write, WriteOperation, messages};
 
 /// The task snapshot returned by [`renew_task_claim`] and whether the caller holds its claim.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -74,7 +77,13 @@ pub async fn take_over_task(
             return finish_take_over(write, caller, task, (agent, now)).await;
         }
     }
-    let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    let (task, _) = super::task_access::check_task_with_goal(
+        write.access(),
+        caller,
+        target.check(TaskAction::Claim),
+        &[],
+    )
+    .await?;
     claim_locked(write, caller, agent, task).await
 }
 
@@ -213,6 +222,9 @@ async fn claim_locked(
         task.lapsed_holder = None;
         // Save before renew, because reconcile_wait reloads the row and would restore the old holder.
         task = update_task(write, task).await?;
+        if original.state == "done" {
+            record_goal_states(write.transaction(), from_ref(&task), task.state_changed_at).await?;
+        }
     }
 
     renew(write, caller, &mut task).await?;
@@ -222,6 +234,7 @@ async fn claim_locked(
         flag_event(write, &caller.tenant_id, &task, &before, now).await?;
     }
     if unchanged {
+        super::goals::refresh_task_goals(write, from_ref(&task)).await?;
         let result = full_task(
             (write.state(), caller, ToolMarks::Fill),
             write.handle(),
@@ -302,7 +315,13 @@ async fn begin_claim(
         .begin_operation(caller, WriteOperation::ClaimTask, target.into())
         .await??;
     let agent = require_stored_id(caller.agent()?)?;
-    let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
+    let (task, _) = super::task_access::check_task_with_goal(
+        write.access(),
+        caller,
+        target.check(TaskAction::Claim),
+        &[],
+    )
+    .await?;
     Ok((agent, task))
 }
 
@@ -332,6 +351,7 @@ async fn save_hold(
         record.key = Some(format_key(KeyKind::Task, task.number));
     }
     let task = update_task(write, task).await?;
+    super::goals::refresh_task_goals(write, from_ref(&task)).await?;
     let mut metadata = BTreeMap::from([
         ("before".into(), json!(before)),
         ("after".into(), json!(task.state)),
@@ -375,24 +395,27 @@ async fn claim_returned_task(
         return Err(claim_state_error(task, caller).into());
     }
     let caller_person = require_stored_id(&caller.person_id)?;
-    if task.person_id != caller_person {
-        let mut names = people_names(
+    if task.person_id != caller_person
+        && sponsor_can_write(
             write.transaction(),
-            &caller.tenant_id,
-            &[task.person_id.to_string()],
+            &task.space_id.to_string(),
+            &task.person_id.to_string(),
         )
-        .await?;
-        let sponsor = names
-            .remove(&task.person_id.to_string())
+        .await?
+    {
+        let person = task.person_id.to_string();
+        let sponsor = people_names(write.transaction(), &caller.tenant_id, from_ref(&person))
+            .await?
+            .remove(&person)
             .ok_or_else(|| anyhow::anyhow!("Missing task sponsor name"))?;
-        let key = format_key(KeyKind::Task, task.number);
         return Err(TaskError::OtherSponsor(message!(
             messages,
             "task-other-sponsor",
             sponsor = Value::Text(sponsor),
-            task = Value::Text(key)
+            task = Value::Text(format_key(KeyKind::Task, task.number))
         )));
     }
+    task.person_id = caller_person;
     let time = write.now_millis()?;
     stale_open_result_request(write, caller, task, time).await?;
     record_state_change(task, caller, time)?;
@@ -403,6 +426,21 @@ async fn claim_returned_task(
     task.result_changed_at = None;
     task.claimed_at = Some(stored_time(time)?);
     Ok(())
+}
+
+pub(super) async fn sponsor_can_write(
+    tx: &DatabaseTransaction,
+    space: &str,
+    person: &str,
+) -> Result<bool, DbErr> {
+    Ok(MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .by_space_and_account(space, person)
+        .await?
+        .is_some_and(|row| {
+            SpaceRole::try_from(row.role.as_str()).is_ok_and(|role| WRITE_ROLES.contains(&role))
+        }))
 }
 
 async fn stale_open_result_request(

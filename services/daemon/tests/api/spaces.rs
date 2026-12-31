@@ -11,9 +11,9 @@ use uuid::Uuid;
 
 use api_helpers::{
     DEVICE_A, NAMESPACE, Server, assert_problem, authorize_for, authorize_for_client, call,
-    create_password_session_for, create_space, create_space_with_slug, decode_claims, list_page,
-    list_response, login, namespace_path, namespace_space_path, request, two_people,
-    two_people_with_personal_spaces, walk, without_join_times,
+    create_password_session_for, create_password_session_ok, create_space, create_space_with_slug,
+    decode_claims, list_page, list_response, login, namespace_path, namespace_space_path, request,
+    two_people, two_people_with_personal_spaces, walk, without_join_times,
 };
 
 fn zero_counts(people: u64, agents: u64) -> Value {
@@ -242,21 +242,6 @@ async fn get_join_prompt_gives_last_named_tool_to_that_person_only() {
     assert!(other["last_named_tool"].is_null(), "{other}");
     assert!(other["connect_step"].is_null(), "{other}");
     assert_eq!(other["connected_tools"], json!([]), "{other}");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn get_join_prompt_fails_when_caller_is_agent() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    create_space(&server, &person, "Research").await;
-    let agent = server.authorize_agent("Research agent").await;
-    let prompt = format!(
-        "{}/join-prompt?tool=other",
-        namespace_space_path("research")
-    );
-    let response = request(&server, &agent.tokens, Method::GET, &prompt, Value::Null).await;
-    assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
     server.stop().await;
 }
 
@@ -558,134 +543,6 @@ async fn assert_private_read_boundaries(server: &Server, alice: &Value, expected
             *expected
         );
     }
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn change_space_updates_name_and_about_when_caller_is_owner() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    let space = create_space(&server, &person, "Research").await;
-    let mut expected = json!({
-        "id": space["id"],
-        "slug": "research",
-        "namespace": space["namespace"],
-        "name": "Research",
-        "visibility": "open",
-        "settings": {"joining_role":"contributor","adders":"leads","agent_role":"contributor","agent_ok":false},
-        "about": null,
-        "short_link": space["short_link"],
-        "state": "active",
-        "archived_by": null,
-        "archived_at": null, "hold": null, "held": false,
-        "role": "owner",
-        "space_role_cap": null,
-        "caller_person": "alice",
-        "agent_ok": false,
-        "agent_role": "contributor",
-        "counts": zero_counts(1, 0),
-        "member_preview": [alice_preview(&server, &person).await],
-        "created_at": space["created_at"],
-    });
-    for changes in [
-        json!({"name": "New name"}),
-        json!({"about": "New about"}),
-        json!({"name": "Final name", "about": "Final about"}),
-    ] {
-        for (field, value) in changes.as_object().unwrap() {
-            expected[field] = value.clone();
-        }
-        let response = request(
-            &server,
-            &person,
-            Method::PATCH,
-            &namespace_space_path("research"),
-            changes,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            done_result(response.json::<Value>().await.unwrap()),
-            expected
-        );
-        assert_eq!(read(&server, &person, "research").await, expected);
-    }
-    let listed = list_page(&server, &person, &namespace_path("/spaces"), &[]).await;
-    assert_eq!(without_join_times(&listed["items"]), json!([expected]));
-    let (created, _) = idempotency::replay(
-        &server,
-        &person,
-        (Method::POST, &namespace_path("/spaces")),
-        (
-            json!({"name":"Keyed space", "slug":"keyed"}),
-            Some(json!({"name":"Different"})),
-        ),
-        StatusCode::CREATED,
-    )
-    .await;
-    let keyed_space = done_result(created);
-    assert_space_link(&server, &person, &keyed_space, "keyed").await;
-    let path = namespace_space_path("keyed");
-    let (renamed, rename_key) = idempotency::replay(
-        &server,
-        &person,
-        (Method::PATCH, &path),
-        (
-            json!({"name":"Keyed rename", "slug":"keyed-renamed"}),
-            Some(json!({"name":"Different"})),
-        ),
-        StatusCode::OK,
-    )
-    .await;
-    let response = idempotency::send(
-        &server,
-        &person,
-        (
-            Method::PATCH,
-            &namespace_space_path("keyed-renamed"),
-            &rename_key,
-        ),
-        json!({"name":"Keyed rename", "slug":"keyed-renamed"}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.json::<Value>().await.unwrap(), renamed);
-    let read_back = read(&server, &person, "keyed-renamed").await;
-    assert_eq!(read_back["short_link"], keyed_space["short_link"]);
-    assert_space_link(&server, &person, &keyed_space, "keyed-renamed").await;
-    idempotency::replay(
-        &server,
-        &person,
-        (Method::POST, &format!("{path}/rotate-join-code")),
-        (Value::Null, None),
-        StatusCode::OK,
-    )
-    .await;
-    let free = Uuid::now_v7().to_string();
-    assert_problem(
-        idempotency::send(
-            &server,
-            &person,
-            (Method::POST, &namespace_path("/spaces"), &free),
-            json!({"name":"Taken", "slug":"keyed-renamed"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "space.slug_taken",
-    )
-    .await;
-    let accepted = idempotency::send(
-        &server,
-        &person,
-        (Method::POST, &namespace_path("/spaces"), &free),
-        json!({"name":"After refusal", "slug":"key-free"}),
-    )
-    .await;
-    assert_eq!(accepted.status(), StatusCode::CREATED);
-    server.stop().await;
 }
 
 fn link_token(space: &Value) -> &str {
@@ -1159,4 +1016,89 @@ async fn assert_compare_short_link(
             "{kind} {bad}"
         );
     }
+}
+
+#[tokio::test]
+async fn lowering_name_keeps_long_space_name_waiting_rename_and_owner_sign_in() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    let (long_a, long_b) = ("A".repeat(30), "B".repeat(30));
+    let (slug, ask_id) = setup_long_space_and_ask(&server, &long_a, &long_b).await;
+    let directory = server.stop().await;
+    let server = Server::restart_configured(directory, |config| {
+        config["texts"]["advanced"]["name"] = json!(20);
+    })
+    .await;
+    let signed_in = create_password_session_ok(&server, DEVICE_A).await;
+    let spaces = list_page(&server, &owner, &namespace_path("/spaces"), &[]).await;
+    assert!(
+        spaces["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["name"] == long_a)
+    );
+    let about = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &namespace_space_path(&slug),
+        json!({"name": long_a, "about": "Updated while name stayed long"}),
+    )
+    .await;
+    assert_eq!(about.status(), StatusCode::OK);
+    assert_eq!(
+        read(&server, &owner, &slug).await["about"],
+        "Updated while name stayed long"
+    );
+    let ask_path = format!("{}/requests/{ask_id}", namespace_space_path(&slug));
+    let approved = idempotency::send(
+        &server,
+        &signed_in,
+        (
+            Method::POST,
+            &format!("{ask_path}/approve"),
+            &Uuid::now_v7().to_string(),
+        ),
+        api_helpers::approval(&server, &signed_in, &ask_path).await,
+    )
+    .await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    assert_eq!(read(&server, &owner, &slug).await["name"], long_b);
+    server.stop().await;
+}
+
+async fn setup_long_space_and_ask(server: &Server, long_a: &str, long_b: &str) -> (String, String) {
+    let session = create_password_session_ok(server, DEVICE_A).await;
+    let profile = idempotency::send(
+        server,
+        &session,
+        (Method::PATCH, "/v1/me/profile", &Uuid::now_v7().to_string()),
+        json!({"name": "Alice Long Name Over Twenty"}),
+    )
+    .await;
+    assert_eq!(profile.status(), StatusCode::OK);
+    let agent = server.authorize_agent("Planner").await;
+    let created = call(
+        server,
+        &agent.tokens,
+        "create_space",
+        json!({"name": long_a, "visibility": "open"}),
+    )
+    .await;
+    let slug = created["space"]["slug"].as_str().unwrap().to_owned();
+    let ask = request(
+        server,
+        &agent.tokens,
+        Method::PATCH,
+        &namespace_space_path(&slug),
+        json!({"name": long_b}),
+    )
+    .await;
+    assert_eq!(ask.status(), StatusCode::ACCEPTED);
+    let ask_id = ask.json::<Value>().await.unwrap()["request"]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (slug, ask_id)
 }

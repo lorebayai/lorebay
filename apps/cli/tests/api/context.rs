@@ -6,7 +6,7 @@ use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
 use crate::helpers::{
     Server, admit_agent, assert_agent_followed_by_delivery, assert_agent_list_delivery,
     assert_agent_record_delivery, assert_approve_and_agreed_set, assert_json_error,
-    assert_set_exit_8_replay, assert_set_stdin_and_file, assert_success, assert_tz_display,
+    assert_set_exit_8_replay, assert_set_stdin_and_file, assert_success, assert_tz_display, body,
     clear_cached_spaces, context_revision, create, create_gated_space, propose_knowledge_args,
     run_in_home, save_agent_credentials, seed_knowledge_entries, set_context, show_context,
 };
@@ -82,6 +82,62 @@ async fn context_delete_previews_cancels_without_tty_and_confirms() {
     assert!(String::from_utf8_lossy(&deleted.stderr).contains("Space: Annual plans"));
     assert_eq!(deleted.stdout, b"Personal context deleted.\n");
     assert!(show_context(&server, &space).await["text"].is_null());
+
+    let rev_del = replace_space_and_set_context(&server, &space, "Annual plans").await;
+    let deleted_stale = server
+        .run(&[
+            "context",
+            "delete",
+            "--space",
+            &space,
+            "--revision",
+            &rev_del,
+            "--yes",
+        ])
+        .await;
+    assert_success(&deleted_stale);
+    assert!(show_context(&server, &space).await["text"].is_null());
+}
+
+async fn replace_space_and_set_context(server: &Server, space: &str, name: &str) -> String {
+    let second_home = server.directory.path().join("second");
+    server
+        .seed_cli_sign_in_at(&server.username, &second_home)
+        .await;
+    for args in [
+        &["space", "archive", space, "--yes"][..],
+        &["space", "delete", space, "--name", name, "--yes"],
+        &["space", "create", name],
+    ] {
+        assert_success(&run_in_home(server, &second_home, args, None).await);
+    }
+    let show_args = ["context", "show", "--space", space, "--json"];
+    let show_new = run_in_home(server, &second_home, &show_args, None).await;
+    assert_success(&show_new);
+    let rev_new = body(&show_new)["revision"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(!rev_new.is_empty());
+    let set_args = [
+        "context",
+        "set",
+        "--space",
+        space,
+        "--revision",
+        &rev_new,
+        "--text",
+        "Delete replacement",
+        "--json",
+    ];
+    let set_new = run_in_home(server, &second_home, &set_args, None).await;
+    assert_success(&set_new);
+    let rev_del = body(&set_new)["revision"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    assert!(!rev_del.is_empty());
+    rev_del
 }
 
 #[tokio::test]

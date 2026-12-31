@@ -8,6 +8,9 @@ upload and content routes under `/v1` with streaming limits and download
 security headers. They take a bearer token, and a part of an agent's store also
 takes the key in its `upload` address, where the Host's `CallerResolver` answers
 `signed_in_agent_in_transaction`.
+`routes()`, `file_routes()` and `comment_routes()` take `RequestSizes`, computed
+from Core's settings and the ordinary body limit. Share one `LargeBodies` in
+`ProblemSettings` with MCP so both transports use the same large-body allowance.
 `comment_routes()` serves people’s comment threads on files, Knowledge proposals,
 and task results. `routes()` also serves Knowledge entry threads by `K-n` key.
 People can read comment threads in archived spaces. Adding, editing, or
@@ -63,6 +66,8 @@ asker counts cover only the agent's allowed spaces. Default order puts Blocking
 requests first, then soonest due, then oldest.
 The text separately
 counts requests the sponsor can also decide; `view=also_decide` remains person-only.
+`view=relayed` on either requests path reads the person's relayed decisions in readable spaces.
+Their own agents can read it too. Narrow by `kind` or `agent` and continue with `cursor`.
 `requests/{request}` reads by UUID or unambiguous R-key.
 
 Knowledge history lists live, decided entries for agents. Proposed and deleted
@@ -72,7 +77,8 @@ Historical content through `?r=` remains person-only.
 Knowledge returns separate `path` and display `name` with multi-level paths.
 `PATCH` edits display name, summary and content;
 `POST .../knowledge/{entry}/move` takes `{version, to}` and keeps entry
-identity and custom display names. A path an entry left resolves to that entry
+identity and custom display names. A direct move returns `effect` when readable
+entries link to the entry. A path an entry left resolves to that entry
 for reads (including `?r=` and `/history`, with `moved_notice` naming its
 current path) and writes, while a live entry at that path or prefix keeps
 priority. History entries include `previous_path` and `previous_name` when a

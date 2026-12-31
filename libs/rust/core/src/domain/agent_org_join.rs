@@ -7,7 +7,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::agent_members::{
-    check_agent_name, lock_held_request, lock_join_waiters, open_host_request, prepare_held_join,
+    lock_held_request, lock_join_waiters, open_host_request, prepare_held_join,
 };
 use super::stored::{require_stored_id, stored_time};
 use crate::entitlements::host_reason_values;
@@ -47,7 +47,6 @@ pub async fn admit_org_agent(
     caller: &Caller,
     input: OrgAdmissionInput,
 ) -> Result<OrgAdmission, AgentMembershipError> {
-    check_agent_name(&input.agent.name).map_err(anyhow::Error::from)?;
     lock_tenant_for_write(write.transaction(), &caller.tenant_id)
         .await
         .map_err(SpaceAccessError::from)?;

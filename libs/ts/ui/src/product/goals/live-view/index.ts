@@ -29,7 +29,13 @@ export {
   type StandingRhythm,
   type TaskLiveHeaderProps,
 } from "./live-header";
-export { GoalOutline, type TaskOutlineProps } from "./goal-outline";
+export {
+  GoalOutline,
+  type GoalOutlineProps,
+  type LiveNowStep,
+  type LiveQuietState,
+  type LiveStep,
+} from "./goal-outline";
 export { WaitingRequestBar } from "./waiting-request-bar";
 export { LoadingLiveStage, UnassignedNotice } from "./live-stage-state";
 export { TaskBody } from "./task-outline";

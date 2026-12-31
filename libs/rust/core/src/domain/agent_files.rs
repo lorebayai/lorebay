@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_file_links::parse_link_audience;
@@ -18,9 +19,9 @@ use super::agent_names::{agent_name, agent_names_for_caller};
 use super::file_scan::format_decimal_mb;
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key, is_key_shaped};
-use super::people::people_names;
+use super::people::{PeopleFlags, people_with_former};
 use super::short_links::{LinkKind, reserve_link_token, short_link};
-use super::space_access::{READ_ROLES, SpaceAccessError, check_space};
+use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::stored::require_stored_id;
 use super::task_access::{TaskAccessError, TaskAction, check_task};
 use super::time::now_millis;
@@ -83,6 +84,8 @@ pub enum AgentFileError {
     #[error("{}", self.message().english())]
     NotFound,
     #[error("{}", self.message().english())]
+    NotLinkFile,
+    #[error("{}", self.message().english())]
     NotTaskFile,
     #[error("{}", self.message().english())]
     NotUploaded,
@@ -117,6 +120,18 @@ pub enum AgentFileError {
         field: &'static str,
         error: AgentFileTextError,
     },
+    #[error("{}", self.message().english())]
+    TrimConfirm(Box<super::TrimPlan>),
+    #[error("{}", self.message().english())]
+    TrimPlanExpired,
+    #[error("{}", self.message().english())]
+    TrimReasonRequired,
+    #[error("{}", self.message().english())]
+    TrimRoleRequired { space: String },
+    #[error("{}", self.message().english())]
+    TrimRunning { space: String },
+    #[error("{}", self.message().english())]
+    TrimUnsupported,
     #[error("{}", tombstone.english())]
     VersionDeleted {
         tombstone: Message,
@@ -125,7 +140,7 @@ pub enum AgentFileError {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum FileVersionState {
     /// The work was canceled. Answered only; never stored.
@@ -235,7 +250,7 @@ impl AgentFile {
         model: agent_file::Model,
         stored: Option<&version::Model>,
         agents: &HashMap<Uuid, String>,
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         if model.link_address.is_some() {
@@ -254,7 +269,7 @@ impl AgentFile {
     fn link_from_row(
         model: agent_file::Model,
         agent_name: String,
-        people: &HashMap<String, String>,
+        people: &HashMap<String, (String, bool)>,
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let address = model
@@ -264,7 +279,7 @@ impl AgentFile {
             .recorded_for_person_id
             .ok_or_else(|| DbErr::Type("Missing link sponsor".into()))?
             .to_string();
-        let sponsor_name = people
+        let (sponsor_name, sponsor_former) = people
             .get(&sponsor_id)
             .cloned()
             .ok_or_else(|| DbErr::Type("Missing link sponsor name".into()))?;
@@ -283,6 +298,7 @@ impl AgentFile {
             .audience(audience)
             .recorded_for_person_id(sponsor_id)
             .recorded_for_name(sponsor_name)
+            .recorded_for_former(sponsor_former)
             .build();
         Ok(Self::builder()
             .id(model.id.to_string())
@@ -313,7 +329,7 @@ impl AgentFile {
     fn stored_from_row(
         model: agent_file::Model,
         stored: &version::Model,
-        (agents, people): (&HashMap<Uuid, String>, &HashMap<String, String>),
+        (agents, people): (&HashMap<Uuid, String>, &PeopleFlags),
         settings: &LibrarySettings,
     ) -> Result<Self, DbErr> {
         let file_name = model
@@ -414,13 +430,25 @@ impl AgentFileError {
             Self::InvalidCursor | Self::InvalidFilter(_) | Self::InvalidPageSize(_) => {
                 "validation.failed"
             }
-            Self::DeleteConfirm(_) | Self::InvalidReason(_) => "validation.failed",
+            Self::DeleteConfirm(_)
+            | Self::InvalidReason(_)
+            | Self::TrimConfirm(_)
+            | Self::TrimReasonRequired => "validation.failed",
+            Self::TrimPlanExpired => "file.trim_plan_expired",
+            Self::TrimRoleRequired { .. } => "access.role_not_allowed",
+            Self::TrimRunning { .. } => "file.trim_running",
+            Self::TrimUnsupported => "server.feature_unsupported",
             Self::FileTooLarge { .. } => "file.too_large",
-            Self::GoalRefused { .. } => "validation.failed",
+            Self::GoalRefused { code, .. } => match code.as_bytes() {
+                b"knowledge.entry_removed" => "knowledge.entry_removed",
+                b"knowledge.version_changed" => "knowledge.version_changed",
+                _ => "validation.failed",
+            },
             Self::InProgress => IDEMPOTENCY_IN_PROGRESS.code,
             Self::LargerThanDeclared => "file.larger_than_declared",
             Self::InvalidVersion(_)
             | Self::NotCheckFile
+            | Self::NotLinkFile
             | Self::NotTaskFile
             | Self::RemovePreview { .. } => "validation.failed",
             Self::PartChanged { .. } => "file.part_changed",
@@ -453,6 +481,12 @@ impl AgentFileError {
             }
             Self::Storage(_) => Message::default(),
             Self::DeleteConfirm(_) => message!(messages, "file-delete-confirm"),
+            Self::TrimConfirm(_) => message!(messages, "file-trim-confirm"),
+            Self::TrimPlanExpired => message!(messages, "file-trim-plan-expired"),
+            Self::TrimReasonRequired => message!(messages, "file-trim-reason"),
+            Self::TrimRoleRequired { space } => trim_role_message(space),
+            Self::TrimRunning { space } => trim_running_message(space),
+            Self::TrimUnsupported => message!(messages, "file-trim-unsupported"),
             Self::InvalidReason(Some(length)) => crate::TaskTextError::TooLong(*length).message(),
             Self::InvalidReason(None) => message!(messages, "file-delete-reason"),
             Self::FileTooLarge { name, size, limit } => message!(
@@ -479,6 +513,7 @@ impl AgentFileError {
                 message!(messages, "core-validation-failed-file-remove-preview")
             }
             Self::NotFound => message!(messages, "agent-file-not-found"),
+            Self::NotLinkFile => message!(messages, "file-link-required"),
             Self::NotTaskFile => message!(messages, "file-restore-task-file"),
             Self::NotUploaded => message!(messages, "agent-file-not-uploaded"),
             Self::PartChanged { .. } => message!(messages, "file-part-changed"),
@@ -573,19 +608,19 @@ pub(super) async fn insert_registration(
             error: AgentFileTextError::Empty,
         });
     }
-    let tries = write.state().settings().core.short_link_tries;
+    let core = &write.state().settings().core;
     let transaction = write.transaction();
     let mut sanitizer = TextSanitizer::new();
     let name = clean_file_name(input.file_name, &mut sanitizer)?;
     let file = if agent.is_some() {
-        open_store_admission((transaction, tries), &task, name).await?
+        open_store_admission((transaction, core.short_link_tries), &task, name).await?
     } else {
-        open_person_store((transaction, tries), &task, name).await?
+        open_person_store((transaction, core.short_link_tries), &task, name).await?
     };
     let key = format_key(KeyKind::File, file.number);
     let summary = input
         .summary
-        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer))
+        .map(|summary| clean_file_summary(summary, &key, &mut sanitizer, core.texts.summary))
         .transpose()?;
     let mut text = input.text.map(String::from);
     sanitizer.clean_optional(&mut text, &format!("{key}'s image text"));
@@ -794,9 +829,20 @@ pub(super) async fn file_person_names<'a>(
     tenant: &str,
     rows: &[agent_file::Model],
     versions: impl IntoIterator<Item = &'a version::Model>,
-) -> Result<HashMap<String, String>, DbErr> {
-    let ids: Vec<String> = rows
-        .iter()
+) -> Result<HashMap<String, (String, bool)>, DbErr> {
+    let ids = file_person_ids(rows, versions);
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let keys: Vec<String> = ids.into_iter().map(|id| id.to_string()).collect();
+    people_with_former(connection, tenant, &keys).await
+}
+
+fn file_person_ids<'a>(
+    rows: &[agent_file::Model],
+    versions: impl IntoIterator<Item = &'a version::Model>,
+) -> BTreeSet<Uuid> {
+    rows.iter()
         .filter_map(|row| row.recorded_for_person_id)
         .chain(
             versions
@@ -809,28 +855,25 @@ pub(super) async fn file_person_names<'a>(
                 })
                 .flatten(),
         )
-        .map(|id| id.to_string())
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    people_names(connection, tenant, &ids).await
+        .collect()
 }
 
 pub(super) fn file_adder(
     person: Option<Uuid>,
-    people: &HashMap<String, String>,
+    people: &HashMap<String, (String, bool)>,
 ) -> Result<FileAdder, DbErr> {
     let id = person
         .ok_or_else(|| DbErr::Type("Missing file author".into()))?
         .to_string();
-    let name = people
+    let (name, former) = people
         .get(&id)
         .cloned()
         .ok_or_else(|| DbErr::Type("Missing file author name".into()))?;
-    Ok(FileAdder::builder().id(id).name(name).build())
+    Ok(FileAdder::builder()
+        .id(id)
+        .name(name)
+        .former(former)
+        .build())
 }
 
 pub(crate) fn file_display_name(model: &agent_file::Model) -> String {
@@ -843,8 +886,8 @@ pub(crate) fn file_display_name(model: &agent_file::Model) -> String {
 }
 
 pub(super) fn version_record_id(row: &version::Model) -> Result<Uuid, DbErr> {
-    match (row.task_id, row.goal_id) {
-        (Some(id), None) | (None, Some(id)) => Ok(id),
+    match (row.task_id, row.goal_id, row.knowledge_id) {
+        (Some(id), None, None) | (None, Some(id), None) | (None, None, Some(id)) => Ok(id),
         _ => Err(DbErr::Type(
             "File version record owner is inconsistent".into(),
         )),
@@ -853,9 +896,10 @@ pub(super) fn version_record_id(row: &version::Model) -> Result<Uuid, DbErr> {
 
 pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
     let mut refs = object_refs("file", file.id, Some(file.space_id));
-    refs.outermost = match (file.task_id, file.goal_id) {
-        (Some(task_id), None) => Some(object_ref("task", task_id)),
-        (None, Some(goal_id)) => Some(object_ref("goal", goal_id)),
+    refs.outermost = match (file.task_id, file.goal_id, file.knowledge_id) {
+        (Some(task_id), None, None) => Some(object_ref("task", task_id)),
+        (None, Some(goal_id), None) => Some(object_ref("goal", goal_id)),
+        (None, None, Some(entry_id)) => Some(object_ref("knowledge", entry_id)),
         _ => None,
     };
     refs
@@ -863,20 +907,34 @@ pub(super) fn agent_file_refs(file: &agent_file::Model) -> Refs {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(in crate::domain) struct GoalFileRegistration {
+pub(in crate::domain) struct AttachmentRegistration {
     pub(in crate::domain) tenant_id: Uuid,
     pub(in crate::domain) space_id: Uuid,
-    pub(in crate::domain) goal_id: Uuid,
-    pub(in crate::domain) check_id: Uuid,
+    pub(in crate::domain) parent: AttachmentParent,
     pub(in crate::domain) file_name: AgentFileName,
     pub(in crate::domain) store: version::ActiveModel,
     pub(in crate::domain) attach_call: serde_json::Value,
 }
 
-pub(in crate::domain) async fn insert_goal_file_registration(
+#[derive(Clone, Copy, Debug)]
+pub(in crate::domain) enum AttachmentParent {
+    Check { goal: Uuid, check: Uuid },
+    Knowledge(Uuid),
+}
+
+impl AttachmentParent {
+    fn columns(self) -> (Option<Uuid>, Option<Uuid>, Option<Uuid>) {
+        match self {
+            Self::Check { goal, check } => (Some(goal), Some(check), None),
+            Self::Knowledge(entry) => (None, None, Some(entry)),
+        }
+    }
+}
+
+pub(in crate::domain) async fn insert_attachment_registration(
     write: &mut Write<'_>,
     caller: &Caller,
-    registration: GoalFileRegistration,
+    registration: AttachmentRegistration,
 ) -> Result<(agent_file::Model, version::Model), AgentFileError> {
     let tries = write.state().settings().core.short_link_tries;
     let transaction = write.transaction();
@@ -889,22 +947,25 @@ pub(in crate::domain) async fn insert_goal_file_registration(
             space::Column::NextAgentFileNumber,
         )
         .await?;
-    let file = insert_goal_file_row(transaction, &registration, number, link_token).await?;
-    let version = insert_goal_version_row(transaction, caller, file.id, registration).await?;
-    write.record(
-        WriteOperation::RegisterAgentFile,
-        &caller.tenant_id,
-        vec![agent_file_refs(&file)],
-    );
+    let file = insert_attachment_file_row(transaction, &registration, number, link_token).await?;
+    let version = insert_attachment_version_row(transaction, caller, file.id, registration).await?;
+    if file.knowledge_id.is_none() {
+        write.record(
+            WriteOperation::RegisterAgentFile,
+            &caller.tenant_id,
+            vec![agent_file_refs(&file)],
+        );
+    }
     Ok((file, version))
 }
 
-async fn insert_goal_file_row(
+async fn insert_attachment_file_row(
     transaction: &DatabaseTransaction,
-    registration: &GoalFileRegistration,
+    registration: &AttachmentRegistration,
     number: i64,
     link_token: String,
 ) -> Result<agent_file::Model, AgentFileError> {
+    let (goal, check, entry) = registration.parent.columns();
     Ok(AgentFileRepository::builder()
         .connection(transaction)
         .build()
@@ -913,9 +974,9 @@ async fn insert_goal_file_row(
             tenant_id: Set(registration.tenant_id),
             space_id: Set(registration.space_id),
             task_id: Set(None),
-            goal_id: Set(Some(registration.goal_id)),
-            check_id: Set(Some(registration.check_id)),
-            check_name: Set(None),
+            goal_id: Set(goal),
+            check_id: Set(check),
+            knowledge_id: Set(entry),
             number: Set(number),
             link_token: Set(link_token),
             file_name: Set(Some(String::from(registration.file_name.clone()))),
@@ -925,12 +986,13 @@ async fn insert_goal_file_row(
         .await?)
 }
 
-async fn insert_goal_version_row(
+async fn insert_attachment_version_row(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     file_id: Uuid,
-    registration: GoalFileRegistration,
+    registration: AttachmentRegistration,
 ) -> Result<version::Model, AgentFileError> {
+    let (goal, _, entry) = registration.parent.columns();
     Ok(AgentFileVersionRepository::builder()
         .connection(transaction)
         .build()
@@ -938,7 +1000,8 @@ async fn insert_goal_version_row(
             tenant_id: Set(registration.tenant_id),
             space_id: Set(registration.space_id),
             task_id: Set(None),
-            goal_id: Set(Some(registration.goal_id)),
+            goal_id: Set(goal),
+            knowledge_id: Set(entry),
             file_id: Set(file_id),
             agent_id: Set(None),
             person_id: Set(Some(require_stored_id(caller.person_id())?)),
@@ -968,12 +1031,35 @@ pub(super) async fn path_file(
 ) -> Result<agent_file::Model, AgentFileError> {
     let access = OperationAccess::Read(handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
-    AgentFileRepository::builder()
+    let repository = AgentFileRepository::builder()
         .connection(handle.transaction())
-        .build()
+        .build();
+    let file = repository
         .in_space(&space.space.id.to_string(), item)
         .await?
-        .ok_or(AgentFileError::NotFound)
+        .ok_or(AgentFileError::NotFound)?;
+    check_attachment_access(&repository, (caller, space.role), &file).await?;
+    Ok(file)
+}
+
+/// Answers `NotFound` for a Knowledge attachment the caller may not read.
+pub(super) async fn check_attachment_access(
+    repository: &AgentFileRepository<'_, DatabaseTransaction>,
+    (caller, role): (&Caller, SpaceRole),
+    file: &agent_file::Model,
+) -> Result<(), AgentFileError> {
+    if file.knowledge_id.is_none() {
+        return Ok(());
+    }
+    let reader = if caller.is_agent() {
+        None
+    } else {
+        Some((require_stored_id(caller.person_id())?, role))
+    };
+    if !repository.attachment_readable(file, reader).await? {
+        return Err(AgentFileError::NotFound);
+    }
+    Ok(())
 }
 
 fn clean_file_name(
@@ -994,15 +1080,21 @@ fn clean_file_summary(
     summary: AgentFileSummary,
     key: &str,
     sanitizer: &mut TextSanitizer,
+    limit: usize,
 ) -> Result<String, AgentFileError> {
     let mut summary = String::from(summary);
     sanitizer.clean(&mut summary, &format!("{key}'s description"));
-    AgentFileSummary::try_from(summary)
-        .map(String::from)
-        .map_err(|error| AgentFileError::Text {
+    let summary = String::from(AgentFileSummary::try_from(summary).map_err(|error| {
+        AgentFileError::Text {
             field: "description",
             error,
-        })
+        }
+    })?);
+    crate::check_length(&summary, limit).map_err(|over| AgentFileError::Text {
+        field: "description",
+        error: AgentFileTextError::TooManyCharacters(over),
+    })?;
+    Ok(summary)
 }
 
 pub(super) fn deleted_file_names(
@@ -1040,6 +1132,22 @@ pub(super) fn deleted_file_names(
             },
         ),
     ])
+}
+
+fn trim_role_message(space: &str) -> Message {
+    message!(
+        messages,
+        "file-trim-role",
+        space = MessageValue::Text(space.to_owned())
+    )
+}
+
+fn trim_running_message(space: &str) -> Message {
+    message!(
+        messages,
+        "file-trim-running",
+        space = MessageValue::Text(space.to_owned())
+    )
 }
 
 #[cfg(test)]

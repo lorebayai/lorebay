@@ -7,19 +7,19 @@ use std::error::Error;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use chrono::DateTime;
 use lorebay_core::{
     AgentDepartureInput, AgentMembershipEffect, CallTarget, Caller, DeletePersonalContextInput,
     FORBIDDEN_PERSONAL_CONTEXT_SELECTORS, IneligibleReason, KnowledgeFilters, LibraryState,
-    NewTenant, PERSONAL_CONTEXT_DISCLOSURE, PERSONAL_CONTEXT_MAX_CHARACTERS, PersonDetails,
-    PersonalContextAccess, PersonalContextAgentWriter, PersonalContextError,
-    PersonalContextTextError, PersonalContextVendor, PersonalContextWriter, Position,
-    RemovalConfirmation, RemovedTextItem, RemovedTextKind, SetPersonalContextInput,
-    SpaceMemberError, SpaceRole, StoredReason, TenantDetails, TenantKind, WriteCall,
-    WriteOperation, Written, add_person, add_space_member, authorize_repeat, create_tenant,
-    delete_personal_context, delete_personal_namespace, get_personal_context,
-    get_personal_context_with_selectors, list_knowledge, list_spaces, preview_agent_departure,
-    read_events, read_space_knowledge_part5, remove_agent, set_personal_context,
-    validate_personal_context_selectors, write_once,
+    NewTenant, PERSONAL_CONTEXT_DISCLOSURE, PersonDetails, PersonalContextAccess,
+    PersonalContextAgentWriter, PersonalContextError, PersonalContextTextError,
+    PersonalContextVendor, PersonalContextWriter, Position, RemovalConfirmation, RemovedTextItem,
+    RemovedTextKind, SetPersonalContextInput, SpaceMemberError, SpaceRole, StoredReason,
+    TenantDetails, TenantKind, TextSettings, WriteCall, WriteOperation, Written, add_person,
+    add_space_member, authorize_repeat, create_tenant, delete_personal_context,
+    delete_personal_namespace, get_personal_context, get_personal_context_with_selectors,
+    list_knowledge, list_spaces, preview_agent_departure, read_events, read_space_knowledge_part5,
+    remove_agent, set_personal_context, validate_personal_context_selectors, write_once,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, DatabaseRateLimitStore, IdempotencyCaller, IdempotencyKey, KeyedWrite,
@@ -27,7 +27,6 @@ use lorebay_http::{
 };
 use lorebay_messages::Message;
 use lorebay_problem::ExitCodes;
-use lorebay_types::SystemClock;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, to_value};
@@ -39,6 +38,8 @@ use super::helpers::{
     Fixture, Gates, JournalingBlobStore, Pc, Records, SPACE, TestCallerResolver, admit,
     admit_agent, mk_space, org_member, page, pc_err, rm_person, uid, with_postgres, with_sqlite,
 };
+
+use super::task_claims::{BerlinSponsor, StepClock};
 
 pub(super) struct Harness {
     pub(super) agent: Caller,
@@ -77,14 +78,20 @@ impl Harness {
                 .build(),
         );
         let records = Records::default();
+        let clock = Arc::new(StepClock::at(SystemTime::from(
+            DateTime::parse_from_rfc3339("2026-12-04T09:02:10Z").unwrap(),
+        )));
         let rate_limits = use_db_limits.then(|| {
             Arc::new(DatabaseRateLimitStore::new(
                 fixture.runtime.clone(),
-                Arc::new(SystemClock),
+                clock.clone(),
             )) as Arc<dyn lorebay_http::RateLimitStore>
         });
+        let sponsor_id = Uuid::parse_str(&fixture.person.person_id).unwrap();
         let state = fixture.state_with(Gates {
             caller: Some(resolver.clone()),
+            clock: use_db_limits.then_some(clock),
+            person_time_zones: use_db_limits.then(|| Arc::new(BerlinSponsor(sponsor_id)) as _),
             personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
             personal_spaces: true,
             rate_limits,
@@ -290,8 +297,9 @@ async fn assert_multiline_readback(fixture: &Fixture, h: &Harness) {
 }
 
 async fn assert_length_edges(h: &Harness, rev: &str) {
-    let at_limit = "x".repeat(PERSONAL_CONTEXT_MAX_CHARACTERS);
-    let too_long = "x".repeat(PERSONAL_CONTEXT_MAX_CHARACTERS + 1);
+    let limit = TextSettings::default().personal_context;
+    let at_limit = "x".repeat(limit);
+    let too_long = "x".repeat(limit + 1);
     let ok_save = h
         .save(
             &h.agent,
@@ -554,6 +562,8 @@ async fn assert_exhausted_db_quota_noop(
         .await
         .unwrap_err();
     assert_eq!(db_limited.code(), "agent.too_many_writes");
+    let detail = db_limited.to_string();
+    assert!(detail.ends_with("10:04 AM GMT+1."), "{detail}");
     let journal_before_exhausted_noop = fixture.personal_context_erasure.entries().len();
     let db_noop = h
         .save(

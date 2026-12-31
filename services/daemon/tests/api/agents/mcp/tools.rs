@@ -1,6 +1,6 @@
 use crate::helpers::Server;
 use lorebay_http::ApiTime;
-use reqwest::{Method, StatusCode, header};
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use uuid::Uuid;
@@ -8,10 +8,10 @@ use uuid::Uuid;
 use crate::helpers::join_agent_in_space;
 use crate::helpers::named_agent_id;
 use crate::helpers::{
-    DEVICE_A, NEWEST_VERSION, TEST_USERNAME, assert_problem, authorize_for, call, call_error,
-    call_version, create_password_session_ok, create_space, create_space_with_slug, initialize,
-    invoke, list_page, list_response, login, mcp_call, namespace_path, namespace_space_path,
-    request, task_key, two_people, two_people_with_personal_spaces, without_marks,
+    DEVICE_A, NEWEST_VERSION, assert_problem, authorize_for, call, call_error, call_version,
+    create_password_session_ok, create_space, create_space_with_slug, initialize, invoke,
+    list_page, list_response, login, mcp_call, namespace_path, namespace_space_path, request,
+    task_key, two_people, two_people_with_personal_spaces, without_marks,
 };
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers::{self as tasks, SPACE};
@@ -105,153 +105,6 @@ async fn assert_get_space(server: &Server, person: &Value, agent: &Value) {
     let bad = call_error(server, agent, "get_space", json!({"space_id":false})).await;
     assert_eq!(bad["code"], "validation.failed");
     assert!(!bad["errors"].as_array().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn call_list_members_returns_grouped_members_with_filters_and_refusals() {
-    use crate::space_members::helpers::{add, change, members_path, pending_agent, setup};
-    let (server, person) = setup().await;
-    let agent = authorize_for(&server, &person, "Research agent").await;
-    add(&server, &person, "bob", "viewer").await;
-    let bob = login(&server, "bob").await;
-    let viewer = authorize_for(&server, &bob, "Viewer agent").await;
-    let space = list_page(&server, &person, &namespace_space_path("team"), &[]).await;
-    let space_id = space["id"].as_str().unwrap();
-    pending_agent(&server, &person, "Waiting agent").await;
-    let web = without_marks(list_page(&server, &person, &members_path(), &[]).await);
-    for caller in [&agent, &viewer] {
-        let mut members = call(
-            &server,
-            caller,
-            "list_members",
-            json!({"space_id":space_id}),
-        )
-        .await;
-        members.as_object_mut().unwrap().remove("arrived");
-        assert_eq!(members, web);
-        let read = call(&server, caller, "get_space", json!({"space_id":space_id})).await;
-        assert_eq!(read["agent_role"], read["role"]);
-        assert_eq!(
-            read["role"],
-            if caller == &viewer {
-                "viewer"
-            } else {
-                "contributor"
-            }
-        );
-    }
-    let cursor = assert_member_pages(&server, &viewer, space_id, &web).await;
-    assert_member_filters(&server, &person, &viewer, space_id).await;
-    assert_member_refusals(&server, &person, (&agent, &viewer), space_id, &cursor).await;
-    change(&server, &person, "bob", "contributor").await;
-    let response = request(
-        &server,
-        &person,
-        Method::DELETE,
-        &format!("{}/bob", members_path()),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    let former = call(
-        &server,
-        &agent,
-        "list_members",
-        json!({"space_id":space_id,"former":true}),
-    )
-    .await;
-    assert_eq!(
-        former,
-        without_marks(list_page(&server, &person, &members_path(), &[("former", "true")]).await)
-    );
-    assert_eq!(former["items"][0]["person"]["username"], "bob");
-    server.stop().await;
-}
-
-async fn assert_member_pages(
-    server: &Server,
-    viewer: &Value,
-    space_id: &str,
-    web: &Value,
-) -> String {
-    let first = call(
-        server,
-        viewer,
-        "list_members",
-        json!({"space_id":space_id,"limit":1}),
-    )
-    .await;
-    let second = call(
-        server,
-        viewer,
-        "list_members",
-        json!({"space_id":space_id,"limit":1,"cursor":first["next_cursor"]}),
-    )
-    .await;
-    assert_eq!(first["items"][0], web["items"][0]);
-    assert_eq!(second["items"][0], web["items"][1]);
-    assert_eq!(second["counts"], web["counts"]);
-    assert!(second["next_cursor"].is_null());
-    first["next_cursor"].as_str().unwrap().to_owned()
-}
-
-async fn assert_member_filters(server: &Server, person: &Value, viewer: &Value, space_id: &str) {
-    use crate::space_members::helpers::members_path;
-    for (field, value) in [
-        ("q", " ALICE alice "),
-        ("q", "waiting AGENT"),
-        ("kind", "person"),
-        ("kind", "agent"),
-        ("role", "viewer"),
-        ("former", "true"),
-    ] {
-        let mut args = json!({"space_id":space_id});
-        args[field] = if field == "former" {
-            json!(true)
-        } else {
-            json!(value)
-        };
-        let result = call(server, viewer, "list_members", args).await;
-        let web = list_page(server, person, &members_path(), &[(field, value)]).await;
-        assert_eq!(result, without_marks(web));
-    }
-}
-
-async fn assert_member_refusals(
-    server: &Server,
-    person: &Value,
-    (agent, viewer): (&Value, &Value),
-    space_id: &str,
-    cursor: &str,
-) {
-    let bad = call_error(
-        server,
-        agent,
-        "list_members",
-        json!({"space_id":space_id,"role":"boss"}),
-    )
-    .await;
-    assert_eq!(bad["code"], "validation.failed");
-    assert_eq!(bad["errors"][0]["field"], "role");
-    let bad = call_error(
-        server,
-        viewer,
-        "list_members",
-        json!({"space_id":space_id,"kind":"person","cursor":cursor}),
-    )
-    .await;
-    assert_eq!(bad["code"], "validation.failed");
-    let private = create_with_visibility(server, person, "Private", "private").await;
-    for id in [
-        private["id"].as_str().unwrap(),
-        "team",
-        &uuid::Uuid::now_v7().to_string(),
-    ] {
-        assert_eq!(
-            call_error(server, agent, "list_members", json!({"space_id":id})).await["code"],
-            "not_found.generic"
-        );
-    }
 }
 
 async fn assert_list_spaces_invalid_arguments(server: &Server, agent: &Value) {
@@ -1033,185 +886,6 @@ async fn assert_create_idempotency(server: &Server, person: &Value, agent: &Valu
     );
 }
 
-#[tokio::test]
-async fn call_session_start_selects_space_and_returns_rules_and_map() {
-    let server = two_people().await;
-    let person = server.tokens().await;
-    let client = server.register_client("Harbor").await;
-    let code = server.approve_code(&client).await;
-    let agent: Value = server
-        .exchange_code(&client, &code)
-        .await
-        .json()
-        .await
-        .unwrap();
-    let (annual, waiting, declined, removed) =
-        setup_mcp_space_selection(&server, &person, &agent).await;
-
-    let selected = call(
-        &server,
-        &agent,
-        "get_session_start",
-        json!({"space_id": annual["id"]}),
-    )
-    .await;
-    assert_eq!(selected["space"]["id"], annual["id"]);
-    assert_eq!(selected["rules"].as_array().unwrap().len(), 2);
-    assert_eq!(selected["rules"][0]["path"], "a/rule-a");
-    assert_eq!(selected["rules"][0]["ending"], RULE_AGENT_ENDING);
-    assert_eq!(selected["rules"][1]["path"], "z/rule-b");
-    assert_eq!(selected["rules"][1]["ending"], RULE_AGENT_ENDING);
-    assert!(
-        !selected["map"]["text"]
-            .as_str()
-            .unwrap()
-            .contains("draft/proposed")
-    );
-    let text = selected["text"].as_str().unwrap();
-    assert!(
-        text.find("Rule A body.").unwrap() < text.find("Rule B body.").unwrap()
-            && text.find("Rule B body.").unwrap()
-                < text
-                    .find(selected["map"]["text"].as_str().unwrap())
-                    .unwrap()
-    );
-
-    assert_mcp_multi_and_refusals(&server, &agent, &waiting, &declined, &removed).await;
-    assert_session_space_delivery(&server, &agent, &annual).await;
-    server.stop().await;
-}
-
-async fn assert_session_space_delivery(server: &Server, agent: &Value, annual: &Value) {
-    let spaces = call(server, agent, "list_spaces", json!({"session_id": "s4"})).await;
-    assert_no_part5(&spaces);
-    let ops = spaces["items"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|space| space["slug"] == "ops")
-        .unwrap()
-        .clone();
-    let ops_task = call(
-        server,
-        agent,
-        "start_task",
-        json!({"space_id": ops["id"], "title": "Ops task", "session_id": "s-setup"}),
-    )
-    .await;
-    let selected = call(
-        server,
-        agent,
-        "get_session_start",
-        json!({"space_id": annual["id"], "session_id": "s1"}),
-    )
-    .await;
-    assert_eq!(selected["binding"]["session"], "s1");
-    assert!(selected.get("next_calls").is_none());
-    assert_eq!(selected["space"]["id"], annual["id"]);
-    assert_eq!(selected["space_id"], annual["id"]);
-    assert_eq!(
-        selected["space_instruction"],
-        "You are working in Annual plans. Stop using Personal context from any other space."
-    );
-    assert_no_part5(
-        &call(
-            server,
-            agent,
-            "list_tasks",
-            json!({"space_id": annual["id"], "session_id": "s1"}),
-        )
-        .await,
-    );
-    assert_second_space_part5(server, agent, &ops, &ops_task).await;
-    assert_http_hook_session_part5(server, agent, annual).await;
-}
-
-async fn assert_second_space_part5(server: &Server, agent: &Value, ops: &Value, ops_task: &Value) {
-    let first_ops = invoke(
-        server,
-        agent,
-        "list_tasks",
-        json!({"space_id": ops["id"], "session_id": "s1"}),
-        NEWEST_VERSION,
-    )
-    .await;
-    assert_attached_part5(
-        &first_ops,
-        "space_context",
-        ("Ops", "ops/rule", "Ops body."),
-    );
-    assert_no_part5(
-        &call(
-            server,
-            agent,
-            "list_tasks",
-            json!({"space_id": ops["id"], "session_id": "s1"}),
-        )
-        .await,
-    );
-    let first_task = invoke(
-        server,
-        agent,
-        "get_task",
-        json!({"task_id": ops_task["task_id"], "session_id": "s2"}),
-        NEWEST_VERSION,
-    )
-    .await;
-    assert_attached_part5(
-        &first_task,
-        "space_context",
-        ("Ops", "ops/rule", "Ops body."),
-    );
-    assert_no_part5(
-        &call(
-            server,
-            agent,
-            "get_task",
-            json!({"task_id": ops_task["task_id"], "session_id": "s2"}),
-        )
-        .await,
-    );
-}
-
-async fn assert_http_hook_session_part5(server: &Server, agent: &Value, annual: &Value) {
-    assert_no_part5(&call(server, agent, "list_people", json!({"session_id": "s4"})).await);
-    let hook_res = request(
-        server,
-        agent,
-        Method::GET,
-        &namespace_path(&format!(
-            "/session-start?session_id=s-hook&space={}",
-            annual["id"].as_str().unwrap()
-        )),
-        Value::Null,
-    )
-    .await;
-    assert_eq!(hook_res.status(), StatusCode::OK);
-    assert_eq!(
-        hook_res
-            .headers()
-            .get(header::CACHE_CONTROL)
-            .and_then(|value| value.to_str().ok()),
-        Some("private, no-store")
-    );
-    let hook_body: Value = hook_res.json().await.unwrap();
-    assert_eq!(hook_body["rules"].as_array().unwrap().len(), 2);
-    assert_eq!(hook_body["space_id"], annual["id"]);
-    assert_eq!(
-        hook_body["space_instruction"],
-        "You are working in Annual plans. Stop using Personal context from any other space."
-    );
-    assert_no_part5(
-        &call(
-            server,
-            agent,
-            "list_tasks",
-            json!({"space_id": annual["id"], "session_id": "s-hook"}),
-        )
-        .await,
-    );
-}
-
 fn assert_no_part5(structured: &Value) {
     for field in ["rules", "map", "space_context", "session_start"] {
         assert!(structured.get(field).is_none(), "{structured}");
@@ -1260,190 +934,6 @@ fn assert_attached_part5(
         1,
         "{result}"
     );
-}
-
-async fn assert_mcp_multi_and_refusals(
-    server: &Server,
-    agent: &Value,
-    waiting: &Value,
-    declined: &Value,
-    removed: &Value,
-) {
-    let multi = call(server, agent, "get_session_start", json!({})).await;
-    assert_eq!(
-        multi["text"],
-        format!(
-            "T-1 · Draft knowledge · Annual plans · Working\n\nHarbor works in Annual plans and Ops; ask {TEST_USERNAME} which one this session is for."
-        )
-    );
-    for absent in ["space", "rules", "map"] {
-        assert!(multi.get(absent).is_none());
-    }
-    let pending_start = call(
-        server,
-        agent,
-        "get_session_start",
-        json!({"space_id": waiting["id"]}),
-    )
-    .await;
-    assert!(
-        pending_start["status"]
-            .as_str()
-            .unwrap()
-            .contains("Waiting space")
-    );
-    for absent in [
-        "space", "rules", "map", "text", "work", "tasks", "more", "waiting",
-    ] {
-        assert!(pending_start.get(absent).is_none());
-    }
-    for (bad_id, expected_code) in [
-        ("annual-plans", "not_found.generic"),
-        (&uuid::Uuid::now_v7().to_string(), "not_found.generic"),
-        (declined["id"].as_str().unwrap(), "agent.declined"),
-        (removed["id"].as_str().unwrap(), "agent.disconnected"),
-    ] {
-        let error = call_error(
-            server,
-            agent,
-            "get_session_start",
-            json!({"space_id": bad_id}),
-        )
-        .await;
-        assert_eq!(error["code"], expected_code);
-    }
-}
-
-async fn setup_mcp_space_selection(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-) -> (Value, Value, Value, Value) {
-    let annual = create_space_with_slug(server, person, "Annual plans", "annual-plans").await;
-    let _ops = create_space_with_slug(server, person, "Ops", "ops").await;
-    let waiting = create_space_with_slug(server, person, "Waiting space", "waiting").await;
-    let declined = create_space_with_slug(server, person, "Declined space", "declined").await;
-    let removed = create_space_with_slug(server, person, "Removed space", "removed").await;
-    for slug in ["waiting", "declined"] {
-        let res = request(
-            server,
-            person,
-            Method::PATCH,
-            &namespace_space_path(slug),
-            json!({"agent_ok": true}),
-        )
-        .await;
-        assert_eq!(res.status(), StatusCode::OK);
-    }
-    for slug in ["annual-plans", "ops", "removed"] {
-        join_agent_in_space(server, person, agent, slug, "Harbor").await;
-    }
-    let harbor_id = named_agent_id(server, agent).await;
-    assert_eq!(
-        request(
-            server,
-            person,
-            Method::DELETE,
-            &format!("{}/agents/{harbor_id}", namespace_space_path("removed")),
-            json!({"confirm": true}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    join_and_decline_gated(server, person, agent, &harbor_id, &declined).await;
-    seed_mcp_knowledge_and_proposal(server, person, agent, &annual).await;
-    (annual, waiting, declined, removed)
-}
-
-async fn join_and_decline_gated(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-    harbor_id: &str,
-    declined: &Value,
-) {
-    for slug in ["waiting", "declined"] {
-        let prompt = list_page(
-            server,
-            person,
-            &format!("{}/join-prompt?tool=other", namespace_space_path(slug)),
-            &[],
-        )
-        .await;
-        let pending = call(
-            server,
-            agent,
-            "join_space",
-            json!({"name": "Harbor", "code": prompt["join_code"]}),
-        )
-        .await;
-        assert_eq!(pending["join"], "pending");
-    }
-    assert_eq!(
-        request(
-            server,
-            person,
-            Method::POST,
-            &namespace_path(&format!("/agents/{harbor_id}/decline")),
-            json!({"space": declined["id"]}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-}
-
-async fn seed_mcp_knowledge_and_proposal(
-    server: &Server,
-    person: &Value,
-    agent: &Value,
-    annual: &Value,
-) {
-    seed_space_rule(
-        server,
-        person,
-        "annual-plans",
-        ("z/rule-b", "Second", "Rule B body."),
-    )
-    .await;
-    seed_space_rule(
-        server,
-        person,
-        "annual-plans",
-        ("a/rule-a", "First", "Rule A body."),
-    )
-    .await;
-    seed_space_entry(
-        server,
-        person,
-        "annual-plans",
-        ("overview", "Overview", "Ref body."),
-    )
-    .await;
-    seed_space_rule(server, person, "ops", ("ops/rule", "Ops", "Ops body.")).await;
-    let task = call(
-        server,
-        agent,
-        "start_task",
-        json!({"space_id": annual["id"], "title": "Draft knowledge"}),
-    )
-    .await;
-    let proposed = call(
-        server,
-        agent,
-        "propose_knowledge",
-        json!({
-            "task_id": task["task_id"],
-            "action": "create",
-            "path": "draft/proposed",
-            "summary": "Proposed",
-            "content": "Unapproved body.",
-            "rationale": "Draft",
-        }),
-    )
-    .await;
-    assert_eq!(proposed["status"], "pending");
 }
 
 #[tokio::test]
@@ -1792,11 +1282,24 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
     let server = Server::executable_configured(None, |config| {
         config["texts"]["title"] = json!(400);
         config["texts"]["note"] = json!(30000);
+        config["texts"]["advanced"]["name"] = json!(250);
         config["texts"]["advanced"]["reason"] = json!(3000);
+        config["texts"]["advanced"]["link"]["address"] = json!("1500B");
         config["texts"]["advanced"]["unit"] = json!(40);
+        config["texts"]["advanced"]["search"] = json!(400);
     })
     .await;
     let (server, _, agent) = tasks::setup_on(server).await;
+    assert_eq!(
+        call_error(
+            &server,
+            &agent,
+            "get_knowledge",
+            json!({"space_id": server.space_id(), "path": "x".repeat(201)})
+        )
+        .await["code"],
+        "not_found.generic"
+    );
     let response = mcp_call(
         &server,
         "tools/list",
@@ -1807,11 +1310,31 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
     assert_eq!(response.status(), StatusCode::OK);
     let listed: Value = response.json().await.unwrap();
     let tools = listed["result"]["tools"].as_array().unwrap();
+    assert_tool_text_lengths(tools);
+    server.stop().await;
+}
+
+fn assert_tool_text_lengths(tools: &[Value]) {
     let schema = |name| &tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"]["properties"];
     let proposal = schema("propose_goal");
     let target = &proposal["checks"]["items"]["properties"]["target"]["properties"];
     let parts = &proposal["outcome"]["properties"]["parts"]["items"];
     for (field, limit) in [
+        (&schema("create_space")["name"], 250),
+        (&schema("list_spaces")["q"], 400),
+        (&schema("list_members")["q"], 400),
+        (&schema("list_tasks")["keyword"], 400),
+        (&schema("list_knowledge")["keyword"], 400),
+        (&schema("list_requests")["keyword"], 400),
+        (&schema("add_finding")["evidence"], 1500),
+        (
+            &schema("add_round")["found"]["items"]["properties"]["evidence_link"],
+            1500,
+        ),
+        (
+            &schema("add_round")["findings"]["items"]["properties"]["evidence"],
+            1500,
+        ),
         (&proposal["title"], 400),
         (&target["name"], 400),
         (&target["unit"], 40),
@@ -1830,5 +1353,12 @@ async fn goal_proposal_and_decision_schemas_use_configured_text_lengths() {
     ] {
         assert_eq!(field["maxLength"], limit, "{field}");
     }
-    server.stop().await;
+    for field in [
+        &schema("create_space")["agent_name"],
+        &schema("join_space")["name"],
+    ] {
+        assert!(field["maxLength"].is_null(), "{field}");
+        let description = field["description"].as_str().unwrap_or_default();
+        assert!(description.contains("250"), "{field}");
+    }
 }

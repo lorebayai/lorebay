@@ -1,4 +1,4 @@
-use chrono::{DateTime, FixedOffset};
+use chrono::{DateTime, FixedOffset, Utc};
 use jiff::tz::TimeZone;
 use typed_builder::TypedBuilder;
 
@@ -26,18 +26,31 @@ pub(super) fn chapters(
     rows: &[space_goal_period::Model],
     terms: &space_goal_terms::Model,
     owner_zone: &str,
+    (now, standing_first): (DateTime<Utc>, Option<i64>),
 ) -> Result<Vec<Chapter>, GoalError> {
     let mut chapters: Vec<Chapter> = Vec::new();
     let (mut start, mut after) = (0, None);
     let mut previous_finish = None;
     for (index, row) in rows.iter().enumerate() {
-        if !matches!(row.outcome.as_deref(), Some("closed" | "missing" | "ended")) {
+        let standing = standing_first.is_some_and(|first| row.number >= first);
+        if standing && row.outcome.as_deref() != Some("ended") && row.due_at > now {
             continue;
         }
-        let Some(end) = row.ended_at else {
+        if !standing && !matches!(row.outcome.as_deref(), Some("closed" | "missing" | "ended")) {
+            continue;
+        }
+        let Some(end) = (if standing {
+            Some(
+                row.ended_at
+                    .filter(|_| row.outcome.as_deref() == Some("ended"))
+                    .map_or(row.due_at, |end| row.due_at.min(end)),
+            )
+        } else {
+            row.ended_at
+        }) else {
             continue;
         };
-        if after == Some(end) {
+        if after.is_some_and(|after| end <= after) {
             if let Some(chapter) = chapters.last_mut() {
                 chapter.periods.extend_from_slice(&rows[start..=index]);
             }
@@ -91,5 +104,8 @@ fn next_period(
     next.zone = owner_zone.into();
     next.outcome = None;
     next.ended_at = None;
+    next.tasks_done = None;
+    next.tasks_failed = None;
+    next.tasks_open = None;
     Ok(next)
 }

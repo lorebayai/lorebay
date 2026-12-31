@@ -21,6 +21,7 @@ use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::require_stored_id;
+use crate::domain::suggestions::read_back_goal_suggestions;
 use crate::domain::task_input::validate_one_line;
 use crate::domain::task_links::tasks_by_reference;
 use crate::domain::task_result_sections::DecisionInput;
@@ -40,6 +41,7 @@ use crate::{
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum PursuerAction {
+    Blocks,
     Plan,
     Rounds,
     Updates,
@@ -48,6 +50,7 @@ pub(super) enum PursuerAction {
 impl PursuerAction {
     const fn kind(self) -> &'static str {
         match self {
+            Self::Blocks => "blocks",
             Self::Plan => "plan",
             Self::Rounds => "rounds",
             Self::Updates => "updates",
@@ -69,6 +72,15 @@ pub async fn add_round(
     target: PursuitTarget<'_>,
     input: NewRound,
 ) -> Result<RecordedRound, GoalError> {
+    if !input.read_backs.is_empty()
+        && !write
+            .state()
+            .settings()
+            .released
+            .contains(crate::SUGGESTIONS_SURFACE)
+    {
+        return Err(Box::new(crate::SuggestionError::Unsupported).into());
+    }
     let (space, row) = enter(write, caller, target, WriteOperation::AddRound).await?;
     require_state(write, &row).await?;
     let pursuit = require_pursuer(write, caller, (&row, PursuerAction::Rounds)).await?;
@@ -87,6 +99,7 @@ pub async fn add_round(
     )?;
     let used_results = resolve_used(write, (&row, &space.space), &input.used).await?;
     let now = health::now(write)?;
+    apply_round_read_backs(write, caller, &row, input.read_backs, now).await?;
     let decisions = take(&mut cleaned.decisions);
     let round = insert_round(write, caller, (&row, &pursuit.row, number), cleaned, now).await?;
     mark_used_results(write, pursuit.row.agent_id, &used_results, now).await?;
@@ -95,27 +108,13 @@ pub async fn add_round(
         record_findings(write, (caller, &space), goal, round.id, input.findings).await?;
     insert_decisions(write, &row, round.id, decisions).await?;
     // Refresh once after both inputs so one round emits only one crossing line.
-    let updated = match input.spend {
-        Some(spend) => {
-            super::spend::record(
-                write,
-                caller,
-                (&row, synced.columns),
-                spend,
-                super::spend::SpendSource::Round(round.id),
-            )
-            .await?
-            .1
-        }
-        None => match synced.columns {
-            Some(columns) => {
-                let (facts, active) = columns.apply(&row);
-                super::pursuit::apply_health(write, (&row, active, &facts), Some(&pursuit.row), now)
-                    .await?
-            }
-            None => update_goal(write, &row, Some(&pursuit.row), now).await?,
-        },
-    };
+    let updated = apply_round_health(
+        write,
+        caller,
+        (&row, &pursuit, round.id, synced.columns, now),
+        input.spend,
+    )
+    .await?;
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
     let at = (write.transaction(), write.state());
     let rendered = recorded_many(at, caller, updated, &space, findings).await?;
@@ -124,6 +123,55 @@ pub async fn add_round(
         number: round.number,
         findings: rendered,
     })
+}
+
+async fn apply_round_health(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, pursuit, round_id, columns, now): (
+        &space_goal::Model,
+        &Pursuit,
+        Uuid,
+        Option<super::confirmation::ConfirmationColumns>,
+        DateTime<Utc>,
+    ),
+    spend: Option<super::spend::SpendInput>,
+) -> Result<space_goal::Model, GoalError> {
+    match spend {
+        Some(spend) => Ok(super::spend::record(
+            write,
+            caller,
+            (row, columns),
+            spend,
+            super::spend::SpendSource::Round(round_id),
+        )
+        .await?
+        .1),
+        None => match columns {
+            Some(delta) => {
+                let (facts, active) = delta.apply(row);
+                super::pursuit::apply_health(write, (row, active, &facts), Some(&pursuit.row), now)
+                    .await
+            }
+            None => update_goal(write, row, Some(&pursuit.row), now).await,
+        },
+    }
+}
+
+async fn apply_round_read_backs(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    row: &space_goal::Model,
+    read_backs: Vec<super::NewRoundReadBack>,
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    if read_backs.is_empty() {
+        return Ok(());
+    }
+    read_back_goal_suggestions(write, caller, row, read_backs, now.fixed_offset())
+        .await
+        .map_err(Box::new)?;
+    Ok(())
 }
 
 /// Reads a recorded round with its findings as they stand, as a repeated write answers.
@@ -205,7 +253,7 @@ fn clean_round(
     let plan_read_back = clean_read_back(plan_read_back, &mut sanitizer, limits.note)?;
     let mut total_chars = headline.chars().count() + char_len(plan_read_back.as_deref());
     let decisions = clean_decisions(decisions, &mut total_chars, &mut sanitizer)?;
-    let found = clean_found(found, &mut total_chars, &mut sanitizer)?;
+    let found = clean_found(found, &mut total_chars, &mut sanitizer, limits.link_address)?;
     if total_chars > limits.note {
         let to_num = |value: usize| MessageValue::Number(i64::try_from(value).unwrap_or(i64::MAX));
         return Err(invalid(
@@ -319,6 +367,7 @@ fn clean_found(
     items: Vec<NewRoundFound>,
     total_chars: &mut usize,
     sanitizer: &mut TextSanitizer,
+    link_limit: usize,
 ) -> Result<Vec<NewRoundFound>, GoalError> {
     let mut cleaned = Vec::with_capacity(items.len());
     for (idx, item) in items.into_iter().enumerate() {
@@ -326,9 +375,16 @@ fn clean_found(
         let evidence_link = item
             .evidence_link
             .map(|link| {
-                LinkAddress::try_from(link)
-                    .map(String::from)
-                    .map_err(|error| invalid(format!("found.{idx}.evidence_link"), error.message()))
+                let field = format!("found.{idx}.evidence_link");
+                let parsed = LinkAddress::try_from(link)
+                    .map_err(|error| invalid(field.clone(), error.message()))?;
+                crate::check_bytes(parsed.as_str(), link_limit).map_err(|over| {
+                    invalid(
+                        field,
+                        super::super::AgentFileTextError::TooManyBytes(over).message(),
+                    )
+                })?;
+                Ok::<_, GoalError>(String::from(parsed))
             })
             .transpose()?;
         *total_chars += words.chars().count() + char_len(evidence_link.as_deref());
@@ -542,7 +598,7 @@ async fn record_findings(
     if items.is_empty() {
         return Ok((Vec::new(), super::confirmation::Synced::default()));
     }
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(write.transaction())
         .build()

@@ -11,3 +11,4 @@ Its states, in [the wireframes](wireframes.md):
 - [Phone, the end of a batch](wireframes.md#phone-the-end-of-a-batch)
 - [Decided proposal](wireframes.md#decided-proposal)
 - [Erased proposal](wireframes.md#erased-proposal)
+- [Withdrawn batch with a recorded decline](wireframes.md#withdrawn-batch-with-a-recorded-decline)

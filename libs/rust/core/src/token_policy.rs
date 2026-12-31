@@ -8,7 +8,7 @@ use crate::decode_task_id;
 use crate::domain::stored::stored_id;
 use crate::repository::{
     AgentFileRepository, GoalRepository, KnowledgeProposalRepository, KnowledgeRepository,
-    PersonRequestRepository, SpaceRepository, TaskRepository,
+    MemberSuggestionRepository, PersonRequestRepository, SpaceRepository, TaskRepository,
 };
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerPolicy, Refusal, RefusalKind,
@@ -77,6 +77,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         WriteOperation::AddAccountEvent
         | WriteOperation::AddExportContents
         | WriteOperation::AddFileTexts
+        | WriteOperation::AddGoalPeriods
         | WriteOperation::AddHomeOpen
         | WriteOperation::AddMember
         | WriteOperation::AddPerson
@@ -151,6 +152,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent
         | WriteOperation::ProposePersonalContext
+        | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::RecordStepUpOpener
         | WriteOperation::RefuseAgentFile
@@ -166,7 +168,9 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::RevokeExports
         | WriteOperation::RotateJoinCode
         | WriteOperation::SetPersonalContext => return Err(token.control()),
-        WriteOperation::AcceptTask
+        WriteOperation::AcceptGoal
+        | WriteOperation::AcceptTask
+        | WriteOperation::AckGoal
         | WriteOperation::AddCheckpoint
         | WriteOperation::AddComment
         | WriteOperation::AddFinding
@@ -174,6 +178,8 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::AddPin
         | WriteOperation::AddRound
         | WriteOperation::AddSpendReport
+        | WriteOperation::AddressSuggestion
+        | WriteOperation::AnswerGoal
         | WriteOperation::AnswerRequest
         | WriteOperation::ApproveGoal
         | WriteOperation::ApprovePersonRequest
@@ -181,7 +187,9 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::AskApproval
         | WriteOperation::AskQuestion
         | WriteOperation::AskSponsor
+        | WriteOperation::AttachKnowledge
         | WriteOperation::BindGoal
+        | WriteOperation::BlockGoal
         | WriteOperation::CancelTask
         | WriteOperation::ChangeGoal
         | WriteOperation::ChangeGoalGates
@@ -190,10 +198,12 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::ChangeTask
         | WriteOperation::ClaimTask
         | WriteOperation::ConfirmGoal
+        | WriteOperation::CorrectSuggestion
         | WriteOperation::CreateKnowledgeEntry
         | WriteOperation::CreateTask
         | WriteOperation::DeclineGoal
         | WriteOperation::DeclineRequest
+        | WriteOperation::DeclineSuggestion
         | WriteOperation::DeclineTask
         | WriteOperation::DeleteComment
         | WriteOperation::DeleteKnowledgeEntry
@@ -202,8 +212,10 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::DropGoal
         | WriteOperation::EditComment
         | WriteOperation::FinishTask
+        | WriteOperation::HandOffRequest
         | WriteOperation::JoinGoal
         | WriteOperation::LinkFile
+        | WriteOperation::MakeGoalStanding
         | WriteOperation::MarkInboxRead
         | WriteOperation::MarkRequestOpened
         | WriteOperation::MarkSeen
@@ -212,16 +224,20 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::NotMeRequest
         | WriteOperation::NotMeTask
         | WriteOperation::NotYetGoal
+        | WriteOperation::OfferGoal
         | WriteOperation::PassPersonRequest
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::PursueGoal
+        | WriteOperation::ReadBackSuggestion
         | WriteOperation::RecordRequestPickup
         | WriteOperation::RecordKnowledgeReads
+        | WriteOperation::RecordSuggestionPickup
         | WriteOperation::RejectPersonRequest
         | WriteOperation::ReleaseGoal
         | WriteOperation::RemovePin
         | WriteOperation::ReopenGoal
+        | WriteOperation::ReportFile
         | WriteOperation::RestoreFile
         | WriteOperation::ReturnTask
         | WriteOperation::ReviewDateKnowledge
@@ -233,10 +249,14 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::SetGoal
         | WriteOperation::StartTask
         | WriteOperation::SubmitPersonRequest
+        | WriteOperation::SuggestGoal
+        | WriteOperation::SuggestTask
         | WriteOperation::UpToDateKnowledge
         | WriteOperation::VerifyTask
         | WriteOperation::WithdrawPersonRequest
-        | WriteOperation::WithdrawRequest => false,
+        | WriteOperation::WithdrawReport
+        | WriteOperation::WithdrawRequest
+        | WriteOperation::WithdrawSuggestion => false,
         WriteOperation::CreateSpace | WriteOperation::JoinSpace => true,
     };
     if token.can == TokenGrant::Read {
@@ -377,6 +397,7 @@ async fn object_spaces(
         TargetKind::KnowledgeEntry,
         TargetKind::KnowledgeProposal,
         TargetKind::Request,
+        TargetKind::Suggestion,
         TargetKind::Task,
     ] {
         let ids: Vec<_> = calls
@@ -456,6 +477,14 @@ async fn target_rows(
             .await?
             .into_iter()
             .map(|r| (r.id, r.tenant_id, r.space_id))
+            .collect(),
+        TargetKind::Suggestion => MemberSuggestionRepository::builder()
+            .connection(tx)
+            .build()
+            .by_ids(ids)
+            .await?
+            .into_iter()
+            .map(|r| (r.id, r.tenant_id, Some(r.space_id)))
             .collect(),
         TargetKind::Task => TaskRepository::builder()
             .connection(tx)

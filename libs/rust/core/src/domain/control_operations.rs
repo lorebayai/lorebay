@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use super::agent_members::renew_join_code;
 use super::agent_only;
-use super::change_reading::{ChangeReading, change_holds, closing};
+use super::change_reading::{ChangeReading, ReadingLine, change_holds, check_read, closing};
 use super::control_agents::RemoveAgent;
 use super::control_files::DeleteFile;
 use super::control_members::{LeaveSpace, MemberChange};
@@ -31,8 +31,8 @@ use super::space_access::{
 use super::space_archive::ArchiveControl;
 use super::space_layout::require_lead;
 use super::spaces::{
-    CHANGE_ROLES, SpaceAdders, SpaceChangeArguments, SpaceChanges, SpaceError, SpaceVisibility,
-    apply_space_changes, lock_space, planned_change,
+    CHANGE_ROLES, SpaceAdders, SpaceChangeArguments, SpaceChanges, SpaceError, SpaceInputError,
+    SpaceVisibility, apply_space_changes, lock_space, planned_change,
 };
 use super::stored::stored_id;
 use crate::entity::{space, space_person_request};
@@ -43,7 +43,7 @@ use crate::repository::{
 use crate::{
     ActorChannel, CallContext, CallTarget, Caller, CallerError, LibrarySettings, LibraryState,
     PersonAddVia, PersonRequestEntry, RoleChange, TenantKind, TextSanitizer, Write, WriteOperation,
-    WriteSubject, space_of_target,
+    WriteSubject, check_changed, space_of_target,
 };
 
 /// An operation an agent only asks for, which its person's approval makes.
@@ -154,7 +154,8 @@ pub trait ControlOperation: Send + Sync {
 
     /// What approving would do now; none keeps the words stored at the ask. `viewer` is who would
     /// approve, or the person reading a change with no space. Asked only of a change `check` finds
-    /// ready, and takes no locks.
+    /// ready, and takes no locks. Approving asks again, and is refused when the change does more
+    /// than the approver read.
     fn reading<'a>(
         &'a self,
         _write: &'a Write<'_>,
@@ -289,10 +290,10 @@ impl ControlOperation for ChangeSpace {
 
     fn resolve<'a>(
         &'a self,
-        _write: &'a Write<'_>,
+        write: &'a Write<'_>,
         ask: ResolveAsk<'a>,
     ) -> BoxFuture<'a, Result<ResolvedAsk, PersonRequestError>> {
-        ready(resolve_space_change(ask)).boxed()
+        resolve_space_change(write, ask).boxed()
     }
 
     fn reading<'a>(
@@ -340,8 +341,11 @@ impl ControlOperation for ChangeSpace {
     }
 }
 
-fn resolve_space_change(ask: ResolveAsk<'_>) -> Result<ResolvedAsk, PersonRequestError> {
-    let mut arguments: SpaceChangeArguments = parse(ask.arguments)?;
+async fn resolve_space_change(
+    write: &Write<'_>,
+    ask: ResolveAsk<'_>,
+) -> Result<ResolvedAsk, PersonRequestError> {
+    let mut arguments: SpaceChangeArguments = parse(ask.arguments.clone())?;
     let mut removed = TextSanitizer::new();
     if let Some(name) = &mut arguments.name {
         removed.clean(name, "the new name");
@@ -353,6 +357,22 @@ fn resolve_space_change(ask: ResolveAsk<'_>) -> Result<ResolvedAsk, PersonReques
     changes
         .refuse_in_namespace(ask.tenant_kind)
         .map_err(SpaceError::from)?;
+    let space_id = ask.space()?;
+    let space = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let texts = &write.state().settings().core.texts;
+    if let Some(name) = &arguments.name {
+        check_changed(name, Some(&space.name), texts.name)
+            .map_err(|over| SpaceError::from(SpaceInputError::TooManyChars("name", over)))?;
+    }
+    if let Some(Some(about)) = &arguments.about {
+        check_changed(about, space.about.as_deref(), texts.about)
+            .map_err(|over| SpaceError::from(SpaceInputError::TooManyChars("about", over)))?;
+    }
     Ok(ResolvedAsk::builder()
         .prompt(change_space_prompt(ask.space_name))
         .values(space_preview(&arguments))
@@ -623,6 +643,7 @@ pub(super) fn prepare_change<'a>(
     write: &'a Write<'_>,
     caller: &'a Caller,
     row: &'a space_person_request::Model,
+    read: Option<&'a str>,
 ) -> BoxFuture<'a, Result<Prepared, PersonRequestError>> {
     async move {
         let Some(control) = of(write.state().settings(), row)? else {
@@ -635,10 +656,8 @@ pub(super) fn prepare_change<'a>(
         control
             .target_rights(write, &approver, space.as_deref(), &arguments)
             .await?;
-        let subject = match control
-            .check(write.transaction(), &ControlRequest::from(row))
-            .await?
-        {
+        let request = ControlRequest::from(row);
+        let subject = match control.check(write.transaction(), &request).await? {
             Verdict::Ready(subject) => subject,
             Verdict::Refused(refusal) => return Err(refusal),
             unneeded => {
@@ -655,8 +674,9 @@ pub(super) fn prepare_change<'a>(
                 subject.as_ref().map(OwnSubject::subject),
             )
             .await??;
+        check_read((control.as_ref(), write), &approver, &request, read).await?;
         control
-            .require_fresh_sign_in(write, &approver, &ControlRequest::from(row))
+            .require_fresh_sign_in(write, &approver, &request)
             .await?;
         Ok(Prepared::Change(control, Box::new(approver)))
     }
@@ -683,7 +703,7 @@ pub(super) fn make_change<'a>(
     .boxed()
 }
 
-async fn lock_in_space(
+pub(super) async fn lock_in_space(
     write: &Write<'_>,
     caller: &Caller,
     observed: &ControlRequest,
@@ -776,13 +796,11 @@ async fn settings_reading(
         .into_iter()
         .zip(space_preview(&asked))
         .map(|(held, asked)| {
-            ApprovalValue::builder()
-                .name(asked.name)
-                .value(format!("{} → {}", held.value, asked.value))
-                .build()
+            ReadingLine::stated(asked.name, format!("{} → {}", held.value, asked.value))
         })
         .collect();
-    lines.extend(reach_line(&held, &asked, &space)?);
+    let reach = reach_line(&held, &asked, &space)?;
+    lines.extend(reach.map(|line| ReadingLine::stated(line.name, line.value)));
     Ok(Some(
         ChangeReading::builder()
             .action(change_space_prompt(&space.name))

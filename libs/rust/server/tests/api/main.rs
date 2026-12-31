@@ -32,8 +32,10 @@ mod home;
 mod host_accounts;
 mod join_prompts;
 mod languages;
+mod large_bodies;
 mod namespaces;
 mod notifications;
+mod operator;
 mod org_directory;
 mod personal_tokens;
 mod reference_host;
@@ -49,6 +51,7 @@ mod sign_in_cleanup;
 mod sign_up_links;
 mod task_list_prompt;
 mod web_proxy;
+mod web_task_list;
 mod writes;
 
 #[tokio::test]

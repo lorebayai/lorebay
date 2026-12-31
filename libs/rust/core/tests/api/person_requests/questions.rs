@@ -1064,18 +1064,19 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
     let error = answer(fixture, &holder, id, json!({"option":option,"hold":true}))
         .await
         .unwrap_err();
-    assert_eq!(error.code(), "validation.failed");
+    assert_eq!(error.code(), "request.held_changed");
     let scope = lorebay_core::SpaceHoldScope::Tenant;
     hold_for_review(&fixture.state, &holder.tenant_id, scope).await?;
+    let hold_id = held.request.details.hold.as_ref().unwrap().id.clone();
     assert_eq!(
-        answer(fixture, &holder, id, json!({"undo":true}))
+        answer(fixture, &holder, id, json!({"undo":true,"held":hold_id}))
             .await
             .unwrap_err()
             .code(),
         "space.held"
     );
     lorebay_core::change_space_hold(&fixture.state, &holder.tenant_id, scope, None).await?;
-    let undone = answer(fixture, &holder, id, json!({"undo":true})).await?;
+    let undone = answer(fixture, &holder, id, json!({"undo":true,"held":hold_id})).await?;
     assert_eq!(
         undone.request.details.hold.as_ref().unwrap().state,
         "taken_back"
@@ -1088,12 +1089,13 @@ async fn held_picks(fixture: &Fixture) -> anyhow::Result<()> {
             .as_str(),
         "waiting"
     );
-    answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    let reheld = answer(fixture, &holder, id, json!({"option":option,"hold":true})).await?;
+    let held_id = reheld.request.details.hold.as_ref().unwrap().id.clone();
     let beaten = answer(
         fixture,
         &fixture.person,
         id,
-        json!({"text":"Immediate choice"}),
+        json!({"text":"Immediate choice","held":held_id}),
     )
     .await?;
     assert_eq!(
@@ -1676,8 +1678,9 @@ async fn task_waits_for_last_blocker(fixture: &Fixture) -> anyhow::Result<()> {
     let words = serde_json::to_value(first.request.details.words.as_ref().unwrap())?;
     let id = &first.request.details.id;
     let pick = json!({"option":words["options"][0]["id"],"hold":true});
-    answer(fixture, &holder, id, pick.clone()).await?;
-    answer(fixture, &holder, id, json!({"undo":true})).await?;
+    let picked = answer(fixture, &holder, id, pick.clone()).await?;
+    let hold_id = picked.request.details.hold.as_ref().unwrap().id.clone();
+    answer(fixture, &holder, id, json!({"undo":true,"held":hold_id})).await?;
     let skewed = fixture.state_with(Gates {
         clock: Some(Arc::new(StepClock::at(
             (Utc::now() + Duration::minutes(1)).into(),
@@ -2053,4 +2056,62 @@ async fn assert_pickup_with_due_sibling_pick(fixture: &Fixture) {
         .unwrap();
 
     assert!(pickup.is_some());
+}
+
+#[tokio::test]
+async fn withdrawn_request_stays_under_resolved_only_for_waited_on_person() {
+    with_sqlite(async |fixture, _| withdrawn_under_resolved(fixture).await.unwrap()).await;
+    with_postgres(async |fixture| withdrawn_under_resolved(fixture).await.unwrap()).await;
+}
+
+async fn withdrawn_under_resolved(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    let bob = person(fixture, "bob").await?;
+    member(fixture, "bob", SpaceRole::Contributor).await?;
+    let task = fixture.task("Check invoice").await;
+    let asked = question(
+        fixture,
+        &fixture.agent,
+        &bob,
+        json!({"question":"Use net 30?", "task_id":task.task_id}),
+    )
+    .await?;
+    let agent_id = fixture.agent.agent_id().unwrap().to_string();
+    remove_agent(&fixture.state, &fixture.person, SPACE, &agent_id, true).await?;
+
+    let for_bob = list_waiting_requests(
+        &fixture.state,
+        &bob,
+        PageOptions::new(None, None, PageSizes::default())?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    let resolved = for_bob.resolved.unwrap_or_default();
+    let row = resolved
+        .iter()
+        .find(|item| item.request.id == asked.request.details.id)
+        .context("withdrawn request should stay under Resolved for bob")?;
+    assert_eq!(row.request.status, PersonRequestStatus::Withdrawn);
+    assert!(row.decided_by.is_none());
+    assert!(row.request.decisions.is_empty());
+    assert!(row.request.reason.is_some());
+    assert_eq!(for_bob.resolved_today_count, Some(0));
+
+    let for_other = list_waiting_requests(
+        &fixture.state,
+        &fixture.person,
+        PageOptions::new(None, None, PageSizes::default())?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    assert!(
+        for_other
+            .resolved
+            .unwrap_or_default()
+            .iter()
+            .all(|item| item.request.id != asked.request.details.id)
+    );
+    Ok(())
 }

@@ -23,7 +23,7 @@ import { notFound, redirect } from "next/navigation";
 
 import { getLink } from "../../api/keys";
 import { isReleased } from "../../capabilities";
-import { fileVersionParam, getSpaceFile } from "../../api/files";
+import { fileSelection, fileVersionParam, getSpaceFile } from "../../api/files";
 import {
   getFile,
   getGoal,
@@ -168,7 +168,12 @@ function numberParam(query: URLSearchParams, name: string): number | undefined {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
-function noticeFileVersion(query: URLSearchParams) {
+function noticeFileVersion(query: URLSearchParams, comparable = false) {
+  if (comparable) {
+    const selection = fileSelection(query);
+    if (!selection) notFound();
+    return selection.v;
+  }
   const parsed = fileVersionParam(query);
   if (!parsed?.success) notFound();
   return parsed.data;
@@ -414,12 +419,19 @@ async function shortNotice(
     joinOfferLinks.has(id) &&
     (isReleased("namespace_page", released) ||
       isReleased("space_pages", released));
+  const selectors =
+    id === "file_link"
+      ? fileSelection(query)
+      : {
+          v: numberParam(query, "v"),
+          r: numberParam(query, "r"),
+          compare: query.get("compare") ?? undefined,
+        };
+  if (!selectors) notFound();
   const link = await call(getLink, {
     namespace: namespace.id,
     token,
-    v: id === "file_link" ? noticeFileVersion(query) : numberParam(query, "v"),
-    r: numberParam(query, "r"),
-    compare: query.get("compare") ?? undefined,
+    ...selectors,
     expect: shortLinkLetters[id],
     offer_join: canJoin ? true : undefined,
   });
@@ -534,7 +546,7 @@ async function readScopedNotice(
       if (!path) notFound();
       const result = await readFileVersion(
         (v) => call(getSpaceFile, { ...scope, file: path, v }),
-        noticeFileVersion(query),
+        noticeFileVersion(query, true),
       );
       return fileNotice(result, read.name);
     }
@@ -680,7 +692,7 @@ export default async function LinkNoticePage() {
   if (["file", "goal_check_file"].includes(match.id)) {
     const viewer = await requireViewer(address);
     await gate(match.id);
-    noticeFileVersion(parsed.searchParams);
+    noticeFileVersion(parsed.searchParams, match.id === "file");
     const { namespace, readAt } = await readFileNoticeFrame(frame);
     const pathname = parsed.pathname;
     const search = parsed.search;
@@ -774,10 +786,27 @@ export default async function LinkNoticePage() {
             error instanceof WebApiError &&
             (error.status === 404 || error.status === 403)
           ) {
+            const returnUrl = new URL(
+              parsed.pathname + parsed.search,
+              host.bases.web,
+            );
+            returnUrl.searchParams.delete("resume");
+            const safeNext = returnUrl.pathname + returnUrl.search;
+            const changeAccountUrl = webAddress(
+              host.bases,
+              routePath("sign_in"),
+            );
+            changeAccountUrl.searchParams.set("next", safeNext);
             return {
               kind: "rule_step_up_lost" as const,
               viewerId: viewer.userId,
               token: match.params.token,
+              webBase: host.bases.web,
+              changeAccountHref: changeAccountUrl.href,
+              homeHref: routeIsVisible({ released }, "home")
+                ? webAddress(host.bases, routePath("home")).href
+                : undefined,
+              startHref: webAddress(host.bases, routePath("start")).href,
             };
           }
           throw error;
@@ -785,11 +814,17 @@ export default async function LinkNoticePage() {
         if (ruleStepUp?.kind === "redirect") redirect(ruleStepUp.href);
         if (
           ruleStepUp &&
-          (ruleStepUp.kind === "goal" || ruleStepUp.changes.length > 0)
+          (ruleStepUp.kind === "goal" ||
+            ruleStepUp.kind === "goal-change" ||
+            ruleStepUp.kind === "goal-proposal" ||
+            ruleStepUp.changes.length > 0)
         ) {
           const isOpenStepUp =
             ruleStepUp.status === "pending" &&
             (ruleStepUp.kind === "goal" ||
+              ((ruleStepUp.kind === "goal-change" ||
+                ruleStepUp.kind === "goal-proposal") &&
+                !ruleStepUp.readOnly) ||
               ruleStepUp.changes.some((item) => item.kind === "open"));
           const normalHref =
             resumed && !isOpenStepUp
@@ -891,39 +926,52 @@ export default async function LinkNoticePage() {
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
+            changeAccountHref={page.value.changeAccountHref}
+            homeHref={page.value.homeHref}
+            startHref={page.value.startHref}
+            webBase={page.value.webBase}
           />
         </Messages>
       </StandaloneNoticeClient>
     );
   }
   if (page.value.kind === "rule_step_up") {
-    return (
+    const isFramedRule = frame === "shell" && page.value.model.kind === "rule";
+    const stepUp = (
+      <Messages
+        areas={[
+          "ui.diffView",
+          "ui.goals",
+          "web.requests",
+          "web.requestReview",
+          "web.knowledge",
+          "web.requestStepUp",
+          "web.stepUp",
+          "web.goalStepUp",
+        ]}
+      >
+        {isFramedRule && (
+          <DrawnNamespace id={page.value.model.namespaceId} address={address} />
+        )}
+        <RequestStepUpClient
+          initial={page.value.model}
+          webBase={page.value.webBase}
+          viewerId={page.value.viewerId}
+          normalHref={page.value.normalHref}
+        />
+      </Messages>
+    );
+    return !isFramedRule ? (
       <StandaloneNoticeClient
         webBase={page.value.webBase}
         reader={page.value.viewerId}
         returnPath={address}
         reloadOnRestore
       >
-        <Messages
-          areas={[
-            "ui.diffView",
-            "ui.goals",
-            "web.requests",
-            "web.requestReview",
-            "web.knowledge",
-            "web.requestStepUp",
-            "web.stepUp",
-            "web.goalStepUp",
-          ]}
-        >
-          <RequestStepUpClient
-            initial={page.value.model}
-            webBase={page.value.webBase}
-            viewerId={page.value.viewerId}
-            normalHref={page.value.normalHref}
-          />
-        </Messages>
+        {stepUp}
       </StandaloneNoticeClient>
+    ) : (
+      stepUp
     );
   }
   if (page.value.kind === "switch_namespace") {
@@ -931,21 +979,22 @@ export default async function LinkNoticePage() {
   }
   if (page.value.kind === "join") {
     const { viewerId, join } = page.value;
+    const isFramedJoin = frame === "shell" && match.id !== "request_link";
     const offer = (
       <Messages areas={["spaces", "ui.files"]}>
-        {frame === "shell" && (
+        {isFramedJoin && (
           <DrawnNamespace id={join.namespace} address={address} />
         )}
         <JoinSpaceClient
           namespace={join.namespace}
           space={join.space}
           linked
-          frame={frame}
-          reload={frame === "shell"}
+          frame={isFramedJoin ? "shell" : "standalone"}
+          reload={isFramedJoin}
         />
       </Messages>
     );
-    return frame === "standalone" ? (
+    return !isFramedJoin ? (
       <StandaloneNoticeClient
         webBase={host.bases.web}
         reader={viewerId}

@@ -97,6 +97,10 @@ pub enum PinError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{}", self.message().english())]
+    EntryRemoved,
+    #[error("{}", self.message().english())]
+    InOpenProposal { name: String },
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
@@ -125,6 +129,12 @@ impl PinError {
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
+            Self::EntryRemoved => message!(messages, "knowledge-entry-removed"),
+            Self::InOpenProposal { name } => message!(
+                messages,
+                "pin-in-open-proposal",
+                name = Value::Text(name.clone())
+            ),
             Self::InvalidCursor => message!(messages, "core-validation-failed-cursor"),
             Self::InvalidLimit(error) => {
                 let largest = Value::Count(error.largest.into());
@@ -160,6 +170,6 @@ pub(super) async fn remove_entry_pins(
     entry: &space_knowledge::Model,
 ) -> Result<(), DbErr> {
     PinRepository(tx)
-        .delete_for_entry(entry.space_id, entry.id)
+        .delete_for_entry((entry.tenant_id, entry.space_id), entry.id)
         .await
 }

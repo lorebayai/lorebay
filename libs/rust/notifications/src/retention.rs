@@ -6,7 +6,9 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_auth::remove_applied_previous_account_addresses;
+use lorebay_auth::{
+    DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH, remove_applied_previous_account_addresses,
+};
 use lorebay_core::{LibraryState, LiveBus};
 use lorebay_database::{RetentionRule, WriteError};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
@@ -17,7 +19,6 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::INBOX_KIND;
-use crate::NotificationHistory;
 use crate::code_allocation::lock_counted_accounts;
 use crate::generation::{GenerationState, remove_retired, retired_generation};
 use crate::pipeline::{BusPublish, publish};
@@ -27,6 +28,7 @@ use crate::repository::notification_code_length::NotificationCodeLengthRows;
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_generation::NotificationGenerationRows;
 use crate::repository::notification_read::NotificationReadRows;
+use crate::{EmailSettings, NotificationHistory};
 
 /// The library lease for notification retention.
 pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
@@ -35,11 +37,25 @@ pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
 pub struct NotificationRetentionJob {
     bus: Arc<dyn LiveBus>,
     clock: Arc<dyn Clock>,
+    batches: Batches,
 }
 
 impl NotificationRetentionJob {
     pub fn new(bus: Arc<dyn LiveBus>, clock: Arc<dyn Clock>) -> Self {
-        Self { bus, clock }
+        Self {
+            bus,
+            clock,
+            batches: Batches::default(),
+        }
+    }
+
+    /// Sets how many notifications and previous email addresses one clean-up step reads.
+    pub fn with_batches(mut self, notifications: u64, previous_emails: u64) -> Self {
+        self.batches = Batches {
+            notifications,
+            previous_emails,
+        };
+        self
     }
 }
 
@@ -68,6 +84,7 @@ impl Job for NotificationRetentionJob {
         let tick_context = context.clone();
         let bus = self.bus.clone();
         let clock = self.clock.clone();
+        let batches = self.batches;
         let Some(history) = context.parts().get::<NotificationHistory>() else {
             return Box::pin(async {
                 Err(anyhow!("notification retention needs NotificationHistory"))
@@ -78,7 +95,7 @@ impl Job for NotificationRetentionJob {
             let bus = bus.clone();
             let clock = clock.clone();
             let window = TimeDelta::from_std(history.changes)?;
-            sweep(&tick_context, &*bus, &*clock, window).await
+            sweep(&tick_context, &*bus, &*clock, window, batches).await
         }))
     }
 }
@@ -99,8 +116,23 @@ pub fn retention_rules() -> Vec<RetentionRule> {
     ]
 }
 
-// A three-column update key stays below SQLite's parameter limit, with room for its cutoff.
-const BATCH: u64 = 250;
+// 250 was a conservative choice: even legacy SQLite's 999-parameter limit fit 332 three-column keys
+// (3*332+1=997). Bundled SQLite allows 32,766 (and Postgres 65,535), so up to 1,000 (3,001 params) fits.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Batches {
+    notifications: u64,
+    previous_emails: u64,
+}
+
+impl Default for Batches {
+    fn default() -> Self {
+        Self::builder()
+            .notifications(EmailSettings::default().notification_clean_up_batch)
+            .previous_emails(DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH)
+            .build()
+    }
+}
 
 #[derive(Debug, Error)]
 enum BatchError {
@@ -116,21 +148,33 @@ async fn sweep(
     bus: &dyn LiveBus,
     clock: &dyn Clock,
     window: TimeDelta,
+    batches: Batches,
 ) -> Result<()> {
-    sweep_previous_addresses(context).await?;
-    sweep_deliveries(context, DateTime::<Utc>::from(clock.now())).await?;
+    sweep_previous_addresses(context, batches.previous_emails).await?;
+    sweep_deliveries(
+        context,
+        DateTime::<Utc>::from(clock.now()),
+        batches.notifications,
+    )
+    .await?;
     while !context.is_stopping() {
         if !context
-            .step(sweep_batch(context, bus, clock, window))
+            .step(sweep_batch(
+                context,
+                bus,
+                clock,
+                window,
+                batches.notifications,
+            ))
             .await?
         {
             break;
         }
     }
-    sweep_retired(context).await
+    sweep_retired(context, batches.notifications).await
 }
 
-async fn sweep_previous_addresses(context: &JobContext) -> Result<()> {
+async fn sweep_previous_addresses(context: &JobContext, batch: u64) -> Result<()> {
     let database = context.database();
     let Some(active) = context
         .step(
@@ -153,6 +197,7 @@ async fn sweep_previous_addresses(context: &JobContext) -> Result<()> {
                 &library,
                 &active.consumer,
                 after,
+                batch,
             ))
             .await?;
         let Some(next) = page.next else {
@@ -164,7 +209,7 @@ async fn sweep_previous_addresses(context: &JobContext) -> Result<()> {
 }
 
 /// Removes a retired generation's updates, then its row and its instance's position.
-async fn sweep_retired(context: &JobContext) -> Result<()> {
+async fn sweep_retired(context: &JobContext, batch: u64) -> Result<()> {
     let database = context.database();
     let Some(retired) = context
         .step(retired_generation(database.connection()))
@@ -174,8 +219,8 @@ async fn sweep_retired(context: &JobContext) -> Result<()> {
     };
     let mut after = None;
     while !context.is_stopping() {
-        let write =
-            database.write(async |tx| delete_retired_batch(tx, retired.generation, after).await);
+        let write = database
+            .write(async |tx| delete_retired_batch(tx, retired.generation, after, batch).await);
         let Some(last) = context.step(write).await? else {
             let write = database.write(async |tx| remove_retired(tx, &retired).await);
             context.step(write).await?;
@@ -186,11 +231,11 @@ async fn sweep_retired(context: &JobContext) -> Result<()> {
     Ok(())
 }
 
-async fn sweep_deliveries(context: &JobContext, now: DateTime<Utc>) -> Result<()> {
+async fn sweep_deliveries(context: &JobContext, now: DateTime<Utc>, batch: u64) -> Result<()> {
     let now = now.fixed_offset();
     let rows = DeliveryRows::new(context.database().connection());
     while !context.is_stopping() {
-        let expired = context.step(rows.expired_slots(now, BATCH)).await?;
+        let expired = context.step(rows.expired_slots(now, batch)).await?;
         if expired.is_empty() {
             break;
         }
@@ -199,7 +244,7 @@ async fn sweep_deliveries(context: &JobContext, now: DateTime<Utc>) -> Result<()
     let mut after = None;
     while !context.is_stopping() {
         let page = context
-            .step(rows.event_retention_page(now, after, BATCH))
+            .step(rows.event_retention_page(now, after, batch))
             .await?;
         let Some(&(last, _)) = page.last() else {
             break;
@@ -233,10 +278,11 @@ async fn sweep_batch(
     bus: &dyn LiveBus,
     clock: &dyn Clock,
     window: TimeDelta,
+    batch_size: u64,
 ) -> Result<bool> {
     let database = context.database();
-    let work =
-        database.write(async |transaction| delete_batch(transaction, bus, clock, window).await);
+    let work = database
+        .write(async |transaction| delete_batch(transaction, bus, clock, window, batch_size).await);
     let more = match work.await {
         Ok(more) => more,
         Err(WriteError::Operation(BatchError::Publish(BusPublish(source)))) => {
@@ -255,6 +301,7 @@ async fn delete_batch(
     bus: &dyn LiveBus,
     clock: &dyn Clock,
     window: TimeDelta,
+    batch_size: u64,
 ) -> Result<bool, BatchError> {
     let now = DateTime::<Utc>::from(clock.now());
     let cutoff = now
@@ -266,9 +313,10 @@ async fn delete_batch(
     let updates = NotificationRows::new(transaction);
     let codes = NotificationCodeRows::new(transaction);
     let batch = RetentionBatch::builder()
-        .updates(updates.expired_before(cutoff, BATCH).await?)
-        .expired(codes.expired_before(now.fixed_offset(), BATCH).await?)
-        .pending(codes.awaiting_disappearance(BATCH).await?)
+        .size(batch_size)
+        .updates(updates.expired_before(cutoff, batch_size).await?)
+        .expired(codes.expired_before(now.fixed_offset(), batch_size).await?)
+        .pending(codes.awaiting_disappearance(batch_size).await?)
         .build();
     if batch.updates.is_empty() && batch.expired.is_empty() && batch.pending.is_empty() {
         return Ok(false);
@@ -310,9 +358,10 @@ async fn delete_retired_batch(
     transaction: &DatabaseTransaction,
     generation: i32,
     after: Option<Uuid>,
+    batch: u64,
 ) -> Result<Option<Uuid>, DbErr> {
     let updates = NotificationRows::new(transaction);
-    let rows = updates.generation_page(generation, after, BATCH).await?;
+    let rows = updates.generation_page(generation, after, batch).await?;
     let Some(&(last, _)) = rows.last() else {
         return Ok(None);
     };
@@ -331,6 +380,7 @@ async fn delete_retired_batch(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct RetentionBatch {
+    size: u64,
     updates: Vec<UpdateCandidate>,
     expired: Vec<CodeCandidate>,
     pending: Vec<CodeCandidate>,
@@ -360,7 +410,7 @@ impl RetentionBatch {
     fn is_full(&self) -> bool {
         [self.updates.len(), self.expired.len(), self.pending.len()]
             .iter()
-            .any(|&count| count as u64 == BATCH)
+            .any(|&count| count as u64 == self.size)
     }
 }
 
