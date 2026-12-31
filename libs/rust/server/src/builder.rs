@@ -1167,6 +1167,7 @@ impl ServerBuilder {
             blocked,
             storage.retry_outage,
             problems,
+            self.config.http.trusted_proxies.clone().into(),
         ))
     }
 
