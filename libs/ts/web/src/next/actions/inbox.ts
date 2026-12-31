@@ -20,6 +20,11 @@ import {
 } from "../../api/inbox-decisions";
 import { getInboxUpdate, markInboxRead } from "../../api/notifications";
 import {
+  currentProposalNotMe,
+  matchesProposalNotMe,
+} from "../../api/proposal-decision";
+import {
+  inboxKnowledgeProposals,
   notMe,
   requiresInboxHandoff,
   type InboxRequestDetail,
@@ -29,6 +34,7 @@ import {
 import { readKnowledge, withdrawKnowledgeProposal } from "../../api/knowledge";
 import { getGoal, getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/namespaces";
+import { writesClosed, type WritesClosed } from "../../api/space-settings";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { visibleModeEntries } from "../../routes/page-navigation";
@@ -167,6 +173,7 @@ const intentSchema = z.discriminatedUnion("kind", [
     source: focusSchema,
     space: requestAddress.shape.space,
     target: notMe,
+    proposalId: z.uuidv7().optional(),
     phase: z.enum(["preview", "confirm", "hold", "undo"]),
     held: z.uuidv7().optional(),
     preview: z.array(z.unknown()).optional(),
@@ -321,7 +328,7 @@ async function targetNavigation(
   scope: InboxScope,
   access: Awaited<ReturnType<typeof authorize>>,
   space: InboxRequestAddress["space"],
-): Promise<RouteNavigation> {
+): Promise<RouteNavigation & { writesClosed?: WritesClosed }> {
   const { namespace, released } = access;
   const permissions = new Set(namespace.permissions);
   const readable =
@@ -349,6 +356,7 @@ async function targetNavigation(
     permissions,
     namespace: namespace.slug,
     namespaceId: namespace.id,
+    writesClosed: readable ? writesClosed(readable) : undefined,
     restrictedTo,
     spaces: readable
       ? [
@@ -1220,7 +1228,8 @@ async function prepareReversal(
   scope: InboxScope,
   intent: Extract<InboxIntent, { kind: "not-me" }>,
 ): Promise<PreparedWrite> {
-  const { source, target, phase, space, preview } = intent;
+  const { source, target, phase, space, preview, proposalId } = intent;
+  if (proposalId && !("request" in source)) changed();
   let candidates: (NotMe | null | undefined)[];
   if ("update" in source) {
     const update = await call(getInboxUpdate, {
@@ -1248,11 +1257,25 @@ async function prepareReversal(
   } else {
     const row = await readFocusedRequest(scope.namespaceId, source.request);
     if ((row.space?.id ?? null) !== (space?.id ?? null)) changed();
-    candidates = [
-      row.resolution?.not_me,
-      row.acknowledged?.not_me,
-      ...row.hand_offs.map(({ not_me }) => not_me),
-    ];
+    if (proposalId) {
+      const proposals = inboxKnowledgeProposals.safeParse(row.proposals).data;
+      if (!proposals || (row.state !== "open" && row.state !== "resolved"))
+        changed();
+      const child = currentProposalNotMe(
+        proposals,
+        row.id,
+        proposalId,
+        row.resolution,
+      );
+      if (!matchesProposalNotMe(child, target)) changed();
+      candidates = [child];
+    } else {
+      candidates = [
+        row.resolution?.not_me,
+        row.acknowledged?.not_me,
+        ...row.hand_offs.map(({ not_me }) => not_me),
+      ];
+    }
   }
   const exact = candidates.find(
     (candidate) => candidate && sameTarget(candidate, target),
@@ -1307,7 +1330,11 @@ async function prepareReversal(
         : phase === "undo"
           ? {
               undo: true,
-              ...(intent.held !== undefined ? { held: intent.held } : {}),
+              ...(proposalId && exact.state === "held"
+                ? { held: exact.hold.id }
+                : intent.held !== undefined
+                  ? { held: intent.held }
+                  : {}),
             }
           : phase === "confirm"
             ? {
@@ -1412,12 +1439,17 @@ async function currentWriteScope(
 
 export async function deliverInboxSubmission(
   scope: InboxScope,
-  { intent, prepared, key }: AdmittedWrite,
+  { intent, prepared: admitted, key }: AdmittedWrite,
 ): Promise<InboxSubmission> {
   const response = await actionResult<
     InboxReceipt | { kind: "fresh-sign-in"; detail?: string }
   >(async () => {
     await currentWriteScope(scope, intentSpace(intent));
+    const prepared =
+      intent.kind === "not-me" && intent.proposalId
+        ? await prepareReversal(scope, intent)
+        : admitted;
+    if (!prepared) throw new Error("Missing prepared Inbox operation");
     const endpoint = endpoints.find(({ path }) => path === prepared.path);
     if (!endpoint) throw new Error("Missing prepared Inbox operation");
     try {
@@ -1517,7 +1549,7 @@ export async function deliverInboxSubmission(
 
 type AdmittedWrite = {
   intent: InboxIntent;
-  prepared: PreparedWrite;
+  prepared: PreparedWrite | undefined;
   key: string;
 };
 type GoalChanged = { kind: "goal-changed" };
@@ -1557,7 +1589,7 @@ export async function prepareInboxSubmission(
     const write = intent.data;
     const acceptedKey = idempotencyKey.data;
     const access = await currentWriteScope(scope, intentSpace(write));
-    let prepared: PreparedWrite | { kind: "goal-changed" };
+    let prepared: PreparedWrite | { kind: "goal-changed" } | undefined;
     try {
       switch (write.kind) {
         case "mark":
@@ -1574,7 +1606,7 @@ export async function prepareInboxSubmission(
           );
           break;
         case "not-me":
-          prepared = await prepareReversal(scope, write);
+          if (!write.proposalId) prepared = await prepareReversal(scope, write);
           break;
         case "goal-preview":
         case "goal-confirm":
@@ -1589,7 +1621,7 @@ export async function prepareInboxSubmission(
       if (error instanceof z.ZodError) changed();
       throw error;
     }
-    if ("kind" in prepared) return prepared;
+    if (prepared && "kind" in prepared) return prepared;
 
     return { intent: write, prepared, key: acceptedKey };
   });

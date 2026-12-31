@@ -1,3 +1,4 @@
+import type { ProposalDecision } from "../../../../api/proposal-decision";
 import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
@@ -75,6 +76,7 @@ export interface ReviewChange {
   /** Populated when an individual change inside an active batch was withdrawn. */
   withdrawn?: ProposalWithdrawal;
   takenBackBy?: string;
+  decision?: ProposalDecision;
   revision?: string;
   /** The approval hash, which covers the entry's text where the change leaves it alone. */
   hash?: string;
@@ -92,15 +94,6 @@ export interface ReviewChange {
   /** The reader wrote it and may still take it back. */
   mayTakeBack?: boolean;
 }
-
-export type ReviewNotMeTarget = {
-  entryId: string;
-  version: number;
-};
-
-export type StartReviewNotMe = (
-  target: ReviewNotMeTarget,
-) => Promise<string | undefined>;
 
 export interface ReviewProposal {
   id: string;
@@ -124,14 +117,6 @@ export interface ReviewProposal {
   /** Someone else's Rule change, opened by a reader who can't decide it. */
   adminDecides?: boolean;
   changes: readonly ReviewChange[];
-  approvalRelay?: {
-    channel: string;
-    sponsor: string;
-    quote: string | null;
-    changeId?: string;
-    takenBackBy?: string;
-    notMe?: ReviewNotMeTarget;
-  };
   condition?: "revised" | "own-party" | "decided" | "reversing" | "viewer";
   settlement?: {
     name: string;

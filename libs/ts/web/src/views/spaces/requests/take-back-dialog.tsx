@@ -16,6 +16,8 @@ export function useNotMeMessages() {
   const t = useTranslations();
   return {
     notMe: t("web.requests.notMe.notMe"),
+    takenBack: t("web.requests.notMe.takenBack"),
+    undo: t("web.requests.notMe.undo"),
     takenBackBy: (name: string) =>
       t("web.requests.notMe.takenBackBy", { name: `\u2068${name}\u2069` }),
     said: (name: string, quote: string) =>

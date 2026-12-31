@@ -1,3 +1,4 @@
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
 import type { Formats } from "@lorebay/ui/format";
 import type { LoadMoreState } from "@lorebay/ui/load-more";
 import type { Translate } from "@lorebay/ui/messages";
@@ -151,6 +152,7 @@ interface InboxContentProps {
   shortcutsEnabled?: boolean;
   decisions?: Readonly<Record<string, InboxRequestActions | undefined>>;
   canDecide?: (request: Request) => boolean;
+  proposalNotMe?: ProposalNotMeControl;
   tab: InboxTab;
   allTab?: boolean;
   filters: FilterSelections;
