@@ -1228,7 +1228,7 @@ export function waitingHoldEntry(
   return {
     answer,
     remainingMs,
-    holdKey: `${answer.id}:${String(answer.requestVersion ?? "")}:${request.hold.option.id}:${request.hold.deadline}`,
+    holdKey: `${answer.id}:${String(answer.requestVersion ?? "")}:${request.hold.id}:${request.hold.option.id}:${request.hold.deadline}`,
   };
 }
 

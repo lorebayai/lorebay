@@ -1038,7 +1038,8 @@ async fn approve_role_change(
         change_agent_role(write, approver, &space, target, (role, true)).await?;
     } else {
         let target = (person.as_str(), Some(stored.person));
-        change_member_role(write, approver, &space, target, (role, true)).await?;
+        let empty = BTreeMap::new();
+        change_member_role(write, approver, &space, target, (role, true, &empty)).await?;
     }
     Ok(())
 }

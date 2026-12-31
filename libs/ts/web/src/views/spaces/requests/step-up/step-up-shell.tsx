@@ -2,6 +2,7 @@
 import { useTranslations } from "#translator";
 import { DialogFooter } from "@lorebay/ui/dialog";
 import type { Translate } from "@lorebay/ui/messages";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { refusalText } from "../../../../shell/action-result";
@@ -32,6 +33,7 @@ export function StepUpShell({
   allDecided,
   refreshFailed,
   signInNotice,
+  decisionStatus,
   navigation,
   onRetryOnline,
   children,
@@ -47,6 +49,7 @@ export function StepUpShell({
   allDecided: boolean;
   refreshFailed?: boolean;
   signInNotice?: RuleStepUpSignInNotice;
+  decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   onRetryOnline?: () => void;
   children: ReactNode;
@@ -205,6 +208,13 @@ export function StepUpShell({
           {model.reason ?? t("web.stepUp.withdrawnDetail")}
         </Notice>
       )}
+      <OutcomeLine
+        outcome={
+          allDecided && decisionStatus?.kind === "accepted"
+            ? undefined
+            : decisionStatus
+        }
+      />
       {children}
     </Frame>
   );

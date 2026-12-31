@@ -22,6 +22,7 @@ export async function answerAction<T, K extends string = never>(
     fieldErrors?: WebApiFieldError[];
     suggestion?: string;
     requestKey?: string;
+    retryAfter?: string;
   }
 > {
   try {
@@ -66,6 +67,7 @@ export async function answerAction<T, K extends string = never>(
       ...(messageCode !== undefined && { messageCode }),
       ...(error.suggestion !== undefined && { suggestion: error.suggestion }),
       ...(requestKey !== undefined && { requestKey }),
+      ...(error.retryAfter !== undefined && { retryAfter: error.retryAfter }),
     };
   }
 }

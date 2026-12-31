@@ -524,8 +524,13 @@ function ResultDecisionBar({
 
   return (
     <div className={css.pinnedFooter} data-result-decision-bar="">
-      {conflict && !view.reviewOpen && !view.verdictDialog && (
-        <OutcomeLine outcome={{ kind: "refused", message: conflict }} />
+      {!view.reviewOpen && !view.verdictDialog && (
+        <OutcomeLine
+          outcome={
+            view.verdictStatus ??
+            (conflict ? { kind: "refused", message: conflict } : undefined)
+          }
+        />
       )}
       {showActions && !view.canAccept && view.acceptanceAuthority && (
         <p className={css.authorityNote}>{view.acceptanceAuthority}</p>
@@ -557,7 +562,7 @@ function ResultDecisionBar({
               size={view.phone ? "touch" : "lg"}
               data-main-action=""
               focusableWhenDisabled
-              loading={view.pendingVerdict}
+              loading={view.pendingVerdict && !view.verdictStatus}
               disabled={view.pendingVerdict || (!showReadRest && !canAcceptNow)}
               leadingIcon={showReadRest ? ChevronsDown : undefined}
               onKeyDown={(event) => {

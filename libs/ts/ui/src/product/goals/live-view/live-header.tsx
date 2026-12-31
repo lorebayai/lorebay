@@ -139,6 +139,7 @@ export interface LiveHeaderProps {
   onPlan: () => void;
   onCopyLink: (href: string) => void;
   notice?: ReactNode;
+  decisionNotice?: ReactNode;
   outline?: LiveOutlineHeader;
 }
 
@@ -557,6 +558,7 @@ function GoalHeading({
   onPlan,
   onCopyLink,
   notice,
+  decisionNotice,
   outline,
 }: LiveHeaderProps) {
   const t = useTranslations();
@@ -600,6 +602,24 @@ function GoalHeading({
       ].join(" · ")}
     </p>
   );
+  const liveNotice = !loading && (
+    <>
+      {notice || (
+        <LiveViewNotice
+          scene={scene}
+          phone={phone}
+          paused={paused}
+          resume={() => {
+            setPaused(false);
+          }}
+          history={onHistory}
+        />
+      )}
+      {decisionNotice && (
+        <div className={local.decisionNotice}>{decisionNotice}</div>
+      )}
+    </>
+  );
   if (outlined && !grid?.shown && outline && !loading) {
     return (
       <CompactOutlineHeader
@@ -608,19 +628,7 @@ function GoalHeading({
         outline={outline}
         readerPresence={scene.readerPresence}
         rhythm={rhythmLine}
-        notice={
-          notice || (
-            <LiveViewNotice
-              scene={scene}
-              phone={phone}
-              paused={paused}
-              resume={() => {
-                setPaused(false);
-              }}
-              history={onHistory}
-            />
-          )
-        }
+        notice={liveNotice}
         tools={
           (showControls || scene.reopened) && (
             <LiveHeaderTools
@@ -928,18 +936,7 @@ function GoalHeading({
           </div>
         </div>
       )}
-      {!loading &&
-        (notice || (
-          <LiveViewNotice
-            scene={scene}
-            phone={phone}
-            paused={paused}
-            resume={() => {
-              setPaused(false);
-            }}
-            history={onHistory}
-          />
-        ))}
+      {liveNotice}
       {rhythmLine}
     </LiveHeaderFrame>
   );

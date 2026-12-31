@@ -542,7 +542,9 @@ export function ActivityRow({
           {taskActivity || (
             <>
               <Sentence item={item} />
-              {extraNote.length > 0 && ` · ${extraNote.join(" · ")}`}
+              {item.text &&
+                extraNote.length > 0 &&
+                ` · ${extraNote.join(" · ")}`}
             </>
           )}
           {otherSpace && ` · ${otherSpace}`}

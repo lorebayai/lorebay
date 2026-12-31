@@ -150,9 +150,10 @@ function Verdict({ view, onLeave, inline, standalone }: VerdictProps) {
           >
             <OutcomeLine
               outcome={
-                !mode && view.decisionError
+                view.verdictStatus ??
+                (!mode && view.decisionError
                   ? { kind: "refused", message: view.decisionError }
-                  : undefined
+                  : undefined)
               }
             />
             {view.canDecideResult && (

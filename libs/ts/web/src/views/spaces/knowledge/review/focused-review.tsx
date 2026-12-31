@@ -49,6 +49,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -161,7 +162,9 @@ export function FocusedReview({
   context,
   onViewedChange,
   activeChangeId,
+  initialChangeId,
   onSelectChange,
+  onActiveChange,
   queued,
   batchSlot,
   footnote,
@@ -179,11 +182,15 @@ export function FocusedReview({
   renderChangeAction,
   paneRef,
   comments: recordComments,
+  commentsFor,
+  onCommentsOpenChange,
+  onDismissCommentLink,
   editOnApprove = true,
   approveAll = true,
   outcome,
   formOutcome,
   writesClosed = false,
+  decisionsSuspended = false,
   onDeclineDraftChange,
 }: {
   proposal: Proposal;
@@ -192,7 +199,9 @@ export function FocusedReview({
   opening: ReviewOpening;
   onViewedChange?: (viewed: readonly string[]) => void;
   activeChangeId?: string;
+  initialChangeId?: string;
   onSelectChange?: (changeId: string) => void;
+  onActiveChange?: (changeId: string | undefined) => void;
   /** Whether the controlling queue has rows for this proposal; without any, the pane steps through it. */
   queued?: boolean;
   /** Where a controlling queue shows this batch's approval. */
@@ -213,12 +222,16 @@ export function FocusedReview({
   renderChangeAction?: (change: Change) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
+  commentsFor?: (change: Change) => RecordComments | undefined;
+  onCommentsOpenChange?: (open: boolean) => void;
+  onDismissCommentLink?: () => void;
   editOnApprove?: boolean;
   approveAll?: boolean;
   outcome?: WriteOutcome;
   /** The last write's outcome, for a form that covers the page's own line. */
   formOutcome?: WriteOutcome;
   writesClosed?: boolean;
+  decisionsSuspended?: boolean;
   onDeclineDraftChange?: (written: boolean) => void;
 }) {
   const t = useTranslations();
@@ -261,13 +274,6 @@ export function FocusedReview({
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
-  const comments =
-    !proposal.erasure &&
-    !proposal.erasedAt &&
-    !proposal.changes.every((change) => change.erasure) &&
-    isReleased("comments", navigation.released)
-      ? recordComments
-      : undefined;
   const back = allowedRouteHref(base, navigation, backHref, "knowledge");
   const backAllowed = !!(back || (!backHref && onBack));
   function leaveReview() {
@@ -316,7 +322,9 @@ export function FocusedReview({
   );
   if (seen.size !== viewed.size) setViewed(seen);
   const [phoneEnd, setPhoneEnd] = useState(!!opening.end);
-  const [ownOpen, setOwnOpen] = useState(changes[0]?.id ?? "");
+  const [ownOpen, setOwnOpen] = useState(
+    initialChangeId ?? changes[0]?.id ?? "",
+  );
   const open = activeChangeId ?? ownOpen;
   // A decision moves on only once it is recorded, so a refused one stays in view.
   const [awaiting, setAwaiting] = useState<{ decided: string; next: string }>();
@@ -371,17 +379,54 @@ export function FocusedReview({
   const focusNext = useRef(focusOnOpen);
   const focusReady = useRef<HTMLButtonElement>(null);
   const lastFocus = useRef(false);
-  const [commentsOpen, setCommentsShown] = useState(false);
+  const [openCommentsFor, setOpenCommentsFor] = useState<string>();
+  const [dismissedCommentLink, setDismissedCommentLink] = useState<string>();
   const commentsButton = useRef<HTMLButtonElement>(null);
   const restoreComments = useRef(false);
   const sheetFoot = useRef<HTMLDivElement>(null);
   const sheetReturn = useRef<"launcher" | "heading">("launcher");
   const settleFocus = useRef<"sheet" | "heading" | null>(null);
   const paneFoot = useRef<HTMLElement>(null);
-  const commentsSheet = phone && commentsOpen && comments;
   const single = changes.length === 1;
   const rule = single ? ruleChanges[0] : undefined;
   const current = changes.find(({ id }) => id === open) ?? changes[0];
+  const currentId = current?.id;
+  const reportActiveChange = useEffectEvent((id: string | undefined) => {
+    onActiveChange?.(id);
+  });
+  useEffect(() => {
+    reportActiveChange(currentId);
+  }, [currentId]);
+  const decidedElsewhere = proposal.condition === "decided";
+  // A decided proposal has no end screen, so its changes and menu stay on screen.
+  const atEnd = phone && phoneEnd && !decidedElsewhere;
+  const comments =
+    current &&
+    !current.erasure &&
+    !proposal.erasure &&
+    !proposal.erasedAt &&
+    isReleased("comments", navigation.released)
+      ? commentsFor
+        ? commentsFor(current)
+        : recordComments
+      : undefined;
+  const linkedComment = comments?.linkedCommentId;
+  const linkKey = linkedComment && `${comments.recordId}:${linkedComment}`;
+  if (openCommentsFor !== undefined && openCommentsFor !== current?.id)
+    setOpenCommentsFor(undefined);
+  const commentsOpen = Boolean(
+    !atEnd &&
+    comments &&
+    (openCommentsFor === current?.id ||
+      (linkKey && dismissedCommentLink !== linkKey)),
+  );
+  const commentsSheet = phone && commentsOpen && comments;
+  const reportCommentsOpen = useEffectEvent((open: boolean) => {
+    onCommentsOpenChange?.(open);
+  });
+  useEffect(() => {
+    reportCommentsOpen(commentsOpen);
+  }, [commentsOpen]);
   // A confirmation belongs to the change on screen; picking another closes it.
   if (
     confirmation !== null &&
@@ -446,7 +491,6 @@ export function FocusedReview({
   }, [form, typedDecline, onDeclineDraftChange]);
   const actionSize = phone ? "touch" : "lg";
   const ownParty = proposal.condition === "own-party";
-  const decidedElsewhere = proposal.condition === "decided";
   const viewer = proposal.condition === "viewer";
   const pending = decidedElsewhere
     ? []
@@ -517,8 +561,9 @@ export function FocusedReview({
   const viewedCount = reviewable.filter(({ id }) => isViewed(id)).length;
   const hasPendingRule = pending.some(({ id }) => ruleIds.has(id));
   const approvable = changes.some((change) => !change.unapprovable);
+  const decisionLocked = held || decisionsSuspended;
   const batchReady =
-    !held &&
+    !decisionLocked &&
     !ownParty &&
     !viewer &&
     !reversalBlocked &&
@@ -590,7 +635,12 @@ export function FocusedReview({
       batchReady,
       pending,
       approvalAllowed: !ownParty && !reversalBlocked,
-      decisionAllowed: !held && !writesClosed && !viewer && !decidedElsewhere,
+      decisionAllowed:
+        !held &&
+        !decisionsSuspended &&
+        !writesClosed &&
+        !viewer &&
+        !decidedElsewhere,
     };
     if (lostViewed) onViewedChange?.([...seen.keys()]);
   });
@@ -680,7 +730,11 @@ export function FocusedReview({
 
   function showComments(open: boolean) {
     setFormDraft((draft) => (draft.focus ? { ...draft, focus: false } : draft));
-    setCommentsShown(open);
+    setOpenCommentsFor(open ? current?.id : undefined);
+    if (!open && linkKey) {
+      setDismissedCommentLink(linkKey);
+      onDismissCommentLink?.();
+    }
   }
 
   function leaveComments() {
@@ -787,7 +841,7 @@ export function FocusedReview({
   }
 
   const actions = {
-    held,
+    held: decisionLocked,
     decisions,
     phone,
     ownParty,
@@ -889,8 +943,6 @@ export function FocusedReview({
     current?.folderPath?.[0] ??
     current?.destinationPath?.[0] ??
     proposal.folder;
-  // A decided proposal has no end screen, so its changes and menu stay on screen.
-  const atEnd = phone && phoneEnd && !decidedElsewhere;
   const hue =
     atEnd ||
     (current && ruleIds.has(current.id)) ||
@@ -1145,7 +1197,12 @@ export function FocusedReview({
         </section>
       </div>
     );
-    const commentsOverlay = commentsOpen && comments ? comments : undefined;
+    const commentsOverlay =
+      commentsOpen && comments
+        ? linkKey && dismissedCommentLink === linkKey
+          ? { ...comments, linkedCommentId: undefined }
+          : comments
+        : undefined;
     const overlay = (
       <OverlayPresence
         selection={commentsOverlay}
@@ -1163,30 +1220,28 @@ export function FocusedReview({
           record.recordId === comments.recordId
         }
       >
-        {(_, lifecycle) =>
-          comments && (
-            <CommentsPanel
-              {...lifecycle}
-              record={comments}
-              layout="proposal"
-              phone={phone}
-              autoFocus={!phone}
-              footer={
-                phone &&
-                lifecycle.open &&
-                pinned && (
-                  <div ref={sheetFoot} className={css.sheetFoot}>
-                    {pinned}
-                  </div>
-                )
-              }
-              onClose={() => {
-                showComments(false);
-              }}
-              finalFocus={sheetFinalFocus}
-            />
-          )
-        }
+        {(record, lifecycle) => (
+          <CommentsPanel
+            {...lifecycle}
+            record={record}
+            layout="proposal"
+            phone={phone}
+            autoFocus={!phone}
+            footer={
+              phone &&
+              lifecycle.open &&
+              pinned && (
+                <div ref={sheetFoot} className={css.sheetFoot}>
+                  {pinned}
+                </div>
+              )
+            }
+            onClose={() => {
+              showComments(false);
+            }}
+            finalFocus={sheetFinalFocus}
+          />
+        )}
       </OverlayPresence>
     );
     if (!phone) {
@@ -1350,7 +1405,7 @@ export function FocusedReview({
               decision={change.decision}
               proposalId={change.id}
               phone={phone}
-              control={writesClosed || held ? undefined : onNotMe}
+              control={writesClosed || decisionLocked ? undefined : onNotMe}
             />
           )
         )}
@@ -1514,6 +1569,7 @@ export function FocusedReview({
       </>,
       <div className={css.outcomes}>
         {current.unapprovable && <UnapprovableRule />}
+        {outcome && <OutcomeLine outcome={outcome} />}
         <ActionRow>
           {clean && !current.unapprovable && (
             <ReadFirstButton
@@ -1521,7 +1577,7 @@ export function FocusedReview({
               size={actionSize}
               variant="primary"
               data-dialog-submit=""
-              disabled={held}
+              disabled={decisionLocked}
               onClick={() => {
                 if (!isTextRead(changeKeys[current.id])) return;
                 if (rule) openStepUp(current);
@@ -1552,7 +1608,7 @@ export function FocusedReview({
           )}
           <Button
             size={actionSize}
-            disabled={held}
+            disabled={decisionLocked}
             onClick={() => {
               finish(current, { kind: "declined" });
             }}
@@ -1596,7 +1652,9 @@ export function FocusedReview({
         <Button
           size={actionSize}
           variant="primary"
-          disabled={!impact || Boolean(impact.restriction)}
+          disabled={
+            decisionsSuspended || !impact || Boolean(impact.restriction)
+          }
           data-agent-confirm={`${operation}-rule`}
           render={<a href={handoff} />}
           onClick={(event) => {
@@ -1611,7 +1669,7 @@ export function FocusedReview({
           textKey={confirmKey}
           size={actionSize}
           variant="primary"
-          disabled={held || !impact || Boolean(impact.restriction)}
+          disabled={decisionLocked || !impact || Boolean(impact.restriction)}
           data-agent-confirm={`${operation}-rule`}
           onClick={() => {
             if (!impact || impact.restriction || !isTextRead(confirmKey))
@@ -1850,7 +1908,7 @@ export function FocusedReview({
                 needsRest={Boolean(firstUnread)}
                 variant="primary"
                 size="touch"
-                disabled={held || (!firstUnread && !batchReady)}
+                disabled={decisionLocked || (!firstUnread && !batchReady)}
                 onShowRest={() => {
                   if (firstUnread) revealChange(firstUnread.id);
                 }}
@@ -1919,9 +1977,9 @@ export function FocusedReview({
           )}
         </>
       )}
-      {outcome && <OutcomeLine outcome={outcome} />}
     </>,
     <>
+      {outcome && <OutcomeLine outcome={outcome} />}
       {changeFoot(current)}
       {changeAction && (
         <div className={css.changeEraseAction}>{changeAction}</div>
