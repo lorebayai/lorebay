@@ -233,9 +233,11 @@ fn build_pursuit(
 pub(super) fn latest_pursuit_cached(
     cache: &super::cache::GoalCache,
     caller: &Caller,
-) -> Option<Pursuit> {
-    let row = cache.latest_pursuit_row()?.clone();
-    with_names_cached(cache, caller, vec![row]).ok()?.pop()
+) -> Result<Option<Pursuit>, GoalError> {
+    let Some(row) = cache.latest_pursuit_row().cloned() else {
+        return Ok(None);
+    };
+    Ok(with_names_cached(cache, caller, vec![row])?.pop())
 }
 
 fn with_names_cached(

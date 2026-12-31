@@ -575,7 +575,7 @@ async fn render_waiting_and_pursuit(
         None => waiting.extend(super::gates::waiting((tx, state), row).await?),
     }
     let pursuit = match cache {
-        Some(cache) => super::pursuit::latest_pursuit_cached(cache, caller),
+        Some(cache) => super::pursuit::latest_pursuit_cached(cache, caller)?,
         None => latest_pursuit((tx, state), caller, row.id).await?,
     };
     Ok((confirmation, waiting, pursuit))
