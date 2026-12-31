@@ -74,6 +74,9 @@ impl GoalEdits {
 /// The server's review of the exact resulting proposal, without deciding it.
 #[derive(Clone, Debug, Serialize, ToSchema)]
 pub struct EditReview {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub title: Option<String>,
     pub difference: Vec<String>,
     pub effects: Vec<String>,
     pub preview: Option<Box<GoalHealth>>,
@@ -239,6 +242,7 @@ pub(super) async fn review_edits(
     Ok((
         Some(edited),
         EditReview {
+            title: Some(preview.title),
             difference,
             effects,
             preview: Some(Box::new(preview.health)),
@@ -262,6 +266,7 @@ async fn drop_review(
         ));
     }
     Ok(EditReview {
+        title: None,
         difference: super::change_proposal::drop_lines(
             goal,
             drop_reason.ok_or(GoalError::NotFound)?,

@@ -1458,6 +1458,7 @@ async fn owner_sees_review_before_approving_without_changing_proposal() {
             assert!(edit_review(&state, &f.person, unedited).await.unwrap().edit_hash.is_none());
         }
         assert!(review.difference.iter().any(|line| line.contains("2099-12-30")));
+        assert!(review.title.is_some());
         assert!(review.terms.as_ref().is_some_and(|t| t.checks.iter().all(|c| !c.state.is_empty())));
         assert_unapplied(&state, &f.person, &goal, &key).await;
         let denied = edit_review(&state, &f.agent, input.clone()).await.unwrap_err();
