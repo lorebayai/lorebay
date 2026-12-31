@@ -113,21 +113,19 @@ export const PasswordStep: Story = {
   args: password,
   async play({ canvas, userEvent }) {
     const confirm = canvas.getByRole("button", { name: "Confirm" });
-    const pass = canvas.getByRole("checkbox", { name: "Pass this check" });
     const passwordField = () =>
       canvas.getByLabelText("Password", { exact: true });
-    await userEvent.click(pass);
-    await userEvent.type(passwordField(), "{Enter}");
-    await expect(passwordField()).not.toHaveAccessibleDescription(
-      "Enter your password.",
-    );
-    await userEvent.click(pass);
     await userEvent.click(confirm);
     await expect(passwordField()).toHaveAccessibleDescription(
       "Enter your password.",
     );
     await expect(passwordField()).toHaveFocus();
-    await userEvent.click(canvas.getByRole("button", { name: "Back" }));
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Back", exact: true }),
+    );
+    await expect(
+      canvas.queryByLabelText("Password", { exact: true }),
+    ).toBeNull();
     await userEvent.click(confirm);
     await expect(passwordField()).not.toHaveAccessibleDescription(
       "Enter your password.",

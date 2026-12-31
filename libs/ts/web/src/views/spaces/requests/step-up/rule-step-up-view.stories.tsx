@@ -385,6 +385,7 @@ export const PasswordEnterBlocked: Story = {
     model: sampleRuleStepUp.longText,
     cards: longPasswordCard,
     phone: true,
+    online: false,
     onApprove: fn(),
   },
   async play({ canvasElement, args }) {
@@ -393,6 +394,9 @@ export const PasswordEnterBlocked: Story = {
       selector: "input",
     });
     await userEvent.type(input, "{Enter}");
+    const form = input.closest("form");
+    if (!form) throw new Error("Expected the password confirmation form.");
+    form.requestSubmit();
     await expect(input).not.toHaveAccessibleDescription("Enter your password.");
     await expect(args.onApprove).not.toHaveBeenCalled();
   },

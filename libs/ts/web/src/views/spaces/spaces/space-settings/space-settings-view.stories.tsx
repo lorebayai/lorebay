@@ -1,6 +1,6 @@
 import { Button } from "@lorebay/ui/button";
 import { useContext, useState } from "react";
-import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { crewJoinPrompt } from "../../../../sample/crew-join-prompt";
 import { MembersStory } from "../../../../sample/members-story";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
@@ -182,38 +182,53 @@ export const ComposingAtNameLimit: Story = {
   args: { state: "editing-name" },
   async play({ canvas }) {
     const name = canvas.getByRole("textbox", { name: "Space name" });
+    const setValue = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set?.bind(name);
+    if (!setValue) throw new Error("Expected the native input value setter.");
+    // Dispatch the composition and input events in the same browser task.
+    const input = (value: string) => {
+      setValue(value);
+      name.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    };
+    function composition(type: "compositionstart" | "compositionend") {
+      name.dispatchEvent(new CompositionEvent(type, { bubbles: true }));
+    }
+    async function expectName(value: string) {
+      await waitFor(async () => {
+        await expect(name).toHaveValue(value);
+      });
+    }
     const prefix = "𠀀".repeat(99);
-    await fireEvent.input(name, { target: { value: prefix + "望" } });
-    await expect(name).toHaveValue(prefix + "望");
+    input(prefix + "望");
+    await expectName(prefix + "望");
 
-    await fireEvent.compositionStart(name);
-    await Promise.all([
-      fireEvent.input(name, { target: { value: prefix + "望\u{E0100}" } }),
-      fireEvent.compositionEnd(name),
-    ]);
-    await expect(name).toHaveValue(prefix + "望");
+    composition("compositionstart");
+    input(prefix + "望\u{E0100}");
+    composition("compositionend");
+    await expectName(prefix + "望");
 
-    await fireEvent.compositionStart(name);
-    await Promise.all([
-      fireEvent.input(name, { target: { value: prefix + "望字" } }),
-      fireEvent.compositionEnd(name, { target: { value: prefix + "望" } }),
-    ]);
-    await expect(name).toHaveValue(prefix + "望");
+    composition("compositionstart");
+    input(prefix + "望字");
+    setValue(prefix + "望");
+    composition("compositionend");
+    await expectName(prefix + "望");
 
-    await fireEvent.input(name, { target: { value: prefix } });
-    await fireEvent.compositionStart(name);
-    await fireEvent.input(name, { target: { value: prefix + "yanjiusuo" } });
-    await expect(name).toHaveValue(prefix + "yanjiusuo");
-    await Promise.all([
-      fireEvent.compositionEnd(name),
-      fireEvent.input(name, { target: { value: prefix + "研究" } }),
-    ]);
-    await expect(name).toHaveValue(prefix + "研");
+    input(prefix);
+    await expectName(prefix);
+    composition("compositionstart");
+    input(prefix + "yanjiusuo");
+    await expectName(prefix + "yanjiusuo");
+    composition("compositionend");
+    input(prefix + "研究");
+    await expectName(prefix + "研");
 
     const shorter = "𠀀".repeat(98);
-    await fireEvent.input(name, { target: { value: shorter + "👩👨" } });
-    await fireEvent.input(name, { target: { value: shorter + "👩‍👨" } });
-    await expect(name).toHaveValue(shorter + "👩👨");
+    input(shorter + "👩👨");
+    await expectName(shorter + "👩👨");
+    input(shorter + "👩‍👨");
+    await expectName(shorter + "👩👨");
   },
 };
 
