@@ -1006,7 +1006,7 @@ export function ResultPage({
       data-phone={view.phone || undefined}
       data-phone-review={(view.phone && waitingReview) || undefined}
       data-expanded={(view.phone && waitingReview && !clipPhone) || undefined}
-      data-checks-open={checksOpen || undefined}
+      data-checks-open={(view.tested.length > 0 && checksOpen) || undefined}
     >
       {useWideLayout ? (
         <div className={css.wideResultGrid}>

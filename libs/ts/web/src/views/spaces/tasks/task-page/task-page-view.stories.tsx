@@ -3584,20 +3584,16 @@ export const DeclineDuplicatePhone: Story = {
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
     await clickReviewAction(canvasElement, userEvent);
-    const reviewDialog = within(await page.findByRole("dialog"));
+    await userEvent.click(await page.findByRole("radio", { name: "Decline" }));
     await userEvent.click(
-      await reviewDialog.findByRole("radio", { name: "Decline" }),
+      await page.findByRole("button", { name: "Duplicate of…" }),
     );
-    await userEvent.click(
-      await reviewDialog.findByRole("button", { name: "Duplicate of…" }),
-    );
-    const keyInput = await reviewDialog.findByRole("textbox", {
+    const keyInput = await page.findByRole("textbox", {
       name: "Duplicate task key",
     });
     await userEvent.type(keyInput, "T-999");
-    await userEvent.click(
-      reviewDialog.getByRole("button", { name: "Decline" }),
-    );
+    await userEvent.click(page.getByRole("button", { name: "Decline" }));
+    const reviewDialog = within(await page.findByRole("dialog"));
     await expect(
       await reviewDialog.findByText("T-999 isn’t a task in this space."),
     ).toBeVisible();
