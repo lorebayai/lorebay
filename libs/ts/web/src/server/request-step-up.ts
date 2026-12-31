@@ -7,8 +7,14 @@ import { getLocale, getTranslations } from "next-intl/server";
 
 import type { Translate } from "@lorebay/ui/messages";
 import { formats } from "@lorebay/ui/format";
-import type { GoalEdits } from "../api/decision-review";
+import {
+  goalEditSourceFromTerms,
+  type GoalEditMember,
+  type GoalEditSource,
+  type GoalEdits,
+} from "../api/decision-review";
 import { getLink } from "../api/keys";
+import { listMembers } from "../api/space-members";
 import { targetWrites } from "../api/inbox-decisions";
 import { goalConfirmationPreview } from "../api/goal-confirmation";
 import { newIdempotencyKey } from "../shell/action-result";
@@ -52,6 +58,39 @@ export type {
   GoalStepUpModel,
   RequestStepUpModel,
 } from "../views/spaces/requests/step-up/rule-step-up-model";
+
+async function readEligibleMembers(
+  namespace: string,
+  space: string,
+): Promise<GoalEditMember[]> {
+  const members: GoalEditMember[] = [];
+  let cursor: string | undefined;
+  try {
+    do {
+      const page = await call(listMembers, {
+        namespace,
+        space,
+        kind: "person",
+        limit: 100,
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const item of page.items) {
+        if (item.former) continue;
+        if (item.role === "viewer" || item.space_role_cap?.role === "viewer") {
+          continue;
+        }
+        members.push({ id: item.person.id, name: item.person.name });
+      }
+      cursor = page.next_cursor ?? undefined;
+    } while (cursor);
+  } catch (error) {
+    if (error instanceof WebApiError && error.status === 403) {
+      return [];
+    }
+    throw error;
+  }
+  return members;
+}
 
 const hasOp = (ops: readonly { operation: string }[], name: string) =>
   ops.some((decision) => decision.operation === name);
@@ -433,9 +472,16 @@ async function readRuleStepUpImpl(
       Boolean(proposal && "rationale" in proposal) ||
       request.resolution?.drops_goal === true;
     const proposalVersion = request.target?.version ?? 1;
-    const requiresStepUp = Boolean(
-      stepUpApprove?.requires_step_up ?? approveDecision?.requires_step_up,
-    );
+    const serverEdit =
+      !closed && isGoalChange && proposal && "rationale" in proposal
+        ? (request.step_up?.edit ?? undefined)
+        : undefined;
+    const baseRequiresStepUp = Boolean(approveDecision?.requires_step_up);
+    const requiresStepUp = serverEdit
+      ? serverEdit.review.requires_step_up
+      : Boolean(
+          stepUpApprove?.requires_step_up ?? approveDecision?.requires_step_up,
+        );
     const canApprove =
       !closed && Boolean(approveDecision) && Boolean(stepUpApprove);
     const canDecline = !closed && Boolean(declineDecision);
@@ -465,12 +511,25 @@ async function readRuleStepUpImpl(
           ).href
         : undefined;
     let review: GoalDecisionStepUpModel["review"];
+    let baseReview: GoalDecisionStepUpModel["baseReview"];
     let termsVersion: number | undefined;
     let carriedEdit: GoalEdits | undefined;
     let editHash: string | undefined;
+    let editSource: GoalEditSource | undefined;
+    let baseEditSource: GoalEditSource | undefined;
     if (!closed && isGoalChange && proposal && "rationale" in proposal) {
       termsVersion = proposal.base_version;
-      const serverEdit = request.step_up?.edit ?? undefined;
+      const baseGoal =
+        "goal" in proposal && proposal.goal && "terms" in proposal.goal
+          ? proposal.goal
+          : undefined;
+      if (baseGoal) {
+        editSource = goalEditSourceFromTerms(
+          baseGoal.title ?? goalTitle,
+          baseGoal.terms,
+        );
+        baseEditSource = editSource;
+      }
       if (serverEdit) {
         const edits: GoalEdits = {};
         if (serverEdit.title !== null && serverEdit.title !== undefined)
@@ -491,31 +550,38 @@ async function readRuleStepUpImpl(
           edits.gates = serverEdit.gates;
         carriedEdit = edits;
         editHash = serverEdit.review.edit_hash ?? undefined;
+        if (serverEdit.review.terms) {
+          editSource = goalEditSourceFromTerms(
+            serverEdit.title ?? editSource?.title ?? goalTitle,
+            serverEdit.review.terms,
+          );
+        }
       }
+      const basePreview =
+        "preview" in proposal && proposal.preview && baseGoal
+          ? {
+              ...proposal.preview,
+              checks: baseGoal.terms.checks.map(({ id, key, state }) => ({
+                id,
+                key,
+                state,
+              })),
+            }
+          : null;
       const preview = serverEdit
         ? serverEdit.review.preview
           ? {
               health: serverEdit.review.preview.health,
               reason: serverEdit.review.preview.reason,
-              checks: [],
+              checks:
+                serverEdit.review.terms?.checks.map(({ id, key, state }) => ({
+                  id,
+                  key,
+                  state,
+                })) ?? [],
             }
           : null
-        : "preview" in proposal &&
-            proposal.preview &&
-            "goal" in proposal &&
-            proposal.goal &&
-            "terms" in proposal.goal
-          ? {
-              ...proposal.preview,
-              checks: proposal.goal.terms.checks.filter(
-                (
-                  check,
-                ): check is typeof check & {
-                  state: "passed" | "failed" | "claimed_pass" | "not_checked";
-                } => "state" in check && typeof check.state === "string",
-              ),
-            }
-          : null;
+        : basePreview;
       const proposedBy =
         !isReversal && request.asker?.kind === "agent"
           ? {
@@ -533,27 +599,35 @@ async function readRuleStepUpImpl(
               at: request.created_at,
             }
           : undefined;
-      review = {
-        kind: "goal",
-        change: {
-          id: goal,
-          title: goalTitle,
-          version: proposalVersion,
-          termsVersion: proposal.base_version,
-          rationale: proposal.rationale,
-          difference: serverEdit
-            ? serverEdit.review.difference
-            : proposal.difference,
-          effects: serverEdit
-            ? serverEdit.review.effects
-            : "effects" in proposal && proposal.effects
-              ? proposal.effects
-              : [],
-          preview,
-          proposed_by: proposedBy,
-          freshSignIn: requiresStepUp,
-        },
+      const baseChange = {
+        id: goal,
+        title: goalTitle,
+        version: proposalVersion,
+        termsVersion: proposal.base_version,
+        rationale: proposal.rationale,
+        difference: proposal.difference,
+        effects:
+          "effects" in proposal && proposal.effects ? proposal.effects : [],
+        preview: basePreview,
+        proposed_by: proposedBy,
+        freshSignIn: baseRequiresStepUp,
       };
+      baseReview = {
+        kind: "goal",
+        change: baseChange,
+      };
+      review = serverEdit
+        ? {
+            kind: "goal",
+            change: {
+              ...baseChange,
+              difference: serverEdit.review.difference,
+              effects: serverEdit.review.effects,
+              preview,
+              freshSignIn: requiresStepUp,
+            },
+          }
+        : baseReview;
     } else if (
       !closed &&
       !isGoalChange &&
@@ -562,12 +636,21 @@ async function readRuleStepUpImpl(
       proposal.goal &&
       "owner" in proposal.goal
     ) {
+      editSource = goalEditSourceFromTerms(
+        proposal.goal.title ?? goalTitle,
+        proposal.goal.terms,
+      );
       review = {
         kind: "goal-terms",
         owner: proposal.goal.owner,
         terms: proposal.goal.terms,
       };
+      baseReview = review;
     }
+    const members =
+      !closed && canApprove && !isDrop && !isReversal && editSource
+        ? await readEligibleMembers(resolved.namespaceId, resolved.spaceId)
+        : undefined;
     return {
       kind: isGoalChange ? "goal-change" : "goal-proposal",
       hasReusableProof,
@@ -578,12 +661,18 @@ async function readRuleStepUpImpl(
       isDrop,
       isReversal,
       requiresStepUp,
+      baseRequiresStepUp,
+      hasCarriedEdit: Boolean(serverEdit),
       canApprove,
       canDecline,
       readOnly,
       edit: carriedEdit,
       editHash,
+      editSource,
+      baseEditSource,
+      members,
       review,
+      baseReview,
       token,
       namespaceId: resolved.namespaceId,
       namespaceSlug: resolved.namespaceSlug,

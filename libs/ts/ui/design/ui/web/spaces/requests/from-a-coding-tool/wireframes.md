@@ -434,6 +434,29 @@ Stories in Storybook, under Goal decision step-up
 - Approved receipt from command line
 - Approved receipt on the web
 - Goal dropped receipt
+- Edited approval receipt
+- Edit proof mismatch refusal
+
+## Goal decision step-up: editing before approving
+
+When editing a pending goal proposal or proposed change, `Edit, then approve`
+sits inside the stacked sheet actions beside `Approve` and `Decline`. Editing
+opens the single-column edit form for the proposal fields; `Review edits` asks
+the server for the resulting difference, effects, terms and health preview, and
+`Approve with your edits` stays unavailable until the exact current draft has
+been reviewed. When edits are carried from off-page, a notice explains that
+they are pending and offers `Abandon edits`, which restores the live unedited
+proposal without changing it.
+
+Stories in Storybook, under Goal decision step-up
+
+- Carried edit with step-up
+- Carried edit clears step-up
+- Editing proposed change
+- Editing proposed change on a phone
+- Reviewed edit clears step-up
+- Reviewed edit requires step-up
+- Editing proposed goal
 
 ## Request result changes, agent gone
 

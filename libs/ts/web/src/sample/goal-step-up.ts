@@ -3,6 +3,11 @@ import { reviewRequests } from "./review-evidence";
 import { sampleRuleStepUp } from "./rule-step-up";
 import { requiredFixture } from "./required-fixture";
 import { world } from "@lorebay/ui/story-data";
+import {
+  goalEditSourceFromTerms,
+  type GoalEditMember,
+  type StepUpEditReview,
+} from "../api/decision-review";
 import type {
   GoalDecisionStepUpModel,
   GoalStepUpModel,
@@ -107,6 +112,34 @@ const goalDecisionBase = {
   time: "",
 };
 
+export const sampleGoalEditMembers: GoalEditMember[] = Array.from(
+  new Map(
+    [
+      reviewRequests.terms.review.owner,
+      ...reviewRequests.terms.review.terms.gates.map((gate) => gate.person),
+    ].map((person) => [person.id, { id: person.id, name: person.name }]),
+  ).values(),
+);
+
+const sampleProposalTerms = {
+  ...reviewRequests.terms.review.terms,
+  version: 1,
+};
+
+const sampleGoalProposalSource = goalEditSourceFromTerms(
+  goalDecisionBase.target.title,
+  sampleProposalTerms,
+);
+
+const sampleGoalChangeSource = goalEditSourceFromTerms(
+  reviewRequests.goalChange.review.change.title,
+  {
+    ...sampleProposalTerms,
+    version: 4,
+    deadline: "2026-12-17",
+  },
+);
+
 export const sampleGoalProposalStepUp: GoalDecisionStepUpModel = {
   ...goalDecisionBase,
   kind: "goal-proposal",
@@ -115,12 +148,11 @@ export const sampleGoalProposalStepUp: GoalDecisionStepUpModel = {
   isReversal: false,
   requiresStepUp: false,
   opener: null,
+  editSource: sampleGoalProposalSource,
+  members: sampleGoalEditMembers,
   review: {
     ...reviewRequests.terms.review,
-    terms: {
-      ...reviewRequests.terms.review.terms,
-      version: 1,
-    },
+    terms: sampleProposalTerms,
   },
 };
 
@@ -132,8 +164,20 @@ export const sampleGoalChangeNoStepUp: GoalDecisionStepUpModel = {
   isDrop: false,
   isReversal: false,
   requiresStepUp: false,
+  baseRequiresStepUp: false,
   opener: null,
+  editSource: sampleGoalChangeSource,
+  members: sampleGoalEditMembers,
   review: {
+    kind: "goal",
+    change: {
+      ...reviewRequests.goalChange.review.change,
+      freshSignIn: false,
+      difference: [reviewRequests.goalChange.review.change.difference[0] ?? ""],
+      effects: [],
+    },
+  },
+  baseReview: {
     kind: "goal",
     change: {
       ...reviewRequests.goalChange.review.change,
@@ -152,8 +196,96 @@ export const sampleGoalChangeStepUp: GoalDecisionStepUpModel = {
   isDrop: false,
   isReversal: false,
   requiresStepUp: true,
+  baseRequiresStepUp: true,
   opener: { kind: "tool", name: request.asker.harness ?? "Claude Code" },
+  editSource: sampleGoalChangeSource,
+  members: sampleGoalEditMembers,
   review: reviewRequests.goalChange.review,
+  baseReview: reviewRequests.goalChange.review,
+};
+
+export const sampleGoalCarriedEditStepUp: GoalDecisionStepUpModel = {
+  ...sampleGoalChangeStepUp,
+  opener: { kind: "cli" },
+  hasCarriedEdit: true,
+  editHash: "carried-step-up-hash",
+  edit: { due: "2026-12-20" },
+  editSource: { ...sampleGoalChangeSource, deadline: "2026-12-20" },
+  baseEditSource: sampleGoalChangeSource,
+  review: {
+    kind: "goal",
+    change: {
+      ...reviewRequests.goalChange.review.change,
+      difference: [
+        "Deadline: 2026-12-10 → 2026-12-20 · makes it easier",
+        reviewRequests.goalChange.review.change.difference[1] ?? "",
+      ],
+    },
+  },
+};
+
+export const sampleGoalCarriedEditClearsStepUp: GoalDecisionStepUpModel = {
+  ...sampleGoalChangeStepUp,
+  opener: { kind: "cli" },
+  requiresStepUp: false,
+  baseRequiresStepUp: true,
+  hasCarriedEdit: true,
+  editHash: "carried-clears-hash",
+  edit: { due: "2026-12-20" },
+  editSource: { ...sampleGoalChangeSource, deadline: "2026-12-20" },
+  baseEditSource: sampleGoalChangeSource,
+  review: {
+    kind: "goal",
+    change: {
+      ...reviewRequests.goalChange.review.change,
+      freshSignIn: false,
+      difference: ["Deadline: 2026-12-10 → 2026-12-20 · makes it easier"],
+      effects: [],
+    },
+  },
+};
+
+export const sampleGoalEditClearsReview: StepUpEditReview = {
+  difference: ["Deadline: 2026-12-10 → 2026-12-20 · makes it easier"],
+  effects: [],
+  preview: {
+    health: "on_track",
+    reason: "1 of 4 checks passed, 15 d left",
+  },
+  terms: {
+    ...sampleProposalTerms,
+    version: 4,
+    deadline: "2026-12-20",
+    checks: sampleProposalTerms.checks.map((check, index) => ({
+      ...check,
+      state: index === 0 ? "passed" : "not_checked",
+    })),
+  },
+  requires_step_up: false,
+  edit_hash: "edit-clears-hash",
+};
+
+export const sampleGoalEditRequiresReview: StepUpEditReview = {
+  difference: [
+    "Deadline: 2026-12-10 → 2026-12-17 · makes it easier",
+    "C-2: Every published quote matches the interview → Every published quote matches the signed interview notes · reworded · review it as making it easier",
+  ],
+  effects: ["C-2’s wording changes, so Tide’s pass on it clears."],
+  preview: {
+    health: "at_risk",
+    reason: "1 of 4 checks passed, 12 d left",
+  },
+  terms: {
+    ...sampleProposalTerms,
+    version: 4,
+    deadline: "2026-12-17",
+    checks: sampleProposalTerms.checks.map((check, index) => ({
+      ...check,
+      state: index === 0 ? "passed" : "not_checked",
+    })),
+  },
+  requires_step_up: true,
+  edit_hash: "edit-requires-hash",
 };
 
 export const sampleGoalDropStepUp: GoalDecisionStepUpModel = {
@@ -216,6 +348,7 @@ export function goalDecisionReceipt(
     decision: "approve_goal" | "decline_goal";
     channel: string;
     outcome?: string;
+    edited?: boolean;
   },
 ): GoalDecisionStepUpModel {
   return {
@@ -245,6 +378,7 @@ export function goalDecisionReceipt(
       version: base.proposalVersion,
       drops_goal:
         base.isDrop && options.decision === "approve_goal" ? true : undefined,
+      edited: options.edited ? true : undefined,
       bound: {},
       relay: null,
       not_me: null,

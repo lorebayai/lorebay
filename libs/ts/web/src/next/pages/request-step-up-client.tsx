@@ -31,7 +31,11 @@ import {
   type RuleStepUpRefusal,
   type RuleStepUpSignInNotice,
 } from "../../views/spaces/requests/step-up/rule-step-up-model";
-import { GoalStepUpDecisionView } from "../../views/spaces/requests/step-up/goal-step-up-decision-view";
+import type { GoalEdits, StepUpEditReview } from "../../api/decision-review";
+import {
+  GoalStepUpDecisionView,
+  type GoalStepUpReviewResult,
+} from "../../views/spaces/requests/step-up/goal-step-up-decision-view";
 import { GoalStepUpView } from "../../views/spaces/requests/step-up/goal-step-up-view";
 import {
   claimedChecks,
@@ -46,6 +50,7 @@ import {
   approveRuleAction,
   declineRuleAction,
   rereadRuleStepUpAction,
+  reviewGoalEditsAction,
   type RuleStepUpActionOutcome,
 } from "../actions/request-step-up";
 import { networkResult } from "./network-result";
@@ -89,6 +94,10 @@ export function RequestStepUpClient({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
+  const [editsDiscarded, setEditsDiscarded] = useState(false);
+  const abandonedEditRef = useRef<{ version: number; hash?: string } | null>(
+    null,
+  );
   const approveKeys = useRef(new Map<string, string>());
   const declineKeys = useRef(new Map<string, { sig: string; key: string }>());
   const heldRetries = useRef(new Map<string, RuleStepUpResumeEntry>());
@@ -192,6 +201,34 @@ export function RequestStepUpClient({
           }
         : {};
     if (isGoalStepUp(next)) {
+      if (
+        (next.kind === "goal-change" || next.kind === "goal-proposal") &&
+        next.status === "pending" &&
+        abandonedEditRef.current &&
+        next.proposalVersion === abandonedEditRef.current.version &&
+        next.hasCarriedEdit &&
+        next.editHash === abandonedEditRef.current.hash &&
+        next.baseReview
+      ) {
+        next = {
+          ...next,
+          review: next.baseReview,
+          requiresStepUp: Boolean(next.baseRequiresStepUp),
+          hasCarriedEdit: false,
+          edit: undefined,
+          editHash: undefined,
+          editSource: next.baseEditSource ?? next.editSource,
+          baseEditSource: undefined,
+        };
+      } else if (
+        next.kind !== "goal-change" ||
+        next.status !== "pending" ||
+        next.proposalVersion !== abandonedEditRef.current?.version ||
+        (next.hasCarriedEdit && next.editHash !== abandonedEditRef.current.hash)
+      ) {
+        abandonedEditRef.current = null;
+        setEditsDiscarded(false);
+      }
       if (
         next.kind === "goal" &&
         (modelRef.current.kind !== "goal" ||
@@ -777,25 +814,34 @@ export function RequestStepUpClient({
     finishDecline(model.requestId, result);
   }
 
-  function handleGoalDecisionApprove() {
+  function handleGoalDecisionApprove(override?: {
+    edit?: GoalEdits;
+    editHash?: string;
+    requiresStepUp: boolean;
+  }) {
     if (model.kind !== "goal-change" && model.kind !== "goal-proposal") return;
     const card = cards[model.requestId] ?? initialCardState;
     if (card.pending || offline || !model.canApprove) return;
+    const targetEdit = override ? override.edit : model.edit;
+    const targetEditHash = override ? override.editHash : model.editHash;
+    const targetRequiresStepUp = override
+      ? override.requiresStepUp
+      : model.requiresStepUp;
     const held = heldRetries.current.get(model.requestId);
     if (
       held &&
       held.action === "approveGoalChange" &&
       held.version === model.proposalVersion &&
-      held.editHash === model.editHash &&
       held.goal === model.goal &&
       held.viewerId === viewerId &&
-      matchesRuleStepUpScope(held, scopeOf(model))
+      matchesRuleStepUpScope(held, scopeOf(model)) &&
+      (held.sent || held.editHash === targetEditHash)
     ) {
       retryHeldAttempt(held);
       return;
     }
     heldRetries.current.delete(model.requestId);
-    const versionKey = `${model.requestId}:${model.goal}:${String(model.proposalVersion)}:${model.editHash ?? ""}`;
+    const versionKey = `${model.requestId}:${model.goal}:${String(model.proposalVersion)}:${targetEditHash ?? ""}`;
     const approveKey =
       approveKeys.current.get(versionKey) ?? newIdempotencyKey();
     approveKeys.current.set(versionKey, approveKey);
@@ -813,9 +859,9 @@ export function RequestStepUpClient({
         action: "approveGoalChange",
         goal: model.goal,
         version: model.proposalVersion,
-        requiresStepUp: model.requiresStepUp,
-        ...(model.edit ? { edit: model.edit } : {}),
-        ...(model.editHash ? { editHash: model.editHash } : {}),
+        requiresStepUp: targetRequiresStepUp,
+        ...(targetEdit ? { edit: targetEdit } : {}),
+        ...(targetEditHash ? { editHash: targetEditHash } : {}),
         key: newIdempotencyKey(),
         approveKey,
         viewerId,
@@ -824,6 +870,86 @@ export function RequestStepUpClient({
       },
       { password: card.needsPassword ? card.password : undefined },
     );
+  }
+
+  async function handleReviewGoalEdits(
+    edit: GoalEdits,
+  ): Promise<GoalStepUpReviewResult> {
+    if (model.kind !== "goal-change" && model.kind !== "goal-proposal") {
+      return { kind: "handled" };
+    }
+    const result = await networkResult(() =>
+      reviewGoalEditsAction({
+        token: model.token,
+        goal: model.goal,
+        version: model.proposalVersion,
+        edit,
+      }),
+    );
+    if (!result.ok) {
+      return {
+        kind: "invalid",
+        detail: result.detail ?? "",
+      };
+    }
+    const outcome = result.value;
+    switch (outcome.kind) {
+      case "ok":
+        return { kind: "ok", review: outcome.review };
+      case "invalid":
+        return { kind: "invalid", detail: outcome.detail };
+      case "changed":
+        applyReread(outcome.page, model.requestId, {
+          detail: outcome.detail,
+          messageKey: outcome.messageKey,
+        });
+        return { kind: "handled" };
+      case "refused_refresh_failed":
+        updateCard(model.requestId, (state) => ({
+          ...state,
+          pending: true,
+          password: "",
+          refusal: {
+            code: "refresh_failed",
+            detail: outcome.detail,
+            messageKey: outcome.messageKey,
+            fallbackKey: "web.stepUp.refreshUnavailable",
+          },
+        }));
+        return { kind: "handled" };
+      case "redirect":
+        window.location.assign(outcome.href);
+        return { kind: "handled" };
+      case "not_found":
+        setNotFound(true);
+        return { kind: "handled" };
+    }
+  }
+
+  function handleAbandonCarriedEdit() {
+    if (model.kind !== "goal-change" && model.kind !== "goal-proposal") return;
+    if (!model.baseReview) return;
+    abandonedEditRef.current = {
+      version: model.proposalVersion,
+      hash: model.editHash,
+    };
+    heldRetries.current.delete(model.requestId);
+    takeRuleStepUpResumes(scopeOf(model));
+    stripResumeParam();
+    const next: RequestStepUpModel = {
+      ...model,
+      review: model.baseReview,
+      requiresStepUp: Boolean(model.baseRequiresStepUp),
+      hasCarriedEdit: false,
+      edit: undefined,
+      editHash: undefined,
+      editSource: model.baseEditSource ?? model.editSource,
+      baseEditSource: undefined,
+    };
+    modelRef.current = next;
+    setModel(next);
+    setEditsDiscarded(true);
+    updateCard(model.requestId, () => initialCardState);
   }
 
   async function handleGoalDecisionDecline(reason?: string) {
@@ -1008,9 +1134,30 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
+          editsDiscarded={editsDiscarded}
           navigation={navigation}
           card={cards[model.requestId] ?? initialCardState}
-          onApprove={handleGoalDecisionApprove}
+          onApprove={() => {
+            handleGoalDecisionApprove();
+          }}
+          onEditApprove={(
+            edit: GoalEdits | undefined,
+            review: StepUpEditReview,
+          ) => {
+            handleGoalDecisionApprove({
+              edit,
+              editHash: review.edit_hash ?? undefined,
+              requiresStepUp: review.requires_step_up,
+            });
+          }}
+          onReviewEdits={handleReviewGoalEdits}
+          onAbandonCarriedEdit={handleAbandonCarriedEdit}
+          onEnterEditMode={() => {
+            updateCard(model.requestId, () => initialCardState);
+          }}
+          onExitEditMode={() => {
+            updateCard(model.requestId, () => initialCardState);
+          }}
           onDecline={(reason) => {
             void handleGoalDecisionDecline(reason);
           }}
