@@ -23,7 +23,8 @@ use crate::entity::space_person_request;
 use crate::repository::{OutlineChildRow, RESULT_BATCH, TaskRepository, TaskSnapshot};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerError, PersonRequestStatus,
-    RequestAudience, RequestRead, TargetKind, TaskState, TaskWaitingRequest, encode_task_id,
+    RequestAudience, RequestRead, TargetKind, TaskReviewState, TaskState, TaskWaitingRequest,
+    encode_task_id,
 };
 
 mod work;
@@ -36,6 +37,8 @@ pub(super) struct OutlineExtras {
     pub shared_waiting_requests: Vec<(Uuid, i64, String)>,
     pub draft_author: Option<(String, String)>,
     pub is_shared_channel: bool,
+    pub standing_review: HashMap<i64, TaskReviewState>,
+    pub max_accepted_version: Option<i64>,
 }
 
 struct ChapterRecords<'a> {
@@ -76,18 +79,6 @@ impl ChapterRecords<'_> {
 }
 
 impl OutlineRead<'_> {
-    pub(super) async fn records(
-        &self,
-        chapters: &[Chapter],
-        affected: Option<&BTreeSet<i64>>,
-        changes: Option<&Changes>,
-    ) -> Result<(Option<TaskOutlineHeader>, Records), TaskError> {
-        let (header, records, _) = self
-            .records_with_extras(chapters, affected, changes)
-            .await?;
-        Ok((header, records))
-    }
-
     pub(super) async fn records_with_extras(
         &self,
         chapters: &[Chapter],
@@ -426,7 +417,9 @@ impl Target {
     }
 }
 
-fn linked_targets(details: &PersonRequestListItem) -> Result<Vec<Target>, TaskError> {
+pub(in crate::domain) fn linked_targets(
+    details: &PersonRequestListItem,
+) -> Result<Vec<Target>, TaskError> {
     let mut targets = Vec::new();
     for proposal in &details.proposals {
         targets.push(Target::Proposal(require_stored_id(&proposal.id)?));

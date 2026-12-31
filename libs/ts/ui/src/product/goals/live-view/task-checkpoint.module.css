@@ -88,6 +88,25 @@
   font-weight: 600;
   text-wrap: balance;
 }
+.cantOpen {
+  display: inline-flex;
+  min-inline-size: 0;
+  align-items: flex-start;
+  gap: var(--space-3xs);
+  color: var(--color-danger);
+  font: var(--type-body-xs);
+}
+
+.cantOpen > svg {
+  flex: none;
+  margin-block-start: 0.15em;
+}
+
+.cantOpen > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
 .paper[data-draft] > :first-child {
   justify-self: start;
   outline: 1px dashed var(--color-outline-strong);

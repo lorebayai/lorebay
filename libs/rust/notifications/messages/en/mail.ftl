@@ -155,6 +155,14 @@ notifications-goal-passed-left = { $person } left { $space }: { $goal } passed t
 notifications-goal-passed-org-left = { $person } left { $org }: { $goal } in { $space } passed to you
 notifications-goal-passed-org-removed = { $person } was removed from { $org }: { $goal } in { $space } passed to you
 notifications-goal-passed-viewer = { $person } became a Viewer of { $space }: { $goal } passed to you
+notifications-requests-passed-org-left = { $count ->
+        [one] { $person } left { $org }: { $count } request in { $space } passed to you
+       *[other] { $person } left { $org }: { $count } requests in { $space } passed to you
+    }
+notifications-requests-passed-org-removed = { $count ->
+        [one] { $person } was removed from { $org }: { $count } request in { $space } passed to you
+       *[other] { $person } was removed from { $org }: { $count } requests in { $space } passed to you
+    }
 
 # Goal notices. $goal is "G-1 Launch plan", or "G-1" when the title cannot be read.
 notifications-goal-health-at-risk = At risk
@@ -162,6 +170,7 @@ notifications-goal-health-off-track = Off track
 notifications-goal-health-changed = { $goal } is { $health } · { $space }
 notifications-goal-health-failed = { $goal } is { $health } · { $checks } failed · { $space }
 notifications-goal-health-cleared = { $goal } is no longer { $health } · { $space }
+notifications-goal-offer-declined = { $actor } declined { $goal } · { $space }
 notifications-goal-ready-to-confirm = { $goal }: { $summary } · { $space }
 # A removal that canceled tasks names them, or counts them where the reader can't open them.
 notifications-space-removed-canceled = { $count ->
@@ -222,6 +231,7 @@ notifications-task-canceled = { $form ->
         [activity] { $actor } canceled { $agent }’s task · { $space }
        *[sentence] { $actor } canceled { $agent }'s { $task } · { $space }
     }
+notifications-link-cant-open = { $actor } can't open { $agent }'s link { $link } · { $space }
 notifications-result-accepted = { $form ->
         [activity] { $decider } accepted { $agent }'s result v{ $version } · { $space }
        *[sentence] { $decider } accepted { $agent }'s result v{ $version } on { $task } · { $space }
@@ -558,6 +568,9 @@ notifications-relayed-agent = { $agent } ({ $vendor })
 notifications-relayed-target = { $place } · { $target }
 notifications-relayed-decision =
     { $agent } recorded your { $operation ->
+        [ack_goal] acknowledgment
+        [offer_goal] offer
+        [accept_goal] acceptance
         [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
@@ -579,12 +592,16 @@ notifications-relayed-decision =
        *[false] { "" }
     }
 notifications-relayed-words = "{ $words }"
+notifications-recorded-answer = Answered
 notifications-named-take-back = { $text } · taken back by { $name } (Not me)
 notifications-relayed-option-words = "{ $option }": "{ $words }"
 notifications-relayed-place = { $place }
 
 notifications-relay-entry-decision =
     Your { $operation ->
+        [ack_goal] acknowledgment
+        [offer_goal] offer
+        [accept_goal] acceptance
         [answer_goal] answer
         [answer_request] answer
         [decline_request] decline
@@ -632,3 +649,8 @@ notifications-relay-entry-answer =
     }.
 
 notifications-relay-entry-space = This decision was recorded in { $space }.
+
+notifications-request-passed-goal-owner = It was waiting on { $from }, who no longer owns the goal.
+notifications-always-operator-message = Lorebay always sends messages from the server's operator.
+notifications-why-operator-message = You're receiving this email because you have an account with a verified address on this server.
+

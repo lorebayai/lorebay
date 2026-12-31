@@ -298,14 +298,9 @@ export function Deadlines({
       ({ record, due }) =>
         due <= day + windowDays && (due >= day || record.kind === "goal"),
     );
-  const rows =
-    size === "M"
-      ? scheduled
-          .filter(({ record }) => record.kind !== "standing-goal")
-          .slice(0, 5)
-      : size === "L"
-        ? scheduled.slice(0, 8)
-        : scheduled;
+  const rows = scheduled
+    .filter(({ record }) => record.kind !== "standing-goal")
+    .slice(0, 3);
   const chartItems = rows.map(({ record }) =>
     chartItem(t, record, viewer, viewerId),
   );

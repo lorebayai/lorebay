@@ -698,6 +698,7 @@ pub async fn taken_tenant_slugs(
 /// A suggestion is free at this read's snapshot and is not reserved.
 ///
 /// `kind` is the kind of the namespace that wants the slug, not of the one that holds it.
+/// Pass `Settings::new_name_tries` as `batch`.
 pub async fn tenant_slug_availability(
     transaction: &DatabaseTransaction,
     slug: &TenantSlug,

@@ -72,6 +72,18 @@ const linkAudienceSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 
+export const linkReportSchema = z.object({
+  person_id: z.string(),
+  name: z.string(),
+  former: z.boolean().optional(),
+  reported_at: z.string(),
+});
+
+export const linkReportsSchema = z
+  .array(linkReportSchema)
+  .readonly()
+  .default([]);
+
 const linkRecordSchema = z.object({
   address: z.string(),
   source: z.string().optional(),
@@ -85,6 +97,7 @@ const linkRecordSchema = z.object({
   recorded_for_person_id: z.string(),
   recorded_for_name: z.string(),
   recorded_for_former: z.boolean().optional(),
+  reports: linkReportsSchema,
 });
 
 export const fileStateSchema = z.enum([
@@ -94,6 +107,7 @@ export const fileStateSchema = z.enum([
   "final",
   "superseded",
 ]);
+export type FileVersionState = z.output<typeof fileStateSchema>;
 
 const former = z.boolean().optional();
 export const fileAdderSchema = z.object({
@@ -129,6 +143,7 @@ export const spaceFileSummarySchema = z.object({
 });
 
 export type SpaceFileSummary = z.output<typeof spaceFileSummarySchema>;
+export type LinkReport = z.output<typeof linkReportSchema>;
 export type LinkRecord = z.output<typeof linkRecordSchema>;
 export type LinkAudience = z.output<typeof linkAudienceSchema>;
 export type FileTaskSummary = z.output<typeof fileTaskSchema>;
@@ -197,6 +212,69 @@ export const fileDetailSchema = z.union([
 export type FileDetail = z.output<typeof liveFileDetailSchema>;
 export type FileVersion = z.output<typeof fileVersionSchema>;
 
+export const fileSearchMaxChars = 200;
+
+export const fileSearchQuerySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((value) => Array.from(value).length <= fileSearchMaxChars);
+
+export const fileMatchPlaceSchema = z.enum([
+  "agent",
+  "description",
+  "key",
+  "link",
+  "link_title",
+  "name",
+  "names",
+  "rendition",
+  "task",
+  "text",
+]);
+
+export type FileMatchPlace = z.output<typeof fileMatchPlaceSchema>;
+
+export const fileMatchSchema = z.object({
+  place: fileMatchPlaceSchema,
+  version: z.number().int().positive().nullable(),
+  by: z.string().nullable(),
+  snippet: z.string(),
+  searched_bytes: z.number().int().positive().nullable(),
+  scanned: z.boolean().optional(),
+  state: fileStateSchema.optional(),
+});
+
+export type FileMatch = z.output<typeof fileMatchSchema>;
+
+export const rankedSpaceFileSchema = spaceFileSummarySchema.extend({
+  task: fileTaskSchema,
+  to_review: z.boolean(),
+});
+
+export type RankedSpaceFile = z.output<typeof rankedSpaceFileSchema>;
+
+export const fileHitSchema = spaceFileSummarySchema.extend({
+  match: fileMatchSchema,
+});
+
+export type FileHit = z.output<typeof fileHitSchema>;
+
+export const fileHitGroupSchema = z.object({
+  task: fileTaskSchema,
+  files: z.array(fileHitSchema).readonly(),
+});
+
+export type FileHitGroup = z.output<typeof fileHitGroupSchema>;
+
+export const fileMatchCountSchema = z.object({
+  task_id: z.string(),
+  key: z.string(),
+  count: z.number().int().nonnegative(),
+});
+
+export type FileMatchCount = z.output<typeof fileMatchCountSchema>;
+
 export const listSpaceFiles = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files",
@@ -211,6 +289,67 @@ export const listSpaceFiles = endpoint({
     next_cursor: z.string().nullable(),
   }),
   surface: "web_api",
+  caller: "web_session",
+});
+
+export const fileTaskIdentitySchema = z.object({
+  task_id: z.string(),
+  key: z.string(),
+  short_link: z.string().nullable(),
+  title: z.string(),
+});
+
+export const listSpaceFileTasks = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/tasks",
+  input: scope.extend({
+    limit: z.number().int().min(1).max(100).optional(),
+    task: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(fileTaskIdentitySchema).readonly(),
+    selected: fileTaskIdentitySchema.optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const listSpaceFilesRanked = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files",
+  input: scope.extend({
+    group: z.literal("none"),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+    name: z.string().optional(),
+    task: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(rankedSpaceFileSchema).readonly(),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const searchSpaceFiles = endpoint({
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files",
+  input: scope.extend({
+    q: fileSearchQuerySchema,
+    sort: z.enum(["best", "newest"]).optional(),
+    group: z.literal("task").optional(),
+    task: z.string().optional(),
+    name: z.string().optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(fileHitGroupSchema).readonly(),
+    matches: z.array(fileMatchCountSchema).readonly(),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "file_search",
   caller: "web_session",
 });
 
@@ -293,6 +432,30 @@ export const restoreFileVersion = endpoint({
   caller: "web_session",
 });
 
+const linkReportAnswer = z.object({
+  outcome: z.literal("done"),
+  id: z.string(),
+  link: linkRecordSchema,
+});
+
+export const reportFileLink = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/report",
+  input: fileTarget,
+  answer: linkReportAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
+export const withdrawLinkReport = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}/withdraw-report",
+  input: fileTarget,
+  answer: linkReportAnswer,
+  surface: "web_api",
+  caller: "web_session",
+});
+
 export const getSpaceFile = endpoint({
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
@@ -317,7 +480,7 @@ const latestResultSchema = z.object({
     id: z.string(),
     name: z.string(),
     vendor: vendor.optional(),
-    sponsor: z.object({ id: z.string(), name: z.string() }).optional(),
+    sponsor: fileAdderSchema.optional(),
   }),
   files: z.array(spaceFileSummarySchema).readonly(),
 });

@@ -121,6 +121,8 @@ export type AgentSpendProps = Omit<
     { href: string; onClick?: never } | { onClick: () => void; href?: never };
   /** Show "Last reported {date}" on stopped rows instead of "Reports stopped {age} ago". */
   showLastReported?: boolean;
+  /** Render the complete breakdown on both desktop and phone (used in the opened panel). */
+  full?: boolean;
   onNavigateAgent?: (
     href: string,
     event: MouseEvent<HTMLAnchorElement>,
@@ -589,6 +591,7 @@ export function AgentSpend({
   state,
   seeAll,
   showLastReported = false,
+  full = false,
   onNavigateAgent,
   onHowToStop,
   onHowToStopAgent,
@@ -696,6 +699,43 @@ export function AgentSpend({
       size="word"
     />
   );
+  const visibleRows = full ? rows : rows.slice(0, 3);
+  const spendRows = (
+    <div className={styles.rows}>
+      {visibleRows.map((record) => {
+        const quietUnit =
+          record.report.kind === "stopped" &&
+          liveAgentIds.has(agentKey(record));
+        const report =
+          record.report.kind === "stopped" && quietUnit
+            ? { ...record.report, unit: record.unit ?? "USD" }
+            : record.report;
+        const href = record.agentHref;
+        return (
+          <SpendFigure
+            key={record.id}
+            agent={record.agent}
+            report={report}
+            showLastReported={showLastReported || quietUnit}
+            agentHref={href}
+            onAgentClick={
+              href && onNavigateAgent
+                ? (event) => {
+                    onNavigateAgent(href, event);
+                  }
+                : undefined
+            }
+            onHowToStop={
+              onHowToStopAgent &&
+              (() => {
+                onHowToStopAgent(record.id);
+              })
+            }
+          />
+        );
+      })}
+    </div>
+  );
   const content = phone ? (
     <div className={styles.phone}>
       <p>
@@ -714,6 +754,7 @@ export function AgentSpend({
         intervals={intervals}
         className={styles.compactNotes}
       />
+      {full && visibleRows.length > 0 && spendRows}
     </div>
   ) : (
     <div className={styles.content}>
@@ -750,40 +791,7 @@ export function AgentSpend({
       {!compact && (
         <div className={styles.detail}>
           <SpendHistory {...history} unit={headlineUnit} />
-          <div className={styles.rows}>
-            {rows.map((record) => {
-              const quietUnit =
-                record.report.kind === "stopped" &&
-                liveAgentIds.has(agentKey(record));
-              const report =
-                record.report.kind === "stopped" && quietUnit
-                  ? { ...record.report, unit: record.unit ?? "USD" }
-                  : record.report;
-              const href = record.agentHref;
-              return (
-                <SpendFigure
-                  key={record.id}
-                  agent={record.agent}
-                  report={report}
-                  showLastReported={showLastReported || quietUnit}
-                  agentHref={href}
-                  onAgentClick={
-                    href && onNavigateAgent
-                      ? (event) => {
-                          onNavigateAgent(href, event);
-                        }
-                      : undefined
-                  }
-                  onHowToStop={
-                    onHowToStopAgent &&
-                    (() => {
-                      onHowToStopAgent(record.id);
-                    })
-                  }
-                />
-              );
-            })}
-          </div>
+          {spendRows}
         </div>
       )}
       {size === "L" && visibleBudgets.length > 0 && (
@@ -820,7 +828,9 @@ export function AgentSpend({
       }
       loadingPlaceholder={content}
       seeAll={
-        seeAll && { ...seeAll, label: t("ui.agentWidgets.agentSpend.seeAll") }
+        !full && seeAll
+          ? { ...seeAll, label: t("ui.agentWidgets.agentSpend.seeAll") }
+          : undefined
       }
       footer={
         !phone && (

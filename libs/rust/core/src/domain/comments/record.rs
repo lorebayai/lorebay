@@ -200,8 +200,9 @@ impl OpenRecord {
                 .ok_or(CommentError::NotFound),
             (false, None) => self
                 .versions
-                .first()
+                .iter()
                 .copied()
+                .find(|version| version.is_latest)
                 .map(Some)
                 .ok_or(CommentError::NotFound),
         }
@@ -408,7 +409,7 @@ async fn open_file(
         let latest = AgentFileVersionRepository::builder()
             .connection(tx)
             .build()
-            .latest_live_version(file.id)
+            .latest_live_version((file.tenant_id, file.id))
             .await?
             .ok_or(CommentError::NotFound)?;
         vec![latest]
@@ -743,7 +744,9 @@ async fn visible_versions(
         .map(|(index, (id, number))| CommentVersion {
             id: Some(*id),
             number: *number,
-            is_latest: index == 0,
+            is_latest: record
+                .latest_entry_version
+                .map_or(index == 0, |latest| *number == latest),
         })
         .collect())
 }

@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use typed_builder::TypedBuilder;
 
 use super::super::{
-    GoalChapterEvent, GoalError, GoalFinding, GoalPlanCheckRef, GoalPlanItem, NewRoundFound,
-    bearings, spend_words,
+    GoalChapterEvent, GoalError, GoalFinding, GoalPlanCheckRef, GoalPlanItem, NewGoalUpdate,
+    NewRoundFound, bearings, spend_words,
 };
 use super::text::{Loaded, Query};
 use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
@@ -19,7 +19,11 @@ use crate::domain::outline_text::render::{
     truncate_chars,
 };
 use crate::domain::person_request_list::RequestWords;
-use crate::{TaskState, TaskVerdict};
+use crate::domain::stored::stored_id;
+use crate::{
+    AgentFileRole, OpenNoteKind, PersonRequestStatus, ResultDeliverable, TaskResult, TaskState,
+    TaskVerdict,
+};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -281,13 +285,17 @@ pub(super) fn object(
     data: &Loaded,
     content: &Content,
     forms: AgentForms<'_>,
-    (round_cap, compact_requests): (Option<usize>, bool),
+    (round_cap, compact): (Option<usize>, bool),
 ) -> Marked {
-    let request_cap = compact_requests.then_some(BOUNDED_TITLE_CHARS);
+    let request_cap = compact.then_some(BOUNDED_TITLE_CHARS);
     match content {
         Content::Round(r) => round_excerpt(r, round_cap),
         Content::Event(e) => event_line(e, request_cap),
+        Content::Finding(f) if !compact => full_finding(data, f),
         Content::Finding(f) => finding_line(data, f),
+        Content::Request(r) if !compact && r.details.status == PersonRequestStatus::Pending => {
+            format_waiting_request_whole(r, forms)
+        }
         Content::Request(r) => format_asked_request_line_capped(r, forms, request_cap),
         Content::Outcome(r) => format_outcome_line_capped(r, forms, request_cap),
         Content::RequestLink(line) => line.as_str().into(),
@@ -305,11 +313,12 @@ pub(super) fn object(
             verdicts,
             used_at,
             ..
-        } => result_line(
+        } => render_result(
             (task_key, by, *version),
-            result.headline.as_deref(),
+            result,
             verdicts,
             *used_at,
+            compact,
         ),
         Content::Task(t) => format!("{}: {} · {:?}", t.key, cap(&t.title, 200), t.state).into(),
         Content::Update {
@@ -371,6 +380,40 @@ fn finding_line(data: &Loaded, f: &GoalFinding) -> Marked {
         format_month_day(f.recorded_at.0.fixed_offset())
     )
     .into()
+}
+
+fn full_finding(data: &Loaded, f: &GoalFinding) -> Marked {
+    let mut lines = vec![finding_line(data, f)];
+    if let Some(reading) = &f.reading {
+        lines.push(format!("Reading: {} {}", reading.value, reading.unit).into());
+    }
+    if let Some(evidence) = &f.evidence {
+        lines.push(
+            format!(
+                "Evidence by {} · {}",
+                cap(&evidence.by.name, 100),
+                format_month_day(evidence.at.0.fixed_offset())
+            )
+            .into(),
+        );
+        lines.extend(
+            evidence
+                .link
+                .iter()
+                .chain(&evidence.note)
+                .map(|s| s.as_str().into()),
+        );
+        if let Some(file) = &evidence.file {
+            lines.push(format!("{}: {}", file.key, file.name).into());
+            lines.extend(
+                file.removed
+                    .as_ref()
+                    .or(file.short_link.as_ref())
+                    .map(|s| s.as_str().into()),
+            );
+        }
+    }
+    Marked::join(lines, "\n")
 }
 
 fn round_lines(r: &GoalOutlineRound) -> Vec<String> {
@@ -465,7 +508,7 @@ fn chapter(
             lines.extend(group);
         }
     }
-    lines.extend(chapter_tail(data, ch, &rows, forms));
+    lines.extend(chapter_tail(data, ch, &rows, forms, query));
     lines
 }
 
@@ -474,13 +517,24 @@ fn chapter_tail(
     ch: &GoalOutlineChapter,
     rows: &[(&Position, &Content)],
     forms: AgentForms<'_>,
+    query: &Query,
 ) -> Vec<Marked> {
     let mut lines = Vec::new();
     lines.extend(
         rows.iter()
             .filter(|(_, o)| section(o) == 3 && !matches!(o, Content::Task(_)))
             .map(|(_, o)| {
-                let line = object(data, o, forms, (None, false));
+                let line = match o {
+                    Content::Update {
+                        report,
+                        by,
+                        added_after_close,
+                        ..
+                    } if query.chapter.is_some() => {
+                        full_update(data, report, by, *added_after_close)
+                    }
+                    _ => object(data, o, forms, (None, false)),
+                };
                 match o {
                     Content::PlanRevision { number, .. } => {
                         line.then(plan_mark(data, *number, forms))
@@ -497,6 +551,52 @@ fn chapter_tail(
         .into(),
     );
     lines
+}
+
+fn full_update(data: &Loaded, report: &NewGoalUpdate, by: &str, added_after_close: bool) -> Marked {
+    let mut lines = vec![format!(
+        "Update: {} · {by}{}",
+        report.headline.as_deref().unwrap_or(""),
+        if added_after_close {
+            " · added after the close"
+        } else {
+            ""
+        },
+    )];
+    lines.extend(
+        report
+            .health
+            .iter()
+            .map(|h| format!("Health: {}", health_name(h))),
+    );
+    for (label, text) in [
+        ("Plan", &report.plan),
+        ("Remaining", &report.remaining),
+        ("Next", &report.next),
+        ("Stopped", &report.stopped),
+    ] {
+        lines.extend(text.iter().map(|text| format!("{label}: {text}")));
+    }
+    for verified in &report.verified {
+        let key = stored_id(&verified.check)
+            .and_then(|id| data.records.checks.get(&id))
+            .map(|&number| format_key(KeyKind::Check, number))
+            .unwrap_or_else(|| verified.check.clone());
+        lines.push(format!("{key}: {}", verified.text));
+    }
+    for result in &report.results {
+        let key = data
+            .tasks
+            .iter()
+            .find(|t| crate::encode_task_id(t.random_id) == result.task)
+            .map(|t| format_key(KeyKind::Task, t.number))
+            .unwrap_or_else(|| result.task.clone());
+        lines.push(format!("Result: {key} v{}", result.version));
+    }
+    if report.done {
+        lines.push("Reported done".into());
+    }
+    lines.join("\n").into()
 }
 
 fn chapter_preface(data: &Loaded, ch: &GoalOutlineChapter) -> Vec<Marked> {
@@ -594,8 +694,9 @@ pub(super) fn whole(
         .next_update_due
         .map(|d| {
             data.periods
-                .last()
-                .and_then(|c| c.periods.last())
+                .iter()
+                .flat_map(|c| &c.periods)
+                .find(|p| p.due_at == d.0)
                 .and_then(|p| {
                     super::super::update_reads::date_in_zone(d.0.fixed_offset(), &p.zone).ok()
                 })
@@ -914,11 +1015,31 @@ fn round_excerpt(r: &GoalOutlineRound, round_cap: Option<usize>) -> Marked {
     }
 }
 
+fn render_result(
+    (task_key, by, version): (&str, &str, i64),
+    result: &TaskResult,
+    verdicts: &[TaskVerdict],
+    used_at: Option<lorebay_http::ApiTime>,
+    compact: bool,
+) -> Marked {
+    if compact {
+        return result_line(
+            (task_key, by, version),
+            result.headline.as_deref(),
+            verdicts,
+            used_at,
+            Some(BOUNDED_TITLE_CHARS),
+        );
+    }
+    full_result((task_key, by, version), result, verdicts, used_at)
+}
+
 fn result_line(
     (task_key, by, version): (&str, &str, i64),
     headline: Option<&str>,
     verdicts: &[TaskVerdict],
     used_at: Option<lorebay_http::ApiTime>,
+    max_headline: Option<usize>,
 ) -> Marked {
     let used = used_at
         .map(|at| {
@@ -929,9 +1050,10 @@ fn result_line(
             )
         })
         .unwrap_or_default();
+    let headline = headline.unwrap_or("Result");
+    let headline = max_headline.map_or_else(|| headline.to_owned(), |max| cap(headline, max));
     format!(
-        "{task_key} result v{version}: {} · {}{used}",
-        cap(headline.unwrap_or("Result"), 200),
+        "{task_key} result v{version}: {headline} · {}{used}",
         verdicts
             .iter()
             .filter(|v| v.voided_by.is_none())
@@ -939,6 +1061,169 @@ fn result_line(
             .map_or("unreviewed", |v| v.verdict.group_words())
     )
     .into()
+}
+
+fn full_result(
+    (task_key, by, version): (&str, &str, i64),
+    result: &TaskResult,
+    verdicts: &[TaskVerdict],
+    used_at: Option<lorebay_http::ApiTime>,
+) -> Marked {
+    let mut lines = vec![result_line(
+        (task_key, by, version),
+        result.headline.as_deref(),
+        verdicts,
+        used_at,
+        None,
+    )];
+    lines.extend(result.deliverables.iter().map(result_deliverable));
+    push_result_decisions(result, &mut lines);
+    push_result_verified(result, &mut lines);
+    push_result_open(result, &mut lines);
+    if let Some(next) = &result.next {
+        lines.push(format!("Next: {next}").into());
+    }
+    if let Some(confidence) = &result.confidence {
+        lines.push(
+            format!(
+                "Confidence: {} — {}",
+                confidence.level.as_str(),
+                confidence.reason
+            )
+            .into(),
+        );
+    }
+    Marked::join(lines, "\n")
+}
+
+fn result_deliverable(entry: &ResultDeliverable) -> Marked {
+    match entry {
+        ResultDeliverable::File(file) => {
+            if let Some(link) = &file.file.link {
+                let ver = link
+                    .version
+                    .as_deref()
+                    .map(|v| format!(" · {v}"))
+                    .unwrap_or_default();
+                format!(
+                    "Deliverable: {} · link {}{ver} · {}",
+                    file.file.key, link.address, file.title
+                )
+            } else {
+                let ver = file
+                    .file
+                    .version
+                    .map(|v| format!(" v{v}"))
+                    .unwrap_or_default();
+                let role = file
+                    .file
+                    .role
+                    .map(|r| match r {
+                        AgentFileRole::Requested => " · requested",
+                        AgentFileRole::Supporting => " · supporting",
+                    })
+                    .unwrap_or_default();
+                let link = file
+                    .file
+                    .short_link
+                    .as_deref()
+                    .map(|s| format!(" · {s}"))
+                    .unwrap_or_default();
+                format!(
+                    "Deliverable: {}{ver} · {}{role}{link}",
+                    file.file.key, file.title
+                )
+            }
+        }
+        ResultDeliverable::Tombstone(t) => {
+            format!("Deliverable: {}: {} · {}", t.key, t.name, t.tombstone)
+        }
+    }
+    .into()
+}
+
+fn push_result_decisions(result: &TaskResult, lines: &mut Vec<Marked>) {
+    for d in &result.decisions {
+        lines.push(format!("Decision: {}", d.choice).into());
+        lines.extend(d.reason.iter().map(|s| format!("Reason: {s}").into()));
+        lines.extend(
+            d.alternatives_ruled_out
+                .iter()
+                .map(|s| format!("Ruled out: {s}").into()),
+        );
+        lines.extend(d.dead_ends.iter().map(|s| format!("Dead ends: {s}").into()));
+        lines.extend(
+            d.checkpoint
+                .iter()
+                .map(|s| format!("Checkpoint: {s}").into()),
+        );
+    }
+}
+
+fn push_result_verified(result: &TaskResult, lines: &mut Vec<Marked>) {
+    if let Some(count) = &result.verified_count {
+        lines.push(format!("Verified: {count}").into());
+    }
+    for v in &result.verified {
+        let evidence = v
+            .evidence_tombstone
+            .as_ref()
+            .map(|t| t.tombstone.as_str())
+            .or(v.evidence.as_deref());
+        let mut line = format!("Verified {}: {} · {}", v.key, v.what, v.state_line);
+        if let Some(evidence) = evidence {
+            line.push_str(&format!(" · {evidence}"));
+        }
+        if let Some(checkpoint) = &v.checkpoint {
+            line.push_str(&format!(" · checkpoint: {checkpoint}"));
+        }
+        lines.push(line.into());
+        for o in &v.outcomes {
+            let verdict = if o.pass { "pass" } else { "fail" };
+            let at = chrono::DateTime::from_timestamp_millis(o.at)
+                .unwrap_or_default()
+                .fixed_offset();
+            let mut outcome = format!(
+                "Outcome: {verdict} by {} · {}",
+                cap(&o.by.name, 100),
+                format_month_day(at)
+            );
+            if let Some(evidence) = &o.evidence {
+                outcome.push_str(&format!(" · {evidence}"));
+            }
+            if let Some(note) = &o.note {
+                outcome.push_str(&format!(" · {note}"));
+            }
+            lines.push(outcome.into());
+        }
+    }
+}
+
+fn push_result_open(result: &TaskResult, lines: &mut Vec<Marked>) {
+    for note in &result.open {
+        let kind = match note.kind {
+            OpenNoteKind::Note => "Note",
+            OpenNoteKind::WatchFor => "Watch for",
+        };
+        let mut line = format!("{kind}: {}", note.text);
+        if let Some(if_happens) = &note.if_happens {
+            line.push_str(&format!(" · if happens: {if_happens}"));
+        }
+        if let Some(passage) = &note.passage {
+            line.push_str(&format!(
+                " · {} v{} L{}-{}: {}",
+                passage.file.key,
+                passage.version,
+                passage.lines.start,
+                passage.lines.end,
+                passage.quote
+            ));
+        }
+        if let Some(checkpoint) = &note.checkpoint {
+            line.push_str(&format!(" · checkpoint: {checkpoint}"));
+        }
+        lines.push(line.into());
+    }
 }
 
 fn end_line(data: &Loaded, cuts: &Cuts) -> Option<Marked> {

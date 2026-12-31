@@ -7,13 +7,19 @@ use super::{
     Chapter, GoalOutlineChapter, GoalOutlineContent as Content, Objects, Read, Records, from_task,
 };
 use crate::domain::goals::GoalError;
+use crate::domain::person_request_list::project_picks;
+use crate::domain::request_decide::live_database_now;
 use crate::domain::task_outline::changes::{
-    OUTSIDE_OUTLINE, event_task, load_events, request_id, reset,
+    OUTSIDE_OUTLINE, event_task, has_knowledge_conflict, knowledge_events, load_events,
+    request_count_reader, request_id, reset,
 };
 use crate::domain::task_outline::cursor::{Revision, Walk};
 use crate::entity::space_task;
-use crate::events::Event;
-use crate::repository::{PersonRequestRepository, TaskRepository, TaskResultRepository};
+use crate::events::{Event, TASK_PLANNED};
+use crate::repository::{
+    PersonRequestRepository, RESULT_BATCH, TaskBlockerRepository, TaskRepository,
+    TaskResultRepository,
+};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -23,6 +29,8 @@ struct Changes {
     rounds_at: BTreeSet<i64>,
     boundaries: BTreeSet<i64>,
     tasks: BTreeSet<Uuid>,
+    renamed_tasks: BTreeSet<Uuid>,
+    planned: BTreeSet<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -31,6 +39,7 @@ struct Sources {
     tasks: HashMap<Uuid, Uuid>,
     requests: HashMap<Uuid, Uuid>,
     goal_requests: BTreeSet<Uuid>,
+    blocked_tasks: BTreeSet<Uuid>,
 }
 
 impl Sources {
@@ -58,10 +67,28 @@ impl Sources {
             .filter(|r| r.goal_id == Some(read.goal.id))
             .map(|r| r.id)
             .collect();
+        let blockers = events
+            .iter()
+            .filter(|e| {
+                e.refs.space_id == Some(read.goal.space_id)
+                    && !OUTSIDE_OUTLINE.contains(&e.kind.as_str())
+            })
+            .filter_map(|e| event_task(e, request_id(e), &requests))
+            .collect::<BTreeSet<_>>();
+        let blocked_tasks = TaskBlockerRepository::builder()
+            .connection(tx)
+            .tenant_id(read.goal.tenant_id)
+            .build()
+            .blocked_by(&blockers.into_iter().collect::<Vec<_>>())
+            .await?
+            .into_iter()
+            .map(|r| r.task_id)
+            .collect();
         Ok(Self {
             tasks,
             requests,
             goal_requests,
+            blocked_tasks,
         })
     }
 }
@@ -93,6 +120,10 @@ impl Changes {
             .is_some_and(|r| r.kind == "goal" && r.id == goal)
         {
             goal_event(event, &mut self.ids)?;
+            if event.kind == "goal.terms_changed" {
+                self.tasks.extend(sources.tasks.keys());
+                self.ids.extend(sources.tasks.values());
+            }
             if event.kind == "round.added" {
                 let round = metadata_id(event, "round_id");
                 self.rounds_at.extend(
@@ -118,8 +149,114 @@ impl Changes {
             self.ids.insert(task);
             self.ids.extend(sources.tasks.get(&task));
             self.tasks.insert(task);
+            if request.is_none() && matches!(event.operation.as_str(), "ChangeTask" | "FinishTask")
+            {
+                self.renamed_tasks.insert(task);
+            }
+            if event.kind == TASK_PLANNED.name {
+                self.planned.insert(task);
+            }
         }
         Ok(())
+    }
+
+    async fn refresh_requests(
+        &mut self,
+        read: &Read<'_>,
+        sources: &Sources,
+        events: &[Event],
+    ) -> Result<(), GoalError> {
+        let tx = read.cursor.handle.transaction();
+        let rows = PersonRequestRepository::builder()
+            .connection(tx)
+            .build()
+            .outline_for_goal(read.goal.id)
+            .await?;
+        let knowledge = knowledge_events(events, None)
+            .into_iter()
+            .filter(|e| e.refs.space_id == Some(read.goal.space_id))
+            .collect::<Vec<_>>();
+        if has_knowledge_conflict(&rows, &knowledge, None) {
+            return Err(from_task(reset()));
+        }
+        let count_reader = request_count_reader(read.cursor.caller, events);
+        self.ids.extend(
+            rows.iter()
+                .filter(|r| {
+                    r.status == "pending"
+                        && r.requester_agent_id.is_some()
+                        && count_reader.is_some_and(|person| r.waits_on == Some(person))
+                })
+                .map(|r| r.id),
+        );
+        let ids = rows.iter().map(|r| r.id).collect::<Vec<_>>();
+        let (holds, picks) = project_picks(tx, &ids, live_database_now(tx).await?).await?;
+        let tasks = rows
+            .iter()
+            .filter_map(|r| Some((r.id, r.from_task_id?)))
+            .collect::<HashMap<_, _>>();
+        for hold in holds
+            .iter()
+            .filter(|h| picks.get(&h.id).is_some_and(|p| p.expired_at().is_some()))
+        {
+            if hold.kind == "not_me" {
+                return Err(from_task(reset()));
+            }
+            self.ids.insert(hold.request_id);
+            if let Some(task) = tasks.get(&hold.request_id) {
+                self.tasks.insert(*task);
+                self.ids.extend(sources.tasks.get(task));
+            }
+        }
+        Ok(())
+    }
+
+    async fn refresh_related(
+        &mut self,
+        read: &Read<'_>,
+        sources: &Sources,
+        tasks: &[space_task::Model],
+        since: i64,
+    ) -> Result<BTreeSet<Uuid>, GoalError> {
+        if !self.renamed_tasks.is_empty() {
+            let task_ids = self.renamed_tasks.iter().copied().collect::<Vec<_>>();
+            let requests = PersonRequestRepository::builder()
+                .connection(read.cursor.handle.transaction())
+                .build();
+            for chunk in task_ids.chunks(RESULT_BATCH) {
+                let rows = requests.for_tasks(read.goal.tenant_id, chunk).await?;
+                self.ids.extend(
+                    rows.into_iter()
+                        .filter(|r| matches!(r.kind.as_str(), "question" | "approval" | "result"))
+                        .map(|r| r.id),
+                );
+            }
+        }
+        for task in &sources.blocked_tasks {
+            if let Some(random_id) = sources.tasks.get(task) {
+                self.tasks.insert(*task);
+                self.ids.insert(*random_id);
+            }
+        }
+        // A lease-only renewal has no event and can share the revision's millisecond.
+        for task in tasks.iter().filter(|t| {
+            t.claim_lease_started_at
+                .is_some_and(|at| at.timestamp_millis() >= since)
+        }) {
+            self.tasks.insert(task.id);
+            self.ids.insert(task.random_id);
+        }
+        let mut summary_tasks = self.tasks.clone();
+        for row in tasks.iter().filter(|row| self.planned.contains(&row.id)) {
+            if let Some(parent) = row.parent_id
+                && let Some(random_id) = sources.tasks.get(&parent)
+            {
+                self.ids.insert(parent);
+                self.ids.insert(*random_id);
+                summary_tasks.insert(parent);
+            }
+        }
+        Ok(summary_tasks)
     }
 
     fn filter(
@@ -127,6 +264,7 @@ impl Changes {
         chapters: &[Chapter],
         objects: &mut Objects,
         headings: &mut BTreeMap<i64, GoalOutlineChapter>,
+        since: i64,
     ) {
         let boundary = self.boundaries.first().copied();
         objects.retain(|key, content| {
@@ -134,6 +272,10 @@ impl Changes {
                 || boundary.is_some_and(|n| key.0 >= n)
                 || match content {
                     Content::Event(record) => self.events.contains(&(record.kind.clone(), key.3)),
+                    Content::Task(task) => task
+                        .claim
+                        .as_ref()
+                        .is_some_and(|claim| claim.lapsed && claim.lapses_at >= since),
                     _ => false,
                 }
         });
@@ -159,25 +301,26 @@ pub(super) async fn select(
     base.validate(&read.cursor, walk.through)
         .await
         .map_err(from_task)?;
-    if base.position == walk.through {
-        objects.clear();
-        headings.retain(|number, _| {
-            chapters
-                .iter()
-                .any(|c| c.number == *number && c.end.is_none())
-        });
-        return Ok(());
-    }
-    let events = load_events(&read.cursor, base.position, Some(walk.through), "since")
-        .await
-        .map_err(from_task)?;
+    let events = if base.position == walk.through {
+        Vec::new()
+    } else {
+        load_events(&read.cursor, base.position, Some(walk.through), "since")
+            .await
+            .map_err(from_task)?
+    };
     let sources = Sources::load(read, &events).await?;
     let mut changes = Changes::default();
+    changes.boundaries.extend(chapters.iter().filter_map(|c| {
+        c.end
+            .filter(|end| end.timestamp_millis() > base.issued_at)
+            .map(|_| c.number)
+    }));
     for event in events.iter().filter(|e| {
         e.refs.space_id == Some(read.goal.space_id) && !OUTSIDE_OUTLINE.contains(&e.kind.as_str())
     }) {
         changes.event(event, read.goal.id, &sources, (chapters, records, objects))?;
     }
+    changes.refresh_requests(read, &sources, &events).await?;
     changes.ids.extend(
         TaskResultRepository::builder()
             .connection(read.cursor.handle.transaction())
@@ -192,14 +335,19 @@ pub(super) async fn select(
             })
             .map(|r| r.id),
     );
-    super::work::tasks(read, chapters, objects, tasks, Some(&changes.tasks)).await?;
-    changes.filter(chapters, objects, headings);
+    let summary_tasks = changes
+        .refresh_related(read, &sources, tasks, base.issued_at)
+        .await?;
+    super::work::tasks(read, chapters, objects, tasks, Some(&summary_tasks)).await?;
+    changes.filter(chapters, objects, headings, base.issued_at);
     Ok(())
 }
 
 fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> {
     let kind = event.kind.as_str();
     match kind {
+        // A report can replace unsplit events across chapters, which a delta cannot remove.
+        "spend_report.added" => return Err(from_task(reset())),
         "round.added" => {
             ids.extend(metadata_id(event, "round_id"));
         }
@@ -221,14 +369,15 @@ fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> 
         | "goal.reopened" => {}
         "goal.update_missed" => {}
         "goal.not_yet"
+        | "goal.offered"
+        | "goal.offer_declined"
         | "goal.owner_changed"
         | "goal.verifier_joined"
         | "goal.health_changed"
         | "goal.goal_mode_bound"
         | "goal.ready_to_confirm"
         | "goal.blocked"
-        | "goal.unblocked"
-        | "spend_report.added" => return Ok(()),
+        | "goal.unblocked" => return Ok(()),
         _ => return Err(from_task(reset())),
     }
     Ok(())
@@ -245,6 +394,14 @@ fn chapter_boundaries(
     boundaries: &mut BTreeSet<i64>,
 ) {
     match event.kind.as_str() {
+        "goal.reopened" => {
+            boundaries.extend(
+                chapters
+                    .iter()
+                    .filter(|c| c.end.is_none())
+                    .map(|c| c.number),
+            );
+        }
         "goal_update.added" => {
             if let Some(id) = metadata_id(event, "update_id") {
                 boundaries.extend(closing_update_chapter(id, chapters, objects));

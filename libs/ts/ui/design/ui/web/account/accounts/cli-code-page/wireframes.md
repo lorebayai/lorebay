@@ -17,7 +17,15 @@ signs no CLI in.
 ┌ lorebay.example.com/sign-in/code?code=4KQ-7XM ───────────────────┐
 │ Lorebay                                                          │
 │                                                                  │
-│ Sign in the Lorebay CLI on sam-laptop? Code 4KQ-7XM              │
+│             Sign in the Lorebay CLI on sam-laptop?               │
+│            Check that your terminal shows this code.             │
+│                                                                  │
+│                            4KQ-7XM                               │
+│                        Expires at 14:35                          │
+│                                                                  │
+│ Signed in as   sam@example.com                                   │
+│ Works in       Acme                                              │
+│                lorebay.example.com/acme                          │
 │                                                                  │
 │ [           Cancel            ]  [           Confirm           ] │
 └──────────────────────────────────────────────────────────────────┘
@@ -35,11 +43,17 @@ work without script.
 ┌ lorebay.example.com/sign-in/code?code=4KQ-7XM ───────────────────┐
 │ Lorebay                                                          │
 │                                                                  │
-│ Sign in the Lorebay CLI on sam-laptop? Code 4KQ-7XM              │
+│             Sign in the Lorebay CLI on sam-laptop?               │
+│            Check that your terminal shows this code.             │
+│                                                                  │
+│                            4KQ-7XM                               │
+│                        Expires at 14:35                          │
 │                                                                  │
 │ Works in                                                         │
 │ ( ) Acme                                                         │
+│     lorebay.example.com/acme                                     │
 │ ( ) Sam Ortiz's org                                              │
+│     lorebay.example.com/sam                                      │
 │                                                                  │
 │ [           Cancel            ]  [           Confirm           ] │
 └──────────────────────────────────────────────────────────────────┘

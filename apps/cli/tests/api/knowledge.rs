@@ -9,9 +9,10 @@ use crate::helpers::{
     assert_changed_history, assert_foreign_knowledge_id, assert_history_pages, assert_json_error,
     assert_knowledge_error, assert_knowledge_prefix_pages, assert_restored_removal_version,
     assert_rollback_content, assert_rollback_refusals, assert_success, confirm_deletion, create,
-    create_entry, done_body, knowledge_context, knowledge_json, knowledge_key, list_items,
-    next_command, output_args, pages, piped_yes, request_key, rollback_second_version,
-    run_list_hint, show_entry, space_path, terminal, without_health_fields,
+    create_entry, create_person_request, done_body, knowledge_context, knowledge_json,
+    knowledge_key, list_items, next_command, output_args, pages, person_request_json, piped_yes,
+    request_key, rollback_second_version, run_list_hint, show_entry, space_path, terminal,
+    without_health_fields,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -433,6 +434,23 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     assert_eq!(entry["summary"], "Summary\n\t\u{1b}[31m");
     assert_knowledge_prefix_pages(server, &space, &identity).await;
     assert_rule_continuation(&proxy, &space, &[knowledge_key(1), knowledge_key(4)]).await;
+    let args = [
+        "knowledge",
+        "list",
+        "--space",
+        &space,
+        "--keyword",
+        "zzzqqq",
+    ];
+    let empty = server.run(&args).await;
+    assert_success(&empty);
+    assert_eq!(
+        String::from_utf8_lossy(&empty.stdout),
+        "No entries match 'zzzqqq' in Team.\n"
+    );
+    let json = server.run(&output_args("json", &args)).await;
+    assert_success(&json);
+    assert!(json.stdout.is_empty());
 }
 
 #[tokio::test]
@@ -780,6 +798,106 @@ async fn knowledge_erase_previews_confirms_name_and_removes_entry() {
         .run(&["--json", "knowledge", "show", key, "--space", &space])
         .await;
     assert_json_error(&missing, 4, "not_found.generic");
+}
+
+#[tokio::test]
+async fn knowledge_erase_version_prints_erased_history_line() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let entry = erasable_rule(&server, &space, "Guide", 6000).await.unwrap();
+    let key = entry["key"].as_str().unwrap();
+    let edit = server
+        .run(&[
+            "knowledge",
+            "edit",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "2",
+            "--content",
+            "Revised",
+        ])
+        .await;
+    assert_success(&edit);
+    erasable_rule(&server, &space, "Other", 5000).await.unwrap();
+    let erase = server
+        .run(&[
+            "knowledge",
+            "erase",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "3",
+            "--name",
+            "Guide",
+            "--yes",
+        ])
+        .await;
+    assert_success(&erase);
+    assert!(String::from_utf8_lossy(&erase.stdout).contains("plain entry"));
+    let history = server
+        .run(&["knowledge", "history", key, "--space", &space])
+        .await;
+    assert_success(&history);
+    assert!(String::from_utf8_lossy(&history.stdout).contains("v3 erased by"));
+}
+
+async fn erasable_rule(
+    server: &Server,
+    space: &str,
+    name: &str,
+    length: usize,
+) -> anyhow::Result<Value> {
+    let entry = create_entry(server, space, name, "Summary", &"x".repeat(length)).await;
+    knowledge_json(
+        server,
+        &[
+            "rule",
+            entry["key"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("entry key is missing"))?,
+            "--space",
+            space,
+            "--version",
+            "1",
+            "--rule",
+            "true",
+        ],
+    )
+    .await;
+    Ok(entry)
+}
+
+#[tokio::test]
+async fn knowledge_erase_proposal_needs_no_entry_argument() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let pending =
+        create_person_request(&server, &space, "Private draft", "Summary", "Private text").await;
+    let key = pending["key"].as_str().unwrap();
+    person_request_json(&server, &["decline", key, "--space", &space]).await;
+    let child = &pending["proposals"][0];
+    let erased = server
+        .run(&[
+            "knowledge",
+            "erase",
+            "--proposal",
+            child["id"].as_str().unwrap(),
+            "--space",
+            &space,
+            "--name",
+            child["proposed_title"].as_str().unwrap(),
+            "--yes",
+        ])
+        .await;
+    assert_success(&erased);
+    let shown = server
+        .run(&["request", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    assert!(String::from_utf8_lossy(&shown.stdout).contains("Change erased by"));
 }
 
 #[tokio::test]

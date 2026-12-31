@@ -15,6 +15,8 @@ pub use migration::*;
 pub use migrations::*;
 pub use operator::{AccountExportRecordsHook, OperatorConfig, OperatorHooks};
 pub use org_directory::*;
+#[doc(hidden)]
+pub use reference_dump::dump_reference;
 pub use refusals::ServerError;
 pub use signature::*;
 pub use timers::*;
@@ -56,6 +58,7 @@ mod operator;
 mod org_directory;
 mod preview_grants;
 mod previews;
+mod reference_dump;
 mod refusals;
 mod release_gate;
 mod release_gates;
@@ -72,3 +75,5 @@ mod web_proxy;
 
 mod agent_tools;
 mod feed_tool;
+
+mod trim_job;

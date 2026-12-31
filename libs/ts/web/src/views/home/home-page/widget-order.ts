@@ -104,7 +104,7 @@ const goalOrder = [
   "proposed",
   "achieved",
 ];
-const agentOrder = ["Waiting", "Failed", "Quiet", "Working", "Idle"];
+const agentOrder = ["Failed", "Waiting", "Quiet", "Working", "Idle"];
 
 export function compareGoals(a: HomeGoal, b: HomeGoal, order: string) {
   return (
@@ -114,12 +114,16 @@ export function compareGoals(a: HomeGoal, b: HomeGoal, order: string) {
 }
 
 export function compareAgents(a: HomeAgent, b: HomeAgent, order: string) {
+  const failedDiff =
+    Number(b.state === "Failed") - Number(a.state === "Failed");
   return (
+    failedDiff ||
     (order === "spend"
       ? (b.spendToday ?? 0) - (a.spendToday ?? 0)
       : order === "activity"
         ? (b.recentActivity ?? 0) - (a.recentActivity ?? 0)
-        : 0) || agentOrder.indexOf(a.state) - agentOrder.indexOf(b.state)
+        : 0) ||
+    agentOrder.indexOf(a.state) - agentOrder.indexOf(b.state)
   );
 }
 

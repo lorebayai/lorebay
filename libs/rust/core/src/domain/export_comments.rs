@@ -8,9 +8,12 @@ use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryS
 use serde::Serialize;
 use uuid::Uuid;
 
+use super::comments::mentions::decode_mentions;
+use super::export_build::{ExportPerson, build_export_people};
 use super::id::encode_task_id;
+use super::people::people_with_former;
 use crate::entity::{space_comment, space_knowledge_version as knowledge_version};
-use crate::repository::{CommentRepository, ExportContent, PersonRepository, RESULT_BATCH};
+use crate::repository::{CommentRepository, ExportContent, RESULT_BATCH};
 use crate::{CommentRecordKind, CommentState, PersonRef};
 
 pub(super) struct ExportCommentTarget {
@@ -27,6 +30,7 @@ pub(super) struct ExportedRecordComments {
     pub id: Uuid,
     pub record: ExportCommentRecord,
     pub comments: Vec<ExportedComment>,
+    pub people: Vec<ExportPerson>,
 }
 
 #[derive(Clone, Serialize)]
@@ -150,22 +154,27 @@ async fn read_kind<'a>(
     });
     let removals = retain_visible(tx, tenant_id, space_id, kind, &mut rows).await?;
     let starters = thread_starters(&repo, tenant_id, space_id, kind, &rows).await?;
-    let people = PersonRepository::builder()
-        .connection(tx)
-        .build()
-        .by_ids(
-            &tenant_id.to_string(),
-            &rows
-                .iter()
-                .flat_map(|row| [Some(row.author_id), row.removed_by].into_iter().flatten())
-                .map(|id| id.to_string())
-                .collect::<Vec<_>>(),
-        )
-        .await?
-        .into_iter()
-        .map(|person| (person.id, person.name))
-        .collect();
-    Ok(group_comments(targets, rows, &starters, &people, &removals))
+    let mut mention_ids = HashMap::new();
+    for row in &rows {
+        if row.state == "live" {
+            let ids = decode_mentions(row.mentions.as_ref())?;
+            mention_ids.insert(row.id, ids);
+        }
+    }
+    let person_ids = rows
+        .iter()
+        .flat_map(|row| [Some(row.author_id), row.removed_by].into_iter().flatten())
+        .chain(mention_ids.values().flatten().copied())
+        .map(|id| id.to_string())
+        .collect::<Vec<_>>();
+    let people = people_with_former(tx, &tenant_id.to_string(), &person_ids).await?;
+    Ok(group_comments(
+        targets,
+        rows,
+        &starters,
+        (&people, &mention_ids),
+        &removals,
+    ))
 }
 
 async fn thread_starters(
@@ -197,11 +206,14 @@ async fn thread_starters(
     Ok(starters)
 }
 
+type CommentPeople = HashMap<String, (String, bool)>;
+type CommentMentions = HashMap<Uuid, Vec<Uuid>>;
+
 fn group_comments(
     targets: Vec<&ExportCommentTarget>,
     rows: Vec<space_comment::Model>,
     starters: &HashMap<Uuid, i64>,
-    people: &HashMap<Uuid, String>,
+    (people, mention_ids): (&CommentPeople, &CommentMentions),
     removals: &HashMap<Scope, Uuid>,
 ) -> Vec<ExportedRecordComments> {
     let mut by_record = HashMap::<_, Vec<_>>::new();
@@ -212,8 +224,15 @@ fn group_comments(
         .into_iter()
         .filter_map(|target| {
             let record = target.record();
-            let mut comments: Vec<_> = by_record
-                .remove(&target.db_id)?
+            let record_rows = by_record.remove(&target.db_id)?;
+            let listed = record_rows.iter().flat_map(|row| {
+                [Some(row.author_id), row.removed_by]
+                    .into_iter()
+                    .flatten()
+                    .chain(mention_ids.get(&row.id).into_iter().flatten().copied())
+            });
+            let people_list = build_export_people(listed, people);
+            let mut comments: Vec<_> = record_rows
                 .into_iter()
                 .map(|row| {
                     let included = removals.get(&comment_scope(row.id)).copied();
@@ -225,6 +244,7 @@ fn group_comments(
                 id: target.id,
                 record,
                 comments,
+                people: people_list,
             })
         })
         .collect()
@@ -338,7 +358,7 @@ fn export_comment(
     row: space_comment::Model,
     record: &ExportCommentRecord,
     starters: &HashMap<Uuid, i64>,
-    people: &HashMap<Uuid, String>,
+    people: &HashMap<String, (String, bool)>,
     included_tombstone_id: Option<Uuid>,
 ) -> ExportedComment {
     let live = row.state == "live";
@@ -366,13 +386,17 @@ fn export_comment(
     }
 }
 
-fn export_person(id: Uuid, people: &HashMap<Uuid, String>) -> PersonRef {
-    PersonRef {
-        id,
-        name: people
-            .get(&id)
-            .cloned()
-            .unwrap_or_else(|| "a former member".to_owned()),
-        former: false,
+fn export_person(id: Uuid, people: &HashMap<String, (String, bool)>) -> PersonRef {
+    match people.get(&id.to_string()) {
+        Some((name, former)) => PersonRef {
+            id,
+            name: name.clone(),
+            former: *former,
+        },
+        None => PersonRef {
+            id,
+            name: "a former member".to_owned(),
+            former: true,
+        },
     }
 }

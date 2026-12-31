@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { isReleased } from "../../../capabilities";
-import { FrameWebBase } from "../../../shell/app-frame";
+import { FrameWebBase, PhoneWorkspaceFooter } from "../../../shell/app-frame";
 import { ActionDialog } from "../../../shell/dialog-parts";
 import {
   allowedRouteHref,
@@ -15,10 +15,9 @@ import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-deci
 import { OfflineNotice } from "../../../shell/state-view";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { matchesFoldedText } from "@lorebay/ui/format";
-import { AgentFace, AgentRow } from "@lorebay/ui/at-work-now";
+import { AgentFace, AgentRow, AgentStatus } from "@lorebay/ui/at-work-now";
 import { Button } from "@lorebay/ui/button";
 import { Card } from "@lorebay/ui/card";
-import { Dock } from "@lorebay/ui/dock";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { PageHeader } from "@lorebay/ui/page-header";
@@ -26,7 +25,7 @@ import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { SearchField } from "@lorebay/ui/search-field";
 import { Separator } from "@lorebay/ui/separator";
 import { TrackRecord } from "@lorebay/ui/track-record";
-import { SidePanel, SidePanelActions } from "@lorebay/ui/side-panel";
+import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import {
   createToaster,
@@ -37,9 +36,14 @@ import {
   ToastTitle,
 } from "@lorebay/ui/toast";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { ArrowLeft, ChevronDown, Ellipsis } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronDown,
+  ChevronLeft,
+  Copy,
+  Ellipsis,
+} from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 import {
   DisconnectDialog,
   type DisconnectSelection,
@@ -82,7 +86,6 @@ export type AgentViewProps = {
   };
   receipt?: string;
   receiptId?: number;
-  phoneFooter?: HTMLElement | null;
   agentViewLines?: ReactNode;
 };
 
@@ -90,34 +93,39 @@ function MenuButton({
   actions,
   prompt,
   quiet,
+  phone,
   label,
+  size = "md",
 }: {
   actions: readonly { label: string; onOpen: () => void }[];
   prompt?: boolean;
   quiet?: boolean;
+  phone?: boolean;
   label: string;
+  size?: "md" | "page-action" | "touch";
 }) {
   return (
-    <Menu>
+    <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
         render={
           prompt ? (
             <Button
-              size="page-action"
-              variant={quiet ? "ghost" : "primary"}
+              size={size}
+              variant={quiet ? "ghost" : phone ? "primary" : "secondary"}
+              leadingIcon={Copy}
               trailingIcon={ChevronDown}
             >
               {label}
             </Button>
           ) : (
-            <IconButton icon={Ellipsis} label={label} size="page-action" />
+            <IconButton icon={Ellipsis} label={label} size={size} />
           )
         }
       />
-      <MenuContent>
-        {actions.map(({ label, onOpen }) => (
-          <MenuItem key={label} onSelect={onOpen}>
-            {label}
+      <MenuContent align="end">
+        {actions.map(({ label: itemLabel, onOpen }) => (
+          <MenuItem key={itemLabel} onSelect={onOpen}>
+            {itemLabel}
           </MenuItem>
         ))}
       </MenuContent>
@@ -140,7 +148,6 @@ export function AgentView({
   readOnlyNote,
   receipt,
   receiptId,
-  phoneFooter,
   agentViewLines,
 }: AgentViewProps) {
   const t = useTranslations();
@@ -181,6 +188,7 @@ export function AgentView({
       <div
         className={css.loading}
         data-panel={panel || undefined}
+        data-phone-header-pending={phone && !panel ? "" : undefined}
         role="status"
         aria-label={t("web.agentPages.agent.loading")}
       >
@@ -190,17 +198,13 @@ export function AgentView({
           </VisuallyHidden>
         )}
         {!panel && <Skeleton className={css.loadingTitle} />}
-        <div className={css.loadingGroups} data-in-pane={panel || undefined}>
-          {[1, 2].map((group) => (
-            <div key={group} className={css.loadingGroup}>
-              <Skeleton className={css.loadingSection} />
-              {[1, 2, 3].map((row) => (
-                <div key={row} className={css.loadingRow}>
-                  <Separator className={css.loadingRule} aria-hidden="true" />
-                  <Skeleton shape="circle" />
-                  <Skeleton className={css.loadingLine} />
-                </div>
-              ))}
+        <div className={css.loadingGroup}>
+          <Skeleton className={css.loadingSection} />
+          {[1, 2, 3, 4].map((row) => (
+            <div key={row} className={css.loadingRow}>
+              <Separator className={css.loadingRule} aria-hidden="true" />
+              <Skeleton shape="circle" />
+              <Skeleton className={css.loadingLine} />
             </div>
           ))}
         </div>
@@ -221,20 +225,21 @@ export function AgentView({
     waiting &&
     !waiting.outcome &&
     isReleased("focused_view", navigation.released);
-  const promptLabel = identity
-    ? t("web.agentPages.agent.copyPromptFor", {
-        name: `\u2068${identity.name}\u2069`,
-      })
-    : t("web.agentPages.agent.copyPrompt");
-  const shortLabel = phone ? t("web.agentPages.agent.copyPrompt") : promptLabel;
+  const shortLabel = t("web.agentPages.agent.copyPromptShort");
   const prompt = record?.onReturn ? (
-    <Button size="page-action" variant="primary" onClick={record.onReturn}>
+    <Button
+      size={phone ? "touch" : "md"}
+      variant="primary"
+      onClick={record.onReturn}
+    >
       {t("web.agentPages.agent.reconnect")}
     </Button>
   ) : record?.prompts?.length ? (
     <MenuButton
       prompt
-      quiet={!!(answer || opensRequest)}
+      phone={phone}
+      size={phone ? "touch" : "md"}
+      quiet={phone ? !!(answer || opensRequest) : false}
       actions={record.prompts}
       label={shortLabel}
     />
@@ -244,26 +249,18 @@ export function AgentView({
     ...(answer && phone ? (record?.prompts ?? []) : []),
   ];
   const optionButton = options.length ? (
-    <MenuButton actions={options} label={t("web.agentPages.agent.actions")} />
+    <MenuButton
+      phone={phone}
+      size={phone ? "touch" : "md"}
+      actions={options}
+      label={t("web.agentPages.agent.actions")}
+    />
   ) : undefined;
-  const back = backHref && (
-    <Button
-      size="page-action"
-      variant="ghost"
-      leadingIcon={ArrowLeft}
-      render={<a href={backHref} />}
-      onClick={(event) => {
-        followRouteLink(event, backHref, onNavigate);
-      }}
-    >
-      {t("web.agentPages.agent.myAgents")}
-    </Button>
-  );
   const action =
     phone && answer ? (
       <Button
         variant="primary"
-        size="page-action"
+        size="touch"
         onClick={() => {
           waiting.onOpenChange(true);
         }}
@@ -275,28 +272,21 @@ export function AgentView({
     ) : (
       prompt
     );
-  const title = identity && (
-    <span className={css.identity}>
-      <AgentFace agent={identity} size="roster" />
-      <span className={css.name}>{identity.name}</span>
-      {trackRecord && (
-        <TrackRecord variant="line" current={trackRecord.current} />
-      )}
-    </span>
-  );
   const cards = record && (
     <AgentRecordContent
       record={record}
       phone={phone}
-      inPane={Boolean(roster) || panel}
+      inPanel={Boolean(roster) || panel}
+      retryLabel={t("web.agentPages.agent.copyPromptShort")}
       navigation={navigation}
       agentViewLines={agentViewLines}
     />
   );
-  const dock = !panel && phone && action && (
-    <Dock variant="workspace" label={t("web.agentPages.agent.actions")}>
-      {action}
-    </Dock>
+  const statusBadge = identity && (
+    <AgentStatus
+      label={identity.statusLabel ?? identity.status}
+      tone={statusTones[identity.status]}
+    />
   );
   const rosterContent = roster && (
     <div className={css.roster}>
@@ -319,6 +309,7 @@ export function AgentView({
               <li key={entry.id}>
                 <AgentRow
                   variant="roster"
+                  quiet
                   agent={entry}
                   phone={phone}
                   status={{
@@ -340,51 +331,30 @@ export function AgentView({
       </Card>
     </div>
   );
+  const paneTitle = identity && (
+    <span className={css.panelIdentity}>
+      <AgentFace agent={identity} size="quiet" />
+      <span className={css.panelTitleText}>
+        <span className={css.name}>{identity.name}</span>
+        {statusBadge}
+      </span>
+    </span>
+  );
   const pane = {
     open: !!record,
     label: identity?.name ?? t("web.agentPages.agent.myAgents"),
     onOpenChange: (open: boolean) => {
       if (!open) roster?.onClose();
     },
-    footer: phone ? (
-      action
-    ) : (
-      <>
-        {record?.onDisconnect && (
-          <Button variant="ghost" onClick={record.onDisconnect}>
-            {t.rich("web.agentPages.agent.disconnectAction", {
-              name: identity?.name ?? "",
-              v: (chunks) => <bdi>{chunks}</bdi>,
-            })}
-          </Button>
-        )}
-        {action}
-      </>
-    ),
+    footer: action,
   };
-  const panelOther =
-    panel && !phone && (record?.onDisconnect || optionButton) ? (
-      <>
-        {record?.onDisconnect && (
-          <Button
-            variant="secondary"
-            size="page-action"
-            onClick={record.onDisconnect}
-          >
-            {t.rich("web.agentPages.agent.disconnectAction", {
-              name: identity?.name ?? "",
-              v: (chunks) => <bdi>{chunks}</bdi>,
-            })}
-          </Button>
-        )}
-        {!record?.onDisconnect && optionButton}
-      </>
-    ) : undefined;
+
   return (
     <div
       className={css.page}
       data-phone={phone || undefined}
       data-panel={panel || undefined}
+      data-roster={roster ? "" : undefined}
     >
       {roster && phone ? (
         <>
@@ -392,9 +362,10 @@ export function AgentView({
           {record && (
             <SidePanel
               {...pane}
+              className={css.sidePanel}
               variant="record"
               closeLabel={t("web.agentPages.agent.closeAgent")}
-              recordHeader={{ title, actions: optionButton }}
+              recordHeader={{ title: paneTitle, actions: optionButton }}
             >
               {cards}
             </SidePanel>
@@ -403,34 +374,38 @@ export function AgentView({
       ) : roster ? (
         <SidePanel
           {...pane}
+          className={css.sidePanel}
           variant="record"
           list={rosterContent}
-          recordHeader={{ title, actions: optionButton }}
+          recordHeader={{ title: paneTitle, actions: optionButton }}
         >
           {cards}
         </SidePanel>
       ) : panel ? (
         <>
-          {record &&
-            (identity ||
-              record.disconnectedNote ||
-              (phone && optionButton)) && (
-              <div className={css.panelMeta}>
-                {identity && <AgentFace agent={identity} size="roster" />}
-                <div className={css.panelMetaText}>
-                  {identity?.vendor && (
+          {record && identity && (
+            <div className={css.panelMeta}>
+              <AgentFace agent={identity} size="quiet" />
+              <div className={css.panelMetaText}>
+                <span className={css.metaRow}>
+                  {statusBadge}
+                  {identity.vendor && (
                     <span className={css.note}>{identity.vendor}</span>
                   )}
-                  {trackRecord && (
-                    <TrackRecord variant="line" current={trackRecord.current} />
-                  )}
-                  {record.disconnectedNote && (
-                    <p className={css.note}>{record.disconnectedNote}</p>
-                  )}
-                </div>
-                {(phone || !record.onDisconnect) && optionButton}
+                </span>
+                {trackRecord && (
+                  <TrackRecord variant="line" current={trackRecord.current} />
+                )}
+                {record.disconnectedNote && (
+                  <p className={css.note}>{record.disconnectedNote}</p>
+                )}
               </div>
-            )}
+              <div className={css.headerActions}>
+                {action}
+                {optionButton}
+              </div>
+            </div>
+          )}
           {offline && (
             <OfflineNotice onRetry={offline}>
               {t("web.agentPages.agent.offlineNotice")}
@@ -442,26 +417,81 @@ export function AgentView({
             </p>
           )}
           {cards}
-          {(action || panelOther) && (
-            <SidePanelActions main={action} other={panelOther} />
+        </>
+      ) : phone ? (
+        <>
+          <header className={css.phoneHeader} data-phone-header="">
+            {backHref && (
+              <IconButton
+                icon={ArrowLeft}
+                size="touch"
+                label={t("web.agentPages.agent.backToMyAgents")}
+                render={<a href={backHref} />}
+                onClick={(event) => {
+                  followRouteLink(event, backHref, onNavigate);
+                }}
+              />
+            )}
+            {identity && <AgentFace agent={identity} size="quiet" />}
+            {identity && (
+              <h1 className={css.phoneTitle} dir="auto">
+                {identity.name}
+              </h1>
+            )}
+            {optionButton}
+          </header>
+          {offline ? (
+            <OfflineNotice onRetry={offline}>
+              {t("web.agentPages.agent.offlineNotice")}
+            </OfflineNotice>
+          ) : (
+            <FrameOfflineNotice />
+          )}
+          {readOnlyNote && (
+            <p className={css.note} role="status">
+              {readOnlyNote}
+            </p>
+          )}
+          {cards}
+          {action && (
+            <PhoneWorkspaceFooter>
+              <div className={css.phoneFooterAction}>{action}</div>
+            </PhoneWorkspaceFooter>
           )}
         </>
       ) : (
         <>
-          {phone && back && <div className={css.back}>{back}</div>}
-          {record && (
-            <PageHeader
-              className={css.pageHeader}
-              variant={phone ? undefined : "list"}
-              title={title}
-              description={record.disconnectedNote}
-              actions={
-                <>
-                  {!phone && action}
-                  {optionButton}
-                </>
-              }
-            />
+          {backHref && (
+            <a
+              className={css.pathLink}
+              href={backHref}
+              onClick={(event) => {
+                followRouteLink(event, backHref, onNavigate);
+              }}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+              {t("web.agentPages.agent.myAgents")}
+            </a>
+          )}
+          {record && identity && (
+            <header className={css.desktopHeader}>
+              <AgentFace agent={identity} size="large" />
+              <div className={css.identityText}>
+                <h1 className={css.desktopTitle} dir="auto">
+                  {identity.name}
+                </h1>
+                <div className={css.metaRow}>
+                  {statusBadge}
+                  {trackRecord && (
+                    <TrackRecord variant="line" current={trackRecord.current} />
+                  )}
+                </div>
+              </div>
+              <div className={css.headerActions}>
+                {action}
+                {optionButton}
+              </div>
+            </header>
           )}
           {offline ? (
             <OfflineNotice onRetry={offline}>
@@ -476,18 +506,13 @@ export function AgentView({
             </p>
           )}
           {cards}
-          {dock &&
-            (phoneFooter ? (
-              createPortal(dock, phoneFooter)
-            ) : (
-              <div className={css.pinnedDock}>{dock}</div>
-            ))}
         </>
       )}
       <DisconnectDialog
         selection={disconnect}
         phone={phone}
         offline={!!offline}
+        navigation={navigation}
       />
       {modal && (
         <ActionDialog

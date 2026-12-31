@@ -18,15 +18,18 @@ use crate::zone::zoned_time;
 
 pub(crate) const SPACES_ADDED: &str = "spaces.added";
 pub(crate) const SPACES_ARCHIVED: &str = "spaces.archived";
+pub(crate) const SPACES_GOALS_RECEIVED: &str = "spaces.goals_received";
 pub(crate) const SPACES_REMOVED: &str = "spaces.removed";
+pub(crate) const SPACES_REQUESTS_RECEIVED: &str = "spaces.requests_received";
 
 const AT: &str = "at";
 const CAUSE: &str = "cause";
 const GOAL_KEY: &str = "goal_key";
+const PASSED_REQUESTS: &str = "passed_requests";
 const PERSON_ID: &str = "person_id";
 const ROLE: &str = "role";
 
-pub(super) fn types() -> [NotificationType; 5] {
+pub(super) fn types() -> [NotificationType; 6] {
     [
         (SPACES_ADDED, &["member.added"][..], SpaceNotice::Added),
         (
@@ -46,45 +49,58 @@ pub(super) fn types() -> [NotificationType; 5] {
             SpaceNotice::Changed,
         ),
         (
-            "spaces.goals_received",
+            SPACES_GOALS_RECEIVED,
             &["goal.owner_changed"][..],
             SpaceNotice::GoalsReceived,
         ),
+        (
+            SPACES_REQUESTS_RECEIVED,
+            &["member.left"][..],
+            SpaceNotice::RequestsReceived,
+        ),
     ]
-    .map(|(key, moments, notice)| {
-        let (class, email) = match notice {
-            SpaceNotice::Archived => (
-                NotificationClass::Transactional,
-                EmailRule::Always {
-                    footer: message!(messages, "notifications-always-access"),
-                    listed: Some(message!(messages, "notifications-listed-access")),
-                    pace: EmailPace::AtOnce,
-                },
-            ),
-            _ => (
-                NotificationClass::Activity { category: None },
-                EmailRule::Never,
-            ),
-        };
-        let extra_policies = match notice {
-            SpaceNotice::GoalsReceived => vec![activity_policy(UpdateKind::Org)],
-            _ => Vec::new(),
-        };
-        NotificationType::builder()
-            .key(key)
-            .class(class)
-            .update_kind(Some(UpdateKind::Space))
-            .email(email)
-            .extra_policies(extra_policies)
-            .moments(
-                moments
-                    .iter()
-                    .map(|&moment| (moment.into(), vec![1]))
-                    .collect::<BTreeMap<_, _>>(),
-            )
-            .handler(Arc::new(notice))
-            .build()
-    })
+    .map(build_space_type)
+}
+
+fn build_space_type(
+    (key, moments, notice): (&'static str, &'static [&'static str], SpaceNotice),
+) -> NotificationType {
+    let (class, email) = match notice {
+        SpaceNotice::Archived => (
+            NotificationClass::Transactional,
+            EmailRule::Always {
+                footer: message!(messages, "notifications-always-access"),
+                listed: Some(message!(messages, "notifications-listed-access")),
+                pace: EmailPace::AtOnce,
+            },
+        ),
+        _ => (
+            NotificationClass::Activity { category: None },
+            EmailRule::Never,
+        ),
+    };
+    let extra_policies = match notice {
+        SpaceNotice::GoalsReceived | SpaceNotice::Removed => vec![activity_policy(UpdateKind::Org)],
+        _ => Vec::new(),
+    };
+    let update_kind = match notice {
+        SpaceNotice::RequestsReceived => Some(UpdateKind::Org),
+        _ => Some(UpdateKind::Space),
+    };
+    NotificationType::builder()
+        .key(key)
+        .class(class)
+        .update_kind(update_kind)
+        .email(email)
+        .extra_policies(extra_policies)
+        .moments(
+            moments
+                .iter()
+                .map(|&moment| (moment.into(), vec![1]))
+                .collect::<BTreeMap<_, _>>(),
+        )
+        .handler(Arc::new(notice))
+        .build()
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -94,6 +110,7 @@ enum SpaceNotice {
     Changed,
     GoalsReceived,
     Removed,
+    RequestsReceived,
 }
 
 impl TypeHandler for SpaceNotice {
@@ -136,9 +153,16 @@ impl TypeHandler for SpaceNotice {
                 fields.insert(TENANT_ID.into(), json!(event.tenant_id?));
             }
         }
+        if *self == Self::RequestsReceived {
+            insert_departure_request_fields(&mut fields, event, cause, "person_left")?;
+        }
         if *self == Self::Removed {
-            let canceled = value_keys(event.metadata.get(moments::CANCELED_TASKS));
-            fields.insert(moments::CANCELED_TASKS.into(), json!(canceled));
+            if cause == Some("person_removed") {
+                insert_departure_request_fields(&mut fields, event, cause, "person_removed")?;
+            } else {
+                let canceled = value_keys(event.metadata.get(moments::CANCELED_TASKS));
+                fields.insert(moments::CANCELED_TASKS.into(), json!(canceled));
+            }
         }
         Some(Fields(fields))
     }
@@ -152,14 +176,23 @@ impl TypeHandler for SpaceNotice {
                 && person == moments::actor_person(event))
             .then(BTreeSet::new),
             Self::Archived | Self::Changed | Self::GoalsReceived => None,
-            Self::Removed => Some(person.into_iter().collect()),
+            Self::RequestsReceived => Some(passed_request_recipients(event)),
+            Self::Removed => {
+                if event.metadata.get(CAUSE).and_then(Value::as_str) == Some("person_removed") {
+                    Some(passed_request_recipients(event))
+                } else {
+                    Some(person.into_iter().collect())
+                }
+            }
         }
     }
 
     fn policy(&self, fields: &Fields) -> Option<EventPolicy> {
-        (*self == Self::GoalsReceived
-            && matches!(fields.text(CAUSE), Some("person_left" | "person_removed")))
-        .then(|| activity_policy(UpdateKind::Org))
+        let org_goal = *self == Self::GoalsReceived
+            && matches!(fields.text(CAUSE), Some("person_left" | "person_removed"));
+        let org_removed_requests =
+            *self == Self::Removed && fields.text(CAUSE) == Some("person_removed");
+        (org_goal || org_removed_requests).then(|| activity_policy(UpdateKind::Org))
     }
 
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
@@ -186,19 +219,9 @@ impl TypeHandler for SpaceNotice {
                 );
                 Some(RenderedText::sentence(words, Action::button(link)))
             }
-            Self::Removed => {
-                let actor = actor_id.map(|actor_id| {
-                    let missing = message!(messages, "notifications-someone");
-                    context.name_or(Some(actor_id), missing)
-                });
-                let canceled = Canceled::of(&canceled_keys(fields), &context.task_names);
-                let words = removed(space, actor, canceled);
-                Some(RenderedText::sentence(
-                    words,
-                    Action::button(context.home_link()),
-                ))
-            }
+            Self::Removed => render_removed(fields, context, (space_id, space), actor_id),
             Self::GoalsReceived => render_goals_received(fields, context, (space_id, space)),
+            Self::RequestsReceived => render_requests_received(fields, context, (space_id, space)),
             Self::Added | Self::Changed if fields.text(ROLE).is_some() => {
                 let words = changed_role(fields.text(ROLE)?, space.clone(), actor)?;
                 let link = opening(space.clone());
@@ -303,6 +326,102 @@ fn render_goals_received(
             person = person,
             space = space,
             goal = goal,
+        ),
+    };
+    Some(RenderedText::sentence(sentence, Action::button(link)))
+}
+
+fn render_removed(
+    fields: &Fields,
+    context: &RenderContext,
+    (space_id, space): (Uuid, MessageValue),
+    actor_id: Option<Uuid>,
+) -> Option<RenderedText> {
+    if fields.text(CAUSE) == Some("person_removed") {
+        return render_requests_received(fields, context, (space_id, space));
+    }
+    let actor = actor_id.map(|id| {
+        let missing = message!(messages, "notifications-someone");
+        context.name_or(Some(id), missing)
+    });
+    let canceled = Canceled::of(&canceled_keys(fields), &context.task_names);
+    let words = removed(space, actor, canceled);
+    Some(RenderedText::sentence(
+        words,
+        Action::button(context.home_link()),
+    ))
+}
+
+fn passed_request_recipients(event: &Event) -> BTreeSet<Uuid> {
+    event
+        .metadata
+        .get(PASSED_REQUESTS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            item.get("to")
+                .and_then(Value::as_str)
+                .and_then(|text| Uuid::parse_str(text).ok())
+        })
+        .collect()
+}
+
+fn insert_departure_request_fields(
+    fields: &mut BTreeMap<String, Value>,
+    event: &Event,
+    cause: Option<&str>,
+    expected: &str,
+) -> Option<()> {
+    if cause != Some(expected) {
+        return None;
+    }
+    let passed = event.metadata.get(PASSED_REQUESTS)?.as_array()?;
+    if passed.is_empty() {
+        return None;
+    }
+    fields.insert(CAUSE.into(), json!(expected));
+    fields.insert(PERSON_ID.into(), json!(moments::person(event)?));
+    fields.insert(PASSED_REQUESTS.into(), Value::Array(passed.clone()));
+    fields.insert(TENANT_ID.into(), json!(event.tenant_id?));
+    Some(())
+}
+
+fn render_requests_received(
+    fields: &Fields,
+    context: &RenderContext,
+    (space_id, space): (Uuid, MessageValue),
+) -> Option<RenderedText> {
+    let missing = message!(messages, "notifications-former-member");
+    let person = context.name_or(fields.uuid(PERSON_ID), missing);
+    let recipient = context.recipient_person_id?.to_string();
+    let count = fields
+        .0
+        .get(PASSED_REQUESTS)?
+        .as_array()?
+        .iter()
+        .find(|item| item.get("to").and_then(Value::as_str) == Some(&recipient))?
+        .get("count")?
+        .as_u64()?;
+    let count = MessageValue::Count(i64::try_from(count).unwrap_or(i64::MAX));
+    let org = context.org_name(Some(fields.uuid(TENANT_ID)?));
+    let link = context.space_page(space_id, "", open_label(space.clone()));
+    let sentence = match fields.text(CAUSE) {
+        Some("person_left") => message!(
+            messages,
+            "notifications-requests-passed-org-left",
+            person = person,
+            org = org,
+            count = count,
+            space = space,
+        ),
+        _ => message!(
+            messages,
+            "notifications-requests-passed-org-removed",
+            person = person,
+            org = org,
+            count = count,
+            space = space,
         ),
     };
     Some(RenderedText::sentence(sentence, Action::button(link)))

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use lorebay_database::one_unless_held;
+use lorebay_types::sha256_hex;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
 use sea_orm::{
@@ -66,6 +67,7 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
 
     pub async fn holds_fresh_challenge(&self, text: &str) -> Result<bool, DbErr> {
         let matches = Entity::find()
+            .filter(Column::FreshChallengeHash.eq(sha256_hex(text)))
             .filter(Column::FreshChallenge.eq(text))
             .count(self.connection)
             .await?;

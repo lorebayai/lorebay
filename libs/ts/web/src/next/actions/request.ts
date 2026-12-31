@@ -27,14 +27,15 @@ const answerSchema = z
     option: z.string().min(1).optional(),
     text: z.string().trim().min(1).optional(),
     undo: z.literal(true).optional(),
+    held: z.uuidv7().optional(),
     idempotencyKey: z.uuidv7(),
   })
   .refine(
-    ({ option, text, undo }) =>
+    ({ option, text, undo, held }) =>
       Number(option !== undefined) +
         Number(text !== undefined) +
         Number(Boolean(undo)) ===
-      1,
+        1 && !(option !== undefined && held !== undefined),
   );
 
 const approvalSchema = z.strictObject({
@@ -43,7 +44,9 @@ const approvalSchema = z.strictObject({
   request: requestRef,
   operation: z.enum(["approve_request", "decline_request"]),
   version: z.int().positive(),
+  preview: z.string().optional(),
   reason: z.string().optional(),
+  held: z.uuidv7().optional(),
   idempotencyKey: z.uuidv7(),
 });
 
@@ -58,14 +61,16 @@ const notMeSchema = z
     task: taskId.optional(),
     decision: z.uuidv7(),
     phase: z.enum(["preview", "confirm", "hold", "undo"]),
+    held: z.uuidv7().optional(),
     preview: z.array(z.unknown()).pipe(notMePreview).optional(),
     idempotencyKey: z.uuidv7(),
   })
   .refine(
-    ({ request, task, phase, preview }) =>
+    ({ request, task, phase, held, preview }) =>
       Boolean(request) !== Boolean(task) &&
       (request || phase === "preview" || phase === "confirm") &&
-      (phase !== "confirm" || preview !== undefined),
+      (phase !== "confirm" || preview !== undefined) &&
+      !(phase === "hold" && held !== undefined),
   );
 
 type NotMeAnswer =
@@ -86,6 +91,7 @@ export async function notMeRequestAction(
     task,
     decision,
     phase,
+    held,
     preview,
   } = checked.data;
   const result = await answerAction(
@@ -96,9 +102,16 @@ export async function notMeRequestAction(
         space,
         decision,
         ...(phase === "hold" && { hold: true as const }),
-        ...(phase === "undo" && { undo: true as const }),
+        ...(phase === "undo" && {
+          undo: true as const,
+          ...(held !== undefined && { held }),
+        }),
         ...(phase === "confirm" &&
-          preview && { confirm: true as const, preview }),
+          preview && {
+            confirm: true as const,
+            preview,
+            ...(held !== undefined && { held }),
+          }),
       };
       try {
         const value: RequestWriteResult | undefined = task
@@ -212,15 +225,20 @@ export async function answerRequestAction(
     option,
     text,
     undo,
+    held,
   } = checked.data;
   const result = await answerAction(
     async () => {
       await requireRequestWriteAccess(space);
       const payload = undo
-        ? { version, undo }
+        ? { version, undo, ...(held !== undefined && { held }) }
         : option !== undefined
           ? { version, option, hold: true as const }
-          : { version, text: text ?? "" };
+          : {
+              version,
+              text: text ?? "",
+              ...(held !== undefined && { held }),
+            };
       const answer = space
         ? await call(
             requestWrites.answer_request.space,
@@ -255,7 +273,9 @@ export async function decideApprovalAction(
     request,
     operation,
     version,
+    preview,
     reason,
+    held,
   } = checked.data;
   const result = await answerAction(
     async () => {
@@ -264,24 +284,37 @@ export async function decideApprovalAction(
         return space
           ? call(
               requestWrites.approve_request.space,
-              { namespace, space, request, version },
+              { namespace, space, request, version, preview },
               { idempotencyKey },
             )
           : call(
               requestWrites.approve_request.namespace,
-              { namespace, request, version },
+              { namespace, request, version, preview },
               { idempotencyKey },
             );
       }
       return space
         ? call(
             requestWrites.decline_request.space,
-            { namespace, space, request, version, reason },
+            {
+              namespace,
+              space,
+              request,
+              version,
+              reason,
+              ...(held !== undefined && { held }),
+            },
             { idempotencyKey },
           )
         : call(
             requestWrites.decline_request.namespace,
-            { namespace, request, version, reason },
+            {
+              namespace,
+              request,
+              version,
+              reason,
+              ...(held !== undefined && { held }),
+            },
             { idempotencyKey },
           );
     },

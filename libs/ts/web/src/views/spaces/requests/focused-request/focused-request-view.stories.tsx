@@ -1,12 +1,18 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { useState, type ComponentProps } from "react";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import {
   focusedCrewSpace,
+  focusedGateApproval,
   focusedHarbor,
+  focusedBatchWithRefusal,
   focusedKnowledgeBatch,
+  focusedLongKnowledgeBatch,
+  lastKnowledgeChange,
+  lateKnowledgeChange,
   focusedLongApproval,
   focusedOpsSpace,
+  focusedPassedOnQuestion,
   focusedQuill,
   focusedRecoverySample,
   focusedRelayedReceipt,
@@ -20,15 +26,19 @@ import {
   focusedStandaloneQuestion,
   focusedTaskApproval,
   focusedTaskQuestion,
+  focusedTwoChangeBatch,
   focusedWithdrawnNotice,
 } from "../../../../sample/focused-request";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { SampleAppFrame } from "../../../../sample/frame-search";
 import { reviewRequests } from "../../../../sample/review-evidence";
+import { requiredFixture } from "../../../../sample/required-fixture";
 import {
   reviseInStory,
   useStoryRevision,
 } from "../../../../sample/story-revision";
 import type {
+  ClosedQuestion,
   DecisionDetails,
   HeldPick,
   Outcome,
@@ -54,6 +64,7 @@ function InteractiveFocusedRequest({
   initialReceipt,
   initialHoldMs,
   initialRecovery,
+  closeWith,
   relayedNotMe = false,
   allowedVerbs = ["Answered", "Approved", "Declined"],
   revision,
@@ -66,10 +77,13 @@ function InteractiveFocusedRequest({
   initialReceipt?: Receipt;
   initialHoldMs?: number;
   initialRecovery?: RecoverySample;
+  /** Closes the question after the story types an answer. */
+  closeWith?: ClosedQuestion;
   relayedNotMe?: boolean;
   allowedVerbs?: readonly string[];
   /** What the request reads once the story's play revises it. */
   revision?: Request;
+  inspectRevision?: boolean;
 }) {
   const revised = useStoryRevision();
   const [open, setOpen] = useState(true);
@@ -126,6 +140,7 @@ function InteractiveFocusedRequest({
     <FocusedRequestView
       {...props}
       request={(revised && revision) || props.request}
+      closedQuestion={revised && closeWith ? closeWith : props.closedQuestion}
       open={props.open ?? open}
       onClose={() => {
         setOpen(false);
@@ -181,6 +196,26 @@ const meta = {
 
 export default meta;
 type Story = StoryObj<typeof meta>;
+
+function FramedRequest(
+  props: ComponentProps<typeof InteractiveFocusedRequest>,
+) {
+  return (
+    <SampleAppFrame
+      {...sharedFrame}
+      area="spaces"
+      spaceId={props.request.target.spaceId}
+      origin={{ phone: props.phone }}
+      onNavigate={() => {}}
+      onSignOut={() => {}}
+      onCreateSpace={() => {}}
+      singleKeyShortcuts
+      scrollPhoneWorkspace
+    >
+      <InteractiveFocusedRequest {...props} />
+    </SampleAppFrame>
+  );
+}
 
 export const QuestionPage: Story = {
   tags: ["rtl"],
@@ -241,6 +276,19 @@ export const ApprovalPagePhone: Story = {
     ...ApprovalPage.args,
     phone: true,
   },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const GateApprovalPage: Story = {
+  tags: ["rtl"],
+  name: "Standalone request page · gate Approval",
+  args: { ...ApprovalPage.args, request: focusedGateApproval },
+};
+
+export const GateApprovalPagePhone: Story = {
+  tags: ["rtl"],
+  name: "Phone · standalone gate Approval page",
+  args: { ...GateApprovalPage.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -426,6 +474,139 @@ export const StalePagePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
+  const canvas = within(canvasElement);
+  if (phone) {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: /More answers/i }),
+    );
+  }
+  const body = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await body.findByRole("button", { name: /Write another answer/i }),
+  );
+  await userEvent.type(
+    await body.findByRole("textbox"),
+    focusedRecoverySample.unsentText,
+  );
+  reviseInStory();
+}
+
+export const ClosedWithdrawnNamed: Story = {
+  name: "Question closed while open · withdrawn by asker",
+  args: {
+    ...QuestionPage.args,
+    closeWith: { reason: "withdrawn", asker: focusedHarbor.actor.name },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, false);
+    await expect(
+      await canvas.findByText(/Harbor withdrew this question\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+    await expect(
+      canvas.queryByRole("button", { name: "Try again" }),
+    ).toBeNull();
+  },
+};
+
+export const ClosedWithdrawnNamedPhone: Story = {
+  name: "Phone · question closed while open, withdrawn by asker",
+  args: { ...ClosedWithdrawnNamed.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, true);
+    await expect(
+      await canvas.findByText(/Harbor withdrew this question\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+  },
+};
+
+export const ClosedStale: Story = {
+  name: "Question closed while open · no longer needed",
+  args: {
+    ...QuestionPage.args,
+    closeWith: { reason: "stale" },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, false);
+    await expect(
+      await canvas.findByText("This isn’t needed any more."),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+  },
+};
+
+export const ClosedDecided: Story = {
+  name: "Question closed while open · already answered",
+  args: {
+    ...QuestionPage.args,
+    closeWith: { reason: "decided" },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, false);
+    await expect(
+      await canvas.findByText(/This question was already answered\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+  },
+};
+
+export const ClosedNoAccess: Story = {
+  name: "Question closed while open · access refused",
+  args: {
+    ...QuestionPage.args,
+    closeWith: { reason: "no-access" },
+  },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, false);
+    await expect(
+      await canvas.findByText(/You don’t have access\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText(focusedStandaloneQuestion.question),
+    ).toBeNull();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
+    await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
+  },
+};
+
+export const ClosedNoAccessPhone: Story = {
+  name: "Phone · question closed while open, access refused",
+  args: { ...ClosedNoAccess.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: async ({ canvasElement, canvas }) => {
+    await typeThenClose(canvasElement, true);
+    await expect(
+      await canvas.findByText(/You don’t have access\./i),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText(focusedStandaloneQuestion.question),
+    ).toBeNull();
+    await expect(
+      canvas.getByText(focusedRecoverySample.unsentText),
+    ).toBeVisible();
+  },
+};
+
 export const RecoveryPage: Story = {
   name: "Standalone request page · retry recovery",
   args: {
@@ -518,6 +699,35 @@ export const TaskDrawerLongApprovalPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const LongApprovalPage: Story = {
+  name: "Standalone request page · long Approval",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedLongApproval,
+    actor: focusedScout.actor,
+    space: focusedOpsSpace,
+    provenance: focusedScout.provenance,
+    allowedVerbs: ["Approved", "Declined"],
+    back: {
+      href: focusedOpsSpace.href,
+      label: `Back to ${focusedOpsSpace.label}`,
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await waitFor(async () => {
+      await expect(
+        page.getByRole("button", { name: "Read the rest" }),
+      ).toBeVisible();
+    });
+    await expect(
+      page.queryByRole("button", { name: "Approve" }),
+    ).not.toBeInTheDocument();
+    await expect(page.getByRole("button", { name: "Decline" })).toBeEnabled();
+  },
+};
+
 export const TaskDrawerHeld: Story = {
   name: "Request drawer · held pick with Undo",
   args: {
@@ -603,8 +813,10 @@ export const KnowledgeReopened: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.getByText(/Taken back by/)).toBeVisible();
+    const showRest = await page.findByRole("button", { name: "Show the rest" });
+    await userEvent.click(showRest);
     await expect(
-      page.getByRole("button", { name: "Approve change" }),
+      await page.findByRole("button", { name: "Approve" }),
     ).toBeEnabled();
   },
 };
@@ -652,7 +864,7 @@ export const KnowledgeRevisedWhileOpen: Story = {
     });
     await expect(page.getByText(/when finance approves/)).toBeInTheDocument();
     await expect(
-      await page.findByRole("button", { name: "Approve change" }),
+      await page.findByRole("button", { name: "Approve" }),
     ).toBeDisabled();
     await userEvent.click(show);
     await expect(await page.findByText(/the week after/)).toBeInTheDocument();
@@ -661,54 +873,246 @@ export const KnowledgeRevisedWhileOpen: Story = {
 
 export const KnowledgeBatchRevisedWhileDeclining: Story = {
   name: "Standalone request page · Knowledge batch revised while declining",
+  render: (args) => <FramedRequest {...args} />,
   args: {
     ...ApprovalPage.args,
-    request: focusedKnowledgeBatch,
+    request: focusedLongKnowledgeBatch,
+    inspectRevision: false,
     knowledgeReview: {
       approve: () => () => undefined,
       decline: () => () => undefined,
     },
     revision: {
-      ...focusedKnowledgeBatch,
+      ...focusedLongKnowledgeBatch,
       review: {
         kind: "knowledge",
-        proposals: reviewRequests.severalChanges.review.proposals.map(
-          (proposal, index) =>
-            index === 0
-              ? {
-                  ...proposal,
-                  revised_at: new Date().toISOString(),
-                  change: {
-                    ...proposal.change,
-                    hash: "revised",
-                    difference: ["{+Refunds start the week after.+}"],
-                  },
-                }
-              : proposal,
+        proposals: focusedLongKnowledgeBatch.review.proposals.map((proposal) =>
+          proposal.id === lateKnowledgeChange.id ||
+          proposal.id === lastKnowledgeChange.id
+            ? {
+                ...proposal,
+                revised_at: new Date().toISOString(),
+                change: {
+                  ...proposal.change,
+                  hash: "revised",
+                  difference: ["{+Refunds start the week after.+}"],
+                },
+              }
+            : proposal,
         ),
       },
     },
   },
-  async play({ canvasElement }) {
+  async play({ args, canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const triggers = await page.findAllByRole("button", { name: "Decline…" });
-    const batchTrigger = triggers.at(-1);
+    const batchTrigger = canvasElement.ownerDocument.querySelector<HTMLElement>(
+      "[data-decline-remaining]",
+    );
     if (!batchTrigger) throw new Error("No batch Decline button found");
     await userEvent.click(batchTrigger);
     const dialog = within(await page.findByRole("dialog"));
+    const backdrop = canvasElement.ownerDocument.querySelector(
+      '[data-slot="dialog-backdrop"]',
+    );
+    if (!backdrop) throw new Error("No batch Decline backdrop found");
+    await expect(backdrop.getBoundingClientRect().width).toBeCloseTo(
+      canvasElement.ownerDocument.documentElement.clientWidth,
+      0,
+    );
     await userEvent.type(await dialog.findByRole("textbox"), "Already covered");
     reviseInStory();
     const show = await dialog.findByRole("button", {
       name: "Show the new version",
     });
     await expect(
-      dialog.getByRole("button", { name: "Decline 2 changes" }),
+      dialog.getByText(lateKnowledgeChange.title, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(lastKnowledgeChange.title, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("button", { name: "Decline 10 changes" }),
     ).toBeDisabled();
     await expect(dialog.getByRole("textbox")).toHaveValue("Already covered");
+    if (args.inspectRevision) return;
     await userEvent.click(show);
-    await expect(await page.findByText(/the week after/)).toBeInTheDocument();
+    const change = await page.findByRole("button", {
+      name: lateKnowledgeChange.title,
+    });
+    await waitFor(async () => {
+      await expect(change).toHaveFocus();
+      const { top, bottom } = change.getBoundingClientRect();
+      await expect(Math.ceil(top)).toBeGreaterThanOrEqual(0);
+      await expect(Math.floor(bottom)).toBeLessThanOrEqual(
+        canvasElement.ownerDocument.documentElement.clientHeight,
+      );
+    });
     await expect(
-      (await page.findAllByRole("button", { name: "Decline…" })).at(-1),
+      canvasElement.ownerDocument.querySelector("[data-decline-remaining]"),
     ).toBeEnabled();
+  },
+};
+
+export const PassedOnPage: Story = {
+  name: "Standalone request page · passed on after departure",
+  args: {
+    variant: "page",
+    phone: false,
+    request: focusedPassedOnQuestion,
+    actor: focusedHarbor.actor,
+    space: focusedCrewSpace,
+    provenance: focusedHarbor.provenance,
+  },
+};
+
+export const PassedOnPagePhone: Story = {
+  name: "Phone · standalone passed on after departure",
+  args: {
+    ...PassedOnPage.args,
+    phone: true,
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const LongApprovalPageJaPhone: Story = {
+  name: "Phone · standalone request page · long Japanese approval",
+  args: {
+    ...LongApprovalPage.args,
+    phone: true,
+    request: {
+      ...focusedLongApproval,
+      question: "クルー空間の名前と説明を更新しますか？".repeat(2),
+      approval: {
+        values: [
+          {
+            name: "新しい名前",
+            value: "全社運用管理および製品発売準備空間".repeat(5),
+          },
+          {
+            name: "説明",
+            value:
+              "各チームの承認手順と記録をまとめて管理するための空間です。".repeat(
+                4,
+              ),
+          },
+          ...(focusedLongApproval.approval?.values ?? []),
+        ],
+      },
+    },
+    space: {
+      ...focusedOpsSpace,
+      label: "クルー運営".repeat(4),
+    },
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ApprovalArabicPhone: Story = {
+  name: "Phone · request drawer · long Arabic approval",
+  args: {
+    ...TaskDrawerLongApprovalPhone.args,
+    request: {
+      ...focusedLongApproval,
+      question:
+        "هل نوافق على فاتورة الطباعة لشهر أكتوبر رقم TP-2026-1048 مع الشحن السريع وإرسال النسخة النهائية؟",
+    },
+  },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+const batchChoices = focusedBatchWithRefusal.review.proposals;
+
+async function submitBatchDecline(canvas: HTMLElement, count: number) {
+  const trigger = canvas.querySelector<HTMLElement>("[data-decline-remaining]");
+  if (!trigger) throw new Error("No batch Decline button found");
+  await userEvent.click(trigger);
+  const page = within(canvas.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole("button", {
+      name: `Decline ${String(count)} changes`,
+    }),
+  );
+}
+
+export const KnowledgeBatchDeclineStopped: Story = {
+  name: "Batch decline stops partway through",
+  render: (args) => <FramedRequest {...args} />,
+  args: {
+    ...ApprovalPage.args,
+    request: focusedBatchWithRefusal,
+    knowledgeReview: {
+      approve: () => undefined,
+      decline: (id) => () => {
+        if (id === batchChoices[0]?.id) return Promise.resolve(true);
+        reviseInStory();
+        return Promise.resolve(false);
+      },
+    },
+    revision: {
+      ...focusedBatchWithRefusal,
+      review: {
+        kind: "knowledge",
+        proposals: batchChoices.map((proposal, index) =>
+          index === 0
+            ? { ...proposal, state: "declined" }
+            : index === 1
+              ? { ...proposal, state: "approved" }
+              : proposal,
+        ),
+      },
+    },
+  },
+  async play({ canvas, canvasElement }) {
+    await submitBatchDecline(canvasElement, 4);
+    const notice = await canvas.findByText(/Already approved:/);
+    const approved = requiredFixture(batchChoices[1], "approved change");
+    const waiting = batchChoices
+      .slice(2)
+      .map(({ title }) => `\u2068${title}\u2069`)
+      .join(" and ");
+    await expect(notice).toHaveTextContent("1 change was declined.");
+    await expect(notice).toHaveTextContent(
+      `Already approved: \u2068${approved.title}\u2069.`,
+    );
+    await expect(notice).toHaveTextContent(`Still waiting: ${waiting}.`);
+  },
+};
+
+export const KnowledgeBatchDeclineThenApproved: Story = {
+  name: "Batch decline stops at an already approved change",
+  render: (args) => <FramedRequest {...args} />,
+  args: {
+    ...ApprovalPage.args,
+    request: focusedTwoChangeBatch,
+    knowledgeReview: {
+      approve: () => undefined,
+      decline: (id) => () => Promise.resolve(id === batchChoices[0]?.id),
+    },
+    revision: {
+      ...focusedTwoChangeBatch,
+      review: {
+        kind: "knowledge",
+        proposals: focusedTwoChangeBatch.review.proposals.map(
+          (proposal, index) => ({
+            ...proposal,
+            state: index === 0 ? "declined" : "approved",
+          }),
+        ),
+      },
+    },
+  },
+  async play({ canvas, canvasElement }) {
+    await submitBatchDecline(canvasElement, 2);
+    const approved = requiredFixture(batchChoices[1], "approved change");
+    const pending = await canvas.findByText(/Still waiting:/);
+    await expect(pending).toHaveTextContent(approved.title);
+    await expect(
+      canvas.queryByText(/Decline unconfirmed/),
+    ).not.toBeInTheDocument();
+    reviseInStory();
+    const stopped = await canvas.findByText(/Already approved:/);
+    await expect(stopped).toHaveTextContent("1 change was declined.");
+    await expect(stopped).toHaveTextContent(approved.title);
+    await expect(stopped).not.toHaveTextContent("Still waiting:");
   },
 };

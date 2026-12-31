@@ -1,3 +1,4 @@
+use crate::{OverLimit, TaskTextError};
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{PurgeClass, Scope, ScopeKind};
 use lorebay_types::{CursorBinding, Reference, SortKey, is_id_shaped, now_millis, sha256_hex};
@@ -12,6 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::departure::{assign_owners, planned_owner_promotions};
+use super::person_roles::returning_role;
 use super::{PersonMemberRoles, parse_role};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::request_routing::{
@@ -74,6 +76,8 @@ pub struct MemberRemovalPreview {
     pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
+    #[builder(default = 0)]
+    pub requests_withdrawn: u64,
 }
 
 impl MemberRemovalPreview {
@@ -178,6 +182,8 @@ pub enum SpaceMemberError {
     #[error("{}", self.message().english())]
     JoinPreview { space_name: String },
     #[error("{}", self.message().english())]
+    KeywordTooLong(OverLimit),
+    #[error("{}", self.message().english())]
     LastOwner,
     #[error("{}", self.message().english())]
     NotFound,
@@ -190,6 +196,7 @@ pub enum SpaceMemberError {
 impl SpaceMemberError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::KeywordTooLong(_) => "request.invalid_query",
             Self::Access(error) => error.code(),
             Self::Caller(error) => error.code(),
             Self::ConfirmLeavePreview(_)
@@ -209,6 +216,7 @@ impl SpaceMemberError {
     /// The refusal's words; none for a failure that answers as a server error.
     pub fn message(&self) -> Message {
         match self {
+            Self::KeywordTooLong(length) => TaskTextError::TooLong(*length).message(),
             Self::Access(error) => error.message(),
             Self::Caller(error) => error.message(),
             Self::Database(_) | Self::Internal(_) => Message::default(),
@@ -412,6 +420,8 @@ pub async fn list_space_members(
     options: PageOptions,
     filters: SpaceMemberFilters,
 ) -> Result<SpaceMembersPage, SpaceMemberError> {
+    TaskKeyword::check_length(filters.q.as_ref(), state.settings().core.texts.search)
+        .map_err(SpaceMemberError::KeywordTooLong)?;
     options.validate(state.settings().core.pages.largest)?;
     state
         .run_read(
@@ -678,6 +688,16 @@ struct MemberAddTarget {
 }
 
 impl MemberAddTarget {
+    fn grant(&self) -> Result<(SpaceRole, bool), DbErr> {
+        let lead = matches!(self.space.caller_role, SpaceRole::Owner | SpaceRole::Admin);
+        let role = if lead {
+            self.space.grant
+        } else {
+            returning_role(self.space.grant, self.membership.as_ref())?
+        };
+        Ok((role, lead))
+    }
+
     fn active(&self) -> Option<&member::Model> {
         self.membership.as_ref().filter(|row| row.state == "active")
     }
@@ -810,7 +830,7 @@ pub(crate) async fn eligible_addition(
     let space = member_add_space(handle, caller, space, role).await?;
     let plan = member_add_target(handle.transaction(), caller, space, (person, None)).await?;
     Ok(EligibleAddition {
-        role: plan.space.grant,
+        role: plan.grant()?.0,
         person: plan.person,
     })
 }
@@ -991,6 +1011,7 @@ async fn finish_member_add(
 ) -> Result<(MemberAddition, Uuid), SpaceMemberError> {
     let person_id = plan.person.id;
     let id = plan.space.id;
+    let (role, ends_lowered) = plan.grant()?;
     let reference = SpaceReference {
         id: plan.space.checked.id,
     };
@@ -1007,13 +1028,13 @@ async fn finish_member_add(
         write.finish_without_record();
         return existing_member(plan.person, existing).map(|addition| (addition, person_id));
     }
-    let role = plan.space.grant;
     let roles = PersonMemberRoles::of(&plan.person, role)?;
     save_person_member(
         write,
         plan.membership,
         (space.tenant_id, id, person_id),
         roles,
+        ends_lowered,
     )
     .await?;
     write.record(
@@ -1070,15 +1091,26 @@ pub(crate) async fn change_member_role(
             caller,
             &target,
             (account.name, space_name),
-            (AgentMembershipEffect::Keep, None),
+            (AgentMembershipEffect::Keep, None, None),
         )
         .await?;
         return Err(SpaceMemberError::ConfirmViewerPreview(Box::new(preview)));
     }
     let changed = (target.space_id, target.account_id);
     let previous = parse_role(&target.role)?;
+    let previous_own = parse_role(&target.own_role)?;
+    let through_reach = target.through_reach;
     let mut model = target.into_active_model();
     roles.set_on(&mut model);
+    if account.id.to_string() != caller.person_id() {
+        if role.rank() < previous_own.rank() {
+            model.lowered_role = Set(Some(role.as_str().to_owned()));
+            model.lowered_at = Set(Some(write.clock_time().fixed_offset()));
+        } else if role != previous_own || through_reach {
+            model.lowered_role = Set(None);
+            model.lowered_at = Set(None);
+        }
+    }
     model.updated_at = Set(stored_time(now_millis().map_err(anyhow::Error::from)?)?);
     MemberRepository::builder()
         .connection(write.transaction())
@@ -1282,6 +1314,7 @@ async fn preview_agent_viewer(
                 goals_released: effects.released_goals,
             }],
             requests: Vec::new(),
+            requests_withdrawn: 0,
         },
     )))
 }
@@ -1376,7 +1409,7 @@ pub(crate) async fn remove_member(
             caller,
             &target,
             (account.name, space_name),
-            (AgentMembershipEffect::Remove, removing_lead),
+            (AgentMembershipEffect::Remove, removing_lead, None),
         )
         .await?;
         return Err(SpaceMemberError::ConfirmPreview(Box::new(preview)));
@@ -1695,6 +1728,7 @@ pub(super) async fn save_person_member(
     existing: Option<member::Model>,
     (tenant, space, person): (Uuid, Uuid, Uuid),
     roles: PersonMemberRoles,
+    ends_lowered: bool,
 ) -> Result<(), DbErr> {
     let now = write.clock_time().fixed_offset();
     let repository = MemberRepository::builder()
@@ -1704,6 +1738,10 @@ pub(super) async fn save_person_member(
         let mut model = existing.into_active_model();
         model.state = Set("active".to_owned());
         roles.set_on(&mut model);
+        if ends_lowered {
+            model.lowered_role = Set(None);
+            model.lowered_at = Set(None);
+        }
         model.created_at = Set(now);
         model.updated_at = Set(now);
         model.removed_at = Set(None);
@@ -2345,6 +2383,7 @@ pub(super) struct RemovalPreviewPlan<'a> {
     pub(super) request_target: Option<Uuid>,
     pub(super) goal_default: Option<Uuid>,
     pub(super) goal_targets: &'a BTreeMap<Uuid, Uuid>,
+    pub(super) approval: Option<Uuid>,
 }
 
 pub(crate) async fn removal_preview(
@@ -2352,7 +2391,7 @@ pub(crate) async fn removal_preview(
     caller: &Caller,
     target: &member::Model,
     names: (String, String),
-    (membership, removing_lead): (AgentMembershipEffect, Option<Uuid>),
+    (membership, removing_lead, approval): (AgentMembershipEffect, Option<Uuid>, Option<Uuid>),
 ) -> Result<MemberRemovalPreview, SpaceMemberError> {
     let empty_goals = BTreeMap::new();
     removal_preview_with_targets(
@@ -2365,6 +2404,7 @@ pub(crate) async fn removal_preview(
             request_target: removing_lead,
             goal_default: removing_lead,
             goal_targets: &empty_goals,
+            approval,
         },
     )
     .await
@@ -2392,12 +2432,12 @@ pub(super) async fn removal_preview_with_targets(
         write,
         &caller.tenant_id,
         &target.account_id.to_string(),
-        (target.space_id, plan.membership),
+        (target.space_id, plan.membership, plan.approval),
         now,
     )
     .await
     .map_err(anyhow::Error::from)?;
-    let requests = preview_passing_requests(
+    let (requests, requests_withdrawn) = preview_passing_requests(
         (write, now),
         &caller.tenant_id,
         target.space_id,
@@ -2421,5 +2461,6 @@ pub(super) async fn removal_preview_with_targets(
         goals,
         agents,
         requests,
+        requests_withdrawn,
     })
 }

@@ -124,6 +124,29 @@ import {
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
+function RecordedOutcome({ decision }: { decision: Decision }) {
+  const t = useTranslations();
+  const status = decisionStatusCode(decision);
+  const actor = decision.recordedBy?.reviewer;
+  return (
+    <p className={css.outcome}>
+      <span>
+        {actor
+          ? t.rich("web.knowledge.reviewActions.statusBy", {
+              status,
+              actor: () => <ActorMark actor={actor} />,
+            })
+          : t("web.knowledge.status", { status })}
+      </span>
+      {decision.reason && (
+        <span>
+          · <bdi>{decision.reason}</bdi>
+        </span>
+      )}
+    </p>
+  );
+}
+
 function ApprovalRelay({
   relay,
   phone,
@@ -298,6 +321,11 @@ export function FocusedReview({
       drawn.id === latestProposal.id &&
       latestProposal.condition !== "decided" &&
       !latestProposal.erasure &&
+      !latestProposal.changes.some(
+        (change) =>
+          change.erasure &&
+          !drawn.changes.find(({ id }) => id === change.id)?.erasure,
+      ) &&
       texts(drawn) !== texts(latestProposal),
   );
   const inheritedBase = useContext(FrameWebBase);
@@ -306,6 +334,7 @@ export function FocusedReview({
   const comments =
     !proposal.erasure &&
     !proposal.erasedAt &&
+    !proposal.changes.every((change) => change.erasure) &&
     isReleased("comments", navigation.released)
       ? recordComments
       : undefined;
@@ -493,14 +522,15 @@ export function FocusedReview({
   const pending = decidedElsewhere
     ? []
     : changes.filter(
-        ({ id, stale, withdrawn }) => !stale && !withdrawn && !decisions[id],
+        ({ id, stale, withdrawn, erasure }) =>
+          !stale && !withdrawn && !erasure && !decisions[id],
       );
   const stale = changes.filter(
     (change) => change.stale && !change.withdrawn && !decisions[change.id],
   );
   const withdrawnChanges = changes.filter((change) => change.withdrawn);
   const reviewable = changes.filter(
-    (change) => !change.stale && !change.withdrawn,
+    (change) => !change.stale && !change.withdrawn && !change.erasure,
   );
   const declined = changes.filter(
     ({ id, takenBackBy }) => !takenBackBy && decisions[id]?.kind === "declined",
@@ -1353,12 +1383,17 @@ export function FocusedReview({
         {reference}
         {byline}
         <Heading {...headingProps}>
-          {t.rich("web.knowledgeReview.focusedReview.erasedTitle", {
-            name: erasure.name,
-            date: erasure.date,
-            person: (name) => <bdi>{name}</bdi>,
-            when: (value) => <time dateTime={erasure.isoDate}>{value}</time>,
-          })}
+          {t.rich(
+            erasure.name
+              ? "web.knowledgeReview.focusedReview.erasedTitle"
+              : "web.knowledgeReview.focusedReview.erasedTitleUnknown",
+            {
+              name: erasure.name ?? "",
+              date: erasure.date,
+              person: (name) => <bdi>{name}</bdi>,
+              when: (value) => <time dateTime={erasure.isoDate}>{value}</time>,
+            },
+          )}
         </Heading>
         <p className={css.outcome}>
           {t("web.knowledgeReview.focusedReview.erasedNote")}
@@ -1367,24 +1402,7 @@ export function FocusedReview({
       recorded.length > 0 && (
         <div className={css.outcomes}>
           {recorded.map(({ id, decision }) => (
-            <p key={id} className={css.outcome} role="status">
-              <span>
-                {t.rich("web.knowledge.reviewActions.statusBy", {
-                  status: decisionStatusCode(decision),
-                  actor: () => (
-                    <ActorMark
-                      actor={decision.recordedBy?.reviewer ?? reviewer}
-                    />
-                  ),
-                })}
-              </span>
-              {decision.reason && (
-                <span>
-                  {"· "}
-                  <bdi>{decision.reason}</bdi>
-                </span>
-              )}
-            </p>
+            <RecordedOutcome key={id} decision={decision} />
           ))}
         </div>
       ),
@@ -1730,8 +1748,26 @@ export function FocusedReview({
           <>
             {changes.map((change) => {
               const summary = summaryRevision(change);
+              const decision = decisions[change.id];
               return (
                 <Fragment key={change.id}>
+                  {withdrawal && (
+                    <div>
+                      {!single && <strong dir="auto">{change.title}</strong>}
+                      {change.takenBackBy ? (
+                        <p className={css.outcome}>
+                          {notMeWords.takenBackBy(change.takenBackBy)}
+                        </p>
+                      ) : decision ? (
+                        <RecordedOutcome decision={decision} />
+                      ) : (
+                        <p className={css.outcome}>
+                          {statusFor(change) ??
+                            t("web.knowledge.status", { status: "withdrawn" })}
+                        </p>
+                      )}
+                    </div>
+                  )}
                   {summary && (
                     <p className={css.meta}>
                       {summary.after

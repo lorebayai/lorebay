@@ -63,7 +63,7 @@ export function HomeAtWork<T extends WidgetRequest>({
   onOpen,
   onAsk,
   phone,
-  limit = 5,
+  limit = 3,
   compact = false,
   detail = false,
   onBring,
@@ -109,9 +109,13 @@ export function HomeAtWork<T extends WidgetRequest>({
   ].filter(Boolean);
   return (
     <>
-      {(phone || compact) && tallies.length > 0 && (
-        <p className={css.agentTally}>{tallies.join(" · ")}</p>
-      )}
+      {((phone || compact) && tallies.length > 0) || failed > limit ? (
+        <p className={css.agentTally}>
+          {(phone || compact) && tallies.length > 0
+            ? tallies.join(" · ")
+            : t("ui.widgets.atWorkNow.tallyFailed", { count: failed })}
+        </p>
+      ) : null}
       <ul
         className={css.agentList}
         data-agent-list
@@ -122,7 +126,8 @@ export function HomeAtWork<T extends WidgetRequest>({
             (current) => current.id === item.requestId,
           );
           const state = item.requestId && !request ? "Working" : item.state;
-          const work = state === "Working" ? item.task : undefined;
+          const work =
+            state === "Working" || state === "Failed" ? item.task : undefined;
           const taskName = work?.title;
           const update = work
             ? work.update

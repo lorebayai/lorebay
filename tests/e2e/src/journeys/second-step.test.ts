@@ -10,7 +10,7 @@ import { loginOf, type Target } from "../target";
 
 /** Turns two-step sign-in on from Sign-in & security and gives a way to get its codes. */
 async function turnOn(page: Page, target: Target): Promise<() => string> {
-  await page.getByRole("button", { name: "Set up…" }).click();
+  await page.getByRole("button", { name: "Set up" }).click();
   const dialog = page.getByRole("dialog");
   const secret = (await dialog.locator("code").innerText()).replace(/\s/gu, "");
   const code = () => {

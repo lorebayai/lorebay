@@ -130,11 +130,12 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         let t = team(f).await;
         start(f, &t, vec![pass_fail("Ready")]).await;
         record(&t, &t.dana, "C-1", pass()).await;
-        let waiting = read(&t.state, &f.person, "G-1").await.waiting[0]
+        let request = read(&t.state, &f.person, "G-1").await.waiting[0]
             .expect_full()
             .request
-            .key
             .clone();
+        let waiting = request.key;
+        let request_id = request.id.to_string();
         let owners_agent = f.agent_named(&f.person, "Owner agent").await;
         for caller in [&f.person, &owners_agent] {
             let text = get_goal_bearings(&t.state, caller, at("G-1"))
@@ -162,27 +163,49 @@ async fn bearings_name_requests_only_for_the_waiting_person_and_their_agent() {
         assert!(text.contains("1 requests on G-1 wait on people"));
         assert!(!text.contains(&waiting));
         assert!(!text.contains("waits on"));
-        let page = GoalOutlineInput::builder().build();
-        let page = get_goal_outline(&shared, &owners_agent, at("G-1"), page)
-            .await
-            .unwrap();
-        let header = page.header.unwrap();
-        assert!(header.requests.is_empty());
-        assert!(header.goal.goal.waiting.is_empty());
-        assert_eq!(header.request_links, vec![waiting]);
-        let text = lorebay_core::read_goal_outline_text(
-            &shared,
-            &owners_agent,
-            at("G-1"),
-            lorebay_core::GoalOutlineTextInput::default(),
-        )
-        .await
-        .unwrap()
-        .text;
-        assert!(text.contains("A request is waiting · open in Lorebay:"));
-        assert!(!text.contains("  Confirm achievement:") && !text.contains("R-"));
+        shared_outline_hides_request_details(&shared, &owners_agent, &request_id).await;
     })
     .await;
+}
+
+async fn shared_outline_hides_request_details(
+    shared: &LibraryState,
+    owners_agent: &Caller,
+    request_id: &str,
+) {
+    let page = GoalOutlineInput::builder().build();
+    let page = get_goal_outline(shared, owners_agent, at("G-1"), page)
+        .await
+        .unwrap();
+    let header = page.header.unwrap();
+    assert!(header.requests.is_empty());
+    assert!(header.goal.goal.waiting.is_empty());
+    assert_eq!(header.request_links, vec![request_id]);
+    let links = page
+        .objects
+        .iter()
+        .filter_map(|o| match &o.content {
+            lorebay_core::GoalOutlineContent::RequestLink(key) => Some(key),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(links, vec![request_id]);
+    let text = lorebay_core::read_goal_outline_text(
+        shared,
+        owners_agent,
+        at("G-1"),
+        lorebay_core::GoalOutlineTextInput::default(),
+    )
+    .await
+    .unwrap()
+    .text;
+    assert!(text.contains("A request is waiting · open in Lorebay:"));
+    let health = text
+        .lines()
+        .find(|line| line.starts_with("Health: "))
+        .unwrap();
+    assert!(health.contains(&header.goal.goal.health.reason), "{text}");
+    assert!(!text.contains("  Confirm achievement:") && !text.contains("R-"));
 }
 
 #[tokio::test]

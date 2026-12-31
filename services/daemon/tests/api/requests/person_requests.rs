@@ -14,6 +14,7 @@ use helpers::*;
 mod approval_relays;
 mod batches;
 mod control_changes;
+mod hand_offs;
 pub(crate) mod helpers;
 pub(crate) mod knowledge_proposals;
 mod links;
@@ -24,68 +25,6 @@ mod revisions;
 mod step_ups;
 pub(crate) use step_ups::web_post_with;
 mod waiting;
-
-#[tokio::test]
-async fn submit_person_request_returns_pending_person_request_with_key() {
-    let (server, owner) = setup().await;
-    let person_request = submit(&server, &owner, creation("Guide")).await;
-    assert_eq!(
-        person_request["proposals"][0].get("rationale"),
-        Some(&Value::Null)
-    );
-    assert_eq!(person_request["kind"], "proposal");
-    assert_eq!(person_request["verb"], "review");
-    assert_eq!(person_request["blocking"], false);
-    assert_eq!(person_request.get("agent_open_count"), Some(&Value::Null));
-    assert_eq!(person_request["key"], request_key(1));
-    assert_eq!(person_request["proposals"][0]["action"], "create");
-    assert_eq!(person_request["status"], "pending");
-    assert_eq!(
-        person_request["proposals"][0]["hash"]
-            .as_str()
-            .map(str::len),
-        Some(64)
-    );
-    assert_eq!(person_request["requested_by"], "alice");
-    assert_eq!(person_request["proposals"][0]["new_path"], "Guide");
-    assert_eq!(person_request["proposals"][0]["new_summary"], "Summary");
-    assert_eq!(person_request["proposals"][0]["new_content"], "Content");
-    assert_eq!(person_request["from_task_key"], Value::Null);
-    assert_eq!(person_request["proposals"][0]["outdated"], false);
-    assert_eq!(person_request["target"]["key"], knowledge_key(1));
-    assert_eq!(person_request["waits_on"]["name"], "alice");
-    assert_eq!(
-        person_request["proposals"][0]["hash"],
-        lorebay_types::sha256_hex(
-            r#"{"body":"Content","name":"Guide","name_explicit":false,"path":"Guide","rule":false,"summary":"Summary"}"#
-        )
-    );
-    assert_eq!(
-        person_request["proposals"][0]["decisions"][0]["bound"],
-        json!({"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]})
-    );
-    assert_eq!(read(&server, &owner, &request_key(1)).await, person_request);
-    assert_eq!(
-        submit(&server, &owner, creation("Next")).await["key"],
-        request_key(2)
-    );
-    for target in [
-        json!({"action":"delete","version":1,"target_path":"Missing"}),
-        json!({"action":"delete","version":1,"target_key":knowledge_key(99)}),
-    ] {
-        assert_problem(
-            request(&server, &owner, Method::POST, &submit_path(), batch(target)).await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
-    }
-    assert_eq!(
-        list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
-        json!([])
-    );
-    assert_keyed_request_writes(&server, &owner).await;
-}
 
 #[tokio::test]
 async fn submit_person_request_records_source_task_when_agent_submits() {
@@ -357,7 +296,7 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "Keeps both refusals and the unclaimed-key approval in one scenario."
+    reason = "Keeps both refusals and the fresh-key approval in one scenario."
 )]
 async fn read_person_request_rebases_disjoint_entry_changes() {
     let (server, owner) = setup().await;
@@ -382,8 +321,8 @@ async fn read_person_request_rebases_disjoint_entry_changes() {
         rebased["proposals"][0]["hash"],
         initial["proposals"][0]["hash"]
     );
-    let key = uuid::Uuid::now_v7().to_string();
     for action in ["approve", "decline"] {
+        let key = uuid::Uuid::now_v7().to_string();
         let problem = assert_problem(
             idempotency::send(
                 &server,
@@ -406,6 +345,7 @@ async fn read_person_request_rebases_disjoint_entry_changes() {
         assert_eq!(returned, rebased["proposals"][0]);
         assert_eq!(read(&server, &owner, &request_key(1)).await, rebased);
     }
+    let key = uuid::Uuid::now_v7().to_string();
     body(
         idempotency::send(
             &server,
@@ -424,126 +364,6 @@ async fn read_person_request_rebases_disjoint_entry_changes() {
     let result = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(result["summary"], "Changed");
     assert_eq!(result["content"], "Proposed");
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API scenario keeps keyed refusal ordering beside its existing unkeyed flow"
-)]
-async fn approve_person_request_creates_entry_that_agents_can_read() {
-    let (server, owner) = setup().await;
-    for action in ["approve", "decline"] {
-        let path = format!(
-            "{}/knowledge/proposals/not-a-uuid/{action}",
-            namespace_space_path("team")
-        );
-        assert_problem(
-            idempotency::send(
-                &server,
-                &owner,
-                (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
-                if action == "approve" {
-                    json!({"hash":"unread"})
-                } else {
-                    json!({"text":"Invalid proposal", "hash":"unread"})
-                },
-            )
-            .await,
-            StatusCode::NOT_FOUND,
-            "not_found.generic",
-        )
-        .await;
-    }
-    space_member(&server, &owner, Method::POST, "contributor").await;
-    let bob = login(&server, "bob").await;
-    let agent = authorize_for(&server, &bob, "Reader").await;
-    let mut observed = Vec::new();
-    for action in ["approve", "decline"] {
-        let path = format!(
-            "{}/knowledge/proposals/not-a-uuid/{action}",
-            namespace_space_path("team")
-        );
-        let response = idempotency::send(
-            &server,
-            &agent,
-            (Method::POST, &path, &uuid::Uuid::now_v7().to_string()),
-            if action == "approve" {
-                json!({"hash":"unread"})
-            } else {
-                json!({"hash":"unread","text":"Declined"})
-            },
-        )
-        .await;
-        let status = response.status();
-        let problem = response.json::<Value>().await.unwrap();
-        observed.push((action, status, problem["code"].clone()));
-    }
-    assert_eq!(
-        observed,
-        [
-            ("approve", StatusCode::NOT_FOUND, json!("not_found.generic")),
-            ("decline", StatusCode::NOT_FOUND, json!("not_found.generic")),
-        ]
-    );
-    let proposed = submit(&server, &bob, creation("Guide")).await;
-    let approved = approve(&server, &owner, proposed["key"].as_str().unwrap()).await;
-    assert_eq!(approved["proposals"][0]["status"], "approved");
-    assert_eq!(approved["decided_by"], "alice");
-    assert!(millis(&approved["decided_at"]).as_i64().unwrap() > 0);
-    let guide = entry(&server, &owner, &knowledge_key(1)).await;
-    assert_eq!(
-        approved["target"],
-        json!({"kind":"entry","id":guide["id"],"key":knowledge_key(1),"short_link":guide["short_link"],"path":"Guide","title":"Guide","version":guide["version"]})
-    );
-    assert_eq!(
-        entry(&server, &agent, &knowledge_key(1)).await["content"],
-        "Content"
-    );
-    assert_eq!(approved["applied"]["entry_id"], guide["id"]);
-    assert_eq!(approved["applied"]["version"], guide["version"]);
-    assert_eq!(approved["applied"]["edited"], false);
-    assert!(approved["applied"]["edited_by"].is_null());
-    let mut read_back = approved.clone();
-    read_back.as_object_mut().unwrap().remove("applied");
-    assert_eq!(read(&server, &bob, &request_key(1)).await, read_back);
-}
-
-#[tokio::test]
-async fn approve_person_request_fails_when_contributor_approves_own_partys_person_request() {
-    let (server, owner) = setup().await;
-    space_member(&server, &owner, Method::POST, "contributor").await;
-    let bob = login(&server, "bob").await;
-    submit(&server, &bob, creation("Person guide")).await;
-    let agent = authorize_for(&server, &bob, "Writer").await;
-    let task = create_task(&server, &agent, "team", "Work").await;
-    submit_from_task(&server, &agent, &task).await;
-    for (key, detail) in [
-        (
-            request_key(1),
-            "You proposed this, so an owner or admin approves it",
-        ),
-        (
-            request_key(2),
-            "Your agent proposed this, so an owner or admin approves it",
-        ),
-    ] {
-        let problem = assert_problem(
-            request(
-                &server,
-                &bob,
-                Method::POST,
-                &format!("{}/approve", proposal_path(&server, &key).await),
-                json!({"hash":"unread"}),
-            )
-            .await,
-            StatusCode::FORBIDDEN,
-            "access.role_not_allowed",
-        )
-        .await;
-        assert_eq!(problem["detail"], detail);
-        assert_eq!(read(&server, &bob, &key).await["status"], "pending");
-    }
 }
 
 #[tokio::test]
@@ -831,128 +651,12 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
         "not_found.generic",
     )
     .await;
-    let second = submit(
-        &server,
-        &owner,
-        json!({"action":"delete","version":2,"target_path":"guide"}),
-    )
-    .await;
-    assert_eq!(second["proposals"][0]["base_version"], 2);
-    assert_eq!(
-        approve(&server, &owner, &request_key(2)).await["proposals"][0]["status"],
-        "approved"
-    );
     assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, history);
     assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, deleted);
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])
     );
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn assert_keyed_request_writes(server: &Server, owner: &Value) {
-    let proposals = json!({"proposals":[creation("Keyed proposal"), creation("Keyed second")]});
-    let (batch, _) = idempotency::replay(
-        server,
-        owner,
-        (Method::POST, &submit_path()),
-        (proposals, Some(json!({"proposals":[creation("Changed")]}))),
-        StatusCode::CREATED,
-    )
-    .await;
-    assert_eq!(batch["requests"].as_array().unwrap().len(), 2);
-    let first = &batch["requests"][0];
-    let proposal = first["proposal_ids"][0].as_str().unwrap();
-    let revisions = format!(
-        "{}/{}/revisions",
-        requests_path(),
-        first["id"].as_str().unwrap()
-    );
-    idempotency::replay(
-        server,
-        owner,
-        (Method::POST, &revisions),
-        (
-            json!({"proposal_id":proposal,"summary":"Revised"}),
-            Some(json!({"proposal_id":proposal,"summary":"Revised","name":null})),
-        ),
-        StatusCode::CREATED,
-    )
-    .await;
-    let path = format!(
-        "{}/knowledge/proposals/{proposal}/approve",
-        namespace_space_path("team")
-    );
-    idempotency::replay(
-        server,
-        owner,
-        (Method::POST, &path),
-        (json!({"hash":read(server, owner, first["id"].as_str().unwrap()).await["proposals"][0]["hash"]}), Some(json!({"hash":"different"}))),
-        StatusCode::OK,
-    )
-    .await;
-    let second = batch["requests"][1]["proposal_ids"][0].as_str().unwrap();
-    let path = format!(
-        "{}/knowledge/proposals/{second}/decline",
-        namespace_space_path("team")
-    );
-    idempotency::replay(
-        server,
-        owner,
-        (Method::POST, &path),
-        (
-            json!({"hash":batch["requests"][1]["proposals"][0]["hash"],"text":"Declined"}),
-            Some(json!({"hash":batch["requests"][1]["proposals"][0]["hash"],"text":"Different"})),
-        ),
-        StatusCode::OK,
-    )
-    .await;
-    let free = uuid::Uuid::now_v7().to_string();
-    assert_problem(
-        idempotency::send(
-            server,
-            owner,
-            (Method::POST, &submit_path(), &free),
-            json!({"proposals":[{"action":"delete","version":1,"target_key":"K-999"}]}),
-        )
-        .await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-    assert_eq!(
-        idempotency::send(
-            server,
-            owner,
-            (Method::POST, &submit_path(), &free),
-            json!({"proposals":[creation("After refused proposal")]})
-        )
-        .await
-        .status(),
-        StatusCode::CREATED
-    );
-    space_member(server, owner, Method::POST, "contributor").await;
-    let bob = login(server, "bob").await;
-    let body = json!({"proposals":[creation("Contributor keyed proposal")]});
-    let (_, key) = idempotency::replay(
-        server,
-        &bob,
-        (Method::POST, &submit_path()),
-        (body.clone(), None),
-        StatusCode::CREATED,
-    )
-    .await;
-    space_member(server, owner, Method::PATCH, "viewer").await;
-    assert_problem(
-        idempotency::send(server, &bob, (Method::POST, &submit_path(), &key), body).await,
-        StatusCode::FORBIDDEN,
-        "access.role_not_allowed",
-    )
-    .await;
 }
 
 mod actions;

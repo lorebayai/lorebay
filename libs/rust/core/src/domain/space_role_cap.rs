@@ -94,6 +94,7 @@ pub struct CappedSpacePreview {
     pub goals: Vec<PassingGoalPreview>,
     pub agents: Vec<AgentRemovalPreview>,
     pub requests: Vec<PassingRequestsPreview>,
+    pub requests_withdrawn: u64,
 }
 
 #[derive(Clone, Debug)]
@@ -450,7 +451,7 @@ async fn preview_lowered_space(
             write,
             tenant,
             person_id,
-            (space_id, AgentMembershipEffect::Keep),
+            (space_id, AgentMembershipEffect::Keep, None),
             now,
         )
         .await
@@ -459,8 +460,8 @@ async fn preview_lowered_space(
         Default::default()
     };
     let (promotions, new_owners) = preview_owners(&space.successors, people)?;
-    let requests = if space.archived {
-        Vec::new()
+    let (requests, requests_withdrawn) = if space.archived {
+        (Vec::new(), 0)
     } else {
         preview_passing_requests(
             (write, now),
@@ -487,6 +488,7 @@ async fn preview_lowered_space(
         goals,
         agents,
         requests,
+        requests_withdrawn,
     })
 }
 
@@ -525,6 +527,7 @@ async fn preview_raised_space(
         goals: Vec::new(),
         agents,
         requests: Vec::new(),
+        requests_withdrawn: 0,
     })
 }
 

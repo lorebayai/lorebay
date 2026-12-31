@@ -9,6 +9,7 @@ import {
 import { ArrowLeft } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { Button } from "../../../primitives/button";
+import { IconButton } from "../../../primitives/icon-button";
 import {
   Dialog,
   DialogBackdrop,
@@ -24,6 +25,11 @@ import styles from "./request-pane.module.css";
 
 export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   children?: ReactNode;
+  topBar?: ReactNode;
+  /** Compact single-line identifying header kept above the scroll area once the card heading scrolls away. */
+  pinnedHeader?: ReactNode;
+  /** Ref attached to the internal scrolling body element. */
+  scrollBodyRef?: Ref<HTMLDivElement>;
   head?: ReactNode;
   words?: ReactNode;
   evidence?: ReactNode;
@@ -31,17 +37,28 @@ export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
   outcome?: ReactNode;
   /** Scroll the actions with the words on the phone. */
   flow?: boolean;
+  /** Renders question card body and answers in one undivided 520px column. */
+  unified?: boolean;
+  /** Marks non-question approval and goal cards for the wider 640px column and scroll fade. */
+  wideCard?: boolean;
+  compact?: boolean;
 };
 
 export function RequestPane({
   children,
   className,
+  topBar,
+  pinnedHeader,
+  scrollBodyRef,
   head,
   words,
   evidence,
   footer,
   outcome,
   flow,
+  unified,
+  wideCard,
+  compact,
   render,
   ...props
 }: RequestPaneProps) {
@@ -55,9 +72,27 @@ export function RequestPane({
         "data-request-pane": "",
         "aria-label": t("ui.requests.requestPane.selectedRecord"),
         "data-flow": flow || undefined,
+        "data-compact": compact || undefined,
+        "data-unified": unified || undefined,
+        "data-wide-card": wideCard || undefined,
+        "data-has-top-bar": topBar ? "" : undefined,
         children: (
           <>
-            <div className={styles.paneBody}>
+            {topBar && <div className={styles.topBar}>{topBar}</div>}
+            <div ref={scrollBodyRef} className={styles.paneBody}>
+              {pinnedHeader && (
+                <div
+                  className={styles.pinnedHeader}
+                  aria-hidden="true"
+                  data-pinned-question=""
+                >
+                  <div className={styles.pinnedHeaderBar}>
+                    <div className={styles.pinnedHeaderText} dir="auto">
+                      {pinnedHeader}
+                    </div>
+                  </div>
+                </div>
+              )}
               {head}
               {words}
               {evidence}
@@ -77,6 +112,8 @@ export type PhonePaneProps = {
   open?: boolean;
   title: string;
   keyLabel?: string;
+  positionLabel?: string;
+  moreActions?: ReactNode;
   back?: string;
   close: () => void;
   children: ReactNode;
@@ -90,6 +127,8 @@ export function PhonePane({
   open = true,
   title,
   keyLabel,
+  positionLabel,
+  moreActions,
   back,
   close,
   children,
@@ -117,17 +156,24 @@ export function PhonePane({
         <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
         <div className={styles.phonePaneHead}>
           <div className={styles.phonePaneBar}>
-            <Button
-              variant="ghost"
-              size="touch"
-              leadingIcon={ArrowLeft}
-              onClick={close}
-            >
-              {back ?? t("ui.requests.requestPane.backToList")}
-            </Button>
-            {keyLabel && (
+            <div className={styles.phonePaneStart}>
+              <IconButton
+                icon={ArrowLeft}
+                label={back ?? t("ui.requests.requestPane.backToList")}
+                size="touch"
+                onClick={close}
+              />
+              {positionLabel && (
+                <span className={styles.phonePanePosition}>
+                  {positionLabel}
+                </span>
+              )}
+            </div>
+            {moreActions ? (
+              moreActions
+            ) : keyLabel && !positionLabel ? (
               <span className={styles.phonePaneKey}>{keyLabel}</span>
-            )}
+            ) : null}
           </div>
           {headerStatus && (
             <p role="status" className={styles.phoneDestination}>
@@ -191,12 +237,14 @@ export function RequestRef({
 export type OutcomeLineProps = Omit<PartProps<"div">, "children"> & {
   words: ReactNode;
   detail?: string;
+  tone?: "neutral" | "success";
   action?: { label: string; run: () => void };
 };
 
 export function OutcomeLine({
   words,
   detail,
+  tone = "neutral",
   action,
   className,
   render,
@@ -208,6 +256,7 @@ export function OutcomeLine({
       {
         className: partClassName(styles.outcome, className),
         "data-outcome": "",
+        "data-tone": tone,
         children: (
           <>
             <span className={styles.outcomeWords}>

@@ -60,7 +60,7 @@ export interface AppShellScopeSwitcherProps {
   finalFocus?: HTMLElement;
   /** Drawn above the space list in the phone sheet only. */
   currentSpaceMenu?: ReactNode;
-  /** Drawn after the foot's items in the phone sheet only. */
+  /** Drawn after the foot's items in both desktop popover and phone sheet. */
   currentSpaceFoot?: ReactNode;
   /** Adds Arrange spaces to the foot, before All spaces. */
   onArrange?: () => void;
@@ -157,7 +157,14 @@ export function AppShellScopeSwitcher({
             </span>
             {compact && parentLabel && <small>{parentLabel}</small>}
           </span>
-          {!compact && <Badge count={current.count} aria-hidden="true" />}
+          {!compact &&
+            current.count != null &&
+            Number.isInteger(current.count) &&
+            current.count > 0 && (
+              <span className={styles.scopeCount} aria-hidden="true">
+                {current.count}
+              </span>
+            )}
           {!compact && <Icon icon={ChevronsUpDown} size="sm" />}
         </MenuTrigger>
       )}
@@ -222,7 +229,12 @@ export function AppShellScopeSwitcher({
             {createLabel}
           </MenuItem>
         )}
-        {compact && currentSpaceFoot}
+        {currentSpaceFoot && (
+          <>
+            {!compact && <MenuSeparator />}
+            {currentSpaceFoot}
+          </>
+        )}
       </MenuContent>
     </Menu>
   );

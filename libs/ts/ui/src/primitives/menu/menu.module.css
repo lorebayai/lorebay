@@ -82,10 +82,13 @@
   gap: var(--space-xs);
   min-height: var(--menu-item-height);
   min-width: var(--space-target-min);
+  border: 0;
   border-radius: var(--menu-item-rounded);
   padding: var(--space-2xs) var(--menu-item-padding);
+  background: transparent;
   color: var(--menu-item-text-color);
   font: var(--menu-item-typography);
+  text-align: start;
   text-decoration: none;
   overflow-wrap: normal;
   cursor: pointer;
@@ -103,8 +106,11 @@
   font: var(--menu-action-typography);
 }
 
-.content:not([data-variant="compact"]) .item > svg {
+.item > svg {
   flex: none;
+}
+
+.content:not([data-variant="compact"]) .item > svg {
   color: var(--color-on-surface-muted);
 }
 

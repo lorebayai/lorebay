@@ -49,11 +49,17 @@ export type FileRecord = {
   place?: string;
   mark?: FileMark;
   hiddenRun?: { label: string; words: string };
+  /** Count from file detail; undefined means unavailable, not zero. */
+  hiddenRuns?: number;
+  /** True when the server could not supply hidden_runs for this file version. */
+  hiddenRunsUnavailable?: boolean;
   host?: string;
   sourceMark?: string;
   url?: string;
   /** A link recorded as following its source's latest version. */
   live?: boolean;
+  /** Formatted broken-link report notice for a link nobody can open. */
+  cantOpenNotice?: string;
   preview?: "none" | "scanning";
   draft?: boolean;
   document?: Doc;
@@ -141,6 +147,10 @@ export function projectTaskFile(
 
 export function fileWarning(t: Translate, file: FileRecord) {
   if (file.hiddenRun) return file.hiddenRun.label;
+  if (file.hiddenRuns !== undefined && file.hiddenRuns > 0)
+    return t("web.tasks.taskReview.hiddenTextSentence", {
+      count: 1,
+    });
   if (
     file.extracted === false ||
     (file.extracted === undefined &&

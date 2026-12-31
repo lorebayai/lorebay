@@ -93,6 +93,8 @@ pub struct CapacityConfig {
     pub emails_batch: Option<i64>,
     pub fan_out: Option<i64>,
     pub inbox_scan: Option<i64>,
+    pub digest_page: Option<i64>,
+    pub notification_clean_up_batch: Option<i64>,
 
     pub email_claim: Option<DurationText>,
     pub digest_plan: Option<DurationText>,
@@ -103,12 +105,19 @@ pub struct CapacityConfig {
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct EmailSettings {
+    /// From Core texts: how much of a title an email subject shows.
+    #[builder(default = 200)]
+    pub cut_title: usize,
     #[builder(default = 100)]
     pub emails_batch: u64,
     #[builder(default = 500)]
     pub fan_out: usize,
     #[builder(default = 100)]
     pub inbox_scan: u64,
+    #[builder(default = crate::DIGEST_PAGE)]
+    pub digest_page: u64,
+    #[builder(default = 250)]
+    pub notification_clean_up_batch: u64,
 
     #[builder(default = Duration::from_secs(1))]
     pub email_claim: Duration,
@@ -387,11 +396,21 @@ impl CapacityConfig {
                 10..=1000,
             ),
         ]);
-        advanced.group("batches").counts([(
-            "fan_out",
-            self.fan_out,
-            &mut settings.fan_out,
-            10..=1000,
-        )]);
+        let mut batches = advanced.group("batches");
+        batches.counts([("fan_out", self.fan_out, &mut settings.fan_out, 10..=1000)]);
+        batches.counts([
+            (
+                "digest_page",
+                self.digest_page,
+                &mut settings.digest_page,
+                10..=1000,
+            ),
+            (
+                "notification_clean_up",
+                self.notification_clean_up_batch,
+                &mut settings.notification_clean_up_batch,
+                10..=1000,
+            ),
+        ]);
     }
 }

@@ -27,7 +27,7 @@ pub fn search_routes<S: WebApiState>() -> Router<S> {
     operation_id = "search_records",
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
-        ("q" = String, Query, description = "1 to 200 characters: words of a name, or a key such as T-41"),
+        ("q" = String, Query, description = "1 to 200 characters by default (a server may set another): words of a name, or a key such as T-41"),
         ("space" = Option<String>, Query, description = "The current space's slug or ID, whose hits come first"),
     ),
     responses(

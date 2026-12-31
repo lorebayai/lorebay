@@ -51,7 +51,7 @@ pub(in crate::domain) async fn not_me_goal_change(
         (step, input.quote.as_deref(), "goal"),
     )
     .await?;
-    let current = draft(write, &locked.goal)
+    let current = draft(write.transaction(), &locked.goal)
         .await
         .map_err(anyhow::Error::from)?;
     let mode = undo_mode(&locked, &current);
@@ -141,7 +141,7 @@ async fn apply_take_back(
     }
     let next = match mode {
         ChangeUndo::Dropped => {
-            super::finish::reopen_locked(write, caller, (&space, locked.goal.clone()))
+            super::finish::reopen_locked(write, caller, (&space, locked.locked_goal()))
                 .await?
                 .terms
                 .version
@@ -161,12 +161,12 @@ async fn restore_terms(
 ) -> Result<i64, GoalError> {
     let mut goal = locked.goal.clone();
     goal.terms_version = base;
-    let mut restored = draft(write, &goal).await?;
+    let mut restored = draft(write.transaction(), &goal).await?;
     next_version(write, caller, &locked.goal, &mut restored).await?;
     let saved = save_version(
         write,
         (caller, space),
-        locked.goal.clone(),
+        locked.locked_goal(),
         restored,
         WriteOperation::NotMeRequest,
     )
@@ -200,7 +200,7 @@ async fn open_reversing(
 ) -> Result<(), GoalError> {
     let mut goal = locked.goal.clone();
     goal.terms_version = version.base_terms_version;
-    let before = draft(write, &goal).await?;
+    let before = draft(write.transaction(), &goal).await?;
     let approved: Draft = serde_json::from_value(version.draft.ok_or(GoalError::NotFound)?)
         .map_err(anyhow::Error::from)?;
     let mut reversing = current.clone();
@@ -292,7 +292,7 @@ pub(in crate::domain) fn record_reopened_stale(
     row: &space_person_request::Model,
     actor: Uuid,
 ) -> Result<(), PersonRequestError> {
-    if row.kind == "goal_change" && row.status == "stale" {
+    if (row.kind == "goal_change" || row.gate.is_some()) && row.status == "stale" {
         write.record_holder_event(
             crate::REQUEST_STALE,
             (&row.tenant_id.to_string(), actor),

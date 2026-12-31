@@ -3,7 +3,7 @@ use std::sync::PoisonError;
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use lorebay_core::{Caller, CallerError, DeliveryCaller, TenantError};
-use lorebay_http::mark_target_namespace;
+use lorebay_http::{BodyRoom, mark_target_namespace};
 
 use crate::{WebApiError, WebApiState};
 
@@ -30,6 +30,9 @@ impl<S: WebApiState> FromRequestParts<S> for ApiCaller {
                 },
             })?
             .ok_or(WebApiError::Unauthorized)?;
+        if let Some(room) = parts.extensions.get::<BodyRoom>() {
+            room.for_account(caller.account_id.as_deref());
+        }
         lorebay_core::record_agent_call(state.library(), &caller)
             .await
             .map_err(|error| WebApiError::internal(error.as_ref(), "agent activity"))?;

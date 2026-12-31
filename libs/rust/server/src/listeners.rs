@@ -1,9 +1,8 @@
 use std::net::SocketAddr;
-use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
-use lorebay_http::{ConnectionLimits, HttpSettings, serve};
+use lorebay_http::{ConnectionLimits, HttpSettings, ListenerKind, serve};
 use lorebay_jobs::ProcessRole;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -107,6 +106,7 @@ impl ServerListeners {
         http: HttpSettings,
     ) -> Result<()> {
         let limits = ConnectionLimits::builder()
+            .accept_retry(http.limits.accept_retry)
             .total(http.connections_at_once)
             .health_only(http.connections_at_once / HEALTH_CONNECTION_SHARE)
             .head_timeout(http.limits.body_time)
@@ -121,20 +121,22 @@ impl ServerListeners {
                 self.public,
                 routers.public,
                 stopped.clone(),
-                (http.limits.accept_retry, limits)
+                ListenerKind::Public,
+                limits
             ),
             serve(
                 self.internal,
                 routers.internal,
                 stopped.clone(),
-                http.limits.accept_retry,
+                ListenerKind::Internal,
                 limits
             ),
             serve_optional(
                 self.render,
                 routers.render,
                 stopped,
-                (http.limits.accept_retry, render)
+                ListenerKind::Render,
+                render
             ),
         )?;
         Ok(())
@@ -170,10 +172,11 @@ async fn serve_optional(
     listener: Option<TcpListener>,
     router: Router,
     stopped: watch::Receiver<bool>,
-    (accept_retry, limits): (Duration, ConnectionLimits),
+    kind: ListenerKind,
+    limits: ConnectionLimits,
 ) -> Result<()> {
     if let Some(listener) = listener {
-        serve(listener, router, stopped, accept_retry, limits).await?;
+        serve(listener, router, stopped, kind, limits).await?;
     }
     Ok(())
 }

@@ -73,9 +73,14 @@ impl Board {
         named: &[space_goal_finding::Model],
     ) -> Result<Self, GoalError> {
         let repository = GoalFindingRepository::builder().connection(tx).build();
-        let latest = repository.latest_by_wording(row.id).await?;
+        let bounds = super::periods::finding_bounds(tx, &[row.id], state.read_time()).await?;
+        let bound = bounds.get(&row.id).copied();
+        let latest = repository.latest_by_wording(row.id, bound).await?;
         let shown = state.settings().core.check_findings_shown;
-        let recent = repository.recent(row.id, version, shown).await?;
+        let mut recent = repository.recent(row.id, version, shown).await?;
+        recent.retain(|r| {
+            bound.is_none_or(|(from, through)| (from..=through).contains(&r.created_at))
+        });
         let ids: Vec<_> = latest
             .iter()
             .filter_map(|finding| finding.state_finding_id)
@@ -130,14 +135,18 @@ impl Board {
     pub(super) fn at(
         &self,
         rows: &[space_goal_finding::Model],
-        at: DateTime<FixedOffset>,
+        (from, at): (Option<DateTime<FixedOffset>>, DateTime<FixedOffset>),
         version: i64,
         shown: usize,
     ) -> Self {
         let mut board = self.clone();
         let rows = rows
             .iter()
-            .filter(|r| r.created_at <= at && r.wording_version <= version)
+            .filter(|r| {
+                from.is_none_or(|from| r.created_at >= from)
+                    && r.created_at <= at
+                    && r.wording_version <= version
+            })
             .cloned()
             .collect::<Vec<_>>();
         let mut latest = HashMap::new();
@@ -249,9 +258,10 @@ impl Board {
             .decider_person_id
             .map(|named| self.decider(named, names))
             .transpose()?;
-        check.state_line = match current.filter(|finding| finding.state != NOT_CHECKED) {
-            Some(finding) => {
-                let setter = self.setter(finding)?;
+        let setter = self.setter_of(row)?;
+        check.state_finding = setter.map(|finding| finding.id);
+        check.state_line = match setter {
+            Some(setter) => {
                 let author = self.author(setter, names)?;
                 let checker = self.checker(setter, names)?;
                 state_words(
@@ -270,6 +280,9 @@ impl Board {
             .recent
             .iter()
             .filter(on)
+            .chain(
+                setter.filter(|setter| !self.recent.iter().any(|finding| finding.id == setter.id)),
+            )
             .map(|finding| self.finding(finding, names))
             .collect::<Result<_, _>>()?;
         Ok(())

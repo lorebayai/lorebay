@@ -213,7 +213,8 @@ impl ServerConfig {
         );
         let (mut core, event_poll, name_limit) = self.check_core(group, write_time.value, &http);
         let live = self.check_live(group, &write_time, &event_poll);
-        let emails = self.check_emails(group);
+        let mut emails = self.check_emails(group);
+        emails.cut_title = core.texts.cut_title;
         let mut identity = self.check_identity(group, &http, &storage);
         let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
         let server = self.capacity.check_server(&mut group.group("capacity"));
@@ -549,6 +550,10 @@ impl Built {
     pub(crate) fn insert_into(self, parts: &mut Parts) {
         parts.insert(self.audit_export);
         parts.insert(self.agent_timers);
+        parts.insert(lorebay_core::RequestSizes::new(
+            &self.core,
+            self.http.limits.body_limit,
+        ));
         parts.insert(self.core);
         // Unset only when the check refused `database_url`, which ends startup.
         if let Some(database) = self.database {
@@ -621,3 +626,6 @@ fn release_overrides<'de, D: Deserializer<'de>>(
             .collect()
     })
 }
+
+#[cfg(test)]
+mod tests;

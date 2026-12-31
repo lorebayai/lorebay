@@ -29,6 +29,9 @@ use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::live_database_now;
 use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::stored::{require_stored_id, stored_id};
+use crate::domain::suggestions::{
+    address_goal_suggestion_in_plan, check_goal_suggestion_addressable,
+};
 use crate::domain::task_leases::{
     TaskFlag, TaskFlagKind, cancel_target, finish_canceled_task, flags_by_task,
     open_descendant_ids, record_flag_change, task_event,
@@ -36,6 +39,7 @@ use crate::domain::task_leases::{
 use crate::domain::task_links::insert_blockers;
 use crate::domain::task_state::{TaskState, change_state};
 use crate::domain::tasks::create_goal_planned_tasks;
+use crate::entity::space_member_suggestion;
 use crate::entity::{
     space_goal, space_goal_plan, space_goal_plan_drop, space_goal_plan_item,
     space_goal_plan_item_check, space_goal_plan_milestone, space_goal_plan_milestone_check,
@@ -59,14 +63,52 @@ pub async fn revise_plan(
     write: &mut Write<'_>,
     caller: &Caller,
     target: PursuitTarget<'_>,
-    input: NewPlanRevision,
+    mut input: NewPlanRevision,
 ) -> Result<(Uuid, Uuid), GoalError> {
+    let addresses = input.addresses.take();
+    if addresses.is_some()
+        && !write
+            .state()
+            .settings()
+            .released
+            .contains(crate::SUGGESTIONS_SURFACE)
+    {
+        return Err(Box::new(crate::SuggestionError::Unsupported).into());
+    }
     let (_, row) = enter(write, caller, target, WriteOperation::RevisePlan).await?;
     require_state(write, &row).await?;
     let pursuit = require_pursuer(write, caller, (&row, PursuerAction::Plan)).await?;
-    let base_plan = load_checked_base_plan(write.transaction(), &row, input.base).await?;
+    let addressed = check_plan_addressed(write.transaction(), &row, addresses.as_deref()).await?;
+    apply_plan_revision(write, caller, (&row, &pursuit, addressed.as_ref()), input).await
+}
+
+async fn check_plan_addressed(
+    tx: &DatabaseTransaction,
+    row: &space_goal::Model,
+    addresses: Option<&str>,
+) -> Result<Option<space_member_suggestion::Model>, GoalError> {
+    let Some(reference) = addresses else {
+        return Ok(None);
+    };
+    let found = check_goal_suggestion_addressable(tx, row, reference)
+        .await
+        .map_err(Box::new)?;
+    Ok(Some(found))
+}
+
+async fn apply_plan_revision(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (row, pursuit, addressed): (
+        &space_goal::Model,
+        &Pursuit,
+        Option<&space_member_suggestion::Model>,
+    ),
+    input: NewPlanRevision,
+) -> Result<(Uuid, Uuid), GoalError> {
+    let base_plan = load_checked_base_plan(write.transaction(), row, input.base).await?;
     let current_rev = input_base(base_plan.as_ref());
-    let cleaned = prepare_cleaned_input(write, caller, &row, input).await?;
+    let cleaned = prepare_cleaned_input(write, caller, row, input).await?;
     let base_items = load_base_items(write.transaction(), base_plan.as_ref()).await?;
     let dropped_ids = dropped_task_ids(&base_items, &cleaned.items);
     let kept = (&cleaned, &base_items);
@@ -83,14 +125,15 @@ pub async fn revise_plan(
     let plan = insert_plan_header(
         write,
         caller,
-        &row,
+        row,
         (&cleaned, current_rev + 1, current_rev),
         now,
     )
     .await?;
+    address_plan_suggestion(write, caller, plan.id, addressed, now).await?;
     let (created_refs, task_ids, item_rows) = materialize_items(
         write,
-        (caller, &row, &pursuit),
+        (caller, row, pursuit),
         MaterializeSources {
             cleaned: &cleaned,
             base_items: &base_items,
@@ -101,11 +144,11 @@ pub async fn revise_plan(
     )
     .await?;
     let items = (&cleaned.items[..], &task_ids[..]);
-    insert_plan_items(write.transaction(), (&row, plan.id), items, item_rows).await?;
+    insert_plan_items(write.transaction(), (row, plan.id), items, item_rows).await?;
     settle_and_record_revision(
         write,
         caller,
-        (&row, &pursuit, &plan),
+        (row, pursuit, &plan),
         RevisionEffects {
             dropped_ids: &dropped_ids,
             locked: &locked,
@@ -116,6 +159,22 @@ pub async fn revise_plan(
     )
     .await?;
     Ok((row.id, plan.id))
+}
+
+async fn address_plan_suggestion(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    plan_id: Uuid,
+    addressed: Option<&space_member_suggestion::Model>,
+    now: DateTime<Utc>,
+) -> Result<(), GoalError> {
+    let Some(found) = addressed else {
+        return Ok(());
+    };
+    address_goal_suggestion_in_plan(write, caller, plan_id, found, now.fixed_offset())
+        .await
+        .map_err(Box::new)?;
+    Ok(())
 }
 
 async fn load_checked_base_plan(
@@ -353,7 +412,7 @@ async fn prepare_cleaned_input(
     input: NewPlanRevision,
 ) -> Result<CleanedPlanRevision, GoalError> {
     let tx = write.transaction();
-    let draft = draft(write, row).await?;
+    let draft = draft(write.transaction(), row).await?;
     let identities = GoalCheckRepository::builder()
         .connection(tx)
         .build()

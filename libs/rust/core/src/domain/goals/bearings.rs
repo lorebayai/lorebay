@@ -226,10 +226,11 @@ pub(super) async fn bearings(
     let decisions = decision_lines(tx, goal.id).await?;
     let ends = dead_ends(tx, goal.id).await?;
     let requests = requests((tx, state, caller), goal).await?;
+    let bounds = super::periods::finding_bounds(tx, &[goal.id], state.read_time()).await?;
     let states = GoalFindingRepository::builder()
         .connection(tx)
         .build()
-        .states_at(&[(goal.id, goal.terms.version)])
+        .states_at(&[(goal.id, goal.terms.version)], &bounds)
         .await?;
     let checks = goal
         .terms

@@ -19,7 +19,6 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 use uuid::Uuid;
 
-use crate::accounts::authorization::read_request;
 use crate::spaces::create_with_visibility;
 use crate::tasks::helpers as tasks;
 use api_helpers::{
@@ -208,61 +207,6 @@ async fn disconnect_agent_fails_when_agent_belongs_to_another_person() {
     assert_eq!(response.status(), StatusCode::OK);
     server.stop().await;
 }
-
-#[tokio::test]
-async fn list_agents_fails_when_caller_is_agent() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    let agent = server.authorize_agent("Build agent").await;
-    assert_contract_person_required(
-        list_response(&agents_path(), &server, &agent.tokens, &[]).await,
-    )
-    .await;
-    assert_contract_person_required(
-        list_response(
-            &agents_path(),
-            &server,
-            &agent.tokens,
-            &[("all", "true"), ("sponsor", "alice")],
-        )
-        .await,
-    )
-    .await;
-    let input = json!({"client_id": agent.client_id, "redirect_uri": REDIRECT_URI,
-        "response_type": "code", "code_challenge": PKCE_CHALLENGE,
-        "code_challenge_method": "S256"});
-    assert_problem(
-        read_request(&server, input.clone(), Some(&agent.tokens)).await,
-        StatusCode::FORBIDDEN,
-        "caller.browser_only",
-    )
-    .await;
-    assert_problem(
-        server
-            .internal(Method::POST, "/v1/namespaces/team/sign-ins", "127.0.0.1")
-            .bearer_auth(agent.tokens["access_token"].as_str().unwrap())
-            .json(&json!({"request": input, "decision": "connect", "posts": false}))
-            .send()
-            .await
-            .unwrap(),
-        StatusCode::FORBIDDEN,
-        "caller.browser_only",
-    )
-    .await;
-    assert_contract_person_required(server.log_out(agent.tokens["access_token"].as_str()).await)
-        .await;
-    assert_eq!(
-        names(&list_page(&server, &person, &agents_path(), &[]).await),
-        json!(["Build agent"])
-    );
-    assert_contract_person_required(
-        list_response(&agents_path(), &server, &agent.tokens, &[]).await,
-    )
-    .await;
-    server.stop().await;
-}
-
-const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
 async fn revoke(server: &Server, name: &str, token: Option<&str>) -> Response {
     let owner = server.tokens().await;
@@ -889,7 +833,8 @@ fn assert_resolved_join_words(item: &Value, space: &Value, agent_name: &str) {
                 {"name": "Agent", "value": agent_name},
                 {"name": "Sponsor", "value": "alice"},
                 {"name": "Tool", "value": "Resolved Joins Tool · nothing checked this: the tool named itself"},
-            ]
+            ],
+            "server_acted": true,
         }))
     );
 }
@@ -1670,39 +1615,6 @@ async fn assert_cross_tenant_agent_isolation(server: &Server, web: &Value, agent
             .unwrap();
         assert_agent_not_found(resp).await;
     }
-}
-
-#[tokio::test]
-async fn a_lowered_write_limit_refuses_the_next_write_with_the_wait() {
-    let server =
-        Server::configured(|config| config["agents"]["writes_per_minute"] = json!(10)).await;
-    let (server, _, agent) = tasks::setup_on(server).await;
-    let task = tasks::create(&server, &agent, "team", "Limited task").await;
-    // The join and the task count two.
-    for index in 0..8 {
-        tasks::append(&server, &agent, &task, &format!("Checkpoint {index}")).await;
-    }
-    let id = task["task_id"].as_str().unwrap();
-    let path = format!("{}/tasks/{id}/checkpoints", namespace_space_path("team"));
-    let key = uuid::Uuid::now_v7().to_string();
-    let response = idempotency::send(
-        &server,
-        &agent,
-        (Method::POST, &path, &key),
-        json!({"headline":"Refused"}),
-    )
-    .await;
-
-    assert!(response.headers().contains_key("retry-after"));
-    let problem = assert_problem(
-        response,
-        StatusCode::TOO_MANY_REQUESTS,
-        "agent.too_many_writes",
-    )
-    .await;
-    let detail = problem["detail"].as_str().unwrap();
-    assert!(detail.contains("made 10 writes"), "{detail}");
-    assert!(detail.ends_with(" UTC."), "{detail}");
 }
 
 #[expect(

@@ -53,7 +53,7 @@ impl Subject<'_> {
     }
     pub fn reads(self) -> &'static [&'static str] {
         match self {
-            Self::Goal(_) => &["get_task", "get_request"],
+            Self::Goal(_) => &["get_task", "get_request", "get_file", "get_knowledge"],
             Self::Task(_) => &["get_file", "get_request", "get_knowledge"],
         }
     }

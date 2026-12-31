@@ -20,8 +20,6 @@ use crate::problems::ApiProblem;
 
 pub(super) const PLANS_ROUTE: &str =
     "/namespaces/{namespace}/spaces/{space}/goals/{goal}/plan/revisions";
-// A plan at every limit is about 5.5 MB as JSON whose Chinese is written in `\uXXXX` escapes.
-const PLAN_BODY_LIMIT: usize = 6 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -35,6 +33,10 @@ pub(crate) struct PlanRevisionRequest {
     #[serde(default)]
     #[builder(default = None)]
     round_cap: Option<i64>,
+    /// Optional suggestion key or ID this revision addresses.
+    #[serde(default)]
+    #[builder(default = None)]
+    addresses: Option<String>,
     /// Ordered milestones, up to 50 unless the server sets a lower number.
     #[serde(default)]
     #[builder(default = Vec::new())]
@@ -73,7 +75,7 @@ pub(crate) struct PlanItemRequest {
     #[serde(default)]
     #[builder(default = None)]
     title: Option<String>,
-    /// One-line brief, at most 4,000 characters.
+    /// One-line brief, at most 4,000 characters by default; a server may set another.
     #[serde(default)]
     #[builder(default = None)]
     brief: Option<String>,
@@ -109,6 +111,7 @@ impl From<PlanRevisionRequest> for NewPlanRevision {
             base: value.base,
             reason: value.reason,
             round_cap: value.round_cap,
+            addresses: value.addresses,
             milestones: value.milestones.into_iter().map(Into::into).collect(),
             items: value.items.into_iter().map(Into::into).collect(),
         }
@@ -165,7 +168,7 @@ pub(crate) async fn revise<S: WebApiState>(
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<GoalPath>,
     key: Option<IdempotencyKey>,
-    ApiJson(request): ApiJson<PlanRevisionRequest, PLAN_BODY_LIMIT>,
+    ApiJson(request): ApiJson<PlanRevisionRequest>,
 ) -> Result<(StatusCode, Json<WriteResult<RecordedPlanRevision>>), ApiProblem> {
     let (space, goal, ids) = goal_write_target(&state, &caller, &path, key).await?;
     let keyed = keyed_write(&caller, key, ("POST", PLANS_ROUTE, ids), Some(&request))?;

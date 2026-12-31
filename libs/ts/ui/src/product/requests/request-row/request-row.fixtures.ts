@@ -50,7 +50,7 @@ export type StoryRequest = {
   fallback?: string;
 };
 
-export const ownAnswer = "Write my own answer";
+export const ownAnswer = "Write another answer";
 
 export function storyRequest(id: string): StoryRequest {
   const record = records.find((item) => item.id === id);

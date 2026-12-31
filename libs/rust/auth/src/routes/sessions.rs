@@ -67,7 +67,7 @@ struct SessionFields {
     extra: BTreeMap<String, Secret<Value>>,
     /// Challenge from the Web API's fresh sign-in refusal.
     #[serde(default, deserialize_with = "present")]
-    #[schema(value_type = Option<String>, nullable = false, min_length = 1, max_length = 2048)]
+    #[schema(value_type = Option<String>, nullable = false, min_length = 1, max_length = 8192)]
     fresh_challenge: Option<Secret<Value>>,
     /// Nonempty username required for password sign-in.
     #[serde(default, deserialize_with = "present")]
@@ -279,7 +279,7 @@ impl From<HostedSessionError> for AuthProblem {
         (status = 404, description = "not_found.generic for an unknown, used, expired or ended emailed code", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "bot_check.failed; validation.failed, including a fresh_challenge that is not a string of 1 to 2048 bytes", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "bot_check.failed; validation.failed, including a fresh_challenge that is not a string of 1 to 8192 bytes", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 429, description = "sign_in.locked. retry_at gives the time password sign-in can be retried.", body = ProblemDocument, content_type = "application/problem+json",
             headers(("Retry-After" = u64, description = "Seconds before retrying"))
         ),

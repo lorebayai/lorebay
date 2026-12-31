@@ -31,13 +31,14 @@ A writer viewing a Planned, Working, Waiting, or Done task on its page (current 
 - **With files:** the button sits inline on the Supporting heading row (including when another group such as Requested comes first), and the whole panel accepts dropped files (outlined while dragging).
 - **Empty on a computer:** a dashed drop area reads "Drop a file here, or choose one". On a phone, the button appears alone.
 - **Done task with no added files:** a Supporting heading with the button, without the dashed drop area.
-- **Sending:** each file sits in place above the groups with its name, size, and a progress bar (indeterminate for single-part files up to 5 MiB, determinate above).
-- **Refused:** the server's sentence stays on the row with Dismiss.
-- **Connection or retryable failure:** the row keeps Dismiss and adds Try again, resuming from the bytes already received.
-- **Completed:** shows the assigned file name until the refreshed file list includes it.
-- **Renamed:** a file saved under another name than the chosen one, as when the task already has that name, keeps its row with both names and Dismiss.
+- **Sending:** each file sits in a 56px row with its 36px kind glyph, truncated name, and a 3px progress bar along the bottom edge (indeterminate for single-part files up to 5 MiB, determinate above), with no size line or percentage. A file the server is still scanning stays in this state.
+- **Refused:** shows "Too big" for 413/oversized responses, "Not allowed" for 403, or the server's sentence, with a dismiss icon button.
+- **Connection or retryable failure:** shows "No connection" with "Send again" for network failures, or the failure message with "Send again" when retryable, resuming from the bytes already received.
+- **Unknown outcome:** when no answer says whether the file was added and the task's files don't list it, shows "Not clear yet whether this was added." with "Try again", which asks about the same upload again. The row settles by itself once the files list it.
+- **Completed:** plain sent rows show "Refresh" and dismiss until the refreshed file list includes them.
+- **Renamed:** a file saved under another name than the chosen one keeps its row with both names and dismiss.
 
-Stories: Add a file · Add a file on a phone · Add a file · Empty · Add a file · Empty on a phone · Add a file · Sending · Add a file · Sending on a phone · Add a file · Renamed · Add a file · Renamed on a phone · Add a file · Secret refusal · Add a file · Secret refusal on a phone · Add a file · Connection failure · Add a file · Connection failure on a phone · Add a file · Done task · Add a file · Done task on a phone · Add a file · Working task · Add a file · Working task on a phone.
+Stories: Add a file · Add a file on a phone · Add a file · Empty · Add a file · Empty on a phone · Add a file · Sending · Add a file · Sending on a phone · Add a file · Renamed · Add a file · Renamed on a phone · Add a file · Secret refusal · Add a file · Secret refusal on a phone · Add a file · Connection failure · Add a file · Connection failure on a phone · Add a file · Unknown outcome · Add a file · Unknown outcome on a phone · Add a file · Done task · Add a file · Done task on a phone · Add a file · Working task · Add a file · Working task on a phone.
 
 ## A task's drafts
 

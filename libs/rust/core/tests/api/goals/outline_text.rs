@@ -1,19 +1,25 @@
+use std::sync::Arc;
+
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    AskQuestion, DecisionInput, GoalAnswer, GoalBlock, GoalError, GoalHealthValue,
-    GoalOutlineTextInput as Input, NewPlanItem, NewPlanRevision, NewRoundFound, ProposedGoalChange,
-    RequestAnswer, answer_goal, answer_request, ask_question, block_goal, get_goal_bearings,
-    propose_goal_change, read_goal_outline_text as outline,
+    AskQuestion, ConfidenceLevel, DecisionInput, GoalAnswer, GoalBlock, GoalChanges, GoalError,
+    GoalHealthValue, GoalOutlineTextInput as Input, NewGoalBudget, NewPlanItem, NewPlanRevision,
+    NewRoundFound, NotePassageInput, OpenNoteInput, OpenNoteKind, ProposedGoalChange,
+    RequestAnswer, ResultConfidence, TaskEnding, TaskFinishInput, TaskNote, TaskResultDraft,
+    TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, answer_goal,
+    answer_request, ask_question, block_goal, change_goal, finish_task, get_goal_bearings,
+    propose_goal_change, read_goal_outline_text as outline, set_goal, verify_task,
 };
 use serde_json::json;
 
 use super::databases;
-use super::findings::{pass, pass_fail, record, start, team};
+use super::findings::{pass, pass_fail, reading, record, start, team};
 use super::plans::revise;
 use super::pursuit::{at, drop_key, release};
 use super::rounds::{goal_parent, round_input, send_round};
 use super::updates::{report, send};
-use crate::helpers::{Gates, SPACE};
+use crate::helpers::{Fixture, Gates, SPACE, target};
+use crate::request_reads::RequestReadExt;
 
 #[tokio::test]
 async fn text_has_two_chapters_and_identical_words_for_every_reader() {
@@ -61,6 +67,83 @@ async fn text_has_two_chapters_and_identical_words_for_every_reader() {
 }
 
 #[tokio::test]
+async fn text_health_reasons_use_current_terms_after_budget_changes() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = super::pursuit::clocked(f);
+        let mut terms = super::input();
+        let budget = NewGoalBudget {
+            amount: 100.0,
+            unit: "USD".into(),
+            words: None,
+        };
+        terms.budget = Some(budget.clone());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, terms).await)
+            .await
+            .unwrap();
+        super::pursuit::pursue(&state, &f.agent, "G-1")
+            .await
+            .unwrap();
+        super::health::spend_now(&state, &clock, &f.agent, 75.0).await;
+        let changes = GoalChanges {
+            version: 1,
+            budget: Some(Some(NewGoalBudget {
+                amount: 50.0,
+                ..budget
+            })),
+            ..GoalChanges::default()
+        };
+        let changed = state
+            .run_write(async |w| change_goal(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        assert_eq!(changed.health.reason, "Spend 150% of budget");
+        let text = outline(&state, &f.agent, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert!(text.text.contains(&changed.health.reason), "{}", text.text);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn text_due_dates_follow_projected_and_stored_period_zones() {
+    databases(async |f| {
+        let (initial, clock) = super::updates::setup(f, "daily").await;
+        send(&initial, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let mut state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            person_time_zones: Some(Arc::new(super::updates::Zone("America/New_York"))),
+            ..Gates::default()
+        });
+        for stored in [false, true] {
+            if stored {
+                clock.advance(2 * 24 * 3600);
+                super::health::tick(&state).await;
+                state = f.state_with(Gates {
+                    clock: Some(clock.clone()),
+                    person_time_zones: Some(Arc::new(super::updates::Zone("Asia/Tokyo"))),
+                    ..Gates::default()
+                });
+            }
+            let goal = super::pursuit::read(&state, &f.person, "G-1").await;
+            assert_eq!(
+                goal.next_update_due.unwrap().wire_value(),
+                "2026-12-04T04:59:59.999Z"
+            );
+            let text = outline(&state, &f.person, at("G-1"), Input::default())
+                .await
+                .unwrap();
+            assert!(text.text.contains("next update due Dec 3"), "{}", text.text);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn newest_text_keeps_the_stop_and_the_drop_at_the_end() {
     databases(async |f| {
         let t = team(f).await;
@@ -88,7 +171,92 @@ async fn newest_text_keeps_the_stop_and_the_drop_at_the_end() {
     .await;
 }
 
-async fn seed_closed_chapter_parts(t: &super::findings::Team) {
+fn rich_result_input(file_key: String) -> TaskResultInput {
+    let passage = NotePassageInput::builder()
+        .file(file_key)
+        .version(1)
+        .start(2)
+        .end(2)
+        .quote("b")
+        .build();
+    let decisions = vec![
+        DecisionInput::builder()
+            .choice("Use staged rollout")
+            .reason(Some("Bounds risk".into()))
+            .alternatives_ruled_out(Some("Single cutover".into()))
+            .dead_ends(Some("Shared queue".into()))
+            .build(),
+    ];
+    let verified = vec![
+        VerifiedItemInput::builder()
+            .what("Smoke suite passed")
+            .outcome(VerifiedAgentOutcome::Pass)
+            .evidence(Some("https://ci.example.com/smoke".into()))
+            .build(),
+    ];
+    let open = vec![
+        OpenNoteInput::builder()
+            .text("Quoted caveat")
+            .passage(Some(passage))
+            .build(),
+        OpenNoteInput::builder()
+            .kind(OpenNoteKind::WatchFor)
+            .text("Queue depth rises")
+            .if_happens(Some("Pause batching".into()))
+            .build(),
+    ];
+    let confidence = ResultConfidence::builder()
+        .level(ConfidenceLevel::Medium)
+        .reason("Canary pending")
+        .build();
+    TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some(format!(
+                "Launch preparation delivered {}",
+                "x".repeat(220)
+            )))
+            .decisions(decisions)
+            .verified(verified)
+            .open(open)
+            .next(Some("Confirm webhook retries".into()))
+            .confidence(Some(confidence))
+            .build(),
+    )
+    .unwrap()
+}
+
+async fn finish_rich_result(
+    f: &Fixture,
+    t: &super::findings::Team,
+    task: &lorebay_core::CreatedTask,
+) {
+    let file_key = super::outline::upload_goal_file(f, (&t.state, &t.quill), task).await;
+    let finish = TaskFinishInput::builder()
+        .ending(TaskEnding::Done)
+        .result(Some(rich_result_input(file_key)))
+        .build();
+    t.state
+        .run_write(async |w| finish_task(w, &t.quill, target(task), finish).await)
+        .await
+        .unwrap();
+    let verify = VerifyTaskInput::builder()
+        .pass(true)
+        .evidence(Some("https://ci.example.com/verify".into()))
+        .note(Some(
+            TaskNote::try_from("Verified in staging".to_owned()).unwrap(),
+        ))
+        .build();
+    t.state
+        .run_write(async |w| verify_task(w, &t.ana, target(task), "V-1", verify).await)
+        .await
+        .unwrap();
+}
+
+async fn seed_closed_chapter_parts(f: &Fixture, t: &super::findings::Team) {
+    let mut measured = reading(140.0);
+    measured.note = Some("Measured before the rollout".into());
+    record(t, &t.ana, "C-2", measured).await;
+    record(t, &t.quill, "C-2", reading(118.0)).await;
     revise(
         &t.state,
         &t.quill,
@@ -115,6 +283,19 @@ async fn seed_closed_chapter_parts(t: &super::findings::Team) {
     let as_of = chrono::DateTime::<chrono::Utc>::from(lorebay_types::Clock::now(t.clock.as_ref()))
         .to_rfc3339();
     let mut update = report(GoalHealthValue::OnTrack);
+    let task = super::tasks::start(&t.state, &t.quill, SPACE, "Delivered note", Some("G-1")).await;
+    finish_rich_result(f, t, &task).await;
+    update.plan = Some("Deliver the remaining work".into());
+    update.verified.push(lorebay_core::GoalUpdateVerification {
+        check: "C-1".into(),
+        text: "Checked the complete release".into(),
+    });
+    update.remaining = Some("Publish the reviewed release".into());
+    update.next = Some("Ask the owner to review".into());
+    update.results.push(lorebay_core::NewRoundUsed {
+        task: task.task_id.expose().to_owned(),
+        version: 1,
+    });
     update.spend = Some(
         serde_json::from_value(json!({"amount":12,"unit":"USD","basis":"metered","as_of":as_of}))
             .unwrap(),
@@ -122,18 +303,70 @@ async fn seed_closed_chapter_parts(t: &super::findings::Team) {
     send(&t.state, &t.quill, update).await.unwrap();
 }
 
+fn assert_closed_chapter_details(all: &str) {
+    let full_tail = "x".repeat(220);
+    for detail in [
+        "Health: on track",
+        "Plan: Deliver the remaining work",
+        "C-1: Checked the complete release",
+        "Remaining: Publish the reviewed release",
+        "Next: Ask the owner to review",
+        "Result: T-2 v1",
+        full_tail.as_str(),
+        "notes.md",
+        "Use staged rollout",
+        "Bounds risk",
+        "Single cutover",
+        "Shared queue",
+        "Smoke suite passed",
+        "https://ci.example.com/smoke",
+        "Verified in staging",
+        "https://ci.example.com/verify",
+        "Quoted caveat",
+        "v1 L2-2: b",
+        "Queue depth rises",
+        "Pause batching",
+        "Next: Confirm webhook retries",
+        "Confidence: medium — Canary pending",
+        "140 ms",
+        "118 ms",
+        "Measured before the rollout",
+        "https://ci.example.com/runs/4821",
+    ] {
+        assert!(all.contains(detail), "Missing {detail}: {all}");
+    }
+}
+
 #[tokio::test]
 async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time() {
     databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
-        seed_closed_chapter_parts(&t).await;
+        let mut t = team(f).await;
+        let mut texts = t.state.settings().core.texts.clone();
+        texts.title = 1_000;
+        t.state = f.state_with(Gates {
+            texts: Some(texts),
+            clock: Some(t.clock.clone()),
+            ..Gates::default()
+        });
+        start(f, &t, vec![pass_fail("Ready"), super::target_check(None)]).await;
+        seed_closed_chapter_parts(f, &t).await;
+        let whole = outline(&t.state, &t.ana, at("G-1"), Input::default())
+            .await
+            .unwrap();
+        assert!(
+            whole
+                .text
+                .contains("T-2 result v1: Launch preparation delivered")
+        );
+        assert!(!whole.text.contains(&"x".repeat(220)));
+        assert!(!whole.text.contains("Pause batching") && !whole.text.contains("Canary pending"));
         let input = Input::builder().chapter(Some(Json(json!(1)))).build();
         let first = outline(&t.state, &t.ana, at("G-1"), input.clone())
             .await
             .unwrap();
         assert!(first.parts > 1 && !first.chapters[0].dates.is_empty());
         assert!(first.text.contains("Spend:") && first.text.contains("+1"));
+        assert_closed_chapter_details(&read_all_parts(&t, &t.ana, input.clone(), &first).await);
         let later = Input::builder()
             .chapter(Some(Json(json!(1))))
             .part(Some(Json(json!(2))))
@@ -402,6 +635,7 @@ async fn waiting_goal_change_shows_rationale_and_difference() {
         .await
         .unwrap();
         assert!(ch.text.contains(&reworded), "{}", ch.text);
+        assert!(ch.text.contains("Match partner rollout scope"), "{}", ch.text);
     })
     .await;
 }
@@ -484,6 +718,46 @@ async fn long_goal_block_in_closed_chapter_keeps_rounds_in_whole_outline() {
             .unwrap();
         let ch_text = read_all_parts(&t, &t.ana, selector, &ch).await;
         assert!(ch_text.contains(&needs) && ch_text.contains(&answer));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn ownership_offer_keeps_ask_in_outline_and_selected_chapter() {
+    databases(async |f| {
+        let t = team(f).await;
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        let offer = lorebay_core::GoalOffer {
+            to: t.ana.person_id().into(),
+            quote: None,
+        };
+        let goal = t
+            .state
+            .run_write(async |w| lorebay_core::offer_goal(w, &f.person, at("G-1"), offer).await)
+            .await
+            .unwrap();
+        let request = goal
+            .waiting
+            .iter()
+            .map(RequestReadExt::expect_full)
+            .find(|r| r.kind == "ownership")
+            .unwrap();
+        let request =
+            lorebay_core::read_person_request(&t.state, &t.ana, SPACE, &request.request.key)
+                .await
+                .unwrap();
+        let request = serde_json::to_value(request).unwrap();
+        let ask = request["words"]["ask"].as_str().unwrap();
+        for selector in [
+            Input::default(),
+            Input::builder().chapter(Some(Json(json!(1)))).build(),
+        ] {
+            let first = outline(&t.state, &t.ana, at("G-1"), selector.clone())
+                .await
+                .unwrap();
+            let text = read_all_parts(&t, &t.ana, selector, &first).await;
+            assert!(text.contains(ask), "Missing {ask}: {text}");
+        }
     })
     .await;
 }

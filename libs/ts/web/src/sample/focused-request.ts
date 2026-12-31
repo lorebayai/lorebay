@@ -1,7 +1,8 @@
 import { englishTranslator } from "./translator";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
-import { agent, world } from "@lorebay/ui/story-data";
+import { agent, person, world } from "@lorebay/ui/story-data";
+import { personLabel } from "@lorebay/ui/person-label";
 import { routePath } from "../routes";
 import { agentName } from "../agent-name";
 import { knowledgeProposalName } from "../tables/request-name";
@@ -12,6 +13,9 @@ import type {
 } from "../views/spaces/requests/request";
 import { requiredFixture } from "./required-fixture";
 import { reviewRequests } from "./review-evidence";
+import { octoberPrintGate } from "./inbox";
+import { spaceKnowledgeRoot } from "./knowledge";
+import { entriesIn } from "../views/spaces/knowledge/library/model";
 
 function spaceLink(id: string) {
   const space = requiredFixture(
@@ -137,6 +141,14 @@ export const focusedTaskApproval: Request = {
   meanwhile: "Holding the print order until approved.",
 };
 
+export const focusedGateApproval: Request = {
+  ...focusedTaskApproval,
+  approval: {
+    ...requiredFixture(focusedTaskApproval.approval, "payment approval"),
+    gate: `G-3 · Ask before: '${octoberPrintGate}'`,
+  },
+};
+
 export const focusedLongApproval: Request = {
   ...focusedTaskApproval,
   id: "R-15",
@@ -192,6 +204,16 @@ export const focusedTaskQuestion: Request = {
   ],
   why: "Support asked customers to see the Crew support notes before replying.",
   meanwhile: "Finishing the Fleet subject lines.",
+};
+
+const formerPriya = {
+  ...requiredFixture(person("priya"), "Priya Nair"),
+  former: true,
+};
+
+export const focusedPassedOnQuestion: Request = {
+  ...focusedTaskQuestion,
+  movedReason: `Passed to you from \u2068${personLabel(englishTranslator, formerPriya)}\u2069: removed from the org.`,
 };
 
 export const focusedSpacelessQuestion: Request = {
@@ -311,3 +333,59 @@ export const focusedKnowledgeBatch: Request = {
   question: workingQuestion,
   review: reviewRequests.severalChanges.review,
 };
+
+const batchProposal = requiredFixture(
+  reviewRequests.severalChanges.review.proposals[0],
+  "batch change",
+);
+const batchProposals = entriesIn(spaceKnowledgeRoot("crew"))
+  .slice(0, 10)
+  .map((entry) => {
+    const wrap = "Name the person who keeps this page up to date.";
+    const before = {
+      name: entry.name,
+      path: [...(entry.canonicalPath ?? []), entry.slug ?? entry.name].join(
+        "/",
+      ),
+      summary: entry.summary,
+      rule: entry.rule ?? false,
+    };
+    return {
+      ...batchProposal,
+      id: entry.id,
+      title: entry.name,
+      rationale: "Make the owner of each guide clear.",
+      before,
+      previousBody: entry.body,
+      change: {
+        ...batchProposal.change,
+        hash: entry.id,
+        difference: [`${entry.body}\n\n{+${wrap}+}`],
+        entry: { ...before, files: [], body: `${entry.body}\n\n${wrap}` },
+      },
+    };
+  });
+
+function reviewBatch(proposals: typeof batchProposals) {
+  return {
+    ...focusedKnowledgeBatch,
+    question: englishTranslator("web.requests.name.knowledgeChangesFrom", {
+      count: proposals.length,
+      key: workingTask.key,
+    }),
+    review: { kind: "knowledge", proposals },
+  } satisfies Request;
+}
+
+export const focusedLongKnowledgeBatch = reviewBatch(batchProposals);
+export const focusedBatchWithRefusal = reviewBatch(batchProposals.slice(0, 4));
+export const focusedTwoChangeBatch = reviewBatch(batchProposals.slice(0, 2));
+
+export const lateKnowledgeChange = requiredFixture(
+  focusedLongKnowledgeBatch.review.proposals.at(-2),
+  "late batch change",
+);
+export const lastKnowledgeChange = requiredFixture(
+  focusedLongKnowledgeBatch.review.proposals.at(-1),
+  "last batch change",
+);

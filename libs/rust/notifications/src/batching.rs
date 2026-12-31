@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
+use lorebay_storage::restore_released_at;
 use sea_orm::{DatabaseTransaction, DbErr, Set};
 use uuid::Uuid;
 
@@ -61,11 +62,15 @@ impl BatchMoment<'_> {
         }
 
         let at = self.occurred_at.trunc_subsecs(6);
+        let after = (at - ONE_HOUR).fixed_offset();
+        let after = restore_released_at(transaction)
+            .await?
+            .map_or(after, |released_at| after.max(released_at));
         let filter = BatchFilter {
             people: &people,
             tenant: self.tenant,
             agent: self.agent,
-            after: (at - ONE_HOUR).fixed_offset(),
+            after,
             through: at.fixed_offset(),
         };
         let windows = BatchWindowRows::new(transaction);

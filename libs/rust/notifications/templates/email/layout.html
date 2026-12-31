@@ -135,7 +135,9 @@
                 </h1>
                 {% for line in data.rendered.body_lines(data.locale) %}
                 <p style="margin: 16px 0 0">
-                  {{- line|marked(data.locale)|whole_keys -}}
+                  {{-
+                  line|marked(data.locale)|break_lines(data.body_paragraphs)|whole_keys
+                  -}}
                 </p>
                 {% endfor %} {% for section in data.sections %} {% if let
                 Some(heading) = section.heading %}

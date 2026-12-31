@@ -44,6 +44,7 @@ use super::authorization::CLI_CLIENT_ID;
 use super::client_document::ClientDocumentReads;
 use super::mcp_resource;
 use super::named_agents::build_keyed_write;
+use super::operator::{has_unmarked_waiting_act_in, mark_waiting_acts_used_in, record_act_use};
 use super::session::session_idle_cutoff;
 use super::stored::{millis, require_stored_id, stored_id, stored_time, wire_time};
 use super::tenant_deletion::{
@@ -776,6 +777,7 @@ async fn renew_locked_owner(
     locked
         .require_live(context.state, context.transaction, context.now)
         .await?;
+    mark_owner_close_used(context, &locked).await?;
     // Runs on separate machines share one stored credential, so it is never replaced.
     if matches!(&locked, LockedOwner::AgentSignIn(row) if is_unattended_run(row)) {
         return issue_and_touch(context, &locked, Secret::from(presented.to_owned())).await;
@@ -827,6 +829,7 @@ async fn replay_within_grace(
     locked
         .require_live(context.state, context.transaction, context.now)
         .await?;
+    mark_owner_close_used(context, locked).await?;
     let sealed = history
         .encrypted_successor
         .as_deref()
@@ -838,6 +841,26 @@ async fn replay_within_grace(
         .open_refresh_successor(&locked.successor_context(context.hash), sealed)
         .map_err(LoginError::from)?;
     issue_and_touch(context, locked, successor).await
+}
+
+async fn mark_owner_close_used(
+    context: &RefreshContext<'_>,
+    locked: &LockedOwner,
+) -> Result<(), LiveCheckError> {
+    let account_id = match locked {
+        LockedOwner::Session(row) => row.account_id,
+        LockedOwner::PersonSignIn(row) => row.account_id,
+        LockedOwner::AgentSignIn(_) => return Ok(()),
+    };
+    mark_waiting_acts_used_in(
+        context.transaction,
+        account_id,
+        context.state.clock.now(),
+        context.state.org_objectors.as_ref(),
+    )
+    .await
+    .map_err(LoginError::from)?;
+    Ok(())
 }
 
 /// Issues an access token with an unrotated refresh token, and records an agent's use.
@@ -1269,6 +1292,7 @@ pub(crate) async fn verify(
     claims: Claims,
     settings: &Settings,
     clock: &dyn Clock,
+    org_objectors: Option<&crate::OrgObjectorsHook>,
 ) -> Result<PersonCaller, LoginError> {
     if claims.kind != TokenKind::PersonSignIn {
         return Err(LoginError::Unauthorized);
@@ -1280,8 +1304,9 @@ pub(crate) async fn verify(
         .as_deref()
         .and_then(stored_id)
         .ok_or(LoginError::Unauthorized)?;
-    let now = unix_millis(clock.now()).map_err(anyhow::Error::from)?;
-    let (sign_in, now, person, kind, org_role) = verify_live_cli_sign_in(
+    let now_sys = clock.now();
+    let now = unix_millis(now_sys).map_err(anyhow::Error::from)?;
+    let (sign_in, now, person, kind, org_role, needs_close_use) = verify_live_cli_sign_in(
         database,
         (account_id, sign_in_id, tenant_id),
         (&claims.iss, settings.cli_idle),
@@ -1290,11 +1315,15 @@ pub(crate) async fn verify(
     )
     .await?;
     let current = settings.cli_use_at(now);
+    if needs_close_use {
+        record_act_use(database, sign_in.account_id, now_sys, org_objectors).await?;
+    }
     if settings.cli_use_at(wire_time(sign_in.last_used_at)) < current {
         save_use(database, async |write| {
             let sign_ins = PersonSignInRepository::builder().connection(write).build();
             let used_at = stored_time(current)?;
-            Ok(sign_ins.touch_last_used(sign_in.id, used_at).await?)
+            sign_ins.touch_last_used(sign_in.id, used_at).await?;
+            Ok(())
         })
         .await;
     }
@@ -1319,7 +1348,7 @@ async fn verify_live_cli_sign_in(
     (issuer, idle): (&str, Duration),
     now: i64,
     clock: &dyn Clock,
-) -> Result<(Model, i64, Person, TenantKind, Option<OrgRole>), LoginError> {
+) -> Result<(Model, i64, Person, TenantKind, Option<OrgRole>, bool), LoginError> {
     let transaction = database.connection().begin().await?;
     let sign_in = PersonSignInRepository::builder()
         .connection(&transaction)
@@ -1354,8 +1383,16 @@ async fn verify_live_cli_sign_in(
         let reopened = database.connection().begin().await?;
         refuse_inactive_account(&reopened, renewed.account_id).await?;
         let (person, kind, org_role) = finish_verified_caller(&reopened, &renewed).await?;
+        let needs_close_use = has_unmarked_waiting_act_in(&reopened, renewed.account_id).await?;
         reopened.commit().await?;
-        return Ok((renewed, renewed_now, person, kind, org_role));
+        return Ok((
+            renewed,
+            renewed_now,
+            person,
+            kind,
+            org_role,
+            needs_close_use,
+        ));
     }
     if wire_time(sign_in.expires_at) <= now {
         return Err(ended_cli_login_error(
@@ -1365,8 +1402,9 @@ async fn verify_live_cli_sign_in(
         ));
     }
     let (person, kind, org_role) = finish_verified_caller(&transaction, &sign_in).await?;
+    let needs_close_use = has_unmarked_waiting_act_in(&transaction, sign_in.account_id).await?;
     transaction.commit().await?;
-    Ok((sign_in, now, person, kind, org_role))
+    Ok((sign_in, now, person, kind, org_role, needs_close_use))
 }
 
 async fn finish_verified_caller(
@@ -1517,6 +1555,13 @@ pub(crate) async fn create_sign_in(
         .build()
         .insert(model)
         .await?;
+    mark_waiting_acts_used_in(
+        transaction,
+        account,
+        state.clock.now(),
+        state.org_objectors.as_ref(),
+    )
+    .await?;
     Ok((id, tokens))
 }
 

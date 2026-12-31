@@ -299,23 +299,26 @@ export function SignUpView({
         )
       }
       footer={
-        (signInHref || onSignIn) &&
-        t.rich("web.account.signUp.haveAccount", {
-          link: (children) => (
-            <AccountLink
-              href={signInHref}
-              onClick={
-                onSignIn &&
-                (() => {
-                  onSignIn(currentEntry);
-                })
-              }
-              disabled={busy !== undefined}
-            >
-              {children}
-            </AccountLink>
-          ),
-        })
+        (signInHref || onSignIn) && (
+          <span>
+            {t.rich("web.account.signUp.haveAccount", {
+              link: (children) => (
+                <AccountLink
+                  href={signInHref}
+                  onClick={
+                    onSignIn &&
+                    (() => {
+                      onSignIn(currentEntry);
+                    })
+                  }
+                  disabled={busy !== undefined}
+                >
+                  {children}
+                </AccountLink>
+              ),
+            })}
+          </span>
+        )
       }
     >
       {accountFields && (

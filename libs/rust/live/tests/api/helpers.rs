@@ -20,7 +20,7 @@ use lorebay_jobs::{InProcessLeases, JobLeases, PostgresLeases, ProcessRole, Runn
 #[cfg(feature = "postgres")]
 use lorebay_live::PostgresLiveBus;
 use lorebay_live::{Frame, InProcessLiveBus, LiveStream, ScopeCheck};
-use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
+use lorebay_testkit::database::{PostgresDatabase, PostgresTemplate, SqliteFile, SqliteTemplate};
 use lorebay_types::Secret;
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
@@ -147,9 +147,11 @@ pub async fn sse_frame(body: &mut Body) -> Result<Option<String>> {
 }
 
 pub async fn test_database() -> Result<TestDatabase> {
+    static POSTGRES: PostgresTemplate = PostgresTemplate::new();
+    static SQLITE: SqliteTemplate = SqliteTemplate::new();
     let (url, guard) = match backend() {
         Backend::Postgres => {
-            let database = postgres().await?;
+            let database = POSTGRES.copy(migrate_schema).await?;
             (
                 database.url(),
                 DatabaseGuard::Postgres {
@@ -158,7 +160,9 @@ pub async fn test_database() -> Result<TestDatabase> {
             )
         }
         Backend::Sqlite => {
-            let file = sqlite()?;
+            let file = SQLITE
+                .copy(async |path| migrate_schema(&format!("sqlite://{}", path.display())).await)
+                .await?;
             (
                 format!("sqlite://{}", file.path().display()),
                 DatabaseGuard::Sqlite { _file: file },
@@ -167,9 +171,6 @@ pub async fn test_database() -> Result<TestDatabase> {
     };
     let url = Secret::from(url);
     let options = DatabaseOptions::from_url(url.clone())?;
-    let admin = options.connect_for_migrations().await?;
-    migrate(&admin, Migrator, HostMigrations::default()).await?;
-    admin.close().await?;
     let database = Database::connect(&options).await?;
     let leases: Arc<dyn JobLeases> = match backend() {
         Backend::Postgres => Arc::new(PostgresLeases::new(url.clone())),
@@ -181,6 +182,15 @@ pub async fn test_database() -> Result<TestDatabase> {
         leases,
         _guard: guard,
     })
+}
+
+async fn migrate_schema(url: &str) -> Result<()> {
+    let options = DatabaseOptions::from_url(Secret::from(url.to_owned()))?;
+    let admin = options.connect_for_migrations().await?;
+    let migrated = migrate(&admin, Migrator, HostMigrations::default()).await;
+    admin.close().await?;
+    migrated?;
+    Ok(())
 }
 
 enum DatabaseGuard {

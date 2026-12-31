@@ -44,15 +44,11 @@ async function openComments(canvasElement: HTMLElement) {
 async function decide(canvasElement: HTMLElement, decline: boolean) {
   const page = inPage(canvasElement);
   if (decline) {
-    await userEvent.click(
-      await page.findByRole("button", { name: "Decline…" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Decline" }));
     await userEvent.click(
       await page.findByRole("button", { name: "Not needed" }),
     );
-    await userEvent.click(
-      await page.findByRole("button", { name: "Decline change" }),
-    );
+    await userEvent.click(await page.findByRole("button", { name: "Decline" }));
   } else {
     await userEvent.click(await page.findByRole("button", { name: "Approve" }));
   }
@@ -83,6 +79,16 @@ function commentStory(
 }
 
 export const ReviewView: Story = { ...story("review"), name: "Review View" };
+export const WithdrawnBatchWithDecline: Story = {
+  ...story("review-withdrawn"),
+  name: "Withdrawn batch with a recorded decline",
+  async play({ canvasElement }) {
+    const page = inPage(canvasElement);
+    await expect(await page.findByText("Declined by")).toBeVisible();
+    await expect(page.getByText("Not needed")).toBeVisible();
+    await expect(page.getAllByText("Withdrawn").length).toBeGreaterThan(1);
+  },
+};
 export const ReviewViewPhone: Story = {
   ...story("review", true),
   name: "Review view on a phone",
@@ -257,7 +263,7 @@ export const ReviewRevised: Story = {
     });
     await expect(showRest.length).toBeGreaterThan(0);
     for (const button of showRest) await expect(button).toBeEnabled();
-    const details = await page.findByRole("button", { name: "Details" });
+    const details = await page.findByRole("button", { name: "See details" });
     details.scrollIntoView({ block: "center" });
     const approve = await page.findByRole("button", { name: "Approve" });
     await waitFor(() => expect(approve).toBeEnabled());

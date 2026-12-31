@@ -16,12 +16,13 @@ use crate::domain::stored::stored_id;
 use crate::entity::space_person_request;
 use crate::events::{
     Event, FILE_LINKED, FILE_VERSION_DELETED, KNOWLEDGE_APPROVED, KNOWLEDGE_EDITED,
-    KNOWLEDGE_MOVED, KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED, KNOWLEDGE_RULE_CHANGED,
-    KNOWLEDGE_TAKEN_BACK, Position, REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED, REQUEST_HELD,
-    REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED, TASK_VERDICT_VOIDED, read_events,
+    KNOWLEDGE_FILE_ATTACHED, KNOWLEDGE_MOVED, KNOWLEDGE_REMOVED, KNOWLEDGE_RESTORED,
+    KNOWLEDGE_RULE_CHANGED, KNOWLEDGE_TAKEN_BACK, Position, REQUEST_ANSWER_NOT_SENT,
+    REQUEST_DECISION_VOIDED, REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, TASK_PLANNED,
+    TASK_VERDICT_VOIDED, read_events,
 };
 use crate::repository::{PersonRequestRepository, TaskRepository};
-use crate::{Allowance, CallContext, CallOperation, CallTarget, messages};
+use crate::{Allowance, CallContext, CallOperation, CallTarget, Caller, messages};
 
 pub(in crate::domain) const OUTSIDE_OUTLINE: [&str; 4] = [
     "request.opened",
@@ -145,7 +146,7 @@ impl Changes {
     }
 
     async fn select(read: &OutlineRead<'_>, mut events: Vec<Event>) -> Result<Self, TaskError> {
-        let count_reader = request_count_reader(read, &events);
+        let count_reader = request_count_reader(read.caller, &events);
         filter_space_outline_events(read, &mut events);
         let requests = request_tasks(read, &events).await?;
         let mut changes = Self::default();
@@ -357,13 +358,17 @@ pub(super) fn is_unrebuildable_base(event: &Event) -> bool {
                 != Some(true))
 }
 
-pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> Vec<&'a Event> {
+pub(in crate::domain) fn knowledge_events<'a>(
+    events: &'a [Event],
+    extra: Option<&str>,
+) -> Vec<&'a Event> {
     events
         .iter()
         .filter(|event| {
             let k = event.kind.as_str();
             k == KNOWLEDGE_APPROVED.name
                 || k == KNOWLEDGE_EDITED.name
+                || k == KNOWLEDGE_FILE_ATTACHED.name
                 || k == KNOWLEDGE_MOVED.name
                 || k == KNOWLEDGE_REMOVED.name
                 || k == KNOWLEDGE_RESTORED.name
@@ -374,7 +379,7 @@ pub(super) fn knowledge_events<'a>(events: &'a [Event], extra: Option<&str>) -> 
         .collect()
 }
 
-pub(super) fn has_knowledge_conflict(
+pub(in crate::domain) fn has_knowledge_conflict(
     rows: &[space_person_request::Model],
     events: &[&Event],
     extra: Option<&str>,
@@ -418,8 +423,8 @@ fn resets_space_context(space_id: Uuid, event: &Event) -> bool {
             ))
 }
 
-fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid> {
-    if read.caller.is_agent()
+pub(in crate::domain) fn request_count_reader(caller: &Caller, events: &[Event]) -> Option<Uuid> {
+    if caller.is_agent()
         || !events.iter().any(|event| {
             !matches!(
                 event.kind.as_str(),
@@ -429,7 +434,7 @@ fn request_count_reader(read: &OutlineRead<'_>, events: &[Event]) -> Option<Uuid
     {
         return None;
     }
-    stored_id(read.caller.person_id())
+    stored_id(caller.person_id())
 }
 
 pub(super) async fn changed_children(

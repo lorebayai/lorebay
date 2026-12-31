@@ -1,6 +1,8 @@
 # Unsubscribe
 
-An email's footer link opens this page outside the app shell.
+An email's footer link opens this page outside the app shell, in the shared
+cardless 412 px frame (`surface` edge to edge, centered logo). Outcome states
+(off, kept, invalid) center the 184 px seal, title, sentence and action.
 
 ## Asks first
 

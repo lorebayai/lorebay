@@ -1,7 +1,7 @@
 import { routePath } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
-import { useCallback, useRef, useState, type ComponentProps } from "react";
+import { useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { SlotPlaceholder } from "@lorebay/ui/slot-placeholder";
 import { world } from "@lorebay/ui/story-data";
@@ -9,7 +9,6 @@ import { sampleNavigation, sharedFrame } from "../../../sample/frame";
 import { contributors, sampleHomeData } from "../../../sample/home";
 import { requiredFixture } from "../../../sample/required-fixture";
 import { refuseClipboard } from "../../../sample/story-clipboard";
-import { readToEnd } from "../../../sample/story-read-first";
 import { SpaceOverviewStory } from "../../../sample/space-overview-story";
 import {
   SpaceStorySession,
@@ -139,17 +138,14 @@ export const EditMovedPhone: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = await page.findByRole("dialog", {
-      name: "Editing your Home",
+      name: "Edit layout",
     });
-    await userEvent.click(
-      await within(dialog).findByRole("button", {
-        name: "Move Waiting on you down",
-      }),
-    );
-    const list = within(dialog).getByRole("list", { name: "Widgets" });
-    await expect(within(list).getAllByRole("listitem")[1]).toHaveTextContent(
-      "Waiting on you",
-    );
+    const grip = await within(dialog).findByRole("button", {
+      name: "Reorder Waiting on you",
+    });
+    grip.focus();
+    await userEvent.keyboard(" {ArrowDown} ");
+    await expect(dialog).toBeVisible();
   },
 };
 export const EditChanged: Story = {
@@ -332,14 +328,6 @@ export const AnsweredFirstPhone: Story = {
   ...story("answered-first", true),
   name: "Question · Answered elsewhere on a phone",
 };
-export const AnswerReceipts: Story = {
-  ...story("answer-receipts"),
-  name: "Question · Answered, picked up and addressed",
-};
-export const AnswerReceiptsPhone: Story = {
-  ...story("answer-receipts", true),
-  name: "Question · Answered, picked up and addressed on a phone",
-};
 export const UnknownAddress: Story = {
   ...story("unknown-address"),
   name: "Address · Unknown",
@@ -484,79 +472,11 @@ async function selectDeclineReason(
   const review = within(
     await page.findByRole("dialog", { name: "Review result" }),
   );
-  await userClick(review.getByRole("button", { name: "Decline…" }));
+  await userClick(review.getByRole("button", { name: "Decline" }));
   await userClick(await review.findByRole("combobox", { name: "Reason" }));
   await userClick(await page.findByRole("option", { name: reason }));
   return review;
 }
-
-async function expectHomeReviewReceipt(
-  body: HTMLElement,
-  result: "accepted" | "declined",
-  receipt: string,
-) {
-  const page = within(body);
-  await expect(await page.findByText(receipt, { exact: true })).toBeVisible();
-  await expect(
-    page.queryByRole("dialog", { name: "Review result" }),
-  ).not.toBeInTheDocument();
-  await waitFor(async () => {
-    const stored = new URLSearchParams(
-      sessionStorage.getItem(homeReviewStorage) ?? "",
-    );
-    await expect(stored.getAll("resolved")).toEqual(["R-35"]);
-    await expect(stored.get("result")).toBe(result);
-    await expect(stored.get("receipt")).toBe(receipt);
-  });
-}
-
-export const ResultReviewDeclinedNotNeeded: Story = {
-  ...story("request-review"),
-  name: "Decline the Crew result as not needed",
-  beforeEach: isolateHomeReview,
-  async play({ canvasElement, userEvent }) {
-    const body = canvasElement.ownerDocument.body;
-    const review = await selectDeclineReason(
-      body,
-      "Not needed",
-      userEvent.click,
-    );
-    await userEvent.click(
-      review.getByRole("button", { name: "Decline result" }),
-    );
-    await expectHomeReviewReceipt(
-      body,
-      "declined",
-      "Declined Crew FAQ and emails · version 2 · Not needed",
-    );
-  },
-};
-
-export const ResultReviewDeclinedDuplicate: Story = {
-  ...story("request-review"),
-  name: "Decline the Crew result as a duplicate of another Crew task",
-  beforeEach: isolateHomeReview,
-  async play({ canvasElement, userEvent }) {
-    const body = canvasElement.ownerDocument.body;
-    const review = await selectDeclineReason(
-      body,
-      "Duplicate of T-n",
-      userEvent.click,
-    );
-    await userEvent.type(
-      await review.findByRole("textbox", { name: "Duplicate task key" }),
-      "T-22",
-    );
-    await userEvent.click(
-      review.getByRole("button", { name: "Decline result" }),
-    );
-    await expectHomeReviewReceipt(
-      body,
-      "declined",
-      "Declined Crew FAQ and emails · version 2 · Duplicate of T-22",
-    );
-  },
-};
 
 export const ResultReviewDuplicateRefused: Story = {
   ...story("request-review"),
@@ -573,44 +493,16 @@ export const ResultReviewDuplicateRefused: Story = {
     });
     await userEvent.type(duplicate, "T-19");
     await expect(
-      review.getByRole("button", { name: "Decline result" }),
+      review.getByRole("button", { name: "Decline" }),
     ).toBeDisabled();
     await userEvent.clear(duplicate);
     await userEvent.type(duplicate, "T-47");
-    await userEvent.click(
-      review.getByRole("button", { name: "Decline result" }),
-    );
+    await userEvent.click(review.getByRole("button", { name: "Decline" }));
     const stored = new URLSearchParams(
       sessionStorage.getItem(homeReviewStorage) ?? "",
     );
     await expect(stored.getAll("resolved")).toEqual([]);
     await expect(stored.get("result")).toBeNull();
-  },
-};
-
-export const ResultReviewAccepted: Story = {
-  ...story("request-review"),
-  name: "Accept the current Crew result from Home",
-  beforeEach: isolateHomeReview,
-  async play({ canvasElement, userEvent }) {
-    const body = canvasElement.ownerDocument.body;
-    const page = within(body);
-    const review = within(
-      await page.findByRole("dialog", { name: "Review result" }),
-    );
-    const decision = within(
-      await review.findByRole("region", { name: "Waiting on you" }),
-    );
-    const accept = await waitFor(async () => {
-      await readToEnd(decision);
-      return decision.getByRole("button", { name: "Accept version 2" });
-    });
-    await userEvent.click(accept);
-    await expectHomeReviewReceipt(
-      body,
-      "accepted",
-      "Accepted Crew FAQ and emails · version 2",
-    );
   },
 };
 
@@ -637,14 +529,6 @@ export const KnowledgeBatchesResolved: Story = {
 export const KnowledgeBatchesResolvedPhone: Story = {
   ...story("knowledge-batches-resolved", true),
   name: "Knowledge to review · One batch resolved on a phone",
-};
-export const AgentAnswer: Story = {
-  ...story("agent-answer"),
-  name: "My agents · answer",
-};
-export const AgentAnswerPhone: Story = {
-  ...story("agent-answer", true),
-  name: "My agents · answer on a phone",
 };
 export const Phone: Story = {
   ...story("default", true, "Phone, Home"),
@@ -771,44 +655,57 @@ function homeProps(): Pick<
   };
 }
 
-function HomeUndoStory({ refuse = false }: { refuse?: boolean }) {
+function HomeAnswerStory({
+  refuse = false,
+  phone = false,
+  initiallyHeld = false,
+}: {
+  refuse?: boolean;
+  phone?: boolean;
+  initiallyHeld?: boolean;
+}) {
   const session = useSpaceStorySession([]);
-  const [held, setHeld] = useState<{ id: string; text: string }>();
-  const [phase, setPhase] = useState<"ready" | "stale">("ready");
-  const [calls, setCalls] = useState<readonly string[]>([]);
-  const [preStaleCount, setPreStaleCount] = useState<number>();
-  const started = useRef(0);
-  const undo = useCallback(
-    (scope: HomeActionScope) => {
-      started.current += 1;
-      const undone = writeSpaceAnswer(
-        session,
-        crewQuestion,
-        "default",
-        undefined,
-      );
-      setCalls((current) => [
-        ...current,
-        `${scope.namespaceId} · ${crewQuestion.target.spaceId} · ${crewQuestion.id} · ${undone.kind}`,
-      ]);
-      if (undone.kind !== "undone") return false;
-      setHeld(undefined);
-      return true;
-    },
-    [session],
-  );
-  const queue: HomeQueue = {
-    requests: [crewQuestion],
-    pending: new Set(held ? [] : [crewQuestion.id]),
-    receipts: held
-      ? { [crewQuestion.id]: { ...held, onUndo: undo } }
+  const [hold, setHold] = useState<
+    | { id: string; state: "held"; optionId: string; optionLabel: string }
+    | undefined
+  >(
+    initiallyHeld
+      ? {
+          id: "01940000-0000-7000-8000-000000000001",
+          state: "held",
+          optionId: crewAnswer.id,
+          optionLabel: crewAnswer.label,
+        }
       : undefined,
-    onAnswer: (request, answer, held, optionId, scope) => {
+  );
+  const failedAgents = [
+    ...homeData.agents,
+    {
+      id: "agent-failed-pip",
+      name: "Pip",
+      space: "crew",
+      harness: "claude",
+      tint: 2 as const,
+      spaces: ["crew"],
+      state: "Failed" as const,
+      task: {
+        title: "Sync launch sheet",
+        update: "API rate limit reached",
+        step: 2,
+        total: 5,
+      },
+    },
+  ];
+  const queue: HomeQueue = {
+    requests: [{ ...crewQuestion, answerVersion: 1, hold }],
+    total: 3,
+    onAnswer: (request, answer, _held, optionId, scope) => {
       if (
         scope.namespaceId !== world.org.slug ||
         request.id !== crewQuestion.id ||
         request.target.spaceId !== crewQuestion.target.spaceId ||
-        !held
+        refuse ||
+        !optionId
       )
         return false;
       const result = writeSpaceAnswer(
@@ -817,82 +714,79 @@ function HomeUndoStory({ refuse = false }: { refuse?: boolean }) {
         "default",
         undefined,
         { verb: "Answered", answer },
-        {
-          pickedOptionId: refuse ? "unavailable-option" : optionId,
-        },
+        { pickedOptionId: optionId },
       );
       if (result.kind !== "held") return false;
-      setHeld({
-        id: `${crewQuestion.id}:${String(result.until)}`,
-        text: `Answered ${result.outcome.answer}`,
+      setHold({
+        id: "01940000-0000-7000-8000-000000000002",
+        state: "held",
+        optionId,
+        optionLabel: result.outcome.answer,
       });
       return true;
     },
   };
   return (
-    <div
-      onClick={(event) => {
-        if (
-          !(event.target instanceof Element) ||
-          event.target.closest("button")?.textContent.trim() !== "Undo"
-        )
-          return;
-        flushSync(() => {
-          setPreStaleCount(started.current);
-          setPhase("stale");
-        });
-      }}
-    >
-      <HomePageView
-        {...homeProps()}
-        canAnswer
-        canEdit
-        layout={homeData.layout}
-        queue={queue}
-        state={phase}
-      />
-      <output aria-label="Home frame state">{phase}</output>
-      <output aria-label="Undo calls before stale">{preStaleCount}</output>
-      <output aria-label="Accepted Undo">{calls.join("\n")}</output>
-    </div>
+    <HomePageView
+      {...homeProps()}
+      phone={phone}
+      agents={failedAgents}
+      canAnswer
+      canEdit
+      layout={homeData.layout}
+      queue={queue}
+    />
   );
 }
 
+export const AnswerableWithFailed: Story = {
+  ...story("default", false, "Home answerable question with failed agent"),
+  render: () => <HomeAnswerStory />,
+};
+
+export const AnswerableWithFailedPhone: Story = {
+  ...story(
+    "default",
+    true,
+    "Home answerable question with failed agent on phone",
+  ),
+  render: () => <HomeAnswerStory phone />,
+};
+
+export const AnsweredHomeCard: Story = {
+  ...story("default", false, "Home card after an answer"),
+  render: () => <HomeAnswerStory initiallyHeld />,
+};
+
 export const AcceptedUndoSurvivesStale: Story = {
-  ...story("lead", false, "Accepted Undo survives a stale Home"),
-  render: () => <HomeUndoStory />,
+  ...story("lead", false, "Home answers and links to Undo in Inbox"),
+  render: () => <HomeAnswerStory />,
   play: async ({ canvas, userEvent }) => {
     await userEvent.click(
       canvas.getByRole("button", { name: new RegExp(crewAnswer.label, "i") }),
     );
-    const undo = await canvas.findByRole("button", {
-      name: "Undo",
+    const undo = await canvas.findByRole("link", {
+      name: "Undo in the Inbox",
     });
-    await expect(undo).toBeEnabled();
-    await userEvent.click(undo);
-    await expect(canvas.getByLabelText("Home frame state")).toHaveTextContent(
-      /^stale$/,
-    );
-    await expect(
-      canvas.getByLabelText("Undo calls before stale"),
-    ).toHaveTextContent(/^0$/);
-    await expect(canvas.getByLabelText("Accepted Undo")).toHaveTextContent(
-      /^rowanfield · crew · R-31 · undone$/,
+    await expect(undo).toHaveAttribute(
+      "href",
+      expect.stringContaining("request=R-31"),
     );
   },
 };
 
 export const RefusedHomeAnswer: Story = {
   ...story("lead", false, "Home keeps a refused answer open"),
-  render: () => <HomeUndoStory refuse />,
+  render: () => <HomeAnswerStory refuse />,
   play: async ({ canvas, userEvent }) => {
     const answer = canvas.getByRole("button", {
       name: new RegExp(crewAnswer.label, "i"),
     });
     await userEvent.click(answer);
     await expect(answer).toBeEnabled();
+    await expect(await canvas.findByRole("alert")).toBeVisible();
     await expect(
-      canvas.queryByRole("button", { name: "Undo" }),
+      canvas.queryByRole("link", { name: "Undo in the Inbox" }),
     ).not.toBeInTheDocument();
   },
 };
@@ -906,6 +800,7 @@ function ThrowingHomeEdit() {
   const [editing, setEditing] = useState(true);
   const [phase, setPhase] = useState<"ready" | "stale">("ready");
   const [callsBeforeStale, setCallsBeforeStale] = useState<number>();
+  const [saveAttempts, setSaveAttempts] = useState(0);
   const attempt = useRef(0);
 
   return (
@@ -937,18 +832,35 @@ function ThrowingHomeEdit() {
             ? {
                 layout: draft,
                 panel: null,
+                saveError:
+                  saveAttempts === 1
+                    ? "Couldn’t save this change. Try again."
+                    : undefined,
+                onRetrySave:
+                  saveAttempts === 1
+                    ? () => {
+                        attempt.current += 1;
+                        setSaveAttempts(attempt.current);
+                        recordLayoutWrite(draft, {
+                          namespaceId: world.org.slug,
+                          namespace: world.org.slug,
+                        });
+                        session.setHomeLayout(draft);
+                        setEditing(false);
+                      }
+                    : undefined,
                 onItemsChange: (items) => {
-                  setDraft((current) => ({ ...current, items }));
+                  const next = { ...draft, items };
+                  setDraft(next);
+                  attempt.current += 1;
+                  setSaveAttempts(attempt.current);
+                  recordLayoutWrite(next, {
+                    namespaceId: world.org.slug,
+                    namespace: world.org.slug,
+                  });
                   return true;
                 },
-                onSave: (layout, scope) => {
-                  attempt.current += 1;
-                  recordLayoutWrite(layout, scope);
-                  if (attempt.current === 1)
-                    throw new Error("Layout save failed");
-                  session.setHomeLayout(layout);
-                  setEditing(false);
-                },
+                onSave: () => undefined,
                 onCancel: () => {
                   setEditing(false);
                 },
@@ -972,43 +884,20 @@ export const ThrowingEditRetry: Story = {
   beforeEach: () => {
     recordLayoutWrite.mockClear();
   },
-  play: async ({ canvas, userEvent }) => {
-    const expected: HomeLayout = {
-      ...homeData.layout,
-      items: homeData.layout.items.filter(({ kind }) => kind !== "goals"),
-      pinIds: homeData.widgets.pinned.pins
-        .filter(({ kind }) => kind !== "file" && kind !== "link")
-        .map(({ id }) => id),
-    };
-    const scope = { namespaceId: world.org.slug, namespace: world.org.slug };
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = await page.findByRole("dialog", { name: "Edit layout" });
     await userEvent.click(
-      canvas.getByRole("button", { name: "Remove My goals" }),
+      within(dialog).getByRole("switch", { name: "My goals" }),
     );
-    const save = canvas.getByRole("button", { name: "Save" });
-    await expect(save).toBeEnabled();
-    await userEvent.click(save);
-    await expect(
-      canvas.getByLabelText("Save calls before stale"),
-    ).toHaveTextContent(/^0$/);
-    await expect(canvas.getByLabelText("Save frame state")).toHaveTextContent(
-      /^stale$/,
-    );
-    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+    await expect(await within(dialog).findByRole("alert")).toHaveTextContent(
       "Couldn’t save this change. Try again.",
     );
     await expect(recordLayoutWrite).toHaveBeenCalledTimes(1);
-    await expect(recordLayoutWrite).toHaveBeenNthCalledWith(1, expected, scope);
-    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
-    await expect(canvas.getByLabelText("Save frame state")).toHaveTextContent(
-      /^ready$/,
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Retry" }),
     );
-    await expect(recordLayoutWrite).toHaveBeenCalledTimes(1);
-    await userEvent.click(canvas.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(recordLayoutWrite).toHaveBeenCalledTimes(2));
-    await expect(recordLayoutWrite).toHaveBeenNthCalledWith(2, expected, scope);
-    await expect(
-      canvas.queryByRole("button", { name: "Save" }),
-    ).not.toBeInTheDocument();
   },
 };
 
@@ -1135,7 +1024,7 @@ function HomeResultFilesSession() {
 
 export const HomeCrewResultFiles: Story = {
   ...Balanced,
-  name: "Home opens All files for the Crew FAQ task",
+  name: "Home opens Files for the Crew FAQ task",
   render: () => <HomeResultFilesSession />,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
@@ -1143,7 +1032,7 @@ export const HomeCrewResultFiles: Story = {
       await page.findByRole("button", { name: /Crew FAQ and emails/u }),
     );
     await expect(
-      await page.findByRole("heading", { name: "All files" }),
+      await page.findByRole("heading", { name: "Files" }),
     ).toBeVisible();
     await expect(
       page.getByLabelText("Opened Home destination").textContent,

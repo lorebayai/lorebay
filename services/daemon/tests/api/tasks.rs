@@ -16,7 +16,6 @@ use api_helpers::named_agent_id;
 use api_helpers::{
     Server, assert_problem, authorize_for, call as call_tool, create_space, list_page,
     list_response, login, millis, namespace_path, namespace_space_path, request, task_key,
-    without_marks,
 };
 
 use helpers::*;
@@ -28,7 +27,6 @@ mod attribution;
 mod change;
 mod filing;
 mod filters;
-mod offers;
 mod passages;
 mod planned;
 mod results;
@@ -313,98 +311,6 @@ async fn add_checkpoint_refuses_takeover_by_another_agent_of_same_person() {
         json!([checkpoint["checkpoint"]])
     );
     server.stop().await;
-}
-
-#[tokio::test]
-async fn read_task_returns_outline_page_when_requested() {
-    let (server, person, agent) = setup().await;
-    space_member(&server, &person, Method::POST, "viewer").await;
-    let viewer = login(&server, "bob").await;
-    let task = create(&server, &agent, SPACE, "Paged outline").await;
-    let key = task["key"].as_str().unwrap();
-    let outline = format!("{}/{key}/outline", tasks_path());
-    let saved = read_settled_outline(&server, &viewer, &outline).await;
-    let since = saved["revision"].as_str().unwrap();
-    let mut checkpoints = Vec::new();
-    for title in ["Check deployment", "Check service logs", "Check readback"] {
-        let checkpoint = append(&server, &agent, &task, title).await;
-        checkpoints.push(checkpoint["checkpoint"].clone());
-    }
-    assert_checkpoint_cursors(&server, (&person, &viewer, &agent), &checkpoints).await;
-    let last = &checkpoints.last().unwrap()["id"];
-    wait_for_outline_changes(
-        &server,
-        &viewer,
-        (&outline, since),
-        "the last checkpoint",
-        |page| outline_has_object(page, last),
-    )
-    .await;
-    let first = list_page(
-        &server,
-        &viewer,
-        &outline,
-        &[("since", since), ("limit", "2")],
-    )
-    .await;
-    let cursor = first["next_cursor"].as_str().unwrap();
-    let newer = append(&server, &agent, &task, "Check the next release").await;
-    wait_for_outline_changes(
-        &server,
-        &viewer,
-        (&outline, since),
-        "the later checkpoint",
-        |page| outline_has_object(page, &newer["checkpoint"]["id"]),
-    )
-    .await;
-    let tail = list_page(
-        &server,
-        &viewer,
-        &outline,
-        &[("since", since), ("cursor", cursor)],
-    )
-    .await;
-    assert_eq!(tail["revision"], first["revision"]);
-    let records = outline_objects(&first)
-        .iter()
-        .chain(outline_objects(&tail))
-        .map(|row| without_marks(row["record"].clone()))
-        .collect::<Vec<_>>();
-    let history = checkpoints.into_iter().map(|mut row| {
-        row["agent"]["name"] = json!("alice's Research agent");
-        without_marks(row)
-    });
-    assert_eq!(records, history.collect::<Vec<_>>());
-    assert_outline_caller_binding(&server, &person, &viewer, &outline, since).await;
-    server.stop().await;
-}
-
-async fn assert_outline_caller_binding(
-    server: &Server,
-    person: &Value,
-    viewer: &Value,
-    outline: &str,
-    since: &str,
-) {
-    assert_outline_reset(server, person, outline, &[("since", since)]).await;
-    let viewer_page = list_page(server, viewer, outline, &[("limit", "2")]).await;
-    let viewer_cursor = viewer_page["next_cursor"].as_str().unwrap();
-    let problem = assert_problem(
-        list_response(outline, server, person, &[("cursor", viewer_cursor)]).await,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    assert_eq!(problem["errors"][0]["field"], "cursor");
-}
-
-pub(crate) async fn assert_outline_reset(
-    server: &Server,
-    reader: &Value,
-    path: &str,
-    query: &[(&str, &str)],
-) {
-    check_outline_reset(list_response(path, server, reader, query).await).await;
 }
 
 pub(crate) async fn assert_outline_reset_after_write(

@@ -367,13 +367,20 @@
   background: var(--drawing);
 }
 
-.cover[data-kind="video"]:not(:has(img)) .page {
-  inset-block-start: 0;
-  inline-size: 100%;
-  max-inline-size: none;
-  block-size: 100%;
-  padding: var(--space-md);
-  border: 0;
-  border-block: var(--space-xs) solid var(--color-on-surface);
-  border-radius: var(--radius-sm);
+.mediaPlaceholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--wash);
+  color: var(--blue);
+}
+
+.mediaPlaceholder svg {
+  inline-size: 56%;
+  block-size: 56%;
+}
+
+.cover[data-kind="video"]:not(:has(img)) .play {
+  display: none;
 }

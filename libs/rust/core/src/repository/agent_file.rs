@@ -3,21 +3,23 @@ use std::collections::{BTreeSet, HashMap};
 use chrono::{DateTime, FixedOffset};
 use lorebay_storage::{Scope, ScopeKind, scope_has_tombstone};
 use sea_orm::sea_query::{
-    CaseStatement, Expr, ExprTrait, Func, JoinType, LockType, Order, Query, SimpleExpr,
+    CaseStatement, Expr, ExprTrait, Func, LockType, Order, Query, SimpleExpr,
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    QueryFilter, QueryOrder, QuerySelect, QueryTrait, RelationTrait, Select,
+    QueryFilter, QueryOrder, QuerySelect, QueryTrait, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{NameKind, SearchNameRepository};
-use crate::domain::id::decode_task_id;
-use crate::domain::key::{ItemRef, KeyKind};
-use crate::domain::stored::{stored_id, stored_time};
-use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model, Relation};
-use crate::entity::{space_agent_file_version as version, space_task};
+use crate::domain::key::ItemRef;
+use crate::domain::stored::{stored_id, stored_micros, stored_time};
+use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model};
+use crate::entity::{
+    space_agent_file_version as version, space_knowledge as knowledge,
+    space_knowledge_proposal as proposal, space_task,
+};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -26,6 +28,82 @@ pub(crate) struct AgentFileRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
+    pub(crate) async fn live_knowledge_file_ids(
+        &self,
+        tenant: Uuid,
+        entry: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        visible_files_query()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::KnowledgeId.eq(entry))
+            .order_by_asc(Column::Id)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+    pub(crate) async fn knowledge_files(
+        &self,
+        tenant: Uuid,
+        entry_ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::KnowledgeId.is_in(entry_ids.iter().copied()))
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub(crate) async fn lock_knowledge_file_ids(
+        &self,
+        tenant: Uuid,
+        entry: Uuid,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let mut query = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::KnowledgeId.eq(entry))
+            .order_by_asc(Column::Id);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock_exclusive();
+        }
+        query.into_tuple().all(self.connection).await
+    }
+
+    pub(crate) async fn attachment_readable(
+        &self,
+        file: &Model,
+        reader: Option<(Uuid, crate::SpaceRole)>,
+    ) -> Result<bool, DbErr> {
+        let access = match reader {
+            Some((person, role)) => {
+                let leads = matches!(role, crate::SpaceRole::Admin | crate::SpaceRole::Owner)
+                    .then_some(file.space_id)
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                let contributors = (role == crate::SpaceRole::Contributor)
+                    .then_some(file.space_id)
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                readable_attachment_condition(person, (&leads, &contributors))
+            }
+            None => published_attachment_condition(),
+        };
+        Ok(Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::TenantId.eq(file.tenant_id))
+            .filter(Column::Id.eq(file.id))
+            .filter(access)
+            .into_tuple::<Uuid>()
+            .one(self.connection)
+            .await?
+            .is_some())
+    }
+
     pub(crate) async fn search_candidates(
         &self,
         (tenant, space): (Uuid, Uuid),
@@ -71,29 +149,21 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         .await
     }
 
-    fn space_files(
+    fn resolved_space_files(
         &self,
-        space: &str,
-        filters: &crate::SpaceFileFilters,
+        (tenant, space): (Uuid, Uuid),
+        task: Option<Uuid>,
+        files: Option<&[Uuid]>,
     ) -> sea_orm::Select<Entity> {
         let mut query = visible_files_query()
-            .join(JoinType::InnerJoin, Relation::SpaceTask.def())
-            .filter(Column::SpaceId.eq(stored_id(space)));
-        if let Some(task) = &filters.task {
-            query = query.filter(match ItemRef::parse(KeyKind::Task, task) {
-                ItemRef::Key(number) => space_task::Column::Number.eq(number),
-                ItemRef::Id(id) => space_task::Column::RandomId.eq(decode_task_id(id)),
-            });
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::TaskId.is_not_null());
+        if let Some(task) = task {
+            query = query.filter(Column::TaskId.eq(task));
         }
-        if let Some(name) = &filters.name {
-            let (task, name) = name.split_once('/').unwrap_or(("", ""));
-            let number = match ItemRef::parse(KeyKind::Task, task) {
-                ItemRef::Key(number) => Some(number),
-                _ => None,
-            };
-            query = query
-                .filter(space_task::Column::Number.eq(number))
-                .filter(file_name_condition(name));
+        if let Some(files) = files {
+            query = query.filter(Column::Id.is_in(files.iter().copied()));
         }
         query
     }
@@ -103,7 +173,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         request: SpaceFileListRequest<'_>,
     ) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, DbErr> {
         let mut query = self
-            .space_files(request.space, request.filters)
+            .resolved_space_files((request.tenant, request.space), request.task, request.files)
             .select_only()
             .column(Column::TaskId)
             .column_as(Column::CompletedAt.max(), "latest")
@@ -131,13 +201,42 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn files_in_tasks(
         &self,
-        space: &str,
-        filters: &crate::SpaceFileFilters,
+        (tenant, space): (Uuid, Uuid),
+        files_filter: Option<&[Uuid]>,
         tasks: &[Uuid],
     ) -> Result<Vec<Model>, DbErr> {
-        self.space_files(space, filters)
+        self.resolved_space_files((tenant, space), None, files_filter)
             .filter(Column::TaskId.is_in(tasks.iter().copied()))
             .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn recent_space_files(
+        &self,
+        request: RankedFileListRequest<'_>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut query =
+            self.resolved_space_files((request.tenant, request.space), request.task, request.files);
+        if let Some(extra) = request.extra {
+            query = query.filter(extra);
+        }
+        if let Some((completed_at, file)) = request.after {
+            let time = stored_micros(completed_at).ok_or_else(|| {
+                DbErr::Type(format!("Invalid stored Unix microseconds: {completed_at}"))
+            })?;
+            query = query.filter(
+                Condition::any().add(Column::CompletedAt.lt(time)).add(
+                    Condition::all()
+                        .add(Column::CompletedAt.eq(time))
+                        .add(Column::Id.lt(file)),
+                ),
+            );
+        }
+        query
+            .order_by_desc(Column::CompletedAt)
+            .order_by_desc(Column::Id)
+            .limit(request.limit)
             .all(self.connection)
             .await
     }
@@ -176,6 +275,16 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn delete_ids(&self, ids: Vec<Uuid>) -> Result<(), DbErr> {
         self.delete_returning(Column::Id.is_in(ids)).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn delete_ids_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: Vec<Uuid>,
+    ) -> Result<(), DbErr> {
+        self.delete_returning(Column::TenantId.eq(tenant).and(Column::Id.is_in(ids)))
+            .await?;
         Ok(())
     }
 
@@ -234,6 +343,26 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         .order_by_asc(Column::Number)
         .all(self.connection)
         .await
+    }
+
+    pub async fn completed_for_tasks_across_spaces(
+        &self,
+        tenant_id: Uuid,
+        spaces: &[Uuid],
+        tasks: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        if spaces.is_empty() || tasks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut files = Entity::find()
+            .filter(Column::TenantId.eq(tenant_id))
+            .filter(Column::SpaceId.is_in(spaces.iter().copied()))
+            .filter(Column::TaskId.is_in(tasks.iter().copied()))
+            .filter(Column::CompletedAt.is_not_null())
+            .all(self.connection)
+            .await?;
+        files.sort_by_key(|file| (task_file_rank(file), file.number));
+        Ok(files)
     }
 
     pub async fn by_task_and_name(
@@ -322,6 +451,15 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     }
 
     pub async fn in_tenant(&self, tenant: Uuid, ids: &[Uuid]) -> Result<Vec<Model>, DbErr> {
+        self.in_tenant_with(tenant, ids, Condition::all()).await
+    }
+
+    pub(crate) async fn in_tenant_with(
+        &self,
+        tenant: Uuid,
+        ids: &[Uuid],
+        condition: Condition,
+    ) -> Result<Vec<Model>, DbErr> {
         let unique = super::unique_uuids(ids);
         let mut rows = Vec::new();
         for chunk in unique.chunks(super::RESULT_BATCH) {
@@ -329,6 +467,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
                 Entity::find()
                     .filter(Column::TenantId.eq(tenant))
                     .filter(Column::Id.is_in(chunk.iter().copied()))
+                    .filter(condition.clone())
                     .all(self.connection)
                     .await?,
             );
@@ -362,6 +501,22 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn by_id(&self, id: Uuid) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
+    }
+
+    pub(crate) async fn in_tenant_by_id(
+        &self,
+        (tenant, id): (Uuid, Uuid),
+        lock: Option<LockType>,
+    ) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.eq(id));
+        if let Some(lock) = lock
+            && self.connection.get_database_backend() == DbBackend::Postgres
+        {
+            query = query.lock(lock);
+        }
+        query.one(self.connection).await
     }
 
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
@@ -400,6 +555,27 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         query.all(self.connection).await
     }
 
+    pub(crate) async fn lock_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: &[Uuid],
+        selection: Condition,
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for ids in super::unique_uuids(ids).chunks(super::RESULT_BATCH) {
+            let mut query = Entity::find()
+                .filter(Column::TenantId.eq(tenant))
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .filter(selection.clone())
+                .order_by_asc(Column::Id);
+            if self.connection.get_database_backend() == DbBackend::Postgres {
+                query = query.lock_exclusive();
+            }
+            rows.extend(query.all(self.connection).await?);
+        }
+        Ok(rows)
+    }
+
     pub async fn in_space(
         &self,
         space_id: &str,
@@ -426,7 +602,9 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         let row = model.insert(self.connection).await?;
-        SearchNameRepository(self.connection).insert(&row).await?;
+        if row.knowledge_id.is_none() {
+            SearchNameRepository(self.connection).insert(&row).await?;
+        }
         Ok(row)
     }
 
@@ -437,7 +615,16 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         let row = model.update(self.connection).await?;
-        SearchNameRepository(self.connection).rename(&row).await?;
+        let names = SearchNameRepository(self.connection);
+        if row.knowledge_id.is_none() {
+            names.rename(&row).await?;
+        } else if row.knowledge_name.is_some() && self.attachment_readable(&row, None).await? {
+            names.set_attachment(&row).await?;
+        } else {
+            names
+                .remove(NameKind::File, &[(row.tenant_id, row.id)])
+                .await?;
+        }
         Ok(row)
     }
 
@@ -492,9 +679,23 @@ pub(crate) struct SpaceFileAfter {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceFileListRequest<'a> {
-    pub space: &'a str,
-    pub filters: &'a crate::SpaceFileFilters,
+    pub tenant: Uuid,
+    pub space: Uuid,
+    pub task: Option<Uuid>,
+    pub files: Option<&'a [Uuid]>,
     pub after: Option<SpaceFileAfter>,
+    pub limit: u64,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RankedFileListRequest<'a> {
+    pub tenant: Uuid,
+    pub space: Uuid,
+    pub task: Option<Uuid>,
+    pub files: Option<&'a [Uuid]>,
+    pub extra: Option<Condition>,
+    pub after: Option<(i64, Uuid)>,
     pub limit: u64,
 }
 
@@ -535,7 +736,9 @@ pub(crate) fn visible_files_query() -> Select<Entity> {
 
 /// What a file's own row needs to be listed: finished and not erased with anything above it.
 pub(crate) fn listed_file_condition() -> Condition {
-    let mut condition = Condition::all().add(Column::CompletedAt.into_expr().is_not_null());
+    let mut condition = Condition::all()
+        .add(Column::CompletedAt.into_expr().is_not_null())
+        .add(published_attachment_condition());
     for (kind, column) in [
         (ScopeKind::Tenant, Column::TenantId),
         (ScopeKind::Space, Column::SpaceId),
@@ -547,8 +750,95 @@ pub(crate) fn listed_file_condition() -> Condition {
     let record_id = Func::coalesce([
         Expr::col((Entity, Column::TaskId)),
         Expr::col((Entity, Column::GoalId)),
+        Expr::col((Entity, Column::KnowledgeId)),
     ]);
     condition.add(scope_has_tombstone(ScopeKind::Record, record_id.into()).not())
+}
+
+fn attachment_entry() -> Select<knowledge::Entity> {
+    use knowledge::Column as Entry;
+    knowledge::Entity::find()
+        .select_only()
+        .column(Entry::Id)
+        .filter(
+            Entry::TenantId
+                .into_expr()
+                .equals((Entity, Column::TenantId)),
+        )
+        .filter(Entry::SpaceId.into_expr().equals((Entity, Column::SpaceId)))
+        .filter(Entry::Id.into_expr().equals((Entity, Column::KnowledgeId)))
+        .filter(Entry::DeletedAt.is_null())
+}
+
+pub(crate) fn published_attachment_condition() -> Condition {
+    let published_entry = attachment_entry()
+        .filter(knowledge::Column::LatestVersion.is_not_null())
+        .into_query();
+    Condition::any().add(Column::KnowledgeId.is_null()).add(
+        Condition::all()
+            .add(Column::KnowledgeName.is_not_null())
+            .add(Expr::exists(published_entry)),
+    )
+}
+
+pub(crate) fn readable_attachment_condition(person: Uuid, roles: (&[Uuid], &[Uuid])) -> Condition {
+    proposal_attachment_condition(person, roles, AttachmentAccess::Pending)
+}
+
+pub(crate) fn review_attachment_condition(person: Uuid, roles: (&[Uuid], &[Uuid])) -> Condition {
+    proposal_attachment_condition(person, roles, AttachmentAccess::History)
+}
+
+enum AttachmentAccess {
+    History,
+    Pending,
+}
+
+fn proposal_attachment_condition(
+    person: Uuid,
+    (leads, contributors): (&[Uuid], &[Uuid]),
+    access: AttachmentAccess,
+) -> Condition {
+    use proposal::Column as Proposal;
+    let readable = Condition::any()
+        .add(Proposal::RequestedBy.eq(person))
+        .add(Column::SpaceId.is_in(leads.iter().copied()))
+        .add(
+            Condition::all()
+                .add(Column::SpaceId.is_in(contributors.iter().copied()))
+                .add(Proposal::NewRule.is_null())
+                .add(Expr::exists(
+                    attachment_entry()
+                        .filter(knowledge::Column::Rule.eq(false))
+                        .into_query(),
+                )),
+        );
+    let proposal = proposal::Entity::find()
+        .select_only()
+        .column(Proposal::Id)
+        .filter(
+            Proposal::TenantId
+                .into_expr()
+                .equals((Entity, Column::TenantId)),
+        )
+        .filter(
+            Proposal::Id
+                .into_expr()
+                .equals((Entity, Column::ProposalId)),
+        )
+        .filter(readable)
+        .apply_if(
+            matches!(access, AttachmentAccess::Pending).then_some("pending"),
+            |query, status| query.filter(Proposal::Status.eq(status)),
+        )
+        .into_query();
+    published_attachment_condition().add(
+        Condition::all()
+            .add(Column::LatestVersion.is_not_null())
+            .add(Column::KnowledgeName.is_null())
+            .add(Expr::exists(attachment_entry().into_query()))
+            .add(Expr::exists(proposal)),
+    )
 }
 
 /// What a stored version needs to be readable: finished and not erased.

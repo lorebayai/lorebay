@@ -59,6 +59,7 @@ Unknown `WEB__` keys stop startup.
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
 | `WEB__API__PASSWORD_TIMEOUT_MS` | How long saving a password waits for the API. Defaults to `15000`. |
 | `WEB__API__TIMEOUT` | Wait for API calls; see [Configuration reference](../../../docs/configuration.md#web). |
+| `WEB__API__UPLOAD_REPORT_TIMEOUT` | Wait for the report of a finished upload; see [Configuration reference](../../../docs/configuration.md#web). |
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
 | `WEB__BASES__API` | Public base for the Web API. |
 | `WEB__BASES__MCP` | Public base for MCP. |

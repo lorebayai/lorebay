@@ -10,6 +10,7 @@ use crate::domain::agent_names::{agent_names_for_caller, stored_agent_names};
 use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::goals::requests::word_blocks;
 use crate::domain::goals::{GoalChapterEvent, GoalError, GoalHealthValue};
+use crate::domain::live::readable_live_tasks;
 use crate::domain::people::people_names;
 use crate::domain::person_request_list::{
     PersonRequestListItem, RequestProjectionMode, RequestWords, effective_requests,
@@ -17,18 +18,19 @@ use crate::domain::person_request_list::{
 };
 use crate::domain::person_requests::decided;
 use crate::domain::request_decide::{decision_outcome, live_database_now};
+use crate::domain::request_reads::conceals_request_details;
 use crate::domain::space_access::read_operation_allowed;
 use crate::domain::spaces::space_namespace;
 use crate::domain::stored::wire_time;
 use crate::domain::task_list::summaries;
-use crate::domain::task_outline::records::Target;
-use crate::domain::task_results::hydrate_results_for_tasks;
+use crate::domain::task_outline::records::{Target, linked_targets};
+use crate::domain::task_results::{filter_task_files, hydrate_results_for_tasks};
 use crate::domain::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use crate::domain::task_verified::derive_state;
 use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
     GoalUpdateResultRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
-    TaskVerdictRepository,
+    TaskSnapshot, TaskVerdictRepository,
 };
 use crate::{
     CallTarget, NewRoundUsed, PersonRequest, RequestAsker, RequestAudience, TaskResult,
@@ -42,19 +44,26 @@ pub(super) async fn records(
     mut header: Option<&mut GoalOutlineHeader>,
 ) -> Result<Vec<space_task::Model>, GoalError> {
     let c = &read.cursor;
+    let tx = c.handle.transaction();
+    let db_now = live_database_now(tx).await?;
+    let timers = &c.state.settings().core.tasks;
+    let snapshot = TaskSnapshot::for_goals(
+        tx,
+        (read.goal.tenant_id, &[read.goal.id]),
+        db_now,
+        timers.claim_lease,
+    )
+    .await?;
     let rows = TaskRepository::builder()
-        .connection(c.handle.transaction())
+        .connection(tx)
+        .snapshot(Some(snapshot))
         .build()
         .under_goal(read.goal.id)
         .await?;
-    let targets = rows.iter().map(|t| Target::Task(t.id, t.random_id));
-    let visible = c
-        .policy_allowed(c.unerased(targets).await.map_err(from_task)?)
-        .await
-        .map_err(from_task)?;
+    let visible = readable_live_tasks(c.state, tx, Some(c.caller), &rows).await?;
     let rows = rows
         .into_iter()
-        .filter(|t| visible.contains(&Target::Task(t.id, t.random_id)))
+        .filter(|t| visible.contains(&t.id))
         .collect::<Vec<_>>();
     if let Some(h) = header.as_deref_mut() {
         let visible = rows
@@ -113,11 +122,21 @@ pub(super) async fn tasks(
     )
     .await
     .map_err(from_task)?;
-    let audience = c
-        .state
-        .request_audience(c.handle.transaction(), c.caller)
-        .await?;
-    c.filter_summary_requests(&mut summaries, Some(audience))
+    let tx = c.handle.transaction();
+    let audience = if read_operation_allowed(
+        tx,
+        c.state,
+        c.caller,
+        CallTarget::Space(&read.goal.space_id.to_string()),
+        "get_request",
+    )
+    .await?
+    {
+        Some(c.state.request_audience(tx, c.caller).await?)
+    } else {
+        None
+    };
+    c.filter_summary_requests(&mut summaries, audience)
         .await
         .map_err(from_task)?;
     for task in summaries {
@@ -161,7 +180,7 @@ impl Results {
             .iter()
             .map(|t| (t.id, t.number))
             .collect::<HashMap<_, _>>();
-        let hydrated = hydrate_results_for_tasks(
+        let mut hydrated = hydrate_results_for_tasks(
             tx,
             (
                 &c.caller.tenant_id,
@@ -171,6 +190,15 @@ impl Results {
             (&numbers, &agents, c.state.settings()),
             &rows,
             |_, _, _| {},
+        )
+        .await
+        .map_err(from_task)?;
+        filter_task_files(
+            (c.state, c.caller),
+            c.handle,
+            &read.goal.space_id.to_string(),
+            &mut Vec::new(),
+            hydrated.values_mut(),
         )
         .await
         .map_err(from_task)?;
@@ -317,10 +345,10 @@ async fn requests(
     }
     let rows = request_rows(read, tasks).await?;
     let shared = c.state.request_audience(tx, c.caller).await? == RequestAudience::SharedChannel;
-    let (rows, details) = project_goal_requests(read, rows).await?;
-    let readable = rows
+    let concealed = shared && conceals_request_details(c.state, tx, c.caller).await?;
+    let items = request_details(read, &rows).await?;
+    let readable = items
         .iter()
-        .zip(&details)
         .filter_map(|(row, item)| (!shared && item.words.is_some()).then_some(row.id))
         .collect();
     redact_header_requests(header.as_deref_mut(), &readable, c.state.read_time());
@@ -334,15 +362,14 @@ async fn requests(
         None
     };
 
+    let namespace = namespace.as_ref().map(|n| n.slug.as_str());
     let task_refs = task_refs(tasks);
-    for (row, details) in rows.into_iter().zip(details) {
+    for (row, details) in items {
         let mut request = projected_request(&row, details, &task_refs);
-        shared_notice(
-            read,
-            namespace.as_ref().map(|n| n.slug.as_str()),
-            &row,
-            &mut request,
-        );
+        if concealed {
+            request.details.key = request.details.key.map(|_| row.id.to_string());
+        }
+        shared_notice(read, namespace, &row, &mut request);
         if row.status == "pending"
             && let Some(h) = header.as_deref_mut()
         {
@@ -360,6 +387,70 @@ async fn requests(
         }
     }
     Ok(())
+}
+
+async fn request_details(
+    read: &Read<'_>,
+    rows: &[space_person_request::Model],
+) -> Result<Vec<(space_person_request::Model, PersonRequestListItem)>, GoalError> {
+    let c = &read.cursor;
+    let tx = c.handle.transaction();
+    let now = live_database_now(tx).await?;
+    let mut details = project_requests_at(
+        (c.handle, c.state),
+        &c.caller.tenant_id,
+        Some(c.caller),
+        rows,
+        (RequestProjectionMode::Full, now),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    if read.text {
+        let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
+        for item in &mut details {
+            if let RequestAsker::Agent { id, name, .. } = &mut item.asker
+                && let Some(canonical) = Uuid::parse_str(id).ok().and_then(|id| agents.get(&id))
+            {
+                name.clone_from(canonical);
+            }
+        }
+        replace_proposal_person_ids(tx, &c.caller.tenant_id, &mut details).await?;
+    }
+    let links = details
+        .iter()
+        .map(linked_targets)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(from_task)?;
+    let live = c
+        .unerased(links.iter().flatten().copied())
+        .await
+        .map_err(from_task)?;
+    let allowed = if !live.is_empty()
+        && read_operation_allowed(
+            tx,
+            c.state,
+            c.caller,
+            CallTarget::Space(&read.goal.space_id.to_string()),
+            "get_knowledge",
+        )
+        .await?
+    {
+        c.policy_allowed(live).await.map_err(from_task)?
+    } else {
+        BTreeSet::new()
+    };
+    let rows = effective_requests(tx, rows, now).await?;
+    Ok(rows
+        .into_iter()
+        .zip(details)
+        .zip(links)
+        .filter_map(|(item, links)| {
+            links
+                .iter()
+                .all(|target| allowed.contains(target))
+                .then_some(item)
+        })
+        .collect())
 }
 
 async fn request_rows(
@@ -651,37 +742,6 @@ fn shared_notice(
         );
         request.details.key = Some(notice);
     }
-}
-
-async fn project_goal_requests(
-    read: &Read<'_>,
-    rows: Vec<space_person_request::Model>,
-) -> Result<(Vec<space_person_request::Model>, Vec<PersonRequestListItem>), GoalError> {
-    let c = &read.cursor;
-    let tx = c.handle.transaction();
-    let now = live_database_now(tx).await?;
-    let mut details = project_requests_at(
-        (c.handle, c.state),
-        &c.caller.tenant_id,
-        Some(c.caller),
-        &rows,
-        (RequestProjectionMode::Full, now),
-    )
-    .await
-    .map_err(anyhow::Error::from)?;
-    let rows = effective_requests(tx, &rows, now).await?;
-    if read.text {
-        let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
-        for item in &mut details {
-            if let RequestAsker::Agent { id, name, .. } = &mut item.asker
-                && let Some(canonical) = Uuid::parse_str(id).ok().and_then(|id| agents.get(&id))
-            {
-                name.clone_from(canonical);
-            }
-        }
-        replace_proposal_person_ids(tx, &c.caller.tenant_id, &mut details).await?;
-    }
-    Ok((rows, details))
 }
 
 async fn replace_proposal_person_ids(

@@ -5,7 +5,7 @@ use lorebay_core::{
     FILE_SEARCH_SURFACE, HOME_SURFACE, KNOWLEDGE_SEARCH_SURFACE, OPENED_SIGNAL_SURFACE,
     OVERVIEW_SURFACE, PINS_SURFACE, PREVIEWS_SURFACE, RETURNED_FAILED_SURFACE,
     RICH_PREVIEWS_SURFACE, SEARCH_BY_KEY_SURFACE, SEARCH_BY_NAME_SURFACE, SEEN_STATE_SURFACE,
-    STEP_UP_SURFACE, SUGGESTIONS_SURFACE, UPLOADS_SURFACE,
+    STEP_UP_SURFACE, SUGGESTIONS_SURFACE, TRIM_SURFACE, UPLOADS_SURFACE,
 };
 use lorebay_types::{Released, Surface};
 
@@ -41,11 +41,12 @@ pub(crate) fn released(config: &ServerConfig, host: &[Surface]) -> (Released, Ve
     (released, surfaces)
 }
 
-const CORE_RELEASES: &[(Surface, bool)] = &[
+pub(crate) const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("mcp"), true),
     (Surface("oauth"), true),
     (Surface("web_api"), true),
     (UPLOADS_SURFACE, true),
+    (TRIM_SURFACE, true),
     (Surface("api_reference"), true),
     (Surface("cli_sign_in"), true),
     (Surface("web"), true),
@@ -78,9 +79,11 @@ const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("agent_registry"), true),
     (Surface("connector"), true),
     (Surface("space_pages"), true),
+    (Surface("board"), true),
     (Surface("files_page"), true),
-    (FILE_SEARCH_SURFACE, false),
+    (FILE_SEARCH_SURFACE, true),
     (Surface("space_settings"), true),
+    (Surface("goal_page"), true),
     (Surface("comments"), false),
     (PINS_SURFACE, true),
     (SEARCH_BY_KEY_SURFACE, true),

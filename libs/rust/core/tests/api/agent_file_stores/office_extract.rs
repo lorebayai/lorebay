@@ -1090,6 +1090,7 @@ async fn drop_and_reopen_goal(
     let drop = GoalDrop {
         reason: "Stopped".into(),
         confirm: true,
+        revision: None,
     };
     plain
         .run_write(async |w| drop_goal(w, person, SPACE, "G-1", drop.clone()).await)

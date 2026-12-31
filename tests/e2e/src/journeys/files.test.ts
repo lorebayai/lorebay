@@ -194,17 +194,30 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       ).toBeVisible();
       if (spacePagesReleased) {
         await expect(
-          session.page.getByText(/Write the bug report/),
-        ).toBeVisible();
-        await expect(
           session.page.getByText(fileName, { exact: true }),
         ).toBeVisible();
         await expect(
-          session.page.getByRole("button", { name: "All files", exact: true }),
+          session.page.getByRole("button", { name: "Display", exact: true }),
+        ).toBeVisible();
+        await expect(
+          session.page.getByRole("button", { name: "Files", exact: true }),
         ).toBeHidden();
         await expect(
           session.page.getByRole("list", { name: "Latest results" }),
         ).toBeHidden();
+        const searchReleased = test.needs("surface.file_search");
+        if (!searchReleased) {
+          const badSearch = new URL(filesAddress.href);
+          badSearch.searchParams.set("q", "week");
+          await session.page.goto(badSearch.href);
+          await expect(
+            session.page.getByText("Files didn’t load", { exact: true }),
+          ).toBeVisible();
+          await expect(
+            session.page.getByRole("searchbox", { name: "Search files" }),
+          ).toHaveValue("week");
+          await session.page.goto(filesAddress.href);
+        }
       }
     }
 
@@ -212,30 +225,16 @@ test("core/spaces/files: Attach the files my work made to my task", async ({
       await session.page.goto(fileAddress.href);
       await expectLinkNotice(session.page);
     } else {
-      const filePanel = session.page.getByRole("complementary", {
-        name: `File \u2068${fileName}\u2069`,
-        exact: true,
-      });
       if (filesReleased) {
         await session.page
           .getByRole("button", {
             name: new RegExp(`^${fileName.replace(".", "\\.")}\\b`),
           })
           .click();
-        await expect(filePanel).toBeVisible();
-        await expect(
-          filePanel.getByRole("heading", {
-            level: 2,
-            name: fileName,
-            exact: true,
-          }),
-        ).toBeVisible();
-        await filePanel.press("Escape");
-        await expect(filePanel).toBeHidden();
         await expect(
           session.page.getByRole("heading", {
             level: 1,
-            name: "Files",
+            name: fileName,
             exact: true,
           }),
         ).toBeVisible();
@@ -330,8 +329,21 @@ async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
   return { ...file, key, linkId: link.id };
 }
 
-async function restoreAfterLosingReply(page: Page, address: URL) {
+async function openVersions(page: Page) {
+  const trigger = page.getByRole("button", {
+    name: /^Versions\b/u,
+    expanded: false,
+  });
   const versions = page.getByRole("region", { name: "Versions" });
+  await expect(trigger.or(versions)).toBeVisible();
+  if (await trigger.isVisible()) {
+    await trigger.first().click();
+  }
+  return versions;
+}
+
+async function restoreAfterLosingReply(page: Page, address: URL) {
+  const versions = await openVersions(page);
   const restore = versions.getByRole("button", { name: "Restore v1…" });
   await restore.click();
   const dialog = page.getByRole("alertdialog", { name: "Restore file v1?" });
@@ -369,14 +381,16 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
     failRead.resolve(undefined);
   }
   await page.getByRole("button", { name: "Try again" }).click();
-  await expect(versions).toContainText(/Restored by .+ from v1/u);
-  await expect(versions.getByRole("link", { name: /^File v3/u })).toBeVisible();
-  await expect(versions.getByRole("link", { name: /^File v4/u })).toHaveCount(
+  const reloaded = await openVersions(page);
+  await expect(reloaded).toContainText(/Restored by .+ from v1/u);
+  await expect(reloaded.getByRole("link", { name: /^File v3/u })).toBeVisible();
+  await expect(reloaded.getByRole("link", { name: /^File v4/u })).toHaveCount(
     0,
   );
 }
 
 async function readPublishedComparison(reader: Page, address: URL) {
+  await openVersions(reader);
   await reader.getByRole("button", { name: "Compare", exact: true }).click();
   await expect(reader).toHaveURL(/\?compare=2\.\.3$/u);
   await reader.goBack();
@@ -454,7 +468,7 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await reader.evaluate(() => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(reader.getByRole("region", { name: "Versions" })).toContainText(
+  await expect(await openVersions(reader)).toContainText(
     /Restored by .+ from v1/u,
   );
   await expect(
@@ -464,10 +478,9 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   else {
     await reader.goto(`${address.href}?compare=1..2`);
     await expect(reader).toHaveURL(address.href);
+    const readerVersions = await openVersions(reader);
     await expect(
-      reader
-        .getByRole("region", { name: "Versions" })
-        .getByRole("link", { name: /^File v3/u }),
+      readerVersions.getByRole("link", { name: /^File v3/u }),
     ).toBeVisible();
     await expect(
       reader.getByRole("button", { name: "Compare", exact: true }),

@@ -12,14 +12,15 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::super::{
-    GoalError, PursuitTarget, bearings, confirmation, history, update_reads, words,
+    GoalError, PursuitTarget, bearings, confirmation, health_inputs::RuleInputs, health_reads,
+    history, read, update_reads, words,
 };
 use super::{
     GoalOutlineChapter, GoalOutlineHeader, Objects, Read, Records, from_task, records, work,
 };
 use crate::domain::agent_names::stored_agent_names;
 use crate::domain::outline_text::marked::Marked;
-use crate::domain::outline_text::render::AgentForms;
+use crate::domain::outline_text::render::{AgentForms, BOUNDED_TITLE_CHARS};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::task_outline::cursor::{CursorRead, Subject, invalid, number, text};
 use crate::entity::{space_goal, space_task};
@@ -205,6 +206,7 @@ fn serve(read: &Read<'_>, loaded: &Loaded, query: &Query) -> Result<GoalOutlineT
     let neutral = AgentForms {
         names: &loaded.agents,
         viewer: None,
+        cut_title: BOUNDED_TITLE_CHARS,
         zone: &TimeZone::UTC,
         time_style: TimeStyle::DateOffset,
     };
@@ -263,11 +265,10 @@ async fn canonical_header(
     let c = &read.cursor;
     let tx = c.handle.transaction();
     let goal = &mut header.goal.goal;
-    if let Some(p) = &mut goal.pursuer {
-        p.agent.name = agents
-            .get(&p.agent.id)
-            .cloned()
-            .unwrap_or_else(|| p.agent.name.clone());
+    if let Some(p) = &mut goal.pursuer
+        && let Some(name) = agents.get(&p.agent.id)
+    {
+        p.agent.name.clone_from(name);
     }
     let mut names = words::names(
         tx,
@@ -279,11 +280,12 @@ async fn canonical_header(
     .await?;
     let answers =
         confirmation::answers(tx, &c.caller.tenant_id, &[read.goal.id], &mut names).await?;
+    let request_words = read::request_words((c.state, tx), c.caller).await?;
     let (confirmation, _) = confirmation::view(
         read.goal,
         answers.get(&read.goal.id),
         (&names, ""),
-        (None, None),
+        (request_words.as_ref(), Some(&read.space.slug)),
     )?;
     let instead = match confirmation {
         Some(super::super::GoalConfirmation::Label { label }) => Some(label),
@@ -293,18 +295,22 @@ async fn canonical_header(
             .filter(|_| read.goal.state == "achieved")
             .map(|f| f.words.clone()),
     };
-    let terms = records
-        .terms
-        .iter()
-        .find(|t| t.version == read.goal.terms_version)
-        .ok_or(GoalError::NotFound)?;
+    let inputs = RuleInputs::load((tx, c.state), from_ref(read.goal)).await?;
+    let health_reads = health_reads::load_for_text(
+        (tx, c.state, c.caller),
+        from_ref(read.goal),
+        &inputs,
+        &records.terms,
+        c.state.read_time(),
+    )
+    .await?;
+    let health_read = health_reads.get(&read.goal.id).ok_or(GoalError::NotFound)?;
     rename_spend(&mut goal.spend, agents);
     let health = words::health(
         read.goal,
-        terms,
-        (c.state.read_time().date_naive(), goal.pursuer.is_some()),
+        goal.pursuer.is_some(),
         instead.clone(),
-        &goal.spend.figures,
+        health_read,
     )?;
     (goal.health, goal.next_update_due) = update_reads::read_health(
         (tx, c.state),

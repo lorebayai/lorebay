@@ -23,6 +23,7 @@ pub const CORE_REQUEST_KINDS: &[&str] = &[
     "goal_change",
     "achievement",
     "blocked_goal",
+    "ownership",
 ];
 
 /// Callbacks run inside Core's decision transaction and may touch only the host's rows.
@@ -56,6 +57,15 @@ pub trait HostRequestKind: Send + Sync {
         _tx: &'a DatabaseTransaction,
         _read: &'a KindReadAsk<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Option<KindDetails>>> {
+        ready(Ok(None)).boxed()
+    }
+    /// Fresh sign-in required for an approval; takes no locks, runs only on Approve, and makes `Idempotency-Key` required (422 `validation.failed`) at every `sign_in.fresh_for` when `Some`.
+    /// A `step` no registered catalog words fails the approval with an internal error when a challenge is issued (such as a stale sign-in with `sign_in.fresh_for` at `0s`).
+    fn approval_fresh_sign_in<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, anyhow::Result<Option<KindFreshSignIn>>> {
         ready(Ok(None)).boxed()
     }
     /// A refusal leaves the request open without recording a decision or running its effect.
@@ -148,6 +158,15 @@ pub struct KindDetails {
     /// Says nothing is left to change; only the decider gets it.
     #[builder(default = None)]
     pub already_holds: Option<String>,
+}
+
+/// Fresh sign-in step and target shown to confirm a Host request approval.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KindFreshSignIn {
+    /// Message ID of the step's whole question in the Host's catalog.
+    pub step: &'static str,
+    pub target: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]

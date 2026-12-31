@@ -85,6 +85,7 @@ goal-change-field-outcome = Outcome
 goal-change-field-constraints = Constraints
 goal-change-field-deadline = Deadline
 goal-change-field-cadence = Cadence
+goal-change-field-period = Period
 goal-change-field-budget = Budget
 goal-change-field-budget-words = Budget words
 goal-change-field-evidence = evidence
@@ -145,6 +146,15 @@ goal-health-ended = [qaa] { $state ->
    *[dropped] Dropped
 }
 
+goal-health-spend-ahead = [qaa] { $spent }% of budget spent, { $time }% of time gone
+goal-health-no-check-passed = [qaa] No check passed at { $share }% of time
+goal-health-failed-in-row = [qaa] { $count } tasks in a row failed on { $check }
+goal-health-silent-pursuer = [qaa] { $agent } has written nothing for { $days } d
+goal-health-question-shared = [qaa] A question waiting { $days } d
+goal-health-question-waiter = [qaa] { " " }on { $person }
+goal-health-question-waiting = [qaa] { $request } waiting { $days } d{ $waiter }
+goal-spend-partly-reported = [qaa] { $total } · spend partly reported
+goal-spend-reports-stopped = [qaa] reports stopped { $days } d ago · { $agent }'s last report · { $date } · { $sponsor } runs { $agent }
 goal-block-select-request = [qaa] Choose the request to answer: { $requests }. Give its ID or key.
 request-withdrawn-goal-ended = [qaa] { $goal } is { $state ->
     [achieved] achieved
@@ -217,6 +227,10 @@ goal-history-finished = { $state ->
     [proposed] { $goal } returned to Proposed · Not me by { $actor }
    *[dropped] Dropped by { $actor }: { $reason }
     }
+core-validation-failed-goal-sponsor-agent = [qaa] Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
+
+goal-ack-future = [qaa] Give an answer time in the future.
+goal-block-seen = [qaa] Seen · by { $by }
 
 goal-outline-request-asked = { $kind ->
     [achievement] Asked the owner to confirm { $goal }
@@ -230,3 +244,58 @@ goal-outline-outcome = { $status ->
     [stale] Out of date
    *[other] { $outcome }
     }
+
+goal-standing-exclusive = [qaa] Give a period instead of a deadline and cadence.
+goal-standing-fixed-period = [qaa] A standing goal keeps its period. Drop it and set a new goal to change that period.
+goal-standing-finite-only = [qaa] Only an active finite goal can be made standing.
+goal-standing-period = [qaa] Give day, week, two_weeks or month.
+goal-standing-spend-period = [qaa] Name a period that has begun.
+goal-standing-spend-amount = [qaa] Give exactly one of period_amount and unsplit, at least zero.
+goal-standing-spend-finite = [qaa] A finite goal does not take period spending.
+request-stale-goal-standing = [qaa] { $goal } repeats now
+
+goal-standing-held = [qaa] Held { $held } of { $total }
+goal-standing-label = [qaa] { $period ->
+    [day] day { $number }
+    [week] wk { $number }
+    [month] month { $number }
+   *[other] period { $number }
+    }
+goal-standing-no-report = [qaa] { $label } · no report run
+goal-standing-dates = [qaa] { $label } · { $from }–{ $to }
+goal-standing-unsplit = [qaa] { $amount } reported { $date } not split between { $from } and { $to }
+goal-standing-partial = [qaa] spend partly reported
+goal-standing-burn = [qaa] spend { $percent }% of { $period ->
+    [day] this day's
+    [week] this week's
+    [month] this month's
+   *[other] this period's
+    } pace
+
+goal-standing-result = [qaa] Period ended · { $result }
+
+goal-offer-owner-only = [qaa] Only the goal's owner or a space Owner or Admin may offer it.
+goal-offer-already-owner = [qaa] That person already owns the goal.
+goal-offer-already-open = [qaa] This goal already has an open ownership offer.
+goal-offer-viewer = [qaa] A Viewer cannot accept ownership of a goal.
+goal-offer-no-version = [qaa] An ownership offer takes no version.
+goal-proposal-needs-version = [qaa] Give the version of the goal proposal to decline.
+goal-offer-restore-preview = [qaa] Return the goal to { $person }.
+goal-offer-withdraw-preview = [qaa] Withdraw the open ownership offer.
+request-withdrawn-goal-offer = [qaa] The person who made this offer took it back.
+request-withdrawn-goal-offer-superseded = [qaa] Another offer or a later ownership change supersedes this offer.
+request-withdrawn-goal-offer-owner = [qaa] The person offered { $goal } already owns it.
+request-withdrawn-already-owns-goal = [qaa] { $name } already owns the goal.
+goal-offer-cannot-withdraw = [qaa] An ownership offer cannot be withdrawn as a request.
+goal-offer-words = [qaa] { $offerer } asks you to own { $goal } { $title }. { $owner } stays the owner until { $recipient } accepts.
+goal-offer-words-hidden = [qaa] { $offerer } asks you to own { $goal }.
+goal-offer-withdrawn-words = [qaa] { $offerer } offered you ownership of { $goal } { $title }. { $owner } stays the owner.
+goal-offer-withdrawn-words-hidden = [qaa] { $offerer } offered you ownership of { $goal }.
+goal-offer-decide-as-goal = [qaa] Use the goal ownership decision to accept or decline this offer.
+goal-history-offered = [qaa] { $offerer } offered ownership of the goal.
+goal-history-owner-changed = [qaa] { $person } took over from { $previous }.
+goal-history-offer-declined = [qaa] { $person } declined ownership of the goal.
+
+goal-offer-person-only = [qaa] Only a person can own a goal.
+goal-offer-member-only = [qaa] Only people in { $space } can own a goal.
+goal-offer-non-viewer = [qaa] Viewers in { $space } cannot own a goal.

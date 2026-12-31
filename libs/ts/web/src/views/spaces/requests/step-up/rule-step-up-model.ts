@@ -1,6 +1,10 @@
 import type { Translate } from "@lorebay/ui/messages";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
-import type { KnowledgeReview } from "../../../../api/decision-review";
+import type {
+  DecisionReview,
+  GoalEdits,
+  KnowledgeReview,
+} from "../../../../api/decision-review";
 import type {
   PersonRequestDetail,
   RequestKnowledgeProposal,
@@ -78,6 +82,7 @@ export type StepUpShared = {
   requestId: string;
   requestKey: string | null;
   status: PersonRequestDetail["status"];
+  reason?: string | null;
   age: string;
   asker: RuleStepUpAsker;
   hears: RuleStepUpHears;
@@ -104,13 +109,44 @@ export type GoalStepUpModel = StepUpShared & {
   kind: "goal";
   changes: [];
   goal: string;
+  goalRevision?: number;
   preview?: GoalConfirmation;
   canNotYet: boolean;
   resolution: PersonRequestDetail["resolution"];
   decidedAt: string | null;
   time: string;
 };
-export type RequestStepUpModel = RuleStepUpModel | GoalStepUpModel;
+export type GoalDecisionStepUpModel = StepUpShared & {
+  kind: "goal-change" | "goal-proposal";
+  changes: [];
+  goal: string;
+  proposalVersion: number;
+  termsVersion?: number;
+  isDrop: boolean;
+  isReversal: boolean;
+  requiresStepUp: boolean;
+  canApprove: boolean;
+  canDecline: boolean;
+  readOnly: boolean;
+  edit?: GoalEdits;
+  editHash?: string;
+  review?: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
+  resolution: PersonRequestDetail["resolution"];
+  decidedAt: string | null;
+  time: string;
+};
+export type RequestStepUpModel =
+  RuleStepUpModel | GoalStepUpModel | GoalDecisionStepUpModel;
+
+export function isGoalStepUp(
+  model: RequestStepUpModel,
+): model is GoalStepUpModel | GoalDecisionStepUpModel {
+  return (
+    model.kind === "goal" ||
+    model.kind === "goal-change" ||
+    model.kind === "goal-proposal"
+  );
+}
 
 export type RuleStepUpRefusal = {
   code: string;

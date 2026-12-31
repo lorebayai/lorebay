@@ -11,10 +11,10 @@ core-task-claim-lapsed = Your claim on { $task } lapsed at { $at }; { $task } is
 core-task-claim-lapsed-overdue = { $task }'s claim lapsed; its overdue return must be applied.
 core-task-failed = { $task } failed at { $at }. Retry it by starting a new task linked to { $task }.
 core-task-failed-reason = { $task } failed at { $at }: { $reason }. Retry it by starting a new task linked to { $task }.
-core-task-held = { $task } is already claimed by { $name }. Tell your person. To help, start a task of your own for your part.
-core-task-held-since = { $task } is already claimed by { $name } since { $since }. Tell your person. To help, start a task of your own for your part.
-core-task-not-holder = { $task } is claimed by { $name }. Tell your person. To help, start a task of your own for your part.
-core-task-not-holder-since = { $task } is claimed by { $name } since { $since }. Tell your person. To help, start a task of your own for your part.
+core-task-held = { $task } is already claimed by { $name }. Use suggest_task to send a suggestion to { $name }. Tell your person. To help, start a task of your own for your part.
+core-task-held-since = { $task } is already claimed by { $name } since { $since }. Use suggest_task to send a suggestion to { $name }. Tell your person. To help, start a task of your own for your part.
+core-task-not-holder = { $task } is claimed by { $name }. Use suggest_task to send a suggestion to { $name }. Tell your person. To help, start a task of your own for your part.
+core-task-not-holder-since = { $task } is claimed by { $name } since { $since }. Use suggest_task to send a suggestion to { $name }. Tell your person. To help, start a task of your own for your part.
 core-task-state-invalid-done-cancel = Operation is not allowed while the task is { $state }; a finished task cannot be canceled
 core-task-state-invalid-file-done = { $task } is Done. Store new versions in its next attempt or in a follow-up task.
 core-task-state-invalid-file-planned = Claim { $task } first.
@@ -77,6 +77,7 @@ core-validation-failed-single-line = Must be a single line.
 core-validation-failed-task-change-required = Provide a title, state, result or goal.
 core-validation-failed-task-claimable-conflict = Claimable tasks cannot be combined with person, agent or state.
 core-validation-failed-task-group = Must be waiting_on_people, to_review, failed_or_quiet, returned, working, planned, done or canceled.
+core-validation-failed-web-task-group = Must be waiting_on_you, needs_a_look, working, planned or done.
 core-validation-failed-task-state = Expected planned, working, waiting, done, failed or canceled.
 core-validation-failed-too-many-links = Give at most { $max } { $kind ->
     [tasks] tasks
@@ -148,7 +149,7 @@ task-goal-not-in-force-change-dropped-unknown-reason = Nothing changed. { $goal 
 }: '{ $reason }'.
 task-not-abandoned = { $task } isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.
     .title = Task not abandoned
-task-sponsor-not-quiet = This task is no longer quiet.
+task-sponsor-state-invalid = This task is no longer working or failed.
 task-sponsor-unavailable = You can no longer ask this agent’s sponsor about this task.
 task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attempt.
     .title = Other sponsor
@@ -248,9 +249,37 @@ work-end-stopped = stopped by { $name }
 work-end-task-canceled = not needed: { $task } was canceled
 work-end-wont-do = { $agent } won't do this
 
+core-feed-former-member = { $name } · former member
+
+core-feed-task-work-named = { $state ->
+    [task_started] Started working on { $title }
+   *[task_ended] Stopped working on { $title }
+}
+core-feed-task-ended-named = { $state ->
+    [task_failed] Failed { $title }
+   *[task_canceled] Canceled { $title }
+}{ $has_reason ->
+    [yes] { " · " }{ $reason }
+   *[no] { "" }
+}
+core-feed-task-delivered-named = { $has_headline ->
+    [yes] Delivered { $headline } on { $title }
+   *[no] Delivered a result on { $title }
+}
+core-feed-task-verdict-named = { $verb } v{ $version } of { $title }{ $has_reason ->
+    [yes] { " · " }{ $reason }
+   *[no] { "" }
+}
+core-feed-task-review-opened-named = Asked for review of v{ $version } of { $title }{ $suffix }
+core-feed-task-review-answered-named = { $answer } v{ $version } of { $title }
+
 export-task-agent = Agent: { $agent } (for { $person })
 export-task-canceled = Canceled: { $reason }
 export-task-created = Created: { $at }
+export-task-decision = - Decision: { $choice }
+export-task-decision-alternatives = Alternatives ruled out: { $text }
+export-task-decision-dead-ends = Dead ends: { $text }
+export-task-decision-reason = Reason: { $text }
 export-task-deliverable = - Deliverable: { $name } ({ $path })
 export-task-deliverable-link = - Deliverable link: { $name } ({ $url })
 export-task-deliverable-missing = - Deliverable: { $name } (not in archive)
@@ -281,3 +310,46 @@ export-task-verified-checked = Checked
 export-task-verified-failed = Failed
 export-task-verified-not-checked = Not checked
 export-task-verified-not-run = Not run
+
+core-suggestion-too-many = You sent { $limit } suggestions this hour; try again at { $at }.
+core-suggestions-unsupported = Suggestions aren't available on this server.
+core-suggestion-not-found = Suggestion not found
+core-suggestion-already-picked-up = { $suggestion } was picked up at { $at }, so it can't be withdrawn.
+core-suggestion-not-recipient = { $suggestion } went to { $agent }.
+core-suggestion-not-recipient-holder = { $suggestion } is on { $task }, now with { $agent }.
+core-suggestion-not-recipient-goal = { $suggestion } is on { $goal }, now pursued by { $agent }.
+core-suggestion-not-pursuer = Only { $goal }'s pursuing agent can answer { $suggestion }.
+core-suggestion-state-invalid = { $suggestion } can't be answered in its current state.
+core-suggestion-state-invalid-unpicked = { $suggestion } hasn't been picked up yet.
+core-suggestion-state-invalid-withdrawn = { $suggestion } was withdrawn.
+core-suggestion-state-invalid-answered = { $suggestion } was already answered.
+core-suggestion-state-invalid-read-back = { $suggestion } was already read back.
+core-suggestion-state-invalid-not-read-back = { $suggestion } hasn't been read back yet.
+core-suggestion-state-invalid-task-read-back = { $suggestion } is on a task and doesn't need a read-back.
+core-suggestion-state-invalid-task-correct = { $suggestion } is on a task and can't be corrected this way.
+core-suggestion-by-invalid = Choose a checkpoint or result decision of this task by ID.
+core-suggestion-goal-by-invalid = Choose a plan revision ID or D-key decision of this goal.
+core-suggestion-reason-invalid = Write a reason of 1 to { $limit } characters.
+core-suggestion-read-back-invalid = Write a one-line read-back of 1 to { $limit } characters.
+core-suggestion-next-step = { $suggestion } ({ $id }) from { $author } is picked up and unanswered. Call address_suggestion or decline_suggestion.
+core-suggestion-words-invalid = Write a suggestion of 1 to { $limit } characters.
+core-suggestion-anchor-invalid = Choose a record on this task, at its current revision or an earlier one.
+core-suggestion-goal-anchor-invalid = Choose a record on this goal, at its current revision or an earlier one.
+core-suggestion-goal-no-pursuer = No agent is working on this yet.
+core-suggestion-no-read-back = { $agent } didn't restate it first
+core-suggestion-default-agent = The agent
+core-suggestion-ended = not picked up · { $task } ended
+core-suggestion-goal-ended = not picked up · { $agent } stopped pursuing { $goal }
+core-suggestion-waiting-no-call = not picked up · { $hours } h · { $agent } hasn't called yet
+core-suggestion-waiting = not picked up · { $hours } h · { $agent }'s last call { $last } h ago
+core-suggestion-checkpoint = checkpoint { $number }
+core-suggestion-round = round { $number }
+core-suggestion-target-checkpoint = checkpoint
+core-suggestion-target-decision = decision
+core-suggestion-target-plan = Plan changed: { $diff }
+core-suggestion-target-plan-revision = plan revision
+core-suggestion-decision = the { $number } decision of v{ $version }
+core-suggestion-decision-draft = the { $number } decision so far
+core-suggestion-anchor-outdated = { $label } · outdated
+core-suggestion-anchor-behind = { $label } · selected at rev { $selected }, now rev { $current }
+core-suggestion-anchor-current = { $label } · selected at rev { $revision }

@@ -8,6 +8,7 @@ import {
   refusalText,
 } from "../../../../shell/action-result";
 import { routePath } from "../../../../routes";
+import { SettingsHeaderAction } from "../../../../shell/settings-frame";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
@@ -16,14 +17,16 @@ import { OfflineNotice } from "../../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { Avatar, AvatarFallback, AvatarImage } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { ProfileRowAction } from "../../profile-row-action";
 import { Notice } from "@lorebay/ui/notice";
 import { usePhonePreference } from "@lorebay/ui/popover";
 import { SettingsRow, SettingsRows } from "@lorebay/ui/settings-row";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { SettingsTray } from "@lorebay/ui/tray";
-import { UserRound } from "lucide-react";
+import { MoreHorizontal } from "lucide-react";
 import {
   Fragment,
   useLayoutEffect,
@@ -95,6 +98,8 @@ function PendingEmail({
   const sent = change.linksSent ?? [];
   const both = sent.length >= 2 || (sent.length === 0 && confirmBoth === true);
   const one = sent.length === 1 || (sent.length === 0 && confirmBoth === false);
+  const confirmedKnown =
+    change.currentConfirmed === true || change.newConfirmed === true;
   const firstAddress =
     sent.length >= 2 ? (sent[0] ?? currentAddress) : currentAddress;
   const nextAddress =
@@ -124,7 +129,7 @@ function PendingEmail({
             />
           ),
         });
-  } else if (both) {
+  } else if (both && (sent.length >= 2 || confirmedKnown)) {
     message = t.rich(
       change.currentConfirmed
         ? "web.account.profile.pendingEmail.pendingBothCurrent"
@@ -161,19 +166,12 @@ function PendingEmail({
 export function ProfileLoading({ rows }: { rows: number }) {
   const t = useTranslations();
   return (
-    <SettingsTray heading={t("web.account.profile.heading")} icon={UserRound}>
+    <SettingsTray>
       <div
         role="status"
         aria-label={t("web.account.profile.loading")}
         aria-busy="true"
       >
-        <div className={styles.loadingIdentity} aria-hidden="true">
-          <Skeleton shape="circle" className={styles.loadingAvatar} />
-          <div className={styles.loadingName}>
-            <Skeleton />
-            <Skeleton />
-          </div>
-        </div>
         {Array.from({ length: rows }, (_, row) => (
           <div key={row} className={styles.loadingRow} aria-hidden="true">
             <Skeleton />
@@ -190,11 +188,13 @@ function ProfileContent({
   props,
   compact,
   profile,
+  menuRef,
   onPhotoLayout,
 }: {
   props: Extract<ProfileViewProps, { state: "ready" | "offline-cached" }>;
   compact: boolean;
   profile: RefObject<HTMLDivElement | null>;
+  menuRef: RefObject<HTMLButtonElement | null>;
   onPhotoLayout: (layout: PhotoLayout) => void;
 }) {
   const t = useTranslations();
@@ -230,6 +230,12 @@ function ProfileContent({
     voided: {
       title: t("web.account.profile.downloadRefusals.voidedTitle"),
       detail: t("web.account.profile.downloadRefusals.voidedDetail"),
+    },
+    voided_space_deleted: {
+      title: t("web.account.profile.downloadRefusals.voidedTitle"),
+      detail: t(
+        "web.account.profile.downloadRefusals.voidedSpaceDeletedDetail",
+      ),
     },
   };
   const fieldLabels: Record<ProfileField, string> = {
@@ -296,12 +302,17 @@ function ProfileContent({
 
   useLayoutEffect(() => {
     const previous = previousPanel.current;
-    if (previous && !active)
-      profile.current
-        ?.querySelector<HTMLElement>(`[data-profile-edit="${previous}"]`)
-        ?.focus({ preventScroll: true });
+    if (previous && !active) {
+      const target =
+        profile.current?.querySelector<HTMLElement>(
+          `[data-profile-edit="${previous}"]`,
+        ) ??
+        menuRef.current ??
+        profile.current?.querySelector<HTMLElement>("[data-profile-menu]");
+      target?.focus({ preventScroll: true });
+    }
     previousPanel.current = active;
-  }, [active, profile]);
+  }, [active, menuRef, profile]);
 
   const close = () => {
     if (!busy) props.onPanelChange(null);
@@ -383,7 +394,7 @@ function ProfileContent({
       <Button
         size="lg"
         variant={compact && !active ? "primary" : "secondary"}
-        disabled={blocked}
+        disabled={blocked || active !== null}
         onClick={() => {
           props.onSaveField("zone", offer);
         }}
@@ -402,6 +413,50 @@ function ProfileContent({
       </Button>
     </div>
   ) : null;
+
+  const zoneEditable = !editable || editable.has("zone");
+  const canMenuZone = compact && !offline && zoneEditable;
+  const canMenuExport = compact && !offline && Boolean(exportHref);
+  const canMenuDelete = compact && !offline && canOpenDeletion;
+  const hasPhoneMenu = canMenuZone || canMenuExport || canMenuDelete;
+  const showDesktopDeletionRow =
+    !compact && canShowDeletion && (deletion || deletionRefusal);
+  const showPhoneRefusalRow =
+    compact && canShowDeletion && Boolean(deletionRefusal);
+  const showSecondaryCard =
+    (!compact && Boolean(exportHref)) ||
+    Boolean(showDesktopDeletionRow) ||
+    showPhoneRefusalRow;
+  const zoneOfferBanner = offer && (
+    <div className={styles.zoneOffer}>
+      <Notice tone="info" title={t("web.account.profile.zoneOffer.title")}>
+        <p>
+          {t.rich("web.account.profile.zoneOffer.description", {
+            zone: () => <bdi>{timeZoneLabel(offer)}</bdi>,
+          })}
+        </p>
+        {!compact && zoneActions}
+      </Notice>
+      {compact && zoneActions}
+      {save?.field === "zone" && save.state === "error" && (
+        <Notice tone="danger" role="alert">
+          {save.message}
+        </Notice>
+      )}
+    </div>
+  );
+  const fieldValue = (field: ProfileField) =>
+    field === "username" ? (
+      <Address
+        value={`${usernameWebBase(props.webBase)}${account.username ? routePath("namespace", { namespace: account.username }) : "/"}`}
+      />
+    ) : field === "email" ? (
+      <Address value={email} />
+    ) : (
+      timeZoneLabel(account.zone)
+    );
+  const canEditField = (field: ProfileField) =>
+    !offline && (!editable || editable.has(field));
 
   return (
     <>
@@ -436,196 +491,303 @@ function ProfileContent({
             {props.deleteError}
           </Notice>
         )}
-        <SettingsTray
-          heading={t("web.account.profile.heading")}
-          icon={UserRound}
-          trayClassName={compact ? styles.flatTray : undefined}
-        >
-          <div>
-            <div className={styles.identity}>
-              <Avatar
-                size="profile"
-                className={styles.avatar}
-                aria-hidden="true"
-              >
-                {account.photo && <AvatarImage src={account.photo} alt="" />}
-                <AvatarFallback>{profileInitial(account.name)}</AvatarFallback>
-              </Avatar>
-              <h3 dir="auto">{account.name}</h3>
-              <div className={styles.identityActions}>
-                {action(
-                  "photo",
-                  t("web.account.profile.changePhoto"),
-                  t("web.account.profile.changePhoto"),
-                  styles.photoAction,
-                )}
-                {action(
-                  "name",
-                  editFieldLabels.name,
-                  t("web.account.profile.editAction"),
-                  styles.editName,
-                )}
-              </div>
-            </div>
-          </div>
-          <SettingsRows
-            className={styles.rows}
-            render={
-              <section aria-label={t("web.account.profile.detailsLabel")} />
-            }
-          >
-            {visibleFields.map((field) => (
+        <div className={styles.cards}>
+          {hasPhoneMenu && (
+            <SettingsHeaderAction>
+              <Menu presentation="popover">
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      ref={menuRef}
+                      data-profile-menu=""
+                      icon={MoreHorizontal}
+                      label={t("web.account.profile.heading")}
+                    />
+                  }
+                />
+                <MenuContent align="end">
+                  {canMenuZone && (
+                    <MenuItem
+                      value="zone"
+                      disabled={blocked}
+                      label={`${fieldLabels.zone}, ${timeZoneLabel(account.zone)}`}
+                      onSelect={() => {
+                        if (!blocked) props.onPanelChange("zone");
+                      }}
+                    >
+                      <span className={styles.menuZoneItem}>
+                        <span>{fieldLabels.zone}</span>
+                        <span className={styles.menuZoneValue}>
+                          {timeZoneLabel(account.zone)}
+                        </span>
+                      </span>
+                    </MenuItem>
+                  )}
+                  {canMenuExport && exportHref && (
+                    <MenuItem
+                      value="export"
+                      label={t("web.account.profile.export.action")}
+                      render={<a href={exportHref} />}
+                      onClick={(event) => {
+                        follow(event, exportHref);
+                      }}
+                    >
+                      {t("web.account.profile.export.action")}
+                    </MenuItem>
+                  )}
+                  {canMenuDelete && (
+                    <MenuItem
+                      value="delete"
+                      disabled={blocked}
+                      label={t(
+                        deletionRefusal
+                          ? "web.account.profile.delete.inspectAction"
+                          : "web.account.profile.deleteRow.action",
+                      )}
+                      onSelect={() => {
+                        if (!blocked) props.onPanelChange("delete");
+                      }}
+                    >
+                      {t(
+                        deletionRefusal
+                          ? "web.account.profile.delete.inspectAction"
+                          : "web.account.profile.deleteRow.action",
+                      )}
+                    </MenuItem>
+                  )}
+                </MenuContent>
+              </Menu>
+            </SettingsHeaderAction>
+          )}
+          <SettingsTray>
+            <SettingsRows
+              className={styles.rows}
+              render={
+                <section aria-label={t("web.account.profile.detailsLabel")} />
+              }
+            >
               <div
                 className={styles.record}
                 data-slot="settings-row-group"
-                key={field}
+                key="photo"
               >
                 <SettingsRow
                   variant="profile"
-                  label={fieldLabels[field]}
+                  label={t("web.account.profile.fields.photo")}
                   value={
-                    field === "username" ? (
-                      <Address
-                        value={`${usernameWebBase(props.webBase)}${account.username ? routePath("namespace", { namespace: account.username }) : "/"}`}
-                      />
-                    ) : field === "email" ? (
-                      <Address value={email} />
-                    ) : (
-                      timeZoneLabel(account.zone)
-                    )
+                    <Avatar size="md" aria-hidden="true">
+                      {account.photo && (
+                        <AvatarImage src={account.photo} alt="" />
+                      )}
+                      <AvatarFallback>
+                        {profileInitial(account.name)}
+                      </AvatarFallback>
+                    </Avatar>
                   }
-                  hint={
-                    field === "email" && emailChange ? (
-                      <PendingEmail
-                        change={emailChange}
-                        currentAddress={account.email}
-                        confirmBoth={props.confirmBoth}
-                      />
-                    ) : undefined
+                  onActivate={
+                    compact && !offline && props.onSavePhoto
+                      ? () => {
+                          props.onPanelChange("photo");
+                        }
+                      : undefined
                   }
-                  action={action(
-                    field,
-                    editFieldLabels[field],
-                    t("web.account.profile.editAction"),
-                    styles.rowAction,
-                  )}
-                />
-                {field === "zone" && active === "zone" && (
-                  <ProfileEditor
-                    key="zone"
-                    field="zone"
-                    value={account.zone}
-                    initialValue={props.initialDraft}
-                    timeZones={props.timeZones}
-                    deviceZone={props.deviceZone}
-                    compact={compact}
-                    save={save?.field === "zone" ? save : undefined}
-                    webBase={props.webBase}
-                    hasTokens={hasTokens}
-                    hasWebhooks={hasWebhooks}
-                    confirmBoth={props.confirmBoth}
-                    onSave={(value) => {
-                      if (!busy) props.onSaveField("zone", value);
-                    }}
-                    onCancel={close}
-                  />
-                )}
-                {field === "zone" && offer && (
-                  <div className={styles.zoneOffer}>
-                    <Notice
-                      tone="info"
-                      title={t("web.account.profile.zoneOffer.title")}
-                    >
-                      <p>
-                        {t.rich("web.account.profile.zoneOffer.description", {
-                          zone: () => <bdi>{timeZoneLabel(offer)}</bdi>,
-                        })}
-                      </p>
-                      {!compact && zoneActions}
-                    </Notice>
-                    {compact && zoneActions}
-                    {save?.field === "zone" && save.state === "error" && (
-                      <Notice tone="danger" role="alert">
-                        {save.message}
-                      </Notice>
-                    )}
-                  </div>
-                )}
-              </div>
-            ))}
-            {exportHref && (
-              <div className={styles.record} data-slot="settings-row-group">
-                <SettingsRow
-                  variant="profile"
-                  label={t("web.account.profile.export.label")}
-                  value={t("web.account.profile.export.value")}
+                  activateId={
+                    compact && props.onSavePhoto ? "photo" : undefined
+                  }
+                  activateDisabled={compact ? blocked : undefined}
                   action={
-                    !offline &&
-                    (compact ? (
-                      <Button
-                        size="touch"
-                        variant="ghost"
-                        className={styles.rowAction}
-                        render={<a href={exportHref} />}
-                        onClick={(event) => {
-                          follow(event, exportHref);
-                        }}
-                      >
-                        {t("web.account.profile.export.action")}
-                      </Button>
-                    ) : (
-                      <Link
-                        className={styles.rowAction}
-                        href={exportHref}
-                        onClick={(event) => {
-                          follow(event, exportHref);
-                        }}
-                      >
-                        {t("web.account.profile.export.action")}
-                      </Link>
-                    ))
-                  }
-                />
-              </div>
-            )}
-            {canShowDeletion && (deletion || deletionRefusal) && (
-              <div className={styles.record} data-slot="settings-row-group">
-                <SettingsRow
-                  variant="profile"
-                  label={t("web.account.profile.deleteRow.label")}
-                  value={deletionRefusal ?? null}
-                  action={
-                    canOpenDeletion
+                    !compact
                       ? action(
-                          "delete",
-                          t(
-                            deletionRefusal
-                              ? "web.account.profile.delete.inspectAction"
-                              : "web.account.profile.deleteRow.action",
-                          ),
-                          t(
-                            deletionRefusal
-                              ? "web.account.profile.delete.inspectAction"
-                              : "web.account.profile.deleteRow.action",
-                          ),
+                          "photo",
+                          t("web.account.profile.changePhoto"),
+                          t("web.account.profile.changePhoto"),
                           styles.rowAction,
                         )
                       : undefined
                   }
                 />
               </div>
+              <div
+                className={styles.record}
+                data-slot="settings-row-group"
+                key="name"
+              >
+                <SettingsRow
+                  variant="profile"
+                  label={fieldLabels.name}
+                  value={<bdi>{account.name}</bdi>}
+                  onActivate={
+                    compact && canEditField("name")
+                      ? () => {
+                          props.onPanelChange("name");
+                        }
+                      : undefined
+                  }
+                  activateId={compact ? "name" : undefined}
+                  activateLabel={compact ? editFieldLabels.name : undefined}
+                  activateDisabled={compact ? blocked : undefined}
+                  action={
+                    !compact
+                      ? action(
+                          "name",
+                          editFieldLabels.name,
+                          t("web.account.profile.editAction"),
+                          styles.rowAction,
+                        )
+                      : undefined
+                  }
+                />
+              </div>
+              {visibleFields.map((field) => {
+                const showRow = !compact || offline || field !== "zone";
+                const showSavedZone =
+                  compact && field === "zone" && active === "zone";
+                return (
+                  <div
+                    className={styles.record}
+                    data-slot="settings-row-group"
+                    data-hidden={
+                      (!showRow && active !== field && !offer) || undefined
+                    }
+                    key={field}
+                  >
+                    {showRow ? (
+                      <SettingsRow
+                        variant="profile"
+                        label={fieldLabels[field]}
+                        value={fieldValue(field)}
+                        hint={
+                          field === "email" && emailChange ? (
+                            <PendingEmail
+                              change={emailChange}
+                              currentAddress={account.email}
+                              confirmBoth={props.confirmBoth}
+                            />
+                          ) : undefined
+                        }
+                        onActivate={
+                          compact && canEditField(field)
+                            ? () => {
+                                props.onPanelChange(field);
+                              }
+                            : undefined
+                        }
+                        activateId={compact ? field : undefined}
+                        activateLabel={
+                          compact ? editFieldLabels[field] : undefined
+                        }
+                        activateDisabled={compact ? blocked : undefined}
+                        action={
+                          !compact
+                            ? action(
+                                field,
+                                editFieldLabels[field],
+                                t("web.account.profile.editAction"),
+                                styles.rowAction,
+                              )
+                            : undefined
+                        }
+                      />
+                    ) : showSavedZone ? (
+                      <p className={styles.savedZone}>
+                        {t("web.account.profile.savedZone", {
+                          zone: timeZoneLabel(account.zone),
+                        })}
+                      </p>
+                    ) : null}
+                    {field === "zone" && active === "zone" && (
+                      <ProfileEditor
+                        key="zone"
+                        field="zone"
+                        value={account.zone}
+                        initialValue={props.initialDraft}
+                        timeZones={props.timeZones}
+                        deviceZone={props.deviceZone}
+                        compact={compact}
+                        save={save?.field === "zone" ? save : undefined}
+                        webBase={props.webBase}
+                        hasTokens={hasTokens}
+                        hasWebhooks={hasWebhooks}
+                        confirmBoth={props.confirmBoth}
+                        onSave={(value) => {
+                          if (!busy) props.onSaveField("zone", value);
+                        }}
+                        onCancel={close}
+                      />
+                    )}
+                    {field === "zone" && zoneOfferBanner}
+                  </div>
+                );
+              })}
+            </SettingsRows>
+            {!offline && (
+              <div role="status" className={styles.saveMessage}>
+                {save?.state === "saved"
+                  ? save.message
+                  : save?.state === "saving" && active == null
+                    ? t("web.account.profile.saving")
+                    : null}
+              </div>
             )}
-          </SettingsRows>
-          {!offline && (
-            <div role="status" className={styles.saveMessage}>
-              {save?.state === "saved"
-                ? save.message
-                : save?.state === "saving" && active == null
-                  ? t("web.account.profile.saving")
-                  : null}
-            </div>
+          </SettingsTray>
+          {showSecondaryCard && (
+            <SettingsTray>
+              <SettingsRows>
+                {!compact && exportHref && (
+                  <div className={styles.record} data-slot="settings-row-group">
+                    <SettingsRow
+                      variant="profile"
+                      label={t("web.account.profile.export.label")}
+                      value={t("web.account.profile.export.value")}
+                      action={
+                        !offline && (
+                          <Link
+                            className={styles.rowAction}
+                            href={exportHref}
+                            onClick={(event) => {
+                              follow(event, exportHref);
+                            }}
+                          >
+                            {t("web.account.profile.export.action")}
+                          </Link>
+                        )
+                      }
+                    />
+                  </div>
+                )}
+                {(showDesktopDeletionRow || showPhoneRefusalRow) && (
+                  <div className={styles.record} data-slot="settings-row-group">
+                    <SettingsRow
+                      variant="profile"
+                      label={t("web.account.profile.deleteRow.label")}
+                      value={deletionRefusal ?? null}
+                      action={
+                        !compact && canOpenDeletion
+                          ? action(
+                              "delete",
+                              t(
+                                deletionRefusal
+                                  ? "web.account.profile.delete.inspectAction"
+                                  : "web.account.profile.deleteRow.action",
+                              ),
+                              t(
+                                deletionRefusal
+                                  ? "web.account.profile.delete.inspectAction"
+                                  : "web.account.profile.deleteRow.action",
+                              ),
+                              deletionRefusal
+                                ? styles.rowAction
+                                : styles.deleteAction,
+                            )
+                          : undefined
+                      }
+                    />
+                  </div>
+                )}
+              </SettingsRows>
+            </SettingsTray>
           )}
-        </SettingsTray>
+        </div>
       </div>
       <ConfirmDialogPresence
         selection={sheetField}
@@ -683,7 +845,10 @@ function ProfileContent({
               if (!offline) props.onDelete?.(action, typed);
             }}
             finalFocus={() =>
-              profile.current?.querySelector("[data-profile-edit=delete]") ??
+              profile.current?.querySelector<HTMLElement>(
+                "[data-profile-edit=delete]",
+              ) ??
+              menuRef.current ??
               null
             }
           />
@@ -761,8 +926,9 @@ function ProfileDeleteSignIn(
 
 export function ProfileView(props: ProfileViewProps) {
   const t = useTranslations();
-  const { frame, state, compact } = props;
+  const { state, compact } = props;
   const profile = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLButtonElement>(null);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayout>();
   const offlinePhotoSave = {
     field: "photo",
@@ -799,17 +965,11 @@ export function ProfileView(props: ProfileViewProps) {
           props={props}
           compact={compact}
           profile={profile}
+          menuRef={menuRef}
           onPhotoLayout={setPhotoLayout}
         />
       );
-    if (state === "loading")
-      return (
-        <ProfileLoading
-          rows={
-            compact ? 3 : isReleased("account_deletion", frame.released) ? 5 : 4
-          }
-        />
-      );
+    if (state === "loading") return <ProfileLoading rows={compact ? 4 : 5} />;
     if ("onBack" in props)
       return (
         <AddressStateView

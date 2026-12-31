@@ -11,6 +11,9 @@ core-validation-failed-knowledge-reserved-name = Choose a path whose first level
 core-validation-failed-knowledge-rollback-version = Choose an existing content version to roll back to.
 core-validation-failed-knowledge-target = Provide exactly one of path and key.
 core-validation-failed-knowledge-not-me-target = Provide exactly one of version and mark.
+core-validation-failed-knowledge-files = Choose distinct IDs of files attached to this entry.
+knowledge-difference-attaches-file = Attaches { $file }
+knowledge-difference-removes-file = Removes { $file }
 core-validation-failed-knowledge-too-many-chars =
     { $field ->
         [path] The path is { $actual } characters; the limit is { $limit }.
@@ -20,6 +23,8 @@ core-validation-failed-knowledge-too-many-chars =
        *[rationale] The rationale is { $actual } characters; the limit is { $limit }.
     }
 core-validation-failed-knowledge-version = Provide a positive version.
+knowledge-entry-removed = Entry was removed.
+    .title = Entry removed
 knowledge-moved-notice = This entry moved to { $path }.
 knowledge-name-taken = Knowledge name is already in use
 knowledge-name-taken-deleted = Knowledge name is already in use by a deleted entry; roll it back instead
@@ -32,7 +37,13 @@ knowledge-version-changed = Knowledge entry changed since you opened it; version
 link-version-not-kept = Version { $requested } isn't kept. This is version { $current }.
 knowledge-version-restored-by = restored by { $person } from v{ $version }
 knowledge-version-taken-back-by = v{ $version } taken back by { $person } (Not me)
-request-invalid-query-knowledge-filter = Provide either a valid prefix or a keyword of 1 to 200 characters without NUL bytes, not both.
+export-knowledge-approver = Approver: { $person }
+export-knowledge-author-agent = Author: { $agent } (for { $person })
+export-knowledge-author-person = Author: { $person }
+export-knowledge-date = Date: { $at }
+export-knowledge-put-back = { $line }
+export-knowledge-version = Version: v{ $version }
+request-invalid-query-knowledge-filter = Provide either a valid prefix or a nonempty keyword without NUL bytes, not both.
 request-invalid-query-knowledge-health-flag = Choose change_waiting, broken_link, review_date_passed, changed_since_marked_up_to_date, orphaned or unused.
 request-invalid-query-knowledge-health-folder = Provide a valid folder path.
 knowledge-flag-change-waiting =
@@ -131,6 +142,10 @@ knowledge-erase-confirm = Erase this entry for good? What agents already hold in
 knowledge-confirm-mismatch = The name doesn't match the entry's name exactly.
     .title = Name does not match
 knowledge-erased-reason = The Knowledge it changed was erased.
+knowledge-erase-entry-prompt = Erase the Knowledge entry for good
+knowledge-erase-entry-key = Erase { $name } ({ $key }) for good
+knowledge-erase-entry-folder = Erase { $name } ({ $key }, in { $folder }) for good
+knowledge-erasure-scope-expanded = Erasing this version would now erase the whole entry. Ask for approval again so an Owner can review the whole-entry erasure.
 knowledge-erase-versions = Versions: { $count }
 knowledge-erase-proposals = Proposals: { $count }
 knowledge-erase-comments = Comments and replies: { $count }
@@ -138,6 +153,20 @@ knowledge-erase-pins = Pins: { $count }
 knowledge-erase-copies = The entry, History, search, map, Rules and outlines lose this Knowledge. What agents already hold in their own tools can't be recalled.
 
 core-feed-approval-relay = { $approval }, relayed by { $agent }
+
+knowledge-erase-version-copies = This version and any change that wrote it lose their text, rationale, revisions, comments, replies and pins. History keeps the erased line and any decision stays. Open proposals based on it are withdrawn. What agents already hold in their own tools can't be recalled.
+knowledge-erase-reopened = The reopened change that wrote this version is withdrawn.
+knowledge-erase-reopened-closes = The reopened change that wrote this version is withdrawn, and its open request closes.
+knowledge-erase-only-version = This is the entry's only remaining version, so the entry is erased.
+knowledge-erase-removal-version = v{ $version } is the entry's removal and holds no text. Erase the entry or one of its versions.
+knowledge-erase-rules-fallback = v{ $version } is back in force as a plain entry, since as a Rule it would pass the Rules' 10,000-character limit. A lead can mark it a Rule again once there is room.
+knowledge-erase-version = Version: v{ $version }
+
+knowledge-proposal-open = Proposal { $proposal } is still open. Decide or withdraw it before erasing its text.
+knowledge-erase-proposal-copies = The proposal loses its text, rationale, revisions, comments, replies and pins. Its decision stays. What agents already hold in their own tools can't be recalled.
+knowledge-proposal-erased = Change erased by { $person } · { $date }
+knowledge-proposal-erased-unknown = Change erased · { $date }
+knowledge-erase-proposal-confirm = Erase this proposal's text for good? What agents already hold in their own tools can't be recalled.
 core-feed-knowledge-moved = Moved { $title }
 core-feed-knowledge-moved-removed = Moved a removed Knowledge entry
 
@@ -146,3 +175,4 @@ knowledge-move-effect =
         [one] 1 entry links here; its links redirect to the new path.
        *[other] { $count } entries link here; their links redirect to the new path.
     }
+knowledge-erase-outcome = Outcome
