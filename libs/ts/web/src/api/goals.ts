@@ -2,6 +2,8 @@ import { z } from "zod";
 import { goalText } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { checksPassed } from "./objects";
+import { requestDetail } from "./requests";
+import { taskResult, taskStates, taskSummary } from "./tasks";
 
 const time = z.iso.datetime();
 const person = z.object({ id: z.string(), name: z.string() });
@@ -160,6 +162,18 @@ export const goalRead = z.object({
       read_only: z.array(z.string()),
     })
     .nullable(),
+  standing: z
+    .object({
+      periods: z.array(
+        z.object({
+          starts_at: time,
+          due_at: time,
+          result: z.enum(["held", "failed", "update_missing"]),
+          spend: z.string(),
+        }),
+      ),
+    })
+    .nullish(),
   work: z.object({
     counts: z.object({
       planned: z.number().int().nonnegative(),
@@ -211,6 +225,149 @@ export const getGoalPage = {
   answer: goalRead,
   surface: "goal_page",
   caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const chapter = z.object({
+  number: z.number().int().positive(),
+  name: z.string(),
+  state: z.enum(["live", "closed"]),
+  dates: z.string(),
+  starts_at: time,
+  due_at: time,
+  ended_at: time.nullable(),
+  plan_change: z.string(),
+  spend: z.array(amount),
+  has_failure: z.boolean(),
+  count: z.number(),
+  checks: z.array(goalCheck),
+  tasks: z.object({ done: z.number(), failed: z.number(), open: z.number() }),
+});
+
+const outlineRequest = requestDetail.pick({
+  id: true,
+  key: true,
+  status: true,
+  kind: true,
+  words: true,
+  target: true,
+  task: true,
+  requested_by: true,
+  requester_agent_name: true,
+  asker: true,
+  waits_on: true,
+  created_at: true,
+});
+const outlineItem = z.object({
+  id: z.string(),
+  chapter: z.number().int(),
+  at: time,
+});
+const event = <K extends string, T extends z.ZodType>(kind: K, record: T) =>
+  outlineItem.extend({ kind: z.literal(kind), record });
+const outlineObject = z.union([
+  event(
+    "round",
+    z.object({
+      number: z.number(),
+      headline: z.string(),
+      by: z.string(),
+      decisions: z.record(
+        z.string(),
+        z.object({ choice: z.string(), reason: z.string().nullable() }),
+      ),
+    }),
+  ),
+  event("finding", goalFinding.extend({ check: z.string() })),
+  outlineItem.extend({ kind: z.literal("plan_revision") }),
+  event(
+    "update",
+    z.object({
+      by: z.string(),
+      report: z.object({ headline: z.string().nullable() }),
+    }),
+  ),
+  event("request", outlineRequest.pick({ status: true })),
+  event("outcome", outlineRequest),
+  event(
+    "result",
+    z.object({
+      task_key: z.string(),
+      by: z.string(),
+      result: taskResult.pick({ headline: true }),
+    }),
+  ),
+  event(
+    "task",
+    taskSummary.pick({
+      task_id: true,
+      key: true,
+      title: true,
+      state: true,
+      person: true,
+      waiting_request: true,
+      state_reason: true,
+      latest_checkpoint: true,
+    }),
+  ),
+  outlineItem.extend({
+    kind: z.string().transform(() => "event" as const),
+    record: z.object({ kind: z.string(), by: z.string(), words: z.string() }),
+  }),
+]);
+
+const goalPlan = z.object({
+  number: z.number(),
+  base: z.number(),
+  reason: z.string(),
+  round_cap: z.number().nullable(),
+  done_count: z.number(),
+  total_count: z.number(),
+  discovered_count: z.number(),
+  progress_words: z.string(),
+  milestones: z.array(z.object({ key: z.string(), name: z.string() })),
+  items: z.array(
+    z.object({
+      task_id: z.string(),
+      key: z.string(),
+      title: z.string(),
+      brief: z.string().nullable(),
+      milestone: z.string().nullable(),
+      done: z.boolean(),
+      state: z.enum(taskStates),
+      follows_up: z.object({ task_id: z.string() }).nullable(),
+      follows_up_words: z.string().nullable(),
+      serves: z.array(z.object({ id: z.string() })),
+    }),
+  ),
+});
+
+const goalOutline = z.object({
+  id: z.string(),
+  header: z
+    .object({
+      goal: goalRead,
+      plan: goalPlan.nullable(),
+      requests: z.array(outlineRequest),
+    })
+    .optional(),
+  chapters: z.array(chapter),
+  objects: z.array(outlineObject),
+  next_cursor: z.string().nullable(),
+});
+
+export type GoalOutline = z.output<typeof goalOutline>;
+
+export const getGoalOutline = {
+  ...getGoalPage,
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline",
+  input: getGoalPage.input.extend({
+    order: z.enum(["oldest", "newest"]),
+    limit: z.string(),
+    chapter: z.string().optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: goalOutline,
+  surface: "live_view",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const goalSummarySchema = z.object({

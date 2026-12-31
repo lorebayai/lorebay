@@ -8,7 +8,6 @@ import { outlineWords } from "../outline-words";
 import { useTranslations } from "#translator";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Button } from "@lorebay/ui/button";
-import { Icon } from "@lorebay/ui/icon";
 import { MenuItem } from "@lorebay/ui/menu";
 import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
 import {
@@ -17,10 +16,11 @@ import {
   GoalViewSurface,
   GoalRoadCanvas,
   LiveHeader,
+  Pip,
+  RecordList,
   LoadingLiveStage,
   UnassignedNotice,
 } from "@lorebay/ui/goal-live-road";
-import { CircleCheck, CircleDashed, CircleX } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
@@ -84,6 +84,7 @@ import {
   type ScopedChapter,
 } from "./records";
 import { RequestBar } from "./request-bar";
+import { WaitingRequestRow } from "./work-panel";
 import {
   type Answer,
   useMedia,
@@ -186,6 +187,8 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   const writable = mayWrite && online;
   const link = (href?: string) =>
     allowedRouteHref(base, navigation, href, undefined, { spaceId });
+  const evidenceLink = (href?: string) =>
+    allowedSourceHref(base, navigation, href, undefined, { spaceId });
   const projectAsks = (asks: readonly Ask[]) =>
     asks.flatMap((ask) => {
       const { request } = ask;
@@ -201,6 +204,13 @@ export function GoalLiveView(props: GoalLiveViewProps) {
       return [
         {
           ...ask,
+          requestHref: allowedRouteHref(
+            base,
+            navigation,
+            ask.requestHref,
+            "request",
+            { spaceId },
+          ),
           request: {
             ...request,
             target: { ...target, href: targetHref },
@@ -246,6 +256,13 @@ export function GoalLiveView(props: GoalLiveViewProps) {
               thing.key !== readable.key
             )
               return [];
+            if (thing.kind === "checked" && readable.kind === "checked") {
+              const href =
+                thing.href === readable.href
+                  ? evidenceLink(readable.href)
+                  : undefined;
+              return [{ ...thing, href }];
+            }
             const href =
               thing.key &&
               ["working", "waiting", "stopped", "made", "dead-end"].includes(
@@ -572,15 +589,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
         if (!current) return [];
         const href =
           current.evidence?.href === check.evidence?.href
-            ? allowedSourceHref(
-                base,
-                navigation,
-                current.evidence?.href,
-                undefined,
-                {
-                  spaceId,
-                },
-              )
+            ? evidenceLink(current.evidence?.href)
             : undefined;
         return [
           {
@@ -798,6 +807,7 @@ function LiveSurface({
   phone,
   pin,
   spaceBanner,
+  confirmationBar,
   shortcuts,
   onBack,
   onRetry,
@@ -1108,7 +1118,11 @@ function LiveSurface({
   function close() {
     setSuggestTarget(undefined);
     returnAfterClose.current = true;
-    onAddressChange((current) => ({ ...current, open: undefined }));
+    onAddressChange((current) => ({
+      ...current,
+      chapterId: outlined ? undefined : current.chapterId,
+      open: undefined,
+    }));
   }
   useEffect(() => {
     if (selected || !returnAfterClose.current) return;
@@ -1191,14 +1205,37 @@ function LiveSurface({
     selected && "id" in selected && selected.kind !== "request"
       ? linkedTo(scene, selected.id)
       : undefined;
+  const readOnlyAsks = scene.otherAsks?.filter(
+    ({ requestHref }) => requestHref,
+  );
   const bar = (
-    <RequestBar
-      view={view}
-      neutral={!!selected}
-      exclude={openId}
-      open={open}
-      layout={outlined ? "outline" : "canvas"}
-    />
+    <>
+      {confirmationBar?.(outlined ? "outline" : "canvas")}
+      <RequestBar
+        view={view}
+        neutral={!!selected}
+        exclude={openId}
+        open={open}
+        layout={outlined ? "outline" : "canvas"}
+      />
+      {!!readOnlyAsks?.length && (
+        <div
+          className={local.readOnlyRequests}
+          data-canvas={(!outlined && !gridShown && !phone) || undefined}
+        >
+          <RecordList>
+            {readOnlyAsks.map((ask) => (
+              <WaitingRequestRow
+                key={ask.id}
+                ask={ask}
+                view={view}
+                open={open}
+              />
+            ))}
+          </RecordList>
+        </div>
+      )}
+    </>
   );
 
   return (
@@ -1264,35 +1301,38 @@ function LiveSurface({
           loading={loading}
           outline={{
             backHref: scene.goalHref,
-            backLabel: scene.goal,
+            backLabel: t("web.goalOutlines.request.backToGoal"),
             alert:
               scene.tone === "off" && scene.status ? scene.status : undefined,
             byline: {
               actor: actors[scene.agent] ?? { name: scene.agent },
-              text: scene.round ? (
-                <>
-                  {scene.tone === "off" && scene.status && (
-                    <>
-                      <strong className={local.statusAlert}>
-                        {scene.status}
-                      </strong>
-                      {" · "}
-                    </>
-                  )}
-                  {t.rich("web.goalOutlines.live.agentWrote", {
-                    agent: scene.agent,
-                    age: scene.round.age,
-                    strong: (chunks) => <strong>{chunks}</strong>,
-                  })}
-                </>
-              ) : scene.tone === "off" && scene.status ? (
-                <>
-                  <strong className={local.statusAlert}>{scene.status}</strong>
-                  {scene.why ? ` · ${scene.why}` : null}
-                </>
-              ) : (
-                `${scene.status} · ${scene.why}`
-              ),
+              text:
+                scene.agent && scene.round ? (
+                  <>
+                    {scene.tone === "off" && scene.status && (
+                      <>
+                        <strong className={local.statusAlert}>
+                          {scene.status}
+                        </strong>
+                        {" · "}
+                      </>
+                    )}
+                    {t.rich("web.goalOutlines.live.agentWrote", {
+                      agent: scene.agent,
+                      age: scene.round.age,
+                      strong: (chunks) => <strong>{chunks}</strong>,
+                    })}
+                  </>
+                ) : scene.tone === "off" && scene.status ? (
+                  <>
+                    <strong className={local.statusAlert}>
+                      {scene.status}
+                    </strong>
+                    {scene.why ? ` · ${scene.why}` : null}
+                  </>
+                ) : (
+                  `${scene.status}${scene.why ? ` · ${scene.why}` : ""}`
+                ),
             },
             onOpenCanvas: () => {
               setMode("canvas");
@@ -1465,18 +1505,11 @@ function LiveSurface({
                   const passedChecks = checkStates.filter(
                     (state) => state === "passed",
                   ).length;
-                  const currentFailed = Boolean(
-                    current &&
-                    (current.hasFailure ||
-                      (current.tasksFailed ?? 0) > 0 ||
-                      current.things.some(
-                        (thing) =>
-                          thing.kind === "stopped" ||
-                          (thing.kind === "checked" &&
-                            thing.state === "failed"),
-                      )),
-                  );
-                  const urgentNow = scene.asks.length > 0 || currentFailed;
+                  const currentFailed = Boolean(current?.hasFailure);
+                  const urgentNow =
+                    Boolean(confirmationBar) ||
+                    scene.asks.length > 0 ||
+                    currentFailed;
                   const earlierPeriods = standing?.earlierPeriods ?? [];
                   const hasFolds =
                     scene.checks.length > 0 ||
@@ -1505,22 +1538,7 @@ function LiveSurface({
                                   }}
                                 >
                                   <span className={local.checkRowContent}>
-                                    <Icon
-                                      icon={
-                                        check.state === "passed"
-                                          ? CircleCheck
-                                          : check.state === "failed"
-                                            ? CircleX
-                                            : CircleDashed
-                                      }
-                                      className={
-                                        check.state === "passed"
-                                          ? local.checkIconPassed
-                                          : check.state === "failed"
-                                            ? local.checkIconFailed
-                                            : local.checkIconOther
-                                      }
-                                    />
+                                    <Pip state={check.state} size={20} />
                                     <span>{check.name}</span>
                                   </span>
                                 </Button>
@@ -1657,15 +1675,7 @@ function LiveSurface({
                         id: chapter.id,
                         title: chapter.name,
                         age: chapter.dates,
-                        failed:
-                          chapter.hasFailure ||
-                          (chapter.tasksFailed ?? 0) > 0 ||
-                          chapter.things.some(
-                            (thing) =>
-                              thing.kind === "stopped" ||
-                              (thing.kind === "checked" &&
-                                thing.state === "failed"),
-                          ),
+                        failed: Boolean(chapter.hasFailure),
                         body: (
                           <ChapterRecords
                             chapter={chapter}
@@ -1713,7 +1723,9 @@ function LiveSurface({
                 phone={phone}
                 overlay={!!selected}
                 paused={paused}
-                requestBar={bar}
+                requestBar={
+                  <div className={local.outlineRequestViewport}>{bar}</div>
+                }
                 playback={
                   (!isReleased("seen_state", navigation.released) ||
                     catchUpData) &&
