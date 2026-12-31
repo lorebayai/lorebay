@@ -118,7 +118,7 @@ export function SpaceLedger({
                             onOpen(space);
                           }}
                         >
-                          <bdi>{space.name}</bdi>
+                          {space.name}
                         </Link>
                       </h3>
                       {space.visibility === "Private" && !space.archived && (

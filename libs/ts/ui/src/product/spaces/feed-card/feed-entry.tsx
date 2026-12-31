@@ -93,12 +93,10 @@ export function FeedEntry({
         followLink(event, targetHref, onNavigate);
       }}
     >
-      <bdi>{title}</bdi>
+      {title}
     </a>
   ) : (
-    <span className={css.titleText}>
-      <bdi>{title}</bdi>
-    </span>
+    <span className={css.titleText}>{title}</span>
   );
 
   const unseenDot = unseen && (

@@ -165,7 +165,8 @@
 }
 
 .mark,
-.bar {
+.bar,
+.helpWords {
   --health-ink: var(--color-on-surface-muted);
   --health-fill: var(--color-surface-hover);
 }
@@ -249,8 +250,6 @@
 }
 
 .helpWords {
-  --health-ink: var(--color-on-surface-muted);
-
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);

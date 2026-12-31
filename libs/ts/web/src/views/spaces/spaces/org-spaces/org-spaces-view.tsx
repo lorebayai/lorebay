@@ -560,7 +560,7 @@ export function OrgSpacesView({
     const href = openHref(space);
     const privateSpace = space.visibility === "Private";
     const identityOnly = !space.joined && space.joinable === false;
-    const details = <bdi>{space.name}</bdi>;
+    const details = space.name;
     const rowOutcome = answeredIn[space.id] ? undefined : joins[space.id];
     return (
       <li className={css.joinableRow} key={space.id}>
