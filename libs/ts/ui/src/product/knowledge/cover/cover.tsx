@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { Button } from "../../../primitives/button";
 import { cx } from "../../../styles/cx";
@@ -19,7 +19,12 @@ export type CoverHue =
 export interface CoverProps {
   title: string;
   titleNode?: ReactNode;
-  phoneBack?: { label: string; onBack: () => void };
+  phoneBack?: {
+    label: string;
+    name?: string;
+    href?: string;
+    onBack: (event: MouseEvent<HTMLElement>) => void;
+  };
   note?: string;
   fullNote?: string;
   hue: CoverHue;
@@ -50,6 +55,8 @@ export function Cover({
             variant="ghost"
             size="touch"
             leadingIcon={ArrowLeft}
+            aria-label={phoneBack.name}
+            render={phoneBack.href ? <a href={phoneBack.href} /> : undefined}
             onClick={phoneBack.onBack}
           >
             {phoneBack.label}

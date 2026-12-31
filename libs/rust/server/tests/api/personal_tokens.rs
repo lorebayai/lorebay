@@ -21,7 +21,10 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use crate::auth_boundary::mounted_body;
-use crate::helpers::{Fixture, browser_session, json_call, users_file_builder, write_users_file};
+use crate::helpers::{
+    Fixture, browser_session, join_space_agent, json_call, oauth_agent_connection,
+    users_file_builder, write_users_file,
+};
 use crate::languages::{HOST, messages};
 use crate::listeners::{configure, request_headers, serve};
 use crate::writes::TestHostJoinKind;
@@ -315,6 +318,111 @@ async fn token_life_cannot_exceed_the_hosts_limit() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn agent_created_token_is_held_until_host_approves() {
+    let policy = Arc::new(TokenPolicy {
+        hold_new: true,
+        ..TokenPolicy::default()
+    });
+    let (fixture, serving, (public, internal), alice) = start_public(policy).await;
+    let agent = connect_harbor((public, internal), &alice).await;
+    let asked = ask_agent_token(public, &agent, "release-script").await;
+    let approved =
+        approve_step_up_token(internal, &alice, asked["request"]["id"].as_str().unwrap()).await;
+    let bearer = approved["secret"].as_str().unwrap();
+    assert_eq!(approved["token"]["state"], "waiting");
+    assert!(
+        approved["token"]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("waiting for an OK")
+    );
+    let refused = read(internal, bearer, "", 403).await;
+    assert_eq!(refused["code"], "token.waiting");
+    let host_request = read(internal, &alice, "/requests", 200).await["items"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let host_approve = format!("/v1/namespaces/team/requests/{host_request}/approve");
+    json_call(internal, ("POST", &host_approve), &alice, json!({}), 200).await;
+    read(internal, bearer, "", 200).await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn connect_harbor((public, internal): (SocketAddr, SocketAddr), alice: &str) -> String {
+    json_call(
+        internal,
+        ("POST", "/v1/namespaces/team/spaces"),
+        alice,
+        json!({"name":"Team"}),
+        201,
+    )
+    .await;
+    let prompt = json_call(
+        internal,
+        (
+            "GET",
+            "/v1/namespaces/team/spaces/team/join-prompt?tool=other",
+        ),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    let agent = oauth_agent_connection((public, internal), alice, &prompt, "Harbor").await;
+    let space = prompt["space"]["id"].as_str().unwrap();
+    join_space_agent(
+        public,
+        &agent,
+        space,
+        ("Harbor", prompt["join_code"].as_str().unwrap(), 200),
+    )
+    .await;
+    agent
+}
+
+async fn ask_agent_token(public: SocketAddr, agent: &str, name: &str) -> Value {
+    let key = Uuid::now_v7().to_string();
+    let headers = format!("Authorization: Bearer {agent}\r\nIdempotency-Key: {key}\r\n");
+    let body = json!({"name": name}).to_string();
+    mounted_body(
+        &request_headers(
+            public,
+            "POST",
+            "/api/v1/namespaces/team/tokens",
+            &body,
+            &headers,
+        )
+        .await,
+        202,
+    )
+}
+
+async fn approve_step_up_token(internal: SocketAddr, alice: &str, request_id: &str) -> Value {
+    let current = read(internal, alice, &format!("/requests/{request_id}"), 200).await;
+    let preview = current["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|decision| decision["bound"]["preview"].as_str());
+    let body = json!({"preview": preview}).to_string();
+    let path = format!("/v1/namespaces/team/requests/{request_id}/approve");
+    let headers = format!(
+        "Authorization: Bearer {alice}\r\nLorebay-Channel: step-up\r\nIdempotency-Key: {}\r\n",
+        Uuid::now_v7()
+    );
+    let response = request_headers(internal, "POST", &path, &body, &headers).await;
+    assert!(
+        response
+            .to_ascii_lowercase()
+            .contains("cache-control: no-store"),
+        "{response}"
+    );
+    mounted_body(&response, 200)
+}
+
 async fn make(
     address: SocketAddr,
     caller: &str,
@@ -347,6 +455,18 @@ async fn read(address: SocketAddr, caller: &str, resource: &str, status: u16) ->
 async fn start(
     policy: Arc<TokenPolicy>,
 ) -> (Fixture, JoinHandle<anyhow::Result<()>>, SocketAddr, String) {
+    let (fixture, serving, (_, internal), alice) = start_public(policy).await;
+    (fixture, serving, internal, alice)
+}
+
+async fn start_public(
+    policy: Arc<TokenPolicy>,
+) -> (
+    Fixture,
+    JoinHandle<anyhow::Result<()>>,
+    (SocketAddr, SocketAddr),
+    String,
+) {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     fixture.config.sign_in.fresh_for = Some("15m".into());
@@ -360,7 +480,7 @@ async fn start(
         .catalogs(HOST)
         .caller_policy(policy)
         .request_kinds(vec![host.clone() as Arc<dyn HostRequestKind>]);
-    let (serving, (_, internal, _)) = serve(builder).await;
+    let (serving, (public, internal, _)) = serve(builder).await;
     let alice = browser_session(internal, "alice").await;
     let people = read(internal, &alice, "/people", 200).await;
     *host.0.lock().unwrap() = people["items"]
@@ -371,5 +491,5 @@ async fn start(
         .unwrap()["id"]
         .as_str()
         .map(str::to_owned);
-    (fixture, serving, internal, alice)
+    (fixture, serving, (public.unwrap(), internal), alice)
 }

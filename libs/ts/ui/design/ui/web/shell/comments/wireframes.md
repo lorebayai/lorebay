@@ -16,9 +16,8 @@ Delete confirmation
 
 ## Comments on a proposal
 
-Comments gives the count of a Knowledge proposal's comments and replies. It
-stands below the change being decided, or under the rationale for a batch on
-desktop. On desktop, entry, file and proposal comments open in a 400 px
+Comments, in ⋯ of the change's head, opens that change's thread and gives its
+comment and reply count once the thread has loaded. On desktop, entry, file and proposal comments open in a 400 px
 overlay panel over the page without shifting the reading or review layout;
 its opaque raised surface covers proposal buttons beneath the composer. Close
 comments (`×`) returns to the trigger. On a phone it opens a bottom sheet with
@@ -47,6 +46,8 @@ Stories in Storybook
 - Send failed ·
   Draft kept
 - A batch ·
+  Phone
+- A batch, comments closed ·
   Phone
 - A Rule change ·
   Phone

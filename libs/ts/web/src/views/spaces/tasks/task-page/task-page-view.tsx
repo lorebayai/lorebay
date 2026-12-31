@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { Notice } from "@lorebay/ui/notice";
 
 import { useTranslations } from "#translator";
@@ -534,7 +535,7 @@ function TaskPage({
         view={view}
         topic="retry"
         label={t("web.tasks.taskPage.askSponsorToRetry", {
-          sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
+          sponsor: personFirstName(scene.sponsor),
         })}
       />
     );
@@ -630,7 +631,7 @@ function TaskPage({
     const status =
       returned && scene.statusBy && !recordedReason
         ? t("web.tasks.taskReview.returnedVersionShort", {
-            who: scene.statusBy.split(" ")[0] ?? scene.statusBy,
+            who: personFirstName(scene.statusBy),
             version: view.version,
           })
         : reporter
@@ -780,6 +781,7 @@ function TaskPage({
                 <>
                   <CopyButton
                     {...props.returnedPrompt}
+                    persistFailure
                     failureAnnouncement=""
                     variant="secondary"
                     size={view.buttonSize}
@@ -800,6 +802,7 @@ function TaskPage({
                         "web.tasks.taskPage.nextAttemptPromptCopyFallback",
                       )}
                       value={manualReturn}
+                      hideFailurePrefix
                     />
                   )}
                 </>
@@ -821,7 +824,11 @@ function TaskPage({
                 key={record.id ?? record.version}
                 record={record}
                 buttonSize={view.buttonSize}
-                onNotMe={view.takeBackVerdict(record.id)}
+                onNotMe={
+                  view.pendingVerdict
+                    ? undefined
+                    : view.takeBackVerdict(record.id)
+                }
                 notMePending={view.pendingTakeBackVerdictId === record.id}
               />
             ))}
@@ -1013,7 +1020,7 @@ function TaskPage({
         ask.optionOnly && options.length === 2
           ? options.find((opt) => opt.id !== firstOption?.id)
           : undefined;
-      const busy = view.requestPending || view.answerNote?.kind === "unknown";
+      const busy = view.requestPending;
       return (
         <PhoneTaskScreen
           align="start"
@@ -1047,15 +1054,15 @@ function TaskPage({
               <QuestionFallback ask={ask} />
               <OutcomeLine
                 outcome={
-                  view.requestError
+                  view.answerNote ??
+                  (view.requestError
                     ? {
                         kind: view.requestOutcomeKind ?? "refused",
                         message: view.requestError,
                       }
-                    : undefined
+                    : undefined)
                 }
               />
-              <OutcomeLine outcome={view.answerNote} />
             </div>
           }
           foot={
@@ -1126,6 +1133,7 @@ function TaskPage({
                       <Button
                         variant="secondary"
                         size="touch"
+                        disabled={busy}
                         onClick={() => {
                           handleDecisionOpenChange(true);
                         }}
@@ -1206,12 +1214,13 @@ function TaskPage({
               <TextEnd textKey={readKey} />
               <OutcomeLine
                 outcome={
-                  view.requestError
+                  view.answerNote ??
+                  (view.requestError
                     ? {
                         kind: view.requestOutcomeKind ?? "refused",
                         message: view.requestError,
                       }
-                    : undefined
+                    : undefined)
                 }
               />
             </div>
@@ -1269,7 +1278,7 @@ function TaskPage({
     if (phoneReadOnlyAsk && scene.ask) {
       const ask = scene.ask;
       const forReader = isAskForReader(ask, scene.viewer);
-      const first = ask.answerer?.split(" ")[0];
+      const first = personFirstName(ask.answerer ?? "") || undefined;
       const whoLine = forReader
         ? view.availability === "read-only"
           ? t("web.tasks.taskPage.readOnly")
@@ -1474,6 +1483,7 @@ function TaskPage({
       data-delivered={delivered || undefined}
       data-failed={scene.kind === "failed" || undefined}
       data-reading={(result && !view.historyRequest) || undefined}
+      data-replaying={Boolean(view.historyRequest) || undefined}
       data-single={(resultPage && !phone) || undefined}
       data-page-column={
         view.layout === "page"
@@ -1507,24 +1517,7 @@ function TaskPage({
       {phone && (
         <DetailsDrawer
           view={view}
-          extra={
-            !view.historyRequest && (
-              <>
-                {urgentFacts.length > 0 && (
-                  <Facts
-                    view={{
-                      ...view,
-                      scene: {
-                        ...view.scene,
-                        facts: urgentFacts,
-                      },
-                    }}
-                  />
-                )}
-                {offerFollowup}
-              </>
-            )
-          }
+          extra={!view.historyRequest && offerFollowup}
         />
       )}
     </article>

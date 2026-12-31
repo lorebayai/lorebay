@@ -100,6 +100,9 @@ pub struct StepUpWait {
     /// Sanitizer removal notices for a submitted edit before the browser approves it.
     #[builder(default = Vec::new())]
     pub removed: Vec<String>,
+    /// True when only the step-up page takes this request's approval.
+    #[builder(default = false)]
+    pub step_up_page: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -1980,6 +1983,7 @@ async fn try_spend_rule_step_up(
         detail,
         destination,
         removed: Vec::new(),
+        step_up_page: false,
     }))
 }
 

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::cache::GoalCache;
 use super::chapters::Chapter;
 use super::history::{self, Records};
 use super::{
@@ -29,7 +30,7 @@ mod records;
 mod render;
 mod text;
 mod work;
-pub(in crate::domain::goals) use text::for_pursuit;
+pub(in crate::domain::goals) use text::for_pursuit_cached;
 pub use text::{
     GoalOutlineText, GoalOutlineTextChapter, GoalOutlineTextInput, read_goal_outline_text,
 };
@@ -222,12 +223,16 @@ type Objects = BTreeMap<Position, GoalOutlineContent>;
 
 async fn page(read: &Read<'_>, query: Query<'_>) -> Result<GoalOutline, GoalError> {
     let walk = Walk::new(&read.cursor, &query).await.map_err(from_task)?;
-    let (mut chapters, terms) = history::load_chapters(
-        read.cursor.handle.transaction(),
-        read.cursor.state,
+    let cache = GoalCache::load(
+        (
+            read.cursor.handle.transaction(),
+            read.cursor.state,
+            read.cursor.caller,
+        ),
         read.goal,
     )
     .await?;
+    let mut chapters = cache.chapters(read.goal)?;
     if query
         .chapter
         .is_some_and(|number| !chapters.iter().any(|c| c.number == number))
@@ -235,16 +240,18 @@ async fn page(read: &Read<'_>, query: Query<'_>) -> Result<GoalOutline, GoalErro
         return Err(from_task(invalid("chapter")));
     }
     chapters.reverse();
-    let records = Records::load(
+    let records = Records::load_with_cache(
         read.cursor.handle.transaction(),
-        (read.goal, terms),
+        read.goal,
         &chapters,
-        read.cursor.state.read_time(),
+        &cache,
     )
     .await?;
-    let (mut objects, mut headings) = records::load(read, &chapters, &records).await?;
-    let mut header = header(read, query.chapter).await?;
-    let tasks = work::records(read, &chapters, &mut objects, header.as_mut()).await?;
+    let (mut objects, mut headings) =
+        records::load_with_cache(read, &chapters, &records, &cache).await?;
+    let mut header = header(read, &cache, query.chapter).await?;
+    let tasks =
+        work::records_with_cache(read, &chapters, &mut objects, header.as_mut(), &cache).await?;
     for (number, heading) in &mut headings {
         heading.count = objects.keys().filter(|key| key.0 == *number).count();
     }
@@ -309,27 +316,51 @@ fn assemble(
 
 async fn header(
     read: &Read<'_>,
+    cache: &GoalCache,
     chapter: Option<i64>,
 ) -> Result<Option<GoalOutlineHeader>, GoalError> {
     if chapter.is_some() {
         return Ok(None);
     }
     let c = &read.cursor;
-    let goal = read::read_record(
+    let goal = read::read_record_with_cache(
         (c.handle, c.state, c.caller),
+        Some(cache),
         read.goal.clone(),
         read.space,
         None,
     )
     .await?;
-    let plan =
-        super::plan::outline_plan((c.handle.transaction(), c.state, c.caller), read.goal).await?;
+    let plan = super::plan::outline_plan(
+        (c.handle.transaction(), c.state, c.caller),
+        Some(cache),
+        read.goal,
+    )
+    .await?;
     Ok(Some(GoalOutlineHeader {
         goal,
         plan,
         requests: Vec::new(),
         request_links: Vec::new(),
     }))
+}
+
+pub(super) async fn work_counts_for_periods(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    goal: Uuid,
+    period_ids: &[Uuid],
+) -> Result<HashMap<Uuid, GoalOutlineTasks>, GoalError> {
+    let grouped = TaskGoalHistoryRepository::builder()
+        .connection(tx)
+        .tenant_id(tenant_id)
+        .build()
+        .goal_work_counts_for_periods(goal, period_ids)
+        .await?;
+    Ok(grouped
+        .into_iter()
+        .map(|(period_id, rows)| (period_id, map_work_counts(rows)))
+        .collect())
 }
 
 pub(super) async fn work_counts(

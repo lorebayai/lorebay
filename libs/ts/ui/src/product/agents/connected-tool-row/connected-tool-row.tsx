@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { ChevronRight, Info, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
@@ -129,7 +130,7 @@ function SignInRow({
   return (
     <div className={styles.signIn} data-variant="sign-in">
       <Tile
-        letter={agent.letter ?? Array.from(agent.name.trim())[0] ?? ""}
+        letter={agent.letter ?? personInitials(agent.name, 1)}
         tone={agent.tone}
         size="sm"
       />

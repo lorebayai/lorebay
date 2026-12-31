@@ -71,10 +71,30 @@ export const PreparingPhone: Story = {
   ...story("preparing", true),
   name: "Preparing on a phone",
 };
-export const NoPreview: Story = { ...story("no-preview"), name: "No preview" };
+export const NoPreview: Story = {
+  ...story("no-preview"),
+  name: "No preview",
+  tags: ["rtl"],
+};
 export const NoPreviewPhone: Story = {
   ...story("no-preview", true),
   name: "No preview on a phone",
+};
+export const NoPreviewMinimum: Story = {
+  ...story("no-preview-minimum"),
+  name: "No preview with only storage facts",
+};
+export const NoPreviewMinimumPhone: Story = {
+  ...story("no-preview-minimum", true),
+  name: "No preview with only storage facts on a phone",
+};
+export const NoPreviewFull: Story = {
+  ...story("no-preview-full"),
+  name: "No preview with a long filename and version history",
+};
+export const NoPreviewFullPhone: Story = {
+  ...story("no-preview-full", true),
+  name: "No preview with a long filename and version history on a phone",
 };
 export const PreviewsOff: Story = {
   ...story("previews-off"),
@@ -150,69 +170,119 @@ export const CompareDeleted: Story = {
   ...story("compare-deleted"),
   name: "Comparison with a deleted version",
 };
-async function openVersions(
-  scope: {
-    queryByRole: (
-      role: string,
-      options?: { name?: RegExp; expanded?: boolean },
-    ) => HTMLElement | null;
-  },
+async function openFileSection(
+  article: HTMLElement,
+  section: "Versions" | "Details",
   userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
 ) {
-  const trigger = scope.queryByRole("button", {
-    name: /^Versions\b/u,
-    expanded: false,
-  });
+  const file = within(article);
+  const page = within(article.ownerDocument.body);
+  const trigger =
+    section === "Versions"
+      ? file.queryByRole("button", { name: /^Versions [0-9]+$/u })
+      : null;
   if (trigger) await userEvent.click(trigger);
+  else {
+    await userEvent.click(
+      file.getByRole("button", { name: "More file actions" }),
+    );
+    await userEvent.click(await page.findByText(section, { exact: true }));
+  }
+  return page.findByRole("dialog", { name: section });
 }
 
 export const RestoredVersionListPhone: Story = {
   ...story("restored-list", true),
   name: "Version history on a phone",
   play: async ({ canvas, canvasElement, userEvent }) => {
-    await openVersions(canvas, userEvent);
-    const menu = canvas.getByRole("button", {
-      name: "More actions for file v1",
-    });
-    // Safari can open the menu without focusing the tapped button.
-    menu.addEventListener(
-      "mousedown",
-      (event) => {
-        event.preventDefault();
-      },
-      { once: true },
+    const versions = await openFileSection(
+      canvas.getByRole("article"),
+      "Versions",
+      userEvent,
     );
-    await userEvent.click(menu);
-    await userEvent.click(
-      await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
-        name: "Restore v1…",
+    await expect(
+      within(versions).queryByRole("button", {
+        name: /^Use this version again|More actions for file/u,
       }),
-    );
+    ).not.toBeInTheDocument();
+    await openPhoneRestore(canvas.getByRole("article"), versions, userEvent);
     const dialog = within(canvasElement.ownerDocument.body).getByRole(
       "alertdialog",
-      { name: "Restore file v1?" },
+      { name: "Use this version again?" },
     );
     await userEvent.click(
       within(dialog).getByRole("button", { name: "Cancel" }),
     );
-    await waitFor(() => expect(menu).toHaveFocus());
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("button", { name: "More file actions" }),
+      ).toHaveFocus(),
+    );
   },
 };
+
+async function openPhoneRestore(
+  article: HTMLElement,
+  versions: HTMLElement,
+  userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
+) {
+  const file = within(article);
+  const page = within(article.ownerDocument.body);
+  const rows = within(versions);
+  const name = /^File v1\b/u;
+  await userEvent.click(
+    rows.queryByRole("link", { name }) ?? rows.getByRole("button", { name }),
+  );
+  await waitFor(() => expect(versions).not.toBeInTheDocument());
+  await userEvent.click(
+    file.getByRole("button", { name: "More file actions" }),
+  );
+  await userEvent.click(
+    await page.findByText("Use this version again", { exact: true }),
+  );
+}
+
 export const RestoreWithDeletedLatest: Story = {
   ...story("restore-deleted-latest"),
   name: "Restore the newest live copy after the latest version was deleted",
   play: async ({ canvas, canvasElement, userEvent }) => {
-    await openVersions(canvas, userEvent);
-    await userEvent.click(canvas.getByRole("button", { name: "Restore v2…" }));
-    const dialog = within(canvasElement.ownerDocument.body).getByRole(
-      "alertdialog",
-      { name: "Restore file v2?" },
-    );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Restore version" }),
+    const versions = await openFileSection(
+      canvas.getByRole("article"),
+      "Versions",
+      userEvent,
     );
     await expect(
-      canvas.getByRole("region", { name: "Versions" }),
+      within(versions).getByRole("button", { name: /^File v2\b/u }),
+    ).toHaveTextContent("Now");
+    await userEvent.click(
+      within(versions).getByRole("button", { name: /^Compare$/u }),
+    );
+    const comparison = await canvas.findByRole("complementary", {
+      name: "Versions",
+    });
+    await userEvent.click(
+      within(comparison).getByRole("button", { name: /^File v2\b/u }),
+    );
+    await waitFor(() => expect(comparison).not.toBeInTheDocument());
+    const reopened = await openFileSection(
+      canvas.getByRole("article"),
+      "Versions",
+      userEvent,
+    );
+    await userEvent.click(
+      within(reopened).getByRole("button", {
+        name: "Use this version again, v2",
+      }),
+    );
+    const dialog = within(canvasElement.ownerDocument.body).getByRole(
+      "alertdialog",
+      { name: "Use this version again?" },
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Use this version again" }),
+    );
+    await expect(
+      await openFileSection(canvas.getByRole("article"), "Details", userEvent),
     ).toHaveTextContent(/Restored by .+ from v2/u);
   },
 };
@@ -220,33 +290,31 @@ export const RefusedRestore: Story = {
   ...story("restore-refused"),
   name: "Restore refused by a storage limit",
   play: async ({ args, canvas, canvasElement, userEvent }) => {
-    await openVersions(canvas, userEvent);
+    const versions = await openFileSection(
+      canvas.getByRole("article"),
+      "Versions",
+      userEvent,
+    );
     if (args.phone) {
-      await userEvent.click(
-        canvas.getByRole("button", { name: "More actions for file v1" }),
-      );
-      await userEvent.click(
-        await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
-          name: "Restore v1…",
-        }),
-      );
+      await openPhoneRestore(canvas.getByRole("article"), versions, userEvent);
     } else {
       await userEvent.click(
-        canvas.getByRole("button", { name: "Restore v1…" }),
+        within(versions).getByRole("button", {
+          name: "Use this version again, v1",
+        }),
       );
     }
     const dialog = await within(canvasElement.ownerDocument.body).findByRole(
       "alertdialog",
-      { name: "Restore file v1?" },
+      { name: "Use this version again?" },
     );
     await userEvent.click(
-      within(dialog).getByRole("button", { name: "Restore version" }),
+      within(dialog).getByRole("button", { name: "Use this version again" }),
     );
-    await expect(
-      await within(dialog).findByText(
-        "Free up space or request a higher limit.",
-      ),
-    ).toBeVisible();
+    const consequence = await within(dialog).findByText(
+      "Free up space or request a higher limit.",
+    );
+    await waitFor(() => expect(consequence).toBeVisible());
     await expect(dialog).toHaveTextContent(/isn’t enough storage/u);
     await expect(dialog).toHaveTextContent("2 GB");
   },
@@ -259,6 +327,12 @@ export const ComparePhone: Story = {
 export const ComparePicture: Story = {
   ...story("compare-picture"),
   name: "Compare pictures",
+  tags: ["rtl"],
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("slider", { name: "Compare pictures" }),
+    ).toHaveValue("50");
+  },
 };
 export const ComparePicturePhone: Story = {
   ...story("compare-picture", true),
@@ -356,6 +430,10 @@ async function openProposalFile({
   await expect(
     await canvas.findByRole("button", { name: "More file actions" }),
   ).toBeVisible();
+  await expect(
+    canvas.getByText("No preview for this kind of file."),
+  ).toBeVisible();
+  await expect(canvas.queryByText(/\(\.pdf,\s*\)/u)).not.toBeInTheDocument();
 }
 
 const copy = trackClipboardRefusal();
@@ -398,15 +476,19 @@ export const RestoreTheOlderCopy: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "More file actions" }),
     );
-    await userEvent.click(await page.findByText("Restore v1…"));
     await userEvent.click(
-      await page.findByRole("button", { name: "Restore version" }),
+      await page.findByText("Use this version again", { exact: true }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Use this version again" }),
     );
     await expect(await canvas.findByText("Restored v1 as v3")).toBeVisible();
-    const file = within(canvas.getByRole("article", { name: "Crew FAQ" }));
-    await openVersions(file, userEvent);
     await expect(
-      file.getByRole("region", { name: "Versions" }),
+      await openFileSection(
+        canvas.getByRole("article", { name: "Crew FAQ" }),
+        "Details",
+        userEvent,
+      ),
     ).toHaveTextContent(/Restored by .+ from v1/u);
   },
 };
@@ -565,8 +647,10 @@ async function offerRestore({ canvas, canvasElement, userEvent }: FilePlay) {
   await userEvent.click(
     canvas.getByRole("button", { name: "More file actions" }),
   );
-  await userEvent.click(await page.findByText("Restore v1…"));
-  return page.findByRole("button", { name: "Restore version" });
+  await userEvent.click(
+    await page.findByText("Use this version again", { exact: true }),
+  );
+  return page.findByRole("button", { name: "Use this version again" });
 }
 
 export const AcceptedRestoreSurvivesRecordChange: Story = {
@@ -602,12 +686,11 @@ export const AcceptedRestoreSurvivesRecordChange: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Open the restored version" }),
     );
-    const original = within(
-      await canvas.findByRole("article", { name: opening.title }),
-    );
-    await openVersions(original, userEvent);
+    const original = await canvas.findByRole("article", {
+      name: opening.title,
+    });
     await expect(
-      original.getByRole("region", { name: "Versions" }),
+      await openFileSection(original, "Details", userEvent),
     ).toHaveTextContent(/Restored by .+ from v1/u);
     await expect(
       canvas.getByLabelText("File action deliveries"),
@@ -636,7 +719,7 @@ export const RetiredRestoreOffer: Story = {
     });
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      page.queryByRole("button", { name: "Restore version" }),
+      page.queryByRole("button", { name: "Use this version again" }),
     ).not.toBeInTheDocument();
     await expect(
       canvas.getByLabelText("File action deliveries"),
@@ -683,7 +766,7 @@ export const RefusedStaleRestore: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await waitFor(async () => {
       const dialog = within(
-        page.getByRole("alertdialog", { name: "Restore file v1?" }),
+        page.getByRole("alertdialog", { name: "Use this version again?" }),
       );
       await expect(dialog.getByText("The change was refused.")).toBeVisible();
     });
@@ -750,4 +833,42 @@ export const HeldCopyAfterFileChange: Story = {
     ).not.toBeInTheDocument();
     await expect(heldClipboard.writes).toEqual([expected]);
   },
+};
+
+export const VersionsPanel: Story = {
+  ...story("default"),
+  name: "Versions panel",
+  play: async ({ canvas, userEvent, canvasElement }) => {
+    const article = canvas.getByRole("article");
+    const trigger = canvas.getByRole("button", { name: /^Versions [0-9]+$/u });
+    const panel = await openFileSection(article, "Versions", userEvent);
+    await expect(within(panel).getByText("Now")).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(
+        within(canvasElement.ownerDocument.body).queryByRole("dialog"),
+      ).not.toBeInTheDocument(),
+    );
+    await waitFor(() => expect(trigger).toHaveFocus());
+  },
+};
+export const DetailsPanel: Story = {
+  ...story("restored-list"),
+  name: "Details panel",
+  play: async ({ canvas, userEvent }) => {
+    const panel = await openFileSection(
+      canvas.getByRole("article"),
+      "Details",
+      userEvent,
+    );
+    await expect(panel).toHaveTextContent(/Restored by .+ from v1/u);
+  },
+};
+export const OneVersionOnly: Story = {
+  ...story("one-version"),
+  name: "One version",
+};
+export const LongName: Story = {
+  ...story("long-name"),
+  name: "Long file name",
 };

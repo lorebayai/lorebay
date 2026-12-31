@@ -450,6 +450,11 @@ pub const MEMBER_LEFT: EventKind = EventKind {
     name: "member.left",
     version: 1,
 };
+/// A returning member previously had ownership of this active Private space moved on departure.
+pub const MEMBER_FORMER_OWNER_RETURNED: EventKind = EventKind {
+    name: "member.former_owner_returned",
+    version: 1,
+};
 /// `AddPerson`: a moment for the person.
 pub const PERSON_ADDED: EventKind = EventKind {
     name: "person.added",
@@ -645,6 +650,17 @@ pub const ACCOUNT_EXPORTED: EventKind = EventKind {
     version: 1,
 };
 
+/// The operator replaced a record field and its stored copies.
+pub const RECORD_FIELD_ERASED: EventKind = EventKind {
+    name: "record.field_erased",
+    version: 1,
+};
+/// Private operator notice to an affected account.
+pub const ACCOUNT_CONTENT_ERASED: EventKind = EventKind {
+    name: "account.content_erased",
+    version: 1,
+};
+
 /// A kind and its schema version, defined beside the write operations that record it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -690,6 +706,8 @@ pub const TOKEN_STOPPED: EventKind = EventKind {
 };
 
 const CORE_KINDS: &[EventKind] = &[
+    RECORD_FIELD_ERASED,
+    ACCOUNT_CONTENT_ERASED,
     TOKEN_STOPPED,
     GOAL_TERMS_CHANGED,
     GOAL_DROPPED,
@@ -765,6 +783,7 @@ const CORE_KINDS: &[EventKind] = &[
     KNOWLEDGE_WRITTEN,
     MEMBER_ADDED,
     MEMBER_CHANGED,
+    MEMBER_FORMER_OWNER_RETURNED,
     MEMBER_LEFT,
     MEMBER_REMOVED,
     PERSON_ADDED,
@@ -975,6 +994,7 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::DisconnectSignIn => "DisconnectSignIn",
         WriteOperation::EditComment => "EditComment",
         WriteOperation::EraseKnowledge => "EraseKnowledge",
+        WriteOperation::EraseRecordField => "EraseRecordField",
         WriteOperation::RemoveComment => "RemoveComment",
         WriteOperation::EndAbandonedStores => "EndAbandonedStores",
         WriteOperation::FinishTask => "FinishTask",
@@ -1165,6 +1185,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::DisconnectSignIn => None,
         WriteOperation::EditComment => Some(COMMENT_EDITED),
         WriteOperation::EraseKnowledge => Some(KNOWLEDGE_ERASED),
+        WriteOperation::EraseRecordField => Some(RECORD_FIELD_ERASED),
         WriteOperation::RemoveComment => Some(COMMENT_REMOVED),
         WriteOperation::EndAbandonedStores => Some(FILE_STORE_ENDED),
         WriteOperation::FinishTask => Some(TASK_FINISHED),
@@ -1461,6 +1482,7 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::DisconnectAgent
         | WriteOperation::DisconnectSignIn
         | WriteOperation::EditComment
+        | WriteOperation::EraseRecordField
         | WriteOperation::EraseKnowledge
         | WriteOperation::RemoveComment
         | WriteOperation::EndAbandonedStores
@@ -1609,7 +1631,8 @@ async fn complete(
         | KNOWLEDGE_APPROVED
         | KNOWLEDGE_DECLINED
         | KNOWLEDGE_OUT_OF_DATE
-        | KNOWLEDGE_PROPOSAL_ENDED => take_recipients(event),
+        | KNOWLEDGE_PROPOSAL_ENDED
+        | MEMBER_FORMER_OWNER_RETURNED => take_recipients(event),
         FILE_VERSION_DELETED => mark_owner_authorized(transaction, record, event).await,
         SPACE_ARCHIVED => space_archive_moment(transaction, event).await,
         AGENT_DECLINED | AGENT_OK_GIVEN | AGENT_REMOVED => {

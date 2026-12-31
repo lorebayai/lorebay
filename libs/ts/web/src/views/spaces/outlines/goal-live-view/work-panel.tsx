@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { isolateText } from "../task-live-view/model";
 import { useTranslations } from "#translator";
 import { RecordList } from "@lorebay/ui/goal-live-road";
@@ -34,13 +35,7 @@ export function WaitingRequestRow({
             {t.rich("web.goalOutlines.request.personDecides", {
               person: () => (
                 <>
-                  <bdi>
-                    {/^[\p{Script=Latin}\p{Mark}]+(?: +[\p{Script=Latin}\p{Mark}]+)+$/u.test(
-                      approver,
-                    )
-                      ? approver.split(" ", 1)[0]
-                      : approver}
-                  </bdi>{" "}
+                  <bdi>{personFirstName(approver)}</bdi>{" "}
                   <AgentHarness name={approver} />
                 </>
               ),

@@ -1931,6 +1931,7 @@ export function JoinFlow(props: JoinFlowProps) {
                   <label className={styles.field}>
                     {t("web.connectAi.join.serverAddress")}
                     <Input
+                      dir="ltr"
                       value={props.server}
                       onChange={(event) => {
                         props.onServerChange(event.currentTarget.value);

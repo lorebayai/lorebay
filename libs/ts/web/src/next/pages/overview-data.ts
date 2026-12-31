@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import { agentName, feedAgentName } from "../../agent-name";
 import type { AgentSpendDay, AgentSpendRecord } from "@lorebay/ui/agent-spend";
 import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
@@ -512,7 +513,7 @@ async function readActivity(context: OverviewContext) {
               }
             : {
                 kind: "person" as const,
-                person: { name, initial: Array.from(name)[0] ?? "" },
+                person: { name, initial: personInitials(name, 1) },
               },
       href:
         record.key && (record.kind === "goal" || record.kind === "task")

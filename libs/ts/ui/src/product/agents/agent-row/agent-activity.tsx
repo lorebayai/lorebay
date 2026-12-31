@@ -92,7 +92,8 @@ function AgentActivityStrip({
             highlight(peak, event.currentTarget);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") setActive(undefined);
+          if (event.key === "Escape" && !event.nativeEvent.isComposing)
+            setActive(undefined);
           if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
           event.preventDefault();
           const direction = getComputedStyle(event.currentTarget).direction;

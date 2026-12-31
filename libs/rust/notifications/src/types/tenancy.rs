@@ -66,6 +66,7 @@ const ACTOR_PERSON_ID: &str = "actor_person_id";
 const BY_OPERATOR: &str = "by_operator";
 const LEFT: &str = "left";
 const OPERATOR_ACT: &str = "operator_act";
+const RETURNING: &str = "returning";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TenancyNotice {
@@ -85,6 +86,11 @@ impl TypeHandler for TenancyNotice {
             (TENANT_ID.into(), json!(event.tenant_id?)),
             (ACTOR_PERSON_ID.into(), json!(actor)),
         ]);
+        if *self == Self::Added
+            && event.metadata.get(RETURNING).and_then(Value::as_bool) == Some(true)
+        {
+            fields.insert(RETURNING.into(), json!(true));
+        }
         if *self == Self::Deleted {
             fields.insert(
                 BY_OPERATOR.into(),
@@ -128,6 +134,17 @@ impl TypeHandler for TenancyNotice {
             }
             Self::Deleted | Self::Removed => context.home_link(),
         };
+        if *self == Self::Added && fields.0.get(RETURNING).and_then(Value::as_bool) == Some(true) {
+            return Some(RenderedText {
+                subject: line.clone(),
+                preheader: None,
+                lines: vec![
+                    line,
+                    message!(messages, "notifications-org-rejoined-private-spaces"),
+                ],
+                action: Action::button(link),
+            });
+        }
         Some(RenderedText::sentence(line, Action::button(link)))
     }
 

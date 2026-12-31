@@ -47,9 +47,6 @@ jobs:
       - name: Build Unit Tests
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: cargo test --lib --locked -p lorebay-auth -p lorebay-config -p lorebay-core -p lorebay-live -p lorebay-mcp -p lorebay-messages -p lorebay-notifications -p lorebay-renderer -p lorebay-server -p lorebay-telemetry --no-run
-      - name: Build CLI Tests
-        if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: cargo test --package lorebay-cli --bins --locked --no-run
       - name: Build Entity Preparer
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: bash ci/generate-entities.sh --build-only

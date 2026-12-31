@@ -12,6 +12,7 @@ import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
+import type { Outcome } from "../../../spaces/requests/request";
 import { readToEnd } from "../../../../sample/story-read-first";
 import { everySurface } from "../../../../sample/frame";
 import { claimedChecks } from "../../../../sample/goal-words";
@@ -128,24 +129,34 @@ export const UndoOfflinePhone = {
   name: "Held pick · Undo offline · phone",
 };
 
-export const UndoLate = {
-  ...scenario("undo-late"),
-  name: "Held pick · Undo too late",
+export const DecisionNotReceived = {
+  ...scenario("decision-not-received"),
+  name: "Decision did not arrive",
 };
 
-export const UndoLatePhone = {
-  ...scenario("undo-late", true),
-  name: "Held pick · Undo too late · phone",
+export const DecisionNotReceivedPhone = {
+  ...scenario("decision-not-received", true),
+  name: "Decision did not arrive · phone",
 };
 
 export const AnswerUnknown = {
   ...scenario("answer-unknown"),
-  name: "Held pick · reply lost",
+  name: "Checking decision",
 };
 
 export const AnswerUnknownPhone = {
   ...scenario("answer-unknown", true),
-  name: "Held pick · reply lost · phone",
+  name: "Checking decision · phone",
+};
+
+export const DecisionRefused = {
+  ...scenario("decision-refused"),
+  name: "Decision refused",
+};
+
+export const DecisionRefusedPhone = {
+  ...scenario("decision-refused", true),
+  name: "Decision refused · phone",
 };
 
 export const Lost = { ...scenario("lost"), name: "Lost pick" };
@@ -1172,4 +1183,41 @@ export const RelayBatchResolvedPhone: Story = {
   name: "A resolved batch with decisions made in chat on a phone",
   args: { ...RelayBatchResolved.args, phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+function DecidedStepInbox() {
+  const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
+  const noop = () => undefined;
+  return (
+    <InboxStory
+      state="default"
+      linkedQueue={{
+        requests: [requests[0], requests[1], requests[2], requests[4]],
+        outcomes,
+        heldPicks: {},
+        chatHint: noop,
+        onUndo: noop,
+        onDecision: (s, _b, answer) => {
+          const outcome = { verb: "Approved", answer };
+          setOutcomes((p) => ({ ...p, [s.id]: outcome }));
+          return { outcome };
+        },
+      }}
+    />
+  );
+}
+
+export const DecidedStepWithJ: Story = {
+  ...scenario("default", false, "j steps after a decided request"),
+  render: () => <DecidedStepInbox />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const q = () => canvasElement.querySelectorAll("[data-queue-row]");
+    await userEvent.keyboard("jj{Enter}");
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Approve" }),
+    );
+    await waitFor(() => expect(q()).toHaveLength(3));
+    await userEvent.keyboard("j");
+    await waitFor(() => expect(q()[2]).toHaveFocus());
+  },
 };

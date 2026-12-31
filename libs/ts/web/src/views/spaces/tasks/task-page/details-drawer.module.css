@@ -39,6 +39,7 @@
 }
 
 .body[data-phone] {
+  gap: var(--space-sm);
   margin-inline: calc(-1 * var(--space-xs));
   padding: var(--space-focus-ring) var(--space-xs);
 }
@@ -78,4 +79,9 @@
   flex-wrap: wrap;
   gap: var(--space-xs);
   align-items: center;
+}
+
+.readingJumps > button {
+  padding-inline: 0;
+  text-align: start;
 }

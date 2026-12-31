@@ -41,12 +41,15 @@ fn operator_act_table() -> TableCreateStatement {
         .col(text_null(A::DecidedReason))
         .col(timestamp_with_time_zone_null(A::DecidedAt))
         .col(text_null(A::MessageHash))
+        .col(text_null(A::TargetKind))
+        .col(uuid_null(A::TargetId))
+        .col(text_null(A::Field))
         .col(uuid_null(A::LeaseId))
         .col(timestamp_with_time_zone_null(A::LeaseUntil))
         .col(timestamp_with_time_zone(A::CreatedAt))
         .col(timestamp_with_time_zone(A::UpdatedAt))
         .to_owned();
-    add_operator_act_checks(add_message_checks(table))
+    add_operator_act_checks(add_record_checks(add_message_checks(table)))
 }
 
 fn add_operator_act_checks(mut table: TableCreateStatement) -> TableCreateStatement {
@@ -137,8 +140,40 @@ fn add_message_checks(mut table: TableCreateStatement) -> TableCreateStatement {
         .to_owned()
 }
 
+fn add_record_checks(mut table: TableCreateStatement) -> TableCreateStatement {
+    use OperatorAct as A;
+    table
+        .check((
+            "operator_act_record_target_check",
+            Expr::col(A::Command)
+                .eq("record_erase")
+                .and(Expr::col(A::TargetKind).is_not_null())
+                .and(Expr::col(A::TargetId).is_not_null())
+                .and(Expr::col(A::Field).is_not_null())
+                .or(Expr::col(A::Command)
+                    .ne("record_erase")
+                    .and(Expr::col(A::TargetKind).is_null())
+                    .and(Expr::col(A::TargetId).is_null())
+                    .and(Expr::col(A::Field).is_null())),
+        ))
+        .to_owned()
+}
+
+async fn create_record_index(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use OperatorAct as A;
+    manager
+        .create_index(index(
+            "operator_act_tenant_id_target_id_field_idx",
+            A::Table,
+            [A::TenantId, A::TargetId, A::Field],
+        ))
+        .await?;
+    Ok(())
+}
+
 async fn create_indexes(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     use OperatorAct as A;
+    create_record_index(manager).await?;
     manager
         .create_index(
             Index::create()
@@ -204,6 +239,7 @@ enum OperatorAct {
     DecidedByName,
     DecidedReason,
     EmailKey,
+    Field,
     Id,
     LeaseId,
     LeaseUntil,
@@ -213,6 +249,8 @@ enum OperatorAct {
     Reason,
     State,
     Table,
+    TargetId,
+    TargetKind,
     TenantId,
     UpdatedAt,
     UsedAt,

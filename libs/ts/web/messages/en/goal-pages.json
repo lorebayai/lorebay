@@ -80,10 +80,8 @@
     "linkCopied": "Link copied",
     "linkManual": "Link to copy by hand",
     "decisionChanged": "This goal changed. Review the latest state before trying again.",
-    "decisionUnknown": "Couldn’t tell if that went through. Refreshing to check.",
-    "decisionUnavailable": "{brand} couldn’t save that. Try again.",
-    "pendingDecision": "Still sending your previous decision. Wait for it to finish.",
-    "retryPendingDecision": "A previous decision got no reply. Retry it or refresh before changing it."
+    "decisionUnavailable": "That didn’t go through.",
+    "pendingDecision": "Still sending your previous decision. Wait for it to finish."
   },
   "details": {
     "agentSpend": "Agent spend",
@@ -247,7 +245,15 @@
     "noMatchFilterLine": "Try clearing a filter.",
     "clearSearch": "Clear search",
     "clearFilters": "Clear filters",
+    "onlyFinishedTitle": "All goals are finished",
     "onlyFinishedLine": "Every goal is achieved or stopped.",
+    "ownerFind": {
+      "label": "Find an owner",
+      "loading": "Looking for owners…",
+      "more": "Type a name to narrow the list.",
+      "none": "No owners found.",
+      "failed": "Owners couldn’t load."
+    },
     "showThem": "Show them",
     "periodsSummary": "{total, plural, one {{held} of # period held} other {{held} of # periods held}}{hasFailed, select, yes {, {failed} failed} other {}}",
     "goalView": "Goal view",

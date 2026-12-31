@@ -62,6 +62,7 @@ import { HoldMove } from "../layouts/moved-address";
 import type { Connect } from "./connect-ai-data";
 import type { HomeAnswers } from "./home-data";
 import { homeSources, joinHome, neededSources } from "./home-reads";
+import { useDecisionOutcomes } from "./request-held";
 import { buildTilePreview } from "./tile-preview-view";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
@@ -251,6 +252,7 @@ export function HomeClient({
   inboxEmpty,
 }: HomeClientProps) {
   const t = useTranslations();
+  const decisions = useDecisionOutcomes(namespace.id);
   const locale = useLocale();
   const timeZone = useTimeZone();
   const registerPageHints = useContext(CurrentPageHints);
@@ -1033,9 +1035,10 @@ export function HomeClient({
       queue={{
         requests: reads.queue,
         total: reads.waitingTotal,
+        decisionNotes: decisions.notes,
         refreshing: refreshingRequest
-          ? new Set([refreshingRequest.id])
-          : undefined,
+          ? new Set([...decisions.lost, refreshingRequest.id])
+          : decisions.lost,
         onAnswer: async (request, _label, _held, optionId) => {
           const version = request.answerVersion;
           if (version === undefined || optionId === undefined) {
@@ -1043,21 +1046,22 @@ export function HomeClient({
               request.heldSpaceDetail ?? t("web.shell.home.saveError"),
             );
           }
-          let result: Awaited<ReturnType<typeof answerRequestAction>>;
-          try {
-            result = await answerRequestAction({
+          const idempotencyKey = newIdempotencyKey();
+          const result = await decisions.run(request.id, idempotencyKey, () =>
+            answerRequestAction({
               namespace: namespace.id,
               space: request.target.spaceId,
               request: request.id,
               version,
               option: optionId,
-              idempotencyKey: newIdempotencyKey(),
-            });
-          } catch {
+              idempotencyKey,
+            }),
+          );
+          if (!result) {
             reread(["waiting", "agents"]);
-            throw new SaveRefused(t("web.shell.home.saveError"));
+            return false;
           }
-          if (!result.ok) {
+          if (result !== "accepted" && !result.ok) {
             reread(["waiting", "agents"]);
             throw new SaveRefused(
               result.detail ?? t("web.shell.home.saveError"),

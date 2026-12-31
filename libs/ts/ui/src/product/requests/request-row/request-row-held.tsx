@@ -37,6 +37,7 @@ export type RequestRowHeldProps = Omit<PartProps<"div">, "children"> & {
   undoRef?: Ref<HTMLButtonElement>;
   /** Undo was pressed and waits for its answer. */
   undoPending?: boolean;
+  undoDisabled?: boolean;
   /** The caller reads the row out itself. */
   silent?: boolean;
   undoLabel?: string;
@@ -54,6 +55,7 @@ export function RequestRowHeld({
   onUndo,
   undoRef,
   undoPending,
+  undoDisabled,
   silent,
   undoLabel,
   undoHint,
@@ -109,6 +111,7 @@ export function RequestRowHeld({
               size="sm"
               variant="ghost"
               loading={undoPending}
+              disabled={undoDisabled}
               aria-describedby={textId}
               onClick={onUndo}
             >

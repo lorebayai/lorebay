@@ -19,6 +19,7 @@ mod space_members;
 mod spaces;
 mod sweep;
 mod tasks;
+mod telemetry;
 mod web_api;
 
 mod live;

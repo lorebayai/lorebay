@@ -553,6 +553,10 @@ function InboxContent(projection: InboxViewProps) {
     selection?: FoldSelection;
   }>(undefined);
   const previousNavigation = useRef<readonly InboxSelection[]>([]);
+  const openOrder = useRef<{
+    id: string;
+    order: readonly InboxSelection[];
+  }>(undefined);
   const pagedRows = useRef<ReadonlySet<string>>(undefined);
   const base = useContext(FrameWebBase);
   const active = useRef(false);
@@ -625,14 +629,9 @@ function InboxContent(projection: InboxViewProps) {
     (id) => written[id]?.text && sentHere(id) && !heldPicks[id],
   );
   if (spent.length) dropWritten(...spent);
-  // Another change's send or retry says nothing of this one's words.
   const sendOpen = (requestId: string, proposalId: string) =>
     busy.has(viewStateKey(requestId, proposalId)) ||
-    Boolean(
-      projection.writeRetries?.some(
-        ({ id, declines }) => id === requestId && declines === proposalId,
-      ),
-    );
+    projection.lostReplies?.has(requestId);
   const declineReasons = ({
     id: requestId,
     target: { spaceId },
@@ -645,7 +644,7 @@ function InboxContent(projection: InboxViewProps) {
                 proposalId,
                 title: writtenTitles[key] ?? "",
                 value: { selectedId, text },
-                pending: sent && sendOpen(requestId, proposalId),
+                pending: sent && Boolean(sendOpen(requestId, proposalId)),
               },
             ]
           : [],
@@ -1059,6 +1058,20 @@ function InboxContent(projection: InboxViewProps) {
   });
 
   useLayoutEffect(() => {
+    if (
+      tab === "waiting" &&
+      currentId !== undefined &&
+      rowNavigation.some(
+        (row) => row.id === currentId && row.section === "queue",
+      )
+    ) {
+      openOrder.current = { id: currentId, order: rowNavigation };
+    } else if (tab !== "waiting" || openOrder.current?.id !== currentId) {
+      openOrder.current = undefined;
+    }
+  });
+
+  useLayoutEffect(() => {
     if (!vanished) return;
     const index = previousNavigation.current.findIndex(
       (row) => row.id === vanished,
@@ -1169,7 +1182,6 @@ function InboxContent(projection: InboxViewProps) {
     const sent = reason
       ? {
           ...details,
-          // Words changed since a send that got no answer were never sent.
           onRecorded: () => {
             setWritten((prior) =>
               prior[reason]?.text.trim() === words?.text.trim() &&
@@ -1201,11 +1213,12 @@ function InboxContent(projection: InboxViewProps) {
           setSentDrafts((prior) => new Set(prior).add(subject.id));
         }
         if (
-          !isCurrent(committedReady.current) ||
-          !inboxRequests(committedReady.current).some(
-            (item) => requestKey(item) === key,
-          ) ||
-          !matchesDecision(committedReady.current, subject.id, result)
+          result !== true &&
+          (!isCurrent(committedReady.current) ||
+            !inboxRequests(committedReady.current).some(
+              (item) => requestKey(item) === key,
+            ) ||
+            !matchesDecision(committedReady.current, subject.id, result))
         ) {
           setLocalDecisions((previous) => ({
             ...previous,
@@ -1255,18 +1268,20 @@ function InboxContent(projection: InboxViewProps) {
     return () => {
       const subject = requestSubject(namespaceId, request, binding);
       const action = { ...binding };
+      if (view.lostReplies?.has(request.id)) return;
       const send = view.onUndo;
       accept({
         key: `undo:${id}`,
         row: id,
         run: async () => {
-          await send(subject, action);
+          if ((await send(subject, action)) === false) return false;
           if (active.current)
             setLocalDecisions((previous) =>
               Object.fromEntries(
                 Object.entries(previous).filter(([receipt]) => receipt !== key),
               ),
             );
+          return true;
         },
       });
       setCues((prior) => new Set([...prior].filter((item) => item !== id)));
@@ -1279,7 +1294,7 @@ function InboxContent(projection: InboxViewProps) {
       ? item.receipt?.undoTakeBack
       : item.receipt?.takeBack;
     const callback = undoing ? view.onUndoTakeBack : view.onTakeBack;
-    if (!binding || !callback) return;
+    if (!binding || !callback || view.lostReplies?.has(item.id)) return;
     const subject = { namespaceId, id: item.id, spaceId: item.space };
     const action = { ...binding };
     return () => {
@@ -1376,18 +1391,29 @@ function InboxContent(projection: InboxViewProps) {
     const index = rowNavigation.findIndex(({ id }) => id === currentId);
     let target;
     if (index < 0 && currentId) {
-      const fullOrder = tab === "all" ? activities : waitingOrder;
+      const remembered =
+        tab === "waiting" && openOrder.current?.id === currentId
+          ? openOrder.current.order
+          : undefined;
+      const fullOrder =
+        remembered ?? (tab === "all" ? activities : waitingOrder);
       const position = fullOrder.findIndex(({ id }) => id === currentId);
       if (position >= 0) {
-        const around =
-          key === "j"
-            ? fullOrder.slice(position + 1)
-            : fullOrder.slice(0, position);
-        const ids = new Set(around.map(({ id }) => id));
-        target =
-          key === "j"
+        const neighbor = (direction: "j" | "k") => {
+          const around =
+            direction === "j"
+              ? fullOrder.slice(position + 1)
+              : fullOrder.slice(0, position);
+          const ids = new Set(around.map(({ id }) => id));
+          return direction === "j"
             ? rowNavigation.find(({ id }) => ids.has(id))
             : rowNavigation.findLast(({ id }) => ids.has(id));
+        };
+        target =
+          neighbor(key) ??
+          (remembered
+            ? (neighbor(key === "j" ? "k" : "j") ?? rowNavigation[0])
+            : undefined);
         if (!target) return true;
       }
     }

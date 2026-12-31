@@ -14,6 +14,7 @@ const approvalResume = z.object({
   targetId: z.string().min(1),
   bound: z.record(z.string(), z.unknown()),
   made: z.number(),
+  sent: z.boolean().optional(),
 });
 export type InboxApprovalResume = z.output<typeof approvalResume>;
 

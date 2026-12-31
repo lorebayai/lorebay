@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { ChevronRight, ExternalLink } from "lucide-react";
 import { type MouseEventHandler, type ReactNode, useId } from "react";
@@ -294,7 +295,7 @@ export function LinkCard({
             "ui.compositions.linkCard.reportedAnnouncement",
             {
               title: `\u2068${link.title}\u2069`,
-              person: `\u2068${recordedFor.split(" ")[0] ?? recordedFor}\u2069`,
+              person: `\u2068${personFirstName(recordedFor)}\u2069`,
             },
           )}
         />

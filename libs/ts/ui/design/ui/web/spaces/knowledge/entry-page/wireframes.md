@@ -9,7 +9,8 @@ or who restored it. While a change waits, a band in the folder's tint sits
 above the Byline. Below the Byline, at most one line asks the reader to act:
 broken links first (`Edit the links`), otherwise an overdue review date
 (`Is this still right?` with `Edit` and `Still right` when allowed). Contents
-opens above the body on a narrow pane. Links, Versions and Details follow the
+starts closed above the body on a narrow pane. A long open list scrolls
+within a bounded height, with fades at the clipped edges. Links, Versions and Details follow the
 body. At a pane width of 1000px or more, these controls move beside the text,
 with Contents and Links already open. Details holds label-and-value rows for
 the summary, review date (set or change for Owners and Admins), available
@@ -22,6 +23,7 @@ Stories in Storybook
 
 - Entry page
 - Entry page on a phone
+- Worst case on a phone
 - Entry provenance
 - Entry with two flags
 - Entry with two flags on a phone

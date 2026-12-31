@@ -1,3 +1,4 @@
+import { personFirstName, personInitials } from "../person-initials";
 import { useTranslations } from "#translator";
 import {
   mergeProps,
@@ -35,8 +36,8 @@ export type AgentMarkProps = Omit<PartProps<"span">, "children"> & {
   };
   /** Places the tool's mark on the corner of the agent's square. */
   badge?: "corner";
-  /** Sets the square's size; `lg` is 48px. */
-  size?: "sm" | "lg";
+  /** Sets the square's size; `md` is 32px and `lg` is 48px. */
+  size?: "sm" | "md" | "lg";
   /** Omits the inline name when the surrounding layout renders its own heading. */
   hideName?: boolean;
   /** Removes the logo's own focus stop when an inline mark is inside a control. */
@@ -72,7 +73,7 @@ export function AgentMark({
   const large = size === "lg";
   const sponsorName = sponsor?.trim();
   const sponsorSelf = sponsorName === viewer ? "yes" : "no";
-  const sponsorFirst = sponsorName?.split(/\s+/u)[0] ?? "";
+  const sponsorFirst = personFirstName(sponsorName ?? "");
   const showHarness =
     provenance !== "missing" &&
     (harness !== undefined || provenance !== undefined);
@@ -89,9 +90,9 @@ export function AgentMark({
   const tileNode = (
     <Tile
       className={styles.tile}
-      letter={letter ?? Array.from(bareName.trim())[0] ?? ""}
+      letter={letter ?? personInitials(bareName, 1)}
       tone={tone}
-      size={header || large ? "md" : "sm"}
+      size={header || size === "md" || large ? "md" : "sm"}
     />
   );
 

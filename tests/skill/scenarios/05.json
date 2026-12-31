@@ -1,7 +1,7 @@
 {
   "number": 5,
   "name": "End tasks and record missed work separately",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

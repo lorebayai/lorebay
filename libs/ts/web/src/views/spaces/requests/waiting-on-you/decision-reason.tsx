@@ -12,7 +12,7 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   ReasonField,
   resolveReasonField,
@@ -258,6 +258,7 @@ function FocusedReasonFields({
             )}
           </FieldLabel>
           <Input
+            dir={form.duplicateKind === "task" ? "ltr" : "auto"}
             aria-describedby={countId}
             required
             disabled={disabled}
@@ -315,6 +316,7 @@ export function ReasonForm({
   draft,
   error,
   onClearError,
+  outcome,
   children,
 }: {
   form: DecisionReason;
@@ -344,6 +346,7 @@ export function ReasonForm({
   draft?: ReasonDraft;
   error?: string;
   onClearError?: () => void;
+  outcome?: WriteOutcome;
   /** Splits the form fields into the body container while keeping actions in the footer. */
   children?: SplitDecisionLayout;
 }) {
@@ -644,6 +647,7 @@ export function ReasonForm({
           </span>
         </p>
       )}
+      {outcome && <OutcomeLine outcome={outcome} />}
       {!children && actions}
     </form>
   );

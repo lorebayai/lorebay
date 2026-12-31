@@ -67,6 +67,18 @@ A configuration file with no number keys runs with every default below.
   `lorebayd hash-password` do not follow it); until then, response time can
   show whether a name exists and its old hash still takes its old memory, so
   lowering `memory` can let password checks pass `2GiB`.
+- A current `lorebay` CLI and skill plugin follow the limits the server
+  gives in discovery (`GET /v1/discovery`); an older one keeps its built-in
+  values. Update every CLI and plugin before you change these:
+  - `capacity.request_timeout` above `30s`: an older CLI gives up after `35s`.
+  - `sign_in.advanced.step` above `10m`: an older CLI refuses the step-up.
+  - `texts.title` or `texts.advanced.name`: an older CLI still trims
+    generated goal titles to `200` characters and device names to `100`, so
+    lowering either can make the server refuse them.
+  - `history.advanced.write_replay` below `30d`: an older CLI can repeat a
+    write the server no longer recognizes, writing it twice.
+  - `tasks.claim_lease` near or below `5m`: an older plugin renews every `5m`.
+  - Any `agents.advanced.hook.*` key: an older plugin keeps the defaults.
 
 ## What nginx decides first
 
@@ -649,10 +661,12 @@ the provider accepted the message, which does not guarantee inbox delivery.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
+| `telemetry.environment` | `production` | Nonempty string | Deployment environment reported as `deployment.environment.name` in OTLP exports. |
 | `telemetry.log_filter` | `info` | `EnvFilter` directives | Tracing filter directives applied to stdout logs and exported spans. |
 | `telemetry.log_format` | `json` | `json` or `text` | Format used for stdout logs. |
 | `telemetry.otlp_endpoint` | unset | HTTP(S) collector base URL | OTLP/HTTP endpoint for exporting traces and metrics (`unset` disables export). |
 | `telemetry.export_every` | `10s` | `1s` to `3650d` | Interval between OTLP exports of buffered telemetry. |
+| `telemetry.trace_sample_ratio` | `1.0` | `0` to `1` | Fraction of root traces sampled for OTLP export. |
 
 ### Release
 

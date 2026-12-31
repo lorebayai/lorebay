@@ -1,6 +1,7 @@
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::DatabaseTransaction;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::mem::take;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -19,7 +20,7 @@ use crate::domain::space_access::{
     AuthorizedSpace, READ_ROLES, check_space, read_operation_allowed,
 };
 use crate::domain::stored::require_stored_id;
-use crate::entity::space_goal;
+use crate::entity::{space_goal, space_person_request};
 use crate::repository::{
     GoalFindingRepository, GoalRepository, GoalRoundDecisionRepository, PersonRequestRepository,
 };
@@ -223,15 +224,33 @@ pub(super) async fn bearings(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
     goal: &Goal,
 ) -> Result<GoalBearings, GoalError> {
+    Ok(bearings_with_cache((tx, state, caller), None, goal)
+        .await?
+        .0)
+}
+
+pub(super) async fn bearings_with_cache(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
+    goal: &Goal,
+) -> Result<(GoalBearings, Vec<String>), GoalError> {
     let decisions = decision_lines(tx, goal.id).await?;
     let ends = dead_ends(tx, goal.id).await?;
-    let requests = requests((tx, state, caller), goal).await?;
-    let bounds = super::periods::finding_bounds(tx, &[goal.id], state.read_time()).await?;
-    let states = GoalFindingRepository::builder()
-        .connection(tx)
-        .build()
-        .states_at(&[(goal.id, goal.terms.version)], &bounds)
-        .await?;
+    let requests = requests((tx, state, caller), cache, goal).await?;
+    let states: Vec<(i64, chrono::DateTime<chrono::FixedOffset>)> = match cache {
+        Some(cache) => states_at_from_cache(cache, goal),
+        None => {
+            let bounds = super::periods::finding_bounds(tx, &[goal.id], state.read_time()).await?;
+            GoalFindingRepository::builder()
+                .connection(tx)
+                .build()
+                .states_at(&[(goal.id, goal.terms.version)], &bounds)
+                .await?
+                .into_iter()
+                .map(|s| (s.number, s.at))
+                .collect()
+        }
+    };
     let checks = goal
         .terms
         .checks
@@ -241,12 +260,53 @@ pub(super) async fn bearings(
                 check,
                 states
                     .iter()
-                    .find(|s| format_key(KeyKind::Check, s.number) == check.key)
-                    .map(|s| format_month_day(s.at)),
+                    .find(|(number, _)| format_key(KeyKind::Check, *number) == check.key)
+                    .map(|(_, at)| format_month_day(*at)),
             )
         })
         .collect();
-    fit_bearings(goal, decisions, ends, requests, checks)
+    let built = fit_bearings(goal, decisions, ends.clone(), requests, checks)?;
+    Ok((built, ends))
+}
+
+fn states_at_from_cache(
+    cache: &super::cache::GoalCache,
+    goal: &Goal,
+) -> Vec<(i64, chrono::DateTime<chrono::FixedOffset>)> {
+    let bound = cache.finding_bound_at(cache.read_time);
+    let check_numbers: HashMap<Uuid, i64> =
+        cache.identities.iter().map(|c| (c.id, c.number)).collect();
+    let mut rows = Vec::new();
+    for tc in cache
+        .term_checks
+        .iter()
+        .filter(|c| c.version == goal.terms.version)
+    {
+        let Some(&number) = check_numbers.get(&tc.check_id) else {
+            continue;
+        };
+        let Some(latest) = cache
+            .findings
+            .iter()
+            .filter(|f| {
+                f.check_id == tc.check_id
+                    && f.wording_version == tc.wording_version
+                    && bound.is_none_or(|(from, through)| (from..=through).contains(&f.created_at))
+            })
+            .max_by_key(|f| f.number)
+        else {
+            continue;
+        };
+        let Some(setter) = latest
+            .state_finding_id
+            .and_then(|id| cache.findings.iter().find(|f| f.id == id))
+        else {
+            continue;
+        };
+        rows.push((number, setter.created_at));
+    }
+    rows.sort_by_key(|(number, _)| *number);
+    rows
 }
 
 fn fit_bearings(
@@ -347,48 +407,99 @@ pub(super) async fn dead_ends(
         .collect())
 }
 
-async fn requests(
+async fn load_goal_requests(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
     goal: &Goal,
-) -> Result<(Option<String>, Option<String>), GoalError> {
-    if !read_operation_allowed(
-        tx,
-        state,
-        caller,
-        CallTarget::Space(&goal.space.id.to_string()),
-        "get_request",
-    )
-    .await?
-    {
-        return Ok((None, None));
+) -> Result<Option<(usize, bool, Vec<space_person_request::Model>)>, GoalError> {
+    let person = || require_stored_id(caller.person_id());
+    if let Some(cache) = cache {
+        let open: Vec<_> = cache
+            .effective_requests
+            .iter()
+            .filter(|r| {
+                r.goal_id == Some(goal.id) && r.from_task_id.is_none() && r.status == "pending"
+            })
+            .collect();
+        if open.is_empty() {
+            return Ok(None);
+        }
+        let shared = cache.request_audience == RequestAudience::SharedChannel;
+        let mut own = if shared {
+            Vec::new()
+        } else {
+            let person = person()?;
+            open.iter()
+                .filter(|r| r.waits_on == Some(person))
+                .copied()
+                .cloned()
+                .collect()
+        };
+        own.sort_by_key(|r| r.number);
+        return Ok(Some((open.len(), shared, own)));
     }
     let repo = PersonRequestRepository::builder().connection(tx).build();
     let now = live_database_now(tx).await?;
     let reopened = super::reopened_gates(tx, super::GateScope::Goals(&[goal.id]), now).await?;
     let open = repo.open_on_goal(goal.id, now, &reopened).await?;
     if open.is_empty() {
-        return Ok((None, None));
+        return Ok(None);
     }
-    let base = format!("{} requests on {} wait on people", open.len(), goal.key);
-    if state.request_audience(tx, caller).await.map_err(|error| {
+    let audience = state.request_audience(tx, caller).await.map_err(|error| {
         error
             .downcast::<CallerError>()
             .map_or_else(GoalError::Internal, GoalError::Caller)
-    })? == RequestAudience::SharedChannel
-    {
+    })?;
+    let shared = audience == RequestAudience::SharedChannel;
+    let own = if shared {
+        Vec::new()
+    } else {
+        repo.waiting_on_goal(goal.id, person()?, now, &reopened)
+            .await?
+    };
+    Ok(Some((open.len(), shared, own)))
+}
+
+async fn requests(
+    context @ (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
+    goal: &Goal,
+) -> Result<(Option<String>, Option<String>), GoalError> {
+    let allowed = match cache {
+        Some(cache) => cache.can_get_request,
+        None => {
+            read_operation_allowed(
+                tx,
+                state,
+                caller,
+                CallTarget::Space(&goal.space.id.to_string()),
+                "get_request",
+            )
+            .await?
+        }
+    };
+    if !allowed {
+        return Ok((None, None));
+    }
+    let Some((total, shared, own)) = load_goal_requests(context, cache, goal).await? else {
+        return Ok((None, None));
+    };
+    let base = format!("{total} requests on {} wait on people", goal.key);
+    if shared || own.is_empty() {
         return Ok((Some(base.clone()), Some(base)));
     }
     let person = require_stored_id(caller.person_id())?;
-    let own = repo
-        .waiting_on_goal(goal.id, person, now, &reopened)
-        .await?;
-    if own.is_empty() {
-        return Ok((Some(base.clone()), Some(base)));
-    }
-    let name = people_names(tx, &caller.tenant_id, &[person.to_string()])
-        .await?
-        .remove(&person.to_string())
-        .ok_or_else(|| anyhow::anyhow!("Missing request reader"))?;
+    let name = match cache {
+        Some(cache) => cache
+            .people_names(tx, &caller.tenant_id, &[person.to_string()])
+            .await?
+            .remove(&person.to_string())
+            .ok_or_else(|| anyhow::anyhow!("Missing request reader"))?,
+        None => people_names(tx, &caller.tenant_id, &[person.to_string()])
+            .await?
+            .remove(&person.to_string())
+            .ok_or_else(|| anyhow::anyhow!("Missing request reader"))?,
+    };
     let keys = own
         .iter()
         .filter_map(|r| r.number)

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { scalarLength } from "@lorebay/ui/format";
 
 import type { PasswordRule } from "../../../../host";
 import type { WebMessageKey } from "../../../../../messages";
@@ -68,8 +69,8 @@ export const signInInput = z.object({
 
 export const newPasswordInput = z
   .string()
-  .min(12, validation.passwordRule)
-  .max(128, validation.passwordTooLong);
+  .refine((value) => scalarLength(value) >= 12, validation.passwordRule)
+  .refine((value) => scalarLength(value) <= 128, validation.passwordTooLong);
 
 export const signUpInput = z.object({
   name: z.string().trim().min(1, validation.nameMissing),
@@ -83,7 +84,7 @@ export function hostedPassword(rule?: PasswordRule) {
   if (!rule) return password;
   const { tooLong } = rule;
   const long = password.superRefine((value, context) => {
-    if (Array.from(value).length < rule.minLength) {
+    if (scalarLength(value) < rule.minLength) {
       context.addIssue({
         code: "custom",
         message: rule.sentence,
@@ -102,7 +103,7 @@ export function hostedPassword(rule?: PasswordRule) {
 export function newAccountInput(rule?: PasswordRule) {
   return z.object({
     name: signUpInput.shape.name.refine(
-      (value) => Array.from(value).length <= 100,
+      (value) => scalarLength(value) <= 100,
       validation.nameLength,
     ),
     password: hostedPassword(rule),

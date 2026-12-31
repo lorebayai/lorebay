@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, DecisionFacts, GoalNoticeFacts, RequestFacts, messages};
 
-pub use account::ACCOUNT_EXPORTED_TYPE_KEY;
+pub use account::{ACCOUNT_CONTENT_ERASED_TYPE_KEY, ACCOUNT_EXPORTED_TYPE_KEY};
 pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
 pub(crate) use decisions::{decision_target, tool_beside};
 pub use exports::*;
@@ -33,8 +33,8 @@ pub(crate) use requests::{
 pub use requests::{QuoteLimits, REQUESTS_ANSWERED_TYPE_KEY, email_quote};
 pub use setup_links::*;
 pub(crate) use spaces::{
-    SPACES_ADDED, SPACES_ARCHIVED, SPACES_GOALS_RECEIVED, SPACES_REMOVED, SPACES_REQUESTS_RECEIVED,
-    added_to, addition, is_owner_succession,
+    SPACES_ADDED, SPACES_ARCHIVED, SPACES_FORMER_OWNER_RETURNED, SPACES_GOALS_RECEIVED,
+    SPACES_REMOVED, SPACES_REQUESTS_RECEIVED, added_to, addition, is_owner_succession,
 };
 pub(crate) use tasks::{TASKS_FINISHED, delivered_result, task_activity};
 pub(crate) use tenancy::REMOVED_FROM_ORG;

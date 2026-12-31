@@ -22,6 +22,12 @@ const read = (file) => readFileSync(file, "utf8");
 const byName = (names) =>
   new RegExp(`^(next/(pages|actions)|tables|server)/(${names})`);
 const owners = [
+  [/^shell\/change-summary-facts\./, "changeSummary"],
+  [/^views\/people\/members\/member-effects\./, ["people", "changeSummary"]],
+  [
+    /^views\/account\/accounts\/profile\/profile-delete-dialog\./,
+    ["account", "changeSummary"],
+  ],
   [/^views\/export\//, "dataExport"],
   [
     byName(
@@ -131,7 +137,6 @@ const owners = [
     /^views\/spaces\/requests\/focused-request\//,
     ["requests", "focusedRequest"],
   ],
-  [/^shell\/passes-on\./, "passesOn"],
   [/^next\/pages\/request-move\./, ["requests", "requestPages", "requestMove"]],
   [
     /^views\/spaces\/requests\/(waiting-on-people|hand-off)\//,

@@ -29,6 +29,56 @@ pub(crate) mod helpers;
 mod identification;
 
 #[tokio::test]
+async fn create_knowledge_accepts_text_and_inline_files_in_one_entry() {
+    let (server, owner) = setup().await;
+    let body = json!({
+        "path": "Guide",
+        "summary": "Summary",
+        "content": "Body",
+        "files": [
+            {"name": "first.txt", "content": BASE64_STANDARD.encode("a".repeat(ENTRY_BODY_LIMIT)), "encoding": "base64"},
+            {"name": "second.txt", "content": "Second", "encoding": "utf-8"}
+        ]
+    });
+    let key = Uuid::now_v7().to_string();
+    let mut created_key = String::new();
+    for _ in 0..2 {
+        let response = idempotency::send(
+            &server,
+            &owner,
+            (Method::POST, &knowledge_path(), &key),
+            body.clone(),
+        )
+        .await;
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{text}");
+        let created: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(created["version"], 1);
+        assert_eq!(created["files"].as_array().unwrap().len(), 2);
+        assert!(created.get("file").is_none());
+        created_key = created["key"].as_str().unwrap().to_owned();
+    }
+    let current = read(&server, &owner, &by_key(&created_key)).await;
+    assert_eq!(current["version"], 1);
+    assert_eq!(current["files"].as_array().unwrap().len(), 2);
+    let sizes =
+        lorebay_core::RequestSizes::new(&lorebay_core::Settings::default(), ENTRY_BODY_LIMIT);
+    let cap = sizes.knowledge.max(sizes.comment).max(sizes.file_start);
+    let body = padded_body(
+        json!({"path":"Other","summary":"Summary","content":"Body"}).to_string(),
+        cap + 1,
+    );
+    assert_problem(
+        raw(&server, &owner, Method::POST, &knowledge_path(), body).await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "validation.payload_too_large",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn edit_knowledge_accepts_text_and_inline_files_in_one_version() {
     let (server, owner) = setup().await;
     let entry = seed(&server, &owner, "Guide").await;

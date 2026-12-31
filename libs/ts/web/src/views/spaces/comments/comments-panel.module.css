@@ -32,7 +32,9 @@
 }
 
 .sheet.sheet {
-  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-rows:
+    [handle] auto [heading] auto [thread] minmax(0, 1fr)
+    [actions] auto;
   gap: 0;
   inset-inline: 0;
   inline-size: 100%;
@@ -47,9 +49,7 @@
 }
 
 .sheet.sheet[data-comments-panel="proposal"] {
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  block-size: min(94dvh, 980px);
-  max-block-size: min(94dvh, var(--visual-viewport-height, 94dvh));
+  max-block-size: min(94dvh, 980px, var(--visual-viewport-height, 94dvh));
 }
 
 .drawerHeader {
@@ -64,6 +64,7 @@
 }
 
 .sheetHandle.sheetHandle {
+  grid-row: handle;
   justify-self: center;
   margin-inline: auto;
 }
@@ -75,6 +76,7 @@
 }
 
 .sheet .drawerHeader {
+  grid-row: heading;
   padding-inline: var(--space-md) var(--space-xs);
 }
 
@@ -102,6 +104,10 @@
 
 .body[data-manual-copy] {
   grid-template-rows: auto minmax(0, 1fr);
+}
+
+.sheet .body {
+  grid-row: thread;
 }
 
 .manualCopy {
@@ -160,6 +166,7 @@
 }
 
 .sheet .foot {
+  grid-row: actions;
   padding: var(--space-sm) max(var(--space-md), env(safe-area-inset-right, 0px))
     max(var(--space-md), env(safe-area-inset-bottom, 0px))
     max(var(--space-md), env(safe-area-inset-left, 0px));

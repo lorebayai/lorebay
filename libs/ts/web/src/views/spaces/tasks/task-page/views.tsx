@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
@@ -42,6 +43,7 @@ import {
 } from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
 import { useFormats } from "@lorebay/ui/format";
+import { useScalarLimit } from "@lorebay/ui/input";
 import { Mark, Name, StepsLine, Who } from "./frame";
 import { isReleased } from "../../../../capabilities";
 import {
@@ -253,6 +255,7 @@ function Suggest({
 }) {
   const t = useTranslations();
   const [text, setText] = useState("");
+  const { composition, limitChange } = useScalarLimit(text, 2_000, setText);
   const sent = suggestions ?? [];
   const [announcement, setAnnouncement] = useState("");
   const { agent } = view.scene;
@@ -266,6 +269,7 @@ function Suggest({
     >
       {view.onSuggest && (
         <form
+          noValidate
           className={css.field}
           onSubmit={(event) => {
             event.preventDefault();
@@ -287,10 +291,10 @@ function Suggest({
               placeholder={label}
               rows={1}
               maxRows={4}
-              maxLength={2000}
+              {...composition}
               value={text}
               onChange={(event) => {
-                setText(event.target.value);
+                setText(limitChange(event.currentTarget.value));
               }}
             />
             <Button
@@ -371,9 +375,7 @@ function Suggest({
                       view={view}
                       topic="suggestion"
                       label={t("web.tasks.taskPage.askSponsorAboutAgent", {
-                        sponsor:
-                          view.scene.sponsor.split(" ")[0] ??
-                          view.scene.sponsor,
+                        sponsor: personFirstName(view.scene.sponsor),
                         agent,
                       })}
                     />
@@ -732,7 +734,7 @@ export function NowView({
             view={view}
             topic="quiet"
             label={t("web.tasks.taskPage.askSponsorAboutAgent", {
-              sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
+              sponsor: personFirstName(scene.sponsor),
               agent: scene.agent,
             })}
           />
@@ -961,7 +963,7 @@ export function NowView({
                   view={view}
                   topic="quiet"
                   label={t("web.tasks.taskPage.askSponsorAboutAgent", {
-                    sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
+                    sponsor: personFirstName(scene.sponsor),
                     agent: scene.agent,
                   })}
                 />
@@ -1404,6 +1406,7 @@ export function FailedView({
               text={prompt.text}
               label={t("web.tasks.taskReview.copyPromptShort")}
               copiedLabel={t("web.tasks.taskPage.copied")}
+              persistFailure
               failureAnnouncement=""
               onResult={(result) => {
                 setManual(result === "failed" ? prompt.text : undefined);
@@ -1418,6 +1421,7 @@ export function FailedView({
               key={manualAttempt}
               label={t("web.tasks.taskPage.taskPromptCopyFallback")}
               value={prompt.text}
+              hideFailurePrefix
             />
           )}
         </section>
@@ -1753,6 +1757,7 @@ export function CanceledView({
             text={followUp}
             label={t("web.tasks.taskPage.copyFollowUpPrompt")}
             copiedLabel={t("web.tasks.taskPage.copied")}
+            persistFailure
             failureAnnouncement=""
             onResult={(result) => {
               if (result === "failed")
@@ -1765,6 +1770,7 @@ export function CanceledView({
               key={manualFollowUpAttempt}
               label={t("web.tasks.taskPage.followUpPromptCopyFallback")}
               value={manualFollowUp}
+              hideFailurePrefix
             />
           )}
         </>

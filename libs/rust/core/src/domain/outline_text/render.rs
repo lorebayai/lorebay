@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::marked::Marked;
 use crate::domain::person_request_list::{ProposalWords, QuestionWords, RequestWords};
 use crate::domain::stored::stored_id;
-use crate::{PersonRequest, PersonRequestStatus};
+use crate::{PersonRequest, PersonRequestStatus, Suggestion, grapheme_prefix};
 
 pub(in crate::domain) const BOUNDED_NAME_CHARS: usize = 100;
 pub(in crate::domain) const BOUNDED_TITLE_CHARS: usize = 200;
@@ -94,6 +94,55 @@ pub(in crate::domain) fn format_waiting_request_whole(
         .into_iter()
         .fold(head, |all, line| all.then("\n").then(line))
         .then(deadline)
+}
+
+pub(in crate::domain) fn format_waiting_suggestion_whole(
+    suggestion: &Suggestion,
+    recipient_agent_id: Option<Uuid>,
+    picked_up_at: Option<i64>,
+    agents: AgentForms<'_>,
+) -> Marked {
+    let relay = suggestion
+        .relayed_by
+        .as_ref()
+        .map_or_else(Marked::default, |agent| {
+            Marked::from(" (relayed by ")
+                .then(mark_agent(&agent.name, Some(&agent.id), agents))
+                .then(")")
+        });
+    let agent_part = recipient_agent_id.map_or_else(Marked::default, |id| {
+        let id_str = id.to_string();
+        let recorded = agents.names.get(&id).map_or("the agent", String::as_str);
+        Marked::from(", waiting for ").then(mark_agent(recorded, Some(&id_str), agents))
+    });
+    let head = Marked::from(format!(
+        "Suggestion {} from {}",
+        suggestion.key, suggestion.author.name
+    ))
+    .then(relay)
+    .then(agent_part)
+    .then(":");
+    let mut lines = vec![Marked::from(format!("  {}", suggestion.words))];
+    if let Some(corrects) = &suggestion.corrects {
+        lines.push(Marked::from(format!("  Corrects: {corrects}")));
+    }
+    for anchor in &suggestion.on {
+        lines.push(Marked::from(format!("  On: {}", anchor.words)));
+    }
+    if let Some(at) = picked_up_at {
+        lines.push(Marked::from("  Picked up").then(agents.time(" · ", at)));
+    }
+    if let Some(read_back) = suggestion
+        .receipts
+        .iter()
+        .find(|receipt| receipt.kind == "read_back")
+        .and_then(|receipt| receipt.line.as_deref())
+    {
+        lines.push(Marked::from(format!("  Read back: {read_back}")));
+    }
+    lines
+        .into_iter()
+        .fold(head, |all, line| all.then("\n").then(line))
 }
 
 pub(in crate::domain) fn format_asked_request_line(
@@ -243,10 +292,7 @@ pub(in crate::domain) fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
-    format!(
-        "{}…",
-        text.chars().take(max.saturating_sub(1)).collect::<String>()
-    )
+    format!("{}…", grapheme_prefix(text, max.saturating_sub(1)))
 }
 
 fn push_waiting_question_lines(

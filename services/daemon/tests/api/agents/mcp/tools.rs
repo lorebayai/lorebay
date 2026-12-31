@@ -50,6 +50,8 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
             item["caller_person_id"] = json!(caller_id);
             item.as_object_mut().unwrap().remove("member_preview");
             item.as_object_mut().unwrap().remove("joined_at");
+            item.as_object_mut().unwrap().remove("last_change_at");
+            item.as_object_mut().unwrap().remove("goal_health");
         }
         assert_eq!(
             (&page["items"], &page["next_cursor"]),

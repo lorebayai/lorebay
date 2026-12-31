@@ -28,6 +28,7 @@ interface InlineDecisionProps {
   request: Request;
   phone: boolean;
   shortcuts: boolean;
+  disabled?: boolean;
   onDecision: Decide;
   held?: Outcome;
   onUndo?: () => void;
@@ -51,6 +52,7 @@ function RequestDecision({
   request,
   phone,
   shortcuts,
+  disabled,
   onDecision,
   held,
   onUndo,
@@ -76,7 +78,7 @@ function RequestDecision({
     own: true as const,
   };
   function decide(...details: Parameters<Decide>) {
-    if (pending.current) return;
+    if (pending.current || disabled) return;
     pending.current = true;
     setSending(true);
     setRefusal(false);
@@ -127,7 +129,7 @@ function RequestDecision({
             ? [...request.options]
             : [...request.options, ownAnswer]
         }
-        disabled={sending}
+        disabled={disabled || sending}
         asker={{
           name: request.who ?? request.askerLabel ?? request.asker,
           bareName: request.who ?? request.asker,

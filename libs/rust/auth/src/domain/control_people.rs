@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::iter::once;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -7,12 +8,13 @@ use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     AgentRemovalPreview, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
     ControlOperation, ControlRequest, KnowledgeProposalVendor, OrgRole, OwnSubject, Person,
-    PersonError, PersonRequestEntry, PersonRequestError, PrivateAgentWorkPreview,
-    PrivateGoalsPreview, PrivateRequestsPreview, PrivateSpaceOwnersPreview, ReadingLine, Refusal,
-    RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, SpaceOwnersPreview, SpacePassingGoalPreview,
-    SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer,
-    Verdict, Write, WriteOperation, active_person_by_username, change_holds, departing_agent_line,
-    lock_person_control_change, namespace_name, person_by_id, resolve_tenant,
+    PersonDeparturePreview, PersonError, PersonRequestEntry, PersonRequestError,
+    PrivateAgentWorkPreview, PrivateGoalsPreview, PrivateRequestsPreview,
+    PrivateSpaceOwnersPreview, ReadingLine, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
+    RoleChange, SpaceOwnersPreview, SpacePassingGoalPreview, SpacePassingRequestsPreview,
+    SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
+    active_person_by_username, change_holds, departing_agent_line, lock_person_control_change,
+    namespace_name, person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -717,11 +719,17 @@ fn goal_lines(goals: Vec<SpacePassingGoalPreview>) -> Vec<ReadingLine> {
     lines
 }
 
-/// The card only counts these, so a digest says whether they are still the ones read.
-fn handoffs_line(digest: &str) -> ReadingLine {
+/// The card only counts these, so digests say whether they are still the ones read.
+fn handoffs_line(preview: &PersonDeparturePreview) -> ReadingLine {
     let name = message!(messages, "person-remove-private-handoffs-label").english();
     let value = message!(messages, "person-remove-private-handoffs-value").english();
-    ReadingLine::counted(name, value, [(digest, 1)])
+    let claims = once((preview.private_handoffs.as_str(), 1)).chain(
+        preview
+            .private_request_handoffs
+            .iter()
+            .map(|(digest, count)| (digest.as_str(), *count)),
+    );
+    ReadingLine::counted(name, value, claims)
 }
 
 fn private_goals_line(private: PrivateGoalsPreview) -> ReadingLine {
@@ -802,7 +810,7 @@ impl PersonOperation {
             let preview = person_control_preview(write, viewer, person, approval, now)
                 .await
                 .map_err(people_error)?;
-            unseen = Some(handoffs_line(&preview.departure.private_handoffs));
+            unseen = Some(handoffs_line(&preview.departure));
             values.extend(removal_lines(preview));
         } else {
             if let Some(name) = &stored.name {

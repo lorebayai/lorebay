@@ -3,12 +3,14 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use uuid::Uuid;
 
+use crate::accounts::personal_tokens;
 use crate::comments::add;
 use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, approval, assert_problem, authorize_for, call,
     call_error, create_password_session_for, create_password_session_ok, create_space, list_page,
-    named_agent_id, namespace_space_path, request, two_people, two_people_with_personal_spaces,
+    named_agent_id, namespace_path, namespace_space_path, request, two_people,
+    two_people_with_personal_spaces,
 };
 use crate::idempotency::send;
 use crate::knowledge::helpers as knowledge;
@@ -143,7 +145,7 @@ async fn assert_leave_goal_ask(server: &Server, owner: &Value, agent: &Value, sp
 
 #[tokio::test]
 async fn remove_member_refuses_confirm_when_agent_sends_it() {
-    let (server, _, agent) = setup_member(two_people().await).await;
+    let (server, owner, agent) = setup_member(two_people().await).await;
     let space = namespace_space_path("team");
     let bob = format!("{space}/members/bob");
     let leave = format!("{space}/leave");
@@ -164,6 +166,44 @@ async fn remove_member_refuses_confirm_when_agent_sends_it() {
         )
         .await;
     }
+    let pending = list_page(&server, &owner, &requests_path(), &[("status", "pending")]).await;
+    assert!(
+        !pending["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "approval"),
+        "{pending}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn change_member_refuses_goals_when_agent_sends_it() {
+    let (server, owner, agent) = setup_member(two_people().await).await;
+    let bob = format!("{}/members/bob", namespace_space_path("team"));
+    for body in [
+        json!({"role":"viewer", "goals":{}}),
+        json!({"role":"viewer", "goals":{"G-1":"alice"}}),
+    ] {
+        let answer = request(&server, &agent, Method::PATCH, &bob, body).await;
+        let problem = assert_problem(
+            answer,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+        assert_eq!(problem["errors"][0]["field"], "goals", "{problem}");
+    }
+    let pending = list_page(&server, &owner, &requests_path(), &[("status", "pending")]).await;
+    assert!(
+        !pending["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "approval"),
+        "{pending}"
+    );
     server.stop().await;
 }
 
@@ -461,5 +501,259 @@ async fn erase_proposal_waits_for_owner_browser_approval() {
     );
     assert!(read(&server, &owner, request_id).await["proposals"][0]["erased"].is_object());
     assert_erase_receipt(&server, &browser, id, &expected).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn agent_create_token_ask_approves_on_step_up_page_and_shows_secret_once() {
+    let (server, browser) = personal_tokens::fresh().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Ops").await;
+    let agent = authorize_for(&server, &owner, "Harbor").await;
+    let asked = ask_create_token(&server, &agent).await;
+    assert_token_absent(&server, &owner, "release-script").await;
+    let id = asked["request"]["id"].as_str().unwrap();
+    assert_create_token_approval_read(&server, &browser, id).await;
+    let key = Uuid::now_v7().to_string();
+    let approved = step_up_approve(&server, &browser, id, &key).await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    assert!(
+        approved.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    let approved_body: Value = approved.json().await.unwrap();
+    assert_eq!(approved_body["token"]["name"], "release-script");
+    let secret = approved_body["secret"].as_str().unwrap();
+    assert!(secret.starts_with("lbt_"));
+    assert_token_works(&server, secret, &namespace_space_path("ops")).await;
+    let replay: Value = step_up_approve(&server, &browser, id, &key)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(replay.get("secret").is_none_or(Value::is_null));
+    assert!(replay.get("token").is_none_or(Value::is_null));
+    assert_no_token_secret_leaked(&server, &agent, &owner, id).await;
+    server.stop().await;
+}
+
+async fn ask_create_token(server: &Server, agent: &Value) -> Value {
+    let args = json!({
+        "operation": "create_token",
+        "arguments": {"name":"release-script","space":"ops","can":"read","expires":"30d"}
+    });
+    let asked = call(server, agent, "ask_approval", args).await;
+    assert_eq!(asked["outcome"], "waiting", "{asked}");
+    asked
+}
+
+async fn assert_token_absent(server: &Server, owner: &Value, name: &str) {
+    assert!(
+        list_page(server, owner, &namespace_path("/tokens"), &[]).await["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["name"] != name)
+    );
+}
+
+async fn assert_create_token_approval_read(server: &Server, browser: &Value, id: &str) {
+    let read_browser = read_browser_request(server, browser, id).await;
+    assert_eq!(
+        read_browser["words"]["action"],
+        "Create token release-script"
+    );
+    let values = read_browser["words"]["values"].as_array().unwrap();
+    assert!(
+        values
+            .iter()
+            .any(|v| v["name"] == "Name" && v["value"] == "release-script")
+    );
+    assert!(
+        values
+            .iter()
+            .any(|v| v["name"] == "Where" && v["value"] == "Team · Ops")
+    );
+    assert!(
+        values
+            .iter()
+            .any(|v| v["name"] == "Can" && v["value"] == "Read")
+    );
+    assert!(
+        values
+            .iter()
+            .any(|v| v["name"] == "Expires" && v["value"] == "30 days")
+    );
+    let step_up = read_browser["step_up"]["decisions"].as_array().unwrap();
+    assert!(step_up.iter().any(|d| {
+        d["operation"] == "approve_request"
+            && d["channel_limit"] == "step_up_page"
+            && d["fresh_sign_in"] == false
+    }));
+    assert!(step_up.iter().any(|d| d["operation"] == "decline_request"));
+}
+
+async fn read_browser_request(server: &Server, browser: &Value, id: &str) -> Value {
+    browser_request(
+        server,
+        browser,
+        Method::GET,
+        &namespace_path(&format!("/requests/{id}")),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json::<Value>()
+    .await
+    .unwrap()
+}
+
+async fn assert_token_works(server: &Server, secret: &str, path: &str) {
+    let response = request(
+        server,
+        &json!({"access_token":secret}),
+        Method::GET,
+        path,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+async fn step_up_approve(server: &Server, browser: &Value, id: &str, key: &str) -> Response {
+    let path = namespace_path(&format!("/requests/{id}"));
+    let body = approval(server, browser, &path).await;
+    super::web_post_with(
+        server,
+        browser,
+        &format!("{path}/approve"),
+        ("127.0.0.1", Some(key), Some("step-up")),
+        body,
+    )
+    .await
+}
+
+async fn assert_no_token_secret_leaked(server: &Server, agent: &Value, owner: &Value, id: &str) {
+    let agent_id = named_agent_id(server, agent).await;
+    for (caller, path) in [
+        (agent, namespace_path(&format!("/requests/{id}"))),
+        (
+            agent,
+            namespace_path(&format!("/agents/{agent_id}/arrivals")),
+        ),
+        (owner, namespace_path(&format!("/requests/{id}"))),
+    ] {
+        let body = list_page(server, caller, &path, &[]).await;
+        let text = body.to_string();
+        assert!(!text.contains("\"secret\""), "{text}");
+        assert!(!text.contains("lbt_"), "{text}");
+    }
+}
+
+async fn unproved_browser_server() -> (Server, Value) {
+    let server =
+        Server::configured_with_users(&[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)], |c| {
+            c["sign_in"]["fresh_for"] = json!("0s")
+        })
+        .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    (server, browser)
+}
+
+#[tokio::test]
+async fn token_ask_waits_for_cli_or_plain_web_and_declines_without_making_token() {
+    let (server, browser) = unproved_browser_server().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Ops").await;
+    let agent = authorize_for(&server, &owner, "Harbor").await;
+    let asked = ask_create_token(&server, &agent).await;
+    let id = asked["request"]["id"].as_str().unwrap();
+    let step_up = read_browser_request(&server, &browser, id).await;
+    assert!(
+        step_up["step_up"]["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["operation"] == "approve_request" && d["fresh_sign_in"] == true)
+    );
+    let approve = namespace_path(&format!("/requests/{id}/approve"));
+    let cli_wait = waiting(request(&server, &owner, Method::POST, &approve, json!({})).await).await;
+    assert!(
+        cli_wait["detail"]
+            .as_str()
+            .unwrap()
+            .starts_with("This request creates the token release-script, so only the step-up page takes it. Approve it there: "),
+        "{cli_wait}"
+    );
+    assert!(cli_wait["destination"].is_string());
+    let web_wait = waiting(
+        super::web_post_with(
+            &server,
+            &browser,
+            &approve,
+            ("127.0.0.1", None, Some("web")),
+            json!({}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(web_wait["outcome"], "waiting");
+    let declined = request(
+        &server,
+        &owner,
+        Method::POST,
+        &namespace_path(&format!("/requests/{id}/decline")),
+        json!({"reason":"Not now"}),
+    )
+    .await;
+    assert_eq!(declined.status(), StatusCode::OK);
+    assert_token_absent(&server, &owner, "release-script").await;
+    let agent_read = list_page(
+        &server,
+        &agent,
+        &namespace_path(&format!("/requests/{id}")),
+        &[],
+    )
+    .await;
+    assert_eq!(agent_read["status"], "resolved");
+    assert_eq!(agent_read["resolution"]["decision"], "decline_request");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn agent_revoke_token_ask_revokes_only_after_step_up_approval() {
+    let (server, browser) = personal_tokens::fresh().await;
+    let owner = server.tokens().await;
+    let agent = authorize_for(&server, &owner, "Harbor").await;
+    let token = personal_tokens::token(&server, &browser, json!({"name":"release-script"})).await;
+    let secret = token["secret"].as_str().unwrap();
+    let revoke = namespace_path("/tokens/release-script/revoke");
+    let asked = waiting(request(&server, &agent, Method::POST, &revoke, json!({})).await).await;
+    let id = asked["request"]["id"].as_str().unwrap();
+    assert_token_works(&server, secret, "/v1/me/profile").await;
+    let read_browser = read_browser_request(&server, &browser, id).await;
+    assert_eq!(
+        read_browser["words"]["action"],
+        "Revoke token release-script"
+    );
+    assert_eq!(read_browser["target"]["kind"], "token");
+    assert_eq!(read_browser["target"]["title"], "release-script");
+    let approved = step_up_approve(&server, &browser, id, &Uuid::now_v7().to_string()).await;
+    assert_eq!(approved.status(), StatusCode::OK);
+    assert_problem(
+        request(
+            &server,
+            &json!({"access_token":secret}),
+            Method::GET,
+            "/v1/me/profile",
+            Value::Null,
+        )
+        .await,
+        StatusCode::UNAUTHORIZED,
+        "token.revoked",
+    )
+    .await;
     server.stop().await;
 }

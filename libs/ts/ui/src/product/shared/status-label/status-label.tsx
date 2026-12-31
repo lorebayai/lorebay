@@ -13,7 +13,7 @@ import {
 } from "../../../primitives/state-chip";
 import { partClassName } from "../../../styles/part-class-name";
 import { InlineOverflow } from "../../../styles/inline-overflow";
-import { personInitials } from "../person-initials";
+import { personFirstName, personInitials } from "../person-initials";
 import styles from "./status-label.module.css";
 
 type StatusContext = {
@@ -210,7 +210,7 @@ export function resolveStatusLabel(
   const label =
     typeof template === "function"
       ? template(t, {
-          name: recipient?.split(/\s+/u)[0],
+          name: recipient && personFirstName(recipient),
           self,
           since: since?.trim(),
           count: String(count ?? "").trim(),

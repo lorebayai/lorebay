@@ -141,7 +141,7 @@ enum ReportAnswer {
     ),
     responses(
         (status = 200, description = "The store's IDs and bytes received so far.", body = UploadProgress),
-        (status = 201, description = "The completed file, finding, Knowledge version or proposal, or a staged open store. A multi-file Knowledge edit omits the top-level file and lands on the last report.", body = ReportAnswer),
+        (status = 201, description = "The completed file, finding, Knowledge version or proposal, or a staged open store. A multi-file Knowledge call omits the top-level file and lands on the last report.", body = ReportAnswer),
         (status = 400, description = "validation.malformed (invalid query, a nonempty report body, or a report Content-Length other than 0)", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized (also an upload address that no longer works); caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),

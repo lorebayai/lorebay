@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { ReasonForm } from "../waiting-on-you/decision-reason";
@@ -22,7 +23,7 @@ import {
   SheetActions,
   StepUpShell,
   StepUpRefusal,
-  StepUpPassword,
+  StepUpConfirmationForm,
   useRequestFactRows,
   useStepUpCardFocus,
 } from "./step-up-shell";
@@ -36,6 +37,7 @@ export function GoalStepUpView({
   online,
   refreshFailed,
   signInNotice,
+  decisionStatus,
   navigation,
   card,
   passes,
@@ -54,6 +56,7 @@ export function GoalStepUpView({
   online: boolean;
   refreshFailed?: boolean;
   signInNotice?: RuleStepUpSignInNotice;
+  decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   card: RuleStepUpCardState;
   passes: ReadonlySet<string>;
@@ -137,6 +140,13 @@ export function GoalStepUpView({
             )}
           </SheetDetails>
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />
+          <OutcomeLine
+            outcome={
+              resolution && decisionStatus?.kind === "accepted"
+                ? undefined
+                : decisionStatus
+            }
+          />
           {!pending ? (
             resolution ? (
               <Receipt
@@ -196,18 +206,19 @@ export function GoalStepUpView({
               }}
             />
           ) : (
-            <form
+            <StepUpConfirmationForm
               className={cardCss.confirmForm}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (disabled || left > 0) return;
+              password={
+                card.needsPassword
+                  ? { value: card.password, onChange: onPassword }
+                  : undefined
+              }
+              canConfirm={() => !disabled && left === 0}
+              onConfirm={() => {
                 move("settled");
                 onConfirm();
               }}
             >
-              {card.needsPassword && (
-                <StepUpPassword value={card.password} onChange={onPassword} />
-              )}
               {left > 0 && (
                 <p className={css.count} role="status">
                   {t("web.goalStepUp.toCheck", { count: left })}
@@ -254,7 +265,7 @@ export function GoalStepUpView({
                   )
                 )}
               </SheetActions>
-            </form>
+            </StepUpConfirmationForm>
           )}
         </div>
       )}

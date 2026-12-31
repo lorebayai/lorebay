@@ -98,7 +98,12 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
         </TaskLink>
       )}
       {showTitle ? (
-        <h1 className={css.phoneHeaderTitle} data-task-heading="" tabIndex={-1}>
+        <h1
+          className={css.phoneHeaderTitle}
+          data-phone-title=""
+          data-task-heading=""
+          tabIndex={-1}
+        >
           {view.scene.title}
         </h1>
       ) : (
@@ -111,6 +116,15 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
       )}
     </div>
   );
+}
+
+export function sameReason(
+  container: string | undefined,
+  reason: string | undefined,
+): boolean {
+  const trimmed = reason?.trim();
+  if (!trimmed) return false;
+  return Boolean(container && container.trim().includes(trimmed));
 }
 
 /** Shared standing verdict copy with relay provenance and quote, used in Details. */
@@ -162,7 +176,7 @@ export function StandingVerdictLine({ view }: { view: TaskView }) {
             <>
               {" · "}
               {scene.why}
-              {recordedReason && (
+              {recordedReason && !sameReason(scene.why, recordedReason) && (
                 <>
                   {" · "}
                   <q>{recordedReason}</q>
@@ -291,11 +305,21 @@ function ReturnContext({ view }: { view: TaskView }) {
   );
 }
 
-function HeaderTaskStatus({ view }: { view: TaskView }) {
+function HeaderTaskStatus({
+  view,
+  hideReturnReason = false,
+}: {
+  view: TaskView;
+  hideReturnReason?: boolean;
+}) {
   const t = useTranslations();
   const { scene, phone } = view;
   const statusName = scene.statusBy;
   const recordedReason = view.verdict ? undefined : view.verdictReason;
+  const showReason =
+    !hideReturnReason &&
+    recordedReason &&
+    !sameReason(scene.why, recordedReason);
   const notMe = view.takeBackVerdict(scene.standingVerdictId);
   const state = scene.verdictState ?? scene.status;
   const verdict =
@@ -310,7 +334,7 @@ function HeaderTaskStatus({ view }: { view: TaskView }) {
     <TaskStatus
       scopeKey={`${view.selectedChoice ?? String(view.version)}:${scene.standingVerdictId ?? ""}`}
       scene={
-        recordedReason
+        showReason
           ? { ...scene, why: `${scene.why} · ${recordedReason}` }
           : scene
       }
@@ -357,9 +381,18 @@ function HeaderStatus({ view }: { view: TaskView }) {
     scene.kind === "delivered" &&
     !view.historyRequest &&
     (!hasResultBody || !askQuotesHeadline || inlineDecision);
+  const returnShowsReason =
+    !view.historyRequest &&
+    (scene.status === "working" ||
+      scene.status === "waiting" ||
+      scene.status === "returned") &&
+    Boolean(
+      view.returnReason ??
+      (scene.status === "returned" ? view.verdictReason : undefined),
+    );
   return (
     <>
-      <HeaderTaskStatus view={view} />
+      <HeaderTaskStatus view={view} hideReturnReason={returnShowsReason} />
       <ReturnContext view={view} />
       <ReturnedAgentGuidance view={view} />
       {showHeadline && scene.headline && (

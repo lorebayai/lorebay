@@ -41,6 +41,7 @@ pub struct Model {
     #[sea_orm(column_type = "Text", nullable)]
     pub removed_actor_name: Option<String>,
     pub removed_actor_at: Option<DateTimeWithTimeZone>,
+    pub owner_transferred_at: Option<DateTimeWithTimeZone>,
     pub return_needs_ok: bool,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,

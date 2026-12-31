@@ -904,7 +904,7 @@ export default async function LinkNoticePage() {
         reader={page.value.viewerId}
         returnPath={address}
       >
-        <Messages areas={["web.account", "web.passesOn", "web.stepUp"]}>
+        <Messages areas={["web.account", "web.changeSummary", "web.stepUp"]}>
           <AccountDeletionStepUpClient
             viewerId={page.value.viewerId}
             webBase={host.bases.web}
@@ -923,7 +923,14 @@ export default async function LinkNoticePage() {
         reader={page.value.viewerId}
         returnPath={address}
       >
-        <Messages areas={["web.stepUp", "web.goalStepUp", "web.requestStepUp"]}>
+        <Messages
+          areas={[
+            "web.stepUp",
+            "web.goalStepUp",
+            "web.requestStepUp",
+            "web.requests",
+          ]}
+        >
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}

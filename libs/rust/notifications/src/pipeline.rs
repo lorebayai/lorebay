@@ -45,6 +45,7 @@ pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// never a generic `fix`, `new-type` or `email`: git merges identical added lines into
 /// one, which would put two changes under one raise. Insert at the sorted place, not the end.
 const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
+    "account-content-erased-inbox",
     "account-export-inbox",
     "comment-mention-updates-and-quotes",
     "comment-text-removal-by-owners",
@@ -54,6 +55,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "erasure-tombstones-and-purges",
     "export-ready-email",
     "files-link-reported-updates",
+    "former-private-owner-return-notices",
     "goal-health-and-org-departure-updates",
     "goal-health-recovery-notices-on-track",
     "goal-offer-declined-updates",

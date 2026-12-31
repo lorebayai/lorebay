@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import type { Translate } from "@lorebay/ui/messages";
 import type { Formats } from "@lorebay/ui/format";
 import { notFound } from "next/navigation";
@@ -111,7 +112,7 @@ export function spaceActor(name: string): FileActor & {
     name,
     bareName: name,
     agent: true,
-    letter: Array.from(name)[0] ?? "",
+    letter: personInitials(name, 1),
     tint,
     tone: actorTones[zeroBased] ?? "tint-1",
   };

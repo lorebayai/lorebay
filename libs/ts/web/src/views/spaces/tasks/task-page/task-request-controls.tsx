@@ -157,6 +157,7 @@ export function TaskQuestionAnswerStatus({
         until={answer.due}
         // The count runs on while a cut-off Undo waits for the network.
         paused={busy && !view.answerNote}
+        undoDisabled={busy}
         undoRef={undoRef}
         onUndo={() => {
           if (busy) return;
@@ -265,7 +266,7 @@ export function TaskQuestionControls({
       <div className={css.questionOptions}>
         <div
           ref={options}
-          inert={Boolean(answer) || busy || view.answerNote?.kind === "unknown"}
+          inert={Boolean(answer) || busy}
           data-resolved={Boolean(answer) || undefined}
         >
           <AnswerOptions
@@ -282,6 +283,7 @@ export function TaskQuestionControls({
               tint: view.embedded ? actor?.tint : undefined,
             }}
             variant="stacked"
+            disabled={busy}
             shortcuts={singleKeys}
             className={css.options}
             data-phone={view.phone || undefined}
@@ -487,6 +489,7 @@ function ScopedApproval({
     <div className={css.content}>
       <TaskApprovalEvidence approval={approval} meanwhile={ask.meanwhile} />
       <TextEnd textKey={readKey} />
+      <OutcomeLine outcome={view.answerNote} />
       <OutcomeLine
         outcome={
           view.requestError
@@ -501,6 +504,7 @@ function ScopedApproval({
         <ApprovalReceipt view={view} ask={ask} />
       ) : declining && (view.canDeclinePayment || view.approvalPending) ? (
         <form
+          noValidate
           className={css.form}
           onSubmit={(event) => {
             event.preventDefault();

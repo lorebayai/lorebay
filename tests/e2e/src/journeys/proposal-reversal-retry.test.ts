@@ -19,7 +19,7 @@ import {
 import { newIdempotencyKey } from "../idempotency";
 import type { Agent } from "../mcp";
 
-test("web/requests: Replay a proposal reversal after its reply is lost", async ({
+test("web/requests: Check a proposal reversal after its reply is lost", async ({
   target,
   discovery,
   page,
@@ -65,12 +65,12 @@ test("web/requests: Replay a proposal reversal after its reply is lost", async (
   const inbox = at(web, `inbox?namespace=${org.slug}&request=${id}`);
   const review = at(web, `${org.slug}/${space.slug}/requests/${key}`);
   if (hasInbox)
-    await test.step("Inbox retries Undo after the write commits", () =>
+    await test.step("Inbox checks Undo after the write commits", () =>
       undoAfterLostResponse(session.page, inbox, decline));
   if (hasRequest) {
-    await test.step("the linked request retries Undo after the write commits", () =>
+    await test.step("the linked request checks Undo after the write commits", () =>
       undoAfterLostResponse(session.page, review, decline));
-    await test.step("the linked request replays a committed confirmation", () =>
+    await test.step("the linked request checks a committed confirmation", () =>
       confirmAfterLostResponse(session.page, review, approval));
   }
 });
@@ -201,12 +201,15 @@ async function undoAfterLostResponse(
   const action = await openProposal(page, url, decline);
   await action.click();
   await expect(action).toHaveText("Undo");
-  const { replies, stop } = await loseWriteReply(page, '"state":"taken_back"');
-  await action.click();
-  await expect.poll(() => replies.length).toBe(2);
-  expect(replies).toEqual(["write", "write"]);
-  await expect(action).toHaveText("Not me");
-  await stop();
+  const wire = await loseWriteReply(page, "undo");
+  try {
+    await action.click();
+    await expect.poll(wire.checks).toBe(1);
+    await expect(action).toHaveText("Not me");
+    expect(wire.writes()).toBe(1);
+  } finally {
+    await wire.stop();
+  }
 }
 
 async function confirmAfterLostResponse(
@@ -220,58 +223,59 @@ async function confirmAfterLostResponse(
     name: "Take it back",
     exact: true,
   });
-  const { replies, stop } = await loseWriteReply(page, "", true);
-  await confirm.click();
-  await expect.poll(() => replies.length).toBe(2);
-  expect(replies).toEqual(["write", "write"]);
-  await expect(confirm).toBeHidden();
-  await expect(page.getByText(/Taken back by.*Not me/u)).toBeVisible();
-  await stop();
+  const wire = await loseWriteReply(page, "confirm");
+  try {
+    await confirm.click();
+    await expect.poll(wire.checks).toBe(1);
+    await expect(confirm).toBeHidden();
+    await expect(page.getByText(/Taken back by.*Not me/u)).toBeVisible();
+    expect(wire.writes()).toBe(1);
+  } finally {
+    await wire.stop();
+  }
 }
 
-function resultOf(text: string) {
-  if (text.includes('"kind":"write"')) return "write";
-  return /"code":"([^"]+)"/u.exec(text)?.[1] ?? "unexpected";
-}
-
-async function loseWriteReply(
-  page: Page,
-  responseFragment: string,
-  replay = false,
-) {
-  const replies: string[] = [];
-  let action: string | undefined;
+async function loseWriteReply(page: Page, phase: "undo" | "confirm") {
+  let key: string | undefined;
+  let writeAction: string | undefined;
+  let writes = 0;
+  let checks = 0;
   const path = new URL(page.url()).pathname;
   const onPage = (url: URL) => url.pathname === path;
   const intercept = async (route: Route) => {
     const request = route.request();
-    const currentAction = request.headers()["next-action"];
-    if (!currentAction || (action && currentAction !== action)) {
-      await route.continue();
-      return;
+    const action = request.headers()["next-action"];
+    if (!action) return route.fallback();
+    const body = request.postData() ?? "";
+    if (body.includes(`"phase":"${phase}"`)) {
+      // The focused request names the key in its input. Inbox passes it after the intent.
+      key ??=
+        /"idempotencyKey":"([^"]+)"/u.exec(body)?.[1] ??
+        Array.from(body.matchAll(/"([0-9a-f-]{36})"\]/gu)).at(-1)?.[1];
     }
+    if (!key) return route.fallback();
+    const isCheck = body.includes(`"key":"${key}"`);
+    if (writeAction && action !== writeAction && !isCheck)
+      return route.fallback();
+    if (action === writeAction) writes++;
     const response = await route.fetch();
     const text = await response.text();
     if (
-      action === undefined &&
+      !writeAction &&
       text.includes('"kind":"write"') &&
-      text.includes(responseFragment)
+      (phase === "confirm" || text.includes('"state":"taken_back"'))
     ) {
-      action = currentAction;
-      replies.push(resultOf(text));
-      if (replay) {
-        const repeat = await route.fetch();
-        replies.push(resultOf(await repeat.text()));
-        await route.fulfill({ response: repeat });
-      } else {
-        await route.abort("internetdisconnected");
-      }
-    } else {
-      if (action === currentAction && replies.length === 1)
-        replies.push(resultOf(text));
-      await route.fulfill({ response });
+      writeAction = action;
+      writes++;
+      return route.abort("connectionreset");
     }
+    if (writeAction && isCheck && text.includes('"value":"accepted"')) checks++;
+    return route.fulfill({ response });
   };
   await page.route(onPage, intercept);
-  return { replies, stop: () => page.unroute(onPage, intercept) };
+  return {
+    writes: () => writes,
+    checks: () => checks,
+    stop: () => page.unrouteAll({ behavior: "wait" }),
+  };
 }

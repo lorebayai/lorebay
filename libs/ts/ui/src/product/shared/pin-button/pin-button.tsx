@@ -675,6 +675,7 @@ export type PinMoreSheetProps = RecordPinControls &
     trigger?: ReactElement;
     actions?: ReactNode;
     actionsFirst?: boolean;
+    beforePins?: ReactNode;
     onCopyLink?: () => void;
     onArchive?: () => void;
   };
@@ -688,6 +689,7 @@ export function PinMoreSheet({
   trigger: triggerElement,
   actions,
   actionsFirst = false,
+  beforePins,
   onCopyLink,
   onArchive,
   ...openProps
@@ -788,6 +790,7 @@ export function PinMoreSheet({
           </>
         ) : (
           <>
+            {beforePins}
             {pinGroup}
             {hasActions && <hr />}
             {actionList}

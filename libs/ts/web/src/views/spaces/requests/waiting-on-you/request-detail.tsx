@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
@@ -451,8 +452,7 @@ export function RequestDetail({
         </MenuContent>
       </Menu>
     ) : undefined);
-  const shortAsker =
-    (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
+  const shortAsker = personFirstName(request.asker || actor.name) || actor.name;
   const approvalAsker = request.askerLabel ?? request.asker;
   const isolatedApprovalAsker = `\u2068${approvalAsker}\u2069`;
   const hasPinnedQuestion = !closed && isCard && !isQuestionCard;
@@ -517,7 +517,7 @@ export function RequestDetail({
         <OutcomeLine
           words={currentReceipt.words}
           detail={currentReceipt.detail}
-          action={currentReceipt.action}
+          action={answerMayHaveArrived ? undefined : currentReceipt.action}
         />
         {nextButton}
       </div>
@@ -525,7 +525,7 @@ export function RequestDetail({
       <OutcomeLine
         words={currentReceipt.words}
         detail={currentReceipt.detail}
-        action={currentReceipt.action}
+        action={answerMayHaveArrived ? undefined : currentReceipt.action}
       />
     )
   ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
@@ -541,6 +541,7 @@ export function RequestDetail({
             variant="ghost"
             size="touch"
             className={css.phoneUndo}
+            disabled={answerMayHaveArrived}
             onClick={onUndo}
           >
             {t("web.requests.inlineDecision.undo")}
@@ -564,6 +565,7 @@ export function RequestDetail({
           variant="ghost"
           size="sm"
           className={css.answeredUndo}
+          disabled={answerMayHaveArrived}
           onClick={onUndo}
         >
           {t("web.requests.inlineDecision.undo")}
@@ -589,10 +591,12 @@ export function RequestDetail({
           })
         }
         action={
-          onUndo && {
-            label: t("web.requests.inlineDecision.undo"),
-            run: onUndo,
-          }
+          !answerMayHaveArrived && onUndo
+            ? {
+                label: t("web.requests.inlineDecision.undo"),
+                run: onUndo,
+              }
+            : undefined
         }
       />
       {nextButton}

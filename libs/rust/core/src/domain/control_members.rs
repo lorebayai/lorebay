@@ -1038,7 +1038,8 @@ async fn approve_role_change(
         change_agent_role(write, approver, &space, target, (role, true)).await?;
     } else {
         let target = (person.as_str(), Some(stored.person));
-        change_member_role(write, approver, &space, target, (role, true)).await?;
+        let empty = BTreeMap::new();
+        change_member_role(write, approver, &space, target, (role, true, &empty)).await?;
     }
     Ok(())
 }
@@ -1052,7 +1053,8 @@ async fn approve_removal(
     let (space, id) = (row_space(row)?.to_string(), person.to_string());
     let target = (id.as_str(), Some(person));
     let confirmed = RemovalConfirmation::Confirmed;
-    remove_member(write, approver, &space, target, (confirmed, None)).await?;
+    let recipients = LeaveRecipients::default();
+    remove_member(write, approver, &space, target, (confirmed, &recipients)).await?;
     Ok(())
 }
 

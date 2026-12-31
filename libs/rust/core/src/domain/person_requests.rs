@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use chrono::{DateTime, Utc};
-use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -695,6 +695,14 @@ pub fn rule_words(settings: &LibrarySettings, request: &PersonRequest) -> Option
     waiting.then_some(super::knowledge_rules::RULE_STEP_UP_UNAVAILABLE_DETAIL)
 }
 
+enum SubmissionContent {
+    Request(PersonRequestContent),
+    StagedCreate {
+        entry: Box<entry::Model>,
+        changes: super::KnowledgeChanges,
+    },
+}
+
 pub async fn submit_person_requests(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -709,6 +717,10 @@ pub async fn submit_person_requests(
         return Err(PersonRequestError::EmptyBatch);
     }
     let (space, task) = submission_space(write, caller, source).await?;
+    let contents = contents
+        .into_iter()
+        .map(SubmissionContent::Request)
+        .collect();
     submit_batches(write, caller, operation, (&space, task.as_ref()), contents).await
 }
 
@@ -724,7 +736,30 @@ pub(super) async fn submit_in_space(
         caller,
         operation,
         (space, None),
-        vec![content],
+        vec![SubmissionContent::Request(content)],
+    ))
+    .await
+    .map_err(knowledge_error)?
+    .pop()
+    .ok_or_else(|| anyhow::anyhow!("Submitted proposal missing").into())
+}
+
+pub(super) async fn submit_staged_create(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    space: &str,
+    (entry, changes): (entry::Model, super::KnowledgeChanges),
+) -> Result<SubmittedPersonRequest, KnowledgeError> {
+    Box::pin(submit_batches(
+        write,
+        caller,
+        operation,
+        (space, None),
+        vec![SubmissionContent::StagedCreate {
+            entry: Box::new(entry),
+            changes,
+        }],
     ))
     .await
     .map_err(knowledge_error)?
@@ -737,7 +772,7 @@ async fn submit_batches(
     caller: &Caller,
     operation: WriteOperation,
     (space, task): (&str, Option<&space_task::Model>),
-    contents: Vec<PersonRequestContent>,
+    contents: Vec<SubmissionContent>,
 ) -> Result<Vec<SubmittedPersonRequest>, PersonRequestError> {
     let task_id = task.map(|task| task.id);
     let batches = prepare_batches(write, caller, operation, (space, task_id), contents).await?;
@@ -864,12 +899,15 @@ pub(super) fn knowledge_error(error: PersonRequestError) -> KnowledgeError {
 fn clean_proposal(
     write: &Write<'_>,
     operation: WriteOperation,
-    content: PersonRequestContent,
+    content: SubmissionContent,
     (caller, sanitizer, location): (&Caller, &mut TextSanitizer, &str),
     (entries, snapshots): (&[entry::Model], &BTreeMap<Uuid, EntrySnapshot>),
-) -> Result<PersonRequestContent, PersonRequestError> {
+) -> Result<SubmissionContent, PersonRequestError> {
+    let SubmissionContent::Request(content) = content else {
+        return Ok(content);
+    };
     let texts = &write.state().settings().core.texts;
-    Ok(match content {
+    Ok(SubmissionContent::Request(match content {
         PersonRequestContent::Create { entry, rationale } => PersonRequestContent::Create {
             entry: clean_new_entry(entry, sanitizer, location, texts)?,
             rationale: clean_rationale(caller, rationale, sanitizer, location, texts.title)?,
@@ -904,13 +942,13 @@ fn clean_proposal(
             target,
             rationale: clean_rationale(caller, rationale, sanitizer, location, texts.title)?,
         },
-    })
+    }))
 }
 
 async fn proposal_snapshots(
     write: &Write<'_>,
     operation: WriteOperation,
-    contents: &[PersonRequestContent],
+    contents: &[SubmissionContent],
     entries: &[entry::Model],
 ) -> Result<BTreeMap<Uuid, EntrySnapshot>, PersonRequestError> {
     if operation == WriteOperation::RollBackKnowledgeEntry {
@@ -918,7 +956,7 @@ async fn proposal_snapshots(
     }
     let mut targets = BTreeMap::new();
     for content in contents {
-        if let PersonRequestContent::Change { target, .. } = content {
+        if let SubmissionContent::Request(PersonRequestContent::Change { target, .. }) = content {
             let entry = target_entry(&target.target, entries)?;
             targets.insert(entry.id, entry);
         }
@@ -964,7 +1002,7 @@ async fn prepare_batches(
     caller: &Caller,
     operation: WriteOperation,
     (space, task_id): (&str, Option<Uuid>),
-    contents: Vec<PersonRequestContent>,
+    contents: Vec<SubmissionContent>,
 ) -> Result<Vec<PreparedBatch>, PersonRequestError> {
     let settled = held_void_entries(write, caller, task_id).await?;
     let entries = lock_targets(write.transaction(), space, &contents, &settled).await?;
@@ -979,9 +1017,9 @@ async fn prepare_batches(
         let batch: Vec<_> = contents.by_ref().take(count).collect();
         if !is_agent
             && let [
-                PersonRequestContent::Change {
+                SubmissionContent::Request(PersonRequestContent::Change {
                     target, changes, ..
-                },
+                }),
             ] = batch.as_slice()
         {
             let entry = target_entry(&target.target, &entries)?;
@@ -1004,11 +1042,11 @@ async fn prepare_batches(
 async fn refuse_deleted_delete_targets(
     write: &Write<'_>,
     caller: &Caller,
-    contents: &[PersonRequestContent],
+    contents: &[SubmissionContent],
     entries: &[entry::Model],
 ) -> Result<(), PersonRequestError> {
     for content in contents {
-        if let PersonRequestContent::Delete { target, .. } = content
+        if let SubmissionContent::Request(PersonRequestContent::Delete { target, .. }) = content
             && let Ok(entry) = target_entry(&target.target, entries)
             && entry.deleted_at.is_some()
         {
@@ -1302,7 +1340,7 @@ async fn prepare_batch(
     write: &Write<'_>,
     caller: &Caller,
     (operation, mut parent): (WriteOperation, person_request::Model),
-    contents: Vec<PersonRequestContent>,
+    contents: Vec<SubmissionContent>,
     (entries, snapshots): (&[entry::Model], &BTreeMap<Uuid, EntrySnapshot>),
 ) -> Result<PreparedBatch, PersonRequestError> {
     let (opened, number) = reserve_parent_number(write, &mut parent).await?;
@@ -1702,15 +1740,18 @@ pub(super) fn new_parent(
 async fn lock_targets(
     transaction: &DatabaseTransaction,
     space: &str,
-    contents: &[PersonRequestContent],
+    contents: &[SubmissionContent],
     settled: &BTreeSet<Uuid>,
 ) -> Result<Vec<entry::Model>, PersonRequestError> {
     let targets: Vec<_> = contents
         .iter()
         .filter_map(|content| match content {
-            PersonRequestContent::Change { target, .. }
-            | PersonRequestContent::Delete { target, .. } => Some(&target.target),
-            PersonRequestContent::Create { .. } => None,
+            SubmissionContent::Request(
+                PersonRequestContent::Change { target, .. }
+                | PersonRequestContent::Delete { target, .. },
+            ) => Some(&target.target),
+            SubmissionContent::Request(PersonRequestContent::Create { .. })
+            | SubmissionContent::StagedCreate { .. } => None,
         })
         .collect();
     if targets.is_empty() && settled.is_empty() {
@@ -1727,15 +1768,20 @@ async fn lock_targets(
 }
 
 fn proposal_basis(
-    content: &PersonRequestContent,
+    content: &SubmissionContent,
     entries: &[entry::Model],
 ) -> Result<(Option<i64>, Option<String>), PersonRequestError> {
     let basis = match content {
-        PersonRequestContent::Create { rationale, .. } => (None, rationale.clone()),
-        PersonRequestContent::Change {
-            target, rationale, ..
+        SubmissionContent::Request(PersonRequestContent::Create { rationale, .. }) => {
+            (None, rationale.clone())
         }
-        | PersonRequestContent::Delete { target, rationale } => {
+        SubmissionContent::StagedCreate { .. } => (None, None),
+        SubmissionContent::Request(
+            PersonRequestContent::Change {
+                target, rationale, ..
+            }
+            | PersonRequestContent::Delete { target, rationale },
+        ) => {
             check_version(&target_entry(&target.target, entries)?, target.version)?;
             (Some(target.version), rationale.clone())
         }
@@ -1745,7 +1791,7 @@ fn proposal_basis(
 
 async fn proposed_model(
     (transaction, caller, parent): (&DatabaseTransaction, &Caller, &person_request::Model),
-    content: PersonRequestContent,
+    content: SubmissionContent,
     entries: &[entry::Model],
     (rules_limit, tries): (u64, usize),
 ) -> Result<proposal::Model, PersonRequestError> {
@@ -1932,48 +1978,34 @@ pub(super) struct PreparedBatch {
 async fn proposal_content(
     (transaction, tries): (&DatabaseTransaction, usize),
     parent: &person_request::Model,
-    content: PersonRequestContent,
+    content: SubmissionContent,
     entries: &[entry::Model],
 ) -> Result<(&'static str, entry::Model, super::KnowledgeChanges), PersonRequestError> {
     match content {
-        PersonRequestContent::Create { entry: input, .. } => {
-            let space_id = parent_space(parent)?;
-            ensure_path_available(transaction, &space_id.to_string(), &input.path, None).await?;
-            let derived = stored_derived_display_name(
-                &input.path,
-                input.display_name.as_deref(),
-                Some(&input.content),
-            );
-            let entry = insert_entry(
-                (transaction, tries),
-                (parent.tenant_id, &space_id.to_string()),
-                &input.path,
-                (input.display_name.clone(), derived),
-                None,
-            )
-            .await?;
-            let changes = super::KnowledgeChanges::new(
-                Some(input.path),
-                input.display_name.map_or(
-                    super::DisplayNameChange::Keep,
-                    super::DisplayNameChange::Set,
-                ),
-                Some(input.summary),
-                Some(input.content),
-                None,
-            )?;
+        SubmissionContent::StagedCreate { entry, changes } => {
+            let mut model = (*entry).into_active_model();
+            model.deleted_at = Set(None);
+            model.updated_at = Set(stored_time(now_millis()?)?);
+            let entry = KnowledgeRepository::builder()
+                .connection(transaction)
+                .build()
+                .update(model)
+                .await?;
             Ok(("create", entry, changes))
         }
-        PersonRequestContent::Change {
+        SubmissionContent::Request(PersonRequestContent::Create { entry: input, .. }) => {
+            create_proposal_content((transaction, tries), parent, input).await
+        }
+        SubmissionContent::Request(PersonRequestContent::Change {
             target,
             mut changes,
             ..
-        } => {
+        }) => {
             let entry = target_entry(&target.target, entries)?;
             super::knowledge_files::resolve_kept_files(transaction, &entry, &mut changes).await?;
             Ok(("change", entry, changes))
         }
-        PersonRequestContent::Delete { target, .. } => Ok((
+        SubmissionContent::Request(PersonRequestContent::Delete { target, .. }) => Ok((
             "delete",
             target_entry(&target.target, entries)?,
             super::KnowledgeChanges {
@@ -1986,6 +2018,39 @@ async fn proposal_content(
             },
         )),
     }
+}
+
+async fn create_proposal_content(
+    (transaction, tries): (&DatabaseTransaction, usize),
+    parent: &person_request::Model,
+    input: super::NewKnowledgeEntry,
+) -> Result<(&'static str, entry::Model, super::KnowledgeChanges), PersonRequestError> {
+    let space_id = parent_space(parent)?;
+    ensure_path_available(transaction, &space_id.to_string(), &input.path, None).await?;
+    let derived = stored_derived_display_name(
+        &input.path,
+        input.display_name.as_deref(),
+        Some(&input.content),
+    );
+    let entry = insert_entry(
+        (transaction, tries),
+        (parent.tenant_id, &space_id.to_string()),
+        &input.path,
+        (input.display_name.clone(), derived),
+        (None, false),
+    )
+    .await?;
+    let changes = super::KnowledgeChanges::new(
+        Some(input.path),
+        input.display_name.map_or(
+            super::DisplayNameChange::Keep,
+            super::DisplayNameChange::Set,
+        ),
+        Some(input.summary),
+        Some(input.content),
+        None,
+    )?;
+    Ok(("create", entry, changes))
 }
 
 fn proposal_display_name(change: super::DisplayNameChange) -> (Option<String>, bool) {
