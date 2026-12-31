@@ -68,6 +68,7 @@ export function ConnectorView(props: ConnectorViewProps) {
             settings,
             link: (chunks) => (
               <Link
+                className={styles.settingsLink}
                 href={`https://${settings}`}
                 target="_blank"
                 rel="noreferrer"

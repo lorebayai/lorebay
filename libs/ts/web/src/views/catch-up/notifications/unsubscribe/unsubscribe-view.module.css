@@ -1,3 +1,17 @@
+.confirm :global([data-slot="focused-page-center"]) > div {
+  container: unsubscribe-confirm / inline-size;
+}
+
+@container unsubscribe-confirm (inline-size < 15rem) {
+  .confirm :global([data-slot="focused-page-actions"]) {
+    --focused-page-compact: 1;
+  }
+
+  .confirm :global([data-slot="focused-page-actions"][data-layout="row"]) {
+    flex-direction: column-reverse;
+  }
+}
+
 .settings {
   text-align: center;
 
