@@ -116,7 +116,7 @@ alone changes nothing:
 | `agents.writes_per_minute` | `60` | `1` to `10000` | Writes one agent can make in a minute before waiting. |
 | `agents.sign_ins_per_person` | `25` | `1` to `1000` | Live agent sign-ins allowed per person in an organization. |
 | `agents.disconnect_unused_after` | `90d` | `2s` to `3650d` | Unused agent sign-ins disconnect after this long. |
-| `tasks.claim_lease` | `30m` | `1s` to `tasks.lapse` | How long a task claim lasts without renewal (unset: smaller of `30m` and `tasks.lapse`; the plugin renews every sixth of `claim_lease`, every `5m` by default; older plugins still renew every `5m`). |
+| `tasks.claim_lease` | `30m` | `1s` to `tasks.lapse` | How long a task claim lasts without renewal (unset: smaller of `30m` and `tasks.lapse`; the plugin renews every sixth of `claim_lease`, every `5m` by default). |
 | `tasks.lapse` | `24h` | `1s` to `3650d` | How long an unrenewed claim stays with its agent before lapsing. |
 | `tasks.quiet` | `4h` | `1s` to `tasks.lapse` | Time without a write before a task shows as quiet (unset: smaller of `4h` and `tasks.lapse`). |
 | `tasks.done_shown_for` | `7d` | `1s` to `3650d` | How long Done tasks stay in the Done column. |
@@ -134,7 +134,7 @@ alone changes nothing:
 | `capacity.connections_at_once` | `2048` | `64` to `65536` | Open connections kept per listener (one client address gets a quarter; native nginx caps at `640`; allow up to `408 KiB` read and `408 KiB` write buffers per connection, plus three open files per open page). |
 | `capacity.requests_at_once` | `512` | `4` to `10000` | Concurrent requests answered per process before streaming begins. |
 | `capacity.database_connections` | `10` | `1` to `1000` (`1` on SQLite) | Database connection pool size (`1` on SQLite, which refuses any other value). |
-| `capacity.request_timeout` | `30s` | `1s` to `10m` | Time to answer a call once its body has arrived (the CLI waits `5s` longer; older CLIs still give up after `35s`). |
+| `capacity.request_timeout` | `30s` | `1s` to `10m` | Time to answer a call once its body has arrived. |
 | `capacity.previews_at_once` | `4` | `1` to `64` | Concurrent previews or scans run by one process (allow ~200 MB for JSON parsing and ~100 MB for text per slot: ~800 MB at 4, ~12.8 GB at 64). |
 | `texts.title` | `200` | `20` to `1000` | Maximum characters for task, goal and checkpoint titles and milestone names. |
 | `texts.note` | `20000` | `20` to `100000` | Maximum characters for task notes. |
