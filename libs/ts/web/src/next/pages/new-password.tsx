@@ -8,6 +8,7 @@ import { gate } from "../../server/gate";
 import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import { newPasswordAction } from "../actions/new-password";
 import { entryAddress, releasedEntryAddress } from "../auth/account-entry";
+import { readCookies } from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authPageMetadata,
@@ -33,6 +34,7 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
     mode === "run"
       ? (await getTranslations())(validation.passwordRule)
       : host.passwordRule?.(await getLocale()).sentence;
+  const expired = !(await host.auth.readRecoveryReference(await readCookies()));
   return (
     <SignedOutLanguage show={!access.viewer}>
       <NewPasswordClient
@@ -43,6 +45,7 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
           forgotPasswordHref: entryAddress("forgot_password"),
           newerEmail: mode === "hosted",
           webBase: host.bases.web,
+          expired,
         }}
       />
     </SignedOutLanguage>

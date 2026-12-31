@@ -7,15 +7,22 @@ import { getLocale } from "next-intl/server";
 import { z } from "zod";
 
 import { routePath } from "../../routes";
-import { requestAddress } from "../../server/address";
+import { requestAddress, webAddress } from "../../server/address";
 import type { RecoveryForm } from "../../server/auth";
 import { WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { readAccountDiscovery, readDiscovery } from "../../server/discovery";
 import { clearFreshChallenge } from "../../server/fresh-challenge";
-import { gateConfirmation } from "../../server/gate";
+import {
+  gateConfirmation,
+  getAcceptedViewer,
+  isDeletedSignIn,
+} from "../../server/gate";
 import { heldRecovery, holdRecovery } from "../../server/held-recovery";
-import { sessionRefusalAddress } from "../../server/session";
+import {
+  passwordRefusalAddress,
+  sessionRefusalAddress,
+} from "../../server/session";
 import {
   cookieChange,
   recoveryCookie,
@@ -47,6 +54,8 @@ import { submissionKey } from "../auth/setup-link-submission";
 /** A save's answer, with the key to send again while its outcome is unknown. */
 export type NewPasswordResult = AuthState<AuthFlow> & {
   key?: string;
+  /** True on a refusal after a save whose outcome is unknown. */
+  outcomeUnconfirmed?: true;
   /** True when other open tabs should drop the previous sign-in. */
   sessionEnded?: true;
 };
@@ -55,21 +64,45 @@ export async function newPasswordAction(
   previous: NewPasswordResult | null,
   form: FormData,
 ): Promise<NewPasswordResult> {
+  const unconfirmed = mayHaveSaved(previous);
   const mode = await readAuthPreamble(async () => {
+    // Asked before the gate, whose redirect to sign-in says nothing about the save.
+    if (!(await getAcceptedViewer())) {
+      if (await isDeletedSignIn())
+        redirect(webAddress(host.bases, routePath("account_deleted")).href);
+      return "ended" as const;
+    }
     if (await authAccess("new_password", true))
       return (await readDiscovery()).capabilities.flow_modes.recovery;
   });
-  if (!mode) return { ok: false, code: "unavailable", key: previous?.key };
+  if (mode === "ended") return leaveForPasswordRefusal(unconfirmed);
+  if (!mode)
+    return carried(
+      { ok: false, code: "unavailable", key: previous?.key },
+      unconfirmed,
+    );
   const input = await passwordPair(form, mode);
   if (!input.success)
-    return { ...validationFailure(input.error), key: previous?.key };
+    return carried(
+      { ...validationFailure(input.error), key: previous?.key },
+      unconfirmed,
+    );
   const result = await savePassword(
     form,
     input.data.password,
     await requestAddress(),
     mode === "run" ? input.data.password : undefined,
   );
-  return result.ok ? { ...result, sessionEnded: true } : result;
+  if (
+    !result.ok &&
+    (result.code === "session.ended" || result.code === "auth.unauthorized")
+  ) {
+    await leaveSignedOut([]);
+    return leaveForPasswordRefusal(unconfirmed);
+  }
+  return result.ok
+    ? { ...result, sessionEnded: true }
+    : carried(result, unconfirmed);
 }
 
 /** Saves a password from a hosted recovery link's page, using the link only then. */
@@ -80,16 +113,23 @@ export async function recoveryLinkAction(
 ): Promise<NewPasswordResult> {
   const link = opaqueCode.safeParse(code);
   if (!link.success) return { ok: false, code: "link.invalid" };
+  const unconfirmed = mayHaveSaved(previous);
   const mode = await readAuthPreamble(async () => {
     const access = await gateConfirmation("recovery");
     if (access.kind === "open")
       return (await readAccountDiscovery()).capabilities.flow_modes.recovery;
   });
   if (mode !== "hosted")
-    return { ok: false, code: "unavailable", key: previous?.key };
+    return carried(
+      { ok: false, code: "unavailable", key: previous?.key },
+      unconfirmed,
+    );
   const input = await passwordPair(form, mode);
   if (!input.success)
-    return { ...validationFailure(input.error), key: previous?.key };
+    return carried(
+      { ...validationFailure(input.error), key: previous?.key },
+      unconfirmed,
+    );
 
   // A refused password leaves the link used, so an earlier press's session serves again.
   let opened: readonly CookieChange[] | undefined = heldRecovery(
@@ -98,7 +138,7 @@ export async function recoveryLinkAction(
   );
   if (!opened) {
     const used = await openRecoveryLink(link.data);
-    if ("failure" in used) return used.failure;
+    if ("failure" in used) return carried(used.failure, unconfirmed);
     opened = used.opened;
   }
   // Dated before the save: dating it afterwards would outlast the proof's own end.
@@ -133,7 +173,29 @@ export async function recoveryLinkAction(
     const spent = endedRecovery.has(result.code) || deadLink.has(result.code);
     await leaveSignedOut(opened, spent ? [] : held);
   }
-  return { ...result, sessionEnded: true };
+  return carried({ ...result, sessionEnded: true }, unconfirmed);
+}
+
+function mayHaveSaved(previous: NewPasswordResult | null) {
+  return previous?.key !== undefined || previous?.outcomeUnconfirmed === true;
+}
+
+// A changed password takes a new key, so the unknown outcome travels apart from it.
+function carried(
+  result: NewPasswordResult,
+  unconfirmed: boolean,
+): NewPasswordResult {
+  return unconfirmed && !result.ok
+    ? { ...result, outcomeUnconfirmed: true }
+    : result;
+}
+
+async function leaveForPasswordRefusal(unconfirmed: boolean): Promise<never> {
+  redirect(
+    passwordRefusalAddress(host.bases, await requestAddress(), unconfirmed)
+      .href,
+    RedirectType.replace,
+  );
 }
 
 /** Takes back what a link signed in, keeping `held` for its next press. */

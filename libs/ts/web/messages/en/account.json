@@ -17,6 +17,8 @@
     "continue": "Continue",
     "mismatch": "Passwords don't match.",
     "unconfirmed": "We don't know yet whether your password was saved. Press Save password again in a moment.",
+    "notSaved": "Your password wasn’t saved.",
+    "endedUnconfirmed": "We don’t know whether your password was saved.",
     "title": "Set a new password",
     "submit": "Save password",
     "loading": "Saving your password…",
@@ -419,6 +421,8 @@
       "changedDone": "Password changed. Other browsers are signed out.",
       "failed": "We couldn’t change your password. Try again.",
       "unconfirmed": "We don’t know yet whether your password was saved. Submit the same password again in a moment.",
+      "sessionEnded": "Your sign-in ended. Your password wasn’t saved.",
+      "sessionEndedUnconfirmed": "Your sign-in ended. We don’t know whether your password was saved.",
       "checkInput": "Check your password and try again.",
       "unavailable": "Password changes aren’t available on this web host.",
       "rule": "Use at least 12 characters."

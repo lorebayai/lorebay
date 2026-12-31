@@ -83,6 +83,20 @@ export function endedSignInAddress(bases: Bases, path: string) {
   return sayEnded(signInAddress(bases, path, "sign_in"));
 }
 
+/** Carries the save's outcome across a refused sign-in. */
+export function passwordRefusalAddress(
+  bases: Bases,
+  path: string,
+  unconfirmed: boolean,
+) {
+  const signIn = endedSignInAddress(bases, path);
+  signIn.searchParams.set(
+    "notice",
+    unconfirmed ? "password.save_unconfirmed" : "password.not_saved",
+  );
+  return signIn;
+}
+
 /** Whether the server's answer refuses the sign-in itself, not only what was asked. */
 export function refusesSignIn(error: unknown): boolean {
   return (

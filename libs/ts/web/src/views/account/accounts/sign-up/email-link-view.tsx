@@ -481,6 +481,8 @@ export type ExpiredEmailLinkViewProps = {
   /** Where a signed-in person goes on, in place of a new link. */
   continueHref?: string;
   signInHref?: string;
+  /** What became of a save the dead link refused. */
+  detail?: string;
 };
 
 export function ExpiredEmailLinkView({
@@ -490,12 +492,14 @@ export function ExpiredEmailLinkView({
   setupLink,
   continueHref,
   signInHref,
+  detail,
 }: ExpiredEmailLinkViewProps) {
   const t = useTranslations();
   const lines = [
     t("web.account.emailLink.expiredLead"),
     newerEmail && t("web.account.emailLink.newerEmail"),
     setupLink && t("web.account.emailLink.setupLinkAgain"),
+    detail,
   ].filter(Boolean) as string[];
   const [label, target] = continueHref
     ? [t("web.account.emailLink.continue"), continueHref]

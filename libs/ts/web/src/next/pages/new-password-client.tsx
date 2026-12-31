@@ -55,6 +55,8 @@ export function NewPasswordClient({
     webBase: string;
     /** True when the action replaces or clears the sign-in before redirecting. */
     replacesSession?: boolean;
+    /** True when the browser holds no proof for a save. */
+    expired?: boolean;
   };
 }) {
   const t = useTranslations();
@@ -138,9 +140,28 @@ export function NewPasswordClient({
           href={recovery.forgotPasswordHref}
           newerEmail={recovery.newerEmail}
           signInHref={signInHref}
+          detail={t(
+            result.outcomeUnconfirmed
+              ? "web.account.newPassword.endedUnconfirmed"
+              : "web.account.newPassword.notSaved",
+          )}
         />
       );
   }
+  // A save clears the proof, so its own answers are read first.
+  if (recovery?.expired && !pending)
+    return (
+      <ExpiredEmailLinkView
+        href={recovery.forgotPasswordHref}
+        newerEmail={recovery.newerEmail}
+        signInHref={signInHref}
+        detail={
+          result?.key || (result?.ok === false && result.outcomeUnconfirmed)
+            ? t("web.account.newPassword.endedUnconfirmed")
+            : undefined
+        }
+      />
+    );
   return (
     <>
       <DocumentContinuation
