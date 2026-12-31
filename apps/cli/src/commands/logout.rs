@@ -23,7 +23,9 @@ pub(super) async fn current_device(store: &Store) -> Result<Outcome> {
         .ok()
         .filter(Url::has_host)
         .map_or_else(|| "the server".to_owned(), |url| authority(&url));
-    let device = signed_out.device.or_else(current_device_name);
+    let device = signed_out
+        .device
+        .or_else(|| current_device_name(signed_out.device_name_max_chars));
     let device = device.as_deref().unwrap_or(DEFAULT_DEVICE_NAME);
     let mut detail = format!("Signed out of {host}. CLI sign-in {device} ended.");
     if let Some(slug) = signed_out.current {
@@ -38,7 +40,7 @@ pub(crate) async fn other_device(store: &Store, device: &str) -> Result<Outcome>
     if device.trim().is_empty() {
         return Err(Failure::local(CLI_USAGE, "Name the device to sign out."));
     }
-    let session = resolve_sign_in(store, "logout")?;
+    let session = resolve_sign_in(store, "logout").await?;
     let (namespace, slug) = (&session.sign_in.namespace, &session.sign_in.slug);
     let sign_ins = cli_sign_ins(&session, namespace).await?;
     let (current, others): (Vec<_>, Vec<_>) =
@@ -59,7 +61,7 @@ pub(crate) async fn other_device(store: &Store, device: &str) -> Result<Outcome>
             no_match(device, slug, &others),
         ));
     }
-    let http = Http::new()?;
+    let http = Http::for_session(&session)?;
     let mut ended = Vec::new();
     for sign_in in matched {
         let id = sign_in["id"].as_str().ok_or_else(invalid_response)?;

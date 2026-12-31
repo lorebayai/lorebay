@@ -186,11 +186,8 @@ async function readMyAgents(
     (await readSpaceDirectory(namespace.slug)).some(
       (space) => "counts" in space,
     );
-  // Only a person in no space is offered it here; the rest have the setup card.
   const connect =
-    memberSpaces.length === 0 &&
-    initialPage.items.length === 0 &&
-    !initialJoin?.account
+    initialPage.items.length === 0
       ? await readConnect(address, namespace)
       : undefined;
   const viewerId = namespace.person_id ?? viewer.userId;
@@ -333,10 +330,11 @@ export default withAreas(
     "web.connectAi",
     "ui.files",
     "ui.goals",
+    "ui.spaces",
     "web.requestReview",
     "web.requestProjection",
+    "web.requestMove",
     "requests",
-    "spaces",
     "ui.widgets",
   ],
   MyAgentsPage,

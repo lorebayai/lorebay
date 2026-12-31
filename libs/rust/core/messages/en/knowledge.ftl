@@ -176,3 +176,5 @@ knowledge-move-effect =
        *[other] { $count } entries link here; their links redirect to the new path.
     }
 knowledge-erase-outcome = Outcome
+
+core-validation-failed-knowledge-file-count = A call can add at most 10 files.

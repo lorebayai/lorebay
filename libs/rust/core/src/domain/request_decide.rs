@@ -4231,6 +4231,11 @@ pub(super) async fn lock_request_goals_and_task(
         .build()
         .lock_by_ids(&ids)
         .await?;
+    if row.kind == "ownership"
+        && let Some(goal) = row.goal_id
+    {
+        super::goals::lock_gate_approval_tasks(tx, goal).await?;
+    }
     if let Some(observed) = observed {
         let task = tasks
             .lock_by_id(&observed.id.to_string())

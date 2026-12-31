@@ -37,7 +37,8 @@ pub(super) async fn run(command: AuditCommand, store: &Store, json: bool) -> Res
             "--csv cannot be used with --json.",
         ));
     }
-    let session = addressing::resolve_sign_in_for_surface(store, AUDIT_GROUP, AUDIT_LOG_SURFACE)?;
+    let session =
+        addressing::resolve_sign_in_for_surface(store, AUDIT_GROUP, AUDIT_LOG_SURFACE).await?;
     let namespace = &session.sign_in.namespace;
     let query = audit_query(person, actor, kind, from, to);
     let path = api_path(&[NAMESPACES, namespace, "audit-events"])?;
@@ -45,7 +46,7 @@ pub(super) async fn run(command: AuditCommand, store: &Store, json: bool) -> Res
         let query = form_urlencoded::Serializer::new(String::new())
             .extend_pairs(&query)
             .finish();
-        let response = Http::new()?
+        let response = Http::for_session(&session)?
             .csv(&session, &format!("{path}?{query}"))
             .await?;
         return export(response).await;

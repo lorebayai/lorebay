@@ -135,12 +135,11 @@ export function NowCard({
       working.push(thing);
       continue;
     }
-    const other = Boolean(otherAsk && !ownAsk);
     const id = view.scene.unavailableRequests
       ? "notice"
-      : other
-        ? "other"
-        : "you";
+      : ownAsk
+        ? "you"
+        : "other";
     const group = ownerGroups.get(id);
     if (group) group.push(thing);
     else ownerGroups.set(id, [thing]);

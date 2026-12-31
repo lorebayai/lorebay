@@ -539,6 +539,8 @@ fn session() -> TableCreateStatement {
         .col(text_null(Session::OutsideSession))
         .col(timestamp_with_time_zone_null(Session::QualifyingSignedInAt))
         .col(text_null(Session::QualifyingMethod))
+        .col(timestamp_with_time_zone_null(Session::ProvedAt))
+        .col(text_null(Session::ProvedMethod))
         .col(text_null(Session::FreshChallenge))
         .col(text_null(Session::FreshChallengeHash))
         .col(text_null(Session::RefreshTokenHash))
@@ -608,6 +610,16 @@ fn add_session_checks(table: &mut TableCreateStatement) {
         .check((
             "session_qualifying_method_check",
             length(Session::QualifyingMethod).between(1, 64),
+        ))
+        .check((
+            "session_proved_method_check",
+            length(Session::ProvedMethod).between(1, 64),
+        ))
+        .check((
+            "session_proved_pair_check",
+            Expr::col(Session::ProvedAt)
+                .is_null()
+                .eq(Expr::col(Session::ProvedMethod).is_null()),
         ))
         .check((
             "session_request_link_check",

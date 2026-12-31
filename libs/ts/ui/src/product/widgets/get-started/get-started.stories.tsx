@@ -91,7 +91,7 @@ export const Hidden: Story = {
       <GetStarted {...args} step="complete" />
       <GetStarted {...args} viewer />
       <p className={styles.hidden}>
-        Once both required steps are done, Get started leaves Home. A Viewer
+        Once both required steps are done, First steps leaves Home. A Viewer
         never sees it.
       </p>
     </div>

@@ -83,7 +83,7 @@ impl Render for ContextText {
 
 async fn show(store: &Store, space: Option<&str>) -> Result<Outcome> {
     let space = Space::required(store, space, CONTEXT_GROUP).await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,
@@ -116,7 +116,7 @@ async fn set(
         request["proposal_id"] = json!(proposal_id.to_string());
     }
     let index = private_index(PrivateContextOp::Set, &cached, revision, proposal);
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized_private_write(
             &space.session,
             (Method::POST, &space.path(&[CONTEXT_PATH])?),
@@ -150,7 +150,7 @@ async fn delete(
     mode: OutputMode,
 ) -> Result<Outcome> {
     let space = Space::required(store, space, CONTEXT_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let (space, _) = super::pin_target(&http, &space, None).await?;
     let cached = ensure_cached_space(&space).await?;
     let path = space.path(&[CONTEXT_PATH])?;
@@ -229,7 +229,7 @@ async fn propose(
     let text = content::read_private(input.text, input.body_file)?;
     let cached = ensure_cached_space(&space).await?;
     let index = private_index(PrivateContextOp::Propose, &cached, revision, None);
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized_private_write(
             &space.session,
             (Method::POST, &space.path(&[CONTEXT_PATH, "proposals"])?),
@@ -271,7 +271,7 @@ async fn approve(
     let index = private_index(PrivateContextOp::Approve, &cached, revision, Some(proposal));
     let proposal_str = proposal.to_string();
     let path = space.path(&[CONTEXT_PATH, "proposals", &proposal_str, "approve"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized_private_write(
             &space.session,
             (Method::POST, &path),
@@ -300,7 +300,7 @@ async fn decline(
     let index = private_index(PrivateContextOp::Decline, &cached, revision, Some(proposal));
     let proposal_str = proposal.to_string();
     let path = space.path(&[CONTEXT_PATH, "proposals", &proposal_str, "decline"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized_private_write(
             &space.session,
             (Method::POST, &path),
@@ -324,7 +324,7 @@ async fn propose_knowledge(
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
     let space = Space::required(store, space, CONTEXT_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let space = super::pin_space_for_retry(&http, &space).await?;
     let url_path = space.path(&[CONTEXT_PATH, "propose"])?;
     let mut body = json!({
@@ -394,7 +394,7 @@ async fn ensure_cached_space(space: &Space) -> Result<CachedSpace> {
     {
         return Ok(cached);
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
     let cached = spaces::require_member_space(&body)?;

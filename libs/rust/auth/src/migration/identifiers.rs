@@ -274,6 +274,8 @@ pub(super) enum Session {
     Method,
     NewDevice,
     OutsideSession,
+    ProvedAt,
+    ProvedMethod,
     QualifyingMethod,
     QualifyingSignedInAt,
     RecoveryExpiresAt,

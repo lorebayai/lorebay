@@ -30,8 +30,10 @@ import {
   type SpaceFileSummary,
 } from "../../api/files";
 import type { RecordPinState } from "../../server/record-pin-read";
+import { isReleased } from "../../capabilities";
 import {
   sceneRouteHref,
+  viewStateKey,
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import { useAppRefresh } from "../../shell/navigation";
@@ -79,6 +81,7 @@ import { FrameOfflineRetry } from "../../shell/offline-retry";
 import type { readFileView } from "../handlers/file-detail";
 import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
+import { useRecordComments } from "./use-record-comments";
 import { useRecordPin, type RecordPinSpace } from "./use-record-pin";
 
 type FileScene = {
@@ -562,10 +565,39 @@ function FileDetailView({
   const siblingList =
     siblings && siblings.some(({ id }) => id === file.id) ? siblings : [file];
 
+  const commentsReleased = isReleased("comments", scene.navigation.released);
+  // TODO(#767): LinkCardView has no comments control yet; keep link files quiet until it does.
+  const commentsEnabled = commentsReleased && !file.link;
+  const canPostComments =
+    commentsEnabled &&
+    canActInSpace(space) &&
+    scene.navigation.permissions?.has("write_content") === true;
+  const recordHref = spaceFileHref(webBase, scene, file.id) ?? "";
+  const commentsRecord = useRecordComments({
+    enabled: commentsEnabled,
+    webBase,
+    namespaceId,
+    spaceId: scene.spaceId,
+    space,
+    viewerId: reader,
+    recordKind: "file",
+    recordRef: file.id,
+    recordId: viewStateKey("file", namespaceId, scene.spaceId, file.id),
+    recordLabel: t("web.files.fileView.commentRecordLabel", {
+      title: `\u2068${file.title}\u2069`,
+    }),
+    recordHref,
+    currentVersion: file.version,
+    readAt,
+    timeZone,
+    offline,
+    canWriteContent:
+      scene.navigation.permissions?.has("write_content") === true,
+  });
+
   const filesHref = spaceFilesHref(webBase, scene);
   const allFilesHref = filesHref;
   const tasksHref = sceneRouteHref(webBase, scene, "tasks");
-  const recordHref = spaceFileHref(webBase, scene, file.id) ?? "";
   const taskHref = file.task
     ? sceneRouteHref(webBase, scene, "task", file.task.key)
     : undefined;
@@ -857,7 +889,17 @@ function FileDetailView({
           compare: currentPair,
         }}
         files={fileRecords}
-        permissions={{ restore: mayRestore, review: canReview }}
+        permissions={{
+          restore: mayRestore,
+          review: canReview,
+          comment: commentsEnabled,
+          postComment: canPostComments,
+        }}
+        fileComments={
+          commentsRecord
+            ? { fileId: file.id, record: commentsRecord }
+            : undefined
+        }
         link={linkCard}
         mayReportLink={Boolean(file.link) && !space.closed}
         showVersions={!file.link}

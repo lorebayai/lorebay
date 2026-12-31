@@ -147,7 +147,17 @@ impl Server {
             "access_token": tokens["access_token"],
             "refresh_token": tokens["refresh_token"],
             "expires_at": expires_at,
+            "limits_fetched_at": now,
         });
+        if let Some(limits) = discovery.get("limits").filter(|limits| limits.is_object()) {
+            sign_in["limits"] = json!({
+                "step": limits["step"],
+                "write_replay": limits["write_replay"],
+                "request_timeout": limits["request_timeout"],
+                "hook": {"refresh_every": limits["hook"]["refresh_every"]},
+                "texts": {"title": limits["texts"]["title"], "name": limits["texts"]["name"]},
+            });
+        }
         if let Some(advertised) = discovery["commands"]
             .as_array()
             .filter(|commands| !commands.is_empty())

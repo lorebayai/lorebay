@@ -11,13 +11,14 @@ use tokio::time::{Instant, sleep, timeout, timeout_at};
 use typed_builder::TypedBuilder;
 use url::{Url, form_urlencoded};
 
+use crate::cli_env::CliEnv;
 use crate::commands::api_path;
 use crate::constants::{
     CLI_CANCELLED, CLI_CONNECTION, CLI_SIGN_IN_SURFACE, CLI_USAGE, CLIENT_ID_FIELD, CODE,
     DEFAULT_DEVICE_NAME, DETAIL, DEVICE_CODE, DEVICE_NAME_FIELD, EXIT_CODE, FAILURE_EXIT,
     FEATURE_UNSUPPORTED, GRANT_TYPE, NAMESPACES, OAUTH_SURFACE, RESOURCE,
 };
-use crate::credentials::{Bases, CliSignIn, Store};
+use crate::credentials::{Bases, CliSignIn, Store, now};
 use crate::error::{Failure, Result};
 use crate::http::{
     CLIENT_ID, Discovery, Http, Metadata, Tokens, decode, decode_body, invalid_response,
@@ -37,24 +38,17 @@ pub(crate) async fn login(
         Some(server) => server,
         None => last_or_asked_server(store)?,
     };
-    let http = Http::new()?;
+    let (http, discovery) = discover_login(store, &address).await?;
+    let limits = discovery.resolved_limits();
     let Discovery {
         bases,
         surfaces,
         commands,
+        limits: raw_limits,
         ..
-    } = http.discover(&address).await?;
-    if [CLI_SIGN_IN_SURFACE, OAUTH_SURFACE]
-        .iter()
-        .any(|required| !surfaces.iter().any(|surface| surface == required))
-    {
-        return Err(Failure::local(
-            FEATURE_UNSUPPORTED,
-            "This Lorebay server doesn't support `login`.",
-        ));
-    }
+    } = discovery;
     let metadata = http.metadata(&bases).await?;
-    let device_name = current_device_name();
+    let device_name = current_device_name(limits.device_name_max_chars);
     let started = Instant::now();
     let request = start(&http, &metadata, device_name.as_deref()).await?;
     on_bases(&bases, &request.verification_uri)?;
@@ -89,7 +83,9 @@ pub(crate) async fn login(
     let mut sign_in = sign_in_from_tokens(bases, surfaces, metadata.token_endpoint, tokens)?;
     sign_in.commands = commands;
     sign_in.device = Some(device_name.unwrap_or_else(|| DEFAULT_DEVICE_NAME.to_owned()));
-    save_named(store, &http, sign_in, end_limit).await
+    sign_in.limits = raw_limits;
+    sign_in.limits_fetched_at = Some(now());
+    save_named(store, &http, sign_in, (end_limit, limits.request_timeout)).await
 }
 
 /// Reads the namespace and the signed-in person's record in it, which a server without
@@ -108,8 +104,23 @@ pub(crate) async fn read_named(
     Ok((record, person))
 }
 
-pub(crate) fn current_device_name() -> Option<String> {
-    device_name_from_host(whoami::hostname().ok().as_deref())
+pub(crate) fn current_device_name(max_chars: usize) -> Option<String> {
+    device_name_from_host(whoami::hostname().ok().as_deref(), max_chars)
+}
+
+async fn discover_login(store: &Store, address: &str) -> Result<(Http, Discovery)> {
+    let discovery = Http::default_for(store.env)?.discover(address).await?;
+    if [CLI_SIGN_IN_SURFACE, OAUTH_SURFACE]
+        .iter()
+        .any(|required| !discovery.surfaces.iter().any(|surface| surface == required))
+    {
+        return Err(Failure::local(
+            FEATURE_UNSUPPORTED,
+            "This Lorebay server doesn't support `login`.",
+        ));
+    }
+    let http = Http::for_discovery(store.env, &discovery)?;
+    Ok((http, discovery))
 }
 
 pub(crate) fn show_code(uri: &str, complete: &str, code: &str) -> Result<()> {
@@ -129,7 +140,6 @@ const MAX_END_SIGN_IN_SECONDS: u64 = 60;
 const DEFAULT_INTERVAL_SECONDS: u64 = 5;
 const END_SIGN_IN_TIMEOUT_ENV: &str = "LOREBAY_END_SIGN_IN_TIMEOUT_SECONDS";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-const DEVICE_NAME_MAX_CHARS: usize = 100;
 const SLOW_DOWN: &str = "slow_down";
 const SLOW_DOWN_INCREMENT: Duration = Duration::from_secs(5);
 
@@ -194,7 +204,7 @@ async fn start(http: &Http, metadata: &Metadata, name: Option<&str>) -> Result<D
     Ok(request)
 }
 
-fn device_name_from_host(raw: Option<&str>) -> Option<String> {
+fn device_name_from_host(raw: Option<&str>, max_chars: usize) -> Option<String> {
     let trimmed = raw?.trim();
     if trimmed.is_empty()
         || trimmed
@@ -203,8 +213,9 @@ fn device_name_from_host(raw: Option<&str>) -> Option<String> {
     {
         return None;
     }
-    let bounded: String = trimmed.chars().take(DEVICE_NAME_MAX_CHARS).collect();
-    Some(bounded.trim_end().to_owned())
+    let bounded: String = trimmed.chars().take(max_chars).collect();
+    let result = bounded.trim_end();
+    (!result.is_empty()).then(|| result.to_owned())
 }
 
 async fn poll(
@@ -294,12 +305,16 @@ async fn save_named(
     store: &Store,
     http: &Http,
     sign_in: CliSignIn,
-    end_limit: Duration,
+    (end_limit, request_timeout): (Duration, Duration),
 ) -> Result<Outcome> {
     let unsaved = sign_in.clone();
     match name_and_save(store, http, sign_in).await {
         Ok((mut outcome, replaced)) => {
-            let ending = Ending::builder().replaced(replaced).limit(end_limit);
+            let ending = Ending::builder()
+                .replaced(replaced)
+                .limit(end_limit)
+                .env(store.env)
+                .request_timeout(request_timeout);
             outcome.ending = Some(AfterOutput::EndSignIns(ending.build()));
             Ok(outcome)
         }
@@ -362,11 +377,13 @@ fn end_sign_in_limit() -> Result<Duration> {
 pub(crate) struct Ending {
     replaced: Vec<CliSignIn>,
     limit: Duration,
+    env: CliEnv,
+    request_timeout: Duration,
 }
 
 impl Ending {
     pub(crate) async fn run(self) -> Result<()> {
-        let http = Http::new()?;
+        let http = Http::with_timeout(self.env, self.request_timeout)?;
         let mut all_ended = true;
         for earlier in self.replaced {
             all_ended &= http.end_dropped(earlier, self.limit).await;

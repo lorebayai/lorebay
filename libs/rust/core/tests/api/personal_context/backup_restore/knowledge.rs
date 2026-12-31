@@ -601,7 +601,7 @@ async fn backup_restore_version_erasure_erases_pre_approval_proposal() {
         let upload = attach_using_streams(f, &f.streams, editor, (&entry.key, 1)).await;
         let at = FileAt {
             space: SPACE,
-            file: &upload.file.id,
+            file: &upload.file.as_ref().unwrap().id,
         };
         let FileDetailBody::Live(detail) = read_space_file_detail(&f.state, &f.person, at, None)
             .await

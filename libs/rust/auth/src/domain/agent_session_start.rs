@@ -5,9 +5,9 @@ use lorebay_core::{
     ConsumedDeparture, DeliveryAgentSource, DeliveryMode, DeliveryRequest, Page, PageOptions,
     Person, SessionDelivery, SessionNamespace, SessionStart, Space, TOLD_ARRIVALS_LIMIT, and_list,
     deliver_session, person_by_id, read_agent_session_start_spaces, read_agent_session_start_tasks,
-    read_agent_waiting, resolve_space, session_namespace,
+    read_agent_waiting, resolve_space, session_language_instruction, session_namespace,
 };
-use lorebay_messages::message;
+use lorebay_messages::{Locale, message};
 use lorebay_types::{Reference, is_id_shaped};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -227,7 +227,8 @@ pub async fn check_session_start(
     };
     connection.agent = Some(selected.clone());
     let selected_caller = VerifiedCaller::Agent(connection.clone()).library_caller();
-    let (sponsor, namespace, _) = read_sponsor_and_target(state, &selected_caller, None).await?;
+    let (sponsor, namespace, _, locale) =
+        read_sponsor_and_target(state, &selected_caller, None).await?;
     let admissions =
         lorebay_core::read_agent_admissions(&state.library, &selected_caller, &selected.id).await?;
     let spaces =
@@ -256,6 +257,7 @@ pub async fn check_session_start(
     let mut answer = json!({
         "agent": selected,
         "namespace": namespace,
+        "language": locale.as_str(),
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": {
             "connection": connection.agent_sign_in_id,
@@ -432,7 +434,8 @@ async fn named_start(
         .into_iter()
         .filter(|row| row.state == "pending")
         .collect();
-    let (sponsor, namespace, target_space) = read_sponsor_and_target(state, &caller, space).await?;
+    let (sponsor, namespace, target_space, locale) =
+        read_sponsor_and_target(state, &caller, space).await?;
     if let Some(target) = target_space {
         if let Some(admission) = pending.iter().find(|row| row.space_id == target.id) {
             return Ok(pending_start_response(from_ref(admission)));
@@ -453,7 +456,7 @@ async fn named_start(
     }
     let binding = json!({"connection":connection.agent_sign_in_id,"session":session.unwrap_or(&connection.agent_sign_in_id),"agent":agent.id});
     if without_active_memberships {
-        let parts = (&agent, &sponsor, &namespace, &binding);
+        let parts = (&agent, &sponsor, &namespace, &binding, locale);
         return no_space_start_response(state, &caller, parts, (generic, lost_space)).await;
     }
     if spaces.items.len() == 1
@@ -468,7 +471,7 @@ async fn named_start(
     active_start_without_part5(
         state,
         &caller,
-        (&agent, &sponsor, &namespace, &binding),
+        (&agent, &sponsor, &namespace, &binding, locale),
         (&spaces, &pending, generic),
     )
     .await
@@ -492,7 +495,13 @@ fn run_space(
 async fn no_space_start_response(
     state: &AuthState,
     caller: &Caller,
-    (agent, sponsor, namespace, binding): (&AgentIdentity, &Person, &SessionNamespace, &Value),
+    (agent, sponsor, namespace, binding, locale): (
+        &AgentIdentity,
+        &Person,
+        &SessionNamespace,
+        &Value,
+        Locale,
+    ),
     (generic, lost_space): (bool, bool),
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
@@ -502,10 +511,12 @@ async fn no_space_start_response(
     Ok(json!({
         "agent": agent,
         "namespace": namespace,
+        "language": locale.as_str(),
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": binding,
         "waiting_count": waiting.elsewhere,
         "next_step": next_step,
+        "text": session_language_instruction(&sponsor.name, locale),
     }))
 }
 
@@ -569,7 +580,13 @@ fn hand_out_sent_back(answer: &mut Value, caller: &Caller, named: &[Uuid]) {
 async fn active_start_without_part5(
     state: &AuthState,
     caller: &Caller,
-    (agent, sponsor, namespace, binding): (&AgentIdentity, &Person, &SessionNamespace, &Value),
+    (agent, sponsor, namespace, binding, locale): (
+        &AgentIdentity,
+        &Person,
+        &SessionNamespace,
+        &Value,
+        Locale,
+    ),
     (spaces, pending, generic): (&Page<Space>, &[AgentAdmission], bool),
 ) -> Result<Value, NamedAgentError> {
     let waiting = read_agent_waiting(&state.library, caller, generic).await?;
@@ -585,6 +602,7 @@ async fn active_start_without_part5(
     let mut response = json!({
         "agent": agent,
         "namespace": namespace,
+        "language": locale.as_str(),
         "sponsor": {"id": sponsor.id, "name": sponsor.name},
         "binding": binding,
         "spaces": spaces.items,
@@ -593,24 +611,32 @@ async fn active_start_without_part5(
         "more": part2.more,
         "waiting": waiting,
     });
-    if spaces.items.len() > 1 {
-        let names = spaces
-            .items
-            .iter()
-            .map(|space| space.name.clone())
-            .collect::<Vec<_>>();
-        let prompt = format!(
-            "{} works in {}; ask {} which one this session is for.",
-            agent.name,
-            and_list(&names),
-            sponsor.name
-        );
-        response["text"] = json!(compose_session_text(&part2.text, Some(&prompt)));
-    } else if !part2.text.is_empty() {
-        response["text"] = json!(part2.text);
-    }
+    let language = session_language_instruction(&sponsor.name, locale);
+    let prompt =
+        (spaces.items.len() > 1).then(|| choose_session_space(agent, sponsor, &spaces.items));
+    response["text"] = json!(
+        [
+            part2.text.as_str(),
+            prompt.as_deref().unwrap_or_default(),
+            &language
+        ]
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+    );
     hand_out_sent_back(&mut response, caller, &part2.sent_back_arrivals);
     Ok(response)
+}
+
+fn choose_session_space(agent: &AgentIdentity, sponsor: &Person, spaces: &[Space]) -> String {
+    let names: Vec<_> = spaces.iter().map(|space| space.name.clone()).collect();
+    format!(
+        "{} works in {}; ask {} which one this session is for.",
+        agent.name,
+        and_list(&names),
+        sponsor.name
+    )
 }
 
 async fn read_sponsor_and_target(
@@ -622,14 +648,16 @@ async fn read_sponsor_and_target(
         Person,
         SessionNamespace,
         Option<lorebay_core::SpaceReference>,
+        Locale,
     ),
     NamedAgentError,
 > {
+    let locale = state.library.person_locale(caller).await?;
     let transaction = state.database.connection().begin().await?;
     let sponsor = person_by_id(&transaction, &caller.tenant_id, caller.person_id())
         .await?
         .ok_or(NamedAgentError::NotFound)?;
-    let namespace = session_namespace(&transaction, caller).await?;
+    let namespace = session_namespace(&transaction, caller, locale).await?;
     let target_space = match space {
         Some(target) => {
             let target = resolve_space(&transaction, caller, target).await?;
@@ -647,7 +675,7 @@ async fn read_sponsor_and_target(
         None => None,
     };
     transaction.commit().await?;
-    Ok((sponsor, namespace, target_space))
+    Ok((sponsor, namespace, target_space, locale))
 }
 
 fn pending_start_response(pending: &[lorebay_core::AgentAdmission]) -> Value {
@@ -659,15 +687,6 @@ fn pending_start_response(pending: &[lorebay_core::AgentAdmission]) -> Value {
             .join("\n"),
         "joins": pending,
     })
-}
-
-fn compose_session_text(part2: &str, tail: Option<&str>) -> String {
-    match (part2.is_empty(), tail.filter(|text| !text.is_empty())) {
-        (true, None) => String::new(),
-        (false, None) => part2.to_owned(),
-        (true, Some(tail)) => tail.to_owned(),
-        (false, Some(tail)) => format!("{part2}\n\n{tail}"),
-    }
 }
 
 /// The largest page, as these reads need every space.
@@ -862,11 +881,13 @@ pub(super) async fn attach_org_start(
     let mut caller = VerifiedCaller::Agent(connection).library_caller();
     caller.agent_session_key = session.map(str::to_owned);
     lorebay_core::record_agent_call(&state.library, &caller).await?;
-    let (sponsor, namespace, _) = read_sponsor_and_target(state, &caller, None).await?;
+    let (sponsor, namespace, _, locale) = read_sponsor_and_target(state, &caller, None).await?;
     let waiting = read_agent_waiting(&state.library, &caller, true).await?;
     attach_org_space_state(state, &caller, answer).await?;
     answer.waiting_count = Some(waiting.elsewhere);
     answer.namespace = Some(namespace);
+    answer.language = Some(locale.as_str().to_owned());
+    answer.text = Some(session_language_instruction(&sponsor.name, locale).into());
     answer.sponsor = Some(lorebay_core::SessionSponsor {
         id: sponsor.id,
         name: sponsor.name,

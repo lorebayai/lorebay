@@ -75,6 +75,7 @@ export type RuleStepUpHears =
   | null;
 
 export type StepUpShared = {
+  hasReusableProof: boolean;
   token: string;
   namespaceId: string;
   namespaceSlug: string;

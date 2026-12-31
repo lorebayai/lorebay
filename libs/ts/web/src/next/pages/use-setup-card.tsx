@@ -21,6 +21,9 @@ import {
 } from "react";
 import { useTranslations } from "#translator";
 
+import { joinPromptTool } from "../../api/space-settings";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
+import { joinToolCatalog, joinToolLabel } from "./join-tools";
 import type { SpaceLayoutAnswer } from "../../api/layouts";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
@@ -41,7 +44,7 @@ function LiveToastMessage({ render }: { render: (t: Translate) => ReactNode }) {
   return render(t);
 }
 
-/** The Overview's Get started card, with the connect steps and messages that outlive it. */
+/** The Overview's first steps, with the connect steps and messages that outlive it. */
 export function useSetupCard(
   {
     layout,
@@ -58,6 +61,8 @@ export function useSetupCard(
   phone: boolean,
 ) {
   const t = useTranslations();
+  const offline = useContext(FrameOfflineRetry) !== null;
+  const restoreFocus = useRef(false);
   const longToastDuration = useContext(LongToastDuration);
   const [toaster] = useState(() =>
     createToaster({ duration: longToastDuration }),
@@ -114,10 +119,6 @@ export function useSetupCard(
     [longToastDuration, t, toaster],
   );
 
-  function reread() {
-    if (!left.current) refresh();
-  }
-
   async function write(forEveryone: boolean, hidden: boolean) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -156,6 +157,7 @@ export function useSetupCard(
       return;
     }
     // A read may have landed during the write, so the answer stands over the newest one.
+    restoreFocus.current = !hidden && Boolean(result.value);
     setWritten({ over: latest.current, card: result.value });
     refresh();
     // A Viewer's write answers no card.
@@ -253,13 +255,25 @@ export function useSetupCard(
     error: shown.error,
     retryLabel: shown.retryLabel,
     onRetry: shown.onRetry,
-    onConnect: () => {
+    tools: joinToolCatalog.map(({ code }) => ({
+      id: code,
+      label: joinToolLabel(code, t),
+    })),
+    onSelectTool: (id) => {
+      const tool = joinPromptTool.safeParse(id);
+      if (!tool.success || offline) return;
       opener.current = document.activeElement;
-      open("connect", shown.target.id);
+      open("connect", shown.target.id, tool.data);
       setStepsOpen(true);
     },
     onHide: () => void write(false, true),
     hiding: writing,
+    menuRef: (node) => {
+      if (node && restoreFocus.current) {
+        restoreFocus.current = false;
+        node.focus({ preventScroll: true });
+      }
+    },
   };
 
   // The steps don't hang on the card, so they stay open after it goes.
@@ -271,7 +285,7 @@ export function useSetupCard(
           onConnect: join?.onConnect ?? (() => undefined),
           namespace: namespaceName,
           phone,
-          offline: false,
+          offline,
           released: navigation.released,
           navigation,
           onClose: () => {
@@ -311,5 +325,5 @@ export function useSetupCard(
     </>
   );
 
-  return { setup, dismiss: () => void write(true, true), say, reread, aside };
+  return { setup, dismiss: () => void write(true, true), say, aside };
 }

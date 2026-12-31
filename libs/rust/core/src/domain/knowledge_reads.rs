@@ -1,4 +1,5 @@
-use std::collections::{BTreeSet, HashMap};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use chrono::{Duration, NaiveDate};
 use sea_orm::{DatabaseTransaction, Set};
@@ -7,11 +8,13 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::KnowledgeError;
+use super::key::{KeyKind, format_key};
+use super::knowledge::readable_entries;
 use super::request_decide::live_database_now;
 use super::space_access::{READ_ROLES, check_space};
 use super::stored::{require_stored_id, stored_time};
-use crate::entity::space_knowledge_read as read;
-use crate::repository::{KnowledgeReadRepository, ReadKey, TaskRepository};
+use crate::entity::{space_knowledge as entry, space_knowledge_read as read};
+use crate::repository::{KnowledgeReadRepository, KnowledgeRepository, ReadKey, TaskRepository};
 use crate::{CallTarget, Caller, LibraryState, OperationAccess, Write, WriteOperation};
 
 /// Agent reads summary for one Knowledge entry over the configured reads window.
@@ -21,6 +24,79 @@ pub struct AgentReadsSummary {
     pub reads: u64,
     pub tasks: u64,
     pub days: u32,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeDayReads {
+    pub day: NaiveDate,
+    pub reads: u64,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeEntryReads {
+    pub id: String,
+    pub key: String,
+    pub path: String,
+    pub daily: Vec<KnowledgeDayReads>,
+}
+
+#[derive(Clone, Debug, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KnowledgeReads {
+    pub days: u32,
+    pub first_day: NaiveDate,
+    pub last_day: NaiveDate,
+    pub entries: Vec<KnowledgeEntryReads>,
+}
+
+/// Returns live, readable entries' agent reads per UTC day; agents are refused.
+pub async fn read_knowledge_reads(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<KnowledgeReads, KnowledgeError> {
+    state
+        .run_read(
+            caller,
+            "get_knowledge_reads",
+            CallTarget::Space(space),
+            async |handle| {
+                let access =
+                    check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
+                caller.person()?;
+                let tx = handle.transaction();
+                let today = live_database_now(tx).await?.date_naive();
+                let days = state.settings().core.knowledge_agent_reads_days.get();
+                let cutoff = window_start_day(today, days);
+                let rows = KnowledgeReadRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .agent_daily_reads_in_space(access.space.tenant_id, access.space.id, cutoff)
+                    .await?;
+                let mut result = KnowledgeReads {
+                    days,
+                    first_day: cutoff,
+                    last_day: today,
+                    entries: Vec::new(),
+                };
+                if rows.is_empty() {
+                    return Ok(result);
+                }
+                let ids: HashSet<_> = rows.iter().map(|(id, _, _)| *id).collect();
+                let mut live = KnowledgeRepository::builder()
+                    .connection(tx)
+                    .build()
+                    .live_in_space(access.space.tenant_id, access.space.id)
+                    .await?;
+                live.retain(|entry| ids.contains(&entry.id));
+                let readable = readable_entries(state, tx, Some(caller), live).await?;
+                result.entries = daily_entry_reads(readable, rows);
+                Ok(result)
+            },
+        )
+        .await
 }
 
 /// Returns the inclusive first UTC day of an `N`-day window ending on `today_utc`.
@@ -84,6 +160,37 @@ pub async fn record_knowledge_reads(
     if let Err(error) = try_record_reads(state, caller, space_id, &unique).await {
         tracing::warn!(%error, %space_id, "failed to record Knowledge reads");
     }
+}
+
+fn daily_entry_reads(
+    readable: Vec<entry::Model>,
+    rows: Vec<(Uuid, NaiveDate, u64)>,
+) -> Vec<KnowledgeEntryReads> {
+    let mut daily = HashMap::<_, Vec<_>>::new();
+    for (id, day, reads) in rows {
+        daily
+            .entry(id)
+            .or_default()
+            .push(KnowledgeDayReads { day, reads });
+    }
+    let mut entries: Vec<_> = readable
+        .into_iter()
+        .filter_map(|entry| {
+            Some(KnowledgeEntryReads {
+                id: entry.id.to_string(),
+                key: format_key(KeyKind::Knowledge, entry.number),
+                path: entry.path,
+                daily: daily.remove(&entry.id)?,
+            })
+        })
+        .collect();
+    entries.sort_by_cached_key(|entry| {
+        (
+            Reverse(entry.daily.iter().map(|day| day.reads).sum::<u64>()),
+            entry.path.clone(),
+        )
+    });
+    entries
 }
 
 async fn try_record_reads(

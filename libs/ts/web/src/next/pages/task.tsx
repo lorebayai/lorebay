@@ -421,7 +421,7 @@ export async function TaskRoute({
         offerTaker={offerTaker?.kind}
         offerConnect={
           offerTaker?.kind === "connect" && (
-            <Messages areas={["web.connectAi"]}>
+            <Messages areas={["web.connectAi", "ui.spaces"]}>
               <TaskOfferConnect
                 data={offerTaker.data}
                 webBase={host.bases.web}
@@ -448,7 +448,8 @@ export default withAreas(
     "web.fileAttribution",
     "ui.diffView",
     "ui.files",
-    "knowledge",
+    "web.knowledge",
+    "ui.knowledgeParts",
     "web.focusedRequest",
     "web.requestReview",
     "requests",

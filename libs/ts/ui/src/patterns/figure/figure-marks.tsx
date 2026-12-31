@@ -232,7 +232,12 @@ export function FigureMarks({
       attributeFilter: ["data-figure-label", "data-figure-detail"],
     });
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) dismiss();
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        !event.defaultPrevented
+      )
+        dismiss();
     };
     host.ownerDocument.addEventListener("keydown", onEscape);
     return () => {
@@ -278,7 +283,7 @@ export function FigureMarks({
       if (!event.currentTarget.contains(event.relatedTarget)) hide();
     },
     onKeyDown(event) {
-      if (event.key === "Escape" && mark) {
+      if (event.key === "Escape" && !event.nativeEvent.isComposing && mark) {
         event.stopPropagation();
         dismiss();
       }

@@ -66,6 +66,7 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         | Command::Show { .. } => run_read_command(command, store, mode).await,
         Command::Health { .. }
         | Command::NotMe { .. }
+        | Command::Reads { .. }
         | Command::ReviewDate { .. }
         | Command::UpToDate { .. } => run_health_command(command, store, mode).await,
         command => run_entry_command(command, store).await,
@@ -97,6 +98,7 @@ async fn run_health_command(command: Command, store: &Store, mode: OutputMode) -
             mark,
             yes,
         } => not_me::knowledge(store, (space, entry), (version, mark), (yes, mode)).await,
+        Command::Reads { space } => knowledge_health::reads(store, space.as_deref()).await,
         Command::ReviewDate {
             space,
             entry,
@@ -179,6 +181,7 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
         | Command::List { .. }
         | Command::NotMe { .. }
         | Command::Proposals(_)
+        | Command::Reads { .. }
         | Command::ReviewDate { .. }
         | Command::Rules { .. }
         | Command::Show { .. }
@@ -302,7 +305,7 @@ async fn versioned_request(
     (operation, mut body): (&str, Value),
 ) -> Result<Outcome> {
     let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
     let result = async {
         let target = match write.target(store).await? {
@@ -484,7 +487,7 @@ async fn request(
     body: Option<&Value>,
     digest: Option<&str>,
 ) -> Result<Outcome> {
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized_input(&space.session, (method, &path), body, digest)
         .await?;
     Ok(entry_outcome(body))
@@ -640,7 +643,7 @@ async fn approve_proposal(
     let path = space.path(&["knowledge", "proposals", &key, "approve"])?;
     let (mut body, digest) = content::approval_edit(changes)?;
     body["hash"] = json!(hash);
-    let response = Http::new()?
+    let response = Http::for_session(&space.session)?
         .authorized_input(
             &space.session,
             (Method::POST, &path),

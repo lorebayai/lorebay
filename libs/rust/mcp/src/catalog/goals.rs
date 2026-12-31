@@ -117,7 +117,7 @@ pub(super) fn get_goal() -> (ToolName, Tool) {
 pub(super) fn pursue_goal() -> (ToolName, Tool) {
     tool(
         ToolName::PursueGoal,
-        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, bearings, and say, a handover read-back instruction when taking over with a plan, or null.",
+        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, outline, bearings, and say, a handover read-back instruction when taking over with a plan, or null.",
         json!({"goal_id":{"type":"string"}}),
         &["goal_id"],
         false,

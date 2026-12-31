@@ -10,10 +10,6 @@
   min-block-size: var(--get-started-failed-height);
 }
 
-.hide[data-size="sm"] {
-  --button-height: var(--get-started-hide-height);
-}
-
 .optional,
 .substeps {
   display: grid;
@@ -162,8 +158,4 @@ details[open] > .go .chevron {
 
 :global(:root[data-motion="reduce"]) .undoToast::after {
   animation: none;
-}
-
-.homeHide {
-  justify-self: start;
 }

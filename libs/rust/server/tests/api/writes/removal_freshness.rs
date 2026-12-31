@@ -239,6 +239,7 @@ async fn host_kind_approval_takes_fresh_sign_in_and_replays_its_key() {
 async fn setup() -> RemovalFixture {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
+    fixture.config.sign_in.fresh_for = Some("0s".into());
     let policy = Arc::new(FreshRemovalPolicy);
     let kind = Arc::new(FreshHostKind::default());
     let (send, receive) = oneshot::channel();

@@ -60,7 +60,6 @@ import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
-import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { FrameOfflineRetry } from "../../../shell/offline-retry";
 import { Pagination } from "@lorebay/ui/pagination";
 import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
@@ -248,8 +247,13 @@ export interface HomePageViewProps {
   hostWidget?: Readonly<Record<string, ReactNode>>;
   setupCardLine?: ReactNode;
   homeEmpty?: ReactNode;
-  /** In place of the page's own next step: of Get started, once the person has a space. */
+  /** The connection offer shown alongside other Home content. */
   emptyCard?: ReactNode;
+  firstSteps?: (props: {
+    title: ReactNode;
+    description: ReactNode;
+    phone: boolean;
+  }) => ReactNode;
   /** The Host's banner, such as a waiting invitation, above the page's content. */
   inboxBanner?: ReactNode;
   /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */
@@ -316,7 +320,7 @@ function PagedRows<T>({
 
 const connectSlot = "connect-ai";
 
-/** Puts the card where Get started stands, below what waits on the person. */
+/** Puts the card where First steps stands, below what waits on the person. */
 function withConnectCard(
   items: readonly LayoutItem[],
   waits: boolean,
@@ -633,7 +637,6 @@ function useEditFocus(editing: boolean) {
 export { SaveRefused };
 
 export function HomePageView(props: HomePageViewProps) {
-  const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
   useEditFocus(Boolean(props.edit));
@@ -669,12 +672,6 @@ export function HomePageView(props: HomePageViewProps) {
       props.onOpenAddress ?? suppliedNavigation.onNavigate ?? frame?.onNavigate,
   };
   if (!routeIsVisible(navigation, "home")) return null;
-  const startEdit =
-    mode === "ready" &&
-    (props.state ?? "ready") === "ready" &&
-    props.canEdit &&
-    !props.edit &&
-    startEditing;
   function content(compact: boolean) {
     return (
       <HomePageContent
@@ -700,14 +697,6 @@ export function HomePageView(props: HomePageViewProps) {
               released={navigation.released}
               restrictedTo={navigation.restrictedTo}
               breadcrumb={undefined}
-              title={
-                mode === "unknown" || mode === "no-access" ? undefined : (
-                  <div className={css.shellTitle}>
-                    <span>{t("web.home.view.title")}</span>
-                    {startEdit && <EditLayoutButton onStartEdit={startEdit} />}
-                  </div>
-                )
-              }
               onNavigate={navigation.onNavigate ?? frame.onNavigate}
               phoneWorkspaceFooter={
                 mode === "personal" ? undefined : frame.phoneWorkspaceFooter
@@ -726,7 +715,6 @@ export function HomePageView(props: HomePageViewProps) {
 }
 
 function HomePageContent({
-  embedded,
   spaceWidgets,
   frame,
   navigation,
@@ -789,6 +777,7 @@ function HomePageContent({
   setupCardLine,
   homeEmpty,
   emptyCard,
+  firstSteps,
   inboxBanner,
   hasBanner,
   offered,
@@ -805,8 +794,8 @@ function HomePageContent({
   const widgetCatalog = catalog(t);
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
-  const frameOffline = Boolean(useContext(FrameOfflineRetry));
-  const offline = mode === "offline" || frameOffline;
+  const frameOfflineRetry = useContext(FrameOfflineRetry);
+  const offline = mode === "offline" || Boolean(frameOfflineRetry);
   const loading = mode === "loading" || state === "loading";
   const failed = state === "failed";
   const unavailable = mode === "unknown" || mode === "no-access";
@@ -1175,7 +1164,7 @@ function HomePageContent({
   const spaceName = (id?: string) =>
     spaceFor(id)?.name ?? id ?? t("web.home.view.yourSpace");
   const visibleSpaceIds = spaces.map(({ id }) => id);
-  const sentence = homeSentence(t, {
+  const sentence = homeSentence({
     name: firstName,
     loading,
     noSpace,
@@ -1743,16 +1732,6 @@ function HomePageContent({
         agentsHref={agentsHref}
         namespaceHref={namespaceHref}
         setupCardLine={setupCardLine}
-        onHide={
-          ready && onLayoutChange
-            ? () => {
-                writeLayout((current) => ({
-                  ...current,
-                  items: current.items.filter((entry) => entry.id !== item.id),
-                }));
-              }
-            : undefined
-        }
       />
     );
 
@@ -1846,6 +1825,19 @@ function HomePageContent({
               : undefined
           }
           loading={!left && availability === "loading"}
+          phone={phone}
+          onHide={
+            kind === "start" && ready && !activeEdit && onLayoutChange
+              ? () => {
+                  writeLayout((current) => ({
+                    ...current,
+                    items: current.items.filter(
+                      (entry) => entry.id !== item.id,
+                    ),
+                  }));
+                }
+              : undefined
+          }
           onClear={
             actionsUnavailable ||
             !ready ||
@@ -2576,16 +2568,23 @@ function HomePageContent({
       );
     });
   });
-  const missingMandatoryRead =
-    (widgetStates?.waiting?.state === "failed" &&
-      !renderItems.some(({ kind }) => kind === "waiting")) ||
-    (widgetStates?.agents?.state === "failed" &&
-      !renderItems.some(({ kind }) => kind === "agents"));
+  const failedMandatory = (["waiting", "agents"] as const).filter(
+    (kind) =>
+      widgetStates?.[kind]?.state === "failed" &&
+      !renderItems.some((item) => item.kind === kind),
+  );
   const mandatoryReadNotice =
-    missingMandatoryRead && onRefresh ? (
+    failedMandatory.length && (onRetryWidget || onRefresh) ? (
       <Notice tone="danger" role="alert">
         <span>{t("web.home.view.loadFailedLine")}</span>
-        <Button variant="ghost" size="sm" onClick={onRefresh}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            if (onRetryWidget) failedMandatory.forEach(onRetryWidget);
+            else onRefresh?.();
+          }}
+        >
           {t("web.home.view.tryAgain")}
         </Button>
       </Notice>
@@ -2620,6 +2619,67 @@ function HomePageContent({
       </div>
     ) : undefined;
 
+  const setupPage = firstSteps?.({
+    title: t.rich("web.home.sentence.welcome", {
+      name: firstName,
+      person: (chunks) => <bdi>{chunks}</bdi>,
+    }),
+    description: phone
+      ? t("web.home.sentence.firstStepsPhone")
+      : t("web.home.sentence.firstSteps"),
+    phone,
+  });
+  const soloSetup =
+    filled(setupPage) &&
+    !viewer &&
+    !editing &&
+    !hadWaiting &&
+    !hasBanner &&
+    !filled(inboxBanner) &&
+    !filled(homeEmpty) &&
+    !saveNotice &&
+    !mandatoryReadNotice &&
+    goals.length === 0 &&
+    roster.length === 0 &&
+    recentChanges.length === 0 &&
+    (noSpace ||
+      (ready &&
+        !loading &&
+        renderItems.every(
+          ({ id, kind }) =>
+            kind === "start" ||
+            ((kind === "goals" || kind === "agents") &&
+              !leftItems?.has(id) &&
+              reading(kind, null).state === "ready"),
+        )));
+  const layoutMenu = ready &&
+    !noSpace &&
+    canEdit &&
+    !editing &&
+    onStartEdit && (
+      <Menu presentation={phone ? "sheet" : undefined}>
+        <MenuTrigger
+          render={
+            <IconButton
+              icon={Ellipsis}
+              label={t("web.home.view.homeMenu")}
+              size="touch"
+              data-home-edit-start=""
+            />
+          }
+        />
+        <MenuContent align="end" aria-label={t("web.home.view.homeMenu")}>
+          <MenuItem
+            onSelect={() => {
+              onStartEdit(null);
+            }}
+          >
+            {t("web.home.view.editLayout")}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    );
+
   return (
     <>
       <div
@@ -2646,9 +2706,25 @@ function HomePageContent({
             webBase={base}
             homeEmpty={homeEmpty}
             emptyCard={emptyCard}
+            firstSteps={setupPage}
             inboxBanner={inboxBanner}
             hasBanner={hasBanner}
           />
+        ) : soloSetup ? (
+          <>
+            {layoutMenu &&
+              (phoneHeaderMenu ? (
+                <PhoneHeaderEnd>{layoutMenu}</PhoneHeaderEnd>
+              ) : (
+                <div className={css.setupMenu}>{layoutMenu}</div>
+              ))}
+            {offline && (
+              <div className={css.setupOffline}>
+                <OfflineNotice onRetry={onRefresh} />
+              </div>
+            )}
+            <div className={css.firstSteps}>{setupPage}</div>
+          </>
         ) : failed ? (
           <>
             <PageHeader title={t("web.home.view.title")} />
@@ -2688,51 +2764,22 @@ function HomePageContent({
                     {renderHomeSentence(t, sentence, navigation.onNavigate)}
                   </span>
                 </h1>
-                {(!frame || embedded) &&
-                  !phoneHeaderMenu &&
+                {!phoneHeaderMenu &&
                   ready &&
                   canEdit &&
                   !activeEdit &&
                   onStartEdit && <EditLayoutButton onStartEdit={onStartEdit} />}
-                {phoneHeaderMenu &&
-                  ready &&
-                  canEdit &&
-                  !activeEdit &&
-                  onStartEdit && (
-                    <PhoneHeaderEnd>
-                      <Menu presentation="sheet">
-                        <MenuTrigger
-                          render={
-                            <IconButton
-                              icon={Ellipsis}
-                              label={t("web.home.view.homeMenu")}
-                              size="touch"
-                              data-home-edit-start=""
-                            />
-                          }
-                        />
-                        <MenuContent aria-label={t("web.home.view.homeMenu")}>
-                          <MenuItem
-                            onSelect={() => {
-                              onStartEdit(null);
-                            }}
-                          >
-                            {t("web.home.view.editLayout")}
-                          </MenuItem>
-                        </MenuContent>
-                      </Menu>
-                    </PhoneHeaderEnd>
-                  )}
+                {phoneHeaderMenu && layoutMenu && (
+                  <PhoneHeaderEnd>{layoutMenu}</PhoneHeaderEnd>
+                )}
                 {!phone && editing && renderLayoutList(false)}
               </header>
             )}
 
             {!activeEdit && saveNotice}
             {!activeEdit && mandatoryReadNotice}
-            {offline ? (
-              <OfflineNotice onRetry={onRefresh} />
-            ) : (
-              state !== "stale" && <FrameOfflineNotice />
+            {offline && (
+              <OfflineNotice onRetry={frameOfflineRetry ?? onRefresh} />
             )}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>

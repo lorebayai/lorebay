@@ -217,7 +217,7 @@ export function FaceTabTask({
   const formatAnswerLabel =
     answerLabel ??
     (({ by, choice }: FaceTabAnswer) =>
-      t("ui.requests.faceTab.answeredOnWeb", { by, choice }));
+      t("ui.compositions.faceTab.answeredOnWeb", { by, choice }));
   const answered = answer !== undefined;
   const [settling, setSettling] = useState(false);
   const wasAnswered = useRef(answered);

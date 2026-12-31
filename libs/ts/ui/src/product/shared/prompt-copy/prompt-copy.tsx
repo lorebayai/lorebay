@@ -115,18 +115,18 @@ export function PromptCopy({
   }
 
   const bdi = (value: React.ReactNode) => <bdi>{value}</bdi>;
-  let label: React.ReactNode = t.rich("ui.shared.promptCopy.copyFor", {
+  let label: React.ReactNode = t.rich("ui.compositions.promptCopy.copyFor", {
     agent: agentName,
     v: bdi,
   });
-  if (expired) label = t("ui.shared.promptCopy.renew");
-  else if (copied) label = t("ui.shared.promptCopy.copied");
+  if (expired) label = t("ui.compositions.promptCopy.renew");
+  else if (copied) label = t("ui.compositions.promptCopy.copied");
   else if (feedback?.kind === "copy-again")
-    label = t("ui.shared.promptCopy.copyAgain");
+    label = t("ui.compositions.promptCopy.copyAgain");
 
   const instruction = expired
-    ? t("ui.shared.promptCopy.expired")
-    : t.rich("ui.shared.promptCopy.pasteHint", {
+    ? t("ui.compositions.promptCopy.expired")
+    : t.rich("ui.compositions.promptCopy.pasteHint", {
         agent: agentName,
         task: taskKey,
         v: bdi,
@@ -147,13 +147,13 @@ export function PromptCopy({
       </Button>
       <p className={styles.instruction} role="status">
         {feedback?.kind === "copied" || feedback?.kind === "copy-again"
-          ? t.rich("ui.shared.promptCopy.copiedHint", {
+          ? t.rich("ui.compositions.promptCopy.copiedHint", {
               agent: agentName,
               strong: (chunks) => <strong>{chunks}</strong>,
               v: (value) => <bdi>{value}</bdi>,
             })
           : feedback?.kind === "refused"
-            ? t.rich("ui.shared.promptCopy.refusedHint", {
+            ? t.rich("ui.compositions.promptCopy.refusedHint", {
                 shortcut: feedback.shortcut,
                 agent: agentName,
                 strong: (chunks) => <strong>{chunks}</strong>,

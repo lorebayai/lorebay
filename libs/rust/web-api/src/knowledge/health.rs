@@ -2,7 +2,8 @@ use axum::Json;
 use axum::extract::State;
 use lorebay_core::{
     AgentReadsSummary, KnowledgeFlag, KnowledgeHealth, KnowledgeHealthCounts,
-    KnowledgeHealthFilters, KnowledgeHealthFolder, KnowledgeHealthItem, read_knowledge_health,
+    KnowledgeHealthFilters, KnowledgeHealthFolder, KnowledgeHealthItem, KnowledgeReads,
+    read_knowledge_health, read_knowledge_reads,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_problem::ProblemDocument;
@@ -25,6 +26,58 @@ use crate::times::api_time;
 pub(crate) struct KnowledgeHealthQuery {
     flag: Option<String>,
     folder: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeDayReadsResponse {
+    day: String,
+    reads: u64,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeEntryReadsResponse {
+    id: String,
+    key: String,
+    path: String,
+    daily: Vec<KnowledgeDayReadsResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct KnowledgeReadsResponse {
+    days: u32,
+    first_day: String,
+    last_day: String,
+    entries: Vec<KnowledgeEntryReadsResponse>,
+}
+
+impl From<KnowledgeReads> for KnowledgeReadsResponse {
+    fn from(reads: KnowledgeReads) -> Self {
+        Self {
+            days: reads.days,
+            first_day: reads.first_day.to_string(),
+            last_day: reads.last_day.to_string(),
+            entries: reads
+                .entries
+                .into_iter()
+                .map(|entry| KnowledgeEntryReadsResponse {
+                    id: entry.id,
+                    key: entry.key,
+                    path: entry.path,
+                    daily: entry
+                        .daily
+                        .into_iter()
+                        .map(|day| KnowledgeDayReadsResponse {
+                            day: day.day.to_string(),
+                            reads: day.reads,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -238,4 +291,36 @@ pub(crate) async fn health<S: WebApiState>(
     let result =
         read_knowledge_health(state.library(), &caller, &path.space, filters, options).await?;
     Ok(Json(result.try_into()?))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/namespaces/{namespace}/spaces/{space}/knowledge/health/reads",
+    operation_id = "get_knowledge_reads",
+    params(
+        ("namespace" = String, Path, description = "The namespace's slug or ID"),
+        ("space" = String, Path, description = "The space's slug or ID"),
+    ),
+    responses(
+        (status = 200, body = KnowledgeReadsResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; agent_sign_in.ended; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; access.role_not_allowed; agent.no_space; agent.declined; agent.disconnected; agent.join_waiting; space.sponsor_removed; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 405, description = "validation.method_not_allowed", body = ProblemDocument, content_type = "application/problem+json", headers(("Allow" = String, description = "GET, HEAD"))),
+        (status = 409, description = "A refusal's own code, for a conflict", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; agent.not_named", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
+    )
+)]
+pub(crate) async fn reads<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+) -> Result<Json<KnowledgeReadsResponse>, ApiProblem> {
+    let result = read_knowledge_reads(state.library(), &caller, &path.space).await?;
+    Ok(Json(result.into()))
 }
