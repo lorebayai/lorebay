@@ -2,7 +2,6 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import { Card } from "@lorebay/ui/card";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import {
   Dialog,
@@ -38,7 +37,7 @@ export type ConnectTool = {
   label: string;
 };
 
-/** The first card of a person whose AI isn't connected yet. */
+/** The checklist for connecting a tool and joining a space. */
 export function ConnectAiCard({
   organization,
   tools,
@@ -334,17 +333,6 @@ export function ConnectAiFailed({
         {t("web.connectAi.status.tryAgain")}
       </Button>
     </div>
-  );
-}
-
-/** The next step in place of the card, once a tool is connected. */
-export function ConnectedNextCard(
-  props: Parameters<typeof ConnectedNextStep>[0],
-) {
-  return (
-    <Card className={styles.card}>
-      <ConnectedNextStep {...props} />
-    </Card>
   );
 }
 

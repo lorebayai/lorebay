@@ -17,7 +17,7 @@ import {
   AgentsAtWork,
   ConnectAiCard,
   ConnectAiSteps,
-  ConnectedNextCard,
+  type ConnectedNextStep,
 } from "../../../agents/connect-ai/connect-ai";
 import { ConnectMessage } from "../../../agents/join-prompt/connect-message";
 import {
@@ -116,59 +116,50 @@ function Empty({ state, phone }: { state: State; phone: boolean }) {
   if (state === "several-agents")
     return <AgentsAtWork title={title} href={routePath("my_agents")} />;
   const ways = { phone, tools, onChoose: () => undefined };
-  if (state === "claude-code-connected")
-    return (
-      <ConnectedNextCard
-        {...ways}
-        tool="claude-code"
-        label="Claude Code"
-        message={firstSpace.message("Claude Code")}
-        plugin={
-          dismissed
-            ? undefined
-            : {
-                request: pluginRequest,
-                onDismiss: () => {
-                  setDismissed(true);
-                },
-              }
-        }
-      />
-    );
-  if (state === "codex-connected" || state === "invited-connected")
-    return (
-      <ConnectedNextCard
-        {...ways}
-        tool="codex"
-        label="Codex"
-        message={firstSpace.message("Codex")}
-        secondary={state === "invited-connected"}
-      />
-    );
-  if (state === "antigravity-connected")
-    return (
-      <ConnectedNextCard {...ways} tool="antigravity" label="Antigravity" />
-    );
-  if (state === "other-connected")
-    return (
-      <ConnectedNextCard
-        {...ways}
-        tool="claude-app"
-        label="Claude"
-        prompt={firstSpace.prompt}
-      />
-    );
+  let next: Parameters<typeof ConnectedNextStep>[0] | undefined;
+  if (state === "claude-code-connected") {
+    next = {
+      ...ways,
+      tool: "claude-code",
+      label: "Claude Code",
+      message: firstSpace.message("Claude Code"),
+      plugin: dismissed
+        ? undefined
+        : {
+            request: pluginRequest,
+            onDismiss: () => {
+              setDismissed(true);
+            },
+          },
+    };
+  } else if (state === "codex-connected" || state === "invited-connected") {
+    next = {
+      ...ways,
+      tool: "codex",
+      label: "Codex",
+      message: firstSpace.message("Codex"),
+      secondary: state === "invited-connected",
+    };
+  } else if (state === "antigravity-connected") {
+    next = { ...ways, tool: "antigravity", label: "Antigravity" };
+  } else if (state === "other-connected") {
+    next = {
+      ...ways,
+      tool: "claude-app",
+      label: "Claude",
+      prompt: firstSpace.prompt,
+    };
+  }
   return (
     <>
       <ConnectAiCard
         solo={!state.startsWith("invited")}
         prompt={firstSpace.prompt}
         organization={state === "organization" ? world.org.name : undefined}
-        tools={tools}
-        phone={phone}
+        {...ways}
         address={state === "organization" ? organizationAddress : agentServer}
-        onChoose={() => undefined}
         line={<SlotPlaceholder name="inboxEmpty" layout="block" />}
+        next={next}
       />
       {chosen && (
         <ConnectAiSteps
