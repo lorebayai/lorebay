@@ -3,11 +3,12 @@ use std::fmt::{self, Debug, Formatter};
 use anyhow::{Context, Result, ensure};
 use lorebay_auth::{
     EraseOperatorRecordInput, OperatorAct, erase_operator_record, finish_record_erase_notice,
-    operator_act_recipients, previous_record_erase, record_erase_mail_recipients,
+    operator_act_recipients, previous_record_erase, record_erase_acts_for_target,
+    record_erase_mail_recipients,
 };
 use lorebay_core::{
     LibraryState, OperatorRecord, pending_record_field_acts, preview_record_field,
-    resolve_operator_record,
+    resolve_operator_record, resolve_operator_record_for_resume,
 };
 use lorebay_database::{Database, begin_read};
 use lorebay_messages::{Catalogs, Value as MessageValue, message};
@@ -23,6 +24,7 @@ use lorebay_types::Clock;
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 use url::Url;
+use uuid::Uuid;
 
 use super::{OperatorLimits, validate_text};
 use crate::messages;
@@ -63,51 +65,45 @@ pub(crate) fn validate_record_args(limits: OperatorLimits, cmd: &RecordEraseComm
     Ok(())
 }
 
+enum EraseTarget {
+    Live {
+        record: OperatorRecord,
+        previous: Option<OperatorAct>,
+    },
+    ResumeDeleted {
+        record: Option<OperatorRecord>,
+        act: OperatorAct,
+        target_id: Uuid,
+    },
+}
+
 pub(crate) async fn erase_record(
     deps: RecordEraseDeps<'_>,
     cmd: RecordEraseCommand,
 ) -> Result<String> {
     let tx = begin_read(deps.database.connection()).await?;
-    let record = resolve_operator_record(&tx, &cmd.record).await?;
-    let previous = previous_act(&deps, &tx, &record, &cmd.field).await?;
-    let mut preview = format!(
-        "record={} key={} kind={} space={} field={}",
-        record.public_id, record.key, record.kind, record.space_id, cmd.field
-    );
-    if let Some(act) = &previous {
-        preview.push_str(&format!(" previous_act={}", act.id));
-    }
-    if deps.blobs.capabilities().erasure_journal.is_none() {
-        preview.push_str("\nAn older backup brings this text back on restore.");
-    }
+    let target = resolve_target(&deps, &tx, &cmd).await?;
+    let preview = preview_text(&deps, &target, &cmd.field);
     let Some(confirm) = &cmd.confirm else {
-        preview_record_field(&tx, &record, &cmd.field).await?;
+        if let EraseTarget::Live { record, .. } = &target {
+            preview_record_field(&tx, record, &cmd.field).await?;
+        }
         tx.commit().await?;
         return Ok(preview);
     };
-    ensure!(
-        *confirm == record.public_id
-            || (cmd.record == record.db_id.to_string() && *confirm == cmd.record),
-        "--confirm must equal the preview's record ID"
-    );
+    check_confirm(&target, &cmd.record, confirm)?;
     tx.commit().await?;
-    let resumed = resume(&deps, previous).await?;
-    let is_resumed = resumed.is_some();
-    let act = if let Some(act) = resumed {
-        act
-    } else {
-        erase_operator_record(
-            deps.database,
-            deps.library,
-            EraseOperatorRecordInput {
-                record,
-                field: cmd.field,
-                by_name: cmd.by.trim().into(),
-                reason: cmd.reason.trim().into(),
-                now: deps.clock.now(),
-            },
-        )
-        .await?
+    let (act, is_resumed) = match target {
+        EraseTarget::Live { record, previous } => match resume(&deps, previous).await? {
+            Some(act) => (act, true),
+            None => (run_erase(&deps, record, cmd).await?, false),
+        },
+        EraseTarget::ResumeDeleted { act, .. } => (
+            resume(&deps, Some(act))
+                .await?
+                .context("erasure act has nothing left to resume")?,
+            true,
+        ),
     };
     let mut lines = vec![
         preview,
@@ -119,6 +115,147 @@ pub(crate) async fn erase_record(
     ];
     send_notices(&deps, &act, &mut lines).await?;
     Ok(lines.join("\n"))
+}
+
+async fn resolve_target(
+    deps: &RecordEraseDeps<'_>,
+    tx: &DatabaseTransaction,
+    cmd: &RecordEraseCommand,
+) -> Result<EraseTarget> {
+    let err = match resolve_operator_record(tx, &cmd.record).await {
+        Ok(record) => {
+            let previous = previous_act(deps, tx, &record, &cmd.field).await?;
+            return Ok(EraseTarget::Live { record, previous });
+        }
+        Err(err) => err,
+    };
+    if let Some(record) = resolve_operator_record_for_resume(tx, &cmd.record).await?
+        && let Some(act) = find_unfinished_act(deps, tx, record.db_id, &cmd.field).await?
+    {
+        return Ok(EraseTarget::ResumeDeleted {
+            target_id: record.db_id,
+            record: Some(record),
+            act,
+        });
+    }
+    if let Ok(target_id) = Uuid::parse_str(&cmd.record)
+        && target_id.to_string() == cmd.record
+        && let Some(act) = find_unfinished_act(deps, tx, target_id, &cmd.field).await?
+    {
+        return Ok(EraseTarget::ResumeDeleted {
+            record: None,
+            act,
+            target_id,
+        });
+    }
+    Err(err)
+}
+
+async fn find_unfinished_act(
+    deps: &RecordEraseDeps<'_>,
+    tx: &DatabaseTransaction,
+    target_id: Uuid,
+    field: &str,
+) -> Result<Option<OperatorAct>> {
+    let journal = deps.blobs.capabilities().erasure_journal.is_some();
+    for (act, has_pending) in record_erase_acts_for_target(tx, target_id, field).await? {
+        if has_pending {
+            return Ok(Some(act));
+        }
+        if journal && let Some(tenant_id) = act.tenant_id {
+            let entry = unjournaled_entry_for_scope(
+                tx,
+                tenant_id,
+                Scope {
+                    kind: ScopeKind::Record,
+                    id: act.id,
+                },
+                ErasureCause::Removal,
+            )
+            .await?;
+            if entry.is_some() {
+                return Ok(Some(act));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn preview_text(deps: &RecordEraseDeps<'_>, target: &EraseTarget, field: &str) -> String {
+    let (mut preview, previous) = match target {
+        EraseTarget::Live { record, previous } => (
+            format!(
+                "record={} key={} kind={} space={} field={}",
+                record.public_id, record.key, record.kind, record.space_id, field
+            ),
+            previous.as_ref(),
+        ),
+        EraseTarget::ResumeDeleted {
+            record: Some(record),
+            act,
+            ..
+        } => (
+            format!(
+                "record={} key={} kind={} space={} field={}",
+                record.public_id, record.key, record.kind, record.space_id, field
+            ),
+            Some(act),
+        ),
+        EraseTarget::ResumeDeleted {
+            record: None,
+            act,
+            target_id,
+        } => {
+            let kind = act.target_kind.as_deref().unwrap_or("record");
+            (
+                format!("record={target_id} key=- kind={kind} space=- field={field}"),
+                Some(act),
+            )
+        }
+    };
+    if let Some(act) = previous {
+        preview.push_str(&format!(" previous_act={}", act.id));
+    }
+    if deps.blobs.capabilities().erasure_journal.is_none() {
+        preview.push_str("\nAn older backup brings this text back on restore.");
+    }
+    preview
+}
+
+fn check_confirm(target: &EraseTarget, raw: &str, confirm: &str) -> Result<()> {
+    let valid = match target {
+        EraseTarget::Live { record, .. }
+        | EraseTarget::ResumeDeleted {
+            record: Some(record),
+            ..
+        } => confirm == record.public_id || (raw == record.db_id.to_string() && confirm == raw),
+        EraseTarget::ResumeDeleted {
+            record: None,
+            target_id,
+            ..
+        } => confirm == target_id.to_string(),
+    };
+    ensure!(valid, "--confirm must equal the preview's record ID");
+    Ok(())
+}
+
+async fn run_erase(
+    deps: &RecordEraseDeps<'_>,
+    record: OperatorRecord,
+    cmd: RecordEraseCommand,
+) -> Result<OperatorAct> {
+    erase_operator_record(
+        deps.database,
+        deps.library,
+        EraseOperatorRecordInput {
+            record,
+            field: cmd.field,
+            by_name: cmd.by.trim().into(),
+            reason: cmd.reason.trim().into(),
+            now: deps.clock.now(),
+        },
+    )
+    .await
 }
 
 async fn previous_act(

@@ -30,6 +30,35 @@ pub async fn resolve_operator_record(
     db: &impl ConnectionTrait,
     target: &str,
 ) -> Result<OperatorRecord> {
+    let (record, task) = resolve_record_parts(db, target).await?;
+    ensure!(
+        SpaceRepository::builder()
+            .connection(db)
+            .build()
+            .live_by_id(&task.space_id.to_string())
+            .await?
+            .is_some(),
+        "record not found"
+    );
+    require_live_tenant(db, &task.tenant_id.to_string()).await?;
+    Ok(record)
+}
+
+/// Resolves a record target even when its space or tenant is deleted, for resuming a pending act.
+pub async fn resolve_operator_record_for_resume(
+    db: &impl ConnectionTrait,
+    target: &str,
+) -> Result<Option<OperatorRecord>> {
+    match resolve_record_parts(db, target).await {
+        Ok((record, _)) => Ok(Some(record)),
+        Err(_) => Ok(None),
+    }
+}
+
+async fn resolve_record_parts(
+    db: &impl ConnectionTrait,
+    target: &str,
+) -> Result<(OperatorRecord, task::Model)> {
     let (kind, id, parent) = if decode_task_id(target).is_some() {
         let task = TaskRepository::builder()
             .connection(db)
@@ -49,17 +78,7 @@ pub async fn resolve_operator_record(
         .one(db)
         .await?
         .context("record not found")?;
-    ensure!(
-        SpaceRepository::builder()
-            .connection(db)
-            .build()
-            .live_by_id(&task.space_id.to_string())
-            .await?
-            .is_some(),
-        "record not found"
-    );
-    require_live_tenant(db, &task.tenant_id.to_string()).await?;
-    Ok(OperatorRecord {
+    let record = OperatorRecord {
         kind: kind.into(),
         db_id: id,
         public_id: if kind == "task" {
@@ -71,7 +90,8 @@ pub async fn resolve_operator_record(
         space_id: task.space_id,
         outermost_id: parent,
         key: format!("T-{}", task.number),
-    })
+    };
+    Ok((record, task))
 }
 
 async fn resolve_uuid(db: &impl ConnectionTrait, id: Uuid) -> Result<(&'static str, Uuid, Uuid)> {

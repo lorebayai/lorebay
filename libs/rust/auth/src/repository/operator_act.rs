@@ -320,6 +320,7 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
             .or(Expr::exists(pending));
         let priority = Expr::case(unfinished, 0).finally(1);
         Entity::find()
+            .filter(Column::Command.eq(OperatorCommand::RecordErase.to_value()))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::TargetId.eq(target))
             .filter(Column::Field.eq(field))
@@ -327,6 +328,21 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
             .order_by_desc(Column::CreatedAt)
             .order_by_desc(Column::Id)
             .one(self.connection)
+            .await
+    }
+
+    pub async fn record_erase_acts_for_target(
+        &self,
+        target: Uuid,
+        field: &str,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::Command.eq(OperatorCommand::RecordErase.to_value()))
+            .filter(Column::TargetId.eq(target))
+            .filter(Column::Field.eq(field))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
             .await
     }
 

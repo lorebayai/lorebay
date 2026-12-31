@@ -440,6 +440,103 @@ async fn operator_erase_notifies_owners_and_writer_once() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn operator_erase_resumes_pending_notices_after_target_deletion() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let t = Test::new(&["alice", "bob"], Some(&stub)).await?;
+    let (agent, space) = agent_in_space((t.public, t.internal), &t.alice, "Team").await?;
+    let task = tool(
+        t.public,
+        &agent,
+        "start_task",
+        json!({"space_id":space,"title":"Secret words"}),
+    )
+    .await?;
+    let id = task["task_id"].as_str().context("task")?;
+    let cp = json_call(
+        t.public,
+        (
+            "POST",
+            &format!("/api/v1/namespaces/team/spaces/team/tasks/{id}/checkpoints"),
+        ),
+        &agent,
+        json!({"headline":"Step","body":"Secret checkpoint body"}),
+        201,
+    )
+    .await;
+    let cp_id = cp["checkpoint"]["id"].as_str().context("checkpoint")?;
+    seed_pending_erase(&t, cp_id, "body").await?;
+    let caller = session_caller(&t.auth, &t.alice, "team").await?;
+    t.auth
+        .library
+        .run_write(async |w| {
+            delete_task(
+                w,
+                &caller,
+                TaskTarget {
+                    path_space: Some("team"),
+                    task_id: id,
+                },
+            )
+            .await
+        })
+        .await?;
+    let cp_preview = t.cli(cp_id, "body", None).await?;
+    assert!(cp_preview.contains("previous_act="), "{cp_preview}");
+    let cp_resumed = t.cli(cp_id, "body", Some(cp_id)).await?;
+    assert!(cp_resumed.contains("resumed"), "{cp_resumed}");
+
+    let task2 = tool(
+        t.public,
+        &agent,
+        "start_task",
+        json!({"space_id":space,"title":"Space delete words"}),
+    )
+    .await?;
+    let id2 = task2["task_id"].as_str().context("task2")?;
+    seed_pending_erase(&t, id2, "title").await?;
+    t.api(
+        ("POST", "/v1/namespaces/team/spaces/team/archive"),
+        json!({"confirm":true}),
+        200,
+    )
+    .await;
+    t.api(
+        ("DELETE", "/v1/namespaces/team/spaces/team"),
+        json!({"confirm":true,"name":"Team"}),
+        200,
+    )
+    .await;
+    let resumed2 = t.cli(id2, "title", Some(id2)).await?;
+    assert!(resumed2.contains("resumed"), "{resumed2}");
+
+    let mails: Vec<_> = stub
+        .messages()
+        .into_iter()
+        .filter(|m| m.text.as_deref().is_some_and(|s| s.contains("erased text")))
+        .collect();
+    assert_eq!(mails.len(), 2, "{mails:?}");
+    t.close().await;
+    Ok(())
+}
+
+async fn seed_pending_erase(t: &Test, target: &str, field: &str) -> Result<()> {
+    let record = resolve_operator_record(t.auth.database.connection(), target).await?;
+    erase_operator_record(
+        &t.auth.database,
+        &t.auth.library,
+        EraseOperatorRecordInput::builder()
+            .record(record)
+            .field(field)
+            .by_name("ops")
+            .reason(REASON)
+            .now(t.auth.clock.now())
+            .build(),
+    )
+    .await?;
+    Ok(())
+}
+
 async fn seed_prior_erases(t: &Test, id: &str) -> Result<Uuid> {
     let record = resolve_operator_record(t.auth.database.connection(), id).await?;
     let mut pending = None;

@@ -53,6 +53,36 @@ pub async fn previous_record_erase(
         .map(map_act))
 }
 
+/// Durable `record_erase` acts for `target` and `field` with whether each has pending notices.
+pub async fn record_erase_acts_for_target(
+    db: &impl ConnectionTrait,
+    target: Uuid,
+    field: &str,
+) -> Result<Vec<(OperatorAct, bool)>> {
+    let acts = OperatorActRepository::builder()
+        .connection(db)
+        .build()
+        .record_erase_acts_for_target(target, field)
+        .await?;
+    let ids: Vec<_> = acts.iter().map(|act| act.id).collect();
+    let pending: HashSet<_> = OperatorActRecipientRepository::builder()
+        .connection(db)
+        .build()
+        .for_acts(&ids)
+        .await?
+        .into_iter()
+        .filter(|(_, _, state)| state == "pending")
+        .map(|(act_id, _, _)| act_id)
+        .collect();
+    Ok(acts
+        .into_iter()
+        .map(|act| {
+            let has_pending = pending.contains(&act.id);
+            (map_act(act), has_pending)
+        })
+        .collect())
+}
+
 /// Rewrites Core and commits the act, audience and private Inbox notices in the same transaction.
 pub async fn erase_operator_record(
     database: &Database,
