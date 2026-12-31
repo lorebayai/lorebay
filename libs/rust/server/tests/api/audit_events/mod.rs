@@ -68,6 +68,13 @@ async fn list_audit_events_pages_filtered_space_creations() {
         },
     )
     .await;
+    let agent_page = json_get(
+        world.internal,
+        "/v1/namespaces/team/audit-events?kind=space.created&actor=agents",
+        &world.alice,
+    )
+    .await;
+    assert!(page_target_ids(&agent_page).is_empty());
     assert_filtered_space_pages(&world, &newer, &older).await;
     world.shutdown().await;
 }
