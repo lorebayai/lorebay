@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "@lorebay/ui/person-initials";
 import { useFormats } from "@lorebay/ui/format";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import {
@@ -3100,7 +3101,7 @@ function HomePageContent({
                             agentEntry(contributors, first.askerId)?.tint ?? 1
                           ]
                         }
-                        letter={Array.from(first.who ?? first.asker)[0] ?? ""}
+                        letter={personInitials(first.who ?? first.asker, 1)}
                       />
                     ),
                     title: first.question,

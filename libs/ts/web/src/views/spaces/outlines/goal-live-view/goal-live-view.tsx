@@ -1137,7 +1137,12 @@ function LiveSurface({
   useEffect(() => {
     if (!selected || phone) return;
     const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) close();
+      if (
+        event.key === "Escape" &&
+        !event.isComposing &&
+        !event.defaultPrevented
+      )
+        close();
     };
     window.addEventListener("keydown", escape);
     return () => {

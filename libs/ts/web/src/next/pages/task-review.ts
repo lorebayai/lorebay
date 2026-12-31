@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { agentName } from "../../agent-name";
 import { formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -46,7 +47,7 @@ function age(at: string, { locale, now }: TaskClock) {
 }
 
 function firstName(name: string) {
-  return name.split(" ")[0] ?? name;
+  return personFirstName(name);
 }
 
 function nextAttemptAsk(

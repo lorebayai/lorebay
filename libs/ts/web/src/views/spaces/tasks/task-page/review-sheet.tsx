@@ -2,7 +2,7 @@
 
 import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
+import { useFormats, useScalarLimit } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
   Dialog,
@@ -200,6 +200,14 @@ export function ReviewSheetBody({
     changeValue.text.trim() || duplicateKey.trim() || checkDrafts?.length,
   );
   const locked = readOnly || staleShown || Boolean(accepted);
+  function changeReviewText(text: string) {
+    onDraftChange({ ...draft, changes: { ...changeValue, text } });
+  }
+  const { composition, limitChange } = useScalarLimit(
+    changeValue.text,
+    2_000,
+    changeReviewText,
+  );
   const picked = locked
     ? pickedState
     : (pickedState === "accepted" && !mayAccept) ||
@@ -509,6 +517,7 @@ export function ReviewSheetBody({
           )}
         {/* Tested holds check forms of its own, so the verdict form wraps only the choices; the submit joins it by id. */}
         <form
+          noValidate
           ref={formRef}
           id={formId}
           className={css.choices}
@@ -525,7 +534,7 @@ export function ReviewSheetBody({
                 className={css.phoneChangesTextarea}
                 dir="auto"
                 rows={4}
-                maxLength={2_000}
+                {...composition}
                 disabled={pending}
                 readOnly={locked}
                 aria-label={t("web.tasks.taskReview.whatShouldChange")}
@@ -533,13 +542,7 @@ export function ReviewSheetBody({
                 placeholder={t("web.tasks.taskReview.inYourOwnWords")}
                 value={changeValue.text}
                 onChange={(event) => {
-                  onDraftChange({
-                    ...draft,
-                    changes: {
-                      ...changeValue,
-                      text: event.currentTarget.value,
-                    },
-                  });
+                  changeReviewText(limitChange(event.currentTarget.value));
                 }}
               />
               {smallPhoneChanges && (
@@ -745,8 +748,9 @@ export function ReviewSheetBody({
                             {t("web.tasks.taskReview.duplicateTaskKey")}
                           </FieldLabel>
                           <Input
+                            dir="ltr"
                             id={duplicateId}
-                            required
+                            aria-required
                             disabled={pending}
                             readOnly={locked}
                             placeholder={t(

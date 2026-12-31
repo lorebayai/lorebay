@@ -1590,6 +1590,7 @@ export function EntryConfirmation({
   );
   const details = (
     <form
+      noValidate
       id={formId}
       className={css.confirmationForm}
       onClick={(event) => {
@@ -1635,6 +1636,7 @@ export function EntryConfirmation({
             })}
           </FieldLabel>
           <Input
+            dir="auto"
             aria-invalid={collision || undefined}
             aria-describedby={collision ? collisionId : undefined}
             value={path}
@@ -1741,7 +1743,11 @@ function InlineConfirmation({
       className={css.confirmation}
       aria-labelledby={id}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !event.defaultPrevented) {
+        if (
+          event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
+          !event.defaultPrevented
+        ) {
           event.stopPropagation();
           onClose?.();
         }

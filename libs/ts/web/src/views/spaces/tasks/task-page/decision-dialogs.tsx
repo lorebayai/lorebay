@@ -22,6 +22,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
+import { useScalarLimit } from "@lorebay/ui/format";
 import { ChevronDown } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
 import { Who } from "./frame";
@@ -102,6 +103,7 @@ export function CancelTaskDialog({
 }) {
   const t = useTranslations();
   const [reason, setReason] = useState("");
+  const { composition, limitChange } = useScalarLimit(reason, 2_000, setReason);
   const inputId = useId();
   const origin = useRef(
     typeof document === "undefined" ? null : document.activeElement,
@@ -171,12 +173,12 @@ export function CancelTaskDialog({
           <Textarea
             id={inputId}
             rows={3}
-            maxLength={2000}
-            required
+            {...composition}
+            aria-required
             readOnly={pending || readOnly}
             value={reason}
             onChange={(event) => {
-              setReason(event.currentTarget.value);
+              setReason(limitChange(event.currentTarget.value));
             }}
           />
         </div>
@@ -464,6 +466,7 @@ export function AskSponsorDialog({
         initialFocus="content"
       >
         <form
+          noValidate
           className={css.form}
           onSubmit={(event) => {
             event.preventDefault();
@@ -488,7 +491,7 @@ export function AskSponsorDialog({
                 id={input}
                 ref={field}
                 rows={3}
-                required
+                aria-required
                 readOnly={pending || unavailable || locked}
                 value={words}
                 onChange={(event) => {

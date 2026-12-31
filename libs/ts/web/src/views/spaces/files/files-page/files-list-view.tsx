@@ -343,6 +343,7 @@ function SearchForm({
   );
   return (
     <form
+      noValidate
       className={css.searchWrap}
       data-section-search=""
       onFocus={() => {

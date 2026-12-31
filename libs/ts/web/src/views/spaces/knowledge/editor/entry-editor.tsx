@@ -1,7 +1,13 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { foldLetters, useFormats } from "@lorebay/ui/format";
+import {
+  clipToScalars,
+  foldLetters,
+  preserveEdgesWithinLimit,
+  scalarLength,
+  useFormats,
+} from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -69,62 +75,6 @@ import css from "./entry-editor.module.css";
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
 const summaryMaxLength = 120;
 const summaryWarnLength = 100;
-const graphemeSegmenter = new Intl.Segmenter(undefined, {
-  granularity: "grapheme",
-});
-
-function scalarLength(value: string) {
-  return Array.from(value).length;
-}
-
-function clipToScalars(text: string, limit: number) {
-  if (limit <= 0) return "";
-  let used = 0;
-  let clipped = "";
-  for (const { segment } of graphemeSegmenter.segment(text)) {
-    const size = scalarLength(segment);
-    if (used + size > limit) break;
-    clipped += segment;
-    used += size;
-  }
-  return clipped;
-}
-
-function preserveEdgesWithinLimit(prev: string, next: string, limit: number) {
-  const nextScalars = Array.from(next);
-  const prevScalars = Array.from(prev);
-  if (nextScalars.length <= limit || nextScalars.length < prevScalars.length) {
-    return next;
-  }
-  let prefix = 0;
-  while (
-    prefix < prevScalars.length &&
-    prefix < nextScalars.length &&
-    prevScalars[prefix] === nextScalars[prefix]
-  ) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < prevScalars.length - prefix &&
-    suffix < nextScalars.length - prefix &&
-    prevScalars[prevScalars.length - 1 - suffix] ===
-      nextScalars[nextScalars.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  const remaining = limit - prefix - suffix;
-  if (remaining <= 0) return prev;
-  const inserted = nextScalars
-    .slice(prefix, nextScalars.length - suffix)
-    .join("");
-  return (
-    nextScalars.slice(0, prefix).join("") +
-    clipToScalars(inserted, remaining) +
-    nextScalars.slice(nextScalars.length - suffix).join("")
-  );
-}
-
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
 }
@@ -598,7 +548,7 @@ export function EntryEditor({
         data-draft-title=""
         rows={1}
         maxRows={6}
-        required
+        aria-required
         value={draft.name}
         placeholder={t("web.library.editor.titlePlaceholder")}
         onChange={(event) => {
@@ -859,6 +809,7 @@ export function EntryEditor({
 
   return (
     <form
+      noValidate
       id={formId}
       className={css.editor}
       onPasteCapture={(event) => {
@@ -1020,7 +971,7 @@ export function EntryEditor({
             data-draft-summary=""
             rows={1}
             maxRows={5}
-            required
+            aria-required
             value={draft.summary}
             placeholder={t("web.library.editor.summaryPlaceholder")}
             onCompositionStart={() => {
@@ -1110,6 +1061,7 @@ export function EntryEditor({
             <label className={css.editField}>
               {t("web.library.editor.newFolderName")}
               <Input
+                dir="auto"
                 ref={newFolderInput}
                 value={newFolder}
                 onChange={(event) => {

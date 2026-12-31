@@ -258,6 +258,7 @@ function FocusedReasonFields({
             )}
           </FieldLabel>
           <Input
+            dir={form.duplicateKind === "task" ? "ltr" : "auto"}
             aria-describedby={countId}
             required
             disabled={disabled}

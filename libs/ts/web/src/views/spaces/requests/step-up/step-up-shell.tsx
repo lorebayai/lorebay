@@ -3,7 +3,7 @@ import { useTranslations } from "#translator";
 import { DialogFooter } from "@lorebay/ui/dialog";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { refusalText } from "../../../../shell/action-result";
 import { OfflineNotice } from "../../../../shell/state-view";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
@@ -312,24 +312,52 @@ export function StepUpRefusal({
   );
 }
 
-export function StepUpPassword({
-  value,
-  label,
-  onChange,
+export function StepUpConfirmationForm({
+  className,
+  password,
+  onConfirm,
+  children,
 }: {
-  value: string;
-  label?: string;
-  onChange: (value: string) => void;
+  className: string;
+  password?: {
+    value: string;
+    label?: string;
+    onChange: (value: string) => void;
+  };
+  onConfirm: () => void;
+  children: ReactNode;
 }) {
   const t = useTranslations();
+  const [passwordMissing, setPasswordMissing] = useState(false);
   return (
-    <AccountPasswordField
-      label={label ?? t("web.stepUp.passwordLabel")}
-      required
-      autoComplete="current-password"
-      value={value}
-      onChange={onChange}
-    />
+    <form
+      className={className}
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (password && !password.value) {
+          setPasswordMissing(true);
+          const field = event.currentTarget.elements.namedItem("password");
+          if (field instanceof HTMLInputElement) field.focus();
+          return;
+        }
+        onConfirm();
+      }}
+    >
+      {password && (
+        <AccountPasswordField
+          label={password.label ?? t("web.stepUp.passwordLabel")}
+          autoComplete="current-password"
+          value={password.value}
+          error={passwordMissing ? t("web.stepUp.passwordMissing") : undefined}
+          onChange={(value) => {
+            setPasswordMissing(false);
+            password.onChange(value);
+          }}
+        />
+      )}
+      {children}
+    </form>
   );
 }
 type FocusTarget = {

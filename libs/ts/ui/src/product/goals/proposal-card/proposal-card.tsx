@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import {
   mergeProps,
@@ -317,7 +318,7 @@ function Redline({ proposal }: { proposal: ProposalRedline }) {
       </p>
       <p className={styles.meta}>
         {t.rich("ui.goalCards.proposalCard.decider", {
-          decider: proposal.decider.trim().split(/\s+/u)[0] ?? "",
+          decider: personFirstName(proposal.decider),
           v: (chunks) => <bdi>{chunks}</bdi>,
         })}
       </p>
@@ -354,6 +355,7 @@ function ProposalForm(props: FormProps) {
 
   return (
     <form
+      noValidate
       className={styles.form}
       onSubmit={(event) => {
         event.preventDefault();
@@ -377,6 +379,7 @@ function ProposalForm(props: FormProps) {
           <Field name="deadline">
             <FieldLabel>{t("ui.goalCards.proposalCard.deadline")}</FieldLabel>
             <Input
+              dir="ltr"
               data-proposal-focus="editor"
               className={styles.mono}
               value={deadline}
@@ -385,7 +388,7 @@ function ProposalForm(props: FormProps) {
           </Field>
           <Field name="check">
             <FieldLabel>{proposal.change.check.key}</FieldLabel>
-            <Input value={check} onValueChange={setCheck} />
+            <Input dir="auto" value={check} onValueChange={setCheck} />
           </Field>
         </div>
       ) : (

@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "@lorebay/ui/person-initials";
 import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
 
 import { useTranslations } from "#translator";
@@ -433,7 +434,10 @@ function KnowledgeReview({
           id={proposal.id}
           actor={{
             name: proposal.agent,
-            initial: Array.from(proposal.bareAgentName ?? proposal.agent)[0],
+            initial: personInitials(
+              proposal.bareAgentName ?? proposal.agent,
+              1,
+            ),
             type: proposal.person ? "person" : "agent",
           }}
           kind="Review"

@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import { agentName } from "../../agent-name";
 import type { AvatarStackPerson } from "@lorebay/ui/avatar";
 import { formats as readerFormats } from "@lorebay/ui/format";
@@ -782,7 +783,7 @@ function faces(
       id: person.id,
       name: person.name,
       // One letter: a second one is clipped where the faces overlap.
-      initials: initials(person.name).charAt(0).toUpperCase(),
+      initials: personInitials(person.name, 1),
       detail: people.some(
         (other) => other.id !== person.id && other.name === person.name,
       )

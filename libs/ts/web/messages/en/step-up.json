@@ -10,6 +10,7 @@
   "offline": "Reconnect to decide on this request.",
   "openedFromLabel": "Opened from",
   "passwordLabel": "Password",
+  "passwordMissing": "Enter your password.",
   "recordedRefreshFailed": "Your decision was recorded, but this page couldn’t refresh. Reload to see the latest state.",
   "refreshUnavailable": "Couldn’t refresh this request. Reload to check the latest state.",
   "reload": "Reload",

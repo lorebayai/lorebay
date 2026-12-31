@@ -146,6 +146,7 @@ export function DeletionStepUpView({
             <Field>
               <FieldLabel>{confirmation.confirmationLabel}</FieldLabel>
               <Input
+                dir="auto"
                 value={typed}
                 onValueChange={setTyped}
                 inputMode={confirmation.inputMode}

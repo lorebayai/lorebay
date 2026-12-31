@@ -40,7 +40,7 @@ import {
   SheetActions,
   StepUpShell,
   StepUpRefusal,
-  StepUpPassword,
+  StepUpConfirmationForm,
   useRequestFactRows,
   useStepUpCardFocus,
 } from "./step-up-shell";
@@ -446,10 +446,20 @@ export function RuleStepUpView({
                 />
               </div>
             ) : card.mode === "confirming" && canConfirm ? (
-              <form
+              <StepUpConfirmationForm
                 className={ruleCss.confirmForm}
-                onSubmit={(event) => {
-                  event.preventDefault();
+                password={
+                  card.needsPassword
+                    ? {
+                        value: card.password,
+                        label: t("web.requestStepUp.dialog.yourPassword"),
+                        onChange: (value) => {
+                          onPasswordChange(change.id, value);
+                        },
+                      }
+                    : undefined
+                }
+                onConfirm={() => {
                   if (disabled) return;
                   if (!isTextRead(readKey)) {
                     showRest(readKey);
@@ -462,15 +472,6 @@ export function RuleStepUpView({
                   onApprove(change);
                 }}
               >
-                {card.needsPassword && (
-                  <StepUpPassword
-                    label={t("web.requestStepUp.dialog.yourPassword")}
-                    value={card.password}
-                    onChange={(value) => {
-                      onPasswordChange(change.id, value);
-                    }}
-                  />
-                )}
                 <SheetActions>
                   <ReadFirstButton
                     textKey={readKey}
@@ -501,7 +502,7 @@ export function RuleStepUpView({
                     {t("web.stepUp.back")}
                   </Button>
                 </SheetActions>
-              </form>
+              </StepUpConfirmationForm>
             ) : (
               <SheetActions>
                 {canConfirm && (

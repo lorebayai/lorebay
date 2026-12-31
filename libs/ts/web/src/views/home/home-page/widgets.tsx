@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { followRouteLink } from "../../../shell/route-navigation";
@@ -338,7 +339,7 @@ function AgentFace({
       <Tile
         size={compact ? "xs" : "sm"}
         tone={widgetTint[actor?.tint ?? 1]}
-        letter={Array.from(bareName)[0] ?? ""}
+        letter={personInitials(bareName, 1)}
       />
       <span>
         {asks

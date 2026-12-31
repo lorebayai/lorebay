@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName, personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import {
   mergeProps,
@@ -236,7 +237,7 @@ export function AnswerOptions({
   const name = typeof asker === "string" ? asker : asker?.name;
   const bareName =
     typeof asker === "string" ? asker : (asker?.bareName ?? name);
-  const shortName = (bareName ?? name ?? "").trim().split(/\s+/u)[0] || name;
+  const shortName = personFirstName(bareName ?? name ?? "") || name;
   const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);
   const harness =
     typeof asker === "string"
@@ -538,7 +539,7 @@ export function AnswerOptions({
                   <Tile
                     size="xs"
                     className={styles.recommendsTile}
-                    letter={Array.from(shortName)[0] ?? ""}
+                    letter={personInitials(shortName, 1)}
                     tone={tones[tint]}
                   />
                   {harness && (
@@ -681,6 +682,7 @@ export function AnswerOptions({
       const stackedOwn = variant === "stacked" && Boolean(option.own);
       content = (
         <form
+          noValidate
           className={styles.editor}
           data-own-editor={stackedOwn || undefined}
           data-enter={keyboard === false || undefined}
@@ -711,11 +713,12 @@ export function AnswerOptions({
                   editorKeys(event, option);
                 }}
                 rows={3}
-                required
+                aria-required
               />
             </label>
           ) : (
             <Input
+              dir="auto"
               className={styles.input}
               data-answer-editor=""
               aria-label={editor.placeholder}
@@ -790,7 +793,7 @@ export function AnswerOptions({
                 <Tile
                   size="xs"
                   className={styles.recommendsTile}
-                  letter={Array.from(shortName)[0] ?? ""}
+                  letter={personInitials(shortName, 1)}
                   tone={tones[tint]}
                 />
                 {harness && (
@@ -890,7 +893,7 @@ export function AnswerOptions({
                             <Tile
                               size="xs"
                               className={styles.recommendsTile}
-                              letter={Array.from(shortName)[0] ?? ""}
+                              letter={personInitials(shortName, 1)}
                               tone={tones[tint]}
                             />
                             <span>

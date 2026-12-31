@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
 import { Button } from "@lorebay/ui/button";
 import { isTextRead, TextEnd } from "@lorebay/ui/read-first";
@@ -451,8 +452,7 @@ export function RequestDetail({
         </MenuContent>
       </Menu>
     ) : undefined);
-  const shortAsker =
-    (request.asker || actor.name).trim().split(/\s+/u)[0] || actor.name;
+  const shortAsker = personFirstName(request.asker || actor.name) || actor.name;
   const approvalAsker = request.askerLabel ?? request.asker;
   const isolatedApprovalAsker = `\u2068${approvalAsker}\u2069`;
   const hasPinnedQuestion = !closed && isCard && !isQuestionCard;

@@ -241,7 +241,7 @@ export function useReviewDrag({
     observer.observe(target);
     scroller.addEventListener("scroll", positionCopy, { passive: true });
     const onEscape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.isComposing) return;
       event.preventDefault();
       event.stopPropagation();
       setDismissedPreview(previewId);

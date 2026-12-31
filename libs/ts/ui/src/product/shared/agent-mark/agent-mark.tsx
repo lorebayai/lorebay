@@ -1,3 +1,4 @@
+import { personFirstName, personInitials } from "../person-initials";
 import { useTranslations } from "#translator";
 import {
   mergeProps,
@@ -72,7 +73,7 @@ export function AgentMark({
   const large = size === "lg";
   const sponsorName = sponsor?.trim();
   const sponsorSelf = sponsorName === viewer ? "yes" : "no";
-  const sponsorFirst = sponsorName?.split(/\s+/u)[0] ?? "";
+  const sponsorFirst = personFirstName(sponsorName ?? "");
   const showHarness =
     provenance !== "missing" &&
     (harness !== undefined || provenance !== undefined);
@@ -89,7 +90,7 @@ export function AgentMark({
   const tileNode = (
     <Tile
       className={styles.tile}
-      letter={letter ?? Array.from(bareName.trim())[0] ?? ""}
+      letter={letter ?? personInitials(bareName, 1)}
       tone={tone}
       size={header || large ? "md" : "sm"}
     />

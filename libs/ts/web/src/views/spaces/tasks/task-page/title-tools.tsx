@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../../../../shell/copy-text";
@@ -37,7 +38,7 @@ export function TitleTools({
   const [manual, setManual] = useState<{ link: string; value: string }>();
   const [manualAttempt, setManualAttempt] = useState(0);
   const menu = useRef<HTMLButtonElement>(null);
-  const sponsorName = scene.sponsor.split(" ")[0] ?? scene.sponsor;
+  const sponsorName = personFirstName(scene.sponsor);
   const link = verdictOnly ? undefined : (view.shortLink ?? view.taskHref);
   const canCancelTask = !verdictOnly && view.canCancelTask;
   const offer = view.offer;

@@ -19,6 +19,7 @@ import {
   FieldError,
   FieldLabel,
 } from "@lorebay/ui/field";
+import { useScalarLimit } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Input } from "@lorebay/ui/input";
@@ -112,6 +113,7 @@ type SpaceSettingEditor =
       label: string;
       initial: string;
       hint?: string;
+      dir?: "auto" | "ltr";
       maxLength?: number;
       optional?: boolean;
       validate?: (value: string) => string | undefined;
@@ -595,6 +597,16 @@ function EditorDialog({
     if (!dirty) setValue(field.initial);
   }
   const [error, setError] = useState(edit.error);
+  function changeValue(next: string) {
+    setValue(next);
+    setDirty(true);
+    setError(undefined);
+  }
+  const { composition, limitChange } = useScalarLimit(
+    value,
+    field.kind === "text" ? field.maxLength : undefined,
+    changeValue,
+  );
   const [prevEditError, setPrevEditError] = useState(edit.error);
   if (edit.error !== prevEditError) {
     setPrevEditError(edit.error);
@@ -628,15 +640,14 @@ function EditorDialog({
           <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
         </VisuallyHidden>
         <Input
+          dir={field.dir}
           id={id}
           value={value}
-          maxLength={field.maxLength}
+          {...composition}
           disabled={busy}
           readOnly={readOnly}
           onChange={(event) => {
-            setValue(event.currentTarget.value);
-            setDirty(true);
-            setError(undefined);
+            changeValue(limitChange(event.currentTarget.value));
           }}
         />
         {field.hint && <FieldDescription>{field.hint}</FieldDescription>}
@@ -776,6 +787,7 @@ function EditorDialog({
       }}
     >
       <form
+        noValidate
         id={formId}
         className={css.sheetForm}
         aria-label={edit.title ?? edit.label}

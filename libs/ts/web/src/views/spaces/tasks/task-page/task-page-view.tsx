@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { Notice } from "@lorebay/ui/notice";
 
 import { useTranslations } from "#translator";
@@ -534,7 +535,7 @@ function TaskPage({
         view={view}
         topic="retry"
         label={t("web.tasks.taskPage.askSponsorToRetry", {
-          sponsor: scene.sponsor.split(" ")[0] ?? scene.sponsor,
+          sponsor: personFirstName(scene.sponsor),
         })}
       />
     );
@@ -630,7 +631,7 @@ function TaskPage({
     const status =
       returned && scene.statusBy && !recordedReason
         ? t("web.tasks.taskReview.returnedVersionShort", {
-            who: scene.statusBy.split(" ")[0] ?? scene.statusBy,
+            who: personFirstName(scene.statusBy),
             version: view.version,
           })
         : reporter
@@ -1269,7 +1270,7 @@ function TaskPage({
     if (phoneReadOnlyAsk && scene.ask) {
       const ask = scene.ask;
       const forReader = isAskForReader(ask, scene.viewer);
-      const first = ask.answerer?.split(" ")[0];
+      const first = personFirstName(ask.answerer ?? "") || undefined;
       const whoLine = forReader
         ? view.availability === "read-only"
           ? t("web.tasks.taskPage.readOnly")

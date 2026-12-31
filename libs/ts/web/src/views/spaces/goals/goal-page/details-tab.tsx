@@ -250,6 +250,7 @@ function AddGoalGate({
       </small>
       <DisclosurePanel>
         <form
+          noValidate
           className={css.gateForm}
           onSubmit={(event) => {
             event.preventDefault();

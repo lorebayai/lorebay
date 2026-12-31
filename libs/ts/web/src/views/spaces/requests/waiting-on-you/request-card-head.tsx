@@ -49,7 +49,7 @@ export function RequestCardHead({
             <Tile
               size="lg"
               tone={tones[actor.tint ?? 1]}
-              letter={actor.initial ?? Array.from(shortAsker.trim())[0] ?? ""}
+              letter={actor.initial ?? personInitials(shortAsker, 1)}
               className={css.askerTile}
             />
           )}

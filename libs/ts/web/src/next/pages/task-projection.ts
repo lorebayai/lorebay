@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import type { WritesClosed } from "../../api/space-settings";
 import { agentName } from "../../agent-name";
 import { fileTombstoneText } from "@lorebay/ui/file-tombstone";
@@ -158,7 +159,7 @@ function waitingLabel(
 ) {
   const waitsOnYou = Boolean(reader && request.waits_on?.id === reader);
   const person = request.waits_on?.name;
-  const firstName = person?.split(" ")[0] ?? person;
+  const firstName = personFirstName(person ?? "") || undefined;
   return {
     waitsOnYou,
     recipient: waitsOnYou

@@ -25,7 +25,7 @@ import { Receipt } from "./step-up-view";
 import {
   resolveDeclineError,
   SheetActions,
-  StepUpPassword,
+  StepUpConfirmationForm,
   StepUpRefusal,
   StepUpShell,
   useRequestFactRows,
@@ -228,10 +228,14 @@ export function GoalStepUpDecisionView({
               }}
             />
           ) : (
-            <form
+            <StepUpConfirmationForm
               className={cardCss.confirmForm}
-              onSubmit={(event) => {
-                event.preventDefault();
+              password={
+                card.needsPassword
+                  ? { value: card.password, onChange: onPassword }
+                  : undefined
+              }
+              onConfirm={() => {
                 if (disabled || !model.canApprove) return;
                 if (!isTextRead(readKey)) {
                   showRest(readKey);
@@ -241,9 +245,6 @@ export function GoalStepUpDecisionView({
                 onApprove();
               }}
             >
-              {card.needsPassword && (
-                <StepUpPassword value={card.password} onChange={onPassword} />
-              )}
               {(model.canApprove || model.canDecline) && (
                 <SheetActions>
                   {model.canApprove && (
@@ -299,7 +300,7 @@ export function GoalStepUpDecisionView({
                   )}
                 </SheetActions>
               )}
-            </form>
+            </StepUpConfirmationForm>
           )}
         </div>
       )}
