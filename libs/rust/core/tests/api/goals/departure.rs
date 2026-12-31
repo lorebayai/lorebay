@@ -2,11 +2,11 @@ use std::slice::from_ref;
 use std::sync::Arc;
 
 use lorebay_core::{
-    AskQuestion, Caller, Event, LibraryState, NotificationObjectKind, NotificationReadCandidate,
-    NotificationReadDecision, RemovalConfirmation, SpaceRole, SpaceRoleCapError, SpaceRoleCapInput,
-    TenantKind, ask_question, change_space_role_cap, get_goal, read_notifications_in,
-    read_person_request, read_space, read_space_member, remove_person, remove_person_as,
-    remove_space_member_in,
+    AskQuestion, Caller, Event, LeaveRecipients, LibraryState, NotificationObjectKind,
+    NotificationReadCandidate, NotificationReadDecision, RemovalConfirmation, SpaceRole,
+    SpaceRoleCapError, SpaceRoleCapInput, TenantKind, ask_question, change_space_role_cap,
+    get_goal, read_notifications_in, read_person_request, read_space, read_space_member,
+    remove_person, remove_person_as, remove_space_member_in,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -249,7 +249,7 @@ async fn read_notifications_denies_org_removed_transfer_after_leaving_space() {
                     actor,
                     SPACE,
                     ("", Some(uid(recipient.person_id()))),
-                    (RemovalConfirmation::Confirmed, None),
+                    (RemovalConfirmation::Confirmed, &LeaveRecipients::default()),
                 )
                 .await
             })

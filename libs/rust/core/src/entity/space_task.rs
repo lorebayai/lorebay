@@ -50,6 +50,8 @@ pub struct Model {
     pub created_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub title: String,
+    pub title_person_id: Option<Uuid>,
+    pub title_agent_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub text_folded: String,
     #[sea_orm(column_type = "Text", nullable)]
@@ -119,7 +121,7 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
-    SpacePerson3,
+    SpacePerson4,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::PlannerPersonId)",
@@ -127,10 +129,18 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "NoAction"
     )]
-    SpacePerson2,
+    SpacePerson3,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::StateChangedBy)",
+        to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpacePerson2,
+    #[sea_orm(
+        belongs_to = "super::space_person::Entity",
+        from = "(Column::TenantId, Column::TitlePersonId)",
         to = "(super::space_person::Column::TenantId, super::space_person::Column::Id)",
         on_update = "NoAction",
         on_delete = "NoAction"

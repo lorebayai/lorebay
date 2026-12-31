@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use chrono::Utc;
 use lorebay_http::{ApiTime, present};
-use lorebay_messages::{Message, Value as MessageValue, message};
+use lorebay_messages::{Catalogs, Message, Value as MessageValue, message};
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use lorebay_types::{CursorBinding, SortKey, is_unseen, is_visible, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -957,6 +957,49 @@ pub(crate) async fn begin_space_creation(
         .await??;
     write.allow_space_creation(caller, input.visibility).await?;
     Ok(input)
+}
+
+/// Checks personal-token space membership without locking the space row.
+pub async fn check_personal_token_space_membership(
+    write: &crate::Write<'_>,
+    caller: &Caller,
+    reference: &str,
+) -> Result<(Uuid, SpaceRole, String), SpaceError> {
+    let authorized = super::space_access::check_space_membership(
+        write.access(),
+        caller,
+        reference,
+        super::space_access::READ_ROLES,
+        true,
+    )
+    .await?;
+    Ok((authorized.space.id, authorized.role, authorized.space.name))
+}
+
+/// Reads whether a live (non-deleted) space exists without taking locks.
+pub async fn live_space_exists(tx: &DatabaseTransaction, space_id: Uuid) -> Result<bool, DbErr> {
+    Ok(SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .live_by_id(&space_id.to_string())
+        .await?
+        .is_some())
+}
+
+/// Reads a live space's current display name without taking locks.
+pub async fn live_personal_token_space_name(
+    tx: &DatabaseTransaction,
+    tenant_id: &str,
+    space_id: Uuid,
+    catalogs: &Catalogs,
+) -> Result<Option<String>, DbErr> {
+    Ok(SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .identities(tenant_id, &[space_id], catalogs)
+        .await?
+        .remove(&space_id)
+        .map(|identity| identity.name))
 }
 
 /// Checks membership and locks the space before a personal token is created.
@@ -2357,10 +2400,10 @@ fn repeat_roles(
         DeleteKnowledgeEntry, DeletePersonalContext, DeleteReadyExports,
         DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask, DeleteTenant,
         DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge, DismissSetupCard,
-        EditComment, EndAbandonedStores, EraseKnowledge, FinishTask, HandOffRequest,
-        HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
-        LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
-        NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
+        EditComment, EndAbandonedStores, EraseKnowledge, EraseRecordField, FinishTask,
+        HandOffRequest, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner,
+        LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn,
+        MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
         ProposePersonalContext, PursueGoal, ReadBackSuggestion, ReassignRequest, RecordKeyOutcome,
         RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
         RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
@@ -2460,11 +2503,11 @@ fn repeat_roles(
             caller.agent()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
-        MarkInboxRead | MarkSeen | EraseKnowledge | RemoveComment | SetGoal | AddHomeOpen
-        | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate | ChangeViewChoice
-        | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion | RestoreHomeLayout
-        | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout | HideSetupCard
-        | DismissSetupCard | ReportFile | WithdrawReport => {
+        MarkInboxRead | MarkSeen | EraseKnowledge | EraseRecordField | RemoveComment | SetGoal
+        | AddHomeOpen | ChangeHomeLayout | ChangeHomePins | ChangeHomeTemplate
+        | ChangeViewChoice | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion
+        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
+        | HideSetupCard | DismissSetupCard | ReportFile | WithdrawReport => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }

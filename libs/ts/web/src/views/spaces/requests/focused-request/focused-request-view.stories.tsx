@@ -1,3 +1,5 @@
+import { useTranslations } from "#translator";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   approvalQuote,
   sampleProposalNotMe,
@@ -21,7 +23,7 @@ import {
   focusedOpsSpace,
   focusedPassedOnQuestion,
   focusedQuill,
-  focusedRecoverySample,
+  focusedUnsentAnswer,
   focusedRelayedReceipt,
   focusedResearchSpace,
   focusedResolvedOutcome,
@@ -53,24 +55,15 @@ import type {
   Request,
 } from "../request";
 import {
-  FocusedRequestRecovery,
   FocusedRequestView,
   type FocusedRequestViewProps,
 } from "./focused-request-view";
 
-type RecoverySample = {
-  detail: string;
-  unsentLabel?: string;
-  unsentText?: string;
-  outcome: Outcome;
-  receipt: Receipt;
-};
-
 function InteractiveFocusedRequest({
   initialOutcome,
-  initialReceipt,
+  initialReceipt: receipt,
   initialHoldMs,
-  initialRecovery,
+  decisionStatus,
   closeWith,
   relayedNotMe = false,
   allowedVerbs = ["Answered", "Approved", "Declined"],
@@ -83,7 +76,7 @@ function InteractiveFocusedRequest({
   initialOutcome?: Outcome;
   initialReceipt?: Receipt;
   initialHoldMs?: number;
-  initialRecovery?: RecoverySample;
+  decisionStatus?: "asking" | "refused" | "notReceived";
   /** Closes the question after the story types an answer. */
   closeWith?: ClosedQuestion;
   relayedNotMe?: boolean;
@@ -92,33 +85,32 @@ function InteractiveFocusedRequest({
   revision?: Request;
   inspectRevision?: boolean;
 }) {
+  const t = useTranslations();
   const revised = useStoryRevision();
   const [open, setOpen] = useState(true);
   const [outcome, setOutcome] = useState<Outcome | undefined>(initialOutcome);
-  const [receipt, setReceipt] = useState<Receipt | undefined>(initialReceipt);
   const [takenBack, setTakenBack] = useState(false);
   const [held, setHeld] = useState<HeldPick | undefined>(() =>
     initialHoldMs === undefined
       ? undefined
       : { until: Date.now() + initialHoldMs },
   );
-  const [failedWrite, setFailedWrite] = useState<RecoverySample | undefined>(
-    initialRecovery,
-  );
-
-  const recovery = failedWrite ? (
-    <FocusedRequestRecovery
-      detail={failedWrite.detail}
-      unsentLabel={failedWrite.unsentLabel}
-      unsentText={failedWrite.unsentText}
-      phone={props.phone}
-      onRetry={() => {
-        setOutcome(failedWrite.outcome);
-        setReceipt(failedWrite.receipt);
-        setFailedWrite(undefined);
+  const note =
+    decisionStatus === "asking"
+      ? t("web.requests.heldAnswer.asking", { brand: t("brand") })
+      : decisionStatus === "refused"
+        ? t("web.requests.heldAnswer.refusedFallback")
+        : decisionStatus === "notReceived"
+          ? t("web.requests.heldAnswer.notReceived")
+          : undefined;
+  const recovery = note && (
+    <OutcomeLine
+      outcome={{
+        kind: decisionStatus === "asking" ? "pending" : "refused",
+        message: note,
       }}
     />
-  ) : undefined;
+  );
 
   const shownReceipt = takenBack
     ? {
@@ -157,6 +149,7 @@ function InteractiveFocusedRequest({
       outcome={outcome}
       receipt={shownReceipt}
       held={held}
+      actionsSuspended={decisionStatus === "asking"}
       recovery={recovery}
       onUndo={
         held
@@ -167,7 +160,7 @@ function InteractiveFocusedRequest({
           : undefined
       }
       isDecisionAllowed={(verb) =>
-        !outcome && !held && !failedWrite && allowedVerbs.includes(verb)
+        !outcome && !held && allowedVerbs.includes(verb)
       }
       onDecision={(
         verb: string,
@@ -492,10 +485,7 @@ async function typeThenClose(canvasElement: HTMLElement, phone: boolean) {
   await userEvent.click(
     await body.findByRole("button", { name: /Write another answer/i }),
   );
-  await userEvent.type(
-    await body.findByRole("textbox"),
-    focusedRecoverySample.unsentText,
-  );
+  await userEvent.type(await body.findByRole("textbox"), focusedUnsentAnswer);
   reviseInStory();
 }
 
@@ -514,9 +504,7 @@ export const ClosedWithdrawnNamed: Story = {
           /Harbor withdrew this question\./i.test(element.textContent),
       ),
     ).toBeVisible();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
     await expect(
@@ -538,9 +526,7 @@ export const ClosedWithdrawnNamedPhone: Story = {
           /Harbor withdrew this question\./i.test(element.textContent),
       ),
     ).toBeVisible();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
   },
 };
 
@@ -555,9 +541,7 @@ export const ClosedStale: Story = {
     await expect(
       await canvas.findByText("This isn’t needed any more."),
     ).toBeVisible();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
   },
@@ -574,9 +558,7 @@ export const ClosedDecided: Story = {
     await expect(
       await canvas.findByText(/This question was already answered\./i),
     ).toBeVisible();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
   },
@@ -596,9 +578,7 @@ export const ClosedNoAccess: Story = {
     await expect(
       canvas.queryByText(focusedStandaloneQuestion.question),
     ).toBeNull();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Copy" })).toBeVisible();
     await expect(canvas.queryByRole("button", { name: "Send" })).toBeNull();
   },
@@ -616,14 +596,12 @@ export const ClosedNoAccessPhone: Story = {
     await expect(
       canvas.queryByText(focusedStandaloneQuestion.question),
     ).toBeNull();
-    await expect(
-      canvas.getByText(focusedRecoverySample.unsentText),
-    ).toBeVisible();
+    await expect(canvas.getByText(focusedUnsentAnswer)).toBeVisible();
   },
 };
 
 export const RecoveryPage: Story = {
-  name: "Standalone request page · retry recovery",
+  name: "Standalone request page · checking decision",
   args: {
     variant: "page",
     phone: false,
@@ -632,19 +610,31 @@ export const RecoveryPage: Story = {
     space: focusedCrewSpace,
     provenance: focusedHarbor.provenance,
     back: { href: focusedCrewSpace.href, label: "Back to Crew launch" },
-    initialRecovery: focusedRecoverySample,
+    decisionStatus: "asking",
     allowedVerbs: ["Answered"],
   },
 };
 
 export const RecoveryPagePhone: Story = {
-  name: "Phone · standalone retry recovery",
+  name: "Phone · checking decision",
   args: {
     ...RecoveryPage.args,
     phone: true,
   },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
+
+export const DecisionRefused = {
+  ...RecoveryPage,
+  name: "Standalone request page · decision refused",
+  args: { ...RecoveryPage.args, decisionStatus: "refused" },
+} satisfies Story;
+
+export const DecisionNotReceived = {
+  ...RecoveryPage,
+  name: "Standalone request page · decision did not arrive",
+  args: { ...RecoveryPage.args, decisionStatus: "notReceived" },
+} satisfies Story;
 
 export const TaskDrawer: Story = {
   name: "Request drawer · pending Question",

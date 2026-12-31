@@ -19,7 +19,7 @@ use uuid::Uuid;
 use crate::email::action_url;
 use crate::{CommentNoticeFacts, DecisionFacts, GoalNoticeFacts, RequestFacts, messages};
 
-pub use account::ACCOUNT_EXPORTED_TYPE_KEY;
+pub use account::{ACCOUNT_CONTENT_ERASED_TYPE_KEY, ACCOUNT_EXPORTED_TYPE_KEY};
 pub use decisions::{DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY};
 pub(crate) use decisions::{decision_target, tool_beside};
 pub use exports::*;

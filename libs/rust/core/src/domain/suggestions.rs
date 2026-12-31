@@ -634,7 +634,7 @@ pub async fn decline_suggestion(
     let updated = MemberSuggestionRepository::builder()
         .connection(write.transaction())
         .build()
-        .decline(row.tenant_id, row.id, reason, now)
+        .decline((row.tenant_id, row.id), reason, caller.agent_id(), now)
         .await?;
     let Some(updated) = updated else {
         return Err(answer_miss_error(write.transaction(), &row).await);

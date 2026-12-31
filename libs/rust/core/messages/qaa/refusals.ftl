@@ -16,3 +16,6 @@ agent-declined-withdrawn-reason = [qaa] { $agent }'s request to join { $space } 
 core-sponsor-only-agent-control = [qaa] Only { $sponsor } or a Server admin can remove { $agent }.
 core-sponsor-only-agent-control-in-space = [qaa] Only { $sponsor } or a Server admin can remove { $agent } from { $space }.
 core-sponsor-only-agent-control-generic = [qaa] Only their person or a Server admin can remove the agent.
+core-validation-failed-member-removal-goal = [qaa] Name only goals owned by the person you're removing.
+core-validation-failed-member-viewer-goal = [qaa] Name only goals owned by the person you're making a Viewer.
+core-validation-failed-member-viewer-self-goals = [qaa] You can't name goal takers when making yourself a Viewer.

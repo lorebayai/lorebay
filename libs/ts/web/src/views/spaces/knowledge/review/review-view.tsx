@@ -26,10 +26,12 @@ import {
 import { Icon } from "@lorebay/ui/icon";
 import { Spine } from "@lorebay/ui/spine";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { ArrowLeft, FileText } from "lucide-react";
 import {
   useContext,
+  useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -60,12 +62,18 @@ interface Selection {
   change?: string;
 }
 
+export interface ReviewSelection {
+  proposalId: string;
+  changeId: string;
+}
+
 export interface ReviewViewProps extends SceneNavigation {
   proposals: readonly ReviewProposal[];
   decisions: Decisions;
   otherWaits: readonly number[];
   phone: boolean;
   initial?: string;
+  initialChangeId?: string;
   opening: ReviewOpening;
   hiddenRules: number;
   context: (proposal: ReviewProposal) => ReviewContext;
@@ -76,6 +84,11 @@ export interface ReviewViewProps extends SceneNavigation {
     decisions: Decisions,
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
+  decisionStatus?: (
+    proposal: ReviewProposal,
+    change?: string,
+  ) => WriteOutcome | undefined;
+  decisionLocked?: (proposal: ReviewProposal, change?: string) => boolean;
   onTakeBack?: TakeBackChange;
   onNotMe?: ProposalNotMeControl;
   completedAction?: ReactNode;
@@ -84,7 +97,13 @@ export interface ReviewViewProps extends SceneNavigation {
   /** Rendered while `proposal` is the one on screen. */
   signal?: (proposal: ReviewProposal) => ReactNode;
   paneRef?: Ref<HTMLElement>;
-  commentsFor?: (proposal: ReviewProposal) => RecordComments | undefined;
+  commentsFor?: (
+    proposal: ReviewProposal,
+    change: ReviewChange,
+  ) => RecordComments | undefined;
+  onActiveChange?: (selection: ReviewSelection | undefined) => void;
+  onCommentsOpenChange?: (open: boolean) => void;
+  onDismissCommentLink?: () => void;
   editOnApprove?: boolean;
   onEditFirst?: (changeId: string) => void;
   approveAll?: boolean;
@@ -113,7 +132,14 @@ export function ReviewView(props: ReviewViewProps) {
       async function run() {
         try {
           const answer = await send();
-          if (!answer) return;
+          if (!answer) {
+            setResults((current) => {
+              const next = new Map(current);
+              next.delete(target);
+              return next;
+            });
+            return;
+          }
           if (answer.kind === "refused" || answer.kind === "unknown")
             for (const key of keys) claimed.current.delete(key);
           setResults((current) => new Map(current).set(target, answer));
@@ -170,12 +196,15 @@ function KnowledgeReview({
   otherWaits,
   phone,
   initial,
+  initialChangeId,
   opening,
   hiddenRules,
   context,
   onEntry,
   onBack,
   onSettle,
+  decisionStatus,
+  decisionLocked,
   onTakeBack,
   onNotMe,
   completedAction,
@@ -184,6 +213,9 @@ function KnowledgeReview({
   signal,
   paneRef,
   commentsFor,
+  onActiveChange,
+  onCommentsOpenChange,
+  onDismissCommentLink,
   editOnApprove = true,
   onEditFirst,
   approveAll = true,
@@ -204,6 +236,7 @@ function KnowledgeReview({
   function settle(proposal: ReviewProposal, results: Decisions) {
     if (!canWrite) return;
     const changes = proposal.changes.filter((change) => !!results[change.id]);
+    if (changes.some(({ id }) => decisionLocked?.(proposal, id))) return;
     const keys = changes.map((change) =>
       viewStateKey(namespace, spaceId, reviewChangeKey(proposal.id, change)),
     );
@@ -239,9 +272,9 @@ function KnowledgeReview({
         ),
     };
   }
-  function comments(proposal: ReviewProposal) {
+  function comments(proposal: ReviewProposal, change: ReviewChange) {
     const record = isReleased("comments", navigation.released)
-      ? commentsFor?.(proposal)
+      ? commentsFor?.(proposal, change)
       : undefined;
     if (!record) return;
     return canWrite
@@ -251,11 +284,12 @@ function KnowledgeReview({
           onSend: undefined,
           onEdit: undefined,
           onDelete: undefined,
-          onRemoveText: undefined,
         };
   }
   const [selected, setSelected] = useState<Selection | undefined | null>(
-    initial === undefined ? undefined : { proposal: initial },
+    initial === undefined
+      ? undefined
+      : { proposal: initial, change: initialChangeId },
   );
   const [declineDraft, setDeclineDraft] = useState<{
     proposal: ReviewProposal;
@@ -360,10 +394,26 @@ function KnowledgeReview({
       : undefined;
   const current = liveProposal ?? keptProposal;
   const activeChange = current
-    ? (active?.change ??
+    ? (current.changes.find(({ id }) => id === active?.change)?.id ??
       queue.find(({ proposal }) => proposal.id === current.id)?.left[0]?.id ??
       current.changes[0]?.id)
     : undefined;
+  const activeProposalId = liveProposal?.id;
+  const activeChangeObj = liveProposal?.changes.find(
+    ({ id }) => id === activeChange,
+  );
+  const reportActiveChange = useEffectEvent(
+    (selection: ReviewSelection | undefined) => {
+      onActiveChange?.(selection);
+    },
+  );
+  useEffect(() => {
+    reportActiveChange(
+      activeProposalId && activeChange
+        ? { proposalId: activeProposalId, changeId: activeChange }
+        : undefined,
+    );
+  }, [activeProposalId, activeChange]);
   const activeKey = rows.find(
     ({ proposal, change }) =>
       proposal.id === current?.id && change.id === activeChange,
@@ -371,9 +421,15 @@ function KnowledgeReview({
   const paneReadOnly = writesClosed || !liveProposal;
   const outcome =
     current &&
-    capture.results.get(viewStateKey(namespace, spaceId, current.id));
+    (decisionStatus?.(current, activeChange) ??
+      capture.results.get(viewStateKey(namespace, spaceId, current.id)));
   const currentComments =
-    current && !current.erasure ? comments(current) : undefined;
+    liveProposal &&
+    !liveProposal.erasure &&
+    activeChangeObj &&
+    !activeChangeObj.erasure
+      ? comments(liveProposal, activeChangeObj)
+      : undefined;
   const revision = current && proposalRevision(current);
   const empty = !queue.length && !current;
   const erasedOnly = Boolean(current?.erasedAt && !current.changes.length);
@@ -619,6 +675,7 @@ function KnowledgeReview({
         noQueue && (otherWaits.length || hiddenRules) ? notes : undefined
       }
       writesClosed={paneReadOnly}
+      decisionsSuspended={decisionLocked?.(current, activeChange)}
       onDeclineDraftChange={(written) => {
         setDeclineDraft((previous) => {
           if (written)
@@ -635,6 +692,8 @@ function KnowledgeReview({
       renderChangeAction={renderChangeAction}
       paneRef={paneRef}
       comments={currentComments}
+      onCommentsOpenChange={onCommentsOpenChange}
+      onDismissCommentLink={onDismissCommentLink}
       phone={phone}
       opening={{
         ...(revision === openingRevision ? opening : {}),

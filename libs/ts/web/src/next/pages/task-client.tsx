@@ -78,6 +78,7 @@ import {
 import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
+import { reversalOutcomeId, useDecisionOutcomes } from "./request-held";
 import { useTaskReview, type ScopedVerdictState } from "./use-task-review";
 import { listedUpload, useTaskUploads } from "./use-task-uploads";
 import { usePhone } from "./use-phone";
@@ -142,6 +143,7 @@ export function TaskClient({
   const t = useTranslations();
   const locale = useLocale();
   const notMeMessages = useNotMeMessages();
+  const decisionOutcomes = useDecisionOutcomes(namespaceId);
   const notMeUnavailable = t("web.tasks.taskPage.changeUnavailable", {
     brand: t("brand"),
   });
@@ -180,7 +182,6 @@ export function TaskClient({
   const [notMePreview, setNotMePreview] = useState<{
     id: string;
     items: string[];
-    key: string;
   }>();
   const [notMePending, setNotMePending] = useState<string>();
   const [notMeError, setNotMeError] = useState<string>();
@@ -440,10 +441,6 @@ export function TaskClient({
     refresh,
     clock.timeZone,
     reader,
-    waitingRequests,
-    Object.values(waitingRequests ?? {}).flatMap(({ id, status }) =>
-      status === "pending" ? [id] : [],
-    ),
   );
   const taskHref = sceneRouteHref(webBase, scene, "task", task.key);
   const fullTaskHref = taskHref
@@ -660,10 +657,15 @@ export function TaskClient({
       (verdict) => verdict.id === (preview?.id ?? id),
     );
     const selector = picked?.not_me;
+    const decisionId =
+      selector?.operation === "not_me_request"
+        ? selector.request.id
+        : `not-me:${task.task_id}`;
     if (
       !picked ||
       !selector ||
       notMePending ||
+      decisionOutcomes.locked(decisionId) ||
       (confirm && !preview) ||
       (!confirm && notMePreview)
     )
@@ -671,6 +673,7 @@ export function TaskClient({
     setNotMePending(id);
     setNotMeError(undefined);
     setNotMeDialogOutcome(undefined);
+    const key = newIdempotencyKey();
     const act = (seen?: typeof preview) =>
       notMeRequestAction({
         namespace: namespaceId,
@@ -681,11 +684,28 @@ export function TaskClient({
         decision: picked.id,
         phase: seen ? "confirm" : "preview",
         preview: seen?.items,
-        idempotencyKey: seen?.key ?? newIdempotencyKey(),
+        idempotencyKey: key,
       });
     let changed = false;
     try {
-      let result = await act(preview);
+      let result = preview
+        ? await decisionOutcomes.run(
+            decisionId,
+            key,
+            () => act(preview),
+            reversalOutcomeId(selector),
+          )
+        : await act();
+      if (!result || result === "accepted") {
+        if (result === "accepted") {
+          setTakenBack((prior) =>
+            new Map(prior).set(id, { id, version: picked.version }),
+          );
+          setNotMePreview(undefined);
+        }
+        refresh();
+        return;
+      }
       changed = result.ok && result.value.kind === "preview-changed";
       if (
         result.ok &&
@@ -710,7 +730,7 @@ export function TaskClient({
       const items =
         result.ok && result.value.kind !== "write" && result.value.items;
       if (items) {
-        setNotMePreview({ id, items, key: newIdempotencyKey() });
+        setNotMePreview({ id, items });
         if (changed)
           setNotMeDialogOutcome({
             kind: "refused",
@@ -879,6 +899,7 @@ export function TaskClient({
           review.clearDecidedNow();
         }}
         pendingVerdict={review.pendingVerdict}
+        verdictStatus={review.verdictStatus}
         decisionError={review.decisionError}
         onClearDecisionError={review.clearError}
         verdictConflict={versionConflict}
@@ -1005,21 +1026,35 @@ export function TaskClient({
         selection={previewAvailable ? notMePreview : undefined}
         presentation={phone ? "sheet" : "dialog"}
       >
-        {(preview, presence) => (
-          <TakeBackDialog
-            {...presence}
-            effects={preview.items}
-            phone={phone}
-            pending={notMePending !== undefined}
-            outcome={notMeDialogOutcome}
-            onConfirm={() => {
-              void takeBackVerdict(preview.id, true);
-            }}
-            onClose={() => {
-              setNotMePreview(undefined);
-            }}
-          />
-        )}
+        {(preview, presence) => {
+          const selector = targets.find(({ id }) => id === preview.id)?.not_me;
+          const decisionId =
+            selector?.operation === "not_me_request"
+              ? selector.request.id
+              : `not-me:${task.task_id}`;
+          return (
+            <TakeBackDialog
+              {...presence}
+              effects={preview.items}
+              phone={phone}
+              pending={
+                notMePending !== undefined ||
+                decisionOutcomes.locked(decisionId)
+              }
+              outcome={
+                decisionOutcomes.outcome(
+                  selector ? reversalOutcomeId(selector) : undefined,
+                ) ?? notMeDialogOutcome
+              }
+              onConfirm={() => {
+                void takeBackVerdict(preview.id, true);
+              }}
+              onClose={() => {
+                setNotMePreview(undefined);
+              }}
+            />
+          );
+        }}
       </ConfirmDialogPresence>
     </>
   );

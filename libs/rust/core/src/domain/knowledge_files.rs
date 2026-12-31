@@ -1162,6 +1162,7 @@ pub(super) async fn end_replayed_proposal_files(
                     kind: ScopeKind::Version,
                     id: version.id,
                 },
+                covers_record: None,
                 tenant_id: Some(version.tenant_id),
                 space_id: Some(version.space_id),
                 cause: ErasureCause::Removal,

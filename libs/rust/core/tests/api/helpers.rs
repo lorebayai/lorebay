@@ -22,21 +22,22 @@ use lorebay_core::{
     CommentCall, CommentTarget, CreatedTask, DatabaseTransactions,
     DecidePersonalContextProposalInput, DeclinePersonalContextProposalResult,
     DeletePersonalContextInput, DeletePersonalContextResult, Entitlements, FileAt, FileStreams,
-    GetPersonalContextResult, LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile,
-    NewAgentFileStore, NewCheckpoint, NewComment, NewSpace, NewTenant, OperationWriteRecord,
-    PageOptions, PersonDetails, PersonError, PersonalContextAccess, PersonalContextAgentWriter,
-    PersonalContextError, PersonalContextJournal, ProposePersonalContextInput,
-    ProposePersonalContextResult, Refusal, RefusalKind, RemovalConfirmation,
-    SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError, SpaceMemberError,
-    SpaceReference, SpaceRole, SponsoredAgent, StorePart, StoreReport, TaskFilters, TaskInclude,
-    TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write,
-    WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment, add_person,
-    add_space_member, approve_personal_context_proposal, comment_purge_functions, create_space,
-    create_task, create_tenant, decline_personal_context_proposal, delete_personal_context,
-    get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
-    prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
-    record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
-    set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
+    GetPersonalContextResult, LeaveRecipients, LibraryInterfaces, LibrarySettings, LibraryState,
+    NewAgentFile, NewAgentFileStore, NewCheckpoint, NewComment, NewSpace, NewTenant,
+    OperationWriteRecord, PageOptions, PersonDetails, PersonError, PersonalContextAccess,
+    PersonalContextAgentWriter, PersonalContextError, PersonalContextJournal,
+    ProposePersonalContextInput, ProposePersonalContextResult, Refusal, RefusalKind,
+    RemovalConfirmation, SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError,
+    SpaceMemberError, SpaceReference, SpaceRole, SponsoredAgent, StorePart, StoreReport,
+    TaskFilters, TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError,
+    TenantKind, Write, WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment,
+    add_person, add_space_member, approve_personal_context_proposal, comment_purge_functions,
+    create_space, create_task, create_tenant, decline_personal_context_proposal,
+    delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
+    pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
+    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member_in,
+    report_agent_file, set_personal_context, space_of_target, start_agent_file_store,
+    view_choice_purge_functions,
 };
 use lorebay_core::{
     RequestNotificationRead, SpaceMember, change_space_member_role_in, request_notifications_in,
@@ -925,8 +926,8 @@ impl<'a> Pc<'a> {
         pc_rw!(self.0, |w| delete_personal_context(w, c, self.1, i))
     }
     pub async fn rm(&self, by: &Caller, who: (&str, Option<Uuid>), c: RemovalConfirmation) -> SmR {
-        let (s, sp) = (self.0, self.1);
-        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, (c, None))).map(|_| ())
+        let (s, sp, r) = (self.0, self.1, LeaveRecipients::default());
+        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, (c, &r))).map(|_| ())
     }
 }
 
@@ -1624,6 +1625,7 @@ fn test_erasure_registry() -> ErasureRegistry {
                 Arc::new(AllowAll),
                 lorebay_core::TextSettings::default().rules as u64,
             ),
+            lorebay_core::record_field_erasure_purge_functions(),
             lorebay_core::trim_purge_functions(),
             lorebay_core::space_rows_purge_functions(),
         ]
@@ -1916,7 +1918,9 @@ pub async fn change_space_member_role(
 ) -> Result<SpaceMember, SpaceMemberError> {
     state
         .run_retrying_write(async |write| {
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
+            let empty = BTreeMap::new();
+            change_space_member_role_in(write, caller, slug, (username, None), (role, true, &empty))
+                .await
         })
         .await
 }

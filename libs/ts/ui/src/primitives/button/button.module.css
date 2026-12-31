@@ -50,6 +50,12 @@
   --button-typography: var(--button-touch-typography);
 }
 
+:where(.button[data-size="answer"]) {
+  --button-height: var(--button-answer-height);
+  --button-rounded: var(--button-answer-rounded);
+  --button-typography: var(--button-answer-typography);
+}
+
 :where(.button[data-size="page-action"]) {
   --button-height: var(--space-control-lg);
   --button-typography: var(
@@ -83,7 +89,8 @@
 :where(
   .button[data-variant="secondary"][aria-pressed="true"]:not(
       [data-disabled],
-      [data-pending]
+      [data-pending],
+      [aria-disabled="true"]
     )
 ) {
   --button-secondary-background-color: var(--color-surface-tray);
@@ -100,20 +107,36 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .button[data-variant="primary"]:hover:not([data-disabled], [data-pending]) {
+  .button[data-variant="primary"]:hover:not(
+      [data-disabled],
+      [data-pending],
+      [aria-disabled="true"]
+    ) {
     background: var(--button-primary-hover-background-color);
   }
 
-  .button[data-variant="secondary"]:hover:not([data-disabled], [data-pending]) {
+  .button[data-variant="secondary"]:hover:not(
+      [data-disabled],
+      [data-pending],
+      [aria-disabled="true"]
+    ) {
     background: var(--button-secondary-hover-background-color);
   }
 
-  .button[data-variant="ghost"]:hover:not([data-disabled], [data-pending]) {
+  .button[data-variant="ghost"]:hover:not(
+      [data-disabled],
+      [data-pending],
+      [aria-disabled="true"]
+    ) {
     background: var(--button-ghost-hover-background-color);
     color: var(--button-ghost-hover-text-color);
   }
 
-  .button[data-variant="danger"]:hover:not([data-disabled], [data-pending]) {
+  .button[data-variant="danger"]:hover:not(
+      [data-disabled],
+      [data-pending],
+      [aria-disabled="true"]
+    ) {
     background: color-mix(
       in oklab,
       var(--button-danger-background-color) 88%,
@@ -122,15 +145,23 @@
   }
 }
 
-.button:active:not([data-disabled], [data-pending]) {
+.button:active:not([data-disabled], [data-pending], [aria-disabled="true"]) {
   transform: scale(var(--button-press-scale));
 }
 
-.button[data-variant="primary"]:active:not([data-disabled], [data-pending]) {
+.button[data-variant="primary"]:active:not(
+    [data-disabled],
+    [data-pending],
+    [aria-disabled="true"]
+  ) {
   background: var(--button-primary-pressed-background-color);
 }
 
-.button[data-disabled]:not([data-loading], [data-pending], [data-success]) {
+.button:is([data-disabled], [aria-disabled="true"]):not(
+    [data-loading],
+    [data-pending],
+    [data-success]
+  ) {
   background: var(--button-disabled-background-color);
   color: var(--button-disabled-text-color);
   box-shadow: none;

@@ -94,9 +94,7 @@ export function LiveRequest({
       />
     ) : null;
   };
-  // What the reader decided here stays theirs to read, and their own reply may
-  // still be on its way when the request leaves.
-  if (closed && !view.requestPending && !view.answerRecord && !receipt) {
+  if (closed && !view.answerRecord && !receipt) {
     const said =
       closed.outcome ??
       view.requestError ??
@@ -119,6 +117,7 @@ export function LiveRequest({
       openLabel: t("web.tasks.taskPage.viewAction"),
       actions: (
         <>
+          <OutcomeLine outcome={view.answerNote} />
           {draftFor(closed.id, true)}
           {variant === "dock" && (
             <Button size="touch" onClick={closed.close}>
@@ -173,8 +172,11 @@ export function LiveRequest({
       <TaskRequestPager {...view.requestPager} phone={view.phone} />
     ) : undefined;
   if (!waiting && !receipt)
-    return unmatched || (variant === "card" && requestHref) ? (
+    return unmatched ||
+      view.answerNote ||
+      (variant === "card" && requestHref) ? (
       <>
+        <OutcomeLine outcome={view.answerNote} />
         {unmatched}
         {variant === "card" && requestHref && (
           <p>

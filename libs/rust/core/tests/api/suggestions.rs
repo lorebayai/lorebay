@@ -1762,6 +1762,7 @@ async fn takeover_holder_sees_checkpoint_next_and_answers_prior_suggestions() {
             clock: Some(clock.clone()),
             task_timers: Some(timers),
             surfaces: vec![SUGGESTIONS_SURFACE],
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
             ..Gates::default()
         });
         lorebay_core::record_agent_call(&state, &f.agent)
@@ -1890,6 +1891,67 @@ async fn assert_takeover_holder_declines_second(
         s2,
         &cp_done.checkpoint.id,
     )
+    .await;
+}
+
+#[tokio::test]
+async fn erase_declined_suggestion_notifies_declining_agent() {
+    databases(async |f| {
+        f.space().await;
+        let clock = Arc::new(StepClock::at(SystemTime::now()));
+        let timers = TaskSettings::builder()
+            .claim_lease(Duration::from_secs(10))
+            .lapse(Duration::from_secs(86_400))
+            .build();
+        let state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            task_timers: Some(timers),
+            surfaces: vec![SUGGESTIONS_SURFACE],
+            personal_context_erasure: Some(f.personal_context_erasure.clone()),
+            ..Gates::default()
+        });
+        lorebay_core::record_agent_call(&state, &f.agent)
+            .await
+            .unwrap();
+        let task = new_task(&state, &f.agent, "Takeover decline writer").await;
+        let s1 = send(&state, &f.person, &task, "Check this").await;
+        deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
+
+        let other_agent = f.agent_named(&f.person, "Second agent").await;
+        lorebay_core::record_agent_call(&state, &other_agent)
+            .await
+            .unwrap();
+        clock.advance(15);
+        state
+            .run_write(async |write| take_over_task(write, &other_agent, target(&task)).await)
+            .await
+            .unwrap();
+        state
+            .run_write(async |write| {
+                decline_suggestion(
+                    write,
+                    &other_agent,
+                    suggestion_target(&s1.id),
+                    DeclineSuggestionInput::builder()
+                        .reason("Declined by takeover holder")
+                        .build(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        let record = lorebay_core::resolve_operator_record(&f.database, task.task_id.expose())
+            .await
+            .unwrap();
+        let now = (Uuid::now_v7(), lorebay_types::now_millis().unwrap());
+        let erased = state
+            .run_write(async |write| {
+                lorebay_core::erase_record_field(write, &record, "suggestions.1.reason", now).await
+            })
+            .await
+            .unwrap();
+        assert_eq!(erased.writer_agent, other_agent.agent_id());
+    })
     .await;
 }
 

@@ -1,12 +1,19 @@
 "use client";
 
+import {
+  entryTakeBackDecisionId,
+  entryTakeBackOutcomeId,
+  useDecisionOutcomes,
+} from "./request-held";
+
 import { useProposalNotMe } from "./proposal-not-me";
+import { commentRecordTarget } from "../../api/comments";
 import type { WritesClosed } from "../../api/space-settings";
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
-import { notFound, useRouter } from "next/navigation";
+import { notFound, useRouter, useSearchParams } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   forgetRecentVisits,
@@ -23,6 +30,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type Dispatch,
   type ReactElement,
@@ -64,6 +72,7 @@ import type {
   readWayToChange,
 } from "../../server/knowledge-review";
 import {
+  isBrowserOffline,
   newIdempotencyKey,
   refusalText,
   thrownWrite,
@@ -152,7 +161,10 @@ import {
   type ReviewContext,
   type ReviewProposal,
 } from "../../views/spaces/knowledge/review/review-model";
-import { ReviewView } from "../../views/spaces/knowledge/review/review-view";
+import {
+  ReviewView,
+  type ReviewSelection,
+} from "../../views/spaces/knowledge/review/review-view";
 import {
   approveProposalAction,
   declineProposalAction,
@@ -175,6 +187,7 @@ import css from "./knowledge.module.css";
 import { personalContextSource } from "./personal-context-source";
 import { filled } from "../../slots";
 import { usePhone } from "./use-phone";
+import { useRecordComments } from "./use-record-comments";
 import { useRecordPin } from "./use-record-pin";
 
 export interface KnowledgeClientProps {
@@ -201,6 +214,9 @@ export interface KnowledgeClientProps {
   resolved?: ResolvedKnowledge;
   address: string;
   reader: string;
+  viewerPersonId: string;
+  readAt: number;
+  timeZone: string;
   review?: KnowledgeReviewData;
   wayToChange?: Awaited<ReturnType<typeof readWayToChange>>;
   healthSummary?: KnowledgeHealthSummary;
@@ -475,7 +491,12 @@ function buildEntryPath(
   };
 }
 
-type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
+type KnowledgeAddressProps = Omit<KnowledgeClientProps, "address"> & {
+  linkedComment?: string;
+  linkedChangeUuid?: string;
+};
+
+type WorkspaceProps = Omit<KnowledgeAddressProps, "resolved"> & {
   resolved: ResolvedKnowledge;
   gone: boolean;
   replaced: boolean;
@@ -517,6 +538,11 @@ function formatMarkSummary(
 
 export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
   const { scene, reviewMode, focusedRequestKey } = props;
+  const searchParams = useSearchParams();
+  const linkedComment = searchParams.get("comment") ?? undefined;
+  const linkedChangeUuid = focusedRequestKey
+    ? searchParams.get("change")?.toLowerCase()
+    : undefined;
   return (
     <KnowledgeAddress
       key={viewStateKey(
@@ -525,16 +551,16 @@ export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
         address,
         reviewMode,
         focusedRequestKey,
+        linkedChangeUuid,
       )}
       {...props}
+      linkedComment={linkedComment}
+      linkedChangeUuid={linkedChangeUuid}
     />
   );
 }
 
-function KnowledgeAddress({
-  resolved,
-  ...props
-}: Omit<KnowledgeClientProps, "address">) {
+function KnowledgeAddress({ resolved, ...props }: KnowledgeAddressProps) {
   const { knowledgeFocus } = useSpacePanelKept();
   const [held, setHeld] = useState(resolved);
   const [editor, setEditor] = useState<EditorSession>();
@@ -572,6 +598,17 @@ function spaceHref(
   return basedRouteHref(webBase, id, params) ?? routePath(id, params);
 }
 
+function watchConnection(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
+
+const initiallyOnline = () => false;
+
 function KnowledgeWorkspace({
   scene,
   webBase,
@@ -590,6 +627,9 @@ function KnowledgeWorkspace({
   leaving,
   setLeaving,
   reader,
+  viewerPersonId,
+  readAt,
+  timeZone,
   review,
   wayToChange,
   healthSummary,
@@ -597,6 +637,8 @@ function KnowledgeWorkspace({
   openEdit,
   reviewMode,
   focusedRequestKey,
+  linkedComment,
+  linkedChangeUuid,
   today,
   needsTool,
   emailOffered = false,
@@ -605,12 +647,19 @@ function KnowledgeWorkspace({
 }: WorkspaceProps) {
   const locale = useLocale();
   const t = useTranslations();
+  const decisionOutcomes = useDecisionOutcomes(scene.namespaceId);
   const format = useFormats();
   const rootName = knowledgeRootName(t);
   const router = useRouter();
   const navigate = useAppNavigate();
   const phone = usePhone("(width < 1000px)");
   const offlineRetry = useContext(FrameOfflineRetry);
+  const browserOffline = useSyncExternalStore(
+    watchConnection,
+    isBrowserOffline,
+    initiallyOnline,
+  );
+  const offline = offlineRetry !== null || browserOffline;
   const formId = useId();
   const knowledgeBase = useMemo(
     () =>
@@ -624,6 +673,10 @@ function KnowledgeWorkspace({
     resolved.mode === "entry" || resolved.mode === "history"
       ? resolved.entry
       : undefined;
+  const entryTakeBackLocked = Boolean(
+    currentEntry &&
+    decisionOutcomes.locked(entryTakeBackDecisionId(currentEntry.id)),
+  );
   const entryHref = useMemo(
     () =>
       currentEntry
@@ -1729,7 +1782,11 @@ function KnowledgeWorkspace({
     target: NotMeTarget,
     entryPath: string,
   ) {
-    if (takeBackRef.current) return undefined;
+    if (
+      takeBackRef.current ||
+      decisionOutcomes.locked(entryTakeBackDecisionId(entryId))
+    )
+      return undefined;
     takeBackRef.current = true;
     try {
       const result = await notMeKnowledgeAction({
@@ -1759,13 +1816,7 @@ function KnowledgeWorkspace({
       if (result.value.kind !== "preview") {
         return notMeMessages.unavailable;
       }
-      const targetKey =
-        target.kind === "version"
-          ? `v:${String(target.version)}`
-          : `m:${target.mark}`;
-      const confirmKey = idempotencyKeyFor(
-        `not-me|${entryId}|${targetKey}|${JSON.stringify(result.value.items)}`,
-      );
+      const confirmKey = newIdempotencyKey();
       setTakeBackDialog({
         namespace: scene.namespaceId,
         space: scene.spaceId,
@@ -1794,6 +1845,8 @@ function KnowledgeWorkspace({
     )
       return;
     const current = takeBackDialog;
+    const decisionId = entryTakeBackDecisionId(current.entryId);
+    if (decisionOutcomes.locked(decisionId)) return;
     takeBackRef.current = true;
     setTakeBackDialog((state) =>
       state === current
@@ -1801,30 +1854,38 @@ function KnowledgeWorkspace({
         : state,
     );
     try {
-      const result = await notMeKnowledgeAction({
-        namespace: current.namespace,
-        space: current.space,
-        entry: current.entryId,
-        reader: current.reader,
-        target: current.target,
-        phase: "confirm",
-        preview: [...current.effects],
-        idempotencyKey: current.confirmKey,
-      });
-      if (!result.ok) {
-        const message = refusalText(t, result) ?? notMeMessages.unavailable;
-        if (result.code === "unavailable") {
+      const key = newIdempotencyKey();
+      const result = await decisionOutcomes.run(
+        decisionId,
+        key,
+        () =>
+          notMeKnowledgeAction({
+            namespace: current.namespace,
+            space: current.space,
+            entry: current.entryId,
+            reader: current.reader,
+            target: current.target,
+            phase: "confirm",
+            preview: [...current.effects],
+            idempotencyKey: key,
+          }),
+        entryTakeBackOutcomeId(current.entryId, current.target),
+      );
+      if (!result || result === "accepted") {
+        if (result === "accepted") {
+          setTakeBackDialog(undefined);
+        } else {
           setTakeBackDialog((state) =>
             state?.confirmKey === current.confirmKey
-              ? {
-                  ...state,
-                  pending: false,
-                  outcome: { kind: "failed", message },
-                }
+              ? { ...state, pending: false }
               : state,
           );
-          return;
         }
+        router.refresh();
+        return;
+      }
+      if (!result.ok) {
+        const message = refusalText(t, result) ?? notMeMessages.unavailable;
         attemptRef.current = undefined;
         setTakeBackDialog(undefined);
         pendingReceipt = {
@@ -1838,13 +1899,7 @@ function KnowledgeWorkspace({
       if (result.value.kind === "preview-changed") {
         if (result.value.items) {
           const items = result.value.items;
-          const targetKey =
-            current.target.kind === "version"
-              ? `v:${String(current.target.version)}`
-              : `m:${current.target.mark}`;
-          const confirmKey = idempotencyKeyFor(
-            `not-me|${current.entryId}|${targetKey}|${JSON.stringify(items)}`,
-          );
+          const confirmKey = newIdempotencyKey();
           setTakeBackDialog((state) =>
             state?.confirmKey === current.confirmKey
               ? {
@@ -1904,10 +1959,9 @@ function KnowledgeWorkspace({
         "messageKey" in answer
           ? (refusalText(t, answer) ?? notMeMessages.unavailable)
           : notMeMessages.unavailable;
-      const kind = answer.kind === "unknown" ? "unknown" : "failed";
       setTakeBackDialog((state) =>
         state?.confirmKey === current.confirmKey
-          ? { ...state, pending: false, outcome: { kind, message } }
+          ? { ...state, pending: false, outcome: { kind: "refused", message } }
           : state,
       );
     } finally {
@@ -3182,8 +3236,6 @@ function KnowledgeWorkspace({
     Boolean(eraseWrite) ||
     versionErasedGone ||
     Boolean(removalNotice);
-  if (gone && !keep) notFound();
-
   const reviewNavigation = closed
     ? {
         ...scene.navigation,
@@ -3228,9 +3280,7 @@ function KnowledgeWorkspace({
     for (const [changeId, decision] of entries) {
       const binding = review?.bindings[changeId];
       if (!binding) continue;
-      const key = idempotencyKeyFor(
-        `${decision.kind}|${binding.proposalUuid}|${binding.hash}|${decision.declineValue?.selectedId ?? ""}|${decision.declineValue?.text ?? ""}`,
-      );
+      const key = newIdempotencyKey();
       const common = {
         namespace: scene.namespaceId,
         space: scene.spaceId,
@@ -3238,23 +3288,36 @@ function KnowledgeWorkspace({
         hash: binding.hash,
         idempotencyKey: key,
       };
-      const outcome =
+      const outcome = await decisionOutcomes.run(binding.requestId, key, () =>
         decision.kind === "approved"
-          ? await approveProposalAction(common)
+          ? approveProposalAction(common)
           : binding.dismissal === "dismiss"
-            ? await dismissProposalAction({
+            ? dismissProposalAction({
                 namespace: scene.namespaceId,
                 space: scene.spaceId,
                 proposal: binding.proposalUuid,
                 idempotencyKey: key,
               })
-            : await declineProposalAction({
+            : declineProposalAction({
                 ...common,
                 reader,
                 selectedId: decision.declineValue?.selectedId ?? null,
                 text: decision.declineValue?.text,
-              });
-      if (!outcome.ok) {
+              }),
+      );
+      if (!outcome) {
+        router.refresh();
+        return {
+          kind:
+            decisionOutcomes.status(binding.requestId) === "unverifiable"
+              ? "unknown"
+              : "refused",
+          message:
+            decisionOutcomes.message(binding.requestId) ??
+            t("web.library.client.decisionFailed", { brand: t("brand") }),
+        };
+      }
+      if (outcome !== "accepted" && !outcome.ok) {
         if (outcome.code === "knowledge.proposal_changed") {
           setRevisedProposals((previous) => new Set(previous).add(proposal.id));
         } else if (outcome.code === "request.already_withdrawn") {
@@ -3267,7 +3330,7 @@ function KnowledgeWorkspace({
         );
       }
       attemptRef.current = undefined;
-      if (outcome.value.kind === "waiting") {
+      if (outcome !== "accepted" && outcome.value.kind === "waiting") {
         router.refresh();
         return {
           kind: "pending",
@@ -3312,16 +3375,171 @@ function KnowledgeWorkspace({
     return undefined;
   }
 
-  const focusedProposal =
-    !reviewMode && focusedRequestKey
-      ? mergedProposals.find((p) => p.id === focusedRequestKey)
-      : undefined;
+  const [reviewSelection, setReviewSelection] =
+    useState<ReviewSelection | null>();
+  const [focusedChangeId, setFocusedChangeId] = useState<string>();
+  const [openCommentsUuid, setOpenCommentsUuid] = useState<string>();
+  const [dismissedProposalComment, setDismissedProposalComment] =
+    useState<string>();
+  const addressedProposal = mergedProposals.find(
+    ({ id }) => id === focusedRequestKey,
+  );
+  const focusedProposal = reviewMode ? undefined : addressedProposal;
+  const activeProposal =
+    reviewMode && reviewSelection !== undefined
+      ? mergedProposals.find(({ id }) => id === reviewSelection?.proposalId)
+      : addressedProposal;
+  const uuidFor = (change: ReviewChange) =>
+    change.erasure
+      ? undefined
+      : (change.proposalUuid ?? review?.bindings[change.id]?.proposalUuid);
+  const linkedChange =
+    linkedChangeUuid !== undefined
+      ? addressedProposal?.changes.find(
+          (change) => uuidFor(change)?.toLowerCase() === linkedChangeUuid,
+        )
+      : addressedProposal?.changes.length === 1
+        ? addressedProposal.changes[0]
+        : undefined;
+  const activeChangeId =
+    (reviewMode ? reviewSelection?.changeId : focusedChangeId) ??
+    linkedChange?.id;
+  const activeChange =
+    activeProposal &&
+    (activeProposal.changes.find(({ id }) => id === activeChangeId) ??
+      activeProposal.changes[0]);
+  const proposalUuid = activeChange && uuidFor(activeChange);
+  const proposalCommentLink =
+    linkedComment === dismissedProposalComment ? undefined : linkedComment;
+  const linkTargetsActiveChange = Boolean(
+    proposalCommentLink &&
+    proposalUuid &&
+    addressedProposal === activeProposal &&
+    linkedChange?.id === activeChange.id,
+  );
+  const commentsReleased = isReleased("comments", scene.navigation.released);
+  const commentScope = {
+    webBase,
+    namespaceId: scene.namespaceId,
+    spaceId: scene.spaceId,
+    space: { name: spaceName, role, closed },
+    viewerId: viewerPersonId,
+    readAt,
+    timeZone,
+    offline,
+    canWriteContent:
+      scene.navigation.permissions?.has("write_content") === true,
+  };
+  const entryKey =
+    resolved.mode === "entry" ? resolved.key || resolved.entry.key || "" : "";
+  const entryComments = useRecordComments({
+    ...commentScope,
+    enabled:
+      commentsReleased &&
+      !gone &&
+      !editor &&
+      !reviewMode &&
+      !focusedProposal &&
+      resolved.mode === "entry" &&
+      !resolved.entry.removed &&
+      !resolved.entry.proposed &&
+      commentRecordTarget.safeParse({ recordKind: "entry", record: entryKey })
+        .success,
+    recordKind: "entry",
+    recordRef: entryKey,
+    recordId: viewStateKey(
+      "entry",
+      scene.namespaceId,
+      scene.spaceId,
+      currentEntry?.id,
+    ),
+    recordLabel: t("web.library.client.commentEntryLabel", {
+      title: `\u2068${currentEntry?.name ?? ""}\u2069`,
+    }),
+    recordHref: entryHref ?? "",
+    currentVersion:
+      resolved.mode === "entry"
+        ? (resolved.olderVersion?.viewing ?? resolved.version)
+        : undefined,
+  });
+  const proposalComments = useRecordComments({
+    ...commentScope,
+    enabled:
+      commentsReleased &&
+      !gone &&
+      Boolean(
+        proposalUuid && !activeProposal.erasure && !activeProposal.erasedAt,
+      ),
+    load:
+      (proposalUuid !== undefined && openCommentsUuid === proposalUuid) ||
+      linkTargetsActiveChange,
+    linkEnabled: linkTargetsActiveChange,
+    recordKind: "proposal",
+    recordRef: proposalUuid ?? "",
+    recordId: viewStateKey(
+      "proposal",
+      scene.namespaceId,
+      scene.spaceId,
+      proposalUuid,
+    ),
+    recordLabel: t("web.library.client.commentProposalLabel", {
+      title: `\u2068${activeChange?.title ?? ""}\u2069`,
+    }),
+    recordHref:
+      activeProposal && proposalUuid
+        ? `${knowledgeBase}?${new URLSearchParams({
+            view: "review",
+            request: activeProposal.id,
+            change: proposalUuid,
+          })}`
+        : "",
+  });
+  const unavailableProposalLink = Boolean(
+    commentsReleased &&
+    !offline &&
+    proposalCommentLink &&
+    focusedRequestKey &&
+    reviewSelection !== null &&
+    (!linkedChange ||
+      !uuidFor(linkedChange) ||
+      addressedProposal?.erasure ||
+      addressedProposal?.erasedAt ||
+      proposalComments?.unavailableLink),
+  );
+  const onCommentsOpenChange = (open: boolean) => {
+    setOpenCommentsUuid(open ? proposalUuid : undefined);
+  };
+  const dismissProposalComment = () => {
+    setDismissedProposalComment(linkedComment);
+  };
+  const leaveProposalComments = (
+    proposalId: string | undefined,
+    changeId: string | undefined,
+  ) => {
+    if (
+      linkTargetsActiveChange &&
+      (proposalId !== activeProposal?.id || changeId !== activeChange?.id)
+    )
+      dismissProposalComment();
+    setOpenCommentsUuid(undefined);
+  };
+
+  if (gone && !keep) notFound();
+  const takeBackDialogId = takeBackDialog
+    ? entryTakeBackDecisionId(takeBackDialog.entryId)
+    : "";
   const notMeDialog = takeBackDialog && (
     <TakeBackDialog
       effects={takeBackDialog.effects}
       phone={phone}
-      pending={takeBackDialog.pending}
-      outcome={takeBackDialog.outcome}
+      pending={
+        takeBackDialog.pending || decisionOutcomes.locked(takeBackDialogId)
+      }
+      outcome={
+        decisionOutcomes.outcome(
+          entryTakeBackOutcomeId(takeBackDialog.entryId, takeBackDialog.target),
+        ) ?? takeBackDialog.outcome
+      }
       onConfirm={() => {
         void confirmNotMe();
       }}
@@ -3331,6 +3549,13 @@ function KnowledgeWorkspace({
       }}
     />
   );
+
+  const reviewRequest = (proposal: ReviewProposal, change?: string) =>
+    change
+      ? review?.bindings[change]?.requestId
+      : proposal.changes.flatMap(
+          ({ id }) => review?.bindings[id]?.requestId ?? [],
+        )[0];
 
   const reviewSlot = reviewMode && review && (
     <>
@@ -3344,6 +3569,18 @@ function KnowledgeWorkspace({
         otherWaits={review.otherWaits}
         phone={phone}
         initial={focusedRequestKey}
+        initialChangeId={linkedChange?.id}
+        onActiveChange={(selection) => {
+          leaveProposalComments(selection?.proposalId, selection?.changeId);
+          setReviewSelection(selection ?? null);
+        }}
+        onCommentsOpenChange={onCommentsOpenChange}
+        onDismissCommentLink={dismissProposalComment}
+        commentsFor={(proposal, change) =>
+          proposal.id === activeProposal?.id && change.id === activeChange?.id
+            ? proposalComments
+            : undefined
+        }
         opening={{ viewed: [] }}
         hiddenRules={review.hiddenRules}
         signal={(proposal) => {
@@ -3366,6 +3603,12 @@ function KnowledgeWorkspace({
           navigate(knowledgeBase);
         }}
         onSettle={settleProposal}
+        decisionStatus={(proposal, change) =>
+          decisionOutcomes.outcome(reviewRequest(proposal, change))
+        }
+        decisionLocked={(proposal, change) =>
+          decisionOutcomes.locked(reviewRequest(proposal, change) ?? "")
+        }
         onTakeBack={canWrite ? takeBack : undefined}
         onNotMe={proposalNotMe.control}
         proposalActions={hasEraseAuthority ? proposalEraseAction : undefined}
@@ -3377,6 +3620,8 @@ function KnowledgeWorkspace({
   const focusedWaiting =
     review?.focusedKey && review.waitingOnViewer[review.focusedKey];
 
+  const focusRequest = focusedProposal && reviewRequest(focusedProposal);
+  const focusDecisionOutcome = decisionOutcomes.outcome(focusRequest);
   const focusNode = focusedProposal && (
     <FocusedReview
       key={focusedProposal.id}
@@ -3389,6 +3634,16 @@ function KnowledgeWorkspace({
           : focusedProposal
       }
       decisions={mergedDecisions}
+      initialChangeId={linkedChange?.id}
+      onActiveChange={(change) => {
+        leaveProposalComments(focusedProposal.id, change);
+        setFocusedChangeId(change);
+      }}
+      commentsFor={(change) =>
+        change.id === activeChange?.id ? proposalComments : undefined
+      }
+      onCommentsOpenChange={onCommentsOpenChange}
+      onDismissCommentLink={dismissProposalComment}
       opening={{ viewed: [] }}
       context={buildReviewContext(focusedProposal)}
       phone={phone}
@@ -3396,8 +3651,9 @@ function KnowledgeWorkspace({
       onEditFirst={openProposalEditor}
       editOnApprove={false}
       approveAll={false}
-      outcome={phone ? focusOutcome : undefined}
-      formOutcome={focusOutcome}
+      outcome={focusDecisionOutcome ?? (phone ? focusOutcome : undefined)}
+      formOutcome={focusDecisionOutcome ?? focusOutcome}
+      decisionsSuspended={decisionOutcomes.locked(focusRequest ?? "")}
       backHref={currentUrlPath}
       onBack={() => {
         navigate(currentUrlPath);
@@ -3467,7 +3723,7 @@ function KnowledgeWorkspace({
 
   return (
     <>
-      {goneView ? (
+      {goneView || unavailableProposalLink ? (
         <>
           {goneMessage && (
             <EntryRemovalNotice message={goneMessage} tone={receipt?.tone} />
@@ -3535,6 +3791,11 @@ function KnowledgeWorkspace({
             phone={phone}
             canReview={canWrite && Boolean(review)}
             review={reviewSlot || undefined}
+            entryComments={
+              entryComments && currentEntry
+                ? { entryId: currentEntry.id, record: entryComments }
+                : undefined
+            }
             waiting={resolved.mode === "entry" ? undefined : review?.waiting}
             waitingActor={waitingChanges?.actor}
             own={canWrite ? review?.own : undefined}
@@ -3617,6 +3878,7 @@ function KnowledgeWorkspace({
             onReviewDate={(entry) => {
               openReviewDateDialog(entry);
             }}
+            notMeDisabled={entryTakeBackLocked}
             onNotMeMark={(entry, mark) => {
               const entryPath = [
                 ...(entry.canonicalPath ?? []),
@@ -3881,6 +4143,7 @@ function KnowledgeWorkspace({
                     canErase={hasEraseAuthority}
                     eraseDisabled={false}
                     canVoid={(version) => Boolean(version.mayTakeBack)}
+                    notMeDisabled={entryTakeBackLocked}
                     disabled={!canWrite || inlineConfirmation}
                     entryLinks={entryLinks}
                     onSelect={(version) => {
@@ -3942,7 +4205,9 @@ function KnowledgeWorkspace({
                           {receipt.detail ? ` · ${receipt.detail}` : ""}
                         </Notice>
                       )}
-                      <OutcomeLine outcome={focusOutcome} />
+                      {!focusDecisionOutcome && (
+                        <OutcomeLine outcome={focusOutcome} />
+                      )}
                     </div>
                     {focusNode}
                   </div>

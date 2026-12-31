@@ -100,6 +100,7 @@ enum ErasureJournalMark {
 enum ErasureTombstones {
     Cause,
     Class,
+    CoversRecordId,
     CreatedAt,
     EntryId,
     Id,
@@ -272,6 +273,7 @@ fn tombstones_table() -> TableCreateStatement {
         )
         .col(ColumnDef::new(ErasureTombstones::EntryId).uuid().not_null())
         .col(ColumnDef::new(ErasureTombstones::TenantId).uuid())
+        .col(ColumnDef::new(ErasureTombstones::CoversRecordId).uuid())
         .col(
             ColumnDef::new(ErasureTombstones::ScopeKind)
                 .text()

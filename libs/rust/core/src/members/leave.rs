@@ -262,19 +262,64 @@ pub(crate) async fn resolve_leave_recipients(
             requests: None,
         });
     }
-    let roster = MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .active_in_space(&caller.tenant_id, &target.space_id.to_string())
-        .await?;
-    let eligible = eligible_recipients(transaction, &caller.tenant_id, &roster, target).await?;
+    let eligible = active_eligible_recipients(transaction, caller, target).await?;
     let requests = recipients
         .requests
         .as_deref()
         .map(|person| find_recipient(&eligible, person, "requests"))
         .transpose()?;
-    let goals = resolve_goal_targets(transaction, target, &recipients.goals, &eligible).await?;
+    let ownership = if target.account_id.to_string() == caller.person_id() {
+        GoalOwnership::SelfOwned
+    } else {
+        GoalOwnership::RemovedMember
+    };
+    let goals = resolve_goal_targets(
+        transaction,
+        target,
+        &recipients.goals,
+        (&eligible, ownership),
+    )
+    .await?;
     Ok(ResolvedRecipients { goals, requests })
+}
+
+pub(crate) async fn resolve_viewer_goal_targets(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: &member::Model,
+    goals: &BTreeMap<String, String>,
+) -> Result<BTreeMap<Uuid, Uuid>, SpaceMemberError> {
+    if goals.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let eligible = active_eligible_recipients(transaction, caller, target).await?;
+    resolve_goal_targets(
+        transaction,
+        target,
+        goals,
+        (&eligible, GoalOwnership::MadeViewer),
+    )
+    .await
+}
+
+async fn active_eligible_recipients(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    target: &member::Model,
+) -> Result<Vec<EligibleRecipient>, SpaceMemberError> {
+    let roster = MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .active_in_space(&caller.tenant_id, &target.space_id.to_string())
+        .await?;
+    eligible_recipients(transaction, &caller.tenant_id, &roster, target).await
+}
+
+#[derive(Clone, Copy)]
+enum GoalOwnership {
+    MadeViewer,
+    RemovedMember,
+    SelfOwned,
 }
 
 pub(super) struct EligibleRecipient {
@@ -326,12 +371,7 @@ pub(crate) async fn validate_leave_recipients(
     if resolved.goals.is_empty() && resolved.requests.is_none() {
         return Ok(());
     }
-    let roster = MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .active_in_space(&caller.tenant_id, &target.space_id.to_string())
-        .await?;
-    let eligible = eligible_recipients(transaction, &caller.tenant_id, &roster, target).await?;
+    let eligible = active_eligible_recipients(transaction, caller, target).await?;
     if let Some(person_id) = resolved.requests
         && !eligible.iter().any(|person| person.id == person_id)
     {
@@ -383,7 +423,7 @@ async fn resolve_goal_targets(
     transaction: &DatabaseTransaction,
     target: &member::Model,
     raw: &BTreeMap<String, String>,
-    eligible: &[EligibleRecipient],
+    (eligible, ownership): (&[EligibleRecipient], GoalOwnership),
 ) -> Result<BTreeMap<Uuid, Uuid>, SpaceMemberError> {
     if raw.is_empty() {
         return Ok(BTreeMap::new());
@@ -395,7 +435,7 @@ async fn resolve_goal_targets(
         .await?;
     let mut resolved = BTreeMap::new();
     for (goal_ref, person_ref) in raw {
-        let goal = find_goal(&goals, goal_ref)?;
+        let goal = find_goal(&goals, goal_ref, ownership)?;
         let recipient = find_recipient(eligible, person_ref, "goals")?;
         if let Some(existing) = resolved.insert(goal.id, recipient)
             && existing != recipient
@@ -413,11 +453,20 @@ async fn resolve_goal_targets(
 fn find_goal<'a>(
     goals: &'a [space_goal::Model],
     reference: &str,
+    ownership: GoalOwnership,
 ) -> Result<&'a space_goal::Model, SpaceMemberError> {
     let invalid = || SpaceMemberError::InvalidInput {
         field: "goals",
         code: "invalid",
-        detail: message!(messages, "core-validation-failed-member-goal"),
+        detail: match ownership {
+            GoalOwnership::RemovedMember => {
+                message!(messages, "core-validation-failed-member-removal-goal")
+            }
+            GoalOwnership::MadeViewer => {
+                message!(messages, "core-validation-failed-member-viewer-goal")
+            }
+            GoalOwnership::SelfOwned => message!(messages, "core-validation-failed-member-goal"),
+        },
     };
     match Reference::parse(reference) {
         Reference::Id(id) => goals.iter().find(|goal| goal.id == id),

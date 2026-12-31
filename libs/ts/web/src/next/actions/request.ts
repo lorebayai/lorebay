@@ -5,6 +5,7 @@ import { z } from "zod";
 import {
   requestWrites,
   targetWrites,
+  writeKeyOutcome,
   type RequestWriteResult,
 } from "../../api/inbox-decisions";
 import { currentProposalNotMe } from "../../api/proposal-decision";
@@ -21,6 +22,10 @@ import { answerAction } from "./answer-action";
 import { proposalReversalTarget } from "./proposal-reversal";
 
 const requestRef = z.union([z.uuidv7(), z.string().regex(/^R-[1-9][0-9]*$/u)]);
+const outcomeSchema = z.object({
+  namespace: writeKeyOutcome.input.shape.namespace,
+  key: writeKeyOutcome.input.shape.write_key,
+});
 
 const answerSchema = z
   .strictObject({
@@ -409,4 +414,25 @@ export async function decideApprovalAction(
     },
   );
   return normalizeWriteResult(result);
+}
+
+export async function writeKeyOutcomeAction(
+  input: z.input<typeof outcomeSchema>,
+) {
+  const checked = outcomeSchema.safeParse(input);
+  if (!checked.success)
+    return { ok: false, code: "validation.failed" } as const;
+  const { namespace, key } = checked.data;
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      const outcome = await call(writeKeyOutcome, {
+        namespace,
+        write_key: key,
+      });
+      return outcome.state;
+    },
+    "",
+    "idempotency.in_progress",
+  );
 }

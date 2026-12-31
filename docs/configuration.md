@@ -67,6 +67,18 @@ A configuration file with no number keys runs with every default below.
   `lorebayd hash-password` do not follow it); until then, response time can
   show whether a name exists and its old hash still takes its old memory, so
   lowering `memory` can let password checks pass `2GiB`.
+- A current `lorebay` CLI and skill plugin follow the limits the server
+  gives in discovery (`GET /v1/discovery`); an older one keeps its built-in
+  values. Update every CLI and plugin before you change these:
+  - `capacity.request_timeout` above `30s`: an older CLI gives up after `35s`.
+  - `sign_in.advanced.step` above `10m`: an older CLI refuses the step-up.
+  - `texts.title` or `texts.advanced.name`: an older CLI still trims
+    generated goal titles to `200` characters and device names to `100`, so
+    lowering either can make the server refuse them.
+  - `history.advanced.write_replay` below `30d`: an older CLI can repeat a
+    write the server no longer recognizes, writing it twice.
+  - `tasks.claim_lease` near or below `5m`: an older plugin renews every `5m`.
+  - Any `agents.advanced.hook.*` key: an older plugin keeps the defaults.
 
 ## What nginx decides first
 

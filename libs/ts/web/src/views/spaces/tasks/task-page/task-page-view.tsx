@@ -821,7 +821,11 @@ function TaskPage({
                 key={record.id ?? record.version}
                 record={record}
                 buttonSize={view.buttonSize}
-                onNotMe={view.takeBackVerdict(record.id)}
+                onNotMe={
+                  view.pendingVerdict
+                    ? undefined
+                    : view.takeBackVerdict(record.id)
+                }
                 notMePending={view.pendingTakeBackVerdictId === record.id}
               />
             ))}
@@ -1013,7 +1017,7 @@ function TaskPage({
         ask.optionOnly && options.length === 2
           ? options.find((opt) => opt.id !== firstOption?.id)
           : undefined;
-      const busy = view.requestPending || view.answerNote?.kind === "unknown";
+      const busy = view.requestPending;
       return (
         <PhoneTaskScreen
           align="start"
@@ -1047,15 +1051,15 @@ function TaskPage({
               <QuestionFallback ask={ask} />
               <OutcomeLine
                 outcome={
-                  view.requestError
+                  view.answerNote ??
+                  (view.requestError
                     ? {
                         kind: view.requestOutcomeKind ?? "refused",
                         message: view.requestError,
                       }
-                    : undefined
+                    : undefined)
                 }
               />
-              <OutcomeLine outcome={view.answerNote} />
             </div>
           }
           foot={
@@ -1126,6 +1130,7 @@ function TaskPage({
                       <Button
                         variant="secondary"
                         size="touch"
+                        disabled={busy}
                         onClick={() => {
                           handleDecisionOpenChange(true);
                         }}
@@ -1206,12 +1211,13 @@ function TaskPage({
               <TextEnd textKey={readKey} />
               <OutcomeLine
                 outcome={
-                  view.requestError
+                  view.answerNote ??
+                  (view.requestError
                     ? {
                         kind: view.requestOutcomeKind ?? "refused",
                         message: view.requestError,
                       }
-                    : undefined
+                    : undefined)
                 }
               />
             </div>

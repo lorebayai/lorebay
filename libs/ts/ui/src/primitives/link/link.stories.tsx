@@ -87,3 +87,26 @@ export const DisabledQuietRowAction: Story = {
     "aria-disabled": true,
   },
 };
+
+export const Place: Story = {
+  ...Ink,
+  args: { variant: "place" },
+  tags: ["rtl"],
+};
+
+export const Action: Story = {
+  ...QuietRowAction,
+  args: { variant: "action", children: "Edit" },
+  tags: ["rtl"],
+};
+
+export const ActionOnPhone: Story = {
+  ...Action,
+  args: { variant: "action", children: "Edit the team’s account settings" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const DisabledAction: Story = {
+  ...Action,
+  args: { variant: "action", children: "Edit", "aria-disabled": true },
+};

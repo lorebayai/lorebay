@@ -282,6 +282,8 @@ async function readKnowledgePage(params: Params, search: Search) {
           spaceId: page.space.id,
         })
       : undefined;
+  const pin = await pinPromise;
+  const readAt = Date.now();
 
   return {
     kind: "open",
@@ -289,7 +291,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     needsTool,
     resolved,
     review,
-    pin: await pinPromise,
+    pin,
     wayToChange,
     healthSummary,
     startEditing,
@@ -301,7 +303,9 @@ async function readKnowledgePage(params: Params, search: Search) {
       initials: frame.viewer.initial,
     },
     webBase: host.bases.web,
-    today: formats(await getLocale(), timeZone).monthDay(Date.now()),
+    readAt,
+    timeZone,
+    today: formats(await getLocale(), timeZone).monthDay(readAt),
     discovery,
   } as const;
 }
@@ -385,6 +389,8 @@ async function KnowledgePage({
     focusedRequestKey,
     viewer,
     webBase,
+    readAt,
+    timeZone,
     today,
     needsTool,
     discovery,
@@ -469,6 +475,9 @@ async function KnowledgePage({
           resolved={resolved}
           address={addressKey}
           reader={reader}
+          viewerPersonId={namespace.person_id ?? space.caller_person}
+          readAt={readAt}
+          timeZone={timeZone}
           review={review}
           wayToChange={wayToChange}
           healthSummary={healthSummary}
