@@ -1408,7 +1408,7 @@ function HomePageContent({
                   size: item.size,
                   phone,
                   scope: itemScopes,
-                  waiting: open,
+                  waiting: widgetRequests,
                   goals,
                   data: widgets,
                   filters: prefs[item.id]?.filters,
