@@ -87,35 +87,8 @@ pub(crate) async fn offer_goals_in(
         false,
     )
     .await?;
-    let mut sorted = offers.to_vec();
-    sorted.sort_by_key(|(goal_id, _)| *goal_id);
-    let mut seen = HashSet::with_capacity(sorted.len());
-    let mut goal_ids = Vec::with_capacity(sorted.len());
-    for &(goal_id, _) in &sorted {
-        if !seen.insert(goal_id) {
-            return Err(GoalError::OfferNotAllowed(message!(
-                messages,
-                "goal-offer-already-open"
-            )));
-        }
-        goal_ids.push(goal_id);
-    }
-    let goals = GoalRepository::builder()
-        .connection(write.transaction())
-        .build()
-        .by_ids(&goal_ids)
-        .await?
-        .into_iter()
-        .map(|goal| (goal.id, goal))
-        .collect::<HashMap<_, _>>();
-    for &(goal_id, _) in &sorted {
-        let goal = goals
-            .get(&goal_id)
-            .filter(|goal| goal.space_id == space_id)
-            .ok_or(GoalError::NotFound)?;
-        require_offerer(caller, &space, goal)?;
-        require_state(write, goal).await?;
-    }
+    let (sorted, goal_ids) = sort_unique_offer_goals(offers)?;
+    let goals = load_and_check_offer_goals(write, caller, &space, &goal_ids).await?;
     validate_offer_recipients(write.transaction(), caller, &space, &sorted).await?;
     for &(goal_id, to) in &sorted {
         if to == goals[&goal_id].owner_person_id {
@@ -135,6 +108,50 @@ pub(crate) async fn offer_goals_in(
         })
         .collect();
     open_offers(write, caller, &space, prepared).await
+}
+
+fn sort_unique_offer_goals(
+    offers: &[(Uuid, Uuid)],
+) -> Result<(Vec<(Uuid, Uuid)>, Vec<Uuid>), GoalError> {
+    let mut sorted = offers.to_vec();
+    sorted.sort_by_key(|(goal_id, _)| *goal_id);
+    let mut seen = HashSet::with_capacity(sorted.len());
+    let mut goal_ids = Vec::with_capacity(sorted.len());
+    for &(goal_id, _) in &sorted {
+        if !seen.insert(goal_id) {
+            return Err(GoalError::OfferNotAllowed(message!(
+                messages,
+                "goal-offer-already-open"
+            )));
+        }
+        goal_ids.push(goal_id);
+    }
+    Ok((sorted, goal_ids))
+}
+
+async fn load_and_check_offer_goals(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    goal_ids: &[Uuid],
+) -> Result<HashMap<Uuid, space_goal::Model>, GoalError> {
+    let goals = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(goal_ids)
+        .await?
+        .into_iter()
+        .map(|goal| (goal.id, goal))
+        .collect::<HashMap<_, _>>();
+    for &goal_id in goal_ids {
+        let goal = goals
+            .get(&goal_id)
+            .filter(|goal| goal.space_id == space.space.id)
+            .ok_or(GoalError::NotFound)?;
+        require_offerer(caller, space, goal)?;
+        require_state(write, goal).await?;
+    }
+    Ok(goals)
 }
 
 async fn validate_offer_recipients(
@@ -282,6 +299,37 @@ async fn open_offers(
     if offers.is_empty() {
         return Ok(());
     }
+    let requests = build_ownership_requests(write, caller, space, &offers).await?;
+    let mut relays = Vec::with_capacity(offers.len());
+    for (offer, request) in offers.into_iter().zip(&requests) {
+        let relay = if caller.is_agent() {
+            let target = RelayTarget::Goal {
+                goal: offer.goal,
+                request: Some(request),
+            };
+            relay_context(write, caller, target, (offer.quote, RelayAct::OfferGoal))
+                .await
+                .map_err(goal_relay_error)?
+        } else {
+            // Person callers cannot attach a quote (checked by reject_person_quote)
+            // and a brand-new uninserted request cannot have a voided relay click.
+            None
+        };
+        relays.push((offer.goal, relay));
+    }
+    confirmation::open_many(write, caller, &requests).await?;
+    for ((goal, relay), request) in relays.into_iter().zip(&requests) {
+        record_offer(write, caller, (goal, request), relay.as_ref()).await?;
+    }
+    Ok(())
+}
+
+async fn build_ownership_requests(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    offers: &[PreparedOffer<'_>],
+) -> Result<Vec<space_person_request::Model>, GoalError> {
     let count = i64::try_from(offers.len()).map_err(|_| anyhow::anyhow!("Too many goal offers"))?;
     let first_number = SpaceRepository::builder()
         .connection(write.transaction())
@@ -318,28 +366,7 @@ async fn open_offers(
         request.prompt = Some(offer.goal.title.clone());
         requests.push(request);
     }
-    let mut relays = Vec::with_capacity(offers.len());
-    for (offer, request) in offers.into_iter().zip(&requests) {
-        let relay = if caller.is_agent() {
-            let target = RelayTarget::Goal {
-                goal: offer.goal,
-                request: Some(request),
-            };
-            relay_context(write, caller, target, (offer.quote, RelayAct::OfferGoal))
-                .await
-                .map_err(goal_relay_error)?
-        } else {
-            // Person callers cannot attach a quote (checked by reject_person_quote)
-            // and a brand-new uninserted request cannot have a voided relay click.
-            None
-        };
-        relays.push((offer.goal, relay));
-    }
-    confirmation::open_many(write, caller, &requests).await?;
-    for ((goal, relay), request) in relays.into_iter().zip(&requests) {
-        record_offer(write, caller, (goal, request), relay.as_ref()).await?;
-    }
-    Ok(())
+    Ok(requests)
 }
 
 async fn record_offer(
