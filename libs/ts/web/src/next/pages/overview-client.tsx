@@ -9,6 +9,7 @@ import { requestAddress } from "@lorebay/ui/widget-content";
 import {
   Activity,
   Coins,
+  Flag,
   Folder,
   Hand,
   History,
@@ -80,7 +81,7 @@ const overviewHintSources: Partial<
   goals: ["goals", "waiting", "returned", "spend"],
   tasks: ["tasks", "waiting", "results", "returned", "pins"],
   requests: requestSources,
-  knowledge: ["pins"],
+  knowledge: ["pins", "knowledgeHealth"],
   files: ["results", "pins"],
   agents: ["members", "tasks", "waiting", "results", "feed", "pins", "spend"],
   figures: ["returned", "spend"],
@@ -607,6 +608,17 @@ export function OverviewClient(props: OverviewClientProps) {
   const atWork = atWorkData(answers.tasks, answers.members ?? [], props);
   const pins = answers.pins ?? [];
   const feed = answers.feed ?? [];
+  const health = answers.knowledgeHealth;
+  const isViewer = space.role === "viewer";
+  const healthDrift = isViewer ? undefined : health?.driftCounts;
+  const healthHasFlags = Boolean(
+    health &&
+    (health.counts.brokenLinks > 0 ||
+      health.counts.reviewDatesPassed > 0 ||
+      (healthDrift?.changedSinceMarkedUpToDate ?? 0) > 0 ||
+      (healthDrift?.orphaned ?? 0) > 0 ||
+      (healthDrift?.unused ?? 0) > 0),
+  );
   const feedSize =
     pageWidgets(editor.saved.widgets, navigation.released).find(
       ({ kind }) => kind === "feed",
@@ -768,6 +780,28 @@ export function OverviewClient(props: OverviewClientProps) {
       },
       empty: !pins.length,
       panel: pins.length ? "pinned" : undefined,
+    }),
+    knowledgeHealth: widget(["knowledgeHealth"], {
+      title: t("web.spaceOverview.client.knowledgeHealth"),
+      icon: Flag,
+      content: {
+        type: "knowledgeHealth",
+        data: {
+          space: { id: space.id, name: space.name },
+          counts: health?.counts ?? {
+            brokenLinks: 0,
+            reviewDatesPassed: 0,
+          },
+          driftCounts: healthDrift,
+          entries: health?.entries ?? [],
+          totalFlagged: health?.totalFlagged,
+          viewer: isViewer,
+          seeAll: {
+            href: routePath("knowledge", { ...params, path: "health" }),
+          },
+        },
+      },
+      empty: !healthHasFlags,
     }),
   };
 

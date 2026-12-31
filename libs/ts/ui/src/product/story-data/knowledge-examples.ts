@@ -8,40 +8,11 @@ function knowledgeTitle(title: string) {
   return entry.title;
 }
 
-export const knowledgeFolders = [
-  {
-    id: "support",
-    name: "Support",
-    counts: { changesWaiting: 2, brokenLinks: 1, reviewDatesPassed: 0 },
-  },
-  {
-    id: "partners",
-    name: "Partners",
-    counts: { changesWaiting: 1, brokenLinks: 1, reviewDatesPassed: 1 },
-  },
-  {
-    id: "hiring",
-    name: "Hiring",
-    counts: { changesWaiting: 0, brokenLinks: 0, reviewDatesPassed: 0 },
-  },
-] as const;
-
 export const researchKnowledgeFlags = [
-  {
-    id: "refund-response-checklist",
-    path: "Support › Refund response checklist",
-    flag: "change",
-    reads: 41,
-  },
-  {
-    id: "interviewer-checklist",
-    path: `Partners › ${knowledgeTitle("Interviewer checklist")}`,
-    flag: "change",
-    reads: 27,
-  },
   {
     id: "interview-board",
     path: "Partners › Interview loop board",
+    href: "/team/research/knowledge/partners/interview-loop-board",
     flag: "broken",
     reads: 22,
     linkCount: 2,
@@ -49,6 +20,7 @@ export const researchKnowledgeFlags = [
   {
     id: "macros-index",
     path: "Support › Macros index",
+    href: "/team/research/knowledge/support/macros-index",
     flag: "broken",
     reads: 18,
     linkCount: 1,
@@ -56,15 +28,20 @@ export const researchKnowledgeFlags = [
   {
     id: "partner-pricing",
     path: "Partners › Partner pricing",
+    href: "/team/research/knowledge/partners/partner-pricing",
     flag: "review-passed",
     reads: 15,
+    reviewDate: "2026-11-01",
     reviewSince: "Nov 1",
   },
   {
-    id: "return-exceptions",
-    path: "Support › Return exceptions",
-    flag: "change",
-    reads: 12,
+    id: "interviewer-checklist",
+    path: `Partners › ${knowledgeTitle("Interviewer checklist")}`,
+    href: "/team/research/knowledge/partners/interviewer-checklist",
+    flag: "review-passed",
+    reads: 27,
+    reviewDate: "2026-11-18",
+    reviewSince: "Nov 18",
   },
 ] as const;
 
