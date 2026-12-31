@@ -2,7 +2,17 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
-import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { IconButton } from "@lorebay/ui/icon-button";
 import { isReleased } from "../../../../capabilities";
 import { DatePicker, type DatePickerProps } from "@lorebay/ui/date-picker";
 import { useFormats, type Formats } from "@lorebay/ui/format";
@@ -22,13 +32,13 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { Plus } from "lucide-react";
+import { ArrowLeft, Calendar, Pencil, Plus, Repeat } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { GoalGate, GoalListCheck } from "../goals-list/goals-list-model";
 import type { GoalCheck } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
-import { Cancel, Modal } from "@lorebay/ui/space-list";
 import layout from "./goal-setup.module.css";
+import { defaultGoalDue, deriveGoalShortName } from "./short-name";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 const noOffer = "";
@@ -69,11 +79,11 @@ const periods = {
   month: "month",
 } as const;
 type Period = keyof typeof periods;
-const periodKeys = {
-  day: "web.goals.setup.periodDay",
-  week: "web.goals.setup.periodWeek",
-  two_weeks: "web.goals.setup.periodTwoWeeks",
-  month: "web.goals.setup.periodMonth",
+const periodCadences = {
+  day: "Daily",
+  week: "Weekly",
+  two_weeks: "Every two weeks",
+  month: "Monthly",
 } as const;
 const directionKeys = {
   at_most: "web.goals.setup.directionAtMost",
@@ -122,6 +132,7 @@ function Picker<T extends string>({
   options,
   invalid,
   describedBy,
+  phone,
   set,
 }: {
   label: string;
@@ -129,10 +140,12 @@ function Picker<T extends string>({
   options: readonly { value: T; label: string }[];
   invalid?: boolean;
   describedBy?: string;
+  phone?: boolean;
   set: (value: T) => void;
 }) {
   return (
     <Select
+      presentation={phone ? "sheet" : undefined}
       value={value}
       onValueChange={(value) => {
         const option = options.find((option) => option.value === value);
@@ -209,6 +222,7 @@ export function GoalGateFields({
   optional,
   error,
   approverError,
+  phone,
   onChange,
 }: {
   value: GoalGateDraft;
@@ -216,6 +230,7 @@ export function GoalGateFields({
   optional?: boolean;
   error?: string;
   approverError?: string;
+  phone?: boolean;
   onChange: (value: GoalGateDraft) => void;
 }) {
   const t = useTranslations();
@@ -257,6 +272,7 @@ export function GoalGateFields({
         <div className={css.field}>
           <span className={css.label}>{t("web.goals.setup.whoApproves")}</span>
           <Picker
+            phone={phone}
             label={t("web.goals.setup.whoApproves")}
             value={value.approver}
             invalid={Boolean(approverError)}
@@ -306,11 +322,14 @@ const settingsErrorKeys: readonly (keyof GoalSetupServerErrors)[] = [
 ];
 
 function hasSettingsError(errors?: GoalSetupServerErrors) {
-  return Boolean(errors && settingsErrorKeys.some((key) => errors[key]));
+  return Boolean(
+    errors &&
+    (settingsErrorKeys.some((key) => errors[key]) ||
+      Object.values(errors.targets ?? {}).some(Boolean)),
+  );
 }
 
 export function GoalSetupView({
-  space,
   owner,
   ownerId,
   released,
@@ -334,7 +353,6 @@ export function GoalSetupView({
   onClose,
   onAction,
 }: {
-  space: string;
   owner: string;
   ownerId?: string;
   released: ReadonlySet<string>;
@@ -383,9 +401,17 @@ export function GoalSetupView({
     !requireFutureDue && isReleased("goal_check_forms", released);
   const errorsRef = useRef<HTMLDivElement>(null);
   const checkCounter = useRef(Math.max(2, (initial?.checks.length ?? 0) + 1));
-  const [name, setName] = useState(initial?.title ?? "");
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const [nameOverride, setNameOverride] = useState(initial?.title);
+  const [editingName, setEditingName] = useState(
+    Boolean(initialErrors?.name || serverErrors?.name),
+  );
   const [outcome, setOutcome] = useState(initial?.outcome ?? "");
-  const [due, setDue] = useState<Due | null>(initial?.due ?? null);
+  const name = nameOverride ?? deriveGoalShortName(outcome);
+  const [due, setDue] = useState<Due | null>(
+    () => initial?.due ?? defaultGoalDue(today),
+  );
   const [draft, setDraft] = useState<CheckDraft[]>(() =>
     initial?.checks.length
       ? initial.checks.map((check, index) => ({
@@ -420,23 +446,49 @@ export function GoalSetupView({
   const [invalidCheck, setInvalidCheck] = useState(0);
   const [errors, setErrors] = useState<Errors>(initialErrors ?? {});
   const [settingsOpen, setSettingsOpen] = useState(
-    Boolean(showSettings) ||
+    showSettings ||
+      (checkKinds && initialKind !== "pass-fail") ||
       hasSettingsError(initialErrors) ||
       hasSettingsError(serverErrors),
   );
+  const [detailsStep, setDetailsStep] = useState(
+    !initialErrors?.outcome &&
+      Boolean(
+        settingsOpen ||
+        repeating ||
+        initialErrors?.name ||
+        initialErrors?.due ||
+        initialErrors?.check ||
+        initialErrors?.checksGroup,
+      ),
+  );
+  const outcomeStep = phone && !detailsStep;
   const [lastErrorsVersion, setLastErrorsVersion] =
     useState(serverErrorsVersion);
   if (serverErrorsVersion !== lastErrorsVersion) {
     setLastErrorsVersion(serverErrorsVersion);
-    if (hasSettingsError(serverErrors)) setSettingsOpen(true);
+    if (serverErrors && Object.values(serverErrors).some(Boolean)) {
+      revealErrors(serverErrors);
+    }
   }
-  useEffect(() => {
-    if (!serverErrorsVersion) return;
-    const frame = requestAnimationFrame(() =>
+
+  function revealErrors(next: Errors) {
+    if (hasSettingsError(next)) setSettingsOpen(true);
+    if (next.name) setEditingName(true);
+    setDetailsStep(!next.outcome);
+  }
+
+  function focusError() {
+    return requestAnimationFrame(() =>
       errorsRef.current
         ?.querySelector<HTMLElement>('[aria-invalid="true"]')
         ?.focus(),
     );
+  }
+
+  useEffect(() => {
+    if (!serverErrorsVersion) return;
+    const frame = focusError();
     return () => {
       cancelAnimationFrame(frame);
     };
@@ -494,7 +546,10 @@ export function GoalSetupView({
         .map(({ key }) => [key, t("web.goals.setup.targetError")]),
     );
     const nextErrors: Errors = {
-      name: name.trim() ? undefined : t("web.goals.setup.nameError"),
+      name:
+        !name.trim() && (nameOverride !== undefined || outcome.trim())
+          ? t("web.goals.setup.nameError")
+          : undefined,
       outcome: outcome.trim() ? undefined : t("web.goals.setup.outcomeError"),
       due: repeating
         ? undefined
@@ -529,12 +584,8 @@ export function GoalSetupView({
     setErrors(nextErrors);
     setInvalidCheck(Math.max(0, incompleteCheck));
     if (Object.values(nextErrors).some(Boolean)) {
-      if (nextErrors.budget || nextErrors.budgetUnit) setSettingsOpen(true);
-      requestAnimationFrame(() =>
-        errorsRef.current
-          ?.querySelector<HTMLElement>('[aria-invalid="true"]')
-          ?.focus(),
-      );
+      revealErrors(nextErrors);
+      focusError();
       return;
     }
     onAction(
@@ -589,6 +640,32 @@ export function GoalSetupView({
     );
   }
 
+  function changeStep(details: boolean) {
+    setDetailsStep(details);
+    requestAnimationFrame(() => headingRef.current?.focus());
+  }
+
+  function nextStep() {
+    if (!outcome.trim()) {
+      setErrors((previous) => ({
+        ...previous,
+        outcome: t("web.goals.setup.outcomeError"),
+      }));
+      focusError();
+      return;
+    }
+    changeStep(true);
+  }
+
+  function editName() {
+    setEditingName(true);
+    requestAnimationFrame(() => nameRef.current?.focus());
+  }
+
+  function finishNameEdit() {
+    if (name.trim() && !shownError("name")) setEditingName(false);
+  }
+
   function error(field: Exclude<keyof Errors, "targets">) {
     const message = shownError(field);
     return message ? (
@@ -612,478 +689,640 @@ export function GoalSetupView({
   const singlePopulatedCheck =
     populatedCheckIndices.length === 1 ? populatedCheckIndices[0] : undefined;
 
-  return (
-    <Modal
-      title={
-        initial
-          ? t("web.goals.setup.editTitle")
-          : t("web.goals.setup.newTitle", { space: isolate(space) })
-      }
-      description={context}
-      phone={phone}
-      onClose={pending ? undefined : onClose}
-      scrollBody
-      action={
-        <>
-          <Cancel disabled={pending} onClick={onClose} />
-          <Button
-            variant="primary"
-            type="submit"
-            form={id}
-            loading={pending}
-            disabled={pending}
-          >
-            {initial
-              ? t("web.goals.setup.saveChanges")
-              : t("web.goals.setup.createGoal")}
-          </Button>
-        </>
-      }
-    >
-      <div ref={errorsRef} className={layout.goalForm}>
-        <form
-          id={id}
-          className={css.form}
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!pending) save();
-          }}
-          noValidate
-        >
-          {submitError && (
-            <p className={css.error} role="alert">
-              {submitError}
-            </p>
-          )}
-          <div className={css.field}>
-            <label className={css.label} htmlFor={`${id}-name`}>
-              {t("web.goals.setup.titleLabel")}
-            </label>
-            <Input
-              id={`${id}-name`}
-              value={name}
-              onValueChange={(value) => {
-                setName(value);
-                clearField("name");
-              }}
-              required
-              {...errorProps("name")}
-            />
-            {error("name")}
-          </div>
-          <div className={css.field}>
-            <label className={css.label} htmlFor={`${id}-outcome`}>
-              {t("web.goals.setup.outcomeLabel")}
-            </label>
-            <Textarea
-              id={`${id}-outcome`}
-              rows={2}
-              value={outcome}
-              onValueChange={(value) => {
-                setOutcome(value);
-                clearField("outcome");
-              }}
-              required
-              {...errorProps("outcome")}
-            />
-            {error("outcome")}
-          </div>
-          <div className={layout.formDates}>
-            {repeating ? (
-              <div className={css.field}>
-                <span className={css.label}>{t("web.goals.setup.every")}</span>
-                <Picker
-                  label={t("web.goals.setup.every")}
-                  value={period}
-                  set={setPeriod}
-                  options={(Object.keys(periods) as Period[]).map((value) => ({
-                    value,
-                    label: t(periodKeys[value]),
-                  }))}
-                />
-              </div>
-            ) : (
-              <div className={css.field}>
-                <span className={css.label}>{t("web.goals.setup.due")}</span>
-                <DatePicker
-                  today={today}
-                  value={due}
-                  onValueChange={(value) => {
-                    setDue(value);
-                    clearField("due");
-                  }}
-                  triggerLabel={(value) =>
-                    value
-                      ? t("web.goals.setup.dueTrigger", {
-                          date: format.monthDay(value),
-                        })
-                      : t("web.goals.setup.chooseDueDate")
-                  }
-                  renderTrigger={<Button {...errorProps("due")} />}
-                />
-                {error("due")}
-              </div>
-            )}
-            {allowRepeating && !requireFutureDue && (
-              <label className={layout.repeats}>
-                <Checkbox
-                  checked={repeating}
-                  onCheckedChange={(checked) => {
-                    setRepeating(checked === true);
-                  }}
-                >
-                  <CheckboxIndicator />
-                </Checkbox>
-                {t("web.goals.setup.repeats")}
-              </label>
-            )}
-          </div>
-          <fieldset className={css.fields}>
-            <legend className={css.label}>
-              {t("web.goals.setup.howWillWeKnow")}
-            </legend>
-            {draft.map((check, index) => (
-              <div className={layout.checkDraft} key={check.key}>
-                <div className={layout.checkFields}>
-                  <div className={css.field}>
-                    <label
-                      className={css.label}
-                      htmlFor={`${id}-check-${String(check.key)}`}
-                    >
-                      {check.kind === "target"
-                        ? t("web.goals.setup.targetName")
-                        : t("web.goals.setup.checkNumber", {
-                            number: format.number(index + 1, {
-                              useGrouping: false,
-                            }),
-                          })}
-                    </label>
-                    <Input
-                      id={`${id}-check-${String(check.key)}`}
-                      value={check.wording}
-                      onValueChange={(value) => {
-                        updateCheck(check.key, "wording", value);
-                      }}
-                      {...(index === invalidCheck && shownError("check")
-                        ? errorProps("check")
-                        : index === singlePopulatedCheck &&
-                            shownError("checksGroup")
-                          ? {
-                              "aria-invalid": true,
-                              "aria-describedby": `${id}-checksGroup-error`,
-                            }
-                          : {})}
-                    />
-                    {index === invalidCheck && error("check")}
-                  </div>
-                  <div className={css.field}>
-                    <label
-                      className={css.label}
-                      htmlFor={`${id}-proof-${String(check.key)}`}
-                    >
-                      {t.rich("web.goals.setup.proofToLookFor", {
-                        opt: (chunks) => (
-                          <span className={layout.optional}>{chunks}</span>
-                        ),
-                      })}
-                    </label>
-                    <Input
-                      id={`${id}-proof-${String(check.key)}`}
-                      value={check.proof}
-                      onValueChange={(value) => {
-                        updateCheck(check.key, "proof", value);
-                      }}
-                      placeholder={t("web.goals.setup.proofPlaceholder")}
-                    />
-                  </div>
-                </div>
-                {checkKinds && (
-                  <>
-                    <div className={css.field}>
-                      <span className={css.label}>
-                        {t("web.goals.setup.kindLabel")}
-                      </span>
-                      <Picker
-                        label={t("web.goals.setup.kindForCheck", {
-                          number: format.number(index + 1, {
-                            useGrouping: false,
-                          }),
-                        })}
-                        value={check.kind}
-                        set={(value) => {
-                          updateCheck(check.key, "kind", value);
-                        }}
-                        options={(Object.keys(kindKeys) as CheckKind[]).map(
-                          (value) => ({
-                            value,
-                            label: t(kindKeys[value]),
-                          }),
-                        )}
-                      />
-                    </div>
-                    {check.kind === "judgment" && (
-                      <div className={css.field}>
-                        <span className={css.label}>
-                          {t("web.goals.setup.whoDecides")}
-                        </span>
-                        <Picker
-                          label={t("web.goals.setup.whoDecides")}
-                          value={check.decider}
-                          set={(value) => {
-                            updateCheck(check.key, "decider", value);
-                          }}
-                          options={memberOptions}
-                        />
-                      </div>
-                    )}
-                    {check.kind === "target" && (
-                      <>
-                        <div className={layout.checkFields}>
-                          <div className={css.field}>
-                            <span className={css.label}>
-                              {t("web.goals.setup.directionLabel")}
-                            </span>
-                            <Picker
-                              label={t("web.goals.setup.directionLabel")}
-                              value={check.direction}
-                              set={(value) => {
-                                updateCheck(check.key, "direction", value);
-                              }}
-                              options={(["at_most", "at_least"] as const).map(
-                                (value) => ({
-                                  value,
-                                  label: t(directionKeys[value]),
-                                }),
-                              )}
-                            />
-                          </div>
-                          {(
-                            [
-                              ["unit", "web.goals.setup.unitLabel"],
-                              ["baseline", "web.goals.setup.baselineLabel"],
-                              ["target", "web.goals.setup.targetLabel"],
-                            ] as const
-                          ).map(([field, labelKey]) => (
-                            <div className={css.field} key={field}>
-                              <label
-                                className={css.label}
-                                htmlFor={`${id}-${field}-${String(check.key)}`}
-                              >
-                                {t(labelKey)}
-                              </label>
-                              <Input
-                                id={`${id}-${field}-${String(check.key)}`}
-                                value={check[field]}
-                                onValueChange={(value) => {
-                                  updateCheck(check.key, field, value);
-                                }}
-                                inputMode={
-                                  field === "unit" ? undefined : "decimal"
-                                }
-                                aria-invalid={
-                                  !!errors.targets?.[check.key] || undefined
-                                }
-                                aria-describedby={
-                                  errors.targets?.[check.key]
-                                    ? `${id}-target-error-${String(check.key)}`
-                                    : undefined
-                                }
-                              />
-                            </div>
-                          ))}
-                        </div>
-                        {errors.targets?.[check.key] && (
-                          <p
-                            className={css.error}
-                            id={`${id}-target-error-${String(check.key)}`}
-                            role="alert"
-                          >
-                            {errors.targets[check.key]}
-                          </p>
-                        )}
-                      </>
-                    )}
-                  </>
+  const title = initial
+    ? t("web.goals.setup.editTitle")
+    : t("web.goals.setup.newTitle");
+  const phoneDetails = phone && !outcomeStep;
+  const dateLabel = t("web.goals.setup.due");
+  const dateText = (value: Due | null) =>
+    value
+      ? format.dateTime(value, { month: "long", day: "numeric" })
+      : t("web.goals.setup.chooseDueDate");
+  const canRepeat = allowRepeating && !requireFutureDue;
+  const nameEditor = (
+    <div className={css.field}>
+      <Input
+        ref={nameRef}
+        aria-label={t("web.goals.setup.titleLabel")}
+        value={name}
+        onValueChange={(value) => {
+          setNameOverride(value);
+          clearField("name");
+        }}
+        onBlur={finishNameEdit}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          finishNameEdit();
+          if (name.trim() && !shownError("name"))
+            requestAnimationFrame(() =>
+              errorsRef.current
+                ?.querySelector<HTMLElement>("[data-edit-short-name]")
+                ?.focus(),
+            );
+        }}
+        {...errorProps("name")}
+      />
+      {error("name")}
+    </div>
+  );
+  const editNameButton = (
+    <IconButton
+      icon={Pencil}
+      label={t("web.goals.setup.editShortName")}
+      type="button"
+      data-edit-short-name=""
+      onClick={editName}
+      disabled={pending}
+    />
+  );
+
+  const settings = (
+    <Disclosure open={settingsOpen} onOpenChange={setSettingsOpen}>
+      <DisclosureTrigger>{t("web.goals.setup.moreSettings")}</DisclosureTrigger>
+      <DisclosurePanel className={css.form}>
+        {draft.map((check, index) => {
+          const number = format.number(index + 1, {
+            useGrouping: false,
+          });
+          const targetError =
+            errors.targets?.[check.key] ?? serverErrors?.targets?.[check.key];
+          return (
+            <fieldset className={layout.checkSettings} key={check.key}>
+              <legend className={css.label}>
+                {t("web.goals.setup.checkNumber", { number })}
+                {check.wording.trim() && (
+                  <span className={layout.checkCaption}>
+                    <bdi>{check.wording.trim()}</bdi>
+                  </span>
                 )}
-              </div>
-            ))}
-            <div>
-              <Button
-                variant="ghost"
-                leadingIcon={Plus}
-                type="button"
-                onClick={() => {
-                  setDraft((current) => [
-                    ...current,
-                    blankCheck(checkCounter.current++, ownerKey),
-                  ]);
-                }}
-              >
-                {t("web.goals.setup.addCheck")}
-              </Button>
-            </div>
-            {error("checksGroup")}
-          </fieldset>
-          <Disclosure open={settingsOpen} onOpenChange={setSettingsOpen}>
-            <DisclosureTrigger>
-              {t("web.goals.setup.moreSettings")}
-            </DisclosureTrigger>
-            <DisclosurePanel className={css.form}>
+              </legend>
               <div className={css.field}>
-                <label className={css.label} htmlFor={`${id}-constraints`}>
-                  {t.rich("web.goals.setup.constraintsLabel", {
+                <label
+                  className={css.label}
+                  htmlFor={`${id}-proof-${String(check.key)}`}
+                >
+                  {t.rich("web.goals.setup.proofToLookFor", {
                     opt: (chunks) => (
                       <span className={layout.optional}>{chunks}</span>
                     ),
                   })}
                 </label>
-                <Textarea
-                  id={`${id}-constraints`}
-                  rows={2}
-                  value={constraints}
+                <Input
+                  id={`${id}-proof-${String(check.key)}`}
+                  value={check.proof}
                   onValueChange={(value) => {
-                    setConstraints(value);
-                    clearField("constraints");
+                    updateCheck(check.key, "proof", value);
                   }}
-                  {...errorProps("constraints")}
+                  placeholder={t("web.goals.setup.proofPlaceholder")}
                 />
-                {error("constraints")}
               </div>
-              {!repeating && (
-                <div className={css.field}>
-                  <span className={css.label}>
-                    {t("web.goals.setup.updatesLabel")}
-                  </span>
-                  <Select
-                    value={cadence}
-                    onValueChange={(value) => {
-                      if (typeof value === "string") {
-                        setCadence(value);
-                        clearField("cadence");
-                      }
-                    }}
-                  >
-                    <SelectTrigger
-                      aria-label={t("web.goals.setup.updatesLabel")}
-                      {...errorProps("cadence")}
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectList>
-                        {cadences.map((value) => (
-                          <SelectItem value={value} key={value}>
-                            {t(cadenceKeys[value])}
-                          </SelectItem>
-                        ))}
-                      </SelectList>
-                    </SelectContent>
-                  </Select>
-                  {error("cadence")}
-                </div>
-              )}
-              <div className={showBudgetUnit ? layout.checkFields : undefined}>
-                <div className={css.field}>
-                  <label className={css.label} htmlFor={`${id}-budget`}>
-                    {t.rich(
-                      showBudgetUnit
-                        ? "web.goals.setup.budgetNeutralLabel"
-                        : "web.goals.setup.budgetLabel",
-                      {
-                        repeating: repeating ? "yes" : "no",
-                        period,
-                        opt: (chunks) => (
-                          <span className={layout.optional}>{chunks}</span>
-                        ),
-                      },
-                    )}
-                  </label>
-                  <Input
-                    id={`${id}-budget`}
-                    inputMode="decimal"
-                    value={budget}
-                    onValueChange={(value) => {
-                      setBudget(value);
-                      clearField("budget");
-                      if (!value.trim()) clearField("budgetUnit");
-                    }}
-                    {...errorProps("budget")}
-                  />
-                  {error("budget")}
-                </div>
-                {showBudgetUnit && (
-                  <div className={css.field}>
-                    <label className={css.label} htmlFor={`${id}-budget-unit`}>
-                      {t("web.goals.setup.budgetUnitLabel")}
-                    </label>
-                    <Input
-                      id={`${id}-budget-unit`}
-                      value={budgetUnit}
-                      placeholder={t("web.goals.setup.budgetUnitPlaceholder")}
-                      onValueChange={(value) => {
-                        setBudgetUnit(value);
-                        clearField("budgetUnit");
-                      }}
-                      {...errorProps("budgetUnit")}
-                    />
-                    {error("budgetUnit")}
-                  </div>
-                )}
-              </div>
-              {!requireFutureDue && (
+              {checkKinds && (
                 <>
-                  <GoalGateFields
-                    value={gate}
-                    onChange={(next) => {
-                      setGate(next);
-                      clearField("gate");
-                      clearField("gateApprover");
-                    }}
-                    optional
-                    error={shownError("gate")}
-                    approverError={shownError("gateApprover")}
-                    approvers={memberOptions.map((option) => ({
-                      id: option.value,
-                      name: option.label,
-                    }))}
-                  />
                   <div className={css.field}>
                     <span className={css.label}>
-                      {t("web.goals.setup.offerToMember")}
+                      {t("web.goals.setup.kindLabel")}
                     </span>
                     <Picker
-                      label={t("web.goals.setup.offerToMember")}
-                      value={offer}
-                      invalid={Boolean(shownError("offer"))}
-                      describedBy={
-                        shownError("offer") ? `${id}-offer-error` : undefined
-                      }
+                      phone={phone}
+                      label={t("web.goals.setup.kindForCheck", {
+                        number,
+                      })}
+                      value={check.kind}
                       set={(value) => {
-                        setOffer(value);
-                        clearField("offer");
+                        updateCheck(check.key, "kind", value);
                       }}
-                      options={[
-                        { value: noOffer, label: t("web.goals.setup.noOne") },
-                        ...members
-                          .filter(({ id: memberId, name: memberName }) =>
-                            ownerId
-                              ? memberId !== ownerId
-                              : memberName !== owner,
-                          )
-                          .map(({ id: memberId, name: memberName }) => ({
-                            value: memberId,
-                            label: memberName,
-                          })),
-                      ]}
+                      options={(Object.keys(kindKeys) as CheckKind[]).map(
+                        (value) => ({
+                          value,
+                          label: t(kindKeys[value]),
+                        }),
+                      )}
                     />
-                    {error("offer")}
                   </div>
+                  {check.kind === "judgment" && (
+                    <div className={css.field}>
+                      <span className={css.label}>
+                        {t("web.goals.setup.whoDecides")}
+                      </span>
+                      <Picker
+                        phone={phone}
+                        label={t("web.goals.setup.whoDecides")}
+                        value={check.decider}
+                        set={(value) => {
+                          updateCheck(check.key, "decider", value);
+                        }}
+                        options={memberOptions}
+                      />
+                    </div>
+                  )}
+                  {check.kind === "target" && (
+                    <>
+                      <div className={layout.checkFields}>
+                        <div className={css.field}>
+                          <span className={css.label}>
+                            {t("web.goals.setup.directionLabel")}
+                          </span>
+                          <Picker
+                            phone={phone}
+                            label={t("web.goals.setup.directionLabel")}
+                            value={check.direction}
+                            set={(value) => {
+                              updateCheck(check.key, "direction", value);
+                            }}
+                            options={(["at_most", "at_least"] as const).map(
+                              (value) => ({
+                                value,
+                                label: t(directionKeys[value]),
+                              }),
+                            )}
+                          />
+                        </div>
+                        {(
+                          [
+                            ["unit", "web.goals.setup.unitLabel"],
+                            ["baseline", "web.goals.setup.baselineLabel"],
+                            ["target", "web.goals.setup.targetLabel"],
+                          ] as const
+                        ).map(([field, labelKey]) => (
+                          <div className={css.field} key={field}>
+                            <label
+                              className={css.label}
+                              htmlFor={`${id}-${field}-${String(check.key)}`}
+                            >
+                              {t(labelKey)}
+                            </label>
+                            <Input
+                              id={`${id}-${field}-${String(check.key)}`}
+                              value={check[field]}
+                              onValueChange={(value) => {
+                                updateCheck(check.key, field, value);
+                              }}
+                              inputMode={
+                                field === "unit" ? undefined : "decimal"
+                              }
+                              aria-invalid={!!targetError || undefined}
+                              aria-describedby={
+                                targetError
+                                  ? `${id}-target-error-${String(check.key)}`
+                                  : undefined
+                              }
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      {targetError && (
+                        <p
+                          className={css.error}
+                          id={`${id}-target-error-${String(check.key)}`}
+                          role="alert"
+                        >
+                          {targetError}
+                        </p>
+                      )}
+                    </>
+                  )}
                 </>
               )}
-            </DisclosurePanel>
-          </Disclosure>
-        </form>
-      </div>
-    </Modal>
+            </fieldset>
+          );
+        })}
+
+        <div className={css.field}>
+          <label className={css.label} htmlFor={`${id}-constraints`}>
+            {t.rich("web.goals.setup.constraintsLabel", {
+              opt: (chunks) => (
+                <span className={layout.optional}>{chunks}</span>
+              ),
+            })}
+          </label>
+          <Textarea
+            id={`${id}-constraints`}
+            rows={2}
+            value={constraints}
+            onValueChange={(value) => {
+              setConstraints(value);
+              clearField("constraints");
+            }}
+            {...errorProps("constraints")}
+          />
+          {error("constraints")}
+        </div>
+        {!repeating && (
+          <div className={css.field}>
+            <span className={css.label}>
+              {t("web.goals.setup.updatesLabel")}
+            </span>
+            <Select
+              presentation={phone ? "sheet" : undefined}
+              value={cadence}
+              onValueChange={(value) => {
+                if (typeof value === "string") {
+                  setCadence(value);
+                  clearField("cadence");
+                }
+              }}
+            >
+              <SelectTrigger
+                aria-label={t("web.goals.setup.updatesLabel")}
+                {...errorProps("cadence")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectList>
+                  {cadences.map((value) => (
+                    <SelectItem value={value} key={value}>
+                      {t(cadenceKeys[value])}
+                    </SelectItem>
+                  ))}
+                </SelectList>
+              </SelectContent>
+            </Select>
+            {error("cadence")}
+          </div>
+        )}
+        <div className={showBudgetUnit ? layout.checkFields : undefined}>
+          <div className={css.field}>
+            <label className={css.label} htmlFor={`${id}-budget`}>
+              {t.rich(
+                showBudgetUnit
+                  ? "web.goals.setup.budgetNeutralLabel"
+                  : "web.goals.setup.budgetLabel",
+                {
+                  repeating: repeating ? "yes" : "no",
+                  period,
+                  opt: (chunks) => (
+                    <span className={layout.optional}>{chunks}</span>
+                  ),
+                },
+              )}
+            </label>
+            <Input
+              id={`${id}-budget`}
+              inputMode="decimal"
+              value={budget}
+              onValueChange={(value) => {
+                setBudget(value);
+                clearField("budget");
+                if (!value.trim()) clearField("budgetUnit");
+              }}
+              {...errorProps("budget")}
+            />
+            {error("budget")}
+          </div>
+          {showBudgetUnit && (
+            <div className={css.field}>
+              <label className={css.label} htmlFor={`${id}-budget-unit`}>
+                {t("web.goals.setup.budgetUnitLabel")}
+              </label>
+              <Input
+                id={`${id}-budget-unit`}
+                value={budgetUnit}
+                placeholder={t("web.goals.setup.budgetUnitPlaceholder")}
+                onValueChange={(value) => {
+                  setBudgetUnit(value);
+                  clearField("budgetUnit");
+                }}
+                {...errorProps("budgetUnit")}
+              />
+              {error("budgetUnit")}
+            </div>
+          )}
+        </div>
+        {!requireFutureDue && (
+          <>
+            <GoalGateFields
+              phone={phone}
+              value={gate}
+              onChange={(next) => {
+                setGate(next);
+                clearField("gate");
+                clearField("gateApprover");
+              }}
+              optional
+              error={shownError("gate")}
+              approverError={shownError("gateApprover")}
+              approvers={memberOptions.map((option) => ({
+                id: option.value,
+                name: option.label,
+              }))}
+            />
+            <div className={css.field}>
+              <span className={css.label}>
+                {t("web.goals.setup.offerToMember")}
+              </span>
+              <Picker
+                phone={phone}
+                label={t("web.goals.setup.offerToMember")}
+                value={offer}
+                invalid={Boolean(shownError("offer"))}
+                describedBy={
+                  shownError("offer") ? `${id}-offer-error` : undefined
+                }
+                set={(value) => {
+                  setOffer(value);
+                  clearField("offer");
+                }}
+                options={[
+                  {
+                    value: noOffer,
+                    label: t("web.goals.setup.noOne"),
+                  },
+                  ...members
+                    .filter(({ id: memberId, name: memberName }) =>
+                      ownerId ? memberId !== ownerId : memberName !== owner,
+                    )
+                    .map(({ id: memberId, name: memberName }) => ({
+                      value: memberId,
+                      label: memberName,
+                    })),
+                ]}
+              />
+              {error("offer")}
+            </div>
+          </>
+        )}
+      </DisclosurePanel>
+    </Disclosure>
+  );
+
+  return (
+    <Dialog
+      open
+      presentation="dialog"
+      dismissible={!pending}
+      onOpenChange={(open) => {
+        if (!open && !pending) onClose();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        className={layout.dialog}
+        layout={phone ? "full" : "divided"}
+        ref={errorsRef}
+        initialFocus="content"
+      >
+        <DialogHeader className={layout.header}>
+          <div className={layout.titleRow}>
+            {phone && (
+              <IconButton
+                icon={ArrowLeft}
+                label={t("web.goals.setup.back")}
+                type="button"
+                disabled={pending}
+                onClick={
+                  outcomeStep
+                    ? onClose
+                    : () => {
+                        changeStep(false);
+                      }
+                }
+              />
+            )}
+            <DialogTitle
+              className={layout.title}
+              ref={headingRef}
+              tabIndex={-1}
+            >
+              {phoneDetails && name.trim() ? <bdi>{name}</bdi> : title}
+            </DialogTitle>
+            {phoneDetails && editNameButton}
+          </div>
+          {initial && context && (
+            <DialogDescription>{context}</DialogDescription>
+          )}
+        </DialogHeader>
+        <DialogBody className={layout.goalForm}>
+          <form
+            id={id}
+            className={css.form}
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (pending) return;
+              if (outcomeStep) nextStep();
+              else save();
+            }}
+            noValidate
+          >
+            {submitError && (
+              <p className={css.error} role="alert">
+                {submitError}
+              </p>
+            )}
+            {!phoneDetails && (
+              <div className={css.field}>
+                <label className={layout.question} htmlFor={`${id}-outcome`}>
+                  {t("web.goals.setup.outcomeLabel")}
+                </label>
+                <Textarea
+                  id={`${id}-outcome`}
+                  rows={phone ? 5 : 2}
+                  size={phone ? "lg" : "md"}
+                  value={outcome}
+                  onValueChange={(value) => {
+                    setOutcome(value);
+                    clearField("outcome");
+                  }}
+                  required
+                  {...errorProps("outcome")}
+                />
+                {error("outcome")}
+              </div>
+            )}
+            {phoneDetails && editingName && nameEditor}
+            {!phone &&
+              (name || editingName) &&
+              (editingName ? (
+                nameEditor
+              ) : (
+                <div className={layout.shortName}>
+                  <span>
+                    {t.rich("web.goals.setup.shortNameDisplay", {
+                      value: name,
+                      name: (chunks) => (
+                        <strong>
+                          <bdi>{chunks}</bdi>
+                        </strong>
+                      ),
+                    })}
+                  </span>
+                  {editNameButton}
+                </div>
+              ))}
+            {!outcomeStep && (
+              <>
+                <fieldset className={css.fields}>
+                  <legend className={layout.question}>
+                    {t("web.goals.setup.howWillWeKnow")}
+                  </legend>
+                  {draft.map((check, index) => (
+                    <div className={css.field} key={check.key}>
+                      <Input
+                        id={`${id}-check-${String(check.key)}`}
+                        aria-label={t("web.goals.setup.checkNumber", {
+                          number: format.number(index + 1, {
+                            useGrouping: false,
+                          }),
+                        })}
+                        value={check.wording}
+                        onValueChange={(value) => {
+                          updateCheck(check.key, "wording", value);
+                        }}
+                        {...(index === invalidCheck && shownError("check")
+                          ? errorProps("check")
+                          : index === singlePopulatedCheck &&
+                              shownError("checksGroup")
+                            ? {
+                                "aria-invalid": true,
+                                "aria-describedby": `${id}-checksGroup-error`,
+                              }
+                            : {})}
+                      />
+                      {index === invalidCheck && error("check")}
+                    </div>
+                  ))}
+                  <Button
+                    className={layout.addCheck}
+                    variant="ghost"
+                    leadingIcon={Plus}
+                    type="button"
+                    onClick={() => {
+                      const key = checkCounter.current++;
+                      setDraft((current) => [
+                        ...current,
+                        blankCheck(key, ownerKey),
+                      ]);
+                      requestAnimationFrame(() =>
+                        document
+                          .getElementById(`${id}-check-${String(key)}`)
+                          ?.focus(),
+                      );
+                    }}
+                  >
+                    {t("web.goals.setup.addCheck")}
+                  </Button>
+                  {error("checksGroup")}
+                </fieldset>
+                <div className={css.field}>
+                  <span className={layout.dateHeading}>{dateLabel}</span>
+                  {repeating ? (
+                    <div className={layout.formDates}>
+                      <Picker
+                        phone={phone}
+                        label={t("web.goals.setup.repeats")}
+                        value={period}
+                        set={setPeriod}
+                        options={(Object.keys(periods) as Period[]).map(
+                          (value) => ({
+                            value,
+                            label: cadenceWords(t, periodCadences[value]),
+                          }),
+                        )}
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={() => {
+                          setRepeating(false);
+                          requestAnimationFrame(() =>
+                            document.getElementById(`${id}-due`)?.focus(),
+                          );
+                        }}
+                      >
+                        {t("web.goals.setup.pickDate")}
+                      </Button>
+                    </div>
+                  ) : (
+                    <DatePicker
+                      today={today}
+                      value={due}
+                      presentation={phone ? "sheet" : "popover"}
+                      allowClear={false}
+                      onValueChange={(value) => {
+                        setDue(value);
+                        clearField("due");
+                      }}
+                      triggerLabel={(value) =>
+                        value
+                          ? t("web.goals.setup.dueTrigger", {
+                              date: dateText(value),
+                            })
+                          : dateText(value)
+                      }
+                      triggerChildren={dateText}
+                      renderTrigger={
+                        <Button
+                          id={`${id}-due`}
+                          type="button"
+                          className={layout.dateTrigger}
+                          size={phone ? "touch" : "md"}
+                          leadingIcon={Calendar}
+                          {...errorProps("due")}
+                        />
+                      }
+                      footerExtra={
+                        canRepeat
+                          ? (close) => (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                leadingIcon={Repeat}
+                                onClick={() => {
+                                  close();
+                                  setRepeating(true);
+                                  clearField("due");
+                                  requestAnimationFrame(() =>
+                                    errorsRef.current
+                                      ?.querySelector<HTMLElement>(
+                                        '[data-slot="select-trigger"]',
+                                      )
+                                      ?.focus(),
+                                  );
+                                }}
+                              >
+                                {t("web.goals.setup.repeats")}
+                              </Button>
+                            )
+                          : undefined
+                      }
+                    />
+                  )}
+                  {error("due")}
+                </div>
+                {settings}
+              </>
+            )}
+          </form>
+        </DialogBody>
+        <DialogFooter className={layout.footer}>
+          {!phone && (
+            <Button
+              type="button"
+              size="touch"
+              disabled={pending}
+              onClick={onClose}
+            >
+              {t("web.goals.decisionShell.cancel")}
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            size="touch"
+            type="submit"
+            form={id}
+            loading={pending}
+            disabled={pending}
+          >
+            {outcomeStep
+              ? t("web.goals.setup.next")
+              : initial
+                ? t("web.goals.setup.saveChanges")
+                : t("web.goals.setup.createGoal")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

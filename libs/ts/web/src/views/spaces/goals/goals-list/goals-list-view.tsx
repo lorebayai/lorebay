@@ -1126,7 +1126,6 @@ function ScopedGoalsList({
           {...create}
           phone={phone}
           released={navigation.released}
-          space={space}
           owner={reader}
           onClose={() => {
             onDialog();

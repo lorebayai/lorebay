@@ -12,7 +12,8 @@ card, with failed checks open by default. Closed folds hold Tasks (linking to
 the Tasks list with this goal's tasks, no agent map), Activity, Budget, Earlier
 weeks and Details. The ⋯ menu holds the rare actions the reader may take,
 including History. The stop route opens from Budget (or Details when there is
-no budget).
+no budget). On phones, a progress ring summarizes checks before the
+phone summary and the path into individual checks.
 
 Stories in Storybook
 
@@ -205,10 +206,10 @@ Stories in Storybook
 
 ## Edit goal
 
-Edit goal opens the goal's terms with the fields of New goal, filled. The
-owner's words and inferred marks stay on every field the owner leaves alone,
-and More goal settings starts closed. On a phone it fills the screen, with
-Save changes full width at the foot.
+Edit goal opens the goal's saved terms in the same form as New goal.
+The existing short name stays until the owner edits it. More settings starts
+closed. On a phone, Next advances from the outcome to the checks and date,
+where Save changes fills the foot. Back preserves changes to either step.
 
 Stories in Storybook
 

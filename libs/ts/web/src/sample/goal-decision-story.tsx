@@ -96,9 +96,6 @@ const today = "2026-11-25";
 const contextFor = (sample: ReturnType<typeof goalSample>) =>
   `${sample.key} ${sample.title}`;
 const formErrors = {
-  title: "Enter a title.",
-  outcome: "Describe the outcome.",
-  due: "Choose a due date.",
   checks: "Add at least one check.",
 };
 
@@ -228,7 +225,6 @@ export function GoalDecisionStory({
           phone={phone}
           released={everySurface}
           today={today}
-          space={space}
           owner={sample.owner}
           members={world.people}
           repeats={Boolean(sample.period)}
@@ -264,7 +260,6 @@ export function GoalDecisionStory({
         phone={phone}
         today={today}
         space={space}
-        context={context}
         showSettings={state === "new-goal-settings"}
         initialErrors={state === "new-goal-errors" ? formErrors : undefined}
         onClose={close}
