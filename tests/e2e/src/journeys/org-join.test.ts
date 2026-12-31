@@ -34,7 +34,6 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
     ))
   )
     return;
-  const first = await signIn(initial, personAt(initial, 0));
   if (!test.needs("org_join_prompt")) {
     const agent = await connect(initial, personAt(initial, 0), "Codex");
     await expectOrgJoinUnavailable(
@@ -44,6 +43,7 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
     );
     return;
   }
+  const first = await signIn(initial, personAt(initial, 0));
   const { org, person, session, owner, members } = await withoutMemberSpaces(
     { org: initial, session: first },
     target,
@@ -69,7 +69,19 @@ test("web/agents/my-agents: Set up an agent before the first space", async ({
     await session.page.goto(address.href);
     await expect(
       offer(session.page).getByRole("heading", {
-        name: /^Connect your AI to /u,
+        name: "No agents yet",
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(
+      offer(session.page).getByRole("heading", {
+        name: /^Connect your AI/u,
+      }),
+    ).toHaveCount(0);
+    await expect(
+      offer(session.page).getByRole("button", {
+        name: "Set up with your agent",
+        exact: true,
       }),
     ).toHaveCount(0);
   }
