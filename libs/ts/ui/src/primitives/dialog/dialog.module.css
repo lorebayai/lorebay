@@ -478,6 +478,10 @@
   padding: var(--space-2xs) var(--space-3xs) 0;
 }
 
+.content[data-layout="form"] > .body[data-scroll-fade] {
+  padding-block-end: var(--space-sm);
+}
+
 .content[data-layout="form"] > .footer {
   margin-block-start: 0;
 }
