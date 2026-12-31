@@ -566,11 +566,15 @@ pub async fn list(server: &Server, tokens: &Value, path: &str) -> Value {
         .unwrap()
 }
 
-/// Listed spaces give the caller's join time, which no other answer does.
+/// Listed spaces carry list-only fields that no other answer does.
 pub fn without_join_times(items: &Value) -> Value {
     let mut items = items.clone();
     for item in items.as_array_mut().into_iter().flatten() {
-        item.as_object_mut().map(|item| item.remove("joined_at"));
+        if let Some(object) = item.as_object_mut() {
+            object.remove("joined_at");
+            object.remove("last_change_at");
+            object.remove("goal_health");
+        }
     }
     items
 }

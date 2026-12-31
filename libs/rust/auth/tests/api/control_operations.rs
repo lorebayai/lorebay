@@ -5,11 +5,12 @@ use axum::http::{Method, StatusCode};
 use lorebay_auth::{AuthState, delete_account};
 use lorebay_core::{
     ActorChannel, AgentIdentity, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
-    DecisionBound, PageOptions, PersonDetails, PersonRequestError, PersonRequestStatus,
-    RemovalConfirmation, RequestApproval, SpaceRole, TaskState, TaskTitle, TenantKind,
+    DecisionBound, NewKnowledgeEntry, NewSpace, PageOptions, PersonDetails, PersonRequestContent,
+    PersonRequestError, PersonRequestSource, PersonRequestStatus, RemovalConfirmation,
+    RequestApproval, SpaceRole, SpaceVisibility, TaskState, TaskTitle, TenantKind,
     WaitingRequestFilters, WriteOperation, add_space_member, approve_request_in_namespace,
-    ask_control_operation, create_task, list_waiting_requests, read_person_request_by_id,
-    read_task, remove_space_member,
+    ask_control_operation, create_space_as_owner, create_task, list_waiting_requests,
+    read_person_request_by_id, read_task, remove_space_member, submit_person_request,
 };
 use lorebay_http::PageSizes;
 use lorebay_types::{Released, Surface};
@@ -57,7 +58,14 @@ async fn approve_request_withdraws_when_connected_agents_sponsor_is_being_delete
 async fn sponsored(
     db: &TestDatabase,
 ) -> Result<(AuthHarness, AuthState, Caller, Caller, Uuid, String)> {
-    let (harness, auth, parts) = agent_org(db, &["alice", "bob"]).await?;
+    sponsored_with(db, &["alice", "bob"]).await
+}
+
+async fn sponsored_with(
+    db: &TestDatabase,
+    people: &[&str],
+) -> Result<(AuthHarness, AuthState, Caller, Caller, Uuid, String)> {
+    let (harness, auth, parts) = agent_org(db, people).await?;
     let alice = cli_sign_in(&auth, "alice").await?;
     let bob = cli_sign_in(&auth, "bob").await?;
     let owner = token_caller(&auth, token(&bob)?, "org-a").await?;
@@ -380,28 +388,36 @@ async fn approve_request_is_refused_when_removal_passes_a_goal_not_read() -> Res
     .await
 }
 
+async fn add_org_person(
+    auth: &AuthState,
+    tenant: &str,
+    username: &str,
+    name: &str,
+) -> Result<String> {
+    let id = Uuid::now_v7().to_string();
+    let details = PersonDetails::new(username.into(), name.into())?;
+    auth.library
+        .run_write(async |write| {
+            lorebay_core::add_person(write, tenant, TenantKind::Org, &id, details).await
+        })
+        .await?;
+    Ok(id)
+}
+
 #[tokio::test]
 async fn approve_request_is_refused_when_removal_gains_a_private_successor() -> Result<()> {
     with_database(async |db| {
         let (_harness, auth, person, agent, _, _) = sponsored(db).await?;
-        let charlie = Uuid::now_v7().to_string();
-        let details = PersonDetails::new("charlie".into(), "Charlie".into())?;
-        auth.library
-            .run_write(async |write| {
-                let org = (&person.tenant_id, TenantKind::Org);
-                lorebay_core::add_person(write, org.0, org.1, &charlie, details).await
-            })
-            .await?;
+        let charlie = add_org_person(&auth, &person.tenant_id, "charlie", "Charlie").await?;
         take_ownerless_spaces(&auth, &person, &person.person_id).await?;
         let bob = cli_sign_in(&auth, "bob").await?;
         let target = token_caller(&auth, token(&bob)?, "org-a").await?;
         let team = lorebay_core::read_space(&auth.library, &target, "team").await?;
         change_space_member_role(&auth.library, &target, &team.id, "alice", SpaceRole::Owner)
             .await?;
-        let input = lorebay_core::NewSpace::new("Board".into(), None)?
-            .with_visibility(lorebay_core::SpaceVisibility::Private);
-        let board = lorebay_core::create_space_as_owner(&auth.library, &target, input).await?;
-        seed_goal(&auth, &target, &board.id).await?;
+        let input = NewSpace::new("Board".into(), None)?.with_visibility(SpaceVisibility::Private);
+        let board = create_space_as_owner(&auth.library, &target, input).await?;
+        let goal = seed_goal(&auth, &target, &board.id).await?.to_string();
         let arguments = json!({"person":target.person_id});
         let request = ask(&auth, &agent, "remove_person", arguments).await?;
         let preview = read_preview(&auth, &person, &request).await;
@@ -415,11 +431,110 @@ async fn approve_request_is_refused_when_removal_gains_a_private_successor() -> 
             .context("refusal")?;
         assert_eq!(refusal.code(), "request.preview_changed");
         let shown = format!("{refusal} {refusal:?}");
-        for hidden in ["Board", "Launch", board.id.as_str()] {
+        for hidden in [
+            "Board",
+            "Launch",
+            board.id.as_str(),
+            goal.as_str(),
+            charlie.as_str(),
+            "Charlie",
+        ] {
             assert!(!shown.contains(hidden), "{shown}");
         }
         let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
         assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        Ok(())
+    })
+    .await
+}
+
+async fn seed_private_proposal(
+    auth: &AuthState,
+    owner: &Caller,
+    proposer: &Caller,
+) -> Result<(String, String)> {
+    let input = NewSpace::new("Board".into(), None)?.with_visibility(SpaceVisibility::Private);
+    let board = create_space_as_owner(&auth.library, owner, input).await?;
+    add_space_member(
+        &auth.library,
+        owner,
+        &board.id,
+        "carol",
+        SpaceRole::Contributor,
+    )
+    .await?;
+    add_space_member(&auth.library, owner, &board.id, "dave", SpaceRole::Owner).await?;
+    let entry = NewKnowledgeEntry::new("Guide".into(), None, "Guide".into(), "Body".into())?;
+    let content = PersonRequestContent::Create {
+        entry,
+        rationale: None,
+    };
+    let proposal = auth
+        .library
+        .run_write(async |w| {
+            submit_person_request(w, proposer, PersonRequestSource::Space(&board.id), content).await
+        })
+        .await?;
+    Ok((board.id, proposal.person_request.details.id))
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_removal_passes_a_private_request_to_someone_else()
+-> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _, _) =
+            sponsored_with(db, &["alice", "bob", "carol"]).await?;
+        let dave = add_org_person(&auth, &person.tenant_id, "dave", "Dave").await?;
+        let erin = add_org_person(&auth, &person.tenant_id, "erin", "Erin").await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let carol_sign_in = cli_sign_in(&auth, "carol").await?;
+        let carol = token_caller(&auth, token(&carol_sign_in)?, "org-a").await?;
+        let (board_id, proposal_id) = seed_private_proposal(&auth, &target, &carol).await?;
+        let request = ask(
+            &auth,
+            &agent,
+            "remove_person",
+            json!({"person": target.person_id}),
+        )
+        .await?;
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
+        add_space_member(&auth.library, &target, &board_id, "erin", SpaceRole::Owner).await?;
+        change_space_member_role(
+            &auth.library,
+            &target,
+            &board_id,
+            "dave",
+            SpaceRole::Contributor,
+        )
+        .await?;
+        let error = approve_as_read(&auth, &person, (&request, preview))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
+        let shown = format!("{refusal} {refusal:?}");
+        for hidden in [
+            "Board",
+            board_id.as_str(),
+            proposal_id.as_str(),
+            dave.as_str(),
+            "Dave",
+            erin.as_str(),
+            "Erin",
+        ] {
+            assert!(!shown.contains(hidden), "{shown}");
+        }
+        let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(matches!(
+            approve_as_read(&auth, &person, (&request, preview)).await?,
+            ApproveRequestOutcome::Done(_)
+        ));
         Ok(())
     })
     .await

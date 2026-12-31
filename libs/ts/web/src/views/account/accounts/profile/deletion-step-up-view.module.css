@@ -1,3 +1,48 @@
+.page[data-full-screen] [data-slot="focused-page-layout"] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.page[data-full-screen] [data-slot="focused-page-center"] {
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: 0;
+  align-items: stretch;
+}
+
+.page [data-slot="focused-page-center"] > div {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  min-block-size: 0;
+}
+
+.page [data-slot="focused-page-center"] > div > :not(.content) {
+  flex: none;
+}
+
+.content {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-md);
+}
+
+.content:is([data-fade-before], [data-fade-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    currentcolor var(--fade-before, 0px),
+    currentcolor calc(100% - var(--fade-after, 0px)),
+    transparent 100%
+  );
+}
+
+.content[data-fade-before] {
+  --fade-before: var(--space-lg);
+}
+
+.content[data-fade-after] {
+  --fade-after: var(--space-lg);
+}
+
 .content {
   display: grid;
   gap: var(--space-md);
@@ -28,6 +73,10 @@
 
 /* stylelint-disable-next-line media-feature-name-value-allowed-list -- Phone actions stack at the below-600px sheet breakpoint. */
 @media (width < 600px) {
+  .content {
+    gap: var(--space-xs);
+  }
+
   .actions {
     flex-direction: column-reverse;
   }

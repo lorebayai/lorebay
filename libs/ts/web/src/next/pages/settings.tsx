@@ -8,4 +8,4 @@ function SettingsPage() {
   return renderProfileSettingsPage("settings");
 }
 
-export default withAreas(["account", "web.passesOn"], SettingsPage);
+export default withAreas(["account", "web.changeSummary"], SettingsPage);

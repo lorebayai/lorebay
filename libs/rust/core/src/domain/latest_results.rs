@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 
 use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use lorebay_types::{CursorBinding, SortKey};
@@ -309,60 +310,77 @@ async fn items(
     Ok(items)
 }
 
+pub(in crate::domain) fn allowed_space_files<'a>(
+    state: &'a LibraryState,
+    tx: &'a DatabaseTransaction,
+    caller: &'a Caller,
+    pairs: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> impl Future<Output = Result<(HashSet<String>, HashSet<String>), AgentFileError>> + Send + 'a {
+    let (spaces, files): (HashSet<_>, HashSet<_>) = pairs
+        .into_iter()
+        .map(|(space, file)| (space.to_owned(), file.to_owned()))
+        .unzip();
+    async move {
+        if files.is_empty() {
+            return Ok((HashSet::new(), HashSet::new()));
+        }
+        let spaces: Vec<_> = spaces.into_iter().collect();
+        let files: Vec<_> = files.into_iter().collect();
+        let calls: Vec<_> = spaces
+            .iter()
+            .map(|id| CallTarget::Space(id))
+            .chain(
+                files
+                    .iter()
+                    .map(|id| CallTarget::Object(TargetKind::File, id)),
+            )
+            .map(|target| {
+                CallContext::builder()
+                    .caller(caller)
+                    .operation(CallOperation::Read("get_file"))
+                    .target(target)
+                    .build()
+            })
+            .collect();
+        let mut answers = Vec::new();
+        for batch in calls.chunks(RESULT_BATCH) {
+            answers.extend(state.allow_caller_policy_batch(tx, batch).await?);
+        }
+        let space_count = spaces.len();
+        let allowed_spaces = spaces
+            .into_iter()
+            .zip(&answers)
+            .filter_map(|(id, answer)| matches!(answer, Allowance::Allowed).then_some(id))
+            .collect();
+        let allowed_files = files
+            .into_iter()
+            .zip(answers.iter().skip(space_count))
+            .filter_map(|(id, answer)| matches!(answer, Allowance::Allowed).then_some(id))
+            .collect();
+        Ok((allowed_spaces, allowed_files))
+    }
+}
+
 async fn filter_latest_files(
     state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     items: &mut [LatestResult],
 ) -> Result<(), AgentFileError> {
-    let (spaces, files): (HashSet<_>, HashSet<_>) = items
-        .iter()
-        .flat_map(|item| {
+    let (allowed_spaces, allowed_files) = allowed_space_files(
+        state,
+        handle.transaction(),
+        caller,
+        items.iter().flat_map(|item| {
             item.files.iter().filter_map(|file| match file {
                 ResultDeliverable::File(file) => {
-                    Some((item.space.id.clone(), file.file.id.clone()))
+                    Some((item.space.id.as_str(), file.file.id.as_str()))
                 }
                 ResultDeliverable::Tombstone(_) => None,
             })
-        })
-        .unzip();
-    let spaces: Vec<_> = spaces.into_iter().collect();
-    let files: Vec<_> = files.into_iter().collect();
-    let calls: Vec<_> = spaces
-        .iter()
-        .map(|id| CallTarget::Space(id))
-        .chain(
-            files
-                .iter()
-                .map(|id| CallTarget::Object(TargetKind::File, id)),
-        )
-        .map(|target| {
-            CallContext::builder()
-                .caller(caller)
-                .operation(CallOperation::Read("get_file"))
-                .target(target)
-                .build()
-        })
-        .collect();
-    let mut answers = Vec::new();
-    for batch in calls.chunks(RESULT_BATCH) {
-        answers.extend(
-            state
-                .allow_caller_policy_batch(handle.transaction(), batch)
-                .await?,
-        );
-    }
-    let space_count = spaces.len();
-    let allowed_spaces: HashSet<_> = spaces
-        .into_iter()
-        .zip(&answers)
-        .filter_map(|(id, answer)| matches!(answer, Allowance::Allowed).then_some(id))
-        .collect();
-    let allowed_files: HashSet<_> = files
-        .into_iter()
-        .zip(answers.iter().skip(space_count))
-        .filter_map(|(id, answer)| matches!(answer, Allowance::Allowed).then_some(id))
-        .collect();
+        }),
+    )
+    .await?;
     for item in items {
         item.files.retain(|file| match file {
             ResultDeliverable::File(file) => {

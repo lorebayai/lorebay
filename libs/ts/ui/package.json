@@ -178,6 +178,7 @@
     "./step-up-gate": "./src/product/shared/step-up-gate/index.ts",
     "./read-first": "./src/product/shared/read-first/index.ts",
     "./not-me-action": "./src/product/shared/not-me-action/index.ts",
+    "./change-summary": "./src/product/shared/change-summary/index.ts",
     "./agent-mark": "./src/product/shared/agent-mark/index.ts",
     "./actor-mark": "./src/product/shared/actor-mark/index.ts",
     "./person-initials": "./src/product/shared/person-initials.ts",

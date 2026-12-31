@@ -209,32 +209,29 @@ export const RemoveAMemberOnAPhone: Story = {
   play: async (context) => {
     const dialog = await openRemoval(context);
     await expect(
-      dialog.getByText(/Priya Nair loses access to Rowanfield/u, {
-        normalizer: visibleText,
-      }),
+      dialog.getByText(/can now read .*Customer research/iu),
     ).toBeVisible();
-    await expect(dialog.getByText("Customer research")).toBeVisible();
     await expect(
-      dialog.getByText("Elena Ortiz (can read it now)", {
-        normalizer: visibleText,
-      }),
-    ).toBeVisible();
-    await expect(dialog.getByText("1 private space")).toBeVisible();
-    await expect(
-      dialog.getByText(/1 request is withdrawn\./u, {
-        normalizer: visibleText,
-      }),
+      dialog.getByText(/1 task,? and 1 request stop/u),
     ).toBeVisible();
     await context.userEvent.click(
-      dialog.getByRole("button", { name: /^Show \d+ more$/u }),
+      dialog.getByRole("button", { name: "See what changes" }),
     );
-    const firstNew = dialog
-      .getByText("1 request", { exact: true })
-      .closest("li");
-    await expect(firstNew).toBeVisible();
-    await expect(firstNew).toHaveFocus();
-    await expect(dialog.getByText("Also ends")).toBeVisible();
-    await expect(dialog.getByText("Planned tasks returned")).toBeVisible();
+    const details = within(
+      await within(document.body).findByRole("alertdialog", {
+        name: "What changes",
+      }),
+    );
+    await expect(
+      details.getByText("can now read it", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      details.getByText("1 planned task and 1 goal need a new agent"),
+    ).toBeVisible();
+    await context.userEvent.keyboard("{Escape}");
+    await expect(
+      dialog.getByRole("button", { name: "See what changes" }),
+    ).toHaveFocus();
   },
 };
 
@@ -283,36 +280,38 @@ export const RemoveMember: Story = {
   args: { addressedUsername: "priya" },
   play: async (context) => {
     const dialog = await openRemoval(context);
-    for (const part of [
-      /Priya Nair loses access to Rowanfield now/u,
-      /Quill stops and 1 task is canceled\./u,
-      /1 request is withdrawn\./u,
-    ]) {
-      await expect(
-        dialog.getByText(part, { normalizer: visibleText }),
-      ).toBeVisible();
-    }
-    await expect(dialog.getByText("Customer research")).toBeVisible();
     await expect(
-      dialog.getByText("Elena Ortiz (can read it now)", {
+      dialog.getByText(/Priya Nair loses access to Rowanfield now/u, {
         normalizer: visibleText,
       }),
     ).toBeVisible();
-    await expect(dialog.getByText("Launch FAQ")).toBeVisible();
-    await expect(dialog.getByText("1 private space")).toBeVisible();
-    await expect(dialog.queryByText("Alex Novak", { exact: true })).toBeNull();
+    await expect(
+      dialog.getByText("Quill, 1 task, 1 request", { normalizer: visibleText }),
+    ).toBeVisible();
     await context.userEvent.click(
-      dialog.getByRole("button", { name: /^Show \d+ more$/u }),
+      dialog.getByRole("button", { name: "See what changes" }),
     );
-    const firstNew = dialog
-      .getByText("1 request", { exact: true })
-      .closest("li");
-    await expect(firstNew).toBeVisible();
-    await expect(firstNew).toHaveFocus();
-    await expect(dialog.getByText("1 private goal")).toBeVisible();
-    await expect(dialog.getByText("Also ends")).toBeVisible();
-    await expect(dialog.getByText("Planned tasks returned")).toBeVisible();
-    await expect(dialog.getByText("Goals losing their agent")).toBeVisible();
+    await expect(
+      dialog.getByText("can now read it", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByRole("img", { name: /^Private space$/u }),
+    ).toBeVisible();
+    await expect(
+      dialog.getByText(/1 goal in a private space goes to that space’s owner/u),
+    ).toBeVisible();
+    await expect(dialog.getByRole("heading", { name: "Stays" })).toBeVisible();
+    await expect(
+      dialog.queryByText(/can read it$/u, { exact: true }),
+    ).toBeNull();
+  },
+};
+
+export const RemoveMemberClosed: Story = {
+  name: "Remove a member, closed",
+  args: RemoveMember.args,
+  play: async (context) => {
+    await openRemoval(context);
   },
 };
 
@@ -338,7 +337,7 @@ export const RemoveMemberNoWork: Story = {
     await expect(dialog.queryByText("What stops")).toBeNull();
     await expect(dialog.queryByText("Who takes over")).toBeNull();
     await expect(dialog.queryByText("Passes on")).toBeNull();
-    await expect(dialog.queryByText("Also ends")).toBeNull();
+    await expect(dialog.queryByRole("heading", { name: "Stops" })).toBeNull();
   },
 };
 
@@ -521,10 +520,28 @@ export const ManyAgentsOnAPhone: Story = {
   args: { ...ManyAgents.args, phone: true },
   globals: phone,
 };
+const showRemovalChanges: NonNullable<Story["play"]> = async ({
+  canvasElement,
+  userEvent,
+}) => {
+  const body = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    await body.findByRole("button", { name: "See what changes" }),
+  );
+};
+
 export const ManyEffects: Story = {
   name: "Remove a member with many effects",
   args: { state: "many-effects", addressedUsername: "miles" },
+  play: showRemovalChanges,
 };
+export const ManyEffectsPhone: Story = {
+  ...ManyEffects,
+  name: "Remove a member with many effects on a phone",
+  args: { ...ManyEffects.args, phone: true },
+  globals: phone,
+};
+
 export const RoleSaving: Story = {
   name: "A role change on its way",
   args: { state: "role-saving", addressedUsername: "priya" },
@@ -586,7 +603,13 @@ export const RemovalLoading: Story = {
   name: "A removal being checked",
   args: { state: "removal-loading", addressedUsername: "priya" },
 };
+export const RemovalCanceledOnly: Story = {
+  name: "A removal with only canceled tasks",
+  args: { state: "removal-canceled-only", addressedUsername: "priya" },
+  play: showRemovalChanges,
+};
 export const RemovalCanceledOnlyOnAPhone: Story = {
+  ...RemovalCanceledOnly,
   name: "A removal with only canceled tasks on a phone",
   args: {
     state: "removal-canceled-only",

@@ -75,6 +75,22 @@ async fn assert_second_person_space_list(server: &Server, space: &str, shown: &O
                 joined_at.as_ref().is_some_and(|value| value.is_string()),
                 "{joined_at:?}"
             );
+            let last_change_at = items[0]
+                .as_object_mut()
+                .and_then(|item| item.remove("last_change_at"));
+            assert!(
+                last_change_at
+                    .as_ref()
+                    .is_some_and(|value| value.is_string() || value.is_null()),
+                "{last_change_at:?}"
+            );
+            let goal_health = items[0]
+                .as_object_mut()
+                .and_then(|item| item.remove("goal_health"));
+            assert!(
+                goal_health.as_ref().is_some_and(|value| value.is_object()),
+                "{goal_health:?}"
+            );
             let mut expected = body(shown);
             expected["role"] = json!("viewer");
             expected["caller_person"] = json!(SECOND_USERNAME);
