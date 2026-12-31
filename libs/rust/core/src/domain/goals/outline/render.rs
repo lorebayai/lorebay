@@ -657,8 +657,9 @@ pub(super) fn whole(
         .next_update_due
         .map(|d| {
             data.periods
-                .last()
-                .and_then(|c| c.periods.last())
+                .iter()
+                .flat_map(|c| &c.periods)
+                .find(|p| p.due_at == d.0)
                 .and_then(|p| {
                     super::super::update_reads::date_in_zone(d.0.fixed_offset(), &p.zone).ok()
                 })

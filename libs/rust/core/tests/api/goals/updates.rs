@@ -278,7 +278,7 @@ async fn missed_update_sets_health_and_records_one_history_entry() {
     .await;
 }
 
-struct Zone(&'static str);
+pub(super) struct Zone(pub(super) &'static str);
 impl PersonTimeZones for Zone {
     fn time_zones<'a>(
         &'a self,

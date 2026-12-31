@@ -103,6 +103,46 @@ async fn text_health_reasons_use_current_terms_after_budget_changes() {
 }
 
 #[tokio::test]
+async fn text_due_dates_follow_projected_and_stored_period_zones() {
+    databases(async |f| {
+        let (initial, clock) = super::updates::setup(f, "daily").await;
+        send(&initial, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        let mut state = f.state_with(Gates {
+            clock: Some(clock.clone()),
+            person_time_zones: Some(std::sync::Arc::new(super::updates::Zone(
+                "America/New_York",
+            ))),
+            ..Gates::default()
+        });
+        for stored in [false, true] {
+            if stored {
+                clock.advance(2 * 24 * 3600);
+                super::health::tick(&state).await;
+                state = f.state_with(Gates {
+                    clock: Some(clock.clone()),
+                    person_time_zones: Some(std::sync::Arc::new(super::updates::Zone(
+                        "Asia/Tokyo",
+                    ))),
+                    ..Gates::default()
+                });
+            }
+            let goal = super::pursuit::read(&state, &f.person, "G-1").await;
+            assert_eq!(
+                goal.next_update_due.unwrap().wire_value(),
+                "2026-12-04T04:59:59.999Z"
+            );
+            let text = outline(&state, &f.person, at("G-1"), Input::default())
+                .await
+                .unwrap();
+            assert!(text.text.contains("next update due Dec 3"), "{}", text.text);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn newest_text_keeps_the_stop_and_the_drop_at_the_end() {
     databases(async |f| {
         let t = team(f).await;
