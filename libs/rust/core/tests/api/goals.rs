@@ -440,25 +440,15 @@ async fn assert_lead_removal_goal_offers(f: &Fixture, lead: &Caller, priya: &Cal
     remove_with_goals(f, lead, "ana", goals, RemovalConfirmation::Confirmed)
         .await
         .unwrap();
-    let mut offer_keys = Vec::new();
-    for (goal_key, recipient) in [
-        (&offered.key, priya.person_id()),
-        (&offered_second.key, f.person.person_id()),
-    ] {
-        let after = get_goal(&f.state, lead, SPACE, goal_key, None)
-            .await
-            .unwrap()
-            .goal;
-        assert_eq!(after.owner.id, uid(lead.person_id()));
-        let req = after
-            .waiting
-            .iter()
-            .map(|row| row.expect_full())
-            .find(|req| req.kind == "ownership" && req.waits_on.id == uid(recipient))
-            .expect("ownership offer waiting on recipient");
-        offer_keys.push(req.request.key.clone());
-    }
-    assert_ne!(offer_keys[0], offer_keys[1]);
+    assert_offered_goals_waiting(
+        f,
+        lead,
+        &[
+            (&offered.key, priya.person_id()),
+            (&offered_second.key, f.person.person_id()),
+        ],
+    )
+    .await;
     for unchanged in [&kept.key, &unnamed.key] {
         let goal = get_goal(&f.state, lead, SPACE, unchanged, None)
             .await
@@ -479,6 +469,25 @@ async fn assert_lead_removal_goal_offers(f: &Fixture, lead: &Caller, priya: &Cal
         .await
         .unwrap();
     assert_eq!(accepted.owner.id, uid(priya.person_id()));
+}
+
+async fn assert_offered_goals_waiting(f: &Fixture, lead: &Caller, expected: &[(&str, &str)]) {
+    let mut offer_keys = Vec::new();
+    for &(goal_key, recipient) in expected {
+        let after = get_goal(&f.state, lead, SPACE, goal_key, None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(after.owner.id, uid(lead.person_id()));
+        let req = after
+            .waiting
+            .iter()
+            .map(|row| row.expect_full())
+            .find(|req| req.kind == "ownership" && req.waits_on.id == uid(recipient))
+            .unwrap();
+        offer_keys.push(req.request.key.clone());
+    }
+    assert_ne!(offer_keys[0], offer_keys[1]);
 }
 
 async fn assert_lead_removal_preview_and_validation(
