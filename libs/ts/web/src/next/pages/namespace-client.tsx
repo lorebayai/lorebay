@@ -51,6 +51,7 @@ export function NamespaceClient({
   organization,
   namespace,
   namespaceId,
+  viewerId,
   navigation,
   webBase,
   spaces,
@@ -64,6 +65,7 @@ export function NamespaceClient({
   organization: string;
   namespace: string;
   namespaceId: string;
+  viewerId?: string;
   navigation: RouteNavigation;
   webBase: string;
   spaces: readonly DirectorySpace[];
@@ -297,6 +299,7 @@ export function NamespaceClient({
         <OrgSpacesView
           organization={organization}
           namespace={namespace}
+          viewerId={viewerId}
           navigation={directoryNavigation}
           webBase={webBase}
           phone={phone}
