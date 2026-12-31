@@ -8,6 +8,7 @@ pub(super) enum Export {
     ProgressDone,
     ProgressTotal,
     ReadyAt,
+    RecordErasureSince,
     RetainUntil,
     RevocationSince,
     RevokedAt,

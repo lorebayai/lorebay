@@ -17,9 +17,10 @@ pub use purge_rows::{queue_erased_bytes, record_bytes, record_bytes_many, take_b
 pub use registry::*;
 pub use tombstones::{
     StoredTombstone, TombstoneCols, TombstoneCursor, TombstoneWindow, advance_tombstone_cutoff,
-    covering_tombstones, erase, erase_export_keys, guard_tombstones, lock_scope_for_publish,
-    matching_tombstone_exists, matching_tombstone_up_to, next_tombstone_before,
-    non_removal_tombstones, read_tombstone_window, scope_has_tombstone, tombstone_window_start,
+    covering_tombstones, erase, erase_export_keys, fence_tombstones, guard_tombstones,
+    lock_scope_for_publish, matching_tombstone_exists, matching_tombstone_up_to,
+    next_tombstone_before, non_removal_tombstones, read_tombstone_window, scope_has_tombstone,
+    tombstone_window_start,
 };
 pub(crate) use tombstones::{key_tombstones, refuse_tombstones};
 

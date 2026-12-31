@@ -5357,30 +5357,6 @@ async fn already_erased_removal(
     Ok((version.erased_at, version.removed_by, pending))
 }
 
-async fn journal_file_removal(
-    write: &mut Write<'_>,
-    target: &CheckFileRemoval,
-    removed_at_millis: i64,
-    erasure: lorebay_storage::Erasure,
-) -> Result<lorebay_storage::ErasureRecord, AgentFileError> {
-    let part = FileRemovalPart {
-        tenant_id: target.version.tenant_id,
-        version_id: target.version.id,
-        removed_by: target.person_id,
-        removed_at_millis,
-    };
-    let journal = write.personal_context_erasure()?;
-    let record = lorebay_storage::erase(
-        write.transaction(),
-        journal.registry(),
-        &[erasure],
-        &BTreeMap::from([(FILE_VERSION_REMOVAL.into(), json!(part))]),
-    )
-    .await
-    .map_err(anyhow::Error::from)?;
-    Ok(record)
-}
-
 async fn erase_check_file_version(
     write: &mut Write<'_>,
     caller: &Caller,

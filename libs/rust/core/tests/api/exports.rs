@@ -2797,6 +2797,7 @@ async fn seed_revocation_exports(
             "retain_until",
             "caught_up_at",
             "revocation_since",
+            "record_erasure_since",
         ]
         .map(Alias::new),
     );
@@ -2811,6 +2812,7 @@ async fn seed_revocation_exports(
             Expr::val(Some(built.expires_at.unwrap().0.fixed_offset())),
             Expr::val(ready + TimeDelta::days(8)),
             Expr::val(Some(now)),
+            Expr::val(DateTime::UNIX_EPOCH.fixed_offset()),
             Expr::val(DateTime::UNIX_EPOCH.fixed_offset()),
         ]);
     }
