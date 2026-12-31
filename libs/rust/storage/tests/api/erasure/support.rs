@@ -150,6 +150,7 @@ impl Fixture {
     pub async fn erase(&self, scope: Scope, class: PurgeClass) -> ErasureRecord {
         self.erase_with(
             &[Erasure {
+                covers_record: None,
                 scope,
                 tenant_id: None,
                 space_id: None,

@@ -1625,6 +1625,7 @@ fn test_erasure_registry() -> ErasureRegistry {
                 Arc::new(AllowAll),
                 lorebay_core::TextSettings::default().rules as u64,
             ),
+            lorebay_core::record_field_erasure_purge_functions(),
             lorebay_core::trim_purge_functions(),
             lorebay_core::space_rows_purge_functions(),
         ]

@@ -218,18 +218,31 @@ impl<C: ConnectionTrait> ExportRepository<'_, C> {
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
         use contents::Column as C;
-        let ids = contents::Entity::find()
-            .select_only()
-            .column(C::ExportId)
-            .filter(C::TenantId.eq(tenant))
+        let content_ids = || {
+            contents::Entity::find()
+                .select_only()
+                .column(C::ExportId)
+                .filter(C::TenantId.eq(tenant))
+                .filter(excludes_tombstone(Expr::val(tombstone.id)))
+        };
+        let own_ids = content_ids()
             .filter(C::ScopeKind.eq(tombstone.scope.kind.as_str()))
             .filter(C::ScopeId.eq(tombstone.scope.id))
-            .filter(excludes_tombstone(Expr::val(tombstone.id)))
             .into_query();
+        let mut matches = Column::Id.in_subquery(own_ids);
+        if let Some(record_id) = tombstone.covers_record_id {
+            let covered_ids = content_ids()
+                .filter(C::ScopeKind.eq(ScopeKind::Record.as_str()))
+                .filter(C::ScopeId.eq(record_id))
+                .into_query();
+            matches = matches.or(Column::RecordErasureSince
+                .lte(tombstone.created_at)
+                .and(Column::Id.in_subquery(covered_ids)));
+        }
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::RevokedAt.is_null())
-            .filter(Column::Id.in_subquery(ids))
+            .filter(matches)
             .filter(Column::RevocationSince.lte(tombstone.created_at))
             .order_by_asc(Column::Id)
             .limit(limit)
@@ -404,7 +417,11 @@ fn export_col(column: Column) -> Expr {
     Expr::col((Entity, column))
 }
 
-pub(crate) fn contents_match(export_id: Expr, tombstone: &TombstoneCols) -> Expr {
+pub(crate) fn contents_match(
+    export_id: Expr,
+    record_erasure_since: Expr,
+    tombstone: &TombstoneCols,
+) -> Expr {
     use contents::{Column as C, Entity as Contents};
     Expr::exists(
         Query::select()
@@ -412,8 +429,18 @@ pub(crate) fn contents_match(export_id: Expr, tombstone: &TombstoneCols) -> Expr
             .from(Contents)
             .and_where(Expr::col((Contents, C::TenantId)).eq(tombstone.tenant_id.clone()))
             .and_where(Expr::col((Contents, C::ExportId)).eq(export_id))
-            .and_where(Expr::col((Contents, C::ScopeKind)).eq(tombstone.scope_kind.clone()))
-            .and_where(Expr::col((Contents, C::ScopeId)).eq(tombstone.scope_id.clone()))
+            .and_where(
+                Expr::col((Contents, C::ScopeKind))
+                    .eq(tombstone.scope_kind.clone())
+                    .and(Expr::col((Contents, C::ScopeId)).eq(tombstone.scope_id.clone()))
+                    .or(Expr::col((Contents, C::ScopeKind))
+                        .eq(ScopeKind::Record.as_str())
+                        .and(
+                            Expr::col((Contents, C::ScopeId))
+                                .eq(tombstone.covers_record_id.clone()),
+                        )
+                        .and(tombstone.created_at.clone().gte(record_erasure_since))),
+            )
             .and_where(excludes_tombstone(tombstone.id.clone()))
             .to_owned(),
     )
@@ -456,7 +483,12 @@ fn export_is_voided() -> Expr {
             export_col(Column::TenantId),
             export_col(Column::RevocationSince),
             |tombstone| {
-                contents_match(export_col(Column::Id), &tombstone).and(
+                contents_match(
+                    export_col(Column::Id),
+                    export_col(Column::RecordErasureSince),
+                    &tombstone,
+                )
+                .and(
                     export_col(Column::CaughtUpAt)
                         .is_null()
                         .or(passed(&tombstone).not()),

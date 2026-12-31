@@ -1982,13 +1982,15 @@ impl<'a> TaskCreation<'a> {
         now: i64,
     ) -> Result<task::ActiveModel, TaskError> {
         let planned = self.is_planned();
+        let person = require_stored_id(&caller.person_id)?;
+        let caller_agent = caller.agent_id();
         let agent = if planned {
             None
         } else {
             Some(require_stored_id(caller.agent()?)?)
         };
         let held = (!planned).then(|| caller.holding_session()).flatten();
-        let task_id = random_task_id().map_err(anyhow::Error::from)?;
+        let timestamp = stored_time(now)?;
         let title = String::from(title);
         Ok(task::ActiveModel {
             id: Set(primary_key()),
@@ -1996,50 +1998,26 @@ impl<'a> TaskCreation<'a> {
             space_id: Set(space_id),
             number: Set(number),
             link_token: Set(link_token),
-            random_id: Set(task_id),
-            person_id: Set(require_stored_id(&caller.person_id)?),
+            random_id: Set(random_task_id().map_err(anyhow::Error::from)?),
+            person_id: Set(person),
             agent_id: Set(agent),
             holder: Set(agent),
             holding_sign_in_id: Set(held.map(|(id, _)| id)),
             holding_session_key: Set(held.map(|(_, key)| key.to_owned())),
-            claimed_at: Set((!planned).then_some(stored_time(now)?)),
-            claim_lapses_at: Set(None),
-            claim_lease_started_at: Set(None),
-            claim_lapsed_at: Set(None),
-            lapsed_holder: Set(None),
-            quiet: Set(false),
-            last_holder_write_at: Set(stored_time(now)?),
+            claimed_at: Set((!planned).then_some(timestamp)),
             goal_id: Set(goal_id),
             parent_id: Set(self.parent().map(|parent| parent.id)),
-            planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
-            planner_agent_id: Set(planned.then(|| caller.agent_id()).flatten()),
-            state_changed_by: Set(Some(require_stored_id(&caller.person_id)?)),
-            state_changed_agent_id: Set(caller.agent_id()),
-            state_changed_at: Set(stored_time(now)?),
-            latest_checkpoint_headline: Set(None),
-            latest_checkpoint_at: Set(None),
-            checkpoint_count: Set(0),
-            created_at: Set(stored_time(now)?),
+            planner_person_id: Set(planned.then_some(person)),
+            planner_agent_id: Set(planned.then_some(caller_agent).flatten()),
+            state_changed_by: Set(Some(person)),
+            state_changed_agent_id: Set(caller_agent),
+            title_person_id: Set(Some(person)),
+            title_agent_id: Set(caller_agent),
             text_folded: Set(fold_letters(&title)),
             title: Set(title),
-            brief: Set(None),
             state: Set(if planned { "planned" } else { "working" }.to_owned()),
-            result_headline: Set(None),
-            result_version: Set(0),
-            result_revision: Set(0),
-            result_changed_at: Set(None),
-            failure_tried: Set(None),
-            failure_needs: Set(None),
-            failure_next: Set(None),
-            side_effects: Set(None),
-            sponsor_opened_at: Set(None),
-            cancel_code: Set(None),
-            cancel_words: Set(None),
-            cancel_of: Set(None),
-            started_at: Set((!planned).then_some(stored_time(now)?)),
-            ended_at: Set(None),
-            last_activity_at: Set(stored_time(now)?),
-            ..Default::default()
+            started_at: Set((!planned).then_some(timestamp)),
+            ..blank_task_fields(timestamp)
         })
     }
 
@@ -2049,6 +2027,38 @@ impl<'a> TaskCreation<'a> {
             Self::Planned(_, _) => WriteOperation::CreateTask,
             Self::Started(_) => WriteOperation::StartTask,
         }
+    }
+}
+
+fn blank_task_fields(timestamp: DateTimeWithTimeZone) -> task::ActiveModel {
+    task::ActiveModel {
+        claim_lapses_at: Set(None),
+        claim_lease_started_at: Set(None),
+        claim_lapsed_at: Set(None),
+        lapsed_holder: Set(None),
+        quiet: Set(false),
+        last_holder_write_at: Set(timestamp),
+        state_changed_at: Set(timestamp),
+        latest_checkpoint_headline: Set(None),
+        latest_checkpoint_at: Set(None),
+        checkpoint_count: Set(0),
+        created_at: Set(timestamp),
+        brief: Set(None),
+        result_headline: Set(None),
+        result_version: Set(0),
+        result_revision: Set(0),
+        result_changed_at: Set(None),
+        failure_tried: Set(None),
+        failure_needs: Set(None),
+        failure_next: Set(None),
+        side_effects: Set(None),
+        sponsor_opened_at: Set(None),
+        cancel_code: Set(None),
+        cancel_words: Set(None),
+        cancel_of: Set(None),
+        ended_at: Set(None),
+        last_activity_at: Set(timestamp),
+        ..Default::default()
     }
 }
 
@@ -2496,7 +2506,12 @@ async fn changed_task(
     let mut sanitizer = TextSanitizer::new();
     let key = format_key(KeyKind::Task, task.number);
     if let Some(title) = changes.title {
-        apply_title(&mut task, title, &key, &mut sanitizer, limits.title)?;
+        apply_title(
+            caller,
+            &mut task,
+            title,
+            (&key, &mut sanitizer, limits.title),
+        )?;
     }
     if let Some(result) = changes.result {
         apply_result(

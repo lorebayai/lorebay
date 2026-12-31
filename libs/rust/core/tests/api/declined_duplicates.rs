@@ -228,6 +228,7 @@ async fn assert_erased_duplicate(fixture: &Fixture) {
         .await
         .unwrap();
     let erasure = Erasure {
+        covers_record: None,
         scope: Scope {
             kind: ScopeKind::Record,
             id: t1_id,
