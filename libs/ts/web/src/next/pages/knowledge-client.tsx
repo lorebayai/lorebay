@@ -4190,6 +4190,8 @@ function KnowledgeWorkspace({
                     focusTitle={Boolean(editor.proposal)}
                     blocked={blocked}
                     canAttach={
+                      // Approving an edited proposal sends text only.
+                      !editor.proposal &&
                       isReleased("web_uploads", scene.navigation.released) &&
                       isReleased("uploads", scene.navigation.released)
                     }

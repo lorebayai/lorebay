@@ -937,11 +937,9 @@ export async function readKnowledgeReviewData({
         item.action === "create" ? "" : (baseEntry?.summary ?? "");
       const summary = item.new_summary ?? undefined;
       const content = item.new_content ?? baseEntry?.content;
-      // The read names file changes only in its difference lines; a changed body's line comes last.
-      const changesFiles = req.words?.proposals
-        ?.find(({ id }) => id === item.id)
-        ?.difference.slice(0, bodyChanged ? -1 : undefined)
-        .some((line) => /^(Attaches|Removes) (?!summary$)/.test(line));
+      const changesFiles = Boolean(
+        item.attached?.length || item.removed?.length,
+      );
       const editable =
         !changesFiles &&
         !hasOp(item.decisions, "dismiss_knowledge") &&
