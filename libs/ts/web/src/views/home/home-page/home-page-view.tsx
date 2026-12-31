@@ -2712,7 +2712,11 @@ function HomePageContent({
               ) : (
                 <div className={css.setupMenu}>{layoutMenu}</div>
               ))}
-            {offline && <OfflineNotice onRetry={onRefresh} />}
+            {offline && (
+              <div className={css.setupOffline}>
+                <OfflineNotice onRetry={onRefresh} />
+              </div>
+            )}
             <div className={css.firstSteps}>{setupPage}</div>
           </>
         ) : failed ? (

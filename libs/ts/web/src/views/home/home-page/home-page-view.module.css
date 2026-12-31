@@ -33,6 +33,7 @@
 
 .page:has(> .firstSteps) {
   position: relative;
+  max-inline-size: none;
 }
 
 .firstSteps {
@@ -43,8 +44,17 @@
 
 .setupMenu {
   position: absolute;
-  inset-block-start: var(--space-sm);
-  inset-inline-end: 0;
+  inset-block-start: 0;
+  inset-inline-end: var(--space-xs);
+}
+
+.setupOffline {
+  inline-size: min(100%, var(--home-page-width));
+  margin-inline: auto;
+}
+
+.setupMenu + .setupOffline {
+  padding-block-start: var(--space-target-touch);
 }
 
 .pageHead h1 {
