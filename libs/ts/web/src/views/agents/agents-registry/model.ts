@@ -31,7 +31,7 @@ export type RegistryDisconnection = {
 export type RegistryAgentRecord = {
   id: string;
   name: string;
-  vendor: { code?: string | null; name: string };
+  vendor: { code?: string | null; name: string; harness?: string };
   sponsor: { id: string; name: string };
   spaces: readonly { id: string; name: string }[];
   private_spaces: number;

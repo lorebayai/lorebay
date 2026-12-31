@@ -42,7 +42,11 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
   return {
     id: agent.id,
     name: agent.name,
-    vendor: { code: agent.harness, name: agent.vendor },
+    vendor: {
+      code: agent.harness.startsWith("claude") ? "claude" : agent.harness,
+      harness: agent.harness,
+      name: agent.vendor,
+    },
     sponsor: { id: sponsor.id, name: sponsor.name },
     spaces: [{ id: space.id, name: space.name }],
     work: agent.id === "quill" ? failedAgentTask.title : undefined,
@@ -141,7 +145,8 @@ export const registryLargeItems: readonly RegistryAgentRecord[] = [
       id: slug(name),
       name,
       vendor: {
-        code: vendor === "Codex" ? "codex" : "claude-code",
+        code: vendor === "Codex" ? "codex" : "claude",
+        harness: vendor === "Codex" ? "codex" : "claude-code",
         name: vendor,
       },
       sponsor: {

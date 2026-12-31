@@ -1,8 +1,4 @@
-.confirm :global([data-slot="focused-page-center"]) > div {
-  container: unsubscribe-confirm / inline-size;
-}
-
-@container unsubscribe-confirm (inline-size < 15rem) {
+@container (inline-size < 45rem) {
   .confirm :global([data-slot="focused-page-actions"]) {
     --focused-page-compact: 1;
   }

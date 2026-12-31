@@ -150,7 +150,8 @@ type LocalDisconnection = {
   disconnected: RegistryDisconnection;
 };
 
-const harness = ({ vendor }: RegistryAgentRecord) => vendor.code ?? vendor.name;
+const harness = ({ vendor }: RegistryAgentRecord) =>
+  vendor.harness ?? vendor.code ?? vendor.name;
 const sharesName = (
   agent: RegistryAgentRecord,
   others: readonly RegistryAgentRecord[],

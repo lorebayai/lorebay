@@ -511,19 +511,17 @@ export function registryQuery(
     memberSpaces: readonly Pick<AgentMemberSpace, "id" | "slug">[];
   },
 ): RegistryQuery {
-  const spaceLookup = new Map<string, string>();
-  for (const space of options.memberSpaces) {
-    spaceLookup.set(space.slug, space.id);
-    spaceLookup.set(space.id, space.id);
-  }
   const spaceRaw = typeof search.space === "string" ? search.space : undefined;
+  const space =
+    options.memberSpaces.find(({ id }) => id === spaceRaw) ??
+    options.memberSpaces.find(({ slug }) => slug === spaceRaw);
   const qRaw = typeof search.q === "string" ? search.q : search.q?.[0];
   return {
     sponsor: oneOf(search.sponsor, options.sponsorIds),
     status: oneOf(search.status, agentStatus.options),
     connection: oneOf(search.connection, agentConnection.options),
     vendor: oneOf(search.vendor, agentVendorCode.options),
-    space: spaceRaw ? spaceLookup.get(spaceRaw) : undefined,
+    space: space?.id,
     q: typeof qRaw === "string" ? qRaw.replaceAll("\0", "") : "",
   };
 }
@@ -591,7 +589,8 @@ export function registryRow(
       ? facts?.taskTitles[taskTitleKey(task.space.id, task.key)]
       : undefined,
     vendor: {
-      code: harnessFor(item),
+      code: item.vendor.code,
+      harness: harnessFor(item),
       name: item.vendor.name,
     },
     sponsor: { id: item.sponsor, name: sponsorName },

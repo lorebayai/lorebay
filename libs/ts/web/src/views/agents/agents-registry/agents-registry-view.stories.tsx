@@ -114,6 +114,19 @@ function RegistryStory({
   const record = items.find(({ id }) => id === opened);
   const role = "Contributor";
   const status = record && agentRegistryStatusLabel(record.status);
+  const signIns =
+    record?.sign_ins.flatMap(({ last_used_at }) =>
+      last_used_at
+        ? [
+            {
+              id: last_used_at,
+              name: record.vendor.name,
+              summary: formats("en").monthDay(Date.parse(last_used_at)),
+              detail: formats("en").time(Date.parse(last_used_at)),
+            },
+          ]
+        : [],
+    ) ?? [];
   return (
     <>
       {!settings ? (
@@ -186,7 +199,8 @@ function RegistryStory({
                 id: record.id,
                 name: record.name,
                 vendor: record.vendor.name,
-                harness: record.vendor.code ?? undefined,
+                harness:
+                  record.vendor.harness ?? record.vendor.code ?? undefined,
                 sponsor: record.sponsor.name,
                 spaces: record.spaces.map((space) => ({ ...space, role })),
                 connection: "live",
@@ -200,8 +214,8 @@ function RegistryStory({
               spaces: record.spaces.map((space) => ({ ...space, role })),
               privateSpacesCount: record.private_spaces,
               spaceCount: String(record.spaces.length + record.private_spaces),
-              signIns: [],
-              signInCount: "0",
+              signIns,
+              signInCount: String(signIns.length),
             }}
           />
         </SidePanel>
