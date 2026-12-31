@@ -124,6 +124,21 @@ pub(super) async fn run(
     }
 }
 
+async fn acknowledge(
+    store: &Store,
+    (space, reference): (Option<String>, String),
+    (by, quote): (String, Option<String>),
+) -> Result<Outcome> {
+    let (space, goal, id) = asked_goal(
+        store,
+        space.as_deref(),
+        &reference,
+        ("blocked_goal", "acknowledge"),
+    )
+    .await?;
+    goals::acknowledge((&space, &goal), (Some(&id), &by, quote.as_deref())).await
+}
+
 async fn run_rest(
     command: PersonRequestCommand,
     store: &Store,
@@ -131,6 +146,12 @@ async fn run_rest(
     matches: &clap::ArgMatches,
 ) -> Result<Outcome> {
     match command {
+        PersonRequestCommand::Ack {
+            space,
+            person_request,
+            by,
+            quote,
+        } => acknowledge(store, (space, person_request), (by, quote)).await,
         PersonRequestCommand::NotMe {
             space,
             person_request,
@@ -405,6 +426,7 @@ async fn decline_goal_request(
                     current["target"]["version"].as_i64(),
                     Some(reason),
                     None,
+                    false,
                 ),
                 None,
             )
@@ -1615,7 +1637,13 @@ async fn approve(
         return goals::decide_proposal(
             (&space, goal),
             current["id"].as_str(),
-            ("approve", current["target"]["version"].as_i64(), None, None),
+            (
+                "approve",
+                current["target"]["version"].as_i64(),
+                None,
+                None,
+                no_wait,
+            ),
             goals::edit_body(&space, edit, matches).await?,
         )
         .await;
@@ -2136,10 +2164,16 @@ fn receipt_line(body: &Value, action: &str) -> String {
         return say.to_owned();
     }
     let verb = match body["resolution"]["decision"].as_str() {
-        Some("ok_agent") => "approved",
+        Some("approve_goal" | "ok_agent") => "approved",
         Some("confirm_goal") => "confirmed",
         Some("not_yet_goal") => "answered not yet",
-        Some("decline_agent") => "declined",
+        Some("decline_goal")
+            if body["asker"]["kind"] == "person"
+                || body["resolution"]["outcome"] == "Dismissed" =>
+        {
+            "dismissed"
+        }
+        Some("decline_agent" | "decline_goal") => "declined",
         Some("decline_request") if body["kind"] == "question" => "dismissed",
         _ => match action {
             "answer" => "answered",
@@ -2174,7 +2208,11 @@ fn receipt_line(body: &Value, action: &str) -> String {
         }
         line.push_str(&format!(" · {at}"));
     }
-    if (matches!(action, "answer" | "decline") || resolution["decision"] == "not_yet_goal")
+    if (matches!(action, "answer" | "decline")
+        || matches!(
+            resolution["decision"].as_str(),
+            Some("not_yet_goal" | "decline_goal")
+        ))
         && let Some(reason) = reason.filter(|text| !text.is_empty())
     {
         line.push_str(&format!(": {reason}"));

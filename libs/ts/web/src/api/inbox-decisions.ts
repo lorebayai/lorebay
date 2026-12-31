@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { goalEdits } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 import { requestHold, reversalTaskId } from "./requests";
 
@@ -88,7 +89,10 @@ function requestWrite<Input extends z.ZodType>(tail: string, input: Input) {
 
 export const requestWrites = {
   answer_request: requestWrite("/answer", answer),
-  approve_request: requestWrite("/approve", requestVersion.strict()),
+  approve_request: requestWrite(
+    "/approve",
+    requestVersion.extend({ preview: z.string().optional() }).strict(),
+  ),
   decline_request: requestWrite(
     "/decline",
     requestVersion.extend({ reason, held: id.optional() }).strict(),
@@ -163,7 +167,10 @@ export const targetWrites = {
     proposalPath + "/dismiss",
     proposal.omit({ hash: true }).strict(),
   ),
-  approve_goal: write(goalPath + "/approve", goal.extend({ version }).strict()),
+  approve_goal: write(
+    goalPath + "/approve",
+    goal.extend({ version, ...goalEdits.shape }).strict(),
+  ),
   confirm_goal: write(
     goalPath + "/confirm",
     z.union([

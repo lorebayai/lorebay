@@ -87,6 +87,19 @@ pub(crate) struct RenderedAgentText {
     pub text_cut: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FileReader {
+    Agent,
+    Person,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct RefusalFile {
+    pub name: String,
+    pub reader: FileReader,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ScanOutcome {
@@ -101,8 +114,17 @@ pub(crate) struct VisibleReadPlan {
     pub total_stripped_bytes: u64,
 }
 
+impl FileReader {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Person => "person",
+        }
+    }
+}
+
 impl Verdict {
-    pub fn refusal(&self, file_name: &str) -> Option<AgentFileError> {
+    pub fn refusal(&self, file: &RefusalFile) -> Option<AgentFileError> {
         match self {
             Self::Clean => None,
             Self::Secret(place) => {
@@ -114,8 +136,9 @@ impl Verdict {
                     detail: message!(
                         messages,
                         "file-secret-found",
+                        reader = Value::Text(file.reader.as_str().to_owned()),
                         place = Value::Text(place.to_owned()),
-                        file = Value::Text(file_name.to_owned()),
+                        file = Value::Text(file.name.clone()),
                         number = Value::Count(i64::try_from(number).unwrap_or(i64::MAX)),
                     ),
                 })
@@ -133,7 +156,7 @@ impl Verdict {
                         messages,
                         "file-scan-unfinished",
                         why = Value::Text(why.to_owned()),
-                        file = Value::Text(file_name.to_owned()),
+                        file = Value::Text(file.name.clone()),
                     ),
                 })
             }
@@ -1177,6 +1200,7 @@ fn preserves_tokens(existing: &str, candidate: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::{FileReader, RefusalFile};
     use std::iter::repeat_n;
     use std::ops::Range;
 
@@ -1233,7 +1257,12 @@ mod tests {
         ];
         for (name, bytes, code, place) in cases {
             let files = FileSettings::default();
-            let refusal = scan_and_extract(name, bytes, &files).verdict.refusal(name);
+            let refusal = scan_and_extract(name, bytes, &files)
+                .verdict
+                .refusal(&RefusalFile {
+                    name: (*name).to_owned(),
+                    reader: FileReader::Agent,
+                });
             let error = refusal.unwrap_or_else(|| panic!("{name} was accepted"));
             assert_eq!(error.code(), *code);
             assert!(error.to_string().contains(place), "{error}");
@@ -1363,7 +1392,10 @@ mod tests {
             let pages: Vec<_> = pages.iter().map(String::as_str).collect();
             let pdf = legacy_pdf(cmap, &pages);
             let scan = scan_and_extract("file.pdf", &pdf, &FileSettings::default());
-            let refusal = scan.verdict.refusal("file.pdf");
+            let refusal = scan.verdict.refusal(&RefusalFile {
+                name: "file.pdf".to_owned(),
+                reader: FileReader::Agent,
+            });
             match expected {
                 LegacyScan::Text(text) => {
                     assert!(refusal.is_none(), "{cmap} {shows:?}: {:?}", scan.verdict);

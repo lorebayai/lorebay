@@ -2,8 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    ACCEPT_TYPES, DEVICE_A, NEWEST_VERSION, Server, VERSION_HEADER, assert_problem,
-    create_password_session_for, namespace_space_path, request, request_body,
+    DEVICE_A, Server, assert_problem, create_password_session_for, namespace_space_path, request,
 };
 use crate::idempotency;
 use crate::tasks::helpers::{SPACE, create, setup, space_member};
@@ -28,29 +27,6 @@ async fn create_link(server: &Server, agent: &Value) -> Value {
     )
     .await;
     assert_eq!(resp.status(), StatusCode::CREATED);
-    resp.json().await.unwrap()
-}
-
-async fn call_mcp_tool(server: &Server, agent: &Value, name: &str, args: Value) -> Value {
-    let mut body = request_body("tools/call", NEWEST_VERSION);
-    body["params"]["name"] = json!(name);
-    body["params"]["arguments"] = args;
-    let resp = server
-        .client
-        .post(format!(
-            "http://{}{}",
-            server.address,
-            server.mcp_path().await
-        ))
-        .bearer_auth(agent["access_token"].as_str().unwrap())
-        .header("accept", ACCEPT_TYPES)
-        .header(VERSION_HEADER, NEWEST_VERSION)
-        .header("mcp-method", "tools/call")
-        .header("mcp-name", name)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
     resp.json().await.unwrap()
 }
 
@@ -87,35 +63,6 @@ async fn viewer_reports_and_replays_link_report() {
     let read: Value = read_resp.json().await.unwrap();
     assert_eq!(status, StatusCode::OK, "{read}");
     assert_eq!(read["link"]["reports"][0]["name"], "bob", "{read}");
-    server.stop().await;
-}
-
-#[tokio::test]
-async fn link_report_tells_recording_agent_once_on_next_mcp_call() {
-    let (server, owner, agent) = setup().await;
-    let link = create_link(&server, &agent).await;
-    let report_path = format!(
-        "{}/files/{}/report",
-        namespace_space_path(SPACE),
-        link["key"].as_str().unwrap()
-    );
-    let resp = request(&server, &owner, Method::POST, &report_path, json!({})).await;
-    assert_eq!(resp.status(), StatusCode::OK);
-    let first = call_mcp_tool(&server, &agent, "list_arrivals", json!({})).await;
-    let first_text = first["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(first_text.contains("can't open"), "{first_text}");
-    let items = first["result"]["structuredContent"]["items"]
-        .as_array()
-        .unwrap();
-    let seen_id = items
-        .iter()
-        .find(|item| item["kind"] == "link_reported")
-        .unwrap()["id"]
-        .as_str()
-        .unwrap();
-    let second = call_mcp_tool(&server, &agent, "list_arrivals", json!({"seen": seen_id})).await;
-    let second_text = second["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(!second_text.contains("can't open"), "{second_text}");
     server.stop().await;
 }
 

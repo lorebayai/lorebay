@@ -2,6 +2,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { makePersonalToken } from "../personal-token";
+
 import { cliFor } from "../cli";
 import { expect, test } from "../fixtures";
 import {
@@ -110,5 +112,24 @@ test("core/cli/cli: Read Personal context from a person's own sign-in, refuse an
   if (!(await needsWithRefusals(surfaces, "surface.tokens"))) {
     return;
   }
-  // v1 #720 adds the personal-token refusal check when `tokens` is released.
+  const folder = await mkdtemp(join(tmpdir(), "lorebay-e2e-token-"));
+  try {
+    const env = await makePersonalToken(
+      session,
+      org.web ?? discovery.bases.web,
+      person,
+      "context-reader",
+    );
+    const script = cliFor({
+      executable: target.cli,
+      home: join(folder, "cli"),
+      certificateFile: target.authority.certificateFile,
+      env,
+    });
+    const refused = await script.run("context", "show", "--space", space.slug);
+    expect(refused.exitCode).toBe(1);
+    expect(refused.problem?.code).toBe("token.personal_context_not_allowed");
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
 });

@@ -1,3 +1,4 @@
+use sea_orm::Select;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::slice::from_ref;
 
@@ -20,7 +21,7 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::folded_condition;
-use super::member::{active_writer_ids, readable_spaces_subquery, reader_active_spaces};
+use super::member::{active_writer_ids, readable_spaces_subquery, reader_spaces_within};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
     expired_holds, held_not_me_by, held_void_scope,
@@ -48,6 +49,8 @@ pub(crate) enum OutsideAsker {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -67,6 +70,15 @@ pub(crate) struct PersonRequestListRequest<'a> {
 pub(crate) struct PersonRequestAfter {
     pub created_at: i64,
     pub number: i64,
+}
+
+/// An open block and the cadence that bounds its pause in update reminders.
+#[derive(sea_orm::FromQueryResult)]
+pub(crate) struct OpenGoalBlock {
+    pub goal_id: Uuid,
+    pub created_at: DateTimeWithTimeZone,
+    pub cadence: String,
+    pub acknowledged_for: Option<DateTimeWithTimeZone>,
 }
 
 impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
@@ -190,7 +202,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         goals: &[Uuid],
         now: DateTime<Utc>,
-    ) -> Result<Vec<(Uuid, DateTime<chrono::FixedOffset>, String)>, DbErr> {
+    ) -> Result<Vec<OpenGoalBlock>, DbErr> {
         use crate::entity::{space_goal as goal, space_goal_terms as terms};
         if goals.is_empty() {
             return Ok(Vec::new());
@@ -223,8 +235,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .select_only()
             .column(Column::GoalId)
             .column(Column::CreatedAt)
+            .column(Column::AcknowledgedFor)
             .column_as(terms::Column::Cadence, "cadence")
-            .into_tuple()
+            .into_model::<OpenGoalBlock>()
             .all(self.connection)
             .await
     }
@@ -299,6 +312,35 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         let query = Entity::find()
             .filter(Column::GoalId.eq(goal))
             .filter(Column::FromTaskId.is_null())
+            .order_by_asc(Column::Number);
+        let status = self.status(&query, now).await?;
+        query
+            .filter(status.eq("pending"))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn open_goal_owner_requests(
+        &self,
+        goal: Uuid,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::GoalId.eq(goal))
+            .filter(Column::Status.eq("pending"))
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.is_in(["achievement", "goal_change"]))
+                            .add(Column::FromTaskId.is_null()),
+                    )
+                    .add(
+                        Condition::all()
+                            .add(Column::Kind.eq("approval"))
+                            .add(Column::Gate.is_not_null()),
+                    ),
+            )
             .order_by_asc(Column::Number);
         let status = self.status(&query, now).await?;
         query
@@ -472,6 +514,24 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             query = query.lock(LockType::NoKeyUpdate);
         }
         query.one(self.connection).await
+    }
+
+    pub async fn gate_approvals_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        gate_approvals(goal)
+            .filter(held_void_scope())
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn approved_gate_approvals(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        gate_approvals(goal)
+            .filter(Column::Status.eq("resolved"))
+            .filter(Column::ResolutionDecision.eq("approve_request"))
+            .order_by_desc(Column::DecidedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await
     }
 
     pub async fn goal_changes_to_stale(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
@@ -832,8 +892,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if stored_id(person).is_none() {
             return Ok(Vec::new());
         }
-        let mut readable = Condition::any()
-            .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)));
+        let mut readable = Condition::any().add(
+            Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent, self.token_space)),
+        );
         if let Some(agent) = agent.filter(|_| archive_receipts) {
             readable = readable.add(
                 Condition::all()
@@ -841,7 +902,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .add(Column::RequestedBy.eq(stored_id(person)))
                     .add(Column::Operation.eq("archive_space"))
                     .add(Column::ResolutionDecision.eq("approve_request"))
-                    .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, None))),
+                    .add(Column::SpaceId.in_subquery(readable_spaces_subquery(
+                        person,
+                        None,
+                        self.token_space,
+                    ))),
             );
         }
         Entity::find()
@@ -861,7 +926,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(reader, self.token_space)))
             .filter(Column::RequesterAgentId.eq(agent));
         self.effectively_waiting(query, sponsor, now)
             .await?
@@ -1175,10 +1240,19 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         }
         Entity::update_many()
             .col_expr(
+                Column::AcknowledgedFor,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(
+                Column::AcknowledgedDecisionId,
+                Expr::value(Option::<Uuid>::None),
+            )
+            .col_expr(
                 Column::WaitsOn,
                 value.finally(Expr::col(Column::WaitsOn)).into(),
             )
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(Column::Status.eq("pending"))
             .exec(self.connection)
             .await?;
         // As in `update`; a join can pass its lead and keep its waiter.
@@ -1190,6 +1264,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             )
             .col_expr(Column::OpeningId, Expr::value(Option::<Uuid>::None))
             .filter(Column::Id.is_in(changes.iter().map(|(id, _)| *id)))
+            .filter(Column::Status.eq("pending"))
             .filter(
                 Column::WaitsOn
                     .is_null()
@@ -1288,10 +1363,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if limit == 0 {
             return Ok((Vec::new(), None));
         }
-        let visible = reader_active_spaces(reader);
+        let visible = reader_spaces_within(reader, self.token_space);
         let mut query = resolved_agent_requests_query(tenant).filter(
             Condition::any()
-                .add(Column::SpaceId.is_null())
+                .add(
+                    Column::SpaceId
+                        .is_null()
+                        .and(Expr::val(self.token_space.is_none())),
+                )
                 .add(Column::SpaceId.in_subquery(visible)),
         );
         if let Some(after) = after {
@@ -1395,19 +1474,25 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
     pub async fn reminder_candidates(
         &self,
         after: Option<Uuid>,
-        cutoff: DateTime<Utc>,
+        (cutoff, now): (DateTime<Utc>, DateTime<Utc>),
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
             .filter(Column::Status.eq("pending"))
             .filter(Column::RemindedAt.is_null())
             .filter(Column::WaitsOn.is_not_null())
-            // Opened by the person it waits on, so it owes them no reminder.
             .filter(
-                Column::OpenedBy
-                    .is_null()
-                    .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+                Condition::any().add(Column::AcknowledgedFor.lte(now)).add(
+                    Condition::all()
+                        .add(Column::AcknowledgedFor.is_null())
+                        .add(Column::CreatedAt.lte(cutoff))
+                        // Opened by the person it waits on, so it owes them no reminder.
+                        .add(
+                            Column::OpenedBy
+                                .is_null()
+                                .or(Expr::col(Column::OpenedBy).ne(Expr::col(Column::WaitsOn))),
+                        ),
+                ),
             )
-            .filter(Column::CreatedAt.lte(cutoff))
             .filter(Column::TenantId.in_subquery(super::tenant::live_tenant_ids()))
             .filter(
                 Column::SpaceId
@@ -1834,4 +1919,33 @@ fn latest_result_for_task_version(task_id: Uuid, version: i64) -> sea_orm::Selec
         .filter(Column::TargetVersion.eq(version))
         .order_by_desc(Column::CreatedAt)
         .order_by_desc(Column::Id)
+}
+
+impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
+    pub async fn outline_for_goal(&self, goal: Uuid) -> Result<Vec<Model>, DbErr> {
+        use crate::entity::space_task as task;
+        use sea_orm::sea_query::Query;
+        let tasks = Query::select()
+            .column(task::Column::Id)
+            .from(task::Entity)
+            .and_where(task::Column::GoalId.eq(goal))
+            .to_owned();
+        Entity::find()
+            .filter(
+                Column::GoalId
+                    .eq(goal)
+                    .or(Column::FromTaskId.in_subquery(tasks)),
+            )
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+}
+
+fn gate_approvals(goal: Uuid) -> Select<Entity> {
+    Entity::find()
+        .filter(Column::GoalId.eq(goal))
+        .filter(Column::Kind.eq("approval"))
+        .filter(Column::Gate.is_not_null())
 }

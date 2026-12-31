@@ -119,7 +119,9 @@ export function UploadRows({
           row.phase === "failed"
             ? row.code === "network"
               ? t("web.taskFiles.noConnection")
-              : (refusalText(t, row) ?? t("web.taskFiles.sendFailed"))
+              : row.code === "report.unknown"
+                ? t("web.taskFiles.reportUnknown")
+                : (refusalText(t, row) ?? t("web.taskFiles.sendFailed"))
             : row.phase === "refused"
               ? row.status === 413 ||
                 row.code === "file.too_large" ||
@@ -150,7 +152,11 @@ export function UploadRows({
             progressLabel={progressLabel}
             statusLabel={statusLabel}
             message={message}
-            retryLabel={t("web.taskFiles.sendAgain")}
+            retryLabel={
+              row.code === "report.unknown"
+                ? t("web.taskFiles.tryAgain")
+                : t("web.taskFiles.sendAgain")
+            }
             dismissLabel={dismissLabel}
             refreshLabel={refreshLabel}
             phone={phone}

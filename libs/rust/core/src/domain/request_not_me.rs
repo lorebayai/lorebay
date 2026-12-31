@@ -11,6 +11,7 @@ use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::goals::{not_me_ack, not_me_goal};
 use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::people::people_names;
@@ -303,6 +304,16 @@ pub async fn read_not_me_states(
     targets: &[DecisionTarget],
     settings: &LibrarySettings,
 ) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {
+    read_not_me_states_within(c, (tenant_id, reader, None), targets, settings).await
+}
+
+/// Reads exact decisions under the reader's current request access, narrowed to `token_space` if given.
+pub async fn read_not_me_states_within(
+    c: &impl ConnectionTrait,
+    (tenant_id, reader, token_space): (Uuid, Uuid, Option<Uuid>),
+    targets: &[DecisionTarget],
+    settings: &LibrarySettings,
+) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {
     let mut out: HashMap<_, _> = targets
         .iter()
         .map(|target| (*target, NotMeRead::NotFound))
@@ -313,12 +324,12 @@ pub async fn read_not_me_states(
     let Some(reader) = not_me_reader(c, tenant_id, reader).await? else {
         return Ok(out);
     };
-    out.extend(task_not_me_states(c, tenant_id, &reader, targets).await?);
+    out.extend(task_not_me_states(c, tenant_id, &reader, token_space, targets).await?);
     if targets
         .iter()
         .any(|target| !matches!(target, DecisionTarget::Task { .. }))
     {
-        let context = not_me_read_context(c, tenant_id, reader, targets).await?;
+        let context = not_me_read_context(c, tenant_id, reader, token_space, targets).await?;
         for target in targets
             .iter()
             .filter(|target| !matches!(target, DecisionTarget::Task { .. }))
@@ -333,6 +344,7 @@ async fn task_not_me_states(
     c: &impl ConnectionTrait,
     tenant: Uuid,
     reader: &space_person::Model,
+    token_space: Option<Uuid>,
     targets: &[DecisionTarget],
 ) -> Result<HashMap<DecisionTarget, NotMeRead>, PersonRequestError> {
     let pairs: BTreeSet<_> = targets
@@ -360,7 +372,7 @@ async fn task_not_me_states(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let tasks = readable_verdict_tasks(c, tenant, reader.id, &task_ids).await?;
+    let tasks = readable_verdict_tasks(c, tenant, reader.id, token_space, &task_ids).await?;
     let linked_tasks = verdict_task_ids(c, tenant, &decision_ids).await?;
     let relays = standalone_verdict_relays(c, tenant, &decision_ids).await?;
     Ok(pairs
@@ -408,6 +420,7 @@ async fn readable_verdict_tasks(
     c: &impl ConnectionTrait,
     tenant: Uuid,
     reader: Uuid,
+    token_space: Option<Uuid>,
     task_ids: &[Uuid],
 ) -> Result<HashMap<Uuid, space_task::Model>, PersonRequestError> {
     let tasks = TaskRepository::builder()
@@ -426,6 +439,7 @@ async fn readable_verdict_tasks(
     Ok(tasks
         .into_iter()
         .filter(|row| row.tenant_id == tenant && allowed.contains(&row.space_id))
+        .filter(|row| token_space.is_none_or(|space| row.space_id == space))
         .map(|row| (row.id, row))
         .collect())
 }
@@ -501,6 +515,7 @@ async fn not_me_read_context(
     c: &impl ConnectionTrait,
     tenant: Uuid,
     reader: space_person::Model,
+    token_space: Option<Uuid>,
     targets: &[DecisionTarget],
 ) -> Result<NotMeReadContext, PersonRequestError> {
     let pairs = request_pairs(targets);
@@ -521,6 +536,7 @@ async fn not_me_read_context(
         not_me_requests(c, tenant, reader.id, &ids).await?;
     let relays: HashMap<_, _> = RequestRelayRepository::builder()
         .connection(c)
+        .token_space(token_space)
         .build()
         .for_reader(reader.id, &pairs)
         .await?
@@ -1010,6 +1026,7 @@ fn not_me_mode(request: &request::Model, operation: &str) -> &'static str {
         || matches!(
             operation,
             "accept_task"
+                | "ack_goal"
                 | "return_task"
                 | "decline_task"
                 | "confirm_goal"
@@ -1149,14 +1166,11 @@ async fn dispatch_not_me(
         return super::verdict_not_me::not_me_verdict(write, caller, target, (relay, step, input))
             .await;
     }
+    if relay.operation == "ack_goal" {
+        return Box::pin(not_me_ack(write, caller, target, (relay, step, input))).await;
+    }
     if relay.operation == "confirm_goal" {
-        return Box::pin(super::goals::not_me_goal(
-            write,
-            caller,
-            target,
-            (relay, step, input),
-        ))
-        .await;
+        return Box::pin(not_me_goal(write, caller, target, (relay, step, input))).await;
     }
     if observed.take_option_id.is_some() {
         return not_me_offer(write, caller, target, (relay, step, input)).await;
@@ -2082,6 +2096,7 @@ pub(super) async fn locked_relay(
     observed: &relay::Model,
 ) -> Result<relay::Model, PersonRequestError> {
     let relay = RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .locked(request, observed.id)
@@ -2133,6 +2148,7 @@ async fn latest_hold_relay(
         .and_then(|hold| hold.decision_id)
         .ok_or(PersonRequestError::NotFound)?;
     RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .peek(observed.id, decision)
@@ -2149,6 +2165,7 @@ async fn latest_relay_for_void(
     let person = stored_id(caller.person_id()).ok_or(PersonRequestError::NotFound)?;
     let fallback = (observed.kind == "knowledge").then_some(APPROVE_KNOWLEDGE);
     if let Some(relay) = RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .latest_for_person((observed.tenant_id, observed.id), person, fallback)
@@ -2168,6 +2185,7 @@ async fn relay_for_void(
     decision: Uuid,
 ) -> Result<relay::Model, PersonRequestError> {
     let relay = RequestRelayRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build()
         .peek(observed.id, decision)
@@ -2233,6 +2251,7 @@ async fn not_me_parent(
     target: super::PersonRequestTarget<'_>,
 ) -> Result<request::Model, PersonRequestError> {
     let repository = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(write.transaction())
         .build();
     let (space, item) = match target {
@@ -2405,6 +2424,7 @@ async fn reopen_request(
         .ok_or_else(|| anyhow::anyhow!("Not me holder name is missing"))?;
         apply_offer_void_meta(&mut row, stored_time(at)?.to_utc(), Some(&name));
     }
+    super::goals::stale_reopened_gate(write, &mut row).await?;
     if row.kind == "question" && row.blocking {
         let finished = row.from_task_deleted
             || match row.from_task_id {

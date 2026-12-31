@@ -540,6 +540,24 @@ pub async fn list_page(
     response.json().await.unwrap()
 }
 
+/// The body approving the change at `path`, with the mark of it as `session` reads it now.
+pub async fn approval(server: &Server, session: &Value, path: &str) -> Value {
+    let response = server
+        .internal(Method::GET, path, "127.0.0.1")
+        .bearer_auth(session["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let read: Value = response.json().await.unwrap();
+    let preview = read["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find_map(|decision| decision["bound"]["preview"].as_str());
+    json!({"preview": preview})
+}
+
 pub async fn list(server: &Server, tokens: &Value, path: &str) -> Value {
     list_page(server, tokens, path, &[])
         .await

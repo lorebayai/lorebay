@@ -16,6 +16,9 @@ import { HostText } from "./host-text";
 export function FileWarning({ file }: { file?: FileRecord }) {
   const t = useTranslations();
   if (!file) return null;
+  if (file.cantOpenNotice) {
+    return <FileStatus warning>{file.cantOpenNotice}</FileStatus>;
+  }
   const warning = fileWarning(t, file);
   if (!warning) return null;
   return file.hiddenRun ? (

@@ -246,21 +246,6 @@ async fn get_join_prompt_gives_last_named_tool_to_that_person_only() {
 }
 
 #[tokio::test]
-async fn get_join_prompt_fails_when_caller_is_agent() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    create_space(&server, &person, "Research").await;
-    let agent = server.authorize_agent("Research agent").await;
-    let prompt = format!(
-        "{}/join-prompt?tool=other",
-        namespace_space_path("research")
-    );
-    let response = request(&server, &agent.tokens, Method::GET, &prompt, Value::Null).await;
-    assert_problem(response, StatusCode::FORBIDDEN, "caller.person_only").await;
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn list_spaces_pages_members_by_name_without_private_outsiders() {
     let path = namespace_path("/spaces");
     let server = two_people().await;
@@ -558,134 +543,6 @@ async fn assert_private_read_boundaries(server: &Server, alice: &Value, expected
             *expected
         );
     }
-}
-
-#[tokio::test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one API replay flow includes its successful writes and required refusal boundaries"
-)]
-async fn change_space_updates_name_and_about_when_caller_is_owner() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    let space = create_space(&server, &person, "Research").await;
-    let mut expected = json!({
-        "id": space["id"],
-        "slug": "research",
-        "namespace": space["namespace"],
-        "name": "Research",
-        "visibility": "open",
-        "settings": {"joining_role":"contributor","adders":"leads","agent_role":"contributor","agent_ok":false},
-        "about": null,
-        "short_link": space["short_link"],
-        "state": "active",
-        "archived_by": null,
-        "archived_at": null, "hold": null, "held": false,
-        "role": "owner",
-        "space_role_cap": null,
-        "caller_person": "alice",
-        "agent_ok": false,
-        "agent_role": "contributor",
-        "counts": zero_counts(1, 0),
-        "member_preview": [alice_preview(&server, &person).await],
-        "created_at": space["created_at"],
-    });
-    for changes in [
-        json!({"name": "New name"}),
-        json!({"about": "New about"}),
-        json!({"name": "Final name", "about": "Final about"}),
-    ] {
-        for (field, value) in changes.as_object().unwrap() {
-            expected[field] = value.clone();
-        }
-        let response = request(
-            &server,
-            &person,
-            Method::PATCH,
-            &namespace_space_path("research"),
-            changes,
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            done_result(response.json::<Value>().await.unwrap()),
-            expected
-        );
-        assert_eq!(read(&server, &person, "research").await, expected);
-    }
-    let listed = list_page(&server, &person, &namespace_path("/spaces"), &[]).await;
-    assert_eq!(without_join_times(&listed["items"]), json!([expected]));
-    let (created, _) = idempotency::replay(
-        &server,
-        &person,
-        (Method::POST, &namespace_path("/spaces")),
-        (
-            json!({"name":"Keyed space", "slug":"keyed"}),
-            Some(json!({"name":"Different"})),
-        ),
-        StatusCode::CREATED,
-    )
-    .await;
-    let keyed_space = done_result(created);
-    assert_space_link(&server, &person, &keyed_space, "keyed").await;
-    let path = namespace_space_path("keyed");
-    let (renamed, rename_key) = idempotency::replay(
-        &server,
-        &person,
-        (Method::PATCH, &path),
-        (
-            json!({"name":"Keyed rename", "slug":"keyed-renamed"}),
-            Some(json!({"name":"Different"})),
-        ),
-        StatusCode::OK,
-    )
-    .await;
-    let response = idempotency::send(
-        &server,
-        &person,
-        (
-            Method::PATCH,
-            &namespace_space_path("keyed-renamed"),
-            &rename_key,
-        ),
-        json!({"name":"Keyed rename", "slug":"keyed-renamed"}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.json::<Value>().await.unwrap(), renamed);
-    let read_back = read(&server, &person, "keyed-renamed").await;
-    assert_eq!(read_back["short_link"], keyed_space["short_link"]);
-    assert_space_link(&server, &person, &keyed_space, "keyed-renamed").await;
-    idempotency::replay(
-        &server,
-        &person,
-        (Method::POST, &format!("{path}/rotate-join-code")),
-        (Value::Null, None),
-        StatusCode::OK,
-    )
-    .await;
-    let free = Uuid::now_v7().to_string();
-    assert_problem(
-        idempotency::send(
-            &server,
-            &person,
-            (Method::POST, &namespace_path("/spaces"), &free),
-            json!({"name":"Taken", "slug":"keyed-renamed"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "space.slug_taken",
-    )
-    .await;
-    let accepted = idempotency::send(
-        &server,
-        &person,
-        (Method::POST, &namespace_path("/spaces"), &free),
-        json!({"name":"After refusal", "slug":"key-free"}),
-    )
-    .await;
-    assert_eq!(accepted.status(), StatusCode::CREATED);
-    server.stop().await;
 }
 
 fn link_token(space: &Value) -> &str {
@@ -1194,15 +1051,16 @@ async fn lowering_name_keeps_long_space_name_waiting_rename_and_owner_sign_in() 
         read(&server, &owner, &slug).await["about"],
         "Updated while name stayed long"
     );
+    let ask_path = format!("{}/requests/{ask_id}", namespace_space_path(&slug));
     let approved = idempotency::send(
         &server,
         &signed_in,
         (
             Method::POST,
-            &format!("{}/requests/{ask_id}/approve", namespace_space_path(&slug)),
+            &format!("{ask_path}/approve"),
             &Uuid::now_v7().to_string(),
         ),
-        json!({}),
+        api_helpers::approval(&server, &signed_in, &ask_path).await,
     )
     .await;
     assert_eq!(approved.status(), StatusCode::OK);

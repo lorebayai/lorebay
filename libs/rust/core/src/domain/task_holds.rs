@@ -20,7 +20,7 @@ use super::task_leases::{
     require_live_claim, settle_task_voids,
 };
 use super::task_offers::{latest_offer, taker};
-use super::task_state::record_state_change;
+use super::task_state::{record_goal_states, record_state_change};
 use super::tasks::{TaskError, TaskRead, TaskTarget, ToolMarks, full_task};
 use crate::StoredReason;
 use crate::domain::stored::{require_stored_id, stored_time};
@@ -222,6 +222,9 @@ async fn claim_locked(
         task.lapsed_holder = None;
         // Save before renew, because reconcile_wait reloads the row and would restore the old holder.
         task = update_task(write, task).await?;
+        if original.state == "done" {
+            record_goal_states(write.transaction(), from_ref(&task), task.state_changed_at).await?;
+        }
     }
 
     renew(write, caller, &mut task).await?;

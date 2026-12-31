@@ -520,7 +520,7 @@ export function OverviewClient(props: OverviewClientProps) {
         goals,
         day: today,
         spaces: [{ id: space.id, name: space.name, href: "" }],
-        create: routePath("goals", params),
+        create: `${routePath("goals", params)}?new=1`,
         listHref: routePath("goals", params),
       },
       empty: !goals.length,

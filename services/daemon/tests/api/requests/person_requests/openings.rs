@@ -1,10 +1,14 @@
+use super::read;
+use crate::accounts::personal_tokens;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, TEST_USERNAME, authorize_for, call, list_page, login, namespace_path,
-    request,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, authorize_for, call,
+    create_password_session_ok, create_space, list_page, login, namespace_path, request,
 };
 use crate::tasks::helpers::create;
 
@@ -32,5 +36,59 @@ async fn get_namespace_task_hides_private_space_and_refuses_unreleased_opening()
     let opening = format!("{path}?opening={}", Uuid::now_v7());
     let refused = request(&server, &cli, Method::GET, &opening, Value::Null).await;
     assert_eq!(refused.status(), StatusCode::NOT_IMPLEMENTED);
+    server.stop().await;
+}
+// The audit log fills after the write: waits for `until` on `marker`, and answers the openings by then.
+async fn opened(server: &Server, reader: &Value, marker: &str, until: &str) -> Vec<Value> {
+    timeout(Duration::from_secs(60), async {
+        loop {
+            let path = "/v1/namespaces/team/audit-events";
+            let page = list_page(server, reader, path, &[("limit", "100")]).await;
+            let events = page["items"].as_array().unwrap();
+            if events
+                .iter()
+                .any(|event| event["kind"] == until && event["target"]["id"] == marker)
+            {
+                break events
+                    .iter()
+                    .filter(|event| event["kind"] == "request.opened")
+                    .cloned()
+                    .collect();
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn personal_token_read_marks_a_request_opened() {
+    let server = Server::configured(|c| {
+        c["audit"] = json!(true);
+        c["sign_in"]["fresh_for"] = json!("15m");
+    })
+    .await;
+    let person = server.tokens().await;
+    create_space(&server, &person, "Team").await;
+    let agent = authorize_for(&server, &person, "Asker").await;
+    let waiter =
+        call(&server, &agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"]
+            .clone();
+    let asked = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":waiter,"question":"Which road?"}),
+    )
+    .await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let created = personal_tokens::token(&server, &browser, json!({"name":"release-bot"})).await;
+    let token = json!({"access_token":created["secret"]});
+    let id = asked["id"].as_str().unwrap();
+    read(&server, &token, id).await;
+    let audit = opened(&server, &person, id, "request.opened").await;
+    assert_eq!(audit.len(), 1);
+    assert_eq!(audit[0]["actor"]["token"]["id"], created["id"]);
     server.stop().await;
 }

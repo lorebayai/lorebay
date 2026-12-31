@@ -1,5 +1,7 @@
 # The refusals lorebay-core words for goals.
 
+goal-token-source = [qaa] { $token } ({ $person }'s token)
+
 goal-mode-no-pursuer = [qaa] Only { $goal }'s pursuer can run a goal mode toward { $goal }. Take up { $goal }'s pursuit first.
 goal-mode-other-pursuer = [qaa] Only { $goal }'s pursuer can run a goal mode toward { $goal }. { $agent } has been working on { $goal } since { $date }. Ask { $sponsor }.
 goal-mode-one-line = [qaa] Send a nonblank goal mode on one line.
@@ -69,6 +71,11 @@ goal-spend-stop-task = [qaa] Finish { $task }, then stop.
 goal-spend-stop-current = [qaa] Finish your current work, then stop.
 goal-spend-passed-budget = [qaa] Spend passed the budget
 
+goal-confirm-claimed-many = [qaa] Only { $count } { $kind ->
+    [sources] [qaa] sources
+   *[agents] [qaa] agents
+} report { $keys } pass
+goal-confirm-wait = [qaa] { $statement }, so check { $keys } yourself, then confirm { $goal }.
 goal-change-agent-only = Only the pursuing agent or an agent of the goal's owner can propose a change.
 goal-gates-owner-only = Only { $owner } can edit or remove this goal's ask-first gates.
 goal-change-stale = Nothing was recorded. { $goal } is at terms v{ $version }. Read it and propose the change again.
@@ -237,6 +244,22 @@ goal-history-finished = { $state ->
    *[dropped] Dropped by { $actor }: { $reason }
     }
 core-validation-failed-goal-sponsor-agent = [qaa] Choose the ID of an agent pursuing this goal or holding a Working or Waiting task under it.
+
+goal-ack-future = [qaa] Give an answer time in the future.
+goal-block-seen = [qaa] Seen · by { $by }
+
+goal-outline-request-asked = { $kind ->
+    [achievement] Asked the owner to confirm { $goal }
+    [knowledge] Asked for knowledge { $key }
+   *[other] Asked { $kind } { $key }
+    }
+goal-outline-waiting-at-close = { $words } · still waiting when the chapter closed
+
+goal-outline-outcome = { $status ->
+    [withdrawn] Withdrawn
+    [stale] Out of date
+   *[other] { $outcome }
+    }
 
 goal-standing-exclusive = [qaa] Give a period instead of a deadline and cadence.
 goal-standing-fixed-period = [qaa] A standing goal keeps its period. Drop it and set a new goal to change that period.

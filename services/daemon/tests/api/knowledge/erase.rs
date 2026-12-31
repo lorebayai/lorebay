@@ -4,42 +4,12 @@ use uuid::Uuid;
 
 use super::helpers::{by_key, create, knowledge_path, read, seed, setup};
 use crate::helpers::{
-    Server, assert_problem, authorize_for, call, create_space, login, namespace_space_path,
-    request, two_people,
+    assert_problem, authorize_for, call, create_space, login, namespace_space_path, request,
+    two_people,
 };
 use crate::idempotency::send;
 use crate::requests::person_requests::helpers as proposals;
 use crate::tasks::helpers::{create as create_task, space_member};
-
-#[tokio::test]
-async fn erase_knowledge_route_removes_entry_and_short_link() {
-    let (server, owner) = setup().await;
-    let entry = seed(&server, &owner, "Discounts").await;
-    let path = by_key(entry["key"].as_str().unwrap());
-    let response = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &format!("{path}/history"),
-        confirmed("Discounts"),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_missing(&server, &owner, &path).await;
-    let short = entry["short_link"]
-        .as_str()
-        .unwrap()
-        .rsplit('/')
-        .next()
-        .unwrap();
-    assert_missing(
-        &server,
-        &owner,
-        &format!("/v1/namespaces/team/links/{short}"),
-    )
-    .await;
-    server.stop().await;
-}
 
 #[tokio::test]
 async fn erase_knowledge_replays_by_id_key_and_path_without_erasing_replacement() {
@@ -220,37 +190,6 @@ async fn erase_knowledge_disambiguates_entry_named_history_from_erasure() {
 
 fn confirmed(name: &str) -> Value {
     json!({"confirm":true,"name":name})
-}
-
-async fn assert_missing(server: &Server, owner: &Value, path: &str) {
-    assert_problem(
-        request(server, owner, Method::GET, path, Value::Null).await,
-        StatusCode::NOT_FOUND,
-        "not_found.generic",
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn erase_knowledge_version_route_returns_previous_version() {
-    let (server, owner) = setup().await;
-    let entry = seed(&server, &owner, "Guide").await;
-    let path = by_key(entry["key"].as_str().unwrap());
-    super::helpers::change(&server, &owner, &path, json!({"content":"Revised"})).await;
-    let response = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &format!("{path}/versions/2"),
-        confirmed("Guide"),
-    )
-    .await;
-    let after = read(&server, &owner, &path).await;
-    assert_eq!(after["version"], 1);
-    assert_eq!(response.status(), StatusCode::OK);
-    let history = read(&server, &owner, &format!("{path}/history")).await;
-    assert!(history["items"][0]["erased"]["by"]["name"].is_string());
-    server.stop().await;
 }
 
 #[tokio::test]

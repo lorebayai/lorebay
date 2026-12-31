@@ -8,7 +8,8 @@ use lorebay_core::{
     PersonError, Preview, RoleChange, Tenant, TenantError, TenantKind, Write, WriteAsk,
     WriteOperation, WriteSubject, change_person_approved, change_person_as, check_changed,
     lock_tenant_for_person_change, lock_tenant_for_space_state, person_by_id,
-    preview_person_departure, remove_person_approved, remove_person_as, resolve_tenant,
+    preview_person_departure, preview_person_departure_in, remove_person_approved,
+    remove_person_as, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -390,14 +391,10 @@ async fn preview_removal(
         &context.namespace.name,
         context.namespace.person_name.as_deref(),
     )?;
-    let (departure, cli_sign_ins) = removal_effects(
-        &state.library,
-        &tx,
-        context,
-        &person,
-        target_link.account_id,
-    )
-    .await?;
+    let departure =
+        preview_person_departure(&state.library, &tx, &context.library_caller, &person.id);
+    let (departure, cli_sign_ins) =
+        removal_effects(&tx, context, &person, target_link.account_id, departure).await?;
     let server = removal_server_preview(&state.library, &tx, caller, &person.id).await?;
     tx.commit().await?;
     Ok(PersonRemovalPreview {
@@ -411,17 +408,16 @@ async fn preview_removal(
 }
 
 async fn removal_effects(
-    state: &LibraryState,
     tx: &DatabaseTransaction,
     context: &WriteContext,
     person: &Person,
     account_id: Uuid,
+    departure: impl Future<Output = anyhow::Result<PersonDeparturePreview>>,
 ) -> Result<(PersonDeparturePreview, u64), PeopleError> {
     if person.removed_at.is_some() {
         return Ok((PersonDeparturePreview::default(), 0));
     }
-    let mut departure =
-        preview_person_departure(state, tx, &context.library_caller, &person.id).await?;
+    let mut departure = departure.await?;
     merge_sponsored_agents(
         tx,
         context.tenant_uuid,
@@ -546,7 +542,7 @@ impl WriteContext {
     fn new(caller: &PersonCaller, target: PeopleTarget) -> Result<Self, OrgPersonError> {
         let cli_sign_in_id = match &caller.sign_in {
             PersonSignIn::Cli(id) => Some(require_stored_id(id)?),
-            PersonSignIn::Session(_) => None,
+            PersonSignIn::Session(_) | PersonSignIn::Token(_) => None,
         };
         Ok(Self {
             authority: PersonAuthority::Own,
@@ -1403,6 +1399,7 @@ pub(crate) async fn person_control_preview(
     write: &Write<'_>,
     caller: &Caller,
     person: &Person,
+    approval: Uuid,
 ) -> Result<PersonRemovalPreview, PeopleError> {
     let context = control_context(write, caller, require_stored_id(&person.id)?).await?;
     let link = AccountPersonRepository {
@@ -1411,14 +1408,10 @@ pub(crate) async fn person_control_preview(
     .by_person(context.tenant_uuid, context.target_id)
     .await?;
     let (departure, cli_sign_ins) = if let Some(link) = link {
-        removal_effects(
-            write.state(),
-            write.transaction(),
-            &context,
-            person,
-            link.account_id,
-        )
-        .await?
+        let caller = &context.library_caller;
+        let departure = preview_person_departure_in(write, caller, &person.id, Some(approval));
+        let tx = write.transaction();
+        removal_effects(tx, &context, person, link.account_id, departure).await?
     } else {
         (PersonDeparturePreview::default(), 0)
     };

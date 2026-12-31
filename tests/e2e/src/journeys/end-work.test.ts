@@ -61,8 +61,9 @@ test("core/spaces/tasks: Cancel an abandoned task from its page", async ({
     await expect(moved).toBeVisible();
     await view.openAt(`${now}/tasks`);
   } else {
-    await view.openAt(old, `${now}/tasks`);
+    await view.openAt(old, `${now}/goals`);
     await expect(moved).toBeVisible();
+    await view.openAt(`${now}/tasks`);
   }
   await expect(
     session.page.getByRole("link", { name: new RegExp(title) }),

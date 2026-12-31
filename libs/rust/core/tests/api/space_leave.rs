@@ -4,9 +4,10 @@ use anyhow::Context as _;
 use lorebay_core::{
     AskQuestion, Caller, Event, LeaveRecipients, LibraryState, MEMBER_LEFT, MemberRemovalPreview,
     NewSpace, OfferTask, OrgRole, PersonRequestStatus, RemovalConfirmation, SpaceAccessError,
-    SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole, TenantKind, add_space_member,
-    archive_space, ask_question, change_space_hold, create_space_as_owner, get_goal, leave_space,
-    offer_task, read_departure_notice, read_person_request, read_space, set_goal,
+    SpaceAdders, SpaceChanges, SpaceError, SpaceHoldScope, SpaceMemberError, SpaceRole,
+    SpaceVisibility, TenantKind, add_space_member, archive_space, ask_question, change_space,
+    change_space_hold, change_space_member_role_in, create_space_as_owner, get_goal, join_space_in,
+    leave_space, offer_task, read_departure_notice, read_person_request, read_space, set_goal,
 };
 use lorebay_types::Secret;
 use uuid::Uuid;
@@ -318,4 +319,134 @@ async fn withdrawn_offer_preview(fixture: &Fixture) -> anyhow::Result<()> {
     let cause = after.details.cause.as_deref();
     assert_eq!(cause, Some("offerer_is_next_owner"));
     Ok(())
+}
+
+#[tokio::test]
+async fn lowered_role_holds_when_person_joins_again() {
+    with_postgres(async |fixture| lowered_rejoin(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lowered_rejoin(fixture).await.unwrap()).await;
+}
+
+async fn lowered_rejoin(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = lowered_member(fixture).await?;
+    leave_space(
+        &fixture.state,
+        &bob,
+        SPACE,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let joined = fixture
+        .state
+        .run_write(async |write| join_space_in(write, &bob, SPACE).await)
+        .await?;
+    assert_eq!(joined.role, SpaceRole::Viewer);
+    assert_eq!(
+        read_space(&fixture.state, &bob, SPACE).await?.role,
+        SpaceRole::Viewer
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn lowered_role_caps_contributor_adding_back() {
+    with_postgres(async |fixture| lowered_addition(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lowered_addition(fixture).await.unwrap()).await;
+}
+
+async fn lowered_addition(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = lowered_member(fixture).await?;
+    let carol = add_member(fixture, "carol", SpaceRole::Contributor).await;
+    leave_space(
+        &fixture.state,
+        &bob,
+        SPACE,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let added =
+        add_space_member(&fixture.state, &carol, SPACE, "bob", SpaceRole::Contributor).await?;
+    assert_eq!(added.member.role, SpaceRole::Viewer);
+    assert_eq!(
+        read_space(&fixture.state, &bob, SPACE).await?.role,
+        SpaceRole::Viewer
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn lead_role_change_ends_lowered_role() {
+    with_postgres(async |fixture| lead_raises_role(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| lead_raises_role(fixture).await.unwrap()).await;
+}
+
+async fn lead_raises_role(fixture: &Fixture) -> anyhow::Result<()> {
+    let bob = lowered_member(fixture).await?;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_space_member_role_in(
+                write,
+                &fixture.person,
+                SPACE,
+                ("bob", None),
+                (SpaceRole::Contributor, false),
+            )
+            .await
+        })
+        .await?;
+    leave_space(
+        &fixture.state,
+        &bob,
+        SPACE,
+        &LeaveRecipients::default(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let joined = fixture
+        .state
+        .run_write(async |write| join_space_in(write, &bob, SPACE).await)
+        .await?;
+    assert_eq!(joined.role, SpaceRole::Contributor);
+    assert_eq!(
+        read_space(&fixture.state, &bob, SPACE).await?.role,
+        SpaceRole::Contributor
+    );
+    Ok(())
+}
+
+async fn lowered_member(fixture: &Fixture) -> anyhow::Result<Caller> {
+    fixture.space().await;
+    let changes = SpaceChanges::with_access(
+        None,
+        None,
+        None,
+        (None, None),
+        (
+            Some(SpaceVisibility::Open),
+            Some(SpaceRole::Contributor),
+            Some(SpaceAdders::Contributors),
+        ),
+    )?;
+    fixture
+        .state
+        .run_write(async |write| change_space(write, &fixture.person, SPACE, changes).await)
+        .await?;
+    let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
+    fixture
+        .state
+        .run_write(async |write| {
+            change_space_member_role_in(
+                write,
+                &fixture.person,
+                SPACE,
+                ("bob", None),
+                (SpaceRole::Viewer, true),
+            )
+            .await
+        })
+        .await?;
+    Ok(bob)
 }
