@@ -192,20 +192,23 @@ async fn scenario_replaced_draft_children(store: &StoreFixture) {
     );
 }
 
-async fn draft_with_headline_and_decision(
-    state: &LibraryState,
-    f: &Fixture,
-    task: &CreatedTask,
-    headline: &str,
-    choice: &str,
-) {
-    let draft = TaskResultInput::try_new(
+fn draft_input(headline: &str, choice: &str) -> TaskResultInput {
+    TaskResultInput::try_new(
         TaskResultDraft::builder()
             .headline(Some(headline.to_owned()))
             .decisions(vec![DecisionInput::builder().choice(choice).build()])
             .build(),
     )
-    .unwrap();
+    .unwrap()
+}
+
+async fn draft_with_headline_and_decision(
+    state: &LibraryState,
+    f: &Fixture,
+    task: &CreatedTask,
+    (headline, choice): (&str, &str),
+) {
+    let draft = draft_input(headline, choice);
     state
         .run_write(async |w| {
             change_task(
@@ -224,17 +227,9 @@ async fn checkpoint_with_result(
     state: &LibraryState,
     f: &Fixture,
     task: &CreatedTask,
-    cp_headline: &str,
-    headline: &str,
-    choice: &str,
+    (cp_headline, headline, choice): (&str, &str, &str),
 ) -> Uuid {
-    let draft = TaskResultInput::try_new(
-        TaskResultDraft::builder()
-            .headline(Some(headline.to_owned()))
-            .decisions(vec![DecisionInput::builder().choice(choice).build()])
-            .build(),
-    )
-    .unwrap();
+    let draft = draft_input(headline, choice);
     let input = NewCheckpoint::builder()
         .headline(CheckpointHeadline::try_from(cp_headline.to_owned()).unwrap())
         .body(None)
@@ -266,23 +261,21 @@ async fn scenario_checkpoint_snapshot_draft(store: &StoreFixture) {
     let (h, mut snaps) = Snaps::setup(f);
     admit(&h.state, &f.agent, SPACE).await;
     let task = new_task(&h.state, &f.agent, "Task with snapshot").await;
-    draft_with_headline_and_decision(&h.state, f, &task, "Secret headline", "Secret choice").await;
+    draft_with_headline_and_decision(&h.state, f, &task, ("Secret headline", "Secret choice"))
+        .await;
     let (pre_checkpoint, restored_pre) = snaps.take(&f.database).await;
     let snapshot_id = checkpoint_with_result(
         &h.state,
         f,
         &task,
-        "Checkpoint 1",
-        "Secret headline",
-        "Secret choice",
+        ("Checkpoint 1", "Secret headline", "Secret choice"),
     )
     .await;
     draft_with_headline_and_decision(
         &h.state,
         f,
         &task,
-        "Clean live headline",
-        "Clean live choice",
+        ("Clean live headline", "Clean live choice"),
     )
     .await;
     let (post_checkpoint, restored_post) = snaps.take(&f.database).await;
@@ -304,7 +297,17 @@ async fn scenario_checkpoint_snapshot_draft(store: &StoreFixture) {
             .unwrap();
     }
     assert_eq!(snaps.replay(&pre_checkpoint).await, 2);
-    let pre_read = read_task_by_id(&restored_pre, &f.person, task.task_id.expose(), None)
+    assert_pre_checkpoint_replay(&restored_pre, f, &task).await;
+    assert_eq!(snaps.replay(&post_checkpoint).await, 2);
+    assert_post_checkpoint_replay(&restored_post, f, &task).await;
+}
+
+async fn assert_pre_checkpoint_replay(
+    restored_pre: &LibraryState,
+    f: &Fixture,
+    task: &CreatedTask,
+) {
+    let pre_read = read_task_by_id(restored_pre, &f.person, task.task_id.expose(), None)
         .await
         .unwrap();
     let pre_result = pre_read.task.result.unwrap();
@@ -319,8 +322,6 @@ async fn scenario_checkpoint_snapshot_draft(store: &StoreFixture) {
             .choice
             .starts_with("Erased by the server's operator")
     );
-    assert_eq!(snaps.replay(&post_checkpoint).await, 2);
-    assert_post_checkpoint_replay(&restored_post, f, &task).await;
 }
 
 async fn assert_post_checkpoint_replay(
