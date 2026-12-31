@@ -18,7 +18,9 @@ use super::knowledge_input::KnowledgeFileChanges;
 use super::knowledge_rebase::EntrySnapshot;
 use super::knowledge_rules::check_rules_limit;
 use super::request_decide::database_now;
-use crate::entity::{space_agent_file as file, space_agent_file_version as version};
+use crate::entity::{
+    space_agent_file as file, space_agent_file_version as version, space_knowledge as entry,
+};
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, KnowledgeRepository, MemberRepository,
     RenderJobRepository,
@@ -139,7 +141,7 @@ fn check_new_files(
 
 async fn prepare_file_call_changes(
     tx: &DatabaseTransaction,
-    entry: &crate::entity::space_knowledge::Model,
+    entry: &entry::Model,
     changes: &mut KnowledgeChanges,
     stores: &[Uuid],
 ) -> Result<(), KnowledgeError> {
