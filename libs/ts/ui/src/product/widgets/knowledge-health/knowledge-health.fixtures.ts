@@ -15,14 +15,13 @@ if (!research || !stressSpace)
   throw new Error("The health counts need a sample space.");
 
 export const noKnowledgeHealthFlags: KnowledgeHealthCoreCounts = {
-  changesWaiting: 0,
   brokenLinks: 0,
   reviewDatesPassed: 0,
 };
 
 export const storyKnowledgeHealthInput = {
   space: { id: research.id, name: research.name },
-  counts: { changesWaiting: 3, brokenLinks: 2, reviewDatesPassed: 1 },
+  counts: { brokenLinks: 2, reviewDatesPassed: 2 },
   driftCounts: { changedSinceMarkedUpToDate: 1, orphaned: 0, unused: 2 },
   entries: researchKnowledgeFlags,
   totalFlagged: researchKnowledgeFlags.length,
@@ -30,24 +29,24 @@ export const storyKnowledgeHealthInput = {
 
 export const storyKnowledgeHealthTwoEntries = {
   space: { id: research.id, name: research.name },
-  counts: { changesWaiting: 0, brokenLinks: 1, reviewDatesPassed: 1 },
+  counts: { brokenLinks: 1, reviewDatesPassed: 1 },
   driftCounts: undefined,
-  entries: [researchKnowledgeFlags[2], researchKnowledgeFlags[4]],
+  entries: [researchKnowledgeFlags[0], researchKnowledgeFlags[2]],
   totalFlagged: 2,
 } satisfies Partial<KnowledgeHealthProps>;
 
 export const storyKnowledgeHealthOneEntry = {
   space: { id: research.id, name: research.name },
-  counts: { changesWaiting: 0, brokenLinks: 1, reviewDatesPassed: 0 },
+  counts: { brokenLinks: 1, reviewDatesPassed: 0 },
   driftCounts: undefined,
-  entries: [researchKnowledgeFlags[2]],
+  entries: [researchKnowledgeFlags[0]],
   totalFlagged: 1,
 } satisfies Partial<KnowledgeHealthProps>;
 
 export const storyKnowledgeHealthWorstCase = {
   ...storyKnowledgeHealthInput,
   space: { id: stressSpace.id, name: stressSpace.name },
-  counts: { changesWaiting: 1, brokenLinks: 140, reviewDatesPassed: 1 },
+  counts: { brokenLinks: 140, reviewDatesPassed: 2 },
   driftCounts: { changedSinceMarkedUpToDate: 0, orphaned: 0, unused: 41 },
   totalFlagged: 183,
   entries: [
@@ -72,7 +71,9 @@ export const storyKnowledgeHealthWorstCase = {
       id: "vendor-master",
       path: `${knowledgeStressFolders[2].name} › ${otherKnowledge.vendorMaster.title}`,
       href: "/team/ops/knowledge/muller-transfer-notes/vendor-master",
-      flag: "change",
+      flag: "review-passed",
+      reviewDate: "2026-10-02",
+      reviewSince: "Oct 2",
       reads: 0,
     },
   ],

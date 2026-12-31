@@ -1010,7 +1010,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                 }
               } else if (content.type === "knowledgeHealth") {
                 const core =
-                  content.data.counts.changesWaiting +
                   content.data.counts.brokenLinks +
                   content.data.counts.reviewDatesPassed;
                 const drift = content.data.viewer

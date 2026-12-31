@@ -71,7 +71,6 @@
     "toFix": "To fix",
     "agentReads14Days": "Agent reads, 14 days",
     "agentReadsChartName": "Agent reads over 14 days, {total, number} total",
-    "flagChangesWaitingWord": "{count, plural, one {change waiting} other {changes waiting}}",
     "flagBrokenLinksWord": "{count, plural, one {broken link} other {broken links}}",
     "flagReviewDatesPassedWord": "{count, plural, one {review date passed} other {review dates passed}}",
     "driftChanged": "changed since marked up to date",

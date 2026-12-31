@@ -512,8 +512,7 @@ export function OverviewClient(props: OverviewClientProps) {
   const healthDrift = isViewer ? undefined : health?.driftCounts;
   const healthHasFlags = Boolean(
     health &&
-    (health.counts.changesWaiting > 0 ||
-      health.counts.brokenLinks > 0 ||
+    (health.counts.brokenLinks > 0 ||
       health.counts.reviewDatesPassed > 0 ||
       (healthDrift?.changedSinceMarkedUpToDate ?? 0) > 0 ||
       (healthDrift?.orphaned ?? 0) > 0 ||
@@ -689,7 +688,6 @@ export function OverviewClient(props: OverviewClientProps) {
         data: {
           space: { id: space.id, name: space.name },
           counts: health?.counts ?? {
-            changesWaiting: 0,
             brokenLinks: 0,
             reviewDatesPassed: 0,
           },

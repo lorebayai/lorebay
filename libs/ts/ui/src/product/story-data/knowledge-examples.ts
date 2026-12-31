@@ -8,39 +8,7 @@ function knowledgeTitle(title: string) {
   return entry.title;
 }
 
-export const knowledgeFolders = [
-  {
-    id: "support",
-    name: "Support",
-    counts: { changesWaiting: 2, brokenLinks: 1, reviewDatesPassed: 0 },
-  },
-  {
-    id: "partners",
-    name: "Partners",
-    counts: { changesWaiting: 1, brokenLinks: 1, reviewDatesPassed: 1 },
-  },
-  {
-    id: "hiring",
-    name: "Hiring",
-    counts: { changesWaiting: 0, brokenLinks: 0, reviewDatesPassed: 0 },
-  },
-] as const;
-
 export const researchKnowledgeFlags = [
-  {
-    id: "refund-response-checklist",
-    path: "Support › Refund response checklist",
-    href: "/team/research/knowledge/support/refund-response-checklist",
-    flag: "change",
-    reads: 41,
-  },
-  {
-    id: "interviewer-checklist",
-    path: `Partners › ${knowledgeTitle("Interviewer checklist")}`,
-    href: "/team/research/knowledge/partners/interviewer-checklist",
-    flag: "change",
-    reads: 27,
-  },
   {
     id: "interview-board",
     path: "Partners › Interview loop board",
@@ -67,11 +35,13 @@ export const researchKnowledgeFlags = [
     reviewSince: "Nov 1",
   },
   {
-    id: "return-exceptions",
-    path: "Support › Return exceptions",
-    href: "/team/research/knowledge/support/return-exceptions",
-    flag: "change",
-    reads: 12,
+    id: "interviewer-checklist",
+    path: `Partners › ${knowledgeTitle("Interviewer checklist")}`,
+    href: "/team/research/knowledge/partners/interviewer-checklist",
+    flag: "review-passed",
+    reads: 27,
+    reviewDate: "2026-11-18",
+    reviewSince: "Nov 18",
   },
 ] as const;
 

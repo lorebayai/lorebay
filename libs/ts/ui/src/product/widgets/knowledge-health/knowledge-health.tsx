@@ -65,10 +65,6 @@ export function KnowledgeOverviewSummary({
 
 const coreFlags = [
   {
-    id: "changesWaiting",
-    wordKey: "ui.spaceOverview.knowledgeHealth.flagChangesWaitingWord",
-  },
-  {
     id: "brokenLinks",
     wordKey: "ui.spaceOverview.knowledgeHealth.flagBrokenLinksWord",
   },
@@ -111,7 +107,6 @@ export type KnowledgeHealthEntry = {
   reads: number;
   href?: string;
 } & (
-  | { flag: "change" }
   | { flag: "broken"; linkCount: number }
   | { flag: "review-passed"; reviewSince?: string; reviewDate?: string }
 );
@@ -145,7 +140,6 @@ export type KnowledgeHealthProps = Omit<
 const flagRank = {
   broken: 0,
   "review-passed": 1,
-  change: 2,
 } as const;
 
 const maxEntries = 3;

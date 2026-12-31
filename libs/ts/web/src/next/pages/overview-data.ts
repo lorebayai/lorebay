@@ -40,6 +40,7 @@ import type { RouteId } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readConsistentPages } from "../../server/consistent-pages";
 import { readFrameTimeZone } from "../../server/frame";
+import { countFiveGroupEntries } from "../../server/knowledge-health";
 import { walkMembers } from "../../server/people-data";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
@@ -626,21 +627,16 @@ type OverviewKnowledgeHealth = {
   counts: KnowledgeHealthCoreCounts;
   driftCounts?: KnowledgeHealthDriftCounts;
   entries: KnowledgeHealthEntry[];
-  totalFlagged: number;
+  totalFlagged?: number;
 };
 
-const coreFlagPriority = [
-  "broken_link",
-  "review_date_passed",
-  "change_waiting",
-] as const;
+const coreFlagPriority = ["broken_link", "review_date_passed"] as const;
 
 type CoreHealthFlag = (typeof coreFlagPriority)[number];
 
 const healthFlagRank: Readonly<Record<CoreHealthFlag, number>> = {
   broken_link: 0,
   review_date_passed: 1,
-  change_waiting: 2,
 };
 
 function highestCoreFlag(item: KnowledgeHealthItem) {
@@ -686,7 +682,6 @@ async function readKnowledgeHealthSource(
     limit: 100,
   });
   const counts: KnowledgeHealthCoreCounts = {
-    changesWaiting: first.counts.change_waiting,
     brokenLinks: first.counts.broken_link,
     reviewDatesPassed: first.counts.review_date_passed,
   };
@@ -705,10 +700,16 @@ async function readKnowledgeHealthSource(
       : {}),
   };
   const driftCounts = Object.keys(drift).length > 0 ? drift : undefined;
-  const coreTotal =
-    counts.changesWaiting + counts.brokenLinks + counts.reviewDatesPassed;
+  // Exclude change_waiting-only entries so totalFlagged matches /knowledge/health.
+  const totalFlagged =
+    first.next_cursor === null
+      ? countFiveGroupEntries(first.items)
+      : first.counts.change_waiting === 0
+        ? first.flagged
+        : undefined;
+  const coreTotal = counts.brokenLinks + counts.reviewDatesPassed;
   if (coreTotal === 0) {
-    return { counts, driftCounts, entries: [], totalFlagged: first.flagged };
+    return { counts, driftCounts, entries: [], totalFlagged };
   }
 
   const byId = new Map<string, KnowledgeHealthItem>();
@@ -743,8 +744,6 @@ async function readKnowledgeHealthSource(
     // Walk all overdue pages so the true longest-past review date wins.
     if (byId.size < 3 && first.counts.review_date_passed > 0)
       await collectFlag("review_date_passed");
-    if (byId.size < 3 && first.counts.change_waiting > 0)
-      await collectFlag("change_waiting", 3);
   }
 
   const folderNames = new Map(
@@ -776,22 +775,19 @@ async function readKnowledgeHealthSource(
       if (flag.flag === "broken_link") {
         return [{ ...base, flag: "broken", linkCount: flag.count ?? 0 }];
       }
-      if (flag.flag === "review_date_passed") {
-        return [
-          {
-            ...base,
-            flag: "review-passed",
-            reviewDate: item.review_date ?? undefined,
-            reviewSince: item.review_date
-              ? utcFormat.monthDay(item.review_date)
-              : undefined,
-          },
-        ];
-      }
-      return [{ ...base, flag: "change" }];
+      return [
+        {
+          ...base,
+          flag: "review-passed",
+          reviewDate: item.review_date ?? undefined,
+          reviewSince: item.review_date
+            ? utcFormat.monthDay(item.review_date)
+            : undefined,
+        },
+      ];
     });
 
-  return { counts, driftCounts, entries, totalFlagged: first.flagged };
+  return { counts, driftCounts, entries, totalFlagged };
 }
 
 async function readReturned({ namespaceId, space, t }: OverviewContext) {
