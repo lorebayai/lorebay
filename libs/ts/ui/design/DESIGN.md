@@ -1271,8 +1271,16 @@ here.
 - **Task file list.** Use one row form in For review or Requested,
   Supporting, and Links. Each row starts with its cover; a draft uses a dashed
   cover.
-- **Link cards.** Name, "Opens in `<host>`", and one button "Open"; when it
-  can't open, who to ask.
+- **Link cards.** The linked document page and the stored file page without a
+  preview share a 560px raised sheet centered on the sunken tray. A slim bar
+  holds Back and More. Use the same edges for the source or kind, title,
+  sunken reading well, label and value rows, and actions. A link shows its
+  domain, saved copy and agent summary when recorded. Put access reports before
+  the copy and give long copies an in-place disclosure. A stored file shows
+  its filename, available storage and secret-check facts, and Download.
+  Keep versions and exact times behind See details. On a phone, the title
+  moves to the bar and repeats in the sheet if truncated. The action dock
+  above the tabs puts the main action first, and See details opens its own page.
 - **File previews.** Keep the file first in a sunken frame; in the single-file
   viewer, source and storage details open at the side on request (embedded link
   or preview surfaces that are not the single-file viewer may show source
