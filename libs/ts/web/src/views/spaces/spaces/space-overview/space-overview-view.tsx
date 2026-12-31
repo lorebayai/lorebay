@@ -278,13 +278,14 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const lead = props.spaceRole
     ? props.spaceRole === "owner" || props.spaceRole === "admin"
     : navigation.spaces?.some(({ id, lead }) => id === spaceId && lead);
-  const offline = useContext(FrameOfflineRetry) !== null;
+  const offlineRetry = useContext(FrameOfflineRetry);
+  const offline = props.notice !== undefined || offlineRetry !== null;
   const hasWriteAccess =
     !props.readOnly &&
     (props.spaceRole
       ? props.spaceRole !== "viewer"
       : navigation.permissions?.has("write_content"));
-  const canWrite = !props.notice && !offline && hasWriteAccess;
+  const canWrite = !offline && hasWriteAccess;
   const scope = {
     navigation,
     spaceId,
@@ -459,7 +460,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {t("web.spaceOverview.overview.inviteTeam")}
     </Link>
   );
-  const setupAvailable = hasWriteAccess && !props.notice && props.setup;
+  const setupAvailable = hasWriteAccess && props.setup;
   const canDismissSetup = Boolean(
     setupAvailable &&
     lead &&
@@ -532,7 +533,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             render={
               <IconButton
                 ref={(node) => {
-                  editTriggerRef.current = node;
+                  if (props.phone || solo) editTriggerRef.current = node;
                   props.setup?.menuRef?.(node);
                 }}
                 icon={Ellipsis}

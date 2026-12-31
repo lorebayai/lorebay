@@ -2618,7 +2618,7 @@ function HomePageContent({
     description: phone
       ? t("web.home.sentence.firstStepsPhone")
       : t("web.home.sentence.firstSteps"),
-    phone: Boolean(phone),
+    phone,
   });
   const soloSetup =
     filled(setupPage) &&

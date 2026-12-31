@@ -336,9 +336,9 @@ function GetStartedFrame({
                 />
                 <MenuContent aria-label={words.menu} align="end">
                   <MenuItem
-                    onSelect={(_, details) =>
-                      hide(details.source === "keyboard")
-                    }
+                    onSelect={(_, details) => {
+                      hide(details.source === "keyboard");
+                    }}
                   >
                     {words.hide}
                   </MenuItem>

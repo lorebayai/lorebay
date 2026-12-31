@@ -71,18 +71,20 @@ function ToolChoices({
           disabled={offline}
           onClick={() => onSelectTool?.(id)}
         >
-          {id === "other" ? (
-            <Icon icon={Plug} />
-          ) : (
-            <HarnessLogo
-              harness={id}
-              namedBy={label}
-              presentation="nested"
-              variant="brand"
-              size="header"
-            />
-          )}
-          <span>{label}</span>
+          <span className={styles.toolLabel}>
+            {id === "other" ? (
+              <Icon icon={Plug} />
+            ) : (
+              <HarnessLogo
+                harness={id}
+                namedBy={label}
+                presentation="nested"
+                variant="brand"
+                size="header"
+              />
+            )}
+            <span>{label}</span>
+          </span>
         </Button>
       ));
   const more = choices(false);
@@ -132,7 +134,7 @@ function Step({
       data-done={done || undefined}
     >
       <Disclosure open={open} onOpenChange={onOpen}>
-        <DisclosureTrigger className={styles.step}>
+        <DisclosureTrigger variant="row" className={styles.step}>
           <span className={styles.stepLabel}>
             <span className={styles.number} aria-hidden="true">
               {done ? <Icon icon={Check} /> : number}
@@ -226,20 +228,23 @@ export function SetupSteps(
 
   if (plain)
     return (
-      <ol className={styles.plain}>
-        <li>
-          {connectLabel}
-          <p>{t("ui.spaces.setup.supportedTools")}</p>
-        </li>
-        <li>
-          {joinLabel}
-          {pasteWhere && <p>{pasteWhere}</p>}
-        </li>
-        <li>
-          {goalLabel}
-          <p>{t("ui.spaces.setup.goalDescription")}</p>
-        </li>
-      </ol>
+      <>
+        <ol className={styles.plain}>
+          <li>
+            {connectLabel}
+            <p>{t("ui.spaces.setup.supportedTools")}</p>
+          </li>
+          <li>
+            {joinLabel}
+            {pasteWhere && <p>{pasteWhere}</p>}
+          </li>
+          <li>
+            {goalLabel}
+            <p>{t("ui.spaces.setup.goalDescription")}</p>
+          </li>
+        </ol>
+        {setupCardLine}
+      </>
     );
 
   const steps = (
@@ -254,7 +259,9 @@ export function SetupSteps(
         done={joining}
         current={!joining}
         open={open === "connect"}
-        onOpen={(expanded) => setOpen(expanded ? "connect" : undefined)}
+        onOpen={(expanded) => {
+          setOpen(expanded ? "connect" : undefined);
+        }}
       >
         {props.tools && props.onSelectTool ? (
           <ToolChoices {...props} />
@@ -277,7 +284,9 @@ export function SetupSteps(
         label={joinLabel}
         current={joining}
         open={open === "join"}
-        onOpen={(expanded) => setOpen(expanded ? "join" : undefined)}
+        onOpen={(expanded) => {
+          setOpen(expanded ? "join" : undefined);
+        }}
       >
         {waiting && data.space ? (
           <p className={styles.pending}>

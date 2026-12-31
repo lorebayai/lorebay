@@ -2528,7 +2528,7 @@ components:
   setup-card-marker: {size: 22px}
   setup-card-marker-outline: {width: 1.5px}
   setup-card-small-icon: {size: 14px}
-  setup-card-solo: {width: 460px}
+  setup-card-solo: {width: 460px, height: 72dvh, typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
   setup-card-seal: {width: 112px}
   setup-card-step: {size: 28px}
   setup-card-tool: {width: 164px}

@@ -7,7 +7,9 @@
 
 .setup[data-solo] {
   inline-size: min(100%, var(--setup-card-solo-width));
+  min-block-size: var(--setup-card-solo-height);
   margin-inline: auto;
+  align-content: center;
   padding-block: var(--space-xl);
   text-align: center;
 }
@@ -24,13 +26,23 @@
   font-variation-settings: var(--type-page-title-variation);
 }
 
+.setup:not([data-solo]) .heading {
+  font: var(--type-headline-sm);
+}
+
+.setup[data-phone][data-solo] .heading {
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+
 .description {
   margin: 0 0 var(--space-xs);
   color: var(--color-on-surface-muted);
-  font: var(--type-body-lg);
+  font: var(--setup-card-solo-typography);
 }
 
 .card {
+  padding-inline: var(--space-lg);
   text-align: start;
 }
 
@@ -54,9 +66,11 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.step {
+.step[data-variant="row"] {
+  inline-size: 100%;
+  padding-inline: 0;
   min-block-size: var(--space-target-touch);
-  font: var(--type-label-button);
+  font: var(--type-label-button-touch);
 }
 
 .stepLabel {
@@ -72,8 +86,14 @@
   inline-size: var(--setup-card-step-size);
   block-size: var(--setup-card-step-size);
   border-radius: var(--radius-full);
-  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 var(--setup-card-marker-outline-width)
+    var(--color-outline-strong);
   font: var(--type-mono-sm);
+}
+
+[aria-current="step"] .number,
+[data-done] .number {
+  box-shadow: none;
 }
 
 [aria-current="step"] .number {
@@ -102,6 +122,10 @@
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
+}
+
+.plain > li:last-child {
+  list-style: none;
 }
 
 .pending {
@@ -133,12 +157,18 @@
 .more,
 .goal {
   min-inline-size: 0;
-  justify-content: start;
   white-space: normal;
-  text-align: start;
 }
 
-.more {
+.toolLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.more[data-variant="row"] {
+  text-align: center;
+  font: var(--type-label-button-touch);
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-md);
   padding-inline: var(--space-sm);
@@ -146,11 +176,12 @@
 
 .morePanel {
   grid-column: 1 / -1;
-  min-inline-size: 0;
 }
 
 .goal {
   justify-self: stretch;
+  justify-content: start;
+  --button-typography: var(--type-label-button-touch);
 }
 
 [data-size="S"] .toolGrid {
@@ -171,7 +202,7 @@
   display: none;
 }
 
-.setup[data-solo][data-phone] .more,
+.setup[data-solo][data-phone] .more[data-variant="row"],
 .setup[data-solo][data-phone] .goal {
   justify-content: center;
   border: 0;

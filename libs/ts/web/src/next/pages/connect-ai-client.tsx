@@ -265,6 +265,13 @@ export function ConnectAi({
     (onlyNamespace && rootShowsCard
       ? webBase.replace(/\/+$/u, "")
       : `${basedRouteHref(webBase, route) ?? webBase}?namespace=${namespace.slug}`);
+  const goals =
+    space && routeIsVisible({ released, restrictedTo }, "goals")
+      ? basedRouteHref(webBase, "goals", {
+          namespace: namespace.slug,
+          space: space.slug,
+        })
+      : undefined;
   return (
     <>
       {connecting && (
@@ -283,16 +290,7 @@ export function ConnectAi({
           prompt={state.kind === "card" ? state.prompt : undefined}
           space={space?.name}
           next={next}
-          goalHref={
-            space &&
-            isReleased("goal_page", released) &&
-            isReleased("space_pages", released)
-              ? basedRouteHref(webBase, "goals", {
-                  namespace: namespace.slug,
-                  space: space.slug,
-                })
-              : undefined
-          }
+          goalHref={goals && `${goals}?new=1`}
         />
       )}
       {state.kind === "works" && (

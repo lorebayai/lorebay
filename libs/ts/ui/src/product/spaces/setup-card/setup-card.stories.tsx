@@ -215,7 +215,21 @@ function setupStory(
   };
 }
 
-export const ZeroOfTwo = setupStory("connect");
+export const ZeroOfTwo: Story = {
+  ...setupStory("connect"),
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Paste the join prompt" }),
+    );
+    await expect(
+      canvas.getByRole("button", { name: "Copy prompt" }),
+    ).toBeEnabled();
+    await expect(
+      canvas.getByRole("button", { name: "Connect your AI" }),
+    ).toBeVisible();
+  },
+};
 export const ZeroOfTwoOnPhone: Story = {
   ...setupStory("connect", { phone: true }),
   globals: { viewport: { value: "phone" } },
