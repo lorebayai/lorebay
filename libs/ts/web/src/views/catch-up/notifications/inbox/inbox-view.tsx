@@ -1161,27 +1161,19 @@ function InboxContent(projection: InboxViewProps) {
       words.selectedId === (details.reasonChoice ?? null)
         ? draftKey
         : undefined;
-    const recordAnswer = !willHold && action.operation === "answer_request";
-    const sent =
-      reason || recordAnswer
-        ? {
-            ...details,
-            onRecorded: () => {
-              if (reason) {
-                setWritten((prior) =>
-                  prior[reason]?.text.trim() === words?.text.trim() &&
-                  prior[reason]?.selectedId === words?.selectedId
-                    ? without(prior, [reason])
-                    : prior,
-                );
-              } else {
-                forgetDraft(request.recordId ?? request.id);
-                dropWritten(subject.id);
-                setSentDrafts((prior) => new Set(prior).add(subject.id));
-              }
-            },
-          }
-        : details;
+    const sent = reason
+      ? {
+          ...details,
+          onRecorded: () => {
+            setWritten((prior) =>
+              prior[reason]?.text.trim() === words?.text.trim() &&
+              prior[reason]?.selectedId === words?.selectedId
+                ? without(prior, [reason])
+                : prior,
+            );
+          },
+        }
+      : details;
     const { promise, resolve } = Promise.withResolvers<boolean>();
     const queued = accept({
       key: `decision:${subject.id}`,
@@ -1203,11 +1195,12 @@ function InboxContent(projection: InboxViewProps) {
           setSentDrafts((prior) => new Set(prior).add(subject.id));
         }
         if (
-          !isCurrent(committedReady.current) ||
-          !inboxRequests(committedReady.current).some(
-            (item) => requestKey(item) === key,
-          ) ||
-          !matchesDecision(committedReady.current, subject.id, result)
+          result !== true &&
+          (!isCurrent(committedReady.current) ||
+            !inboxRequests(committedReady.current).some(
+              (item) => requestKey(item) === key,
+            ) ||
+            !matchesDecision(committedReady.current, subject.id, result))
         ) {
           setLocalDecisions((previous) => ({
             ...previous,
@@ -1263,7 +1256,7 @@ function InboxContent(projection: InboxViewProps) {
         key: `undo:${id}`,
         row: id,
         run: async () => {
-          await send(subject, action);
+          if ((await send(subject, action)) === false) return false;
           if (active.current)
             setLocalDecisions((previous) =>
               Object.fromEntries(

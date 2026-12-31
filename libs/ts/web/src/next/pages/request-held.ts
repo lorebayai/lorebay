@@ -37,6 +37,13 @@ export function entryTakeBackDecisionId(entryId: string) {
   return `not-me:${entryId}`;
 }
 
+export function entryTakeBackOutcomeId(
+  entryId: string,
+  { mark, version }: { mark?: string; version?: number },
+) {
+  return `${entryTakeBackDecisionId(entryId)}:${mark === undefined ? `version:${String(version)}` : `mark:${mark}`}`;
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
@@ -128,8 +135,13 @@ export function useDecisionOutcomes(namespace: string) {
     () => empty,
   ).get(namespace);
 
-  function notSent(ids: readonly string[]) {
-    setStatus(namespace, ids, "not_received");
+  function notSent(ids: readonly string[], outcomeId?: string) {
+    setStatus(
+      namespace,
+      outcomeId === undefined ? ids : [...ids, outcomeId],
+      "not_received",
+      outcomeId,
+    );
   }
 
   async function run<T extends ActionResult<unknown>>(
@@ -143,7 +155,7 @@ export function useDecisionOutcomes(namespace: string) {
     if (ids.some((id) => locked(decisions.get(namespace)?.byId.get(id))))
       return;
     if (send && !navigator.onLine) {
-      setStatus(namespace, ids, "not_received", outcomeId);
+      notSent(targets, outcomeId);
       return;
     }
     setStatus(namespace, ids, send ? "sending" : "asking");

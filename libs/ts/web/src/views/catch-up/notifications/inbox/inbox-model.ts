@@ -224,11 +224,14 @@ interface InboxContentProps {
     answer: string,
     details?: DecisionDetails,
   ) =>
-    InboxDecisionResult | undefined | Promise<InboxDecisionResult | undefined>;
+    | InboxDecisionResult
+    | true
+    | undefined
+    | Promise<InboxDecisionResult | true | undefined>;
   onUndo: (
     subject: InboxRequestSubject,
     binding: InboxDecisionBinding,
-  ) => void | Promise<void>;
+  ) => boolean | void | Promise<boolean | void>;
   onTakeBack?: (
     subject: InboxSubject,
     binding: InboxDecisionBinding,

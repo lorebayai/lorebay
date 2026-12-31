@@ -1,6 +1,10 @@
 "use client";
 
-import { entryTakeBackDecisionId, useDecisionOutcomes } from "./request-held";
+import {
+  entryTakeBackDecisionId,
+  entryTakeBackOutcomeId,
+  useDecisionOutcomes,
+} from "./request-held";
 
 import { useProposalNotMe } from "./proposal-not-me";
 import type { WritesClosed } from "../../api/space-settings";
@@ -277,12 +281,6 @@ function publishMarker(
 
 type NotMeTarget =
   { kind: "version"; version: number } | { kind: "mark"; mark: string };
-
-function entryTakeBackOutcomeId(entryId: string, target: NotMeTarget) {
-  const targetId =
-    target.kind === "mark" ? target.mark : String(target.version);
-  return `${entryTakeBackDecisionId(entryId)}:${target.kind}:${targetId}`;
-}
 
 type TakeBackSession = {
   namespace: string;

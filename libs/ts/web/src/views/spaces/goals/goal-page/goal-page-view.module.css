@@ -240,7 +240,7 @@
   inline-size: 100%;
   min-block-size: var(--space-control-lg);
 }
-.waitingActions > :only-child,
+.waitingActions:not(:has(> :is(button, a) ~ :is(button, a))) > :is(button, a),
 .waitingActions > :not(button, a) {
   grid-column: 1 / -1;
 }
