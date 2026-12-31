@@ -805,6 +805,34 @@
   float: none;
 }
 
+/* Full-size type scrolls the question away at large text; a 320px sheet at normal text is wider. */
+@container phone-task (inline-size < 17rem) {
+  .phoneQuestion {
+    font: var(--type-headline-sm);
+    font-variation-settings: normal;
+    letter-spacing: normal;
+  }
+
+  .phoneFigure {
+    padding: var(--space-sm) var(--space-md);
+  }
+
+  .phoneAmount {
+    font: var(--type-headline-md);
+    font-variation-settings: var(--type-headline-md-variation);
+    letter-spacing: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* A fixed minimum lets the page's grid squeeze the row below a two-line title. */
+@container page (inline-size < 18rem) {
+  .phoneHeaderRow {
+    min-block-size: auto;
+    padding-block: var(--space-2xs);
+  }
+}
+
 @container page (width < 19rem) {
   .page[data-phone]
     .titleRow:has([data-result-comments], [data-result-version]) {
