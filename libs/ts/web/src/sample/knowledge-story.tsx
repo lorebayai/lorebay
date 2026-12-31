@@ -1,3 +1,4 @@
+import { sampleProposalNotMe } from "./proposal-decisions";
 import { formats } from "@lorebay/ui/format";
 import { person, world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
@@ -695,6 +696,7 @@ function KnowledgeScenario({
             hiddenRules={review.hiddenRules}
             context={reviewContext}
             onTakeBack={() => Promise.resolve(undefined)}
+            onNotMe={sampleProposalNotMe}
             onEntry={openEntry}
             onBack={() => {
               setSurface("browse");
