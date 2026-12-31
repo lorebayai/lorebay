@@ -19,6 +19,7 @@ futures-util.workspace = true
 getrandom.workspace = true
 httpdate.workspace = true
 jiff.workspace = true
+lettre.workspace = true
 lorebay-auth.workspace = true
 lorebay-config.workspace = true
 lorebay-core.workspace = true

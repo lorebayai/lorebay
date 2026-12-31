@@ -218,6 +218,10 @@ async fn send_pending(
 fn delivery_state(delivery: &Delivery) -> (MessageRecipientState, bool) {
     match delivery {
         Delivery::Sent { .. } => (MessageRecipientState::Sent, false),
+        Delivery::Retry {
+            status: Some(400..=499 | 530 | 534 | 535 | 550 | 551 | 553),
+            ..
+        } => (MessageRecipientState::Pending, true),
         Delivery::Failed {
             status: Some(408), ..
         }
@@ -226,10 +230,6 @@ fn delivery_state(delivery: &Delivery) -> (MessageRecipientState, bool) {
             ..
         } => (MessageRecipientState::Marked, false),
         Delivery::Failed { .. } => (MessageRecipientState::Pending, false),
-        Delivery::Retry {
-            status: Some(401 | 403 | 404 | 429 | 420),
-            ..
-        } => (MessageRecipientState::Pending, true),
         Delivery::Retry { .. } => (MessageRecipientState::Marked, false),
     }
 }
