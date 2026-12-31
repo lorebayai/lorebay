@@ -513,10 +513,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut bounded = lorebay_auth::routes()
-        .merge(gate_entry_comments(
-            lorebay_web_api::routes(&state.request_sizes),
-            state,
-        ))
+        .merge(lorebay_web_api::routes(&state.request_sizes))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
         .merge(server_account_routes(state))
