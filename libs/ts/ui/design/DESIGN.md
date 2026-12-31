@@ -1299,10 +1299,12 @@ here.
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
   reason/whole entry sit behind the closed line under the buttons). Rule
   changes ask for a fresh sign-in.
-- **Waiting change.** While a change waits, a band in the folder's color,
-  mixed lightly into the sheet, stands above the Byline: the words, then a
-  primary Review at the end for a reader who may review. Review wraps under
-  the words when both don't fit on one line. A Rule's line stays before it.
+- **Waiting change.** While a change waits, a band in the folder's color
+  mixed lightly into the sheet sits above the Byline: the actor's mark and
+  short words (`<name> wants to change this`) when known, then `Review` (or a
+  quiet `See your change` link for the sender) on the same row. It wraps only
+  on very narrow panes or enlarged text, and a quiet line notes that agents
+  read this version. A Rule's line stays before it.
 - **Knowledge Byline.** One line under the head ("who approved it, when"),
   then 16px reading text and closed sections ("Links N", "Used by N tasks",
   "Versions N", "Details"). At a pane width of 1000px, the prose grows to
@@ -2052,8 +2054,16 @@ here.
   phone, open when one failed. The main button reads "Read the rest" until
   required text was on the page, then "Looks good" beside "Ask for changes".
 - **Difference view.** Inline redline with every changed paragraph shown whole:
-  old words struck through, new words bold and underlined; no legend. Pictures
-  use a slider between the two versions.
+  old words struck through, new words bold and underlined; no legend. Changed
+  summaries may render inline as the first line in the band. Pictures use a
+  slider between the two versions.
+- **Knowledge versions.** Opens one step deeper in the Knowledge sheet: the
+  folder becomes a spine strip beside the 276px `Versions` column (320px from
+  1600px) with dates, `Now`, and faces or agent marks. The folder-colored head
+  shows the version date and `Show what is different now` (on by default for
+  older versions, comparing against `Now`); `Details` keeps the version number,
+  provenance and an on-demand comparison with the previous version. Phones use
+  a two-step list and detail flow with one bottom action bar.
 - **LinePicker.** Chooses consecutive lines of a text to share. Each line is
   one press target with a muted number at its start. Chosen lines take the
   selected-row colors, a bar at the start edge and a check at the end.
