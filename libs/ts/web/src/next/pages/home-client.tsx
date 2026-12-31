@@ -351,7 +351,7 @@ export function HomeClient({
       rereadAll();
       return false;
     }
-    if (kind !== "files" && scopes.every(({ scope }) => scope === "switcher"))
+    if (kind === "feed" && scopes.every(({ scope }) => scope === "switcher"))
       return false;
     const sources = homeHintSources[kind];
     if (sources) reread(sources);
