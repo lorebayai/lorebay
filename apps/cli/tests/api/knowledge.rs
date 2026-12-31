@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::Write;
 
 use serde_json::{Value, json};
@@ -992,7 +993,7 @@ async fn knowledge_attach_shows_file_and_edit_removes_it_by_name() {
     let entry = create_entry(&server, &space, "Guide", "Summary", "Text").await;
     let key = entry["key"].as_str().unwrap();
     let file_path = server.directory.path().join("evidence.txt");
-    std::fs::write(&file_path, b"hello").unwrap();
+    fs::write(&file_path, b"hello").unwrap();
     let file = file_path.to_str().unwrap();
     assert_success(
         &server
