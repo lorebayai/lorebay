@@ -68,7 +68,7 @@ const plainLetters: Readonly<Record<string, string>> = {
 const plainLetterPattern = /[ßςæðđħłŋøœŧþ]/gu;
 
 const separatorPattern =
-  /[\s\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E\u05F3\u05F4\u2010-\u2027\u2030-\u205E。、・،؛؟־]+/gu;
+  /[\s\x21-\x2F\x3A-\x40\x5B-\x60\x7B-\x7E\u05F3\u05F4\u2010-\u2027\u2030-\u205E\u3008-\u3011\u3014-\u3017。、・،؛؟־]+/gu;
 
 const unspacedScriptPattern =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;

@@ -139,11 +139,11 @@ export async function openStory(
   errors: string[],
   direction?: "rtl",
 ) {
-  await page.emulateMedia({ colorScheme: theme });
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   const query = new URLSearchParams({
     id: story.id,
     viewMode: "story",
-    globals: `theme:${theme}${direction ? ";direction:rtl" : ""}`,
+    globals: `theme:${theme};motion:reduce${direction ? ";direction:rtl" : ""}`,
   });
   await page.goto(`${origin}/${story.book}/iframe.html?${query.toString()}`);
   await page.waitForFunction(() => {

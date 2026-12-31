@@ -580,6 +580,15 @@ pub trait CallerResolver: Send + Sync {
     ) -> BoxFuture<'a, InterfaceResult<()>> {
         Box::pin(async { Err(CallerError::FreshSignInRequired { challenge: None }.into()) })
     }
+
+    /// Reports whether the caller has a reusable proof in their live browser session.
+    fn session_is_fresh_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 pub trait DatabaseTransactions: Send + Sync {
@@ -1627,7 +1636,12 @@ impl LibraryState {
             new_agent: false,
             host_kind: None,
         };
-        if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
+        if allowed(
+            self.caller_policy.allow(transaction, &call).await?,
+            sponsor.token.as_ref(),
+        )
+        .is_err()
+        {
             return Ok(false);
         }
         let ask = WriteAsk {
@@ -1653,6 +1667,7 @@ impl LibraryState {
     ) -> InterfaceResult<Result<(), CallerError>> {
         Ok(allowed(
             self.caller_policy.allow_account(transaction, call).await?,
+            None,
         ))
     }
 
@@ -1677,7 +1692,10 @@ impl LibraryState {
             space_id: None,
             subject: Some(WriteSubject::Account(account_id)),
         };
-        Ok(allowed(self.entitlements.allow(transaction, &ask).await?))
+        Ok(allowed(
+            self.entitlements.allow(transaction, &ask).await?,
+            None,
+        ))
     }
 
     pub(crate) async fn allow_call(
@@ -1757,7 +1775,10 @@ impl LibraryState {
         if let Some(refusal) = token_policy::single(transaction, call).await? {
             return Ok(Err(CallerError::Refused(refusal)));
         }
-        Ok(allowed(self.caller_policy.allow(transaction, call).await?))
+        Ok(allowed(
+            self.caller_policy.allow(transaction, call).await?,
+            call.caller.token.as_ref(),
+        ))
     }
 
     pub(crate) async fn allow_caller_policy_batch(
@@ -1778,7 +1799,7 @@ impl LibraryState {
         &self.events
     }
 
-    pub(crate) fn caller_policy(&self) -> &dyn CallerPolicy {
+    pub fn caller_policy(&self) -> &dyn CallerPolicy {
         self.caller_policy.as_ref()
     }
 }
@@ -2270,6 +2291,44 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_on(caller, operation, target, None)
             .await
+    }
+
+    /// Authorizes token creation while preserving a Host's approval request.
+    pub async fn begin_token_creation(&mut self, caller: &Caller) -> InterfaceResult<Allowance> {
+        anyhow::ensure!(
+            self.operations == 0 && self.caller_policy_asked.is_none(),
+            "Token creation must begin before other operations"
+        );
+        let call = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Write(WriteOperation::CreateToken))
+            .target(CallTarget::None)
+            .build();
+        if let Some(refusal) = token_policy::single(self.transaction, &call).await? {
+            return Ok(Allowance::Refused(refusal));
+        }
+        let allowance = self
+            .state
+            .caller_policy
+            .allow(self.transaction, &call)
+            .await?;
+        if matches!(allowance, Allowance::Allowed | Allowance::Hold(_)) {
+            self.caller_policy_asked = Some(AskedCall {
+                caller: caller.clone(),
+                operation: WriteOperation::CreateToken,
+                person_add: None,
+            });
+            if let Err(error) = self
+                .begin_operation(caller, WriteOperation::CreateToken, CallTarget::None)
+                .await?
+            {
+                return match error {
+                    CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
+                    error => Err(error.into()),
+                };
+            }
+        }
+        Ok(allowance)
     }
 
     /// Authorizes a display write against the space held by the mark's transaction.
@@ -2850,7 +2909,10 @@ impl<'a> Write<'a> {
             space_id,
             subject,
         };
-        Ok(allowed(entitlements.allow(self.transaction, &ask).await?))
+        Ok(allowed(
+            entitlements.allow(self.transaction, &ask).await?,
+            caller.token.as_ref(),
+        ))
     }
 
     pub(crate) async fn preview_server_write(
@@ -2872,7 +2934,10 @@ impl<'a> Write<'a> {
         {
             return Ok(Ok(()));
         }
-        Ok(allowed(entitlements.allow(self.transaction, ask).await?))
+        Ok(allowed(
+            entitlements.allow(self.transaction, ask).await?,
+            ask.caller.and_then(|caller| caller.token.as_ref()),
+        ))
     }
 
     /// Begins a write no caller makes, such as the users file's or a cleanup's; it asks nothing.
@@ -3097,6 +3162,11 @@ impl<'a> Write<'a> {
         {
             Allowance::Allowed => Ok(()),
             Allowance::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
+            Allowance::TokenHeld(reason) => Err(CallerError::TokenHeld {
+                name: caller.token.as_ref().map(|token| token.name.clone()),
+                reason,
+            }
+            .into()),
             // The create opens no request, so the Host's line, which names a wait, would mislead.
             Allowance::Hold(_) => Err(SpaceAccessError::AgentJoinWaiting {
                 detail: created_join_waiting(self.transaction(), caller).await?,
@@ -3592,6 +3662,7 @@ impl<'a> Write<'a> {
                     },
                 )
                 .await?,
+            caller.token.as_ref(),
         ))
     }
 
@@ -3986,6 +4057,7 @@ pub enum WriteOperation {
     ProposePersonalContext,
     PursueGoal,
     ReadBackSuggestion,
+    ReassignRequest,
     RecordKeyOutcome,
     RecordKnowledgeReads,
     RecordRequestPickup,
@@ -4026,6 +4098,7 @@ pub enum WriteOperation {
     SuggestTask,
     UpToDateKnowledge,
     VerifyTask,
+    ViewKnowledge,
     WithdrawPersonRequest,
     WithdrawReport,
     WithdrawRequest,
@@ -4098,6 +4171,16 @@ pub struct FreshAction<'a> {
 }
 
 impl LibraryState {
+    pub(crate) async fn session_is_fresh(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<bool> {
+        self.caller
+            .session_is_fresh_in_transaction(transaction, caller)
+            .await
+    }
+
     /// Checks freshness on the operation's transaction after access and permission checks.
     pub async fn require_fresh_sign_in(
         &self,
@@ -4151,11 +4234,15 @@ enum WriteProgress {
     Pending,
 }
 
-fn allowed(allowance: Allowance) -> Result<(), CallerError> {
+fn allowed(allowance: Allowance, token: Option<&crate::TokenIdentity>) -> Result<(), CallerError> {
     match allowance {
         Allowance::Allowed => Ok(()),
         Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
+        Allowance::TokenHeld(reason) => Err(CallerError::TokenHeld {
+            name: token.map(|token| token.name.clone()),
+            reason,
+        }),
     }
 }
 

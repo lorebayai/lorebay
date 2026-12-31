@@ -159,12 +159,14 @@ fn is_separator(character: char) -> bool {
                 | '؛'
                 | '؟'
                 | '־'
+                | '\u{3008}'..='\u{3011}'
+                | '\u{3014}'..='\u{3017}'
         )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{fold, fold_letters};
+    use super::{fold, fold_letters, slug_from_name};
 
     #[test]
     fn typed_forms_fold_alike() {
@@ -194,6 +196,23 @@ mod tests {
             ("C++ 100%_", "c++ 100%_"),
         ] {
             assert_eq!(fold_letters(stored), typed, "{stored}");
+        }
+    }
+
+    #[test]
+    fn fold_splits_cjk_brackets() {
+        assert_eq!(fold("「東京」『設計』《Q4》【重要】"), "東京 設計 q4 重要");
+        assert_eq!(fold("〈α〉〔β〕〖γ〗"), "α β γ");
+    }
+
+    #[test]
+    fn slug_from_name_folds_diacritics_and_skips_non_latin() {
+        for (name, expected) in [
+            ("Café résumé Łódź", Some("cafe-resume-lodz")),
+            ("Großbäckerei", Some("grossbackerei")),
+            ("東京チーム", None),
+        ] {
+            assert_eq!(slug_from_name(name).as_deref(), expected, "{name}");
         }
     }
 }

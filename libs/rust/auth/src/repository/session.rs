@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use lorebay_database::one_unless_held;
 use lorebay_types::sha256_hex;
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Expr, LockType, SimpleExpr};
+use sea_orm::sea_query::{Expr, ExprTrait, LockType, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, PaginatorTrait,
     QueryFilter, QueryOrder, QuerySelect,
@@ -105,6 +105,41 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         Entity::update_many()
             .col_expr(Column::SecondStepPassedAt, Expr::value(passed_at))
             .filter(Column::Id.eq(id))
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn record_password_proof(
+        &self,
+        id: Uuid,
+        proved_at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::ProvedAt, Expr::value(proved_at))
+            .col_expr(Column::ProvedMethod, Expr::value("password"))
+            .filter(Column::Id.eq(id))
+            .filter(Column::EndedAt.is_null())
+            .filter(
+                Column::ProvedAt
+                    .is_null()
+                    .or(Column::ProvedAt.lt(proved_at)),
+            )
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn clear_proof(&self, account_id: Uuid, id: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(
+                Column::ProvedAt,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(Column::ProvedMethod, Expr::value(Option::<String>::None))
+            .filter(Column::Id.eq(id))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::EndedAt.is_null())
             .exec(self.connection)
             .await?;
         Ok(())

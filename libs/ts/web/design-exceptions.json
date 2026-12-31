@@ -11,7 +11,7 @@
   "font-weight": [
     "src/views/spaces/outlines/task-live-view/task-live-view.module.css"
   ],
-  "page-width": ["src/views/spaces/knowledge/health/health-view.module.css"],
+  "page-width": [],
   "surface-gradient": [
     "src/views/spaces/tasks/task-page/page.module.css",
     "src/views/spaces/tasks/task-page/result-page.module.css"

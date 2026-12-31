@@ -111,9 +111,19 @@ function AgentSentence({
   const promptRef = useRef<HTMLParagraphElement>(null);
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [refusals, setRefusals] = useState(0);
+  const selectedRefusal = useRef(0);
   const prompt = t("web.shell.linkNotice.show", {
     address: address.replace(/^https?:\/\//u, ""),
   });
+
+  // A closed panel holds no prompt, so a refused copy selects it once it opens.
+  useLayoutEffect(() => {
+    const node = promptRef.current;
+    if (!detailsOpen || !node || selectedRefusal.current === refusals) return;
+    selectedRefusal.current = refusals;
+    node.ownerDocument.getSelection()?.selectAllChildren(node);
+  }, [detailsOpen, refusals]);
 
   async function handleCopy() {
     try {
@@ -122,15 +132,7 @@ function AgentSentence({
     } catch {
       setState("failed");
       setDetailsOpen(true);
-      requestAnimationFrame(() => {
-        const node = promptRef.current;
-        if (!node) return;
-        const selection = window.getSelection();
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-      });
+      setRefusals((count) => count + 1);
     }
   }
 

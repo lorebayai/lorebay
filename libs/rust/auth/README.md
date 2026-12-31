@@ -21,7 +21,7 @@ uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
 | `consent_request_routes()` | Internal browser-only. |
 | `link_routes()` | Both Web API listeners under `short_links`. |
 | `consent_decision_route()` | Browser-only at `/namespaces/{namespace}/sign-ins`, separately gated. |
-| `token_verifier(&Parts)` | `Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>`, plus `AgentSignInTimers` and `Released`. It checks local token kinds, audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, subject and session ID to a linked account and live recorded session. |
+| `token_verifier(&Parts)` | `Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>`, plus `AgentSignInTimers`, `Released` and `Arc<dyn CallerPolicy>`. It checks local token kinds, audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, subject and session ID to a linked account and live recorded session. |
 | Personal tokens | Personal tokens use `POST /namespaces/{namespace}/tokens`, the combined tokens and CLI-sign-ins list, and `POST /namespaces/{namespace}/tokens/{token}/revoke`. Creation needs a fresh person sign-in; secrets are shown once and only their hash is stored. The verifier takes the tenant from the stored row, and pauses tokens while `tokens` is unreleased. Hosts register `personal_token_consumer` to stop scoped tokens on membership departure or space deletion in the same write. |
 | `cli_sign_in_routes()` | Internal `GET`/`POST` device approval at `/me/device-requests/{user_code}`. |
 | `cli_step_routes()` | `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use web freshness; polling records confirmation once without issuing credentials. |

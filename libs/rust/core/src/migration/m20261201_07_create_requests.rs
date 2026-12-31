@@ -78,6 +78,7 @@ impl MigrationTrait for Migration {
                 ],
             ))
             .await?;
+        create_knowledge_proposal_views(manager).await?;
         create_request_relay(manager).await?;
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
@@ -363,6 +364,7 @@ fn assignment() -> TableCreateStatement {
             "person_removed",
             "person_left",
             "handed_off",
+            "reassigned",
         ]))
         .check((
             "space_request_assignment_reason_check",
@@ -381,6 +383,11 @@ fn assignment() -> TableCreateStatement {
             (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
         ))
         .to_owned();
+    assignment_people(&mut table);
+    table
+}
+
+fn assignment_people(table: &mut TableCreateStatement) {
     for (name, col) in [
         (
             "space_request_assignment_tenant_id_from_person_id_fkey",
@@ -403,7 +410,6 @@ fn assignment() -> TableCreateStatement {
             (SpacePerson::TenantId, SpacePerson::Id),
         ));
     }
-    table
 }
 
 fn rotation() -> TableCreateStatement {
@@ -834,6 +840,64 @@ fn knowledge_proposal_revision_checks(table: &mut TableCreateStatement) {
                 .or(length(column).between(1, max)),
         ));
     }
+}
+
+async fn create_knowledge_proposal_views(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(knowledge_proposal_view()).await?;
+    manager
+        .create_index(index(
+            "space_knowledge_proposal_view_tenant_id_person_id_idx",
+            SpaceKnowledgeProposalView::Table,
+            [
+                SpaceKnowledgeProposalView::TenantId,
+                SpaceKnowledgeProposalView::PersonId,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("space_knowledge_proposal_view_tenant_proposal_person_key")
+                .table(SpaceKnowledgeProposalView::Table)
+                .col(SpaceKnowledgeProposalView::TenantId)
+                .col(SpaceKnowledgeProposalView::ProposalId)
+                .col(SpaceKnowledgeProposalView::PersonId)
+                .unique()
+                .to_owned(),
+        )
+        .await
+}
+
+fn knowledge_proposal_view() -> TableCreateStatement {
+    use SpaceKnowledgeProposalView as V;
+    Table::create()
+        .table(V::Table)
+        .col(uuid(V::Id).primary_key())
+        .col(uuid(V::TenantId))
+        .col(uuid(V::ProposalId))
+        .col(uuid(V::PersonId))
+        .col(text(V::ProposalHash))
+        .col(timestamp_with_time_zone(V::CreatedAt))
+        .col(timestamp_with_time_zone(V::UpdatedAt))
+        .check((
+            "space_knowledge_proposal_view_proposal_hash_check",
+            length(V::ProposalHash).between(1, INDEXED_LINE_CEILING),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_view_tenant_id_proposal_id_fkey",
+            V::Table,
+            (V::TenantId, V::ProposalId),
+            SpaceKnowledgeProposal::Table,
+            (SpaceKnowledgeProposal::TenantId, SpaceKnowledgeProposal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_view_tenant_id_person_id_fkey",
+            V::Table,
+            (V::TenantId, V::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
 }
 
 fn knowledge_version() -> TableCreateStatement {

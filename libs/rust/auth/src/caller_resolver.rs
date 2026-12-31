@@ -8,8 +8,8 @@ use axum::http::{Extensions, HeaderMap};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
-    DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonSignInLookup,
+    ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerPolicy,
+    CallerResolver, DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonSignInLookup,
     PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor, RequestAudience,
     ServerWords, SponsoredAgent, TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
 };
@@ -67,6 +67,7 @@ pub struct SecondStepRoute;
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct VerifierParts {
+    pub caller_policy: Arc<dyn CallerPolicy>,
     pub released: Released,
     pub org_objectors: Option<crate::OrgObjectorsHook>,
     pub connection: DatabaseConnection,
@@ -80,6 +81,11 @@ pub(crate) struct VerifierParts {
 impl VerifierParts {
     pub(crate) fn from_parts(parts: &Parts) -> Result<Self> {
         Ok(Self::builder()
+            .caller_policy(
+                parts
+                    .get::<Arc<dyn CallerPolicy>>()
+                    .context("missing CallerPolicy")?,
+            )
             .org_objectors(parts.get::<crate::OrgObjectorsHook>())
             .connection(
                 parts
@@ -367,6 +373,8 @@ async fn verify_for_audience(
                             | CallerError::TokenExpired { .. }
                             | CallerError::TokenRevoked { .. }
                             | CallerError::TokenStopped { .. }
+                            | CallerError::TokenWaiting { .. }
+                            | CallerError::TokenHeld { .. }
                             | CallerError::TokensOff
                     );
                 let hide_off_internal = matches!(caller_error, CallerError::SessionEnded)
@@ -456,6 +464,21 @@ struct SignInResolver {
     /// The idle limits, from `Identity`.
     limits: Arc<Settings>,
     surface: Surface,
+}
+
+impl SignInResolver {
+    fn fresh_parts(&self) -> Option<FreshParts<'_>> {
+        let (settings, hash_key, catalogs) = self.fresh_settings.as_ref()?;
+        Some(FreshParts {
+            hash_key,
+            window: settings.fresh_sign_in_for,
+            cli_code_window: settings.cli_code_sign_in_within,
+            limits: &self.limits,
+            clock: self.clock.as_ref(),
+            catalogs,
+            cut_label: self.cut_label,
+        })
+    }
 }
 
 impl Debug for SignInResolver {
@@ -549,8 +572,7 @@ impl CallerResolver for SignInResolver {
             if caller.token.is_some() {
                 return Err(refused().into());
             }
-            let (settings, hash_key, catalogs) =
-                self.fresh_settings.as_ref().ok_or_else(refused)?;
+            let parts = self.fresh_parts().ok_or_else(refused)?;
             let account_id = caller
                 .account_id
                 .as_deref()
@@ -574,15 +596,6 @@ impl CallerResolver for SignInResolver {
                 }
                 (false, Some(id)) => FreshSignIn::Browser(id),
             };
-            let parts = FreshParts {
-                hash_key,
-                window: settings.fresh_sign_in_for,
-                cli_code_window: settings.cli_code_sign_in_within,
-                limits: &self.limits,
-                clock: self.clock.as_ref(),
-                catalogs,
-                cut_label: self.cut_label,
-            };
             let caller = FreshCaller {
                 account_id,
                 sign_in,
@@ -599,6 +612,34 @@ impl CallerResolver for SignInResolver {
                 Freshness::Fresh => Ok(()),
                 Freshness::Stale(error) => Err(error.into()),
             }
+        })
+    }
+
+    fn session_is_fresh_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            if caller.is_agent()
+                || caller.token.is_some()
+                || caller.channel != Some(ActorChannel::Web)
+            {
+                return Ok(false);
+            }
+            let (Some(parts), Some(account_id), Some(session_id)) = (
+                self.fresh_parts(),
+                caller.account_id.as_deref().and_then(stored_id),
+                caller.person_sign_in_id.as_deref().and_then(stored_id),
+            ) else {
+                return Ok(false);
+            };
+            FreshCaller {
+                account_id,
+                sign_in: FreshSignIn::Browser(session_id),
+            }
+            .browser_session_is_fresh(parts, transaction, false)
+            .await
         })
     }
 

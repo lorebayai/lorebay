@@ -4,6 +4,7 @@ use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use sea_orm::{DatabaseExecutor, DatabaseTransaction};
+use std::time::Duration;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -28,6 +29,15 @@ use crate::{
 /// Namespace All marks have an early policy check. Each `MarkSeen` space check runs under the caller, space and member locks.
 /// `JoinSpace` preflight and write pass the requested target before resolving the space; direct agent `CreateSpace` asks `CallerPolicy` as the sponsor and `Entitlements::allow` with the acting agent.
 pub trait CallerPolicy: Send + Sync {
+    /// The longest life of a newly created personal token; `None` leaves its requested life unchanged.
+    fn longest_token_life<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Option<Duration>>> {
+        ready(Ok(None)).boxed()
+    }
+
     /// Answers the namespace permissions in the read transaction, including any Host permissions.
     fn permissions<'a>(
         &'a self,
@@ -43,6 +53,8 @@ pub trait CallerPolicy: Send + Sync {
         ready(Ok(Allowance::Allowed)).boxed()
     }
 
+    /// Token verification asks `Read("verify_personal_token")` before any route runs;
+    /// only `TokenHeld` pauses that credential, with other answers left to the call's own check.
     fn allow<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
@@ -271,6 +283,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::AskSponsor
             | WriteOperation::DeclineRequest
             | WriteOperation::HandOffRequest
+            | WriteOperation::ReassignRequest
+            | WriteOperation::ViewKnowledge
             | WriteOperation::RecordKeyOutcome
             | WriteOperation::RecordSuggestionPickup
             | WriteOperation::CorrectSuggestion

@@ -229,6 +229,7 @@ export function RequestStepUpClient({
         const rightsChanged =
           prev.canApprove !== item.canApprove ||
           prev.outdated !== item.outdated;
+        const card = current[item.id];
         if (revised || rightsChanged) {
           updated[item.id] = {
             ...initialCardState,
@@ -240,6 +241,12 @@ export function RequestStepUpClient({
                   },
                 }
               : {}),
+          };
+        } else if (next.hasReusableProof && card?.needsPassword) {
+          updated[item.id] = {
+            ...card,
+            needsPassword: false,
+            password: "",
           };
         }
       }

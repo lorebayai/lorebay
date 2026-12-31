@@ -1,5 +1,5 @@
-import { person, world } from "@lorebay/ui/story-data";
-import { blockingAgentTask } from "./agent-status";
+import { person, scenarioPeople, world } from "@lorebay/ui/story-data";
+import { blockingAgentTask, failedAgentTask } from "./agent-status";
 import type {
   RegistryAgentRecord,
   RegistryDisconnectPreview,
@@ -8,7 +8,11 @@ import type {
 import { requiredFixture } from "./required-fixture";
 
 export const registryViewer = requiredFixture(person("jordan"), "Jordan Ellis");
-export const registryNamespace = { id: world.org.slug, name: world.org.name };
+export const registryNamespace = {
+  id: world.org.id,
+  slug: world.org.slug,
+  name: world.org.name,
+};
 export const registryAsOf = Date.parse("2026-11-30T10:02:00Z");
 const lastSeenByAgent: Readonly<Record<string, string>> = {
   harbor: "2026-11-30T10:02:00Z",
@@ -38,9 +42,14 @@ export const registryItems = world.agents.map((agent): RegistryAgentRecord => {
   return {
     id: agent.id,
     name: agent.name,
-    vendor: { code: agent.harness, name: agent.vendor },
+    vendor: {
+      code: agent.harness.startsWith("claude") ? "claude" : agent.harness,
+      harness: agent.harness,
+      name: agent.vendor,
+    },
     sponsor: { id: sponsor.id, name: sponsor.name },
     spaces: [{ id: space.id, name: space.name }],
+    work: agent.id === "quill" ? failedAgentTask.title : undefined,
     private_spaces: agent.id === "scout" ? 1 : 0,
     status:
       agent.id === "quill"
@@ -136,7 +145,8 @@ export const registryLargeItems: readonly RegistryAgentRecord[] = [
       id: slug(name),
       name,
       vendor: {
-        code: vendor === "Codex" ? "codex" : "claude-code",
+        code: vendor === "Codex" ? "codex" : "claude",
+        harness: vendor === "Codex" ? "codex" : "claude-code",
         name: vendor,
       },
       sponsor: {
@@ -201,3 +211,41 @@ export function registryDisconnectRecords(targets: readonly { id: string }[]) {
     },
   }));
 }
+
+const rosterSponsors = [
+  ...world.people,
+  ...Object.values(scenarioPeople),
+  ...[
+    "Rosa Park",
+    "Vivian Hughes",
+    "Sana García",
+    "Sasha Morgan",
+    "Tobi Nguyen",
+    "Wes Lin",
+    "Val Hughes",
+  ].map((name) => ({ id: slug(name), name })),
+];
+export const registryFull = rosterSponsors.flatMap((sponsor, index) =>
+  registryItems.slice(0, 3).map((agent, shift): RegistryAgentRecord => ({
+    ...agent,
+    id: `${sponsor.id}-${agent.id}`,
+    sponsor,
+    status:
+      shift === 2
+        ? index % 4 === 0
+          ? "waiting_on_you"
+          : "waiting_on"
+        : agent.status,
+    disconnected:
+      shift === 1 && index % 6 === 0
+        ? (registryItems.find(({ disconnected }) => disconnected)
+            ?.disconnected ?? null)
+        : null,
+  })),
+);
+
+export const registryFullDetails = Object.fromEntries(
+  registryFull
+    .filter(({ status }) => status === "waiting_on")
+    .map(({ id }) => [id, { who: world.me.name }]),
+);

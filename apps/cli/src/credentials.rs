@@ -47,6 +47,9 @@ pub(crate) struct SavedState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[builder(default = BTreeMap::new())]
     pub reviewed_proposals: BTreeMap<Uuid, ReviewedProposal>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[builder(default = BTreeMap::new())]
+    pub reviewed_goal_proposals: BTreeMap<Uuid, i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -155,6 +158,19 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    pub async fn remember_goal_proposal(&self, request: Uuid, version: i64) -> Result<()> {
+        let _lock = self.store.lock().await?;
+        self.store
+            .with_state(self.sign_in.id, StateAccess::Update, |state| {
+                let Some(state) = state else {
+                    return Ok((false, ()));
+                };
+                let changed =
+                    state.reviewed_goal_proposals.insert(request, version) != Some(version);
+                Ok((changed, ()))
+            })
+    }
+
     pub async fn remember_proposal(&self, request: Uuid, proposal: ReviewedProposal) -> Result<()> {
         let _lock = self.store.lock().await?;
         self.store
@@ -235,6 +251,9 @@ pub(crate) enum WriteTargetKind {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WriteTarget {
     pub id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub request: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub version: Option<i64>,

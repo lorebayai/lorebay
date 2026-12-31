@@ -40,7 +40,7 @@ async fn capped_successor(fixture: &Fixture) -> anyhow::Result<()> {
         .state
         .run_write(async |write| {
             let (tenant, id) = (&bob.tenant_id, &bob.person_id);
-            change_space_role_cap(write, tenant, TenantKind::Org, id, cap, true).await
+            change_space_role_cap(write, tenant, TenantKind::Org, id, None, cap, true).await
         })
         .await?;
     let space = space_id(fixture, &fixture.person, SPACE).await?;

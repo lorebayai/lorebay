@@ -51,6 +51,7 @@
     "nameRequired": "Enter a space name.",
     "addressLabel": "Address",
     "editAddress": "Change address",
+    "nonLatinAddress": "Choose a web address. This name has no Latin letters or numbers.",
     "visibilityLabel": "Who can find it",
     "visibilityOpen": "Open",
     "visibilityPrivate": "Private"

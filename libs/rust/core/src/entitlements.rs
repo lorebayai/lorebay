@@ -99,10 +99,11 @@ pub enum Allowance {
     Allowed,
     Hold(HeldJoin),
     Refused(Refusal),
+    TokenHeld(Message),
 }
 
-/// A join kept pending for the Host's OK. Changing the rule that held it approves it, so only a
-/// signed-in browser session or the Host's own job may change that rule.
+/// A join or token kept pending for a Host's OK. Only a signed-in browser or Host job may
+/// change a join's holding rule, because lifting it approves the join.
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct HeldJoin {
@@ -461,6 +462,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AskSponsor
         | WriteOperation::DeclineRequest
         | WriteOperation::HandOffRequest
+        | WriteOperation::ReassignRequest
+        | WriteOperation::ViewKnowledge
         | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::CorrectSuggestion

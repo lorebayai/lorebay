@@ -152,9 +152,6 @@ function SignInMethodRow({
       variant="sign-in"
       stackValue={phone}
       onActivate={phone && change && !blockedReason ? triggerChange : undefined}
-      activateLabel={
-        phone && change && !blockedReason ? actionLabel : undefined
-      }
       {...(blockedReason ? { reason: blockedReason } : { action })}
     />
   );
@@ -439,16 +436,6 @@ export function SecurityView({
                                   session: browser,
                                 });
                               }
-                            : undefined
-                      }
-                      activateLabel={
-                        phoneCurrent
-                          ? undefined
-                          : rowActivates
-                            ? t(
-                                "web.account.security.sessions.signOutBrowserLabel",
-                                { name: isolate(browser.name) },
-                              )
                             : undefined
                       }
                       action={

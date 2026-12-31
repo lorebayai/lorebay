@@ -133,6 +133,7 @@ export const spaceFileSummarySchema = z.object({
   size: z.number().int().nonnegative().optional(),
   scanned: z.boolean().optional(),
   version: z.number().int().positive().optional(),
+  version_id: z.string().optional(),
   restored_from: z.string().optional(),
   restored_from_version: z.number().int().positive().optional(),
   hash: z.string().optional(),
