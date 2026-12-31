@@ -985,3 +985,68 @@ async fn knowledge_erase_returns_not_found_when_previewed_entry_is_replaced() {
         replacement["id"]
     );
 }
+
+#[tokio::test]
+async fn knowledge_attach_shows_file_and_edit_removes_it_by_name() {
+    let (server, space) = knowledge_context().await;
+    let entry = create_entry(&server, &space, "Guide", "Summary", "Text").await;
+    let key = entry["key"].as_str().unwrap();
+    let file_path = server.directory.path().join("evidence.txt");
+    std::fs::write(&file_path, b"hello").unwrap();
+    let file = file_path.to_str().unwrap();
+    assert_success(
+        &server
+            .run(&["knowledge", "attach", key, file, "--space", &space])
+            .await,
+    );
+    let attached = show_entry(&server, &space, key).await["files"][0].clone();
+    let id = attached["id"].as_str().unwrap();
+    let shown = server
+        .run(&["knowledge", "show", key, "--space", &space])
+        .await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains("evidence.txt") && text.contains(id), "{text}");
+    let shown = server.run(&["file", "show", id, "--space", &space]).await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(text.contains(&format!("Attached to: {key}")), "{text}");
+
+    let removed = server
+        .run(&[
+            "knowledge",
+            "edit",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "2",
+            "--remove-file",
+            "evidence.txt",
+        ])
+        .await;
+    assert_success(&removed);
+    assert!(show_entry(&server, &space, key).await["files"][0].is_null());
+}
+
+#[tokio::test]
+async fn knowledge_edit_refuses_removal_of_file_entry_does_not_have() {
+    let (server, space) = knowledge_context().await;
+    let entry = create_entry(&server, &space, "Guide", "Summary", "Text").await;
+    let key = entry["key"].as_str().unwrap();
+    let refused = server
+        .run(&[
+            "knowledge",
+            "edit",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "1",
+            "--remove-file",
+            "evidence.txt",
+        ])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(show_entry(&server, &space, key).await["version"], 1);
+}
