@@ -56,6 +56,8 @@ export interface RecordComments extends Pick<
   totalCount?: number;
   viewerId?: string;
   members?: readonly CommentComposerMember[];
+  membersFailed?: boolean;
+  onRetryMembers?: () => void;
   status?: "ready" | "loading" | "error" | "offline";
   /** Outcomes by the comment being answered; undefined identifies the root composer. */
   outcomes?: ReadonlyMap<string | undefined, WriteOutcome>;
@@ -95,8 +97,6 @@ export function commentLauncher(
 }
 
 type Layout = "entry" | "result" | "file" | "proposal";
-
-const noMembers: readonly CommentComposerMember[] = [];
 
 function LoadingComments() {
   const t = useTranslations();
@@ -190,8 +190,9 @@ function DraftComposer({
     <CommentComposer
       variant={phone ? "docked" : "inline"}
       submitVariant={layout === "proposal" ? "secondary" : "primary"}
-      members={record.members ?? noMembers}
-      preserveExistingMentions={record.members === undefined}
+      members={record.members}
+      membersFailed={record.membersFailed}
+      onRetryMembers={record.onRetryMembers}
       draft={draft}
       onDraftChange={update}
       replyTo={replyTo?.author.name}
@@ -270,6 +271,8 @@ function CommentsBody({
       totalCount={commentCount(record)}
       viewerId={record.viewerId}
       members={record.members}
+      membersFailed={record.membersFailed}
+      onRetryMembers={record.onRetryMembers}
       recordLabel={record.recordLabel}
       highlightedCommentId={record.linkedCommentId}
       defaultEditingId={editDrafts.editingId}

@@ -123,6 +123,10 @@ export type CommentThreadProps = Omit<PartProps<"div">, "children"> & {
   mentionNames?: readonly string[];
   /** People the built-in composer can tell. Their names are mentions too. */
   members?: readonly CommentComposerMember[];
+  /** Whether loading the eligible people list failed. */
+  membersFailed?: boolean;
+  /** Retries loading the eligible people list when membersFailed is true. */
+  onRetryMembers?: () => void;
   /** The quoted source above the comments, usually a CommentThreadAnchor. */
   anchor?: ReactNode;
   context?: ReactNode;
@@ -226,6 +230,8 @@ function CommentEditor({
   savedDraft,
   onDraftSave,
   members,
+  membersFailed,
+  onRetryMembers,
   phone,
   blocked,
   onSave,
@@ -235,7 +241,9 @@ function CommentEditor({
   comment: CommentMessage;
   savedDraft?: CommentComposerDraft;
   onDraftSave?: (draft: CommentComposerDraft) => void;
-  members: readonly CommentComposerMember[];
+  members?: readonly CommentComposerMember[];
+  membersFailed?: boolean;
+  onRetryMembers?: () => void;
   phone: boolean;
   blocked?: string;
   onSave?: (submission: CommentComposerSubmission) => Promise<void>;
@@ -274,6 +282,8 @@ function CommentEditor({
     <ComposerForm
       className={styles.editor}
       members={members}
+      membersFailed={membersFailed}
+      onRetryMembers={onRetryMembers}
       variant={phone ? "docked" : "inline"}
       placeholder={t("ui.comments.thread.editPlaceholder")}
       purpose="edit"
@@ -430,7 +440,9 @@ interface CommentItemProps {
   highlighted: boolean;
   own: boolean;
   phone: boolean;
-  members: readonly CommentComposerMember[];
+  members?: readonly CommentComposerMember[];
+  membersFailed?: boolean;
+  onRetryMembers?: () => void;
   mentions: RegExp | undefined;
   onReply?: () => void;
   onEdit?: (submission: CommentComposerSubmission) => Promise<void>;
@@ -505,6 +517,8 @@ function CommentItem({
   own,
   phone,
   members,
+  membersFailed,
+  onRetryMembers,
   mentions,
   onReply,
   onEdit,
@@ -660,6 +674,8 @@ function CommentItem({
             savedDraft={savedDraft}
             onDraftSave={onDraftSave}
             members={members}
+            membersFailed={membersFailed}
+            onRetryMembers={onRetryMembers}
             phone={phone}
             blocked={onEdit ? undefined : editBlocked}
             onSave={
@@ -739,6 +755,8 @@ export function CommentThread({
   variant = "flat",
   mentionNames = noMentions,
   members,
+  membersFailed,
+  onRetryMembers,
   anchor,
   context,
   defaultEditingId,
@@ -765,6 +783,10 @@ export function CommentThread({
   const onEdit = readOnlyReason ? undefined : editComment;
   const onDelete = readOnlyReason ? undefined : deleteComment;
   const [editingId, setEditingId] = useState(defaultEditingId);
+  const editingIdRef = useRef(editingId);
+  useLayoutEffect(() => {
+    editingIdRef.current = editingId;
+  }, [editingId]);
   const [pendingDiscard, setPendingDiscard] = useState<
     { kind: "close"; close: () => void } | { kind: "switch"; id: string }
   >();
@@ -964,7 +986,9 @@ export function CommentThread({
       mentions,
       own,
       phone,
-      members: eligible,
+      members,
+      membersFailed,
+      onRetryMembers,
       editing: editingId === comment.id,
       savedDraft: editDrafts?.get(comment.id),
       onDraftSave: onEditDraftChange
@@ -979,6 +1003,9 @@ export function CommentThread({
           setPendingDiscard({ kind: "switch", id: comment.id });
           return;
         }
+        if (editingId && editingId !== comment.id) {
+          onEditDraftChange?.(editingId, undefined);
+        }
         setEditingId(comment.id);
         onEditingChange?.(comment.id);
       },
@@ -987,7 +1014,7 @@ export function CommentThread({
         setEditingId((current) =>
           current === comment.id ? undefined : current,
         );
-        onEditingChange?.(undefined);
+        if (editingIdRef.current === comment.id) onEditingChange?.(undefined);
       },
       onEditDirtyChange: setEditingDirty,
       onRequestCancelEdit(close) {
@@ -1262,6 +1289,13 @@ export function CommentThread({
             );
             try {
               await mutate(decision.id);
+              onEditDraftChange?.(decision.id, undefined);
+              setEditingId((current) =>
+                current === decision.id ? undefined : current,
+              );
+              if (editingIdRef.current === decision.id) {
+                onEditingChange?.(undefined);
+              }
               setReplyToId((current) =>
                 current === decision.id ? undefined : current,
               );

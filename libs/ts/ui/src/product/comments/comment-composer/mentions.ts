@@ -196,6 +196,12 @@ export function selectedMentions(
       ? [{ id, start, end }]
       : [];
   });
+  const unresolved = mentions.filter(
+    (mention) =>
+      !resolved.some(
+        (item) => item.start === mention.start && item.end === mention.end,
+      ),
+  );
 
   for (const match of text.matchAll(
     /(?<![\p{L}\p{M}\p{N}_@])@[\p{L}\p{M}\p{N}_][\p{L}\p{M}\p{N}_'’-]*/gu,
@@ -218,16 +224,15 @@ export function selectedMentions(
     if (id && choices.has(id)) resolved.push({ id, start, end });
   }
 
-  // An edited mention still tells a member when its text now matches a username the server resolves.
-  const invalidated = mentions.filter((mention) => mention.id === null);
-  if (invalidated.length) {
+  // Any unresolved mention still tells a member when its text now matches a username the server resolves.
+  if (unresolved.length) {
     for (const match of text.matchAll(
       /(?<![\p{L}\p{M}\p{N}_@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)/gu,
     )) {
       const start = match.index;
       const end = start + match[0].length;
       if (
-        !invalidated.some(
+        !unresolved.some(
           (mention) => start >= mention.start && start < mention.end,
         ) ||
         resolved.some(

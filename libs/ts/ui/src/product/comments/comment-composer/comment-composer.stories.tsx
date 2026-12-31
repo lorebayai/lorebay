@@ -541,3 +541,64 @@ export const EditedMentionWithoutUsername: Story = {
     ).not.toBeInTheDocument();
   },
 };
+
+const pickedDanaDraft: CommentComposerDraft = {
+  text: told,
+  mentions: [{ id: "dana", start: 0, end: 5 }],
+};
+
+export const PeopleLoading: Story = {
+  args: {
+    members: undefined,
+    draft: pickedDanaDraft,
+  },
+  async play({ canvas }) {
+    await expect(
+      canvas.getByRole("button", { name: "Loading people…" }),
+    ).toHaveAttribute("aria-disabled", "true");
+    await expect(canvas.getByText("Loading people…")).toBeVisible();
+    await expect(canvas.queryByText(/will be told/u)).not.toBeInTheDocument();
+  },
+};
+
+export const PeopleLoadingOnPhone: Story = {
+  ...Phone,
+  args: {
+    ...Phone.args,
+    members: undefined,
+    draft: pickedDanaDraft,
+  },
+  play: PeopleLoading.play,
+};
+
+export const PeopleFailed: Story = {
+  args: {
+    members: undefined,
+    membersFailed: true,
+    draft: pickedDanaDraft,
+    onRetryMembers: () => {},
+  },
+  async play({ canvas }) {
+    await expect(
+      canvas.getByText("Couldn’t load the people here."),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Try again" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("button", { name: "Post comment" }),
+    ).toHaveAttribute("aria-disabled", "true");
+  },
+};
+
+export const PeopleFailedOnPhone: Story = {
+  ...Phone,
+  args: {
+    ...Phone.args,
+    members: undefined,
+    membersFailed: true,
+    draft: pickedDanaDraft,
+    onRetryMembers: () => {},
+  },
+  play: PeopleFailed.play,
+};

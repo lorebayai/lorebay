@@ -173,6 +173,19 @@ function applyLocalDelete(state: LoadedState, id: string): LoadedState {
   };
 }
 
+function lastLoadedRootNumber(
+  state: LoadedState | undefined,
+): number | undefined {
+  if (!state) return undefined;
+  let last: number | undefined;
+  for (const item of state.items) {
+    if (item.thread === null && (last === undefined || item.number > last)) {
+      last = item.number;
+    }
+  }
+  return last;
+}
+
 class CommentsReadError extends Error {
   readonly status: number;
 
@@ -255,8 +268,10 @@ export function useRecordComments(
   const [loaded, setLoaded] = useState<LoadedState>();
   const [membersState, setMembersState] = useState<{
     scopeKey: string;
-    items: readonly CommentComposerMember[];
+    status: "ready" | "error";
+    items?: readonly CommentComposerMember[];
   }>();
+  const [membersAttempt, setMembersAttempt] = useState(0);
   const [outcomesState, setOutcomesState] = useState<{
     scopeKey: string;
     entries: ReadonlyMap<string | undefined, WriteOutcome>;
@@ -324,6 +339,7 @@ export function useRecordComments(
       clock: number,
       untilId?: string,
       fallback?: CommentItem,
+      throughRoot?: number,
     ) => {
       if (!enabled || offline) return;
       readAbort.current?.abort();
@@ -349,6 +365,10 @@ export function useRecordComments(
           cursor = next;
         } while (
           items.length < minCount ||
+          (throughRoot !== undefined &&
+            !items.some(
+              (item) => item.thread === null && item.number >= throughRoot,
+            )) ||
           (untilId !== undefined && !items.some((item) => item.id === untilId))
         );
         setLoaded({
@@ -415,9 +435,12 @@ export function useRecordComments(
     const sameScope = loadedRef.current?.scopeKey === scopeKey;
     if (sameScope && loadedRef.current?.notFound) return;
     const minCount = sameScope ? (loadedRef.current?.items.length ?? 0) : 0;
+    const throughRoot = sameScope
+      ? lastLoadedRootNumber(loadedRef.current)
+      : undefined;
     const timer = window.setTimeout(() => {
       lastRefreshKey.current = key;
-      void readPages(minCount, readAt);
+      void readPages(minCount, readAt, undefined, undefined, throughRoot);
     }, 0);
     return () => {
       window.clearTimeout(timer);
@@ -436,7 +459,13 @@ export function useRecordComments(
     if (!enabled || offline) return;
     const current = loadedRef.current;
     if (current?.notFound) return;
-    void readPages(current?.items.length ?? 0, readAt);
+    void readPages(
+      current?.items.length ?? 0,
+      readAt,
+      undefined,
+      undefined,
+      lastLoadedRootNumber(current),
+    );
   }, [enabled, offline, readAt, readPages]);
 
   useReadOnReturn(enabled && !offline, onFocusRefresh);
@@ -457,11 +486,17 @@ export function useRecordComments(
           { signal: controller.signal },
         );
         controller.signal.throwIfAborted();
-        if (!response.ok) return;
+        if (!response.ok) {
+          setMembersState({ scopeKey, status: "error" });
+          return;
+        }
         const body: unknown = await response.json();
         controller.signal.throwIfAborted();
         const parsed = spacePeople.safeParse(body);
-        if (!parsed.success) return;
+        if (!parsed.success) {
+          setMembersState({ scopeKey, status: "error" });
+          return;
+        }
         const items: CommentComposerMember[] = parsed.data.items
           .filter((person) => person.id !== viewerId)
           .map((person) => ({
@@ -470,9 +505,11 @@ export function useRecordComments(
             username: person.username,
             role: spaceRoleName(t, person.role),
           }));
-        setMembersState({ scopeKey, items });
+        setMembersState({ scopeKey, status: "ready", items });
       } catch {
-        // Ignore aborted or failed picker fetches; comments remain readable.
+        if (!controller.signal.aborted) {
+          setMembersState({ scopeKey, status: "error" });
+        }
       }
     })();
     return () => {
@@ -482,6 +519,7 @@ export function useRecordComments(
     base,
     canPost,
     enabled,
+    membersAttempt,
     namespaceId,
     offline,
     scopeKey,
@@ -491,8 +529,13 @@ export function useRecordComments(
   ]);
 
   const currentLoaded = loaded?.scopeKey === scopeKey ? loaded : undefined;
+  const currentMembersState =
+    membersState?.scopeKey === scopeKey ? membersState : undefined;
   const currentMembers =
-    membersState?.scopeKey === scopeKey ? membersState.items : undefined;
+    currentMembersState?.status === "ready"
+      ? currentMembersState.items
+      : undefined;
+  const membersFailed = currentMembersState?.status === "error";
   const currentOutcomes =
     outcomesState?.scopeKey === scopeKey ? outcomesState.entries : undefined;
   const currentSanitized =
@@ -716,6 +759,7 @@ export function useRecordComments(
         readAt,
         createdId,
         result.value.comment,
+        lastLoadedRootNumber(loadedRef.current),
       );
       return createdId;
     },
@@ -773,6 +817,7 @@ export function useRecordComments(
         readAt,
         undefined,
         result.value.comment,
+        lastLoadedRootNumber(loadedRef.current),
       );
     },
     [
@@ -820,12 +865,21 @@ export function useRecordComments(
           ? undefined
           : current,
       );
+      const nextAfterDelete = loadedRef.current
+        ? applyLocalDelete(loadedRef.current, id)
+        : undefined;
       setLoaded((current) =>
         current?.scopeKey === scopeKey
           ? applyLocalDelete(current, id)
           : current,
       );
-      await readPages(loadedRef.current?.items.length ?? 0, readAt);
+      await readPages(
+        nextAfterDelete?.items.length ?? 0,
+        readAt,
+        undefined,
+        undefined,
+        lastLoadedRootNumber(nextAfterDelete),
+      );
     },
     [
       namespaceId,
@@ -873,6 +927,7 @@ export function useRecordComments(
         readAt,
         undefined,
         result.value.comment,
+        lastLoadedRootNumber(loadedRef.current),
       );
     },
     [
@@ -919,8 +974,19 @@ export function useRecordComments(
   }, [scopeKey]);
 
   const onRetry = useCallback(() => {
-    void readPages(loadedRef.current?.items.length ?? 0, readAt);
+    void readPages(
+      loadedRef.current?.items.length ?? 0,
+      readAt,
+      undefined,
+      undefined,
+      lastLoadedRootNumber(loadedRef.current),
+    );
   }, [readAt, readPages]);
+
+  const onRetryMembers = useCallback(() => {
+    setMembersState(undefined);
+    setMembersAttempt((attempt) => attempt + 1);
+  }, []);
 
   if (!enabled) return undefined;
 
@@ -956,6 +1022,8 @@ export function useRecordComments(
     comments,
     totalCount: currentLoaded?.totalCount,
     members: currentMembers,
+    membersFailed,
+    onRetryMembers: canPost ? onRetryMembers : undefined,
     status,
     outcomes: currentOutcomes,
     readOnlyReason,
