@@ -236,7 +236,7 @@ export function QueueRow({
             </span>
           )}
         </span>
-        <span className={css.compactEnd} data-row-end="">
+        <span className={css.compactEnd}>
           {phone && waiting && (
             <span
               className={css.waitingDot}

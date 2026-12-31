@@ -3397,7 +3397,6 @@ export function InboxClient({
       receipt={shownReceipt}
       closed={closedCard}
       canReadSpace={canReadSpace}
-      onDraftLeft={refreshPage}
       onCloseClosed={(id) => {
         setClosedCard((before) => (before?.id === id ? undefined : before));
         select((before) => (before?.position.id === id ? undefined : before));

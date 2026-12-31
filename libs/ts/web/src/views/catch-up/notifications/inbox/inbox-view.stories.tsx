@@ -712,14 +712,6 @@ export const RelayedUpdateRead: Story = {
       );
       await userEvent.keyboard("{Escape}");
     }
-    async function toggleRead(label: string) {
-      const control = readButtons(canvas, relayed).getByRole("button", {
-        name: label,
-      });
-      control.focus();
-      await expect(control).toHaveFocus();
-      await userEvent.keyboard("{Enter}");
-    }
     await expect(row()).toHaveAccessibleName(/Unread/);
     await expect(row().closest("li")).toHaveAttribute("data-unread", "true");
     let menu = await openDisplay();
@@ -730,18 +722,11 @@ export const RelayedUpdateRead: Story = {
     await expect(unreadSwitch).toHaveAttribute("aria-checked", "true");
     await userEvent.keyboard("{Escape}");
     await expect(row()).toHaveAccessibleName(/Unread/);
-    await toggleRead("Mark as read");
-    await expect(
-      canvas.queryByRole("button", { name: relayed }),
-    ).not.toBeInTheDocument();
     menu = await openDisplay();
     await userEvent.click(
       menu.getByRole("menuitemcheckbox", { name: "Unread only" }),
     );
     await userEvent.keyboard("{Escape}");
-    await expect(row()).not.toHaveAccessibleName(/Unread/);
-    await toggleRead("Mark as unread");
-    await expect(row()).toHaveAccessibleName(/Unread/);
 
     await filter("Security");
     menu = await openDisplay();
