@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
 import {
   Disclosure,
@@ -21,6 +22,7 @@ import {
   PhoneWorkspaceFooter,
   usePhoneWorkspaceFooterReady,
 } from "../../../shell/app-frame";
+import type { FileActor } from "./file-view/file-record";
 import css from "./staged-sheet.module.css";
 
 export function StagedSheet({
@@ -242,4 +244,26 @@ export function SheetFacts({ facts }: { facts: readonly Fact[] }) {
       facts={visible}
     />
   ) : null;
+}
+
+const agentTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+
+export function SheetAgentMark({
+  actor,
+  name = actor.name,
+}: {
+  actor: FileActor;
+  name?: string;
+}) {
+  return (
+    <AgentMark
+      name={name}
+      bareName={actor.bareName}
+      harness={actor.harness}
+      tone={agentTones[actor.tint ?? 1]}
+      badge="corner"
+      hideName
+      nested
+    />
+  );
 }

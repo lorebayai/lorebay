@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { AgentMark } from "@lorebay/ui/agent-mark";
 import { useFormats } from "@lorebay/ui/format";
 import { personLabel } from "@lorebay/ui/person-label";
 import { isReleased } from "../../../../capabilities";
@@ -68,7 +67,7 @@ import {
 } from "react";
 import { keepTogether } from "../../space-words";
 import type { FileActor } from "../file-view/file-record";
-import { SheetFacts, StagedSheet } from "../staged-sheet";
+import { SheetAgentMark, SheetFacts, StagedSheet } from "../staged-sheet";
 import css from "../staged-sheet.module.css";
 
 export interface LinkReporter {
@@ -460,15 +459,7 @@ function LinkCard({
           (record.author.agent === false ? (
             <Face size="sm" name={record.author.name} />
           ) : (
-            <AgentMark
-              name={record.author.name}
-              bareName={record.author.bareName}
-              harness={record.author.harness}
-              tone={`tint-${record.author.tint ?? 1}`}
-              badge="corner"
-              hideName
-              nested
-            />
+            <SheetAgentMark actor={record.author} />
           ))}
         <strong>
           {record.author.name

@@ -64,7 +64,6 @@ import {
 } from "../../comments/comments-panel";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { AgentMark } from "@lorebay/ui/agent-mark";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { usePinUndoOrigin } from "../../../../shell/pin-undo";
@@ -114,7 +113,7 @@ import type {
   FilePermissions,
   FileViewRecord,
 } from "./file-record";
-import { SheetFacts, StagedSheet } from "../staged-sheet";
+import { SheetAgentMark, SheetFacts, StagedSheet } from "../staged-sheet";
 import sheetCss from "../staged-sheet.module.css";
 import css from "./file-view.module.css";
 import {
@@ -2499,15 +2498,7 @@ function FileRecordView({
           value: (
             <span className={sheetCss.byline}>
               {storedByAgent ? (
-                <AgentMark
-                  name={storedBy}
-                  bareName={copy.author.bareName}
-                  harness={copy.author.harness}
-                  tone={`tint-${copy.author.tint ?? 1}`}
-                  badge="corner"
-                  hideName
-                  nested
-                />
+                <SheetAgentMark actor={copy.author} name={storedBy} />
               ) : (
                 <Face name={storedBy} size="sm" />
               )}
