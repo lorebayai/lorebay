@@ -5,6 +5,7 @@ import { ChevronRight, LockKeyhole } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "../../../primitives/link";
 import { Skeleton } from "../../../primitives/skeleton";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import type { DirectorySpace } from "./space-directory-model";
 import {
   ArchiveCredit,
@@ -42,7 +43,11 @@ function LoadingLedger({
   return (
     <div className={css.layout} aria-busy="true">
       <section className={css.section} aria-label={title}>
-        {!hideTitle && <h2 className={css.title}>{title}</h2>}
+        {hideTitle ? (
+          <VisuallyHidden render={<h2 />}>{title}</VisuallyHidden>
+        ) : (
+          <h2 className={css.title}>{title}</h2>
+        )}
         <div className={css.list} aria-hidden="true">
           {["first", "second", "third"].map((row) => (
             <div className={css.row} key={row}>
@@ -84,7 +89,11 @@ export function SpaceLedger({
       {controls}
       {hasRows && (
         <section className={css.section} aria-label={title}>
-          {!hideTitle && <h2 className={css.title}>{title}</h2>}
+          {hideTitle ? (
+            <VisuallyHidden render={<h2 />}>{title}</VisuallyHidden>
+          ) : (
+            <h2 className={css.title}>{title}</h2>
+          )}
           <ul className={css.list} role="list">
             {spaces.map((space) => (
               <li className={css.row} key={space.id}>
