@@ -215,3 +215,8 @@ export const HealthLongNames: Story = makeStory(
   "long-names",
   "Health · long names",
 );
+export const HealthLongNamesPhone: Story = makeStory(
+  "long-names",
+  "Health · long names on a phone",
+  { phone: true },
+);

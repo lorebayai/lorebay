@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
 import type { KnowledgeHealthItem } from "../../api/knowledge";
 import { newIdempotencyKey, refusalText } from "../../shell/action-result";
@@ -35,7 +35,7 @@ export interface KnowledgeHealthClientProps {
   };
   webBase: string;
   reader: string;
-  role: "owner" | "admin" | "contributor" | "viewer" | null;
+  role: "owner" | "admin" | "contributor" | "viewer";
   canWrite: boolean;
   readOnlyReason?: string;
   items: readonly KnowledgeHealthItem[];
@@ -44,7 +44,9 @@ export interface KnowledgeHealthClientProps {
   folder?: string;
   nextCursor: string | null;
   selected?: { entryId: string; flag: FiveGroupFlag };
+  explicitEntry?: boolean;
   openedEntry?: HealthSelectedEntry;
+  entryLoadError?: string;
   hostBanner?: ReactNode;
 }
 
@@ -69,6 +71,26 @@ function mergeItems(
   return [...map.values()];
 }
 
+function pruneMarked(
+  list: readonly KnowledgeHealthItem[],
+  marked: readonly { id: string; cleared: readonly string[] }[],
+): KnowledgeHealthItem[] {
+  const clearedById = new Map<string, Set<string>>();
+  for (const item of marked) {
+    const set = clearedById.get(item.id) ?? new Set<string>();
+    for (const code of item.cleared) set.add(code);
+    clearedById.set(item.id, set);
+  }
+  return list.flatMap((item) => {
+    const cleared = clearedById.get(item.id);
+    if (!cleared) return [item];
+    const flags = item.flags.filter(({ flag }) => !cleared.has(flag));
+    return flags.some(({ flag }) => isFiveGroupFlag(flag))
+      ? [{ ...item, flags }]
+      : [];
+  });
+}
+
 export function KnowledgeHealthClient(props: KnowledgeHealthClientProps) {
   const {
     scene,
@@ -81,12 +103,15 @@ export function KnowledgeHealthClient(props: KnowledgeHealthClientProps) {
     tree,
     folder,
     selected,
+    explicitEntry = false,
     openedEntry,
+    entryLoadError,
     hostBanner,
   } = props;
   const t = useTranslations();
-  const phone = usePhone();
+  const phone = usePhone("(width < 1000px)");
   const router = useRouter();
+  const searchParams = useSearchParams();
   const navigate = useAppNavigate();
   const refresh = useAppRefresh();
 
@@ -95,14 +120,9 @@ export function KnowledgeHealthClient(props: KnowledgeHealthClientProps) {
     key: string;
     items: readonly KnowledgeHealthItem[];
     nextCursor: string | null;
-  }>({
-    key: scopeKey,
-    items: [],
-    nextCursor: props.nextCursor,
-  });
+  }>({ key: scopeKey, items: [], nextCursor: props.nextCursor });
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadError, setLoadError] = useState<string | undefined>();
-  const [phoneListOnly, setPhoneListOnly] = useState(!selected);
   const [receipt, setReceipt] = useState<
     { tone: "success" | "warning"; message: string } | undefined
   >();
@@ -121,10 +141,13 @@ export function KnowledgeHealthClient(props: KnowledgeHealthClientProps) {
     paged.key === scopeKey ? paged.nextCursor : props.nextCursor;
   const baseHref = knowledgeAddress({ ...scene, webBase }, "health");
   const homeHref = knowledgeAddress({ ...scene, webBase });
+  const urlHasEntry = searchParams.has("entry");
+  const phoneSelected = explicitEntry && urlHasEntry ? selected : undefined;
 
   const keyFor = (marker: string, part: string) => {
-    if (attemptRef.current?.marker !== marker)
+    if (attemptRef.current?.marker !== marker) {
       attemptRef.current = { marker, keys: new Map() };
+    }
     const existing = attemptRef.current.keys.get(part);
     if (existing) return existing;
     const fresh = newIdempotencyKey();
@@ -173,20 +196,7 @@ export function KnowledgeHealthClient(props: KnowledgeHealthClientProps) {
   function nextSelection(
     marked: readonly { id: string; cleared: readonly string[] }[],
   ) {
-    const clearedById = new Map<string, Set<string>>();
-    for (const item of marked) {
-      const set = clearedById.get(item.id) ?? new Set<string>();
-      for (const code of item.cleared) set.add(code);
-      clearedById.set(item.id, set);
-    }
-    const remaining = items.flatMap((item) => {
-      const cleared = clearedById.get(item.id);
-      if (!cleared) return [item];
-      const flags = item.flags.filter(({ flag }) => !cleared.has(flag));
-      return flags.some(({ flag }) => isFiveGroupFlag(flag))
-        ? [{ ...item, flags }]
-        : [];
-    });
+    const remaining = pruneMarked(items, marked);
     if (selected) {
       const same = remaining.find((item) => item.id === selected.entryId);
       const keep =
@@ -195,7 +205,7 @@ export function KnowledgeHealthClient(props: KnowledgeHealthClientProps) {
       if (same && isFiveGroupFlag(keep))
         return { entryId: same.id, flag: keep };
     }
-    return defaultOpenEntry(groupHealthItems(remaining, role ?? undefined));
+    return defaultOpenEntry(groupHealthItems(remaining, role));
   }
 
   async function handleMark(
@@ -271,15 +281,22 @@ export function KnowledgeHealthClient(props: KnowledgeHealthClientProps) {
           }),
         });
       }
-      if (allMarked.length > 0 && baseHref) {
-        const next = nextSelection(allMarked);
-        router.replace(
-          pageHref(baseHref, {
-            folder,
-            entry: next?.entryId,
-            flag: next?.flag,
-          }),
+      if (allMarked.length > 0) {
+        setPaged((cur) =>
+          cur.key === scopeKey
+            ? { ...cur, items: pruneMarked(cur.items, allMarked) }
+            : cur,
         );
+        if (baseHref) {
+          const next = nextSelection(allMarked);
+          router.replace(
+            pageHref(baseHref, {
+              folder,
+              entry: phone ? undefined : next?.entryId,
+              flag: phone ? undefined : next?.flag,
+            }),
+          );
+        }
       }
       refresh();
     } catch {
@@ -301,42 +318,40 @@ export function KnowledgeHealthClient(props: KnowledgeHealthClientProps) {
       folders={folders}
       tree={tree}
       phone={phone}
-      role={role ?? undefined}
+      role={role}
       canWrite={canWrite}
       readOnlyReason={readOnlyReason}
       spaceBanner={hostBanner}
       folder={folder}
       hasMore={nextCursor !== null}
       loadingMore={loadingMore}
-      loadError={loadError}
-      selected={phone && phoneListOnly ? undefined : selected}
+      loadError={loadError ?? entryLoadError}
+      selected={phone ? phoneSelected : selected}
       openedEntry={openedEntry}
       receipt={receipt}
       failure={failure}
       markPending={markPending}
       onSelect={(entryId, flag) => {
         if (!baseHref) return;
-        setPhoneListOnly(false);
         setReceipt(undefined);
         setFailure(undefined);
         navigate(pageHref(baseHref, { folder, entry: entryId, flag }));
       }}
       onCloseDetail={() => {
-        setPhoneListOnly(true);
         if (baseHref) router.replace(pageHref(baseHref, { folder }));
       }}
       onFolderChange={(nextFolder) => {
         if (!baseHref) return;
         setReceipt(undefined);
         setFailure(undefined);
-        setPhoneListOnly(true);
         navigate(pageHref(baseHref, { folder: nextFolder }));
       }}
       onLoadMore={() => {
         void fetchMore();
       }}
       onRetry={() => {
-        if (nextCursor !== null) void fetchMore();
+        if (entryLoadError) refresh();
+        else if (nextCursor !== null) void fetchMore();
         else refresh();
       }}
       onBack={() => {

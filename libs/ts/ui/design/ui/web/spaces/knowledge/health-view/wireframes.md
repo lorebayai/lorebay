@@ -42,3 +42,4 @@ Stories in Storybook
 - Health · offline
 - Health · viewer
 - Health · long names
+- Health · long names on a phone

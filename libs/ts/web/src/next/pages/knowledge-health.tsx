@@ -23,7 +23,7 @@ import {
   isFiveGroupFlag,
 } from "../../views/spaces/knowledge/health/health-model";
 import type { HealthSelectedEntry } from "../../views/spaces/knowledge/health/health-view";
-import { levelsAt } from "../../views/spaces/knowledge/library/model";
+import { folderPathLabel } from "../../views/spaces/knowledge/library/model";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { KnowledgeHealthClient } from "./knowledge-health-client";
@@ -47,14 +47,17 @@ const single = (v: string | string[] | undefined) =>
   typeof v === "string" ? v.trim() || undefined : undefined;
 
 async function readPage(params: Params, search: Search) {
-  const [page, discovery] = await Promise.all([
+  const [page, discovery, t] = await Promise.all([
     readSpacePage({ namespace: params.namespace, space: params.space }),
     host.slots.spaceBanner ? readDiscovery() : undefined,
+    getTranslations(),
   ]);
   const folder = normalizeHealthFolder(single(search.folder));
   const entryParam = single(search.entry);
   const flagRaw = single(search.flag);
   const flagParam = isFiveGroupFlag(flagRaw) ? flagRaw : undefined;
+  const idScope = { namespace: page.namespace.id, space: page.space.id };
+  const slugScope = { namespace: page.namespace.slug, space: page.space.slug };
 
   // Read health strictly before reading any entry so an explicit unused click keeps its flag on load.
   const [health, tree] = await Promise.all([
@@ -64,41 +67,56 @@ async function readPage(params: Params, search: Search) {
       folder,
       targetEntryId: entryParam,
     }),
-    readKnowledgeTree({
-      namespace: page.namespace.slug,
-      space: page.space.slug,
-    }),
+    readKnowledgeTree(idScope),
   ]);
   const role = page.space.role;
-  const groups = groupHealthItems(health.items, role);
-  const requested = entryParam
-    ? groups.flatMap((g) => g.rows.filter((r) => r.entry.id === entryParam))
-    : [];
-  const picked = requested.find((r) => r.flag === flagParam) ?? requested[0];
-  const selected = picked
-    ? { entryId: picked.entry.id, flag: picked.flag }
-    : defaultOpenEntry(groups);
-  const selectedItem = selected
-    ? health.items.find((item) => item.id === selected.entryId)
-    : undefined;
-
+  const missingIds = new Set<string>();
+  let explicitEntry = false;
+  let selected: ReturnType<typeof defaultOpenEntry>;
   let openedEntry: HealthSelectedEntry | undefined;
-  if (selected && selectedItem) {
-    const scope = { namespace: page.namespace.slug, space: page.space.slug };
+  let entryLoadError: string | undefined;
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const visibleItems = health.items.filter(
+      (item) => !missingIds.has(item.id),
+    );
+    const groups = groupHealthItems(visibleItems, role);
+    const requested =
+      attempt === 0 && entryParam
+        ? groups.flatMap((g) => g.rows.filter((r) => r.entry.id === entryParam))
+        : [];
+    const picked = requested.find((r) => r.flag === flagParam) ?? requested[0];
+    explicitEntry = Boolean(picked);
+    const currentSelection = picked
+      ? { entryId: picked.entry.id, flag: picked.flag }
+      : defaultOpenEntry(groups);
+    selected = currentSelection;
+    const selectedItem = currentSelection
+      ? visibleItems.find((item) => item.id === currentSelection.entryId)
+      : undefined;
+    if (!selected || !selectedItem) break;
+
     let fullEntry;
     try {
       fullEntry = await call(readKnowledge, {
-        ...scope,
+        ...idScope,
         entry: selectedItem.id,
       });
     } catch (error) {
       if (!(error instanceof WebApiError)) throw error;
+      if (error.code === "not_found.generic") {
+        missingIds.add(selectedItem.id);
+        continue;
+      }
+      entryLoadError = t("web.library.health.entryLoadFailed");
+      break;
     }
+
     let waitingHref: string | undefined;
-    if (fullEntry && entryHasChangeWaiting(selectedItem) && role !== "viewer") {
+    if (entryHasChangeWaiting(selectedItem) && role !== "viewer") {
       try {
         const way = await readWayToChange({
-          ...scope,
+          ...idScope,
           entryId: selectedItem.id,
           viewerPersonId: page.namespace.person_id,
           opensRequest: isReleased("focused_view", page.navigation.released),
@@ -107,12 +125,15 @@ async function readPage(params: Params, search: Search) {
         if (requestKey) {
           const target = webAddress(
             host.bases,
-            routePath("knowledge", { ...scope, path: fullEntry.path }),
+            routePath("knowledge", { ...slugScope, path: fullEntry.path }),
           );
           target.searchParams.set("request", requestKey);
           waitingHref = target.href;
         } else if (way.link || way.count > 0) {
-          const target = webAddress(host.bases, routePath("knowledge", scope));
+          const target = webAddress(
+            host.bases,
+            routePath("knowledge", slugScope),
+          );
           target.searchParams.set("view", "review");
           waitingHref = target.href;
         }
@@ -120,38 +141,43 @@ async function readPage(params: Params, search: Search) {
         if (!(error instanceof WebApiError)) throw error;
       }
     }
-    const path = (fullEntry?.path ?? selectedItem.path)
-      .split("/")
-      .filter(Boolean)
-      .join("/");
-    const folderName = levelsAt(tree, path.split("/").slice(0, -1))
-      .slice(1)
-      .map((f) => f.name)
-      .join(" / ");
+    const path = fullEntry.path.split("/").filter(Boolean).join("/");
+    const folderName = folderPathLabel(
+      tree,
+      path.split("/").slice(0, -1),
+      t("web.library.header.title"),
+    );
     const href = webAddress(
       host.bases,
-      routePath("knowledge", { ...scope, path }),
+      routePath("knowledge", { ...slugScope, path }),
     ).href;
     openedEntry = {
       id: selectedItem.id,
-      body: fullEntry?.content ?? "",
+      body: fullEntry.content ?? "",
       href,
       editHref: `${href}?edit=1`,
       waitingHref,
       folderName,
-      version: fullEntry?.version ?? selectedItem.version,
+      version: fullEntry.version ?? selectedItem.version,
       reviewDate:
-        fullEntry?.review_date ?? selectedItem.review_date ?? undefined,
+        fullEntry.review_date ?? selectedItem.review_date ?? undefined,
     };
+    break;
   }
+
   return {
     kind: "open" as const,
     ...page,
     folder,
-    health,
+    health: {
+      ...health,
+      items: health.items.filter((item) => !missingIds.has(item.id)),
+    },
     tree,
     selected,
+    explicitEntry,
     openedEntry,
+    entryLoadError,
     webBase: host.bases.web,
     discovery,
   };
@@ -175,8 +201,9 @@ async function KnowledgeHealthPage({
       ? ({ kind: "notice" } as const)
       : readPage(resolvedParams, resolvedSearch);
   });
-  if (result.kind === "failed")
+  if (result.kind === "failed") {
     return <SpacePageFailure address={address} detail={result.detail} />;
+  }
   if (result.value.kind === "notice") return <LinkNoticePage />;
 
   const {
@@ -188,7 +215,9 @@ async function KnowledgeHealthPage({
     health,
     tree,
     selected,
+    explicitEntry,
     openedEntry,
+    entryLoadError,
     webBase,
     discovery,
   } = result.value;
@@ -205,18 +234,13 @@ async function KnowledgeHealthPage({
   );
 
   const [locale, t] = await Promise.all([getLocale(), getTranslations()]);
-  const holdReason = closed === "held" ? space.hold?.sentence : undefined;
-  const readOnlyReason = closed
-    ? closed === "archived"
-      ? t("web.library.client.archivedSpaceReason", {
-          space: `\u2068${space.name}\u2069`,
-        })
-      : (holdReason ?? t("web.library.client.readOnly"))
-    : undefined;
+  const readOnlyReason =
+    closed === "held"
+      ? (space.hold?.sentence ?? t("web.library.client.readOnly"))
+      : undefined;
   const canWrite =
     !closed &&
     navigation.permissions?.has("write_content") === true &&
-    Boolean(space.role) &&
     space.role !== "viewer";
 
   return (
@@ -241,7 +265,9 @@ async function KnowledgeHealthPage({
         folder={folder}
         nextCursor={health.next_cursor}
         selected={selected}
+        explicitEntry={explicitEntry}
         openedEntry={openedEntry}
+        entryLoadError={entryLoadError}
         hostBanner={
           discovery &&
           host.slots.spaceBanner?.(

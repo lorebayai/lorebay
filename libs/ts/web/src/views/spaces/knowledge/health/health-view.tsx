@@ -16,6 +16,7 @@ import {
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
+  MenuItemIndicator,
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
@@ -24,6 +25,7 @@ import {
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
+import { Dock } from "@lorebay/ui/space-list";
 import { Spine } from "@lorebay/ui/spine";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Ellipsis, FileText, Unlink } from "lucide-react";
@@ -36,7 +38,10 @@ import {
   type ReactNode,
 } from "react";
 import type { KnowledgeHealthItem } from "../../../../api/knowledge";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  FrameWebBase,
+  PhoneWorkspaceFooter,
+} from "../../../../shell/app-frame";
 import { copyText } from "../../../../shell/copy-text";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -46,7 +51,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { NoListMatches, PageListState } from "../../../../shell/state-view";
 import {
-  displayDate,
+  displayCalendarDate,
   entriesIn,
   knowledgeLinks,
   type Folder,
@@ -88,7 +93,6 @@ export interface HealthViewProps extends SceneNavigation {
   loadError?: string;
   selected?: { entryId: string; flag: FiveGroupFlag };
   openedEntry?: HealthSelectedEntry;
-  openedLoading?: boolean;
   receipt?: { tone: "success" | "warning"; message: string };
   failure?: WriteOutcome;
   markPending?: boolean;
@@ -107,7 +111,7 @@ export interface HealthViewProps extends SceneNavigation {
 }
 
 const iso = (s: string) => `\u2068${s}\u2069`;
-const gKey = {
+const groupKeys = {
   broken_link: "web.library.health.groupBrokenLinks",
   review_date_passed: "web.library.health.groupCheckDatePassed",
   changed_since_marked_up_to_date: "web.library.health.groupChangedSinceCheck",
@@ -154,7 +158,6 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
     loadError,
     selected,
     openedEntry,
-    openedLoading = false,
     receipt,
     failure,
     markPending = false,
@@ -195,7 +198,6 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
     }
     return [...byId.values()];
   }, [groups]);
-
   const canSelect = editable && markable.length > 0;
   const checked = useMemo(() => {
     if (!selecting || !canSelect) return [];
@@ -210,41 +212,42 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
   const isSpaceEmpty = !folder && groups.length === 0 && !hasMore && !loadError;
   const isFilteredEmpty =
     Boolean(folder) && groups.length === 0 && !hasMore && !loadError;
-
   const selectedEntry = selected
     ? items.find(({ id }) => id === selected.entryId)
     : undefined;
-  const selectedFlags = useMemo(() => {
-    if (!selectedEntry) return [];
-    return selectedEntry.flags.filter(
-      (f): f is typeof f & { flag: FiveGroupFlag } =>
-        isFiveGroupFlag(f.flag) &&
-        (role !== "viewer" ||
-          f.flag === "broken_link" ||
-          f.flag === "review_date_passed"),
-    );
-  }, [role, selectedEntry]);
+  const selectedFlags = useMemo(
+    () =>
+      selectedEntry
+        ? selectedEntry.flags.filter(
+            (f): f is typeof f & { flag: FiveGroupFlag } =>
+              isFiveGroupFlag(f.flag) &&
+              (role !== "viewer" ||
+                f.flag === "broken_link" ||
+                f.flag === "review_date_passed"),
+          )
+        : [],
+    [role, selectedEntry],
+  );
   const activeFlag = selected
     ? (selectedFlags.find((f) => f.flag === selected.flag) ?? selectedFlags[0])
     : undefined;
   const secondaryFlags = activeFlag
     ? selectedFlags.filter((f) => f.flag !== activeFlag.flag)
     : [];
-  const brokenTargets = useMemo(() => {
-    if (
-      activeFlag?.flag !== "broken_link" ||
-      !openedEntry?.body ||
-      openedEntry.id !== selectedEntry?.id
-    ) {
-      return [];
-    }
-    return resolveBrokenTargets(
-      openedEntry.body,
-      tree,
-      webBase,
-      activeFlag.count ?? 0,
-    );
-  }, [activeFlag, openedEntry, selectedEntry, tree, webBase]);
+  const brokenTargets = useMemo(
+    () =>
+      activeFlag?.flag === "broken_link" &&
+      openedEntry?.body &&
+      openedEntry.id === selectedEntry?.id
+        ? resolveBrokenTargets(
+            openedEntry.body,
+            tree,
+            webBase,
+            activeFlag.count ?? 0,
+          )
+        : [],
+    [activeFlag, openedEntry, selectedEntry, tree, webBase],
+  );
   const knowledgeBase = knowledgeAddress(props, undefined) ?? "";
   const entryLinks = useMemo(
     () =>
@@ -295,113 +298,83 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
       return t("web.library.health.isStillRight");
     if (flag === "changed_since_marked_up_to_date")
       return t("web.library.health.changedSinceCheckSentence");
-    if (flag === "orphaned")
-      return t("web.library.health.nothingLinksHereSentence");
-    return t("web.library.health.notReadSentence");
+    return t(
+      flag === "orphaned"
+        ? "web.library.health.nothingLinksHereSentence"
+        : "web.library.health.notReadSentence",
+    );
   };
 
-  const notices = (
-    <>
-      <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
-      {spaceBanner}
-      {readOnlyReason && !isSpaceEmpty && (
-        <Notice role="status" tone="stale">
-          {readOnlyReason}
-        </Notice>
-      )}
-      <FrameOfflineNotice />
-      {loadError && (
-        <Notice
-          tone="danger"
-          action={
-            onRetry
-              ? { label: t("web.library.health.retry"), onClick: onRetry }
-              : undefined
+  const columnMenu = (onCover: boolean) => {
+    if (!canSelect && folders.length === 0) return null;
+    return (
+      <Menu presentation={phone ? "sheet" : "auto"}>
+        <MenuTrigger
+          render={
+            <IconButton
+              className={onCover ? css.coverIcon : undefined}
+              size={phone ? "touch" : "sm"}
+              icon={Ellipsis}
+              label={t("web.library.health.options")}
+            />
           }
-        >
-          {loadError}
-        </Notice>
-      )}
-    </>
-  );
-
-  const emptyState = (
-    <div className={css.emptyState}>
-      <PageListState
-        title={t("web.library.health.noneNeedCare")}
-        line={t("web.library.health.noneNeedCareLine")}
-        action={{
-          label: t("web.library.health.backToKnowledge"),
-          onClick: onBack,
-        }}
-      />
-    </div>
-  );
-
-  const columnMenu = (onCover: boolean) => (
-    <Menu presentation={phone ? "sheet" : "auto"}>
-      <MenuTrigger
-        render={
-          <IconButton
-            className={onCover ? css.coverIcon : undefined}
-            size={phone ? "touch" : "sm"}
-            icon={Ellipsis}
-            label={t("web.library.health.options")}
-          />
-        }
-      />
-      <MenuContent>
-        {canSelect && !selecting && (
-          <MenuItem
-            onSelect={() => {
-              setSelecting(true);
-              setCheckedIds([]);
-            }}
-          >
-            {t("web.library.health.selectSeveral")}
-          </MenuItem>
-        )}
-        {folders.length > 0 && (
-          <>
-            {canSelect && !selecting && <MenuSeparator />}
-            <MenuGroup>
-              <MenuGroupLabel>
-                {t("web.library.health.filterFolder")}
-              </MenuGroupLabel>
-              <MenuRadioGroup
-                aria-label={t("web.library.health.filterFolder")}
-                value={folder ?? "all"}
-                onValueChange={(value) => {
-                  if (typeof value !== "string") return;
-                  exitSelection();
-                  onFolderChange(value === "all" ? undefined : value);
-                }}
-              >
-                <MenuRadioItem value="all" closeOnSelect>
-                  {t("web.library.health.filterAllFolders")}
-                </MenuRadioItem>
-                {folders.map((item) => (
-                  <MenuRadioItem
-                    key={item.path}
-                    value={item.path}
-                    closeOnSelect
-                  >
-                    <bdi>{item.name}</bdi>
+        />
+        <MenuContent>
+          {canSelect && !selecting && (
+            <MenuItem
+              onSelect={() => {
+                setSelecting(true);
+                setCheckedIds([]);
+              }}
+            >
+              {t("web.library.health.selectSeveral")}
+            </MenuItem>
+          )}
+          {folders.length > 0 && (
+            <>
+              {canSelect && !selecting && <MenuSeparator />}
+              <MenuGroup>
+                <MenuGroupLabel>
+                  {t("web.library.health.filterFolder")}
+                </MenuGroupLabel>
+                <MenuRadioGroup
+                  aria-label={t("web.library.health.filterFolder")}
+                  value={folder ?? "all"}
+                  onValueChange={(value) => {
+                    if (typeof value !== "string") return;
+                    exitSelection();
+                    onFolderChange(value === "all" ? undefined : value);
+                  }}
+                >
+                  <MenuRadioItem value="all" closeOnSelect>
+                    <MenuItemIndicator keepMounted />
+                    {t("web.library.health.filterAllFolders")}
                   </MenuRadioItem>
-                ))}
-              </MenuRadioGroup>
-            </MenuGroup>
-          </>
-        )}
-      </MenuContent>
-    </Menu>
-  );
+                  {folders.map((item) => (
+                    <MenuRadioItem
+                      key={item.path}
+                      value={item.path}
+                      closeOnSelect
+                    >
+                      <MenuItemIndicator keepMounted />
+                      <bdi>{item.name}</bdi>
+                    </MenuRadioItem>
+                  ))}
+                </MenuRadioGroup>
+              </MenuGroup>
+            </>
+          )}
+        </MenuContent>
+      </Menu>
+    );
+  };
 
   const filterLine = folderLabel && (
     <div className={css.filterLine}>
       <span>
         {t("web.library.health.inFolder", { folder: iso(folderLabel) })}
       </span>
+      <span aria-hidden="true">·</span>
       <button
         type="button"
         className={css.clearFilter}
@@ -421,9 +394,9 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
         <section
           key={group.flag}
           className={css.group}
-          aria-label={t(gKey[group.flag])}
+          aria-label={t(groupKeys[group.flag])}
         >
-          <h3 className={css.groupLabel}>{t(gKey[group.flag])}</h3>
+          <h3 className={css.groupLabel}>{t(groupKeys[group.flag])}</h3>
           <ul className={css.rowList}>
             {group.rows.map((row) => {
               const isSelected =
@@ -436,9 +409,10 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                     {format.number(row.count)}
                   </span>
                 );
+              const markableRow = selecting && canSelect && row.entry.can_mark;
               return (
                 <li key={`${row.entry.id}:${row.flag}`} className={css.rowItem}>
-                  {selecting && canSelect && row.entry.can_mark ? (
+                  {markableRow ? (
                     <label className={css.selectRow}>
                       <Checkbox
                         aria-label={t("web.library.health.selectEntry", {
@@ -463,6 +437,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                       data-health-row=""
                       data-selected={isSelected || undefined}
                       aria-current={isSelected ? "true" : undefined}
+                      disabled={selecting}
                       onClick={() => {
                         onSelect(row.entry.id, row.flag);
                       }}
@@ -502,7 +477,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
     entry: KnowledgeHealthItem,
     stacked: boolean,
   ) => {
-    const canMark = editable && entry.can_mark;
+    const canMark = editable && entry.can_mark && Boolean(openedEntry);
     const size = stacked ? "touch" : "lg";
     const mainVariant = selecting ? "secondary" : "primary";
     if (flag === "broken_link") {
@@ -519,7 +494,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
       ) : null;
     }
     if (flag === "review_date_passed") {
-      return canMark || editable ? (
+      return canMark || (editable && openedEntry) ? (
         <>
           {canMark && (
             <Button
@@ -574,6 +549,60 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
     ) : null;
   };
 
+  const metaFields = selectedEntry && (
+    <dl className={css.metaList}>
+      {openedEntry?.folderName && (
+        <div className={css.metaRow}>
+          <dt>{t("web.library.health.metaFolder")}</dt>
+          <dd>
+            <bdi>{openedEntry.folderName}</bdi>
+          </dd>
+        </div>
+      )}
+      <div className={css.metaRow}>
+        <dt>{t("web.library.health.metaVersion")}</dt>
+        <dd>
+          {t("web.library.health.versionNumber", {
+            version: selectedEntry.version,
+          })}
+        </dd>
+      </div>
+      {selectedEntry.review_date && (
+        <div className={css.metaRow}>
+          <dt>{t("web.library.health.metaReviewDate")}</dt>
+          <dd>
+            {displayCalendarDate(locale, selectedEntry.review_date, true)}
+          </dd>
+        </div>
+      )}
+    </dl>
+  );
+
+  const secondaryFlagList = selectedEntry && secondaryFlags.length > 0 && (
+    <div className={css.secondaryFlags}>
+      <h3>{t("web.library.health.alsoFlagged")}</h3>
+      <ul>
+        {secondaryFlags.map((flag) => (
+          <li key={flag.flag}>
+            <button
+              type="button"
+              className={css.secondaryFlagButton}
+              onClick={() => {
+                onSelect(selectedEntry.id, flag.flag);
+              }}
+            >
+              {headline(flag.flag, flag.count)}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+
+  const actionsForPhone =
+    selectedEntry && activeFlag
+      ? problemActions(activeFlag.flag, selectedEntry, true)
+      : null;
   const detail =
     selectedEntry && activeFlag ? (
       <div className={css.detail}>
@@ -587,40 +616,38 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
               : undefined
           }
         >
-          <Menu presentation={phone ? "sheet" : "auto"}>
-            <MenuTrigger
-              render={
-                <IconButton
-                  className={css.coverIcon}
-                  size={phone ? "touch" : "page-action"}
-                  icon={Ellipsis}
-                  label={t("web.library.health.moreForEntry", {
-                    name: iso(selectedEntry.name),
-                  })}
-                />
-              }
-            />
-            <MenuContent>
-              {openedEntry && (
-                <>
-                  <MenuItem
-                    onSelect={() => {
-                      onOpenEntry(openedEntry);
-                    }}
-                  >
-                    {t("web.library.health.openEntry")}
-                  </MenuItem>
-                  <MenuItem
-                    onSelect={() => {
-                      void copyLink(openedEntry.href);
-                    }}
-                  >
-                    {t("web.library.health.copyLink")}
-                  </MenuItem>
-                </>
-              )}
-            </MenuContent>
-          </Menu>
+          {openedEntry && (
+            <Menu presentation={phone ? "sheet" : "auto"}>
+              <MenuTrigger
+                render={
+                  <IconButton
+                    className={css.coverIcon}
+                    size={phone ? "touch" : "page-action"}
+                    icon={Ellipsis}
+                    label={t("web.library.health.moreForEntry", {
+                      name: iso(selectedEntry.name),
+                    })}
+                  />
+                }
+              />
+              <MenuContent>
+                <MenuItem
+                  onSelect={() => {
+                    onOpenEntry(openedEntry);
+                  }}
+                >
+                  {t("web.library.health.openEntry")}
+                </MenuItem>
+                <MenuItem
+                  onSelect={() => {
+                    void copyLink(openedEntry.href);
+                  }}
+                >
+                  {t("web.library.health.copyLink")}
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          )}
         </Cover>
         <div ref={paperRef} className={css.paper}>
           <div className={css.paperGrid}>
@@ -638,7 +665,15 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                 />
               )}
               <section className={css.problemBand}>
-                <div className={css.problemHead}>
+                <div
+                  className={css.problemHead}
+                  data-has-list={
+                    activeFlag.flag === "broken_link" &&
+                    brokenTargets.length > 0
+                      ? ""
+                      : undefined
+                  }
+                >
                   <h2>{headline(activeFlag.flag, activeFlag.count)}</h2>
                   {!phone && (
                     <div className={css.problemActions}>
@@ -657,8 +692,11 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                 {activeFlag.flag === "broken_link" &&
                   brokenTargets.length > 0 && (
                     <ul className={css.brokenList}>
-                      {brokenTargets.map((label) => (
-                        <li key={label} className={css.brokenRow}>
+                      {brokenTargets.map((label, index) => (
+                        <li
+                          key={`${label}:${String(index)}`}
+                          className={css.brokenRow}
+                        >
                           <Icon icon={Unlink} />
                           <span>
                             <bdi>{label}</bdi>
@@ -684,92 +722,94 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                   )}
                 </div>
               )}
-              <div className={css.entryBody}>
-                {openedLoading ? (
-                  <p className={css.quietNote}>
-                    {t("web.library.health.loadingEntry")}
-                  </p>
-                ) : openedEntry && openedEntry.id === selectedEntry.id ? (
-                  <MarkdownView
-                    markdown={openedEntry.body}
-                    entries={entryLinks}
-                  />
-                ) : null}
-              </div>
+              {openedEntry && openedEntry.id === selectedEntry.id && (
+                <MarkdownView
+                  className={css.prose}
+                  markdown={openedEntry.body}
+                  entries={entryLinks}
+                />
+              )}
+              {!phone && (
+                <div className={css.narrowFooter}>
+                  {secondaryFlagList}
+                  <details className={css.detailsFold}>
+                    <summary>{t("web.library.history.details")}</summary>
+                    {metaFields}
+                  </details>
+                </div>
+              )}
             </div>
-            <aside className={css.sideColumn}>
-              <dl className={css.metaList}>
-                {openedEntry?.folderName && (
-                  <div className={css.metaRow}>
-                    <dt>{t("web.library.health.metaFolder")}</dt>
-                    <dd>
-                      <bdi>{openedEntry.folderName}</bdi>
-                    </dd>
-                  </div>
+            {!phone && (
+              <aside className={css.sideColumn}>
+                {metaFields}
+                {openedEntry && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      onOpenEntry(openedEntry);
+                    }}
+                  >
+                    {t("web.library.health.openEntry")}
+                  </Button>
                 )}
-                <div className={css.metaRow}>
-                  <dt>{t("web.library.health.metaVersion")}</dt>
-                  <dd>
-                    {t("web.library.health.versionNumber", {
-                      version: selectedEntry.version,
-                    })}
-                  </dd>
-                </div>
-                {selectedEntry.review_date && (
-                  <div className={css.metaRow}>
-                    <dt>{t("web.library.health.metaReviewDate")}</dt>
-                    <dd>{displayDate(locale, selectedEntry.review_date)}</dd>
-                  </div>
-                )}
-              </dl>
-              {openedEntry && !phone && (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => {
-                    onOpenEntry(openedEntry);
-                  }}
-                >
-                  {t("web.library.health.openEntry")}
-                </Button>
-              )}
-              {secondaryFlags.length > 0 && (
-                <div className={css.secondaryFlags}>
-                  <h3>{t("web.library.health.alsoFlagged")}</h3>
-                  <ul>
-                    {secondaryFlags.map((flag) => (
-                      <li key={flag.flag}>
-                        <button
-                          type="button"
-                          className={css.secondaryFlagButton}
-                          onClick={() => {
-                            onSelect(selectedEntry.id, flag.flag);
-                          }}
-                        >
-                          {headline(flag.flag, flag.count)}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </aside>
+                {secondaryFlagList}
+              </aside>
+            )}
           </div>
         </div>
-        {phone && (
-          <div className={css.phoneActions}>
-            {problemActions(activeFlag.flag, selectedEntry, true)}
-          </div>
+        {phone && actionsForPhone && (
+          <PhoneWorkspaceFooter>
+            <div
+              className={css.phoneDock}
+              role="group"
+              aria-label={t("web.library.health.title")}
+            >
+              <Dock>
+                <div className={css.phoneDockActions}>{actionsForPhone}</div>
+              </Dock>
+            </div>
+          </PhoneWorkspaceFooter>
         )}
       </div>
     ) : (
       <div className={css.choosePrompt}>
-        <p>{t("web.library.health.chooseEntry")}</p>
+        <p>
+          {t(
+            groups.length === 0 && hasMore
+              ? "web.library.health.showMore"
+              : "web.library.health.chooseEntry",
+          )}
+        </p>
       </div>
     );
 
   const showPhoneDetail =
     phone && Boolean(selected && selectedEntry) && !selecting;
+  const notices = (
+    <>
+      <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
+      {spaceBanner}
+      {readOnlyReason && !isSpaceEmpty && (
+        <Notice role="status" tone="stale">
+          {readOnlyReason}
+        </Notice>
+      )}
+      <FrameOfflineNotice />
+      {loadError && (
+        <Notice
+          tone="danger"
+          action={
+            onRetry
+              ? { label: t("web.library.health.retry"), onClick: onRetry }
+              : undefined
+          }
+        >
+          {loadError}
+        </Notice>
+      )}
+    </>
+  );
 
   return (
     <article
@@ -777,6 +817,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
       data-health-view=""
       data-page-column="library"
       data-phone={phone || undefined}
+      data-phone-header={phone && !isSpaceEmpty ? "" : undefined}
       data-detail={showPhoneDetail || undefined}
     >
       {!phone && (
@@ -786,7 +827,16 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
       )}
       {notices}
       {isSpaceEmpty ? (
-        emptyState
+        <div className={css.emptyState}>
+          <PageListState
+            title={t("web.library.health.noneNeedCare")}
+            line={t("web.library.health.noneNeedCareLine")}
+            action={{
+              label: t("web.library.health.backToKnowledge"),
+              onClick: onBack,
+            }}
+          />
+        </div>
       ) : showPhoneDetail ? (
         detail
       ) : phone ? (
@@ -858,17 +908,13 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
           <div ref={columnRef} className={css.column}>
             <div className={css.columnHead}>
               <h2>{t("web.library.health.title")}</h2>
-              <div className={css.columnTools}>
-                {selecting ? (
-                  checked.length === 0 ? (
+              {selecting
+                ? checked.length === 0 && (
                     <Button variant="ghost" size="sm" onClick={exitSelection}>
                       {t("web.library.health.cancel")}
                     </Button>
-                  ) : null
-                ) : (
-                  columnMenu(false)
-                )}
-              </div>
+                  )
+                : columnMenu(false)}
             </div>
             {filterLine}
             {!isFilteredEmpty && listGroups}

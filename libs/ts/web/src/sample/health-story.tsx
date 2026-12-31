@@ -277,9 +277,13 @@ export function HealthStoryView({
         .map((level) => level.name)
         .join(" / ")
     : "";
+  const brokenFlagCount =
+    selectedItem?.flags.find((f) => f.flag === "broken_link")?.count ?? 0;
   const brokenBody =
-    selectedItem?.flags.some((f) => f.flag === "broken_link") && entryRecord
-      ? `${entryRecord.summary}\n\nSee [Press list 2025](entry:launch/press-list-2025) and [Studio photos](entry:brand/studio-photos).`
+    brokenFlagCount > 0 && entryRecord
+      ? brokenFlagCount === 1
+        ? `${entryRecord.summary}\n\nSee [Launch timeline draft](entry:launch/timeline-draft).`
+        : `${entryRecord.summary}\n\nSee [Press list 2025](entry:launch/press-list-2025) and [Studio photos](entry:brand/studio-photos).`
       : (entryRecord?.body ?? "");
   const openedEntry: HealthSelectedEntry | undefined = selectedItem
     ? {

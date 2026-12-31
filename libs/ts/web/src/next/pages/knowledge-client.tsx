@@ -928,6 +928,10 @@ function KnowledgeWorkspace({
   }
 
   const autoEditedRef = useRef(false);
+  const openEditRef = useRef(openEditEditor);
+  useEffect(() => {
+    openEditRef.current = openEditEditor;
+  });
   useEffect(() => {
     if (
       !startEditing ||
@@ -940,7 +944,7 @@ function KnowledgeWorkspace({
     )
       return;
     autoEditedRef.current = true;
-    openEditEditor();
+    openEditRef.current();
     const url = new URL(window.location.href);
     if (url.searchParams.has("edit")) {
       url.searchParams.delete("edit");
@@ -950,7 +954,7 @@ function KnowledgeWorkspace({
         url.pathname + url.search + url.hash,
       );
     }
-  });
+  }, [canEditHere, editor, resolved, startEditing]);
 
   function idempotencyKeyFor(marker: string, part = "key"): string {
     if (attemptRef.current?.marker !== marker) {

@@ -162,7 +162,15 @@ function shortLinkToken(raw: string, webBase: string): string | undefined {
     return undefined;
   }
   if (parsed.origin !== base.origin) return undefined;
-  const segments = parsed.pathname.split("/").filter(Boolean);
+  const baseSegments = base.pathname.split("/").filter(Boolean);
+  const fullSegments = parsed.pathname.split("/").filter(Boolean);
+  if (
+    fullSegments.length < baseSegments.length ||
+    baseSegments.some((segment, index) => fullSegments[index] !== segment)
+  ) {
+    return undefined;
+  }
+  const segments = fullSegments.slice(baseSegments.length);
   if (segments.length === 2 && segments[0] === "k" && segments[1]) {
     return segments[1];
   }
@@ -249,10 +257,6 @@ export function resolveBrokenTargets(
   }
 
   if (candidates.length > serverBrokenCount) {
-    const entryOnly = candidates.filter(({ isShort }) => !isShort);
-    if (entryOnly.length <= serverBrokenCount) {
-      return entryOnly.map(({ label }) => label);
-    }
     return [];
   }
   return candidates.map(({ label }) => label);

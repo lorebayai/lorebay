@@ -18,8 +18,6 @@ const fiveGroupFlagSet = new Set<string>([
   "unused",
 ]);
 
-const maxForwardPages = 10;
-
 export type KnowledgeHealthSummary = {
   show: boolean;
   count?: number;
@@ -131,15 +129,16 @@ export async function readHealthPageSkippingWaitingOnly({
 
   const collected = fiveGroupItems(first.items);
   let nextCursor = first.next_cursor;
-  let pagesRead = 1;
+  const seenCursors = new Set<string>(cursor ? [cursor] : []);
 
   while (
     nextCursor !== null &&
-    pagesRead < maxForwardPages &&
+    !seenCursors.has(nextCursor) &&
     (collected.length === 0 ||
       (targetEntryId !== undefined &&
         !collected.some((item) => item.id === targetEntryId)))
   ) {
+    seenCursors.add(nextCursor);
     const next = await call(getKnowledgeHealth, {
       namespace: namespaceId,
       space: spaceId,
@@ -149,7 +148,6 @@ export async function readHealthPageSkippingWaitingOnly({
     });
     collected.push(...fiveGroupItems(next.items));
     nextCursor = next.next_cursor;
-    pagesRead += 1;
   }
 
   return {
