@@ -149,16 +149,14 @@ function DetailsBody({
           <DeliveredActs view={view} />
           <AcceptanceAuthorityNotice view={view} />
           {view.scene.ask &&
-            (view.scene.ask.meanwhile ||
-              view.scene.ask.chatHint ||
-              view.scene.ask.from) && (
+            (view.scene.ask.meanwhile || view.scene.ask.from) && (
               <div className={css.verdictBlock}>
                 {view.scene.ask.meanwhile && (
                   <p className={css.verdictText} dir="auto">
                     {view.scene.ask.meanwhile}
                   </p>
                 )}
-                {view.scene.ask.chatHint && (
+                {view.scene.ask.meanwhile && view.scene.ask.chatHint && (
                   <p className={css.verdictText} dir="auto">
                     {view.scene.ask.chatHint}
                   </p>
@@ -220,7 +218,7 @@ export function DetailsDrawer({
           presentation="record"
           title={t("web.tasks.taskPage.detailsTab")}
           context={view.scene.title}
-          initialFocus={focusStandingNotMe ? () => notMeRef.current : undefined}
+          initialFocus={focusStandingNotMe ? () => notMeRef.current : "content"}
           detail={<DetailsBody view={view} extra={extra} notMeRef={notMeRef} />}
         >
           {null}
