@@ -12,8 +12,8 @@ takes the key in its `upload` address, where the Host's `CallerResolver` answers
 take `RequestSizes` from Core's settings and the ordinary body limit. Share one
 `LargeBodies` in `ProblemSettings` with MCP so the transports use its allowance.
 `comment_routes()` serves people’s comment threads on files, Knowledge proposals,
-and task results. Mount `knowledge_entry_routes()` beside `routes()` for entry
-reads, writes, attachments and comment threads by `K-n` key.
+and task results. Mount `knowledge_entry_routes()` beside `routes()` for
+Knowledge creation, reads, writes, attachments and comment threads by `K-n` key.
 People can read comment threads in archived spaces. Adding, editing, or
 deleting a comment there returns `409 space.archived`.
 `pin_routes()` serves `GET` and `POST .../spaces/{space}/pins`,

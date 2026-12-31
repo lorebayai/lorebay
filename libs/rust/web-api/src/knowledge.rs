@@ -11,7 +11,7 @@ use lorebay_core::{
     KnowledgeEntryState, KnowledgeEntryWrite, KnowledgeErasedVersion, KnowledgeError,
     KnowledgeFilters, KnowledgeListItem, KnowledgeMarkRelayAgent, KnowledgeMarkSummary,
     KnowledgeProposalVendor, KnowledgeProvenance, KnowledgePutBack, KnowledgePutBackChange,
-    KnowledgeRemoval, KnowledgeTarget, KnowledgeVersion, KnowledgeVersionKind,
+    KnowledgeRemoval, KnowledgeTarget, KnowledgeUpload, KnowledgeVersion, KnowledgeVersionKind,
     KnowledgeWriteOutcome, KnowledgeWriter, KnowledgeWriterAgent, LibraryState, NewKnowledgeEntry,
     PersonRequestPerson, SubmittedPersonRequest, VersionedKnowledgeTarget, change_knowledge_entry,
     create_knowledge_entry, delete_knowledge_entry, entry_comment_address, list_knowledge,
@@ -48,7 +48,7 @@ mod attach;
 mod edit_files;
 use attach::AttachRequest;
 pub(crate) use attach::{__path_attach, KnowledgeAttachResponse, attach};
-use edit_files::FileItem;
+use edit_files::{FileItem, NewFileRequest};
 mod erase;
 use erase::EraseKnowledgeRequest;
 pub(crate) use erase::{
@@ -74,6 +74,11 @@ pub(crate) struct CreateRequest {
     name: Option<String>,
     summary: String,
     content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    #[schema(nullable = false)]
+    /// New files to attach; at most 10. The body shares the configured text, comment and inline-file bound.
+    files: Option<Vec<NewFileRequest>>,
 }
 
 #[derive(Clone, Debug, Deserialize, ToSchema, TypedBuilder, Serialize)]
@@ -660,17 +665,17 @@ async fn listed(
     ),
     request_body = CreateRequest,
     responses(
-        (status = 201, body = KnowledgeCreateResponse),
+        (status = 201, description = "The created entry, a Contributor proposal, or the call stores; staged stores remain open until the last report lands the entry or proposal.", body = KnowledgeCreateResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "knowledge.path_taken; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "knowledge.path_taken; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; file.secret_found; file.scan_unfinished; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json",
@@ -683,7 +688,31 @@ pub(crate) async fn create<S: WebApiState>(
     ApiPath(path): ApiPath<SpacePath>,
     key: Option<IdempotencyKey>,
     ApiJson(request): ApiJson<CreateRequest>,
-) -> Result<(StatusCode, Json<KnowledgeCreateResponse>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
+    if request
+        .files
+        .as_ref()
+        .is_some_and(|files| !files.is_empty())
+    {
+        return edit_files::create_with_files(&state, &caller, &path, key, request).await;
+    }
+    create_existing(
+        State(state),
+        NamespaceCaller(caller),
+        ApiPath(path),
+        key,
+        ApiJson(request),
+    )
+    .await
+}
+
+async fn create_existing<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SpacePath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(request): ApiJson<CreateRequest>,
+) -> Result<Response, ApiProblem> {
     let input = NewKnowledgeEntry::try_from(request.clone())?;
     let space = if key.is_some() {
         read_space(state.library(), &caller, &path.space).await?.id
@@ -738,7 +767,7 @@ pub(crate) async fn create<S: WebApiState>(
         KnowledgeOutcome::Direct(entry) => KnowledgeCreateResponse::Entry(Box::new(entry)),
         KnowledgeOutcome::Proposal(batch) => KnowledgeCreateResponse::Proposal(batch),
     };
-    Ok((StatusCode::CREATED, Json(body)))
+    Ok((StatusCode::CREATED, Json(body)).into_response())
 }
 
 #[utoipa::path(
@@ -1279,24 +1308,25 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
                 get(list_rules::<S>).fallback(async |request: Request| {
                     method_refusal(request.uri().path(), request.method(), "GET, HEAD")
                 }),
-            )
-            .route(
-                "/namespaces/{namespace}/spaces/{space}/knowledge",
-                get(list::<S>).post(create::<S>),
             ),
         sizes.knowledge.max(sizes.comment),
     )
 }
 
-/// Entry routes admit Knowledge text, comments and inline files through shared large-body accounting.
+/// Entry routes admit Knowledge listing, creation, entry reads, writes, comments and inline files through shared large-body accounting.
 pub fn knowledge_entry_routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
     let size = sizes.knowledge.max(sizes.comment).max(sizes.file_start);
     apply_limits(
         apply_body_limit(
-            Router::new().route(
-                "/namespaces/{namespace}/spaces/{space}/knowledge/{*rest}",
-                any(dispatch::<S>),
-            ),
+            Router::new()
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/knowledge",
+                    get(list::<S>).post(create::<S>),
+                )
+                .route(
+                    "/namespaces/{namespace}/spaces/{space}/knowledge/{*rest}",
+                    any(dispatch::<S>),
+                ),
             size,
         ),
         RouteLimits::builder().body_limit(size).build(),
@@ -2016,6 +2046,20 @@ async fn resolve_left_operation<S: WebApiState>(
 pub(crate) enum KnowledgeCreateResponse {
     Entry(Box<KnowledgeWriteResponse>),
     Proposal(SubmittedBatchResponse),
+    Stores(edit_files::StoresResponse),
+}
+
+impl TryFrom<KnowledgeUpload> for KnowledgeCreateResponse {
+    type Error = ApiProblem;
+
+    fn try_from(upload: KnowledgeUpload) -> Result<Self, Self::Error> {
+        match upload.outcome {
+            KnowledgeWriteOutcome::Direct(entry) => Ok(Self::Entry(Box::new(entry.try_into()?))),
+            KnowledgeWriteOutcome::Proposed(proposal) => Ok(Self::Proposal(
+                SubmittedBatchResponse::from_submitted(vec![*proposal])?,
+            )),
+        }
+    }
 }
 
 pub(super) enum KnowledgeOutcome<R> {

@@ -26,8 +26,9 @@ use super::agent_files::{
 use super::key::{KeyKind, format_key};
 use super::knowledge::lock_changed_entry;
 use super::knowledge::{
-    DirectChange, SpaceWriteLock, apply_direct_change, check_version, knowledge_write_entry,
-    latest, named_entry, resolved_display_name,
+    DirectChange, SpaceWriteLock, apply_direct_change, check_version, finish_direct_create,
+    knowledge_write_entry, knowledge_write_space_with_lock, latest, named_entry,
+    resolved_display_name,
 };
 use super::knowledge_file_calls::{
     call_changes, call_operation, call_removed, call_stores, is_staged, lock_call_rows, stage_store,
@@ -35,13 +36,14 @@ use super::knowledge_file_calls::{
 use super::knowledge_input::KnowledgeFileChanges;
 use super::knowledge_rules::check_rules_limit;
 use super::people::people_with_former;
-use super::person_requests::{replay_knowledge_submission, submit_in_space};
+use super::person_requests::{replay_knowledge_submission, submit_in_space, submit_staged_create};
 use super::short_links::{LinkKind, short_link};
 use super::space_access::SpaceAccessError;
 use super::space_files::{
     AttachmentEntry, AttachmentKind, AttachmentProposal, FileAttachment, FileVisibility,
 };
-use super::stored::require_stored_id;
+use super::stored::{require_stored_id, stored_time};
+use super::time::now_millis;
 use crate::entity::space_agent_file::Column as FileColumn;
 use crate::entity::space_pin::Column as PinColumn;
 use crate::entity::{
@@ -244,7 +246,11 @@ pub(super) async fn complete_knowledge_file(
         return Ok(Ok(done));
     }
     part_open(&row, received(&row)?)?;
-    let base = attachment_base(&row)?;
+    let base = if call_operation(&row) == WriteOperation::CreateKnowledgeEntry {
+        None
+    } else {
+        Some(attachment_base(&row)?)
+    };
     if let Err(error) = check_call_landing(write, &entry, &row, base).await {
         return refuse_knowledge_store(write, caller, (&row, fence), error).await;
     }
@@ -311,6 +317,23 @@ async fn knowledge_report_access(
             .to_string(),
     )?;
     let space = row.space_id.to_string();
+    if call_operation(row) == WriteOperation::CreateKnowledgeEntry {
+        return knowledge_write_space_with_lock(
+            write,
+            caller,
+            &space,
+            SpaceWriteLock::Share,
+            async |transaction, id, _| {
+                KnowledgeRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .target(id, &target, true)
+                    .await?
+                    .ok_or(KnowledgeError::NotFound)
+            },
+        )
+        .await;
+    }
     match call_changes(row)? {
         Some(changes) => lock_changed_entry(write, caller, &space, &target, &changes).await,
         None => knowledge_write_entry(write, caller, &space, &target, SpaceWriteLock::Share).await,
@@ -341,8 +364,15 @@ async fn check_call_landing(
     write: &Write<'_>,
     entry: &entry::Model,
     row: &stored::Model,
-    base: i64,
+    base: Option<i64>,
 ) -> Result<(), KnowledgeError> {
+    let Some(base) = base else {
+        if entry.latest_version.is_some() || entry.deleted_at.is_none() || entry.path_key.is_none()
+        {
+            return Err(KnowledgeError::NotFound);
+        }
+        return Ok(());
+    };
     check_version(entry, base)?;
     if let Some(changes) = call_changes(row)?
         && let Some(content) = changes.content
@@ -443,13 +473,50 @@ async fn lock_knowledge_upload(
 async fn land_knowledge_file(
     write: &mut Write<'_>,
     caller: &Caller,
-    (role, entry, base): (SpaceRole, entry::Model, i64),
+    (role, entry, base): (SpaceRole, entry::Model, Option<i64>),
     (file, row): (file::Model, stored::Model),
 ) -> Result<KnowledgeUpload, CompleteUploadError> {
     let operation = call_operation(&row);
     let (changes, stores) = landing_changes(write.transaction(), &file, &row).await?;
     let removed = call_removed(&row)?;
-    let outcome = if role == SpaceRole::Contributor {
+    if operation == WriteOperation::CreateKnowledgeEntry {
+        return land_knowledge_create(
+            write,
+            caller,
+            (role, entry, changes),
+            (&row, &stores, &removed),
+        )
+        .await;
+    }
+    let base = base.ok_or(AgentFileError::StoreEnded)?;
+    let outcome = land_knowledge_change(
+        write,
+        caller,
+        (operation, role, entry, base),
+        (changes, &row, &stores, &removed),
+    )
+    .await?;
+    if stores.is_empty() {
+        let file = file_parent(write.transaction(), (file.tenant_id, file.id), None).await?;
+        create_file_jobs(write, &file, &row).await?;
+        return Ok(KnowledgeUpload {
+            file: Some(proposal_file(write.state().settings(), &file)),
+            outcome,
+        });
+    }
+    Ok(KnowledgeUpload {
+        file: None,
+        outcome,
+    })
+}
+
+async fn land_knowledge_change(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (operation, role, entry, base): (WriteOperation, SpaceRole, entry::Model, i64),
+    (changes, row, stores, removed): (KnowledgeChanges, &stored::Model, &[Uuid], &[String]),
+) -> Result<KnowledgeWriteOutcome<KnowledgeEntryWrite>, CompleteUploadError> {
+    if role == SpaceRole::Contributor {
         let target =
             KnowledgeTarget::from_reference(entry.id.to_string()).map_err(KnowledgeError::from)?;
         let target = VersionedKnowledgeTarget::new(target, base).map_err(KnowledgeError::from)?;
@@ -465,35 +532,85 @@ async fn land_knowledge_file(
             },
         )
         .await?;
-        set_landed_attach_call(write.transaction(), &row, (base, &stores, &removed), None).await?;
-        submitted.removed = removed;
-        KnowledgeWriteOutcome::Proposed(Box::new(submitted))
-    } else {
-        let published = publish_attachment(
-            write,
-            caller,
-            (entry, changes),
-            &row,
-            (base, &stores, &removed),
+        set_landed_attach_call(
+            write.transaction(),
+            row,
+            (Some(base), stores, removed),
+            None,
         )
         .await?;
+        submitted.removed = removed.to_vec();
+        return Ok(KnowledgeWriteOutcome::Proposed(Box::new(submitted)));
+    }
+    let published = publish_attachment(
+        write,
+        caller,
+        (entry, changes),
+        row,
+        (Some(base), stores, removed),
+    )
+    .await?;
+    Ok(KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
+        entry: published,
+        removed: removed.to_vec(),
+    }))
+}
+
+async fn land_knowledge_create(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    (role, entry, changes): (SpaceRole, entry::Model, KnowledgeChanges),
+    (row, stores, removed): (&stored::Model, &[Uuid], &[String]),
+) -> Result<KnowledgeUpload, CompleteUploadError> {
+    let outcome = if role == SpaceRole::Contributor {
+        let mut submitted = submit_staged_create(
+            write,
+            caller,
+            WriteOperation::CreateKnowledgeEntry,
+            &entry.space_id.to_string(),
+            (entry, changes),
+        )
+        .await?;
+        set_landed_attach_call(write.transaction(), row, (None, stores, removed), None).await?;
+        submitted.removed = removed.to_vec();
+        KnowledgeWriteOutcome::Proposed(Box::new(submitted))
+    } else {
+        let published = publish_staged_create(write, caller, entry, changes).await?;
+        set_landed_attach_call(write.transaction(), row, (None, stores, removed), Some(1)).await?;
         KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
             entry: published,
-            removed,
+            removed: removed.to_vec(),
         })
     };
-    if stores.is_empty() {
-        let file = file_parent(write.transaction(), (file.tenant_id, file.id), None).await?;
-        create_file_jobs(write, &file, &row).await?;
-        return Ok(KnowledgeUpload {
-            file: Some(proposal_file(write.state().settings(), &file)),
-            outcome,
-        });
-    }
     Ok(KnowledgeUpload {
         file: None,
         outcome,
     })
+}
+
+async fn publish_staged_create(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+    changes: KnowledgeChanges,
+) -> Result<KnowledgeEntry, CompleteUploadError> {
+    let summary = changes
+        .summary
+        .ok_or_else(|| anyhow::anyhow!("Create call has no summary"))?;
+    let content = changes
+        .content
+        .ok_or_else(|| anyhow::anyhow!("Create call has no content"))?;
+    publish_entry_files(write, &entry, &changes.files.attach).await?;
+    let mut model = entry.into_active_model();
+    model.latest_version = Set(Some(1));
+    model.deleted_at = Set(None);
+    model.updated_at = Set(stored_time(now_millis()?)?);
+    let entry = KnowledgeRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(model)
+        .await?;
+    Ok(finish_direct_create(write, caller, entry, summary, content).await?)
 }
 
 async fn landing_changes(
@@ -533,7 +650,7 @@ async fn publish_attachment(
     caller: &Caller,
     (entry, changes): (entry::Model, KnowledgeChanges),
     row: &stored::Model,
-    call: (i64, &[Uuid], &[String]),
+    call: (Option<i64>, &[Uuid], &[String]),
 ) -> Result<KnowledgeEntry, CompleteUploadError> {
     let change = DirectChange::builder()
         .operation(call_operation(row))
@@ -549,7 +666,7 @@ async fn publish_attachment(
 async fn set_landed_attach_call(
     tx: &DatabaseTransaction,
     row: &stored::Model,
-    (base, stores, removed): (i64, &[Uuid], &[String]),
+    (base, stores, removed): (Option<i64>, &[Uuid], &[String]),
     created_version: Option<i64>,
 ) -> Result<(), AgentFileError> {
     if stores.is_empty() {
@@ -567,14 +684,17 @@ async fn set_landed_attach_call(
     }
     let operation = match call_operation(row) {
         WriteOperation::ChangeKnowledgeEntry => "change_knowledge_entry",
+        WriteOperation::CreateKnowledgeEntry => "create_knowledge_entry",
         _ => "attach_knowledge",
     };
     let mut call = json!({
         "operation": operation,
-        "version": base,
         "stores": stores,
         "removed": removed,
     });
+    if let Some(base) = base {
+        call["version"] = json!(base);
+    }
     if let Some(version) = created_version {
         call["created_version"] = json!(version);
     }
