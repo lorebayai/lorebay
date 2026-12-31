@@ -298,6 +298,7 @@
     "details": "Details",
     "noPreview": "No preview for this kind of file.",
     "storedBy": "Stored by",
+    "storedFor": "for <v>{sponsor}</v>, {date}",
     "secretCheck": "Secret check",
     "checked": "Checked for secrets",
     "newerVersion": "A newer version is available",

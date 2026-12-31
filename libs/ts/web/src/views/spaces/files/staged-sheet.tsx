@@ -126,6 +126,7 @@ export function StagedSheet({
   return (
     <article
       className={css.page}
+      data-staged-sheet=""
       data-panel={panel || undefined}
       data-phone={phone || undefined}
       data-phone-bleed={phone && !panel ? "" : undefined}
@@ -187,10 +188,16 @@ export function StagedSheet({
                 </Disclosure>
               )}
               {!phone && (secondary || primary) && (
-                <div className={css.actions}>
-                  {secondary}
-                  {primary}
-                </div>
+                <>
+                  <div className={css.actions}>
+                    {secondary}
+                    {primary}
+                  </div>
+                  <div className={css.stackedActions}>
+                    {primary}
+                    {secondary}
+                  </div>
+                </>
               )}
             </>
           )}

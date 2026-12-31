@@ -8,10 +8,8 @@
 }
 
 .page:not([data-panel], [data-phone]) {
-  margin: calc(-1 * var(--shell-inset-top, 0px))
-    calc(-1 * var(--shell-inset-right, 0px))
-    calc(-1 * var(--shell-inset-bottom, 0px))
-    calc(-1 * var(--shell-inset-left, 0px));
+  margin: calc(-1 * var(--shell-inset-top)) calc(-1 * var(--shell-inset-right))
+    calc(-1 * var(--shell-inset-bottom)) calc(-1 * var(--shell-inset-left));
 }
 
 .bar,
@@ -83,12 +81,20 @@
   font: var(--type-body-sm);
 }
 
+.meta > svg {
+  box-sizing: content-box;
+  padding: var(--space-xs);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+}
+
 .meta > bdi {
   margin-inline-start: auto;
   font: var(--type-mono-sm);
 }
 
 .well {
+  font: var(--type-body-lg);
   padding: var(--space-md);
   border-radius: var(--radius-md);
   background: var(--color-surface-sunken);
@@ -107,6 +113,7 @@
 }
 
 .copy {
+  font: var(--type-body-lg);
   white-space: pre-line;
 }
 
@@ -120,12 +127,24 @@
   );
 }
 
-.facts dd {
+.sheet .facts[data-variant="sheet"] > div {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, auto);
+  column-gap: var(--space-xs);
+  align-items: center;
+}
+
+.facts .byline {
+  justify-content: end;
+}
+
+.sheet .facts[data-variant="sheet"] dd {
   margin-inline-start: auto;
   text-align: end;
 }
 
-.actions {
+.actions,
+.stackedActions {
   position: sticky;
   inset-block-end: 0;
   display: flex;
@@ -139,9 +158,17 @@
   flex: 1 1 12em;
 }
 
+.stackedActions {
+  display: none;
+}
+
 @container staged-sheet (width < 25em) {
   .actions {
-    flex-direction: column-reverse;
+    display: none;
+  }
+
+  .stackedActions {
+    display: grid;
   }
 }
 
@@ -176,6 +203,17 @@
   inline-size: 100%;
 }
 
+.status {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+}
+
+.status svg {
+  flex: none;
+  align-self: center;
+}
+
 .status[data-stale] {
   color: var(--color-on-surface-muted);
 }
@@ -189,6 +227,12 @@
   display: grid;
   justify-items: end;
   gap: var(--space-2xs);
+}
+
+[data-space-dock]:has(> .dock) {
+  padding-inline: 0;
+  border-radius: 0;
+  background: var(--color-surface);
 }
 
 .dock {

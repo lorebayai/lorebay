@@ -279,7 +279,6 @@ function LinkCard({
   const [copyStatus, setCopyStatus] = useState(false);
   const closePanel = useSidePanelClose();
   const reported = record.reporters.some(({ id }) => id === viewerId);
-  const actionSize = phone ? "page-action" : "md";
   const pinMore = phone ? pin : undefined;
   const moreButton = useRef<HTMLButtonElement>(null);
   const withPinOrigin = usePinUndoOrigin(moreButton);
@@ -309,7 +308,7 @@ function LinkCard({
   const open = href && (
     <Button
       key="open"
-      size={actionSize}
+      size="page-action"
       variant="primary"
       data-dialog-submit=""
       trailingIcon={ExternalLink}
@@ -324,7 +323,7 @@ function LinkCard({
   const report = mayReport && !offline && (
     <Button
       key="report"
-      size={actionSize}
+      size="page-action"
       variant="secondary"
       aria-pressed={reported}
       disabled={submission.pending}

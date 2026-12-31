@@ -1724,7 +1724,7 @@ function FileRecordView({
   };
   const downloadButton = opening && onDownload && (
     <Button
-      size={phone ? "page-action" : staged ? "md" : "sm"}
+      size={phone || staged ? "page-action" : "sm"}
       variant={reviewing ? "secondary" : phone ? "primary" : "secondary"}
       leadingIcon={Download}
       onClick={download}
@@ -1734,7 +1734,7 @@ function FileRecordView({
   );
   const primary = opening && (reviewing || onDownload) && (
     <Button
-      size={phone ? "page-action" : staged ? "md" : "sm"}
+      size={phone || staged ? "page-action" : "sm"}
       variant="primary"
       leadingIcon={reviewing ? undefined : Download}
       render={
@@ -2518,7 +2518,7 @@ function FileRecordView({
                 <span className={sheetCss.byline}>
                   <Author actor={copy.author} />
                   {task?.sponsor && !file.attached
-                    ? t.rich("web.files.linkCard.forSponsorOnDate", {
+                    ? t.rich("web.files.stagedSheet.storedFor", {
                         sponsor: personLabel(t, {
                           name: task.sponsor,
                           former: task.sponsorFormer,
