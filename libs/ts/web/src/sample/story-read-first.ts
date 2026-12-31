@@ -1,3 +1,5 @@
+import { expect, waitFor } from "storybook/test";
+
 import { requiredFixture } from "./required-fixture";
 
 export async function readToEnd(view: {
@@ -12,10 +14,10 @@ export async function readToEnd(view: {
     "End of the text",
   );
   marker.scrollIntoView({ block: "center", behavior: "instant" });
-  const giveUp = performance.now() + 2000;
-  while (
-    marker.getAttribute("data-read-state") !== "read" &&
-    performance.now() < giveUp
-  )
-    await new Promise((frame) => requestAnimationFrame(frame));
+  await waitFor(
+    async () => {
+      await expect(marker).toHaveAttribute("data-read-state", "read");
+    },
+    { timeout: 60_000 },
+  );
 }
