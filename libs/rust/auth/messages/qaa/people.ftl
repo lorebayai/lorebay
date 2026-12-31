@@ -27,3 +27,6 @@ control-approval-label-expires = [qaa] Expires
 control-approval-can-read = [qaa] Read
 control-approval-can-read-write = [qaa] Read and write
 control-approval-expires-days = [qaa] { $days } days
+control-approval-step-up-create-token = [qaa] creates the token { $name }
+control-approval-step-up-revoke-token = [qaa] revokes the token { $name }
+control-approval-step-up-revoke-token-unknown = [qaa] revokes a token

@@ -115,10 +115,14 @@ impl ControlOperation for CreateTokenOperation {
         _target: Option<&PersonRequestEntry>,
         arguments: &Value,
     ) -> Option<String> {
-        arguments
-            .get("name")
-            .and_then(Value::as_str)
-            .map(|name| format!("creates the token {name}"))
+        arguments.get("name").and_then(Value::as_str).map(|name| {
+            message!(
+                messages,
+                "control-approval-step-up-create-token",
+                name = MessageValue::Text(name.to_owned())
+            )
+            .english()
+        })
     }
 
     fn asks(
@@ -469,10 +473,15 @@ impl ControlOperation for RevokeTokenOperation {
         target: Option<&PersonRequestEntry>,
         _arguments: &Value,
     ) -> Option<String> {
-        Some(target.map_or_else(
-            || "revokes a token".into(),
-            |entry| format!("revokes the token {}", entry.title),
-        ))
+        Some(match target {
+            Some(entry) => message!(
+                messages,
+                "control-approval-step-up-revoke-token",
+                name = MessageValue::Text(entry.title.clone())
+            )
+            .english(),
+            None => message!(messages, "control-approval-step-up-revoke-token-unknown").english(),
+        })
     }
 
     fn target<'a>(
