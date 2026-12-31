@@ -297,6 +297,36 @@ function requestCompactStatus(
   return item.state || undefined;
 }
 
+function MarkReadButton({
+  item,
+  unread,
+  readPending,
+  mark,
+}: {
+  item: Activity;
+  unread: boolean;
+  readPending: ReadonlySet<string>;
+  mark?: (item: Activity, read: boolean) => void;
+}) {
+  const t = useTranslations();
+  if (!mark || !item.updateId || isOpenRequest(item)) return null;
+  return (
+    <IconButton
+      icon={unread ? MailOpen : BellRing}
+      label={
+        unread
+          ? t("web.catchUp.inbox.markAsRead")
+          : t("web.catchUp.inbox.markAsUnread")
+      }
+      className={css.activityRead}
+      loading={readPending.has(`read:${item.updateId}`)}
+      onClick={() => {
+        mark(item, unread);
+      }}
+    />
+  );
+}
+
 function AllRequestRow({
   item,
   actors,
@@ -308,6 +338,8 @@ function AllRequestRow({
   error,
   takenBack,
   undo,
+  readPending,
+  mark,
   choose,
   href,
   onNavigate,
@@ -324,6 +356,8 @@ function AllRequestRow({
   error?: string;
   takenBack: boolean;
   undo?: () => void;
+  readPending: ReadonlySet<string>;
+  mark?: (item: Activity, read: boolean) => void;
   choose?: (item: Activity, keyboard: boolean) => void;
   href?: string;
   onNavigate?: RouteNavigation["onNavigate"];
@@ -358,7 +392,20 @@ function AllRequestRow({
     item.minutes >= 1440 ? fmt.age(item.minutes, "words") : time.label;
   return (
     <QueueRow
-      render={<li className={css.allRequestRow} />}
+      className={css.allRequestRow}
+      render={({ children, ...row }) => (
+        <li {...row}>
+          {children}
+          {!phone && !undo && (
+            <MarkReadButton
+              item={item}
+              unread={unread}
+              readPending={readPending}
+              mark={mark}
+            />
+          )}
+        </li>
+      )}
       id={item.id}
       allRow
       kind={request.kind}
@@ -457,6 +504,8 @@ export function ActivityRow({
         error={error}
         takenBack={Boolean(takenBack)}
         undo={undo}
+        readPending={readPending}
+        mark={mark}
         choose={choose}
         href={href}
         onNavigate={onNavigate}
@@ -689,19 +738,12 @@ export function ActivityRow({
           {t("web.catchUp.inbox.undo")}
         </Button>
       )}
-      {mark && item.updateId && !isOpenRequest(item) && !undo && (
-        <IconButton
-          icon={unread ? MailOpen : BellRing}
-          label={
-            unread
-              ? t("web.catchUp.inbox.markAsRead")
-              : t("web.catchUp.inbox.markAsUnread")
-          }
-          className={css.activityRead}
-          disabled={readPending.has(`read:${item.updateId}`)}
-          onClick={() => {
-            mark(item, unread);
-          }}
+      {!undo && (
+        <MarkReadButton
+          item={item}
+          unread={unread}
+          readPending={readPending}
+          mark={mark}
         />
       )}
     </li>

@@ -169,9 +169,15 @@
   list-style: none;
 }
 
-.activityList .allRequestRow[data-variant="compact"] > :is(a, button) {
+.activityList .allRequestRow[data-variant="compact"] > [data-all-row] {
   padding-inline: var(--space-sm);
   gap: var(--space-xs);
+}
+
+.activityList
+  .allRequestRow:has(> .activityRead):is(:hover, :focus-within)
+  > [data-all-row] {
+  padding-inline-end: calc(var(--space-control-md) + var(--space-sm));
 }
 
 .activityList
@@ -342,13 +348,16 @@
 }
 
 .activityRow:hover .activityRead,
-.activityRow:focus-within .activityRead {
+.activityRow:focus-within .activityRead,
+.allRequestRow:hover .activityRead,
+.allRequestRow:focus-within .activityRead {
   opacity: 1;
   pointer-events: auto;
 }
 
 .activityRow:has(.activityRead):is(:hover, :focus-within)
-  :is(.activityWhen, .activityEnd) {
+  :is(.activityWhen, .activityEnd),
+.allRequestRow:has(.activityRead):is(:hover, :focus-within) [data-row-end] {
   opacity: 0;
 }
 
@@ -478,6 +487,10 @@
   grid-area: auto;
   translate: 0 -50%;
   background: var(--color-surface-hover);
+}
+
+.activityList .allRequestRow > .activityRead {
+  margin: 0;
 }
 
 .activityChevron {
