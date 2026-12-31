@@ -72,7 +72,7 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
 - A stop is held when a task the session works on has no checkpoint, once per
   task every `agents.advanced.hook.reminder_every` (30 minutes by default).
 - A hook gives Lorebay requests a 5-second budget, within its 10-second limit.
-  After a timeout or failed call it makes no call for
+  After a timeout it makes no call for
   `agents.advanced.hook.pause_after_failure` (60 seconds by default), and the
   agent works on.
 - A `lorebay` command the agent runs in a shell outside `agy`'s sandbox acts as
