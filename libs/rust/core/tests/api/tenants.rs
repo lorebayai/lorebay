@@ -18,22 +18,23 @@ use futures_util::future::{BoxFuture, ready};
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AgentMembershipError, Allowance, AuditLog, CallContext, CallOperation, Caller,
-    CallerError, CallerPolicy, CallerResolver, ConnectStep, CreatedTask, JoinPromptRequest,
-    LibraryState, NewSpace, NewTenant, OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person,
-    PersonAddOffer, PersonAddVia, PersonDetails, PersonError, Preview, Refusal, RefusalKind,
+    CallerError, CallerPolicy, CallerResolver, ConnectStep, CreatedTask, GoalHealthValue,
+    GoalVerdict, JoinPromptRequest, LibraryState, ListedSpace, NewFinding, NewGoalUpdate, NewSpace,
+    NewTenant, OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person, PersonAddOffer,
+    PersonAddVia, PersonDetails, PersonError, Preview, PursuitTarget, Refusal, RefusalKind,
     RemovalConfirmation, Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
-    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError,
-    SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError,
-    TenantInputError, TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteOperation,
-    WriteScope, WriteSubject, active_space_count_in, add_person, add_person_from_setup_link,
-    add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_space,
-    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
-    create_space_as_owner, create_tenant, default_entitlements, delete_tenant,
-    get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
-    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
-    read_namespace, read_role, read_space, release_tenant_slug, remove_person, remove_space_member,
-    resolve_space, restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
-    tenants_without_creator,
+    SpaceChanges, SpaceError, SpaceGoalHealth, SpaceHoldScope, SpaceInputError, SpaceJoinPrompt,
+    SpaceMemberError, SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails,
+    TenantError, TenantInputError, TenantKind, TenantSlug, ToolNaming, Write, WriteAsk,
+    WriteOperation, WriteScope, WriteSubject, active_space_count_in, add_finding, add_goal_update,
+    add_person, add_person_from_setup_link, add_setup_link_spaces_in, add_space_member,
+    archive_space, change_person, change_space, change_space_hold, change_space_role_cap,
+    change_tenant, count_private_spaces, create_space_as_owner, create_tenant,
+    default_entitlements, delete_tenant, get_space_join_prompt_for_tool, list_directory_people,
+    list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename, people_in_tenant,
+    person_by_id, preview_add_member, pursue_goal, read_namespace, read_role, read_space,
+    release_tenant_slug, remove_person, remove_space_member, resolve_space, restore_space,
+    set_goal, tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -51,8 +52,8 @@ use super::agent_file_stores::erase_storage_scope;
 use super::helpers::messages as hold_messages;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, org_member, page,
-    spawn_tenant, wait_for_events, with_postgres, with_sqlite,
+    SPACE, TENANT_ID, TIMEOUT, TestCallerResolver, change_space_member_role, new_space, next_pid,
+    org_member, page, spawn_tenant, wait_for_events, with_postgres, with_sqlite,
 };
 use super::person_requests::archive_requests;
 use super::space_hold::hold_for_review;
@@ -3470,4 +3471,108 @@ async fn unsupported_latest_tool(fixture: &Fixture) -> anyhow::Result<()> {
         "{read:?}"
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn list_spaces_reports_last_change_at_and_readable_goal_health_for_members() {
+    with_postgres(async |fixture| check_space_list_facts(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_space_list_facts(fixture).await.unwrap()).await;
+}
+
+async fn check_space_list_facts(fixture: &Fixture) -> anyhow::Result<()> {
+    use super::declined_duplicates::RefuseReadTarget;
+
+    fixture.space().await;
+    let resolver = TestCallerResolver::default();
+    let (bob, _) = org_member(&fixture.state, &resolver, &fixture.person, "bob", &[]).await;
+    let open = NewSpace::new("Open board".into(), Some("open-only".into()))?
+        .with_visibility(SpaceVisibility::Open);
+    create_space_as_owner(&fixture.state, &bob, open).await?;
+
+    let before = list_spaces(&fixture.state, &fixture.person, page(), None).await?;
+    let ListedSpace::Member(member) = &before.items[0] else {
+        anyhow::bail!("expected member space first");
+    };
+    assert_eq!(member.last_change_at, Some(None));
+    assert_eq!(member.goal_health, Some(SpaceGoalHealth::default()));
+    let ListedSpace::Open(open) = &before.items[1] else {
+        anyhow::bail!("expected open space second");
+    };
+    let open_json = serde_json::to_value(open)?;
+    assert!(open_json.get("last_change_at").is_none());
+    assert!(open_json.get("goal_health").is_none());
+
+    let hidden = seed_goal_health(fixture).await?;
+    super::catch_up::index_goal_events(fixture, "finding.added", 2).await;
+
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_goal",
+            target: hidden,
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    let after = list_spaces(&state, &fixture.person, page(), None).await?;
+    let ListedSpace::Member(member) = &after.items[0] else {
+        anyhow::bail!("expected member space");
+    };
+    assert!(matches!(member.last_change_at, Some(Some(_))));
+    assert_eq!(
+        member.goal_health,
+        Some(
+            SpaceGoalHealth::builder()
+                .off_track(1_u64)
+                .at_risk(1_u64)
+                .build()
+        )
+    );
+    Ok(())
+}
+
+async fn seed_goal_health(fixture: &Fixture) -> anyhow::Result<String> {
+    fn at(key: &str) -> PursuitTarget<'_> {
+        PursuitTarget {
+            path_space: Some(SPACE),
+            goal_id: key,
+        }
+    }
+    for _ in 0..3 {
+        let goal = fixture
+            .state
+            .run_write(async |w| set_goal(w, &fixture.person, SPACE, super::goals::input()).await)
+            .await?;
+        fixture
+            .state
+            .run_write(async |w| pursue_goal(w, &fixture.agent, at(&goal.key)).await)
+            .await?;
+    }
+    let fail = NewFinding {
+        verdict: Some(GoalVerdict::Fail),
+        wording_version: Some(1),
+        evidence: Some("https://ci.example.com/run/1".into()),
+        ..Default::default()
+    };
+    for key in ["G-1", "G-3"] {
+        fixture
+            .state
+            .run_write(async |w| add_finding(w, &fixture.agent, at(key), "C-1", fail.clone()).await)
+            .await?;
+    }
+    let update = NewGoalUpdate {
+        headline: Some("Slow review".into()),
+        health: Some(GoalHealthValue::AtRisk),
+        ..Default::default()
+    };
+    fixture
+        .state
+        .run_write(async |w| add_goal_update(w, &fixture.agent, at("G-2"), update).await)
+        .await?;
+    Ok(
+        lorebay_core::get_goal(&fixture.state, &fixture.person, SPACE, "G-3", None)
+            .await?
+            .goal
+            .id
+            .to_string(),
+    )
 }

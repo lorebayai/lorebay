@@ -1335,6 +1335,14 @@ pub struct GoalSummary {
     pub health: GoalHealth,
     /// Independent passing checks out of the total, such as Checks 0 of 3.
     pub checks_passed: String,
+    #[serde(skip)]
+    #[schema(ignore)]
+    #[builder(default = 0)]
+    pub checks_passed_count: usize,
+    #[serde(skip)]
+    #[schema(ignore)]
+    #[builder(default = 0)]
+    pub checks_total_count: usize,
     /// Reported spending against the goal's budget.
     pub spend: GoalSpend,
     /// Period results and pace for a standing goal; null on finite goals.
