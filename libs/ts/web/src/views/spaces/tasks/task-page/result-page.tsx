@@ -645,6 +645,7 @@ export function ResultPage({
     view.commentJump > initialCommentJump;
   const clipPhone =
     view.phone && waitingReview && !phoneExpanded && !revealedByRequest;
+  const headlineText = view.scene.headline || view.scene.title;
   useLayoutEffect(() => {
     const box = previewRef.current;
     if (!clipPhone || !box) {
@@ -666,7 +667,13 @@ export function ResultPage({
     return () => {
       observer.disconnect();
     };
-  }, [clipPhone, view.version, view.resultFile, view.previewFile]);
+  }, [
+    clipPhone,
+    headlineText,
+    view.version,
+    view.resultFile,
+    view.previewFile,
+  ]);
   const summaryTab = hasBody && found.length > 0;
   const items = summaryTab
     ? [
@@ -801,7 +808,7 @@ export function ResultPage({
         subtitle={view.scene.spaceName ?? view.scene.space}
       />
       <h2 ref={headlineRef} className={css.phoneReviewHeadline}>
-        {view.scene.headline || view.scene.title}
+        {headlineText}
       </h2>
     </div>
   );
