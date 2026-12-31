@@ -1,30 +1,46 @@
 # Link card
 
-The Link card screen's text wireframes, one state per heading. [Files screens](../overview.md) explains the marks they use.
+The top bar leads back to Files and holds the More menu. The tray centers one
+560px raised sheet. Its contents share the same left and right edges.
+On a phone, the bar takes the title and the sheet repeats it if the bar
+truncates it. The dock above the tabs keeps the open action first, the report
+action second, and See details below both.
 
-## Link card at a version
+## Saved copy
 
-The main view shows the title, "Opens in {source or host}", the access line
-only when restricted beyond the space or organization, "Open", and the quiet
-"Can’t open" or "Withdraw" button. Recorded facts, agent summary, version and
-copy-as-of, status, role, goal, task, versions, and checks sit in the side
-column from 1000px wide or behind a closed "Details" row on narrower screens
-and phones. Pin sits in the overflow menu.
+The source glyph and kind sit across from the full domain. The title precedes
+the saved copy and its date in a sunken well, then the agent's summary with
+its attribution. Audience, live version and status use label and value rows.
+Status exposes its exact time on hover and focus. On desktop, the report
+and open actions fill equal widths.
 
-Stories in Storybook
+## Long saved copy and title
 
-- Link card
-- Link card · phone
-- Pin a link card
-- Pin a link card on a phone
+The copy fades after a few lines. Show all opens it in place, and Show less
+returns to the shorter reading. An overflowing header title is repeated in
+full on the phone sheet.
 
-## Link card, people can't open it
+## See details open
 
-The link card includes the reports that people can’t open it, lets each
-reporter withdraw their report, and adds "Ask {sponsor} for access." when the
-sponsor is still a member.
+The disclosure is closed at first. The task, goal check, role, versions and
+exact times appear as rows when present. A phone has a Details page with its
+own Back control and no action dock.
 
-Stories in Storybook
+## Summary only
 
-- Link reported
-- Link Reported Phone
+The summary and its attribution fill the well, followed by No saved copy.
+
+## Reported by others
+
+A warning with the reporters' faces, dates and person to ask follows the
+title. On a phone it sits above the sheet. The warning takes the place of
+the audience row when it already directs the reader to ask for access.
+
+## Reported by the reader
+
+The warning remains visible and the report action reads I can open it now.
+
+## Nothing recorded
+
+Show the domain, title and Nothing else was recorded. The open action is
+Open link when the source is unknown. Omit empty rows and disclosures.
