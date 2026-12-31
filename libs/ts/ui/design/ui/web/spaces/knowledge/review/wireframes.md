@@ -5,16 +5,16 @@ The Review screen's text wireframes, one state per heading. [Knowledge screens](
 
 ## Review view
 
-The space's open changes grouped by batch or folder. Waiting on you
-comes first, then You can also decide and From you and your agents. The last
-holds every open change the reader or their own agent proposed, a Rule change
-and a change written by hand too, for an owner or admin as well, when it
-isn't waiting on them. Other open changes appear as a count. Opened by its
-address, such a change shows whole to
+The space's open changes inside the raised Knowledge sheet: the 44px
+`Knowledge` spine, the queue column (`To review`, `You can also decide`,
+`From you`, with batch/folder grouping inside the `Display` menu), and the
+opened change under its folder-colored `Cover` head. Other open changes appear
+as plain count lines without arrows. The age summary is one plain sentence.
+Opened by its address, such a change shows whole to
 anyone who can read the space, with no Approve, Decline or Take back: a Viewer
 reads "Viewers can read this proposal.", and a Contributor on a Rule change
-"An owner or admin decides this Rule change." Ages are in words, with a count
-bar on a phone. Opening a row puts its review in the pane.
+"An owner or admin decides this Rule change." Opening a row puts its review in
+the pane. The queue column and review body fade where they scroll.
 
 Stories in Storybook
 
@@ -61,12 +61,13 @@ Stories in Storybook
 
 ## Review, nothing waiting
 
-"Nothing waits on you" shows only when no group has a row. With no open change, Review shows the seal, "Nothing waits on you", one
-line and, on a computer, Back to Knowledge. A phone has Back to Knowledge
-above the title instead.
+"Nothing waits on you" shows only when no group has a row. With no open change,
+Review hides its header and shows the centered seal, "Nothing waits on you",
+one line and "Back to Knowledge" inside the raised sheet. An erased request
+with no recorded decisions also shows the centered state.
 
 ```text
-┌ Review ──────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────┐
 │                         (seal)                           │
 │                  Nothing waits on you                    │
 │  Knowledge changes your agents propose show up here for  │
