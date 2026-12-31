@@ -274,7 +274,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const t = useTranslations();
   const format = useFormats();
   const compact = useAppFrameCompact();
-  const phoneCompact = Boolean(props.phone && compact);
+  const phoneCompact = props.phone && compact;
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
   const lead = props.spaceRole
@@ -743,7 +743,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               ) : (
                 props.counts
               )}
-              {layoutEditorNode ?? editButton}
+              {!props.phone && (layoutEditorNode ?? editButton)}
               {setupMenu}
             </div>
           </div>

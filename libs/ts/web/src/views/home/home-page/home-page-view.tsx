@@ -801,7 +801,7 @@ function HomePageContent({
   const t = useTranslations();
   const format = useFormats();
   const compact = useAppFrameCompact();
-  const phoneHeaderMenu = Boolean(phone && compact);
+  const phoneHeaderMenu = phone && compact;
   const widgetCatalog = catalog(t);
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
