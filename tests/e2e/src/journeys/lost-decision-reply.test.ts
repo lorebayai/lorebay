@@ -106,6 +106,9 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
   await record.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(() => undoChecks).toBe(1);
   await record.getByRole("button", { name: /Write another answer/u }).click();
+  await expect(
+    record.getByText("Your decision was recorded.", { exact: true }),
+  ).toHaveCount(0);
   const draft = "Tag the release after the smoke test passes.";
   const answer = record.getByRole("textbox");
   await answer.fill(draft);

@@ -1033,11 +1033,11 @@ export function HomeClient({
               idempotencyKey,
             }),
           );
-          if (!result && decisions.status(request.id) !== "accepted") {
+          if (!result) {
             reread(["waiting", "agents"]);
             return false;
           }
-          if (result && !result.ok) {
+          if (result !== "accepted" && !result.ok) {
             reread(["waiting", "agents"]);
             throw new SaveRefused(
               result.detail ?? t("web.shell.home.saveError"),

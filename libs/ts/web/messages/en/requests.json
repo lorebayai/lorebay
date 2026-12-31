@@ -1,6 +1,5 @@
 {
   "heldAnswer": {
-    "accepted": "Your decision was recorded.",
     "asking": "Checking whether your decision reached {brand}.",
     "askOffline": "{brand} will check when you reconnect.",
     "notReceived": "Your decision didn’t arrive. Choose again.",

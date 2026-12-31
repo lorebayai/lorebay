@@ -1059,11 +1059,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       pending={view.pendingVerdict}
       readOnly={view.reviewReadOnly}
       error={view.decisionError}
-      decisionStatus={
-        acceptedMessage && view.verdictStatus?.kind === "accepted"
-          ? undefined
-          : view.verdictStatus
-      }
+      decisionStatus={view.verdictStatus}
       phone={view.phone}
       focusedChanges={view.verdictDialog === "changes"}
       onSubmit={view.decide}

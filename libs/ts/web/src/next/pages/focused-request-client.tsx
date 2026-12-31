@@ -196,6 +196,7 @@ export function FocusedRequestClient({
     OptimisticOutcome | undefined
   >();
   const [acceptedSend, setAcceptedSend] = useState<string>();
+  const [recoveredDecision, setRecoveredDecision] = useState<string>();
   const [closedCard, setClosedCard] = useState<
     ClosedQuestion & { id: string }
   >();
@@ -214,6 +215,7 @@ export function FocusedRequestClient({
       setErrorCode(undefined);
       setErrorIntent(undefined);
       setAcceptedSend(undefined);
+      setRecoveredDecision(undefined);
       setClosedCard(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
@@ -230,7 +232,7 @@ export function FocusedRequestClient({
             !optimisticOutcome &&
             !hold &&
             !heldNotes.locked(model.id) &&
-            heldNotes.outcome(model.id)?.kind !== "accepted"))
+            recoveredDecision !== model.id))
       ) {
         setClosedCard(
           closedCardFor(
@@ -359,12 +361,15 @@ export function FocusedRequestClient({
     setError(undefined);
     setErrorCode(undefined);
     setErrorIntent(undefined);
+    setRecoveredDecision(undefined);
     const send = () =>
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
       const result = await heldNotes.run(currentModel.id, idempotencyKey, send);
-      if (!result) {
-        if (heldNotes.status(currentModel.id) === "accepted") {
+      if (!result || result === "accepted") {
+        if (result === "accepted") {
+          if (intent.kind !== "undo") setRecoveredDecision(currentModel.id);
+          if (intent.kind === "decline_knowledge") intent.onRecorded?.();
           if (intent.kind === "text") setAcceptedSend(currentModel.id);
           else if (intent.kind === "undo" || intent.kind === "option")
             setAcceptedSend(undefined);
@@ -557,12 +562,8 @@ export function FocusedRequestClient({
       });
     try {
       const result = await heldNotes.run(currentModel.id, idempotencyKey, send);
-      if (!result) {
-        if (
-          phase === "undo" &&
-          heldNotes.status(currentModel.id) === "accepted"
-        )
-          setNotMeHold(undefined);
+      if (!result || result === "accepted") {
+        if (phase === "undo" && result === "accepted") setNotMeHold(undefined);
         refresh();
         return;
       }
@@ -653,20 +654,23 @@ export function FocusedRequestClient({
     setNotMeDialogOutcome(undefined);
     try {
       const idempotencyKey = newIdempotencyKey();
-      const result = await heldNotes.run(currentModel.id, idempotencyKey, () =>
-        notMeRequestAction({
-          namespace: currentModel.writeTarget.namespace,
-          space,
-          request: currentModel.writeTarget.request,
-          decision: notMePreview.decisionId,
-          phase: "confirm",
-          preview: notMePreview.items,
-          idempotencyKey,
-        }),
+      const result = await heldNotes.run(
+        currentModel.id,
+        idempotencyKey,
+        () =>
+          notMeRequestAction({
+            namespace: currentModel.writeTarget.namespace,
+            space,
+            request: currentModel.writeTarget.request,
+            decision: notMePreview.decisionId,
+            phase: "confirm",
+            preview: notMePreview.items,
+            idempotencyKey,
+          }),
+        `not-me:request:${notMePreview.decisionId}`,
       );
-      if (!result) {
-        if (heldNotes.status(currentModel.id) === "accepted")
-          setNotMePreview(undefined);
+      if (!result || result === "accepted") {
+        if (result === "accepted") setNotMePreview(undefined);
         refresh();
         return;
       }
@@ -761,9 +765,7 @@ export function FocusedRequestClient({
 
   const note = heldNotes.outcome(currentModel.id);
   const locked = heldNotes.locked(currentModel.id);
-  const recovery = note && (note.kind !== "accepted" || !outcome) && (
-    <OutcomeLine outcome={note} />
-  );
+  const recovery = note && <OutcomeLine outcome={note} />;
 
   const renderedError = showClientError(t, error);
   const displayedError =
@@ -892,7 +894,10 @@ export function FocusedRequestClient({
           )}
           phone={phone}
           pending={busy || locked}
-          outcome={note ?? renderedNotMeDialogOutcome}
+          outcome={
+            heldNotes.outcome(`not-me:request:${notMePreview.decisionId}`) ??
+            renderedNotMeDialogOutcome
+          }
           onConfirm={() => {
             void confirmNotMePreview();
           }}

@@ -516,6 +516,7 @@ type Accepted = {
   key: string;
   row: string;
   respond: (receipt: InboxReceipt) => void;
+  onRecovered?: () => void;
   execute?: () => Promise<InboxSubmission>;
   pending: boolean;
   askOnly?: boolean;
@@ -1817,7 +1818,7 @@ export function InboxClient({
           saveResume(sent);
         }
       }
-      const response: InboxSubmission | undefined =
+      const response: InboxSubmission | "accepted" | undefined =
         prepared && !prepared.ok
           ? prepared
           : prepared?.ok && "kind" in prepared.value
@@ -1825,10 +1826,10 @@ export function InboxClient({
             : decision
               ? await heldNotes.run(decisionTargets(intent, row), key, execute)
               : execute && (await networkResult(execute));
-      if (!response) {
+      if (!response || response === "accepted") {
         acceptedWrites.current.delete(accepted);
         finishApprovalResume(key);
-        if (heldNotes.status(row) === "accepted") {
+        if (response === "accepted") {
           if (
             intent.kind === "decision" &&
             !intent.undo &&
@@ -1836,14 +1837,10 @@ export function InboxClient({
               intent.operation === "decline_request")
           )
             answeredHere.current.add(row);
-          setReceipt({
-            row,
-            message: { kind: "key", key: "web.catchUp.inbox.decisionRecorded" },
-            refused: false,
-          });
           setPreview(undefined);
           setGoalConsent(undefined);
           if (intent.kind === "not-me" && intent.proposalId) rerunFocus();
+          accepted.onRecovered?.();
         }
         void refresh(latest.current.filters);
         return false;
@@ -2037,6 +2034,7 @@ export function InboxClient({
     intent: InboxIntent,
     row: string,
     respond: Accepted["respond"],
+    onRecovered?: Accepted["onRecovered"],
   ) {
     if (
       isDecision(intent) &&
@@ -2053,6 +2051,7 @@ export function InboxClient({
       if (same.pending || isDecision(intent) || intent.kind !== "decision")
         return Promise.resolve(false);
       same.respond = respond;
+      same.onRecovered = onRecovered;
       return send(same);
     }
     const rivals = earlier.filter((accepted) =>
@@ -2072,6 +2071,7 @@ export function InboxClient({
       key: newIdempotencyKey(),
       row,
       respond,
+      onRecovered,
       pending: false,
     };
     acceptedWrites.current.add(accepted);
@@ -2356,7 +2356,7 @@ export function InboxClient({
     )
       select({ position: selectedView, source: selected });
     let applied: InboxDecisionResult | undefined;
-    await accept(intent, subject.id, (result) => {
+    const respond = (result: InboxReceipt) => {
       if (result.kind !== "write") return;
       if (
         intent.operation === "answer_request" ||
@@ -2493,9 +2493,8 @@ export function InboxClient({
         } else applied = terminal;
       }
       void refresh(latest.current.filters);
-    });
-    if (!applied && heldNotes.status(subject.id) === "accepted")
-      details?.onRecorded?.();
+    };
+    await accept(intent, subject.id, respond, details?.onRecorded);
     return applied;
   }
 
@@ -3472,11 +3471,7 @@ export function InboxClient({
       markThrough={currentWindow ? newest?.id : undefined}
       errors={shownErrors}
       shortErrors={shortErrors}
-      heldNotes={Object.fromEntries(
-        Object.entries(heldNotes.notes).filter(
-          ([, note]) => note?.kind !== "accepted",
-        ),
-      )}
+      heldNotes={heldNotes.notes}
       lostReplies={heldNotes.lost}
       focusRetry={retryFocus || undefined}
       writeRetries={writeRetries}

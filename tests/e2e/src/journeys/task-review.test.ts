@@ -222,7 +222,7 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
     try {
       await looksGood.press("Enter");
       await expect(
-        bar.getByText("Checking whether your decision reached Lorebay."),
+        bar.getByText(/Checking whether your decision reached/u),
       ).toBeVisible();
       await expect(looksGood).toBeDisabled();
     } finally {

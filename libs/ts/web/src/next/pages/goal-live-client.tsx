@@ -49,6 +49,7 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
   const navigate = useAppNavigate();
   const { goal, requests } = outline.header;
   const decision = useGoalDecision({ ...props, goal }, phone);
+  const decisionStatus = decision.dialog ? undefined : decision.decisionStatus;
   const canConfirm =
     decision.canAct && decision.currentHasWait && goalCanConfirm(goal);
   const scene = projectGoalLive(
@@ -184,14 +185,14 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
             : undefined
         }
         spaceBanner={
-          <>
-            {!decision.dialog && (
-              <OutcomeLine outcome={decision.decisionStatus} />
-            )}
-            {decision.notice && (
-              <Notice role="status">{decision.notice}</Notice>
-            )}
-          </>
+          (decisionStatus || decision.notice) && (
+            <>
+              <OutcomeLine outcome={decisionStatus} />
+              {decision.notice && (
+                <Notice role="status">{decision.notice}</Notice>
+              )}
+            </>
+          )
         }
       />
       {decision.decisionDialog}

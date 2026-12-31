@@ -138,12 +138,12 @@ export function useTaskReview(
 
   const verdictPendingRef = useRef(false);
   const [verdictPending, setVerdictPending] = useState(false);
-  const [decidedNow, setDecidedNow] = useState(false);
+  const [decidedVersion, setDecidedVersion] = useState<number>();
   const { verdictState, setVerdictState } = callbacks;
   if (trackedTask !== source.task) {
     setTrackedTask(source.task);
     if (checkRecovery !== undefined) setCheckRecovery(undefined);
-    if (decidedNow) setDecidedNow(false);
+    if (decidedVersion !== undefined) setDecidedVersion(undefined);
     if (verdictState !== undefined) setVerdictState(undefined);
   } else if (
     verdictState?.conflict?.kind === "version_changed" &&
@@ -153,6 +153,7 @@ export function useTaskReview(
     setVerdictState(undefined);
   }
   const decisions = useDecisionOutcomes(source.namespace);
+  const verdictId = `verdict:${source.task}`;
 
   async function onTest(
     item: string,
@@ -338,7 +339,7 @@ export function useTaskReview(
 
     verdictPendingRef.current = true;
     setVerdictPending(true);
-    setDecidedNow(false);
+    setDecidedVersion(undefined);
     setVerdictState((prior) =>
       prior?.conflict &&
       prior.taskId === callTask &&
@@ -353,24 +354,27 @@ export function useTaskReview(
     );
 
     try {
-      const decisionId = `verdict:${callTask}`;
-      const answer = await decisions.run(decisionId, key, () =>
-        decideTaskResultAction({
-          namespace: source.namespace,
-          space: source.space,
-          task: callTask,
-          version: submittedVersion,
-          reviewRevision: revision,
-          idempotencyKey: key,
-          ...payload,
-        }),
+      const answer = await decisions.run(
+        verdictId,
+        key,
+        () =>
+          decideTaskResultAction({
+            namespace: source.namespace,
+            space: source.space,
+            task: callTask,
+            version: submittedVersion,
+            reviewRevision: revision,
+            idempotencyKey: key,
+            ...payload,
+          }),
+        `${verdictId}:${submittedVersion}`,
       );
       if (activeTask.current !== callTask) {
         return { ok: false, error: verdictUnavailable };
       }
-      if (!answer) {
-        const accepted = decisions.status(decisionId) === "accepted";
-        setDecidedNow(accepted);
+      if (!answer || answer === "accepted") {
+        const accepted = answer === "accepted";
+        if (accepted) setDecidedVersion(submittedVersion);
         callbacks.onRefresh();
         return accepted ? { ok: true } : { ok: false, error: "" };
       }
@@ -390,7 +394,7 @@ export function useTaskReview(
               direct,
             },
           });
-          setDecidedNow(true);
+          setDecidedVersion(submittedVersion);
           callbacks.onRefresh();
           return { ok: false, error: message, conflict: "already_decided" };
         }
@@ -426,7 +430,7 @@ export function useTaskReview(
         return { ok: false, error: message };
       }
       setVerdictState(undefined);
-      setDecidedNow(true);
+      setDecidedVersion(submittedVersion);
       if (
         answer.value.task_id === callTask &&
         answer.value.version === submittedVersion
@@ -467,12 +471,11 @@ export function useTaskReview(
       setCheckRecovery(undefined);
     },
     onVerdict,
-    pendingVerdict:
-      verdictPending || decisions.locked(`verdict:${source.task}`),
-    verdictStatus: decisions.outcome(`verdict:${source.task}`),
-    decidedNow,
+    pendingVerdict: verdictPending || decisions.locked(verdictId),
+    verdictStatus: decisions.outcome(`${verdictId}:${viewedVersion}`),
+    decidedNow: decidedVersion === viewedVersion,
     clearDecidedNow: () => {
-      setDecidedNow(false);
+      setDecidedVersion(undefined);
     },
     decisionError: activeError,
     clearError: () => {

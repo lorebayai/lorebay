@@ -278,6 +278,11 @@ function publishMarker(
 type NotMeTarget =
   { kind: "version"; version: number } | { kind: "mark"; mark: string };
 
+function entryTakeBackOutcomeId(entryId: string, target: NotMeTarget) {
+  const targetId = target.kind === "mark" ? target.mark : target.version;
+  return `${entryTakeBackDecisionId(entryId)}:${target.kind}:${targetId}`;
+}
+
 type TakeBackSession = {
   namespace: string;
   space: string;
@@ -1678,23 +1683,25 @@ function KnowledgeWorkspace({
     );
     try {
       const key = newIdempotencyKey();
-      const result = await decisionOutcomes.run(decisionId, key, () =>
-        notMeKnowledgeAction({
-          namespace: current.namespace,
-          space: current.space,
-          entry: current.entryId,
-          reader: current.reader,
-          target: current.target,
-          phase: "confirm",
-          preview: [...current.effects],
-          idempotencyKey: key,
-        }),
+      const result = await decisionOutcomes.run(
+        decisionId,
+        key,
+        () =>
+          notMeKnowledgeAction({
+            namespace: current.namespace,
+            space: current.space,
+            entry: current.entryId,
+            reader: current.reader,
+            target: current.target,
+            phase: "confirm",
+            preview: [...current.effects],
+            idempotencyKey: key,
+          }),
+        entryTakeBackOutcomeId(current.entryId, current.target),
       );
-      if (!result) {
-        if (decisionOutcomes.status(decisionId) === "accepted") {
+      if (!result || result === "accepted") {
+        if (result === "accepted") {
           setTakeBackDialog(undefined);
-          const message = decisionOutcomes.message(decisionId);
-          if (message) setReceipt({ tone: "success", title: message });
         } else {
           setTakeBackDialog((state) =>
             state?.confirmKey === current.confirmKey
@@ -3027,10 +3034,7 @@ function KnowledgeWorkspace({
                 text: decision.declineValue?.text,
               }),
       );
-      if (
-        !outcome &&
-        decisionOutcomes.status(binding.requestId) !== "accepted"
-      ) {
+      if (!outcome) {
         router.refresh();
         return {
           kind:
@@ -3042,7 +3046,7 @@ function KnowledgeWorkspace({
             t("web.library.client.decisionFailed", { brand: t("brand") }),
         };
       }
-      if (outcome && !outcome.ok) {
+      if (outcome !== "accepted" && !outcome.ok) {
         if (outcome.code === "knowledge.proposal_changed") {
           setRevisedProposals((previous) => new Set(previous).add(proposal.id));
         } else if (outcome.code === "request.already_withdrawn") {
@@ -3055,7 +3059,7 @@ function KnowledgeWorkspace({
         );
       }
       attemptRef.current = undefined;
-      if (outcome?.value.kind === "waiting") {
+      if (outcome !== "accepted" && outcome.value.kind === "waiting") {
         router.refresh();
         return {
           kind: "pending",
@@ -3125,7 +3129,9 @@ function KnowledgeWorkspace({
         takeBackDialog.pending || decisionOutcomes.locked(takeBackDialogId)
       }
       outcome={
-        decisionOutcomes.outcome(takeBackDialogId) ?? takeBackDialog.outcome
+        decisionOutcomes.outcome(
+          entryTakeBackOutcomeId(takeBackDialog.entryId, takeBackDialog.target),
+        ) ?? takeBackDialog.outcome
       }
       onConfirm={() => {
         void confirmNotMe();

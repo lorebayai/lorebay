@@ -1412,7 +1412,14 @@ function LiveSurface({
           }
         />
       )}
-      {!loading && spaceBanner}
+      {!loading && spaceBanner && (
+        <div
+          className={local.spaceBanner}
+          data-linked={!!scene.goalHref || undefined}
+        >
+          {spaceBanner}
+        </div>
+      )}
       {!loading && copy.manual && (
         <div className={local.copyFallback} data-linked="">
           {copy.manual}

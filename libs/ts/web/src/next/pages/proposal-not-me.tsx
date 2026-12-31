@@ -81,7 +81,7 @@ export function useProposalNotMe({
               phase === "preview"
                 ? await networkResult(send)
                 : await decisions.run(request, idempotencyKey, send);
-            if (!result) {
+            if (!result || result === "accepted") {
               refresh();
               return;
             }
@@ -115,25 +115,26 @@ export function useProposalNotMe({
     setPreview({ ...current, pending: true, problem: undefined });
     const { request, proposal, target, items, key } = current;
     const idempotencyKey = newIdempotencyKey();
-    const result = await decisions.run(request, idempotencyKey, () =>
-      notMeProposalAction({
-        namespace,
-        space,
-        request,
-        proposal,
-        target,
-        phase: "confirm",
-        preview: items,
-        idempotencyKey,
-      }),
+    const result = await decisions.run(
+      request,
+      idempotencyKey,
+      () =>
+        notMeProposalAction({
+          namespace,
+          space,
+          request,
+          proposal,
+          target,
+          phase: "confirm",
+          preview: items,
+          idempotencyKey,
+        }),
+      `not-me:proposal:${proposal}`,
     );
     setPreview((live) => {
       if (live?.key !== key) return live;
-      if (!result)
-        return {
-          ...current,
-          closing: decisions.status(request) === "accepted",
-        };
+      if (!result || result === "accepted")
+        return { ...current, closing: result === "accepted" };
       if (!result.ok)
         return {
           ...current,
@@ -150,7 +151,13 @@ export function useProposalNotMe({
         };
       return { ...current, closing: true };
     });
-    if (!result || !result.ok || result.value.kind === "write") refresh();
+    if (
+      !result ||
+      result === "accepted" ||
+      !result.ok ||
+      result.value.kind === "write"
+    )
+      refresh();
   }
   const dialog = preview && preview.selection === selection && (
     <TakeBackDialog
@@ -160,7 +167,7 @@ export function useProposalNotMe({
       pending={preview.pending || decisions.locked(preview.request)}
       confirmDisabled={!control || preview.refused}
       outcome={
-        decisions.outcome(preview.request) ??
+        decisions.outcome(`not-me:proposal:${preview.proposal}`) ??
         (preview.problem
           ? { kind: "refused", message: preview.problem }
           : undefined)

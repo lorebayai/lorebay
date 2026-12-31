@@ -590,12 +590,12 @@ function MyAgentsClientInNamespace({
         idempotencyKey,
       ),
     );
-    if (undone && !undone.ok) {
+    if (undone && undone !== "accepted" && !undone.ok) {
       setReceipt(refusalText(t, undone) ?? requestUnavailable(t));
       if (refreshErrorCodes.has(undone.code)) void reloadAll();
       return;
     }
-    if (undone?.ok || outcomes.status(id) === "accepted") {
+    if (undone === "accepted" || undone?.ok) {
       clearHoldTimer(id);
       scheduledHolds.current.delete(id);
       clearDecision(id);
@@ -699,7 +699,7 @@ function MyAgentsClientInNamespace({
     const result = await outcomes.run(id, idempotencyKey, () =>
       sendDecision(model.writeTarget, intent, idempotencyKey),
     );
-    if (!result) {
+    if (!result || result === "accepted") {
       void reloadAll();
       return;
     }

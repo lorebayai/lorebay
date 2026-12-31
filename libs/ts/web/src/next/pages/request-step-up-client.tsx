@@ -368,7 +368,7 @@ export function RequestStepUpClient({
       dropResume(attempt.key);
       stripResumeParam();
     }
-    if (!result) {
+    if (!result || result === "accepted") {
       updateCard(changeId, (state) => ({
         ...state,
         pending: false,
@@ -524,7 +524,7 @@ export function RequestStepUpClient({
         text,
       }),
     );
-    if (!result) {
+    if (!result || result === "accepted") {
       updateCard(change.id, (state) => ({ ...state, pending: false }));
       reread();
       return;
@@ -657,7 +657,7 @@ export function RequestStepUpClient({
         idempotencyKey,
       }),
     );
-    if (!result) {
+    if (!result || result === "accepted") {
       updateCard(model.requestId, (state) => ({ ...state, pending: false }));
       reread();
       return;
@@ -718,7 +718,7 @@ export function RequestStepUpClient({
         idempotencyKey,
       }),
     );
-    if (!result) {
+    if (!result || result === "accepted") {
       updateCard(model.requestId, (state) => ({ ...state, pending: false }));
       reread();
       return;

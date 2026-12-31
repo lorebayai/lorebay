@@ -95,11 +95,8 @@ export function useGoalDecision(
     wording_version,
   }));
   const lockId = activeRequestId ?? `goal:${goal.id}`;
-  const outcome = decisions.outcome(lockId);
-  const decisionStatus =
-    !currentHasWait && goal.confirmation && outcome?.kind === "accepted"
-      ? undefined
-      : outcome;
+  const outcomeId = activeRequestId ? undefined : `${lockId}:${goal.revision}`;
+  const decisionStatus = decisions.outcome(outcomeId ?? lockId);
   const locked = decisions.locked(lockId);
   const canWrite =
     canActInSpace(space) &&
@@ -173,16 +170,20 @@ export function useGoalDecision(
       idempotencyKey: key,
     };
     try {
-      const answer = await decisions.run(lockId, key, () =>
-        payload.kind === "confirm"
-          ? confirmGoalAction({
-              ...target,
-              requestRevision: payload.requestRevision,
-              passes: payload.passes,
-            })
-          : notYetGoalAction({ ...target, reason: payload.reason }),
+      const answer = await decisions.run(
+        lockId,
+        key,
+        () =>
+          payload.kind === "confirm"
+            ? confirmGoalAction({
+                ...target,
+                requestRevision: payload.requestRevision,
+                passes: payload.passes,
+              })
+            : notYetGoalAction({ ...target, reason: payload.reason }),
+        outcomeId,
       );
-      if (answer?.ok || (!answer && decisions.status(lockId) === "accepted")) {
+      if (answer === "accepted" || answer?.ok) {
         accepted.current = dialogId;
         closeDialog();
         refresh();
@@ -191,7 +192,9 @@ export function useGoalDecision(
       const outcome: GoalDecisionOutcome = {
         kind: "refused",
         message:
-          (answer ? refusalText(t, answer) : decisions.message(lockId)) ??
+          (answer
+            ? refusalText(t, answer)
+            : decisions.message(outcomeId ?? lockId)) ??
           t("web.goalPages.page.decisionUnavailable", { brand: t("brand") }),
       };
       setDialogOutcome({ dialogId, outcome });

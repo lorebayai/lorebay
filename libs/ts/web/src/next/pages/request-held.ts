@@ -12,7 +12,6 @@ import { networkResult } from "./network-result";
 const words = {
   asking: { kind: "pending", key: "web.requests.heldAnswer.asking" },
   offline: { kind: "pending", key: "web.requests.heldAnswer.askOffline" },
-  accepted: { kind: "accepted", key: "web.requests.heldAnswer.accepted" },
   refused: { kind: "refused", key: "web.requests.heldAnswer.refusedFallback" },
   not_received: { kind: "refused", key: "web.requests.heldAnswer.notReceived" },
   unverifiable: {
@@ -49,10 +48,16 @@ function locked(status: Status | undefined) {
   return status === "sending" || status === "asking" || status === "offline";
 }
 
-function setStatus(namespace: string, ids: readonly string[], status?: Status) {
+function setStatus(
+  namespace: string,
+  ids: readonly string[],
+  status?: Status,
+  outcomeId?: string,
+) {
   const records = new Map(decisions.get(namespace)?.byId);
   for (const id of ids) {
-    if (status) records.set(id, status);
+    if (status && (outcomeId === undefined || id === outcomeId))
+      records.set(id, status);
     else records.delete(id);
   }
   const lockedIds = new Set(
@@ -131,12 +136,14 @@ export function useDecisionOutcomes(namespace: string) {
     target: string | readonly string[],
     key: string,
     send?: () => Promise<T>,
+    outcomeId?: string,
   ) {
-    const ids = typeof target === "string" ? [target] : target;
+    const targets = typeof target === "string" ? [target] : target;
+    const ids = outcomeId === undefined ? targets : [...targets, outcomeId];
     if (ids.some((id) => locked(decisions.get(namespace)?.byId.get(id))))
       return;
     if (send && !navigator.onLine) {
-      notSent(ids);
+      setStatus(namespace, ids, "not_received", outcomeId);
       return;
     }
     setStatus(namespace, ids, send ? "sending" : "asking");
@@ -151,7 +158,12 @@ export function useDecisionOutcomes(namespace: string) {
           ? result
           : { ...result, messageKey: words.refused.key };
       }
-      setStatus(namespace, ids, await ask(namespace, ids, key));
+      const outcome = await ask(namespace, ids, key);
+      if (outcome === "accepted") {
+        setStatus(namespace, ids);
+        return "accepted" as const;
+      }
+      setStatus(namespace, ids, outcome, outcomeId);
     } catch (error) {
       setStatus(namespace, ids);
       throw error;

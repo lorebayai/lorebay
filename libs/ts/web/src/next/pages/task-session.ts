@@ -1133,11 +1133,9 @@ export function useTaskDecision(
           idempotencyKey,
         }),
       );
-      if (!result) {
+      if (!result || result === "accepted") {
         onDone();
-        return heldNotes.status(ask.id) === "accepted"
-          ? { ok: true }
-          : { ok: false, error: "" };
+        return result === "accepted" ? { ok: true } : { ok: false, error: "" };
       }
       if (!result.ok) {
         onDone();
@@ -1268,12 +1266,10 @@ export function useTaskDecision(
           idempotencyKey,
         }),
       );
-      if (!result) {
-        if (heldNotes.status(ask.id) === "accepted") clearHold(ask.id);
+      if (!result || result === "accepted") {
+        if (result === "accepted") clearHold(ask.id);
         onDone();
-        return heldNotes.status(ask.id) === "accepted"
-          ? { ok: true }
-          : { ok: false, error: "" };
+        return result === "accepted" ? { ok: true } : { ok: false, error: "" };
       }
       if (!result.ok) {
         onDone();
@@ -1329,11 +1325,9 @@ export function useTaskDecision(
           idempotencyKey,
         }),
       );
-      if (!result) {
+      if (!result || result === "accepted") {
         onDone();
-        return heldNotes.status(ask.id) === "accepted"
-          ? { ok: true }
-          : { ok: false, error: "" };
+        return result === "accepted" ? { ok: true } : { ok: false, error: "" };
       }
       if (!result.ok) {
         onDone();
@@ -1395,11 +1389,9 @@ export function useTaskDecision(
     ? (entries[activeRequestId]?.answer ?? null)
     : null;
 
-  const answerNote = heldNotes.outcome(activeRequestId);
   return {
     answerRecord,
-    answerNote:
-      answerRecord && answerNote?.kind === "accepted" ? undefined : answerNote,
+    answerNote: heldNotes.outcome(activeRequestId),
     lostReplies: heldNotes.lost,
     onAnswer: (ask: Ask, input: TaskAnswer, channel: string) =>
       answer(ask, input, channel),

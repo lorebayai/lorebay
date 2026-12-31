@@ -689,10 +689,15 @@ export function TaskClient({
     let changed = false;
     try {
       let result = preview
-        ? await decisionOutcomes.run(decisionId, key, () => act(preview))
+        ? await decisionOutcomes.run(
+            decisionId,
+            key,
+            () => act(preview),
+            `not-me:verdict:${picked.id}`,
+          )
         : await act();
-      if (!result) {
-        if (decisionOutcomes.status(decisionId) === "accepted") {
+      if (!result || result === "accepted") {
+        if (result === "accepted") {
           setTakenBack((prior) =>
             new Map(prior).set(id, { id, version: picked.version }),
           );
@@ -1032,9 +1037,13 @@ export function TaskClient({
               {...presence}
               effects={preview.items}
               phone={phone}
-              pending={notMePending !== undefined}
+              pending={
+                notMePending !== undefined ||
+                decisionOutcomes.locked(decisionId)
+              }
               outcome={
-                decisionOutcomes.outcome(decisionId) ?? notMeDialogOutcome
+                decisionOutcomes.outcome(`not-me:verdict:${preview.id}`) ??
+                notMeDialogOutcome
               }
               onConfirm={() => {
                 void takeBackVerdict(preview.id, true);

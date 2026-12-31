@@ -174,6 +174,14 @@ export function GoalClient({
         </Button>
       );
     }
+    if (decisionStatus && !dialog) {
+      waiting.actions = (
+        <>
+          <OutcomeLine outcome={decisionStatus} />
+          {waiting.actions}
+        </>
+      );
+    }
   } else if (showNoAgent && goal.no_agent) {
     const { needs_connect, read_only, prompt } = goal.no_agent;
     const agentsHref = basedRouteHref(webBase, "my_agents");
@@ -287,7 +295,7 @@ export function GoalClient({
   const notYetPresent =
     goal.confirmation !== null && "not_yet" in goal.confirmation;
   const spaceBanner =
-    inboxNoticeHref || notice || manual || decisionStatus ? (
+    inboxNoticeHref || notice || manual ? (
       <>
         {inboxNoticeHref && (
           <Notice role="status">
@@ -296,7 +304,6 @@ export function GoalClient({
             </Link>
           </Notice>
         )}
-        {!dialog && <OutcomeLine outcome={decisionStatus} />}
         {notice && <Notice role="status">{notice}</Notice>}
         {manual && <ManualCopy label={manual.label} value={manual.value} />}
       </>

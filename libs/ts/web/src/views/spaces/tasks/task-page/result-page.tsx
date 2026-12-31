@@ -521,18 +521,13 @@ function ResultDecisionBar({
     view.verdictConflict?.kind === "version_changed"
       ? view.verdictConflict.message
       : view.decisionError;
-  const verdictOutcome =
-    view.verdictStatus?.kind === "accepted" &&
-    (view.currentVerdict === "accepted" || view.scene.status === "accepted")
-      ? undefined
-      : view.verdictStatus;
 
   return (
     <div className={css.pinnedFooter} data-result-decision-bar="">
       {!view.reviewOpen && !view.verdictDialog && (
         <OutcomeLine
           outcome={
-            verdictOutcome ??
+            view.verdictStatus ??
             (conflict ? { kind: "refused", message: conflict } : undefined)
           }
         />
