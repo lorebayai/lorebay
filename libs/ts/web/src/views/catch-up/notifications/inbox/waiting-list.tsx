@@ -159,7 +159,7 @@ export function WaitingList({
           Boolean(phone && held) ||
           (view.recentOutcomes.has(row.id) && cues.has(row.id))
         }
-        onUndo={phone ? undefined : held}
+        onUndo={phone || view.lostReplies?.has(row.id) ? undefined : held}
       />
     );
   }
@@ -376,7 +376,11 @@ export function WaitingList({
                         choose={(keyboard) => {
                           pick(item.id, "resolved", keyboard);
                         }}
-                        onUndo={!phone && held ? undoTakeBack(item) : undefined}
+                        onUndo={
+                          !phone && held && !view.lostReplies?.has(item.id)
+                            ? undoTakeBack(item)
+                            : undefined
+                        }
                       />
                     );
                   }

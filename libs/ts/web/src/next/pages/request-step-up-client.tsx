@@ -5,10 +5,7 @@ import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import {
-  droppedWrite,
-  isDroppedConnection,
   newIdempotencyKey,
-  signInUnreachableKey,
   type ActionResult,
 } from "../../shell/action-result";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
@@ -48,7 +45,7 @@ import {
   rereadRuleStepUpAction,
   type RuleStepUpActionOutcome,
 } from "../actions/request-step-up";
-import { networkResult } from "./network-result";
+import { useDecisionOutcomes } from "./request-held";
 import {
   attemptCard,
   attemptShown,
@@ -89,9 +86,9 @@ export function RequestStepUpClient({
   const [refreshFailed, setRefreshFailed] = useState(false);
   const [cards, setCards] = useState<Record<string, RuleStepUpCardState>>({});
   const [signInNotice, setSignInNotice] = useState<RuleStepUpSignInNotice>();
-  const approveKeys = useRef(new Map<string, string>());
-  const declineKeys = useRef(new Map<string, { sig: string; key: string }>());
-  const heldRetries = useRef(new Map<string, RuleStepUpResumeEntry>());
+  const decisions = useDecisionOutcomes(model.namespaceId);
+  const [decisionChange, setDecisionChange] = useState<string>();
+  const locked = decisions.locked(model.requestId);
   const modelRef = useRef<RequestStepUpModel>(initial);
   const released = useMemo(() => new Set(model.released), [model.released]);
   const permissions = useMemo(
@@ -115,7 +112,7 @@ export function RequestStepUpClient({
     ],
   );
 
-  const revalidate = useEffectEvent(() => {
+  function reread() {
     const current = modelRef.current;
     const shown =
       current.kind === "rule" ? current.changes.map((c) => c.id) : [];
@@ -135,7 +132,8 @@ export function RequestStepUpClient({
       .catch(() => {
         // Leave the page as it is; the server checks the hash when the person approves.
       });
-  });
+  }
+  const revalidate = useEffectEvent(reread);
 
   useEffect(() => {
     // Isolated browsers can open the page with navigator.onLine already false.
@@ -254,16 +252,6 @@ export function RequestStepUpClient({
     });
   }
 
-  function approveKeyFor(change: RuleStepUpOpenChange) {
-    const key = `${change.id}:${change.hash}`;
-    let idempotencyKey = approveKeys.current.get(key);
-    if (!idempotencyKey) {
-      idempotencyKey = newIdempotencyKey();
-      approveKeys.current.set(key, idempotencyKey);
-    }
-    return idempotencyKey;
-  }
-
   const approveUnavailableKey =
     model.kind === "goal-change" || model.kind === "goal-proposal"
       ? "web.goalStepUp.decisionApproveUnavailable"
@@ -282,75 +270,10 @@ export function RequestStepUpClient({
     }));
   }
 
-  function retryHeldAttempt(retry: RuleStepUpResumeEntry) {
-    if (Date.now() - retry.made >= resumeMaxAgeMs) {
-      heldRetries.current.delete(attemptCard(retry));
-      dropResume(retry.key);
-      stripResumeParam();
-      setSignInNotice(retry.sent ? "check_request_expired" : "too_long");
-      // Keep the card pending until a read confirms whether a new attempt may start.
-      updateCard(attemptCard(retry), (state) => ({
-        ...state,
-        password: "",
-        pending: true,
-        refusal: undefined,
-      }));
-      void networkResult(() =>
-        rereadRuleStepUpAction({
-          token: modelRef.current.token,
-          shown: [...attemptShown(retry)],
-        }),
-      ).then((reread) => {
-        if (!reread.ok) {
-          updateCard(attemptCard(retry), (state) => ({
-            ...state,
-            pending: true,
-            refusal: {
-              code: "refresh_failed",
-              fallbackKey: "web.stepUp.refreshUnavailable",
-            },
-          }));
-          return;
-        }
-        if (reread.value?.kind === "redirect") {
-          window.location.assign(reread.value.href);
-          return;
-        }
-        if (!reread.value) {
-          setNotFound(true);
-          return;
-        }
-        applyReread(reread.value, attemptCard(retry));
-      });
-      return;
-    }
-    setSignInNotice(undefined);
-    updateCard(attemptCard(retry), (state) => ({
-      ...state,
-      password: "",
-      pending: true,
-      refusal: undefined,
-    }));
-    void sendApproval(retry, { resumed: true });
-  }
-
   function handleApprove(change: RuleStepUpOpenChange) {
     const current = cards[change.id] ?? initialCardState;
-    if (current.pending || offline) return;
+    if (current.pending || offline || locked) return;
     const scope = scopeOf(modelRef.current);
-    const retry = heldRetries.current.get(change.id);
-    if (
-      retry &&
-      retry.action === "approveRule" &&
-      retry.hash === change.hash &&
-      retry.viewerId === viewerId &&
-      matchesRuleStepUpScope(retry, scope)
-    ) {
-      retryHeldAttempt(retry);
-      return;
-    }
-
-    heldRetries.current.delete(change.id);
     const password = current.needsPassword ? current.password : undefined;
     takeRuleStepUpResumes(scope);
     setSignInNotice(undefined);
@@ -365,7 +288,7 @@ export function RequestStepUpClient({
       {
         action: "approveRule",
         key: newIdempotencyKey(),
-        approveKey: approveKeyFor(change),
+        approveKey: newIdempotencyKey(),
         ...scope,
         proposal: change.id,
         hash: change.hash,
@@ -380,100 +303,95 @@ export function RequestStepUpClient({
 
   async function sendApproval(
     attempt: RuleStepUpResumeEntry,
-    { password, resumed }: { password?: string; resumed?: boolean },
+    {
+      password,
+      resumed,
+      askOnly,
+    }: { password?: string; resumed?: boolean; askOnly?: boolean },
   ) {
     const changeId = attemptCard(attempt);
+    setDecisionChange(changeId);
     const shown = new Set([
       ...attemptShown(attempt),
       ...modelRef.current.changes.map((item) => item.id),
       changeId,
     ]);
-    let droppedConnection = false;
-    let result: ActionResult<RuleStepUpActionOutcome>;
-    try {
-      result =
-        attempt.action === "confirmGoal"
-          ? await confirmGoalAction({
-              token: attempt.token,
-              viewerId: attempt.viewerId,
-              goal: attempt.goal,
-              revision: attempt.revision,
-              passes: [...attempt.passes],
-              stepUpKey: attempt.key,
-              confirmKey: attempt.confirmKey,
-              ...(password ? { password } : {}),
-              ...(resumed ? { resumed: true } : {}),
-            })
-          : attempt.action === "approveGoalChange"
-            ? await approveGoalChangeAction({
-                token: attempt.token,
-                viewerId: attempt.viewerId,
-                goal: attempt.goal,
-                version: attempt.version,
-                requiresStepUp: attempt.requiresStepUp,
-                ...(attempt.edit ? { edit: attempt.edit } : {}),
-                ...(attempt.editHash ? { editHash: attempt.editHash } : {}),
-                stepUpKey: attempt.key,
-                approveKey: attempt.approveKey,
-                ...(password ? { password } : {}),
-                ...(resumed ? { resumed: true } : {}),
-              })
-            : await approveRuleAction({
-                token: attempt.token,
-                viewerId: attempt.viewerId,
-                proposal: attempt.proposal,
-                hash: attempt.hash,
-                stepUpKey: attempt.key,
-                approveKey: attempt.approveKey,
-                shown: [...shown],
-                ...(password ? { password } : {}),
-                ...(resumed ? { resumed: true } : {}),
-              });
-    } catch (error) {
-      if (!isDroppedConnection(error)) throw error;
-      droppedConnection = true;
-      const dropped = droppedWrite();
-      result = {
-        ok: false,
-        code: "unavailable",
-        detail: dropped.message,
-        messageKey: dropped.messageKey,
-      };
-    }
-    const unknownOutcome =
-      droppedConnection ||
-      (!result.ok && result.messageKey === signInUnreachableKey) ||
-      (result.ok && result.value.kind === "unknown_outcome");
-    // Keep held keys only when no server answer was received, so reload/retry can replay safely.
-    if (resumed && !unknownOutcome) {
-      heldRetries.current.delete(changeId);
+    const key =
+      attempt.action === "confirmGoal"
+        ? attempt.confirmKey
+        : attempt.approveKey;
+    const result = await decisions.run(
+      attempt.requestId,
+      key,
+      askOnly
+        ? undefined
+        : () =>
+            attempt.action === "confirmGoal"
+              ? confirmGoalAction({
+                  token: attempt.token,
+                  viewerId: attempt.viewerId,
+                  goal: attempt.goal,
+                  revision: attempt.revision,
+                  passes: [...attempt.passes],
+                  stepUpKey: attempt.key,
+                  confirmKey: attempt.confirmKey,
+                  ...(password ? { password } : {}),
+                  ...(resumed ? { resumed: true } : {}),
+                })
+              : attempt.action === "approveGoalChange"
+                ? approveGoalChangeAction({
+                    token: attempt.token,
+                    viewerId: attempt.viewerId,
+                    goal: attempt.goal,
+                    version: attempt.version,
+                    requiresStepUp: attempt.requiresStepUp,
+                    ...(attempt.edit ? { edit: attempt.edit } : {}),
+                    ...(attempt.editHash ? { editHash: attempt.editHash } : {}),
+                    stepUpKey: attempt.key,
+                    approveKey: attempt.approveKey,
+                    ...(password ? { password } : {}),
+                    ...(resumed ? { resumed: true } : {}),
+                  })
+                : approveRuleAction({
+                    token: attempt.token,
+                    viewerId: attempt.viewerId,
+                    proposal: attempt.proposal,
+                    hash: attempt.hash,
+                    stepUpKey: attempt.key,
+                    approveKey: attempt.approveKey,
+                    shown: [...shown],
+                    ...(password ? { password } : {}),
+                    ...(resumed ? { resumed: true } : {}),
+                  }),
+    );
+    if (resumed) {
       dropResume(attempt.key);
       stripResumeParam();
     }
-
-    if (!result.ok || result.value.kind === "unknown_outcome") {
-      if (resumed && unknownOutcome) {
-        heldRetries.current.set(changeId, attempt);
-      }
+    if (!result || result === "accepted") {
       updateCard(changeId, (state) => ({
         ...state,
         pending: false,
         password: "",
-        refusal:
-          resumed && unknownOutcome
-            ? {
-                code: result.ok ? "unavailable" : result.code,
-                fallbackKey: "web.stepUp.approveUnknown",
-              }
-            : result.ok
-              ? { code: "unavailable", fallbackKey: approveUnavailableKey }
-              : {
-                  code: result.code,
-                  messageKey: result.messageKey,
-                  detail: result.detail,
-                  fallbackKey: approveUnavailableKey,
-                },
       }));
+      reread();
+      return;
+    }
+    if (!result.ok || result.value.kind === "unknown_outcome") {
+      updateCard(changeId, (state) => ({
+        ...state,
+        pending: false,
+        password: "",
+        refusal: result.ok
+          ? { code: "unavailable", fallbackKey: approveUnavailableKey }
+          : {
+              code: result.code,
+              messageKey: result.messageKey,
+              detail: result.detail,
+              fallbackKey: approveUnavailableKey,
+            },
+      }));
+      reread();
       return;
     }
 
@@ -583,8 +501,9 @@ export function RequestStepUpClient({
     text?: string,
   ) {
     const current = cards[change.id] ?? initialCardState;
-    if (current.pending || offline) return;
+    if (current.pending || offline || locked) return;
     setSignInNotice(undefined);
+    setDecisionChange(change.id);
     updateCard(change.id, (state) => ({
       ...state,
       pending: true,
@@ -592,18 +511,8 @@ export function RequestStepUpClient({
       declineError: undefined,
     }));
 
-    const sig = JSON.stringify({
-      proposal: change.id,
-      hash: change.hash,
-      dismiss,
-      selectedId,
-      text,
-    });
-    const previous = declineKeys.current.get(change.id);
-    const idempotencyKey =
-      previous?.sig === sig ? previous.key : newIdempotencyKey();
-    declineKeys.current.set(change.id, { sig, key: idempotencyKey });
-    const result = await networkResult(() =>
+    const idempotencyKey = newIdempotencyKey();
+    const result = await decisions.run(model.requestId, idempotencyKey, () =>
       declineRuleAction({
         token: model.token,
         proposal: change.id,
@@ -615,10 +524,11 @@ export function RequestStepUpClient({
         text,
       }),
     );
-    if (result.ok || result.code !== "unavailable") {
-      declineKeys.current.delete(change.id);
+    if (!result || result === "accepted") {
+      updateCard(change.id, (state) => ({ ...state, pending: false }));
+      reread();
+      return;
     }
-
     finishDecline(change.id, result);
   }
 
@@ -698,24 +608,8 @@ export function RequestStepUpClient({
   function handleGoalConfirm() {
     if (model.kind !== "goal" || !model.preview) return;
     const card = cards[model.requestId] ?? initialCardState;
-    if (card.pending || offline) return;
-    const held = heldRetries.current.get(model.requestId);
-    if (
-      held &&
-      held.action === "confirmGoal" &&
-      held.revision === model.preview.revision &&
-      held.goal === model.goal &&
-      held.viewerId === viewerId &&
-      matchesRuleStepUpScope(held, scopeOf(model))
-    ) {
-      retryHeldAttempt(held);
-      return;
-    }
-
-    heldRetries.current.delete(model.requestId);
-    const version = goalConfirmationKey(model.preview);
-    const key = approveKeys.current.get(version) ?? newIdempotencyKey();
-    approveKeys.current.set(version, key);
+    if (card.pending || offline || locked) return;
+    const key = newIdempotencyKey();
     takeRuleStepUpResumes(scopeOf(model));
     setSignInNotice(undefined);
     updateCard(model.requestId, (state) => ({
@@ -745,7 +639,7 @@ export function RequestStepUpClient({
     const revision = model.goalRevision;
     if (revision === undefined) return;
     const current = cards[model.requestId] ?? initialCardState;
-    if (current.pending || offline) return;
+    if (current.pending || offline || locked) return;
     setSignInNotice(undefined);
     updateCard(model.requestId, (state) => ({
       ...state,
@@ -753,16 +647,8 @@ export function RequestStepUpClient({
       refusal: undefined,
       declineError: undefined,
     }));
-    const sig = JSON.stringify({
-      goal: model.goal,
-      revision,
-      reason,
-    });
-    const previous = declineKeys.current.get(model.requestId);
-    const idempotencyKey =
-      previous?.sig === sig ? previous.key : newIdempotencyKey();
-    declineKeys.current.set(model.requestId, { sig, key: idempotencyKey });
-    const result = await networkResult(() =>
+    const idempotencyKey = newIdempotencyKey();
+    const result = await decisions.run(model.requestId, idempotencyKey, () =>
       notYetGoalAction({
         token: model.token,
         goal: model.goal,
@@ -771,8 +657,10 @@ export function RequestStepUpClient({
         idempotencyKey,
       }),
     );
-    if (result.ok || result.code !== "unavailable") {
-      declineKeys.current.delete(model.requestId);
+    if (!result || result === "accepted") {
+      updateCard(model.requestId, (state) => ({ ...state, pending: false }));
+      reread();
+      return;
     }
     finishDecline(model.requestId, result);
   }
@@ -780,25 +668,8 @@ export function RequestStepUpClient({
   function handleGoalDecisionApprove() {
     if (model.kind !== "goal-change" && model.kind !== "goal-proposal") return;
     const card = cards[model.requestId] ?? initialCardState;
-    if (card.pending || offline || !model.canApprove) return;
-    const held = heldRetries.current.get(model.requestId);
-    if (
-      held &&
-      held.action === "approveGoalChange" &&
-      held.version === model.proposalVersion &&
-      held.editHash === model.editHash &&
-      held.goal === model.goal &&
-      held.viewerId === viewerId &&
-      matchesRuleStepUpScope(held, scopeOf(model))
-    ) {
-      retryHeldAttempt(held);
-      return;
-    }
-    heldRetries.current.delete(model.requestId);
-    const versionKey = `${model.requestId}:${model.goal}:${String(model.proposalVersion)}:${model.editHash ?? ""}`;
-    const approveKey =
-      approveKeys.current.get(versionKey) ?? newIdempotencyKey();
-    approveKeys.current.set(versionKey, approveKey);
+    if (card.pending || offline || locked || !model.canApprove) return;
+    const approveKey = newIdempotencyKey();
     takeRuleStepUpResumes(scopeOf(model));
     setSignInNotice(undefined);
     updateCard(model.requestId, (state) => ({
@@ -829,7 +700,7 @@ export function RequestStepUpClient({
   async function handleGoalDecisionDecline(reason?: string) {
     if (model.kind !== "goal-change" && model.kind !== "goal-proposal") return;
     const current = cards[model.requestId] ?? initialCardState;
-    if (current.pending || offline || !model.canDecline) return;
+    if (current.pending || offline || locked || !model.canDecline) return;
     setSignInNotice(undefined);
     updateCard(model.requestId, (state) => ({
       ...state,
@@ -837,16 +708,8 @@ export function RequestStepUpClient({
       refusal: undefined,
       declineError: undefined,
     }));
-    const sig = JSON.stringify({
-      goal: model.goal,
-      version: model.proposalVersion,
-      reason,
-    });
-    const previous = declineKeys.current.get(model.requestId);
-    const idempotencyKey =
-      previous?.sig === sig ? previous.key : newIdempotencyKey();
-    declineKeys.current.set(model.requestId, { sig, key: idempotencyKey });
-    const result = await networkResult(() =>
+    const idempotencyKey = newIdempotencyKey();
+    const result = await decisions.run(model.requestId, idempotencyKey, () =>
       declineGoalChangeAction({
         token: model.token,
         goal: model.goal,
@@ -855,8 +718,10 @@ export function RequestStepUpClient({
         idempotencyKey,
       }),
     );
-    if (result.ok || result.code !== "unavailable") {
-      declineKeys.current.delete(model.requestId);
+    if (!result || result === "accepted") {
+      updateCard(model.requestId, (state) => ({ ...state, pending: false }));
+      reread();
+      return;
     }
     finishDecline(model.requestId, result);
   }
@@ -887,18 +752,16 @@ export function RequestStepUpClient({
       decided.add(model.requestId);
     const key = params.get("resume");
     if (key === null) {
-      const left = takeRuleStepUpResumes(scope).filter((entry) =>
-        open.has(attemptCard(entry)),
+      const left = takeRuleStepUpResumes(scope).filter(
+        (entry) => entry.viewerId === viewerId,
       );
-      if (left.some((entry) => entry.sent)) {
-        setSignInNotice(
-          left.some(
-            (entry) => entry.sent && Date.now() - entry.made >= resumeMaxAgeMs,
-          )
-            ? "check_request_expired"
-            : "check_request",
-        );
-      } else if (left.length > 0) {
+      const sent = left.find((entry) => entry.sent);
+      if (sent && Date.now() - sent.made < resumeMaxAgeMs) {
+        saveResume(sent);
+        void sendApproval(sent, { resumed: true, askOnly: true });
+      } else if (sent) {
+        setSignInNotice("check_request_expired");
+      } else if (left.some((entry) => open.has(attemptCard(entry)))) {
         setSignInNotice("unfinished");
       }
       setReady(true);
@@ -950,7 +813,6 @@ export function RequestStepUpClient({
         // Persist `sent` before dispatch so any reload treats the outcome as unknown.
         const sentEntry: RuleStepUpResumeEntry = { ...entry, sent: true };
         saveResume(sentEntry);
-        heldRetries.current.set(attemptCard(entry), sentEntry);
         if (
           entry.action === "confirmGoal" &&
           model.kind === "goal" &&
@@ -962,7 +824,7 @@ export function RequestStepUpClient({
           mode: "confirming",
           pending: true,
         }));
-        void sendApproval(sentEntry, { resumed: true });
+        void sendApproval(sentEntry, { resumed: true, askOnly: entry.sent });
       }
     }
     setReady(true);
@@ -1008,15 +870,18 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
+          decisionStatus={decisions.outcome(model.requestId)}
           navigation={navigation}
-          card={cards[model.requestId] ?? initialCardState}
+          card={{
+            ...(cards[model.requestId] ?? initialCardState),
+            pending: locked || Boolean(cards[model.requestId]?.pending),
+          }}
           onApprove={handleGoalDecisionApprove}
           onDecline={(reason) => {
             void handleGoalDecisionDecline(reason);
           }}
           onMode={(mode) => {
             if (mode === "idle") {
-              heldRetries.current.delete(model.requestId);
               takeRuleStepUpResumes(scopeOf(model));
               stripResumeParam();
             }
@@ -1046,8 +911,12 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
+          decisionStatus={decisions.outcome(model.requestId)}
           navigation={navigation}
-          card={cards[model.requestId] ?? initialCardState}
+          card={{
+            ...(cards[model.requestId] ?? initialCardState),
+            pending: locked || Boolean(cards[model.requestId]?.pending),
+          }}
           passes={passes}
           onPasses={(key, checked) => {
             setPasses((current) => {
@@ -1063,7 +932,6 @@ export function RequestStepUpClient({
           }}
           onMode={(mode) => {
             if (mode === "idle") {
-              heldRetries.current.delete(model.requestId);
               takeRuleStepUpResumes(scopeOf(model));
               stripResumeParam();
             }
@@ -1093,7 +961,18 @@ export function RequestStepUpClient({
           online={!offline}
           refreshFailed={refreshFailed}
           signInNotice={signInNotice}
-          cards={cards}
+          decisionStatus={decisions.outcome(model.requestId)}
+          decisionChange={decisionChange}
+          cards={
+            locked
+              ? Object.fromEntries(
+                  model.changes.map(({ id }) => [
+                    id,
+                    { ...(cards[id] ?? initialCardState), pending: true },
+                  ]),
+                )
+              : cards
+          }
           navigation={navigation}
           onRetryOnline={() => {
             setOffline(!navigator.onLine);
@@ -1102,12 +981,6 @@ export function RequestStepUpClient({
             window.location.reload();
           }}
           onCloseConfirm={(changeId) => {
-            const retry = heldRetries.current.get(changeId);
-            if (retry) {
-              heldRetries.current.delete(changeId);
-              dropResume(retry.key);
-              stripResumeParam();
-            }
             updateCard(changeId, () => initialCardState);
           }}
           onPasswordChange={(changeId, password) => {

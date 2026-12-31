@@ -3,7 +3,7 @@
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { useFormats } from "@lorebay/ui/format";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useEffect, useRef } from "react";
 
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
@@ -24,7 +24,7 @@ export function GoalConfirmationView({
   spaceId,
   pending,
   error,
-  retry,
+  outcome,
   handoff,
   onConfirm,
   onClose,
@@ -36,7 +36,7 @@ export function GoalConfirmationView({
   spaceId: string;
   pending: boolean;
   error?: string;
-  retry?: () => void;
+  outcome?: WriteOutcome;
   handoff?: string;
   onConfirm: () => void;
   onClose: () => void;
@@ -47,10 +47,11 @@ export function GoalConfirmationView({
     ({ state }) => state === "claimed_pass",
   ).length;
   const size = phone ? "touch" : "lg";
-  const outcome = useRef<HTMLDivElement>(null);
+  const outcomeRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (error) outcome.current?.scrollIntoView({ block: "nearest" });
-  }, [error]);
+    if (error || outcome)
+      outcomeRef.current?.scrollIntoView({ block: "nearest" });
+  }, [error, outcome]);
   return (
     <ActionDialog
       title={t("web.requests.goalConfirmation.title")}
@@ -60,16 +61,7 @@ export function GoalConfirmationView({
       actions={
         <>
           <DialogCancel phone={phone} onClick={onClose} />
-          {retry ? (
-            <Button
-              size={size}
-              variant="primary"
-              onClick={retry}
-              loading={pending}
-            >
-              {t("web.requests.goalConfirmation.tryAgain")}
-            </Button>
-          ) : left && handoff ? (
+          {left && handoff ? (
             <Button
               size={size}
               variant="primary"
@@ -84,8 +76,8 @@ export function GoalConfirmationView({
             <Button
               size={size}
               variant="primary"
-              disabled={left > 0}
-              loading={pending}
+              disabled={left > 0 || pending}
+              loading={pending && !outcome}
               onClick={onConfirm}
             >
               {t("web.requests.decisionView.confirmAchieved")}
@@ -140,11 +132,11 @@ export function GoalConfirmationView({
           ))}
         </section>
       )}
-      {error && (
+      {(error || outcome) && (
         <OutcomeLine
-          ref={outcome}
+          ref={outcomeRef}
           className={css.outcome}
-          outcome={{ kind: retry ? "failed" : "refused", message: error }}
+          outcome={outcome ?? { kind: "refused", message: error }}
         />
       )}
     </ActionDialog>

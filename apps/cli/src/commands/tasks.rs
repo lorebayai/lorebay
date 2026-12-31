@@ -461,14 +461,14 @@ fn review_output(body: Value) -> Outcome {
 
 async fn post_verdict(space: &Space, task: &str, verb: &str, payload: Value) -> Result<Outcome> {
     let body = Http::for_session(&space.session)?
-        .authorized(
+        .decision(
             &space.session,
-            Method::POST,
             &space.path(&[TASKS, task, verb])?,
-            Some(&payload),
+            &payload,
+            None,
         )
         .await?;
-    Ok(verdict_output(body))
+    Ok(Outcome::recovered_decision(&body).unwrap_or_else(|| verdict_output(body)))
 }
 
 fn verdict_output(body: Value) -> Outcome {

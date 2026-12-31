@@ -214,6 +214,9 @@ export function InboxRecord({
   }>();
   const { phone, actors, org, spaces, readTime } = view;
   const detailId = request?.id ?? activity?.id;
+  const locked = Boolean(
+    view.lostReplies?.has(foldChild?.id ?? detailId ?? ""),
+  );
   const current = foldChild ?? request;
   const navigation =
     view.detailNavigation && view.detailNavigation.id === detailId
@@ -257,7 +260,7 @@ export function InboxRecord({
     setMode("menu");
   }
 
-  const takeBackAction = activity && takeBack(activity);
+  const takeBackAction = !locked && activity ? takeBack(activity) : undefined;
   const receipt =
     activity &&
     receiptOf(
@@ -266,11 +269,13 @@ export function InboxRecord({
       view,
       takeBackAction &&
         (activity.receipt?.effect ? showEffects : takeBackAction),
-      takeBack(activity, true),
+      locked ? undefined : takeBack(activity, true),
     );
 
   const error = detailId && view.errors?.[detailId];
-  const heldNote = detailId ? view.heldNotes?.[detailId] : undefined;
+  const outcome = current ? view.outcomes[current.id] : undefined;
+  const note = view.heldNotes?.[foldChild?.id ?? detailId ?? ""];
+  const heldNote = note?.kind === "accepted" && outcome ? undefined : note;
   if (!current)
     return (
       activity && (
@@ -322,7 +327,6 @@ export function InboxRecord({
     href: targetSpace.href,
     label: targetSpace.name,
   };
-  const outcome = view.outcomes[id];
   const held = view.heldPicks[id];
   const undoHold = undo(current);
   const callbacks = view.decisions?.[id];
@@ -467,7 +471,11 @@ export function InboxRecord({
                 choose={() => {
                   openFoldChild(child.id);
                 }}
-                onUndo={phone ? undefined : undo(child)}
+                onUndo={
+                  phone || view.lostReplies?.has(child.id)
+                    ? undefined
+                    : undo(child)
+                }
               />
             );
           })}
@@ -476,6 +484,7 @@ export function InboxRecord({
     );
 
   const managed =
+    !locked &&
     ((editorPolicy?.transfer && view.onTransfer) ||
       (editorPolicy?.canAcknowledge && view.onAnswerLater)) &&
     !view.alsoDecide?.some((request) => request.id === id) &&
@@ -550,9 +559,7 @@ export function InboxRecord({
       ? callbacks?.inline?.Dismissed
       : undefined;
   const actionsLocked = Boolean(
-    suspended ||
-    heldNote?.kind === "unknown" ||
-    writeRetries?.some((retry) => retry.sending),
+    suspended || locked || writeRetries?.some((retry) => retry.sending),
   );
   const closed = view.closed?.id === id ? view.closed : undefined;
   function dismissQuestion() {
@@ -642,7 +649,7 @@ export function InboxRecord({
               {view.history?.[id]?.map((entry, index) => {
                 const facts = entry.receipt;
                 if (!facts) return null;
-                const reverse = takeBack(entry);
+                const reverse = actionsLocked ? undefined : takeBack(entry);
                 return (
                   <OutcomeLine
                     key={entry.receiptKey ?? `${entry.id}:${String(index)}`}
@@ -706,7 +713,7 @@ export function InboxRecord({
                   return (
                     binding &&
                     (() => {
-                      if (!suspended) void decide(current, binding, "");
+                      if (!actionsLocked) void decide(current, binding, "");
                     })
                   );
                 },
@@ -728,7 +735,7 @@ export function InboxRecord({
                   return (
                     binding &&
                     ((reason, details) => {
-                      if (suspended) return Promise.resolve(false);
+                      if (actionsLocked) return Promise.resolve(false);
                       return decide(current, binding, "", false, {
                         ...details,
                         reason,

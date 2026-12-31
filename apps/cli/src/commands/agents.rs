@@ -353,13 +353,16 @@ async fn decline(store: &Store, agent: &str, space: Option<&str>) -> Result<Outc
         "decline",
     ])?;
     let body = Http::for_session(&space.session)?
-        .authorized(
+        .decision(
             &space.session,
-            Method::POST,
             &path,
-            Some(&json!({"space": space.reference()})),
+            &json!({"space": space.reference()}),
+            None,
         )
         .await?;
+    if let Some(receipt) = Outcome::recovered_decision(&body) {
+        return Ok(receipt);
+    }
     Ok(changed_output(&space.session, body).await)
 }
 

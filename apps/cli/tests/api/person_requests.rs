@@ -4,7 +4,7 @@ use std::process::Stdio;
 use serde_json::{Value, json};
 use tokio::time::timeout;
 use uuid::Uuid;
-use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::matchers::{body_json, body_partial_json, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
@@ -521,4 +521,59 @@ async fn decline_accepts_duplicate_short_link() {
             "K-1"
         );
     }
+}
+
+#[tokio::test]
+async fn request_answer_replaces_the_observed_browser_hold() {
+    let fake = FakeServer::start().await;
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let (req_id, hold_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team/requests/R-1"),
+        200,
+        json!({
+            "id": req_id,
+            "key": "R-1",
+            "kind": "question",
+            "status": "pending",
+            "hold": {"kind": "pick", "state": "held", "id": hold_id},
+        }),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "{ns_path}/spaces/team/requests/{req_id}/answer"
+        )))
+        .and(body_json(json!({"text": "Next release", "held": hold_id})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "key": "R-1",
+            "status": "resolved",
+            "resolution": {
+                "decision": "answer_request",
+                "outcome": "Next release",
+                "by": {"name": fake.username},
+                "channel": "CLI",
+                "resolved_at": "2026-12-01T12:00:00Z",
+            },
+            "hold": {"id": hold_id, "state": "beaten"},
+        })))
+        .expect(1)
+        .mount(&fake.server)
+        .await;
+
+    let output = fake
+        .run(&[
+            "request",
+            "answer",
+            "R-1",
+            "Next release",
+            "--space",
+            "team",
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(body(&output)["hold"]["id"], hold_id);
+    assert_eq!(body(&output)["hold"]["state"], "beaten");
 }

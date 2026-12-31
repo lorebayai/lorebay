@@ -207,7 +207,7 @@ async fn task_not_me_changes_nothing_without_terminal() {
 }
 
 #[tokio::test]
-async fn task_not_me_nonterminal_and_overlapping_retries_replay() {
+async fn task_not_me_checks_a_lost_reply() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let vid = Uuid::now_v7().to_string();
@@ -224,125 +224,48 @@ async fn task_not_me_nonterminal_and_overlapping_retries_replay() {
         )
         .mount(&proxy.server.server)
         .await;
+    proxy
+        .server
+        .mount_write_outcome(json!({"state": "accepted", "key": "T-1"}))
+        .await;
 
     let args = task_args("T-1", Some("team"), &vid, &[]);
     proxy.fault.store(LOSE_TASK_NOT_ME, Ordering::SeqCst);
-    let lost = terminal_answer(&proxy.server.home, &args, b"y\n").await;
-    assert_eq!(lost.status.code(), Some(8));
+    let out = terminal_answer(&proxy.server.home, &args, b"y\n").await;
 
-    let out = proxy.server.run(&args).await;
-    assert_eq!(out.status.code(), Some(2));
-    assert_stderr_lines(&out.stderr, &expected, &[CANCEL_LINE]);
-
-    let (mut first, mut first_keys, _) = asking(&proxy.server.home, &args).await;
-    let (mut second, mut second_keys, _) = asking(&proxy.server.home, &args).await;
-    first_keys.write_all(b"y\n").unwrap();
-    assert!(
-        timeout(WAIT, first.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success()
-    );
-    second_keys.write_all(b"y\n").unwrap();
-    assert!(
-        timeout(WAIT, second.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success()
-    );
-    let keyed: Vec<_> = proxy
-        .requests
-        .lock()
-        .await
+    assert_success(&out);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Your decision was accepted."));
+    let requests = proxy.requests.lock().await;
+    let write = requests
         .iter()
-        .filter(|req| !req["key"].as_str().unwrap_or_default().is_empty())
-        .cloned()
-        .collect();
-    assert_eq!(keyed.len(), 3);
-    assert_eq!(keyed[0]["key"], keyed[1]["key"]);
-    assert_eq!(keyed[0]["key"], keyed[2]["key"]);
+        .find(|req| !req["key"].as_str().unwrap_or_default().is_empty())
+        .unwrap();
+    let key = write["key"].as_str().unwrap();
+    assert!(requests.iter().any(|req| {
+        req["path"]
+            .as_str()
+            .is_some_and(|p| p.contains(&format!("/write-keys/{key}/outcome ")))
+    }));
 }
 
 #[tokio::test]
-async fn task_not_me_rejected_overlap_retry_shows_new_preview() {
+async fn task_not_me_reports_a_decision_that_did_not_arrive() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let vid = Uuid::now_v7().to_string();
-    let (old_preview, fresh_preview) = (
-        vec!["Old preview".to_owned()],
-        vec!["Fresh preview after claim".to_owned()],
-    );
-    mount_overlap_preview(&proxy.server, &vid, &old_preview, &fresh_preview).await;
+    let expected = vec!["Take back return on T-1.".to_owned()];
+    mount_task_not_me(&proxy.server, &vid, expected).await;
+    proxy
+        .server
+        .mount_write_outcome(json!({"state": "not_received"}))
+        .await;
 
     let args = task_args("T-1", Some("team"), &vid, &[]);
     proxy.fault.store(DROP_TASK_NOT_ME, Ordering::SeqCst);
-    assert_eq!(
-        terminal_answer(&proxy.server.home, &args, b"y\n")
-            .await
-            .status
-            .code(),
-        Some(8)
-    );
+    let out = terminal_answer(&proxy.server.home, &args, b"y\n").await;
 
-    let (mut first, mut first_keys, _) = asking(&proxy.server.home, &args).await;
-    let (mut second, mut second_keys, _) = asking(&proxy.server.home, &args).await;
-    first_keys.write_all(b"y\n").unwrap();
-    assert_eq!(
-        timeout(WAIT, first.wait()).await.unwrap().unwrap().code(),
-        Some(1)
-    );
-    second_keys.write_all(b"n\n").unwrap();
-    assert_eq!(
-        timeout(WAIT, second.wait()).await.unwrap().unwrap().code(),
-        Some(2)
-    );
-
-    let next = proxy.server.run(&args).await;
-    assert_eq!(next.status.code(), Some(2));
-    assert_stderr_lines(&next.stderr, &fresh_preview, &[CANCEL_LINE]);
-}
-
-async fn mount_overlap_preview(
-    fake: &FakeServer,
-    vid: &str,
-    old_preview: &[String],
-    fresh_preview: &[String],
-) {
-    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
-    let space_id = Uuid::now_v7().to_string();
-    let task_id = Uuid::now_v7().to_string();
-    let route = format!("{ns_path}/spaces/{space_id}/tasks/{task_id}/not-me");
-    fake.mount_json(
-        "GET",
-        &format!("{ns_path}/spaces/team/tasks/T-1"),
-        200,
-        json!({"task_id": task_id, "key": "T-1", "space": {"id": space_id, "slug": "team"}}),
-    )
-    .await;
-    Mock::given(method("POST"))
-        .and(path(&route))
-        .and(body_json(json!({"decision": vid})))
-        .respond_with(
-            ResponseTemplate::new(422)
-                .set_body_json(json!({"code": "validation.failed", "preview": old_preview})),
-        )
-        .up_to_n_times(1)
-        .mount(&fake.server)
-        .await;
-    Mock::given(method("POST"))
-        .and(path(&route))
-        .and(body_json(json!({"decision": vid})))
-        .respond_with(
-            ResponseTemplate::new(422)
-                .set_body_json(json!({"code": "validation.failed", "preview": fresh_preview})),
-        )
-        .mount(&fake.server)
-        .await;
-    Mock::given(method("POST")).and(path(&route)).and(body_json(json!({"decision": vid, "confirm": true, "preview": old_preview})))
-        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"code": "request.preview_changed", "status": 409, "exit_code": 1, "detail": "Preview changed."})))
-        .mount(&fake.server).await;
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Your decision didn’t arrive."));
 }
 
 #[tokio::test]

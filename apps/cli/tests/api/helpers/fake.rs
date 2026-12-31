@@ -4,7 +4,7 @@ use std::process::Output;
 use serde_json::{Value, json};
 use tokio::process::Command;
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, path_regex};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::{CliHome, api, oauth};
@@ -152,6 +152,16 @@ impl FakeServer {
         Mock::given(method(verb))
             .and(path(route))
             .respond_with(response)
+            .mount(&self.server)
+            .await;
+    }
+
+    pub async fn mount_write_outcome(&self, body: Value) {
+        Mock::given(method("POST"))
+            .and(path_regex(
+                r"^/api/v1/namespaces/[^/]+/write-keys/[^/]+/outcome$",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
             .mount(&self.server)
             .await;
     }

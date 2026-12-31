@@ -62,6 +62,11 @@ const NOTICE_ADDRESS: &str =
     "https://lorebay.test/team/team/requests/f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
 const NOTICE_SAY: &str = "A request is waiting · open in Lorebay: https://lorebay.test/team/team/requests/f781ed92-b0de-4cfb-b8a0-80203b9ae5df";
 const WAIT: Duration = Duration::from_secs(30);
+const ANSWER_HELD_CHANGED: u8 = 91;
+const LOSE_REFUSED_ANSWER: u8 = 92;
+const REFUSED_ANSWER_OUTCOME: u8 = 93;
+const LOSE_AGENT_DECLINE: u8 = 94;
+const HELD_CHANGED_DETAIL: &str = "Nothing was changed. Another answer is held on R-1: 'Stable'.";
 
 #[derive(Debug, Default)]
 pub(super) struct DiscoveryOverride {
@@ -272,7 +277,7 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
             return socket.write_all(&failed).await;
         }
     }
-    if is_task_not_me_write(&headers) && take_fault(&state.fault, DROP_TASK_NOT_ME) {
+    if drop_decision(&state, &headers) {
         return Ok(());
     }
     if headers.contains("idempotency-key:")
@@ -290,11 +295,27 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     socket.write_all(&response).await
 }
 
+fn drop_decision(state: &ProxyState, headers: &str) -> bool {
+    if is_request_answer(headers) && take_fault(&state.fault, LOSE_REFUSED_ANSWER) {
+        state.fault.store(REFUSED_ANSWER_OUTCOME, Ordering::SeqCst);
+        return true;
+    }
+    is_task_not_me_write(headers) && take_fault(&state.fault, DROP_TASK_NOT_ME)
+}
+
 fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
     if !headers.contains("idempotency-key:") {
         return false;
     }
     let path = headers.lines().next().unwrap_or_default();
+    if path.starts_with("POST ")
+        && path.contains("/knowledge/proposals/")
+        && path.contains("/approve ")
+        && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL)
+    {
+        state.fault.store(WRITE_IN_PROGRESS_ZERO, Ordering::SeqCst);
+        return true;
+    }
     (headers.starts_with("DELETE ")
         && ((headers.contains("/members/") && take_fault(&state.fault, LOSE_MEMBER_REMOVE))
             || (path.contains("/people/") && take_fault(&state.fault, LOSE_PERSON_REMOVE))
@@ -304,9 +325,9 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
             && ((headers.contains("/personal-context")
                 && take_fault(&state.fault, LOSE_CONTEXT_WRITE))
                 || (path.contains("/comments ") && take_fault(&state.fault, LOSE_COMMENT_ADD))
-                || (path.contains("/knowledge/proposals/")
-                    && path.contains("/approve ")
-                    && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL))
+                || (path.contains("/agents/")
+                    && path.contains("/decline ")
+                    && take_fault(&state.fault, LOSE_AGENT_DECLINE))
                 || (path.contains("/goals/")
                     && path.contains("/approve ")
                     && take_fault(&state.fault, LOSE_GOAL_APPROVAL))))
@@ -321,6 +342,10 @@ fn is_task_not_me_write(headers: &str) -> bool {
         && path.contains("/not-me")
 }
 
+fn is_request_answer(headers: &str) -> bool {
+    let path = headers.lines().next().unwrap_or_default();
+    path.starts_with("POST ") && path.contains("/requests/") && path.contains("/answer ")
+}
 fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> Option<Vec<u8>> {
     if refresh && let Some(response) = deleted_refresh_response(state) {
         return Some(response);
@@ -346,7 +371,8 @@ fn request_fault_response(state: &ProxyState, headers: &str, refresh: bool) -> O
         ));
     }
     let fault = state.fault.load(Ordering::SeqCst);
-    if headers.contains("idempotency-key: ")
+    if (headers.contains("idempotency-key: ")
+        || (fault == WRITE_IN_PROGRESS_ZERO && write_outcome_lookup(headers)))
         && [
             WRITE_IN_PROGRESS,
             WRITE_IN_PROGRESS_DEFAULT,
@@ -564,12 +590,20 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
         .is_ok()
 }
 
+fn write_outcome_lookup(headers: &str) -> bool {
+    let path = headers.lines().next().unwrap_or_default();
+    path.starts_with("POST ")
+        && path.contains("/write-keys/")
+        && path.ends_with("/outcome HTTP/1.1")
+}
+
 async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response: &[u8]) {
     let record_get = state.record_space_gets.load(Ordering::SeqCst)
         && headers.starts_with(&format!("GET /api{}", api("/namespaces/team/spaces")));
     let record_device = state.record_device_requests.load(Ordering::SeqCst)
         && headers.starts_with(&format!("POST {} ", oauth("/device")));
     if record_get
+        || write_outcome_lookup(headers)
         || record_device
         || headers.starts_with(&format!("PATCH /api{} ", api("/me/profile")))
         || headers.starts_with(&format!("POST /api{}/", agents_path("team")))
@@ -1608,10 +1642,14 @@ async fn assert_lost_member_removal_replay(proxy: &Proxy) {
 }
 
 #[tokio::test]
-async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
+async fn request_approve_checks_an_edited_write_after_a_lost_reply() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     mount_edited_proposal_approval(&proxy.server).await;
+    proxy
+        .server
+        .mount_write_outcome(json!({"state": "accepted", "key": "R-1"}))
+        .await;
     assert_success(
         &proxy
             .server
@@ -1642,23 +1680,137 @@ async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
         "--json",
     ];
     proxy.fault.store(LOSE_PROPOSAL_APPROVAL, Ordering::SeqCst);
-    assert_eq!(proxy.server.run(&command).await.status.code(), Some(8));
-    let replay = proxy.server.run(&command).await;
-    assert_success(&replay);
-    assert_eq!(
-        body(&replay)["applied"]["edited_by"]["name"],
-        proxy.server.username
-    );
+    let lost = proxy.server.run(&command).await;
+    assert_success(&lost);
+    assert_eq!(body(&lost)["state"], "accepted");
     let requests = proxy.requests.lock().await;
-    assert_eq!(requests.len(), 2);
-    assert!(!requests[0]["key"].as_str().unwrap().is_empty());
-    assert_eq!(requests[0]["key"], requests[1]["key"]);
     assert!(
         requests[0]["body"]
             .as_str()
             .unwrap()
             .contains("Final draft")
     );
+    assert_outcome_lookups(&requests, &[503, 200]);
+}
+
+fn assert_outcome_lookups(requests: &[Value], statuses: &[u16]) {
+    let key = requests[0]["key"].as_str().unwrap();
+    assert!(!key.is_empty());
+    let lookups: Vec<_> = requests
+        .iter()
+        .filter(|request| {
+            request["path"]
+                .as_str()
+                .is_some_and(|path| path.contains("/write-keys/"))
+        })
+        .collect();
+    assert_eq!(lookups.len(), statuses.len(), "{requests:?}");
+    for (lookup, status) in lookups.iter().zip(statuses) {
+        assert_eq!(lookup["status"], *status);
+        assert_eq!(lookup["key"], "");
+        assert!(
+            lookup["path"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("/write-keys/{key}/outcome "))
+        );
+    }
+}
+
+#[tokio::test]
+async fn request_answer_explains_a_changed_hold_and_a_refused_outcome() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let ns_path = format!(
+        "/api{}",
+        api(&format!("/namespaces/{}", proxy.server.namespace_id))
+    );
+    let req_id = Uuid::now_v7().to_string();
+    proxy
+        .server
+        .mount_json(
+            "GET",
+            &format!("{ns_path}/spaces/release-team/requests/R-1"),
+            200,
+            json!({"id": req_id, "key": "R-1", "kind": "question", "status": "pending"}),
+        )
+        .await;
+    let args = [
+        "request",
+        "answer",
+        "R-1",
+        "Next release",
+        "--space",
+        "release-team",
+        "--json",
+    ];
+
+    proxy.fault.store(ANSWER_HELD_CHANGED, Ordering::SeqCst);
+    let output = proxy.server.run(&args).await;
+    let problem = assert_json_error(&output, 1, "request.held_changed");
+    assert_eq!(problem["detail"], HELD_CHANGED_DETAIL);
+
+    proxy.fault.store(LOSE_REFUSED_ANSWER, Ordering::SeqCst);
+    let output = proxy.server.run(&args).await;
+    assert_json_error(&output, 1, "cli.decision_refused");
+    let requests = proxy.requests.lock().await;
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|request| request["path"]
+                .as_str()
+                .is_some_and(|path| path.contains("/write-keys/")))
+            .count(),
+        1
+    );
+    drop(requests);
+    proxy.fault.store(LOSE_REFUSED_ANSWER, Ordering::SeqCst);
+    let output = proxy.server.run(&args[..args.len() - 1]).await;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("That didn’t go through."), "{stderr}");
+    assert!(stderr.contains("R-1 is pending."), "{stderr}");
+}
+
+#[tokio::test]
+async fn agent_decline_checks_the_original_key_after_a_lost_reply() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let ns_path = format!(
+        "/api{}",
+        api(&format!("/namespaces/{}", proxy.server.namespace_id))
+    );
+    let agent = Uuid::now_v7().to_string();
+    proxy
+        .server
+        .mount_json(
+            "POST",
+            &format!("{ns_path}/agents/{agent}/decline"),
+            200,
+            json!({}),
+        )
+        .await;
+    proxy
+        .server
+        .mount_write_outcome(json!({"state": "accepted", "key": agent}))
+        .await;
+    proxy.requests.lock().await.clear();
+    proxy.fault.store(LOSE_AGENT_DECLINE, Ordering::SeqCst);
+    let output = proxy
+        .server
+        .run(&[
+            "agent",
+            "decline",
+            &agent,
+            "--space",
+            "release-team",
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(body(&output)["state"], "accepted");
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_outcome_lookups(&requests, &[200]);
 }
 
 async fn mount_edited_proposal_approval(fake: &FakeServer) {
@@ -1689,10 +1841,14 @@ async fn mount_edited_proposal_approval(fake: &FakeServer) {
 }
 
 #[tokio::test]
-async fn goal_approve_replays_the_reviewed_request_after_a_lost_reply() {
+async fn goal_approve_checks_the_reviewed_request_after_a_lost_reply() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     mount_goal_replay_approval(&proxy.server).await;
+    proxy
+        .server
+        .mount_write_outcome(json!({"state": "accepted", "key": "G-1"}))
+        .await;
     assert_success(
         &proxy
             .server
@@ -1702,14 +1858,12 @@ async fn goal_approve_replays_the_reviewed_request_after_a_lost_reply() {
 
     let command = ["goal", "approve", "G-1", "--space", "goal-replay", "--json"];
     proxy.fault.store(LOSE_GOAL_APPROVAL, Ordering::SeqCst);
-    assert_eq!(proxy.server.run(&command).await.status.code(), Some(8));
-    let replay = proxy.server.run(&command).await;
-    assert_success(&replay);
-    assert_eq!(body(&replay)["terms"]["version"], 2);
+    let checked = proxy.server.run(&command).await;
+    assert_success(&checked);
+    assert_eq!(body(&checked)["state"], "accepted");
     let requests = proxy.requests.lock().await;
-    assert_eq!(requests.len(), 2);
-    assert!(!requests[0]["key"].as_str().unwrap().is_empty());
-    assert_eq!(requests[0]["key"], requests[1]["key"]);
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_outcome_lookups(&requests, &[200]);
 }
 
 async fn mount_goal_replay_approval(fake: &FakeServer) {
@@ -1820,6 +1974,16 @@ fn write_outcome_body(fault: u8) -> Value {
 }
 
 fn write_outcome_response(state: &ProxyState, headers: &str) -> Option<Vec<u8>> {
+    if write_outcome_lookup(headers) && take_fault(&state.fault, REFUSED_ANSWER_OUTCOME) {
+        let body = r#"{"state":"refused"}"#;
+        return Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
+    }
+    if is_request_answer(headers) && take_fault(&state.fault, ANSWER_HELD_CHANGED) {
+        let body =
+            json!({"status":409, "code":"request.held_changed", "detail":HELD_CHANGED_DETAIL})
+                .to_string();
+        return Some(format!("HTTP/1.1 409 Conflict\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
+    }
     let fault = state.fault.load(Ordering::SeqCst);
     if fault == WRITE_NOTICE_DONE && headers.starts_with("GET ") && headers.contains(NOTICE_ID) {
         let body = json!({"id": NOTICE_ID, "kind": "question"}).to_string();

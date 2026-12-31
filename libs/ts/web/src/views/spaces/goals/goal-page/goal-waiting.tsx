@@ -145,6 +145,7 @@ interface WaitingConfirmationProps {
   claimText?: string;
   hideFigure?: boolean;
   phone: boolean;
+  disabled?: boolean;
   onReview: () => void;
   onNotYet: () => void;
 }
@@ -162,6 +163,7 @@ export function waitingConfirmation(
     claimText,
     hideFigure,
     phone,
+    disabled,
     onReview,
     onNotYet,
   }: WaitingConfirmationProps,
@@ -206,7 +208,12 @@ export function waitingConfirmation(
     actions: (
       <>
         {!phone && (
-          <Button data-opens-decision="" size={size} onClick={onNotYet}>
+          <Button
+            data-opens-decision=""
+            size={size}
+            disabled={disabled}
+            onClick={onNotYet}
+          >
             {t("web.goalPages.waiting.notYet")}
           </Button>
         )}
@@ -214,6 +221,7 @@ export function waitingConfirmation(
           data-opens-decision=""
           size={size}
           variant="primary"
+          disabled={disabled}
           onClick={onReview}
         >
           {unconfirmed
@@ -221,7 +229,12 @@ export function waitingConfirmation(
             : t("web.goalPages.waiting.confirmAchieved")}
         </Button>
         {phone && (
-          <Button data-opens-decision="" size={size} onClick={onNotYet}>
+          <Button
+            data-opens-decision=""
+            size={size}
+            disabled={disabled}
+            onClick={onNotYet}
+          >
             {t("web.goalPages.waiting.notYet")}
           </Button>
         )}
