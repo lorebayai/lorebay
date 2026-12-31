@@ -114,7 +114,9 @@ export const PasswordStep: Story = {
             password,
           },
         }}
-        onPasswordChange={(_, value) => setPassword(value)}
+        onPasswordChange={(_, value) => {
+          setPassword(value);
+        }}
       />
     );
   },

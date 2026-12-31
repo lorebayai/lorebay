@@ -183,20 +183,24 @@ export const ComposingAtNameLimit: Story = {
   async play({ canvas }) {
     const name = canvas.getByRole("textbox", { name: "Space name" });
     const prefix = "𠀀".repeat(99);
-    fireEvent.input(name, { target: { value: prefix + "望" } });
+    await fireEvent.input(name, { target: { value: prefix + "望" } });
     await expect(name).toHaveValue(prefix + "望");
 
-    fireEvent.compositionStart(name);
-    fireEvent.input(name, { target: { value: prefix + "望\u{E0100}" } });
-    fireEvent.compositionEnd(name);
+    await fireEvent.compositionStart(name);
+    await Promise.all([
+      fireEvent.input(name, { target: { value: prefix + "望\u{E0100}" } }),
+      fireEvent.compositionEnd(name),
+    ]);
     await expect(name).toHaveValue(prefix + "望");
 
-    fireEvent.input(name, { target: { value: prefix } });
-    fireEvent.compositionStart(name);
-    fireEvent.input(name, { target: { value: prefix + "yanjiusuo" } });
+    await fireEvent.input(name, { target: { value: prefix } });
+    await fireEvent.compositionStart(name);
+    await fireEvent.input(name, { target: { value: prefix + "yanjiusuo" } });
     await expect(name).toHaveValue(prefix + "yanjiusuo");
-    fireEvent.compositionEnd(name);
-    fireEvent.input(name, { target: { value: prefix + "研究" } });
+    await Promise.all([
+      fireEvent.compositionEnd(name),
+      fireEvent.input(name, { target: { value: prefix + "研究" } }),
+    ]);
     await expect(name).toHaveValue(prefix + "研");
   },
 };

@@ -44,10 +44,12 @@ export function preserveEdgesWithinLimit(
   let remaining = limit - scalarLength(prefix) - scalarLength(suffix);
   if (remaining < 0) return previous;
   let edited = "";
-  for (let index = start; index < after.length - end; index++) {
-    const segment = after[index]!;
+  for (const [offset, segment] of after
+    .slice(start, after.length - end)
+    .entries()) {
     const length = scalarLength(segment);
     if (length > remaining) {
+      const index = start + offset;
       const original = index < before.length - end ? before[index] : undefined;
       if (
         original &&
