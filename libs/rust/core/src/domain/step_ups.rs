@@ -230,9 +230,10 @@ pub async fn read_request_step_up(
     }
     let request_id = require_stored_id(&request.details.id)?;
     let person_id = require_stored_id(caller.person_id())?;
-    let needs_fresh = decisions
-        .iter()
-        .any(|decision| decision.decision.channel_limit == "step_up_page");
+    let needs_fresh = decisions.iter().any(|decision| {
+        decision.decision.operation == "approve_request"
+            && decision.decision.channel_limit == "step_up_page"
+    });
     let (row, fresh_sign_in) = state
         .run_server_read(async |handle| {
             let row = fresh_opener_in(handle.transaction(), request_id, person_id).await?;
@@ -252,7 +253,9 @@ pub async fn read_request_step_up(
         .await?;
     if fresh_sign_in {
         for decision in &mut decisions {
-            if decision.decision.channel_limit == "step_up_page" {
+            if decision.decision.operation == "approve_request"
+                && decision.decision.channel_limit == "step_up_page"
+            {
                 decision.fresh_sign_in = true;
             }
         }
