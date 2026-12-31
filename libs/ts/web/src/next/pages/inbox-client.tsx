@@ -1887,6 +1887,14 @@ export function InboxClient({
               intent.operation === "dismiss_knowledge"))
         )
           void refresh(latest.current.filters);
+        // Only a page reread updates the readable spaces, which decide whether a draft keeps its title.
+        if (
+          intent.kind === "decision" &&
+          (response.code === "access.denied" ||
+            response.code === "access.forbidden" ||
+            response.code.startsWith("not_found."))
+        )
+          refreshPage();
         return false;
       }
       acceptedWrites.current.delete(accepted);
@@ -2395,7 +2403,14 @@ export function InboxClient({
                       change.hash === binding.version),
                 )
               : undefined;
-          if (proposal && review?.kind === "knowledge")
+          if (proposal && review?.kind === "knowledge") {
+            // The rest of a batch can still close under the reader, who must see it happen.
+            if (
+              review.proposals.some(
+                (other) => other.id !== proposal.id && other.state === "open",
+              )
+            )
+              answeredHere.current.delete(subject.id);
             setSettledProposals((previous) => ({
               ...previous,
               [subject.id]: {
@@ -2407,6 +2422,7 @@ export function InboxClient({
                 },
               },
             }));
+          }
           setReceipt({
             row: subject.id,
             message:

@@ -38,8 +38,11 @@
 
 /* A press does nothing while the text is being checked, so the button must not answer one. */
 .pending {
-  --button-press-scale: 1;
-
   color: transparent;
   pointer-events: none;
+}
+
+/* Outranks the button's own press scale in whichever order the stylesheets load. */
+.pending[data-variant] {
+  --button-press-scale: 1;
 }
