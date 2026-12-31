@@ -751,6 +751,26 @@ async function readRuleStepUpImpl(
     Math.floor((Date.now() - Date.parse(request.created_at)) / 60_000),
   );
 
+  const targetUrl = webAddress(
+    host.bases,
+    routePath("knowledge", {
+      namespace: resolved.namespaceSlug,
+      space: space.slug,
+    }),
+  );
+  if (request.key) targetUrl.searchParams.set("request", request.key);
+  const targetHref = isReleased("space_pages", released)
+    ? targetUrl.href
+    : undefined;
+
+  const editHref = (proposalId: string) => {
+    if (!targetHref) return undefined;
+    const url = new URL(targetHref);
+    url.searchParams.set("view", "review");
+    url.searchParams.set("edit", proposalId);
+    return url.href;
+  };
+
   const changes: RuleStepUpChange[] = displayedProposals.map((item) => {
     if (item.status === "pending") {
       if (!item.rule_change) {
@@ -789,6 +809,13 @@ async function readRuleStepUpImpl(
         canApprove,
         canDecline,
         edited: item.edited === true,
+        editHref:
+          item.edited &&
+          !item.outdated &&
+          !review.out_of_date &&
+          hasOp(item.decisions, "approve_knowledge")
+            ? editHref(item.id)
+            : undefined,
         proposal: review,
       };
     }
@@ -813,18 +840,6 @@ async function readRuleStepUpImpl(
       channel_values: channel?.channel_values,
     };
   });
-
-  const targetUrl = webAddress(
-    host.bases,
-    routePath("knowledge", {
-      namespace: resolved.namespaceSlug,
-      space: space.slug,
-    }),
-  );
-  if (request.key) targetUrl.searchParams.set("request", request.key);
-  const targetHref = isReleased("space_pages", released)
-    ? targetUrl.href
-    : undefined;
 
   const asker = askerOf(await getTranslations(), request, viewerPersonId);
   return {

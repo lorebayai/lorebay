@@ -795,7 +795,9 @@ export async function readInboxReview(
       standing,
       row,
       viewerPersonId,
-      await readKnowledgeBatch(namespace.id, standing, row, viewerPersonId),
+      await readKnowledgeBatch(namespace.id, standing, row, viewerPersonId, {
+        includeHeldEdits: true,
+      }),
     );
     return navigation
       ? withKnowledgeEntryLinks(namespace, standing, navigation, review)

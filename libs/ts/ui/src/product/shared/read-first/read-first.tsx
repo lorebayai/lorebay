@@ -109,6 +109,8 @@ function visibilityState(el: HTMLElement): "visible" | "clipped" | "hidden" {
   if (rect.width <= 0 || rect.height <= 0) return "hidden";
   let clipped = false;
   let hidden = el.closest(HIDDEN_SELECTOR) !== null;
+  // A fixed sheet escapes outer overflow; the hit test still catches a real cover.
+  let fixed = false;
   let node: HTMLElement | null = el;
   while (node && node !== el.ownerDocument.body) {
     const style = getComputedStyle(node);
@@ -120,6 +122,7 @@ function visibilityState(el: HTMLElement): "visible" | "clipped" | "hidden" {
     )
       hidden = true;
     if (
+      !fixed &&
       node !== el &&
       style.display !== "contents" &&
       style.overflowY !== "visible"
@@ -128,6 +131,7 @@ function visibilityState(el: HTMLElement): "visible" | "clipped" | "hidden" {
       if (rect.bottom <= box.top + 1 || rect.top >= box.bottom - 1)
         clipped = true;
     }
+    fixed ||= style.position === "fixed";
     node = node.parentElement;
   }
   return clipped ? "clipped" : hidden ? "hidden" : "visible";

@@ -243,7 +243,16 @@
     "attaches": "Attaches <file>{name}</file>",
     "previewAsApproved": "Preview as approved",
     "openProposal": "Open {request}",
-    "close": "Close"
+    "close": "Close",
+    "reviewEdits": "Review my edits",
+    "ruleChange": "{rule, select, becomes {Becomes a Rule.} other {No longer a Rule.}}",
+    "approve": "Approve",
+    "continueApproval": "Continue to approval",
+    "proposalChanged": "The proposed change changed since you opened it",
+    "proposalUnchanged": "Its title, summary and text read as you opened them.",
+    "editsClosed": "This change is no longer waiting for your approval. Copy any text you want to keep.",
+    "editsOutdated": "A newer version of the entry was saved. Copy any text you want to keep.",
+    "editsUnavailable": "This change can’t be edited."
   },
   "client": {
     "commentEntryLabel": "the entry {title}",

@@ -31,6 +31,7 @@ import {
   previewApprovals,
   reviewAfter,
   reviewChangeKey,
+  shownWhole,
   summaryRevision,
   type Decisions,
   type ReviewContext,
@@ -43,22 +44,6 @@ import { coverColors } from "@lorebay/ui/cover";
 import css from "./focused-review.module.css";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
-
-/** A change longer than this is shown whole, so the band can't stand for the rest of it. */
-const wholeTextWords = 200;
-
-function changedWords(before: string, after: string) {
-  const words = (value: string) => value.split(/\s+/u).filter(Boolean);
-  const left = new Map<string, number>();
-  for (const word of words(before)) left.set(word, (left.get(word) ?? 0) + 1);
-  let added = 0;
-  for (const word of words(after)) {
-    const count = left.get(word);
-    if (count) left.set(word, count - 1);
-    else added += 1;
-  }
-  return [...left.values()].reduce((sum, count) => sum + count, added);
-}
 
 interface EvidenceProps {
   context: ReviewContext;
@@ -111,7 +96,7 @@ function ChangeText({
       />
     ) : null;
   }
-  const whole = rule || changedWords(change.before, after) > wholeTextWords;
+  const whole = rule || shownWhole(change.before, after);
   return (
     <DiffView
       path=""

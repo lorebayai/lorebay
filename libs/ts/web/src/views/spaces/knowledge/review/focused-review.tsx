@@ -186,6 +186,7 @@ export function FocusedReview({
   onCommentsOpenChange,
   onDismissCommentLink,
   editOnApprove = true,
+  onEditFirst,
   approveAll = true,
   outcome,
   formOutcome,
@@ -226,6 +227,8 @@ export function FocusedReview({
   onCommentsOpenChange?: (open: boolean) => void;
   onDismissCommentLink?: () => void;
   editOnApprove?: boolean;
+  /** Opens a change's text in the entry editor. */
+  onEditFirst?: (changeId: string) => void;
   approveAll?: boolean;
   outcome?: WriteOutcome;
   /** The last write's outcome, for a form that covers the page's own line. */
@@ -239,15 +242,18 @@ export function FocusedReview({
   const format = useFormats();
   const revisionsOf = (of: Proposal) => of.changes.map(changeRevision).join();
   // An entry edit keeps the revision and can leave a move's words alone; only the hash moves.
+  // A change approved with the reader's own edit reads as they wrote it, without asking.
   const texts = (of: Proposal) =>
     JSON.stringify(
-      of.changes.map((change) => [
-        changeRevision(change),
-        change.hash,
-        change.summary,
-        change.before,
-        change.after,
-      ]),
+      of.changes
+        .filter((change) => !allDecisions[change.id]?.edited)
+        .map((change) => [
+          changeRevision(change),
+          change.hash,
+          change.summary,
+          change.before,
+          change.after,
+        ]),
     );
   const revisedSince = latestProposal.changes
     .flatMap((change) => change.revisedAt ?? [])
@@ -970,7 +976,7 @@ export function FocusedReview({
     }
   }
 
-  const editable =
+  const actionable =
     !!current &&
     pendingIds.has(current.id) &&
     !viewer &&
@@ -979,14 +985,23 @@ export function FocusedReview({
     !reversing &&
     !confirmation &&
     !proposal.erasure &&
-    !(proposal.condition === "revised" && !isViewed(current.id)) &&
+    !(proposal.condition === "revised" && !isViewed(current.id));
+  const editable =
+    actionable &&
     canEditChange(current, {
       editOnApprove,
       ownParty,
       rule: ruleIds.has(current.id),
       folders: context.folders,
     });
-  const more = !atEnd && (editable || (comments && !proposal.erasure)) && (
+  const editInPage =
+    actionable && !decisionsSuspended && onEditFirst && current.editable
+      ? () => {
+          onEditFirst(current.id);
+        }
+      : undefined;
+  const canEditText = editable || Boolean(editInPage);
+  const more = !atEnd && (canEditText || (comments && !proposal.erasure)) && (
     <Menu presentation={phone ? "sheet" : "auto"}>
       <MenuTrigger
         render={
@@ -1003,10 +1018,11 @@ export function FocusedReview({
         }
       />
       <MenuContent align="end">
-        {editable && (
+        {canEditText && (
           <MenuItem
             onClick={() => {
-              openForm("edit");
+              if (editInPage) editInPage();
+              else openForm("edit");
             }}
           >
             <Icon icon={Pencil} />
@@ -1718,6 +1734,11 @@ export function FocusedReview({
 
   const notices = (
     <>
+      {current.edited && pendingIds.has(current.id) && (
+        <Notice tone="info" role="status">
+          {t("web.knowledge.reviewActions.heldEdit")}
+        </Notice>
+      )}
       {!held && revisedSince && pending.length > 0 && (
         <p className={css.outcome}>
           {t.rich("web.knowledgeReview.focusedReview.revisedAt", {
