@@ -69,6 +69,29 @@ pub async fn open_space_ids(tx: &DatabaseTransaction, tenant: Uuid) -> Result<Ve
         .await
 }
 
+/// Keeps the tenant's active Open spaces in input order, including spaces on a read-only hold.
+pub async fn active_open_space_ids(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    ids: &[Uuid],
+) -> Result<Vec<Uuid>, DbErr> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let active: HashSet<_> = SpaceRepository::builder()
+        .connection(tx)
+        .build()
+        .active_open_ids_in_tenant(tenant, ids)
+        .await?
+        .into_iter()
+        .collect();
+    Ok(ids
+        .iter()
+        .copied()
+        .filter(|id| active.contains(id))
+        .collect())
+}
+
 /// Whether every offer names a space of this tenant.
 pub async fn are_tenant_spaces(
     tx: &DatabaseTransaction,

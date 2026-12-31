@@ -190,6 +190,30 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
             .await
     }
 
+    pub async fn active_open_ids_in_tenant(
+        &self,
+        tenant: Uuid,
+        ids: &[Uuid],
+    ) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::State.eq("active"))
+            .filter(Column::Visibility.eq(SpaceVisibility::Open.as_str()))
+            .filter(addressable_space((Entity, Column::Id)))
+            .filter(scope_has_tombstone(ScopeKind::Tenant, Expr::val(tenant)).not())
+            .filter(Expr::exists(
+                live_tenant_ids()
+                    .and_where(space_tenant::Column::Id.eq(tenant))
+                    .to_owned(),
+            ))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
     pub async fn outside_page(
         &self,
         outside: OutsideSpaces<'_>,
