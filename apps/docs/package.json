@@ -1,0 +1,33 @@
+{
+  "name": "@lorebay/docs",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "docusaurus build",
+    "start": "docusaurus start"
+  },
+  "dependencies": {
+    "@docusaurus/core": "catalog:",
+    "@docusaurus/plugin-content-docs": "catalog:",
+    "@docusaurus/preset-classic": "catalog:",
+    "@docusaurus/theme-classic": "catalog:",
+    "@easyops-cn/docusaurus-search-local": "catalog:",
+    "@lorebay/ui": "workspace:*",
+    "prism-react-renderer": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "remark-gfm": "catalog:",
+    "remark-parse": "catalog:",
+    "unified": "catalog:",
+    "unist-util-visit": "catalog:"
+  },
+  "devDependencies": {
+    "@docusaurus/module-type-aliases": "catalog:",
+    "@docusaurus/types": "catalog:",
+    "@types/mdast": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "eslint": "catalog:",
+    "typescript": "catalog:"
+  }
+}

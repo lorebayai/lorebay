@@ -17,13 +17,14 @@ use crate::entity::{
 };
 use crate::events::{
     KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED, KNOWLEDGE_DISMISSED, KNOWLEDGE_REMOVED,
-    REQUEST_RESOLVED,
+    KNOWLEDGE_VIEWED, REQUEST_RESOLVED,
 };
 use crate::messages;
-use crate::operation::object_refs;
+use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository,
-    PersonRequestRepository, PinLockRepository, RequestHoldRepository, TaskRepository,
+    KnowledgeProposalRepository, KnowledgeProposalViewRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, PersonRequestRepository, PinLockRepository, RequestHoldRepository,
+    TaskRepository,
 };
 use crate::{ActorChannel, CallTarget, Caller, CallerError, TextSanitizer, Write, WriteOperation};
 
@@ -32,7 +33,7 @@ use super::knowledge::{
     SpaceWriteLock, append_version, apply_changes, check_changes_length, clean_changes,
     ensure_path_available, latest, next_version, readable_entries, record_entry_version,
 };
-use super::knowledge_files::removes_only_published_files;
+use super::knowledge_files::{RemovedEntryFiles, removes_only_published_files};
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_input::{KnowledgeInputError, stored_derived_display_name};
@@ -42,7 +43,7 @@ use super::lock_tenant_for_write;
 use super::people::people_names;
 use super::person_request_events::request_event_metadata;
 use super::person_request_input::validate_proposal_hash;
-use super::person_request_list::proposal_difference_for;
+use super::person_request_list::{proposal_difference_for, proposal_outdated};
 use super::person_request_revise::{proposal_snapshot, refresh_reserved_entry};
 use super::person_request_revisions::revision_of;
 use super::person_requests::{person_request_result, person_request_result_mode};
@@ -57,8 +58,8 @@ use super::space_access::{
 use super::spaces::SpaceIdentity;
 use super::time::now_millis;
 use super::{
-    ApprovalEdit, DisplayNameChange, KnowledgeChanges, PersonRequest, PersonRequestError,
-    PersonRequestPerson, PersonRequestRejection, SpaceAccessError, agent_only,
+    ApprovalEdit, DisplayNameChange, KnowledgeChanges, KnowledgeProposal, PersonRequest,
+    PersonRequestError, PersonRequestPerson, PersonRequestRejection, SpaceAccessError, agent_only,
 };
 use crate::repository::KnowledgeProposalRevisionRepository;
 use sea_orm::{ActiveModelTrait, EntityTrait};
@@ -506,7 +507,7 @@ async fn finish_decision(
     Ok(result)
 }
 
-fn record_resolved_decision(
+pub(super) fn record_resolved_decision(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: &person_request::Model,
@@ -930,17 +931,31 @@ fn sweeps_entry(operation: WriteOperation, child: &proposal::Model) -> bool {
 }
 
 /// The batches a sweep of the entry may settle: with an open proposal on it, or a held Not me.
-async fn entry_batches(write: &Write<'_>, entry: Uuid) -> Result<Vec<Uuid>, PersonRequestError> {
+pub(super) async fn entry_batches(
+    write: &Write<'_>,
+    entry: Uuid,
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    entries_batches(write, &BTreeSet::from([entry])).await
+}
+
+/// The batches a sweep of these entries may settle: with an open proposal on them, or a held Not me.
+pub(super) async fn entries_batches(
+    write: &Write<'_>,
+    entries: &BTreeSet<Uuid>,
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut batches = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_parent_ids_for_entry(entry)
+        .pending_parent_ids_for_entries(entries)
         .await?;
     batches.extend(
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
-            .held_void_parent_ids_for_entry(entry, None)
+            .held_void_parent_ids_for_entries(entries, None)
             .await?,
     );
     Ok(batches)
@@ -993,7 +1008,7 @@ pub(super) async fn reload_entry(
         .ok_or(PersonRequestError::NotFound)
 }
 
-async fn lock_delete_proposal_pins(
+pub(super) async fn lock_delete_proposal_pins(
     tx: &DatabaseTransaction,
     caller: &Caller,
     space: &str,
@@ -1020,13 +1035,16 @@ async fn check_parent_child_state(
         WriteOperation::ApprovePersonRequest
             | WriteOperation::RejectPersonRequest
             | WriteOperation::DismissKnowledge
+            | WriteOperation::ViewKnowledge
     ) && super::knowledge_rules::is_rule_change(entry, child)
         && decider_role == SpaceRole::Contributor
     {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
-    if operation == WriteOperation::ApprovePersonRequest
-        && parent.reverses_decision.is_none()
+    if matches!(
+        operation,
+        WriteOperation::ApprovePersonRequest | WriteOperation::ViewKnowledge
+    ) && parent.reverses_decision.is_none()
         && decider_role == SpaceRole::Contributor
         && Some(child.requested_by) == stored_id(&caller.person_id)
     {
@@ -1050,6 +1068,11 @@ async fn check_parent_child_state(
     }
     if parent.status != "pending" || child.status != "pending" {
         return Err(proposal_decided_error(write, child, operation).await?);
+    }
+    if operation == WriteOperation::ViewKnowledge && proposal_outdated(child, entry) {
+        return Err(PersonRequestError::Outdated {
+            written_for: child.base_version,
+        });
     }
     if operation == WriteOperation::RejectPersonRequest && parent.reverses_decision.is_some() {
         let number = parent.number.ok_or(PersonRequestError::NotFound)?;
@@ -1116,7 +1139,7 @@ async fn save_decision(
     Ok((decision, decided_at))
 }
 
-async fn close_if_decided(
+pub(super) async fn close_if_decided(
     transaction: &DatabaseTransaction,
     parent: person_request::Model,
     decision: Uuid,
@@ -1177,7 +1200,7 @@ pub(super) async fn resolution_channel_and_tool(
     Ok((channel, device, None))
 }
 
-async fn apply_person_request(
+pub(super) async fn apply_person_request(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     person_request: &proposal::Model,
@@ -1436,10 +1459,10 @@ enum BoundProposalApply {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct AppliedEntry {
-    entry: entry::Model,
-    before_rule: bool,
-    published_attachment: bool,
+pub(super) struct AppliedEntry {
+    pub(super) entry: entry::Model,
+    pub(super) before_rule: bool,
+    pub(super) published_attachment: bool,
 }
 
 pub(super) async fn waiting_person_name(
@@ -1460,7 +1483,7 @@ pub(super) async fn waiting_person_name(
         .ok_or_else(|| anyhow::anyhow!("Waiting person name is missing").into())
 }
 
-async fn prepare_bound_target(
+pub(super) async fn prepare_bound_target(
     write: &Write<'_>,
     caller: &Caller,
     (parent, stored, entry): (&person_request::Model, &proposal::Model, &entry::Model),
@@ -1598,6 +1621,51 @@ async fn hold_after_click(
     Ok(wait)
 }
 
+pub(super) struct EntryFileEffects {
+    pub(super) published: bool,
+    removed: RemovedEntryFiles,
+}
+
+impl EntryFileEffects {
+    pub(super) fn record(self, write: &mut Write<'_>, tenant_id: &str) {
+        self.removed.record(write, tenant_id);
+        if self.published {
+            // The approval can still refuse; a refusal recorded on a key commits unmarked writes.
+            write.mark_mutated();
+        }
+    }
+}
+
+pub(super) async fn apply_entry_files_in(
+    tx: &DatabaseTransaction,
+    write: &Write<'_>,
+    caller: &Caller,
+    target: &proposal::Model,
+    entry: &entry::Model,
+) -> Result<EntryFileEffects, PersonRequestError> {
+    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
+    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
+    let removed = super::knowledge_files::remove_entry_files_in(tx, write, caller, entry, &removed)
+        .await
+        .map_err(KnowledgeError::from)?;
+    let published = super::knowledge_files::publish_entry_files_in(tx, entry, &attached)
+        .await
+        .map_err(KnowledgeError::from)?;
+    Ok(EntryFileEffects { published, removed })
+}
+
+async fn apply_entry_files(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: &proposal::Model,
+    entry: &entry::Model,
+) -> Result<bool, PersonRequestError> {
+    let effects = apply_entry_files_in(write.transaction(), write, caller, target, entry).await?;
+    let published = effects.published;
+    effects.record(write, &caller.tenant_id);
+    Ok(published)
+}
+
 async fn apply_target_and_effects(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1606,14 +1674,7 @@ async fn apply_target_and_effects(
 ) -> Result<AppliedEntry, PersonRequestError> {
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
-    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
-    super::knowledge_files::remove_entry_files(write, caller, &entry, &removed)
-        .await
-        .map_err(KnowledgeError::from)?;
-    let published = super::knowledge_files::publish_entry_files(write, &entry, &attached)
-        .await
-        .map_err(KnowledgeError::from)?;
+    let published = apply_entry_files(write, caller, target, &entry).await?;
     let rules_limit = write.state().settings().core.texts.rules as u64;
     let entry = apply_person_request(
         write.transaction(),
@@ -1820,7 +1881,7 @@ async fn save_edited_target(
         .await?)
 }
 
-async fn finish_applied_side_effects(
+pub(super) async fn finish_applied_side_effects(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, &proposal::Model),
@@ -2161,7 +2222,7 @@ fn record_dismissal(
     );
 }
 
-async fn persist_approval(
+pub(super) async fn persist_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, proposal::Model),
@@ -2370,4 +2431,198 @@ async fn decision_relay(
         ))));
     }
     super::request_relays::relay_words(write, caller, target, (sign_in, quote, act)).await
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BatchViewedCount {
+    pub viewed: u64,
+    pub of: u64,
+}
+
+#[derive(Clone, Debug)]
+pub struct ViewKnowledgeResult {
+    pub proposal: Box<KnowledgeProposal>,
+    pub batch: BatchViewedCount,
+}
+
+/// Counts `viewable` proposals in a projected batch and how many have been viewed.
+pub(super) fn batch_view_counts(proposals: &[KnowledgeProposal]) -> BatchViewedCount {
+    let mut viewed = 0_u64;
+    let mut of = 0_u64;
+    for proposal in proposals {
+        if proposal
+            .decisions
+            .iter()
+            .any(|decision| decision.operation == "approve_knowledge")
+        {
+            of += 1;
+            if proposal.viewed == Some(true) {
+                viewed += 1;
+            }
+        }
+    }
+    BatchViewedCount { viewed, of }
+}
+
+/// Marks a Knowledge proposal viewed by the calling person at `hash`.
+pub async fn view_knowledge(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    proposal_id: &str,
+    hash: String,
+) -> Result<ViewKnowledgeResult, PersonRequestError> {
+    write
+        .begin_operation(
+            caller,
+            WriteOperation::ViewKnowledge,
+            CallTarget::Space(space),
+        )
+        .await??;
+    caller.person()?;
+    validate_proposal_hash(&hash)?;
+    let authorized =
+        check_space_membership(write.access(), caller, space, READ_ROLES, false).await?;
+    let observed = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(proposal_id)
+        .await?
+        .filter(|proposal| proposal.space_id == authorized.space.id)
+        .ok_or(PersonRequestError::NotFound)?;
+    let locked = lock_parent_child(
+        write,
+        caller,
+        &authorized.space.id.to_string(),
+        ItemRef::Id(&observed.request_id.to_string()),
+        (
+            &observed.id.to_string(),
+            WriteOperation::ViewKnowledge,
+            None,
+        ),
+    )
+    .await?;
+    check_hash(write, caller, &locked.parent, &locked.proposal, &hash).await?;
+    let person_id = require_stored_id(caller.person_id())?;
+    let now = stored_time(write.now_millis()?)?;
+    KnowledgeProposalViewRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .upsert(
+            (locked.proposal.tenant_id, person_id),
+            &[(locked.proposal.id, &hash)],
+            now,
+        )
+        .await?;
+    record_view(write, caller, &locked, &hash);
+    read_viewed_in_request(
+        write.handle(),
+        write.state(),
+        caller,
+        (
+            &authorized.space.id.to_string(),
+            locked.parent.id,
+            locked.proposal.id,
+        ),
+    )
+    .await
+}
+
+/// Reads the viewed proposal and its batch counts for an idempotent replay.
+pub async fn read_viewed_knowledge(
+    state: &crate::LibraryState,
+    caller: &Caller,
+    space: &str,
+    proposal_id: &str,
+) -> Result<ViewKnowledgeResult, PersonRequestError> {
+    state
+        .run_read(
+            caller,
+            WriteOperation::ViewKnowledge,
+            CallTarget::Space(space),
+            async |handle| {
+                let authorized = check_space_membership(
+                    OperationAccess::Read(handle),
+                    caller,
+                    space,
+                    READ_ROLES,
+                    false,
+                )
+                .await?;
+                let observed = KnowledgeProposalRepository::builder()
+                    .connection(handle.transaction())
+                    .build()
+                    .by_id(proposal_id)
+                    .await?
+                    .filter(|proposal| proposal.space_id == authorized.space.id)
+                    .ok_or(PersonRequestError::NotFound)?;
+                read_viewed_in_request(
+                    handle,
+                    state,
+                    caller,
+                    (
+                        &authorized.space.id.to_string(),
+                        observed.request_id,
+                        observed.id,
+                    ),
+                )
+                .await
+            },
+        )
+        .await
+}
+
+async fn read_viewed_in_request(
+    handle: crate::OperationHandle<'_>,
+    state: &crate::LibraryState,
+    caller: &Caller,
+    (space_id, request_id, proposal_id): (&str, Uuid, Uuid),
+) -> Result<ViewKnowledgeResult, PersonRequestError> {
+    let request = person_request_result_mode(
+        &caller.tenant_id,
+        Some(caller),
+        (handle, state),
+        (Some(space_id), ItemRef::Id(&request_id.to_string())),
+        held_edit::HeldEdits::Shown,
+    )
+    .await?;
+    let batch = batch_view_counts(&request.details.proposals);
+    let proposal = request
+        .details
+        .proposals
+        .into_iter()
+        .find(|child| child.id == proposal_id.to_string())
+        .ok_or(PersonRequestError::NotFound)?;
+    Ok(ViewKnowledgeResult {
+        proposal: Box::new(proposal),
+        batch,
+    })
+}
+
+fn record_view(write: &mut Write<'_>, caller: &Caller, locked: &LockedProposalChild, hash: &str) {
+    let mut entry_ref = object_refs("knowledge", locked.entry.id, Some(locked.entry.space_id));
+    entry_ref.version = locked.entry.latest_version;
+    if let Some(record) = &mut entry_ref.record {
+        record.key = Some(format_key(KeyKind::Knowledge, locked.entry.number));
+    }
+    let mut req_ref = object_refs("request", locked.parent.id, locked.parent.space_id);
+    if let Some(record) = &mut req_ref.record {
+        record.key = locked
+            .parent
+            .number
+            .map(|number| format_key(KeyKind::Request, number));
+    }
+    write.record_kind_metadata(
+        WriteOperation::ViewKnowledge,
+        KNOWLEDGE_VIEWED,
+        &caller.tenant_id,
+        (
+            vec![entry_ref, req_ref],
+            BTreeMap::from([
+                ("proposal".into(), json!(locked.proposal.id)),
+                ("request".into(), json!(locked.parent.id)),
+                ("hash".into(), json!(hash)),
+            ]),
+        ),
+    );
 }

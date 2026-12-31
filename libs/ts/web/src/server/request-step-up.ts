@@ -1,6 +1,11 @@
 import { agentName } from "../agent-name";
 import "server-only";
 
+import {
+  legacyProposalId,
+  proposalDecisionSource,
+} from "../api/proposal-decision";
+
 import { host } from "@host";
 import { cache } from "react";
 import { getLocale, getTranslations } from "next-intl/server";
@@ -55,30 +60,6 @@ export type {
 
 const hasOp = (ops: readonly { operation: string }[], name: string) =>
   ops.some((decision) => decision.operation === name);
-
-function latestDecidedProposalId(
-  proposals: readonly RequestKnowledgeProposal[],
-): string | undefined {
-  let latest = -Infinity;
-  let winner: string | undefined;
-  for (const proposal of proposals) {
-    if (
-      !proposal.decided_at ||
-      proposal.status === "stale" ||
-      proposal.status === "withdrawn"
-    ) {
-      continue;
-    }
-    const time = Date.parse(proposal.decided_at);
-    if (time > latest) {
-      latest = time;
-      winner = proposal.id;
-    } else if (time === latest) {
-      winner = undefined;
-    }
-  }
-  return winner;
-}
 
 function askerOf(
   t: Translate,
@@ -220,6 +201,10 @@ async function readRuleStepUpImpl(
     space: resolved.spaceId,
     request: resolved.requestId,
   });
+  const hasReusableProof =
+    request.step_up?.decisions.some(
+      (decision) => decision.requires_step_up && !decision.fresh_sign_in,
+    ) ?? false;
 
   const isGoalDecision =
     request.kind === "proposal" && request.target?.kind === "goal";
@@ -339,6 +324,7 @@ async function readRuleStepUpImpl(
     const fmt = formats(locale, timeZone);
     return {
       kind: "goal",
+      hasReusableProof,
       changes: [],
       goal,
       goalRevision,
@@ -565,6 +551,7 @@ async function readRuleStepUpImpl(
     }
     return {
       kind: isGoalChange ? "goal-change" : "goal-proposal",
+      hasReusableProof,
       changes: [],
       goal,
       proposalVersion,
@@ -668,11 +655,7 @@ async function readRuleStepUpImpl(
       ),
     );
 
-  const requestResolved =
-    request.status === "resolved" ||
-    request.status === "approved" ||
-    request.status === "rejected";
-  const latestDecidedId = latestDecidedProposalId(request.proposals);
+  const closingId = legacyProposalId(request.proposals, request.resolution);
   const fmt = formats(locale, timeZone);
   const ageMinutes = Math.max(
     0,
@@ -721,10 +704,10 @@ async function readRuleStepUpImpl(
       };
     }
 
-    const resolution =
-      requestResolved && latestDecidedId === item.id
-        ? request.resolution
-        : undefined;
+    const channel = proposalDecisionSource(
+      item,
+      closingId === item.id ? request.resolution : undefined,
+    );
     return {
       kind: "decided",
       id: item.id,
@@ -736,13 +719,9 @@ async function readRuleStepUpImpl(
           : item.decided_by,
       decidedAt: item.decided_at,
       time: item.decided_at ? fmt.time(item.decided_at) : "",
-      ...(resolution
-        ? {
-            channel: resolution.channel,
-            channel_code: resolution.channel_code,
-            channel_values: resolution.channel_values,
-          }
-        : {}),
+      channel: channel?.channel ?? undefined,
+      channel_code: channel?.channel_code,
+      channel_values: channel?.channel_values,
     };
   });
 
@@ -761,6 +740,7 @@ async function readRuleStepUpImpl(
   const asker = askerOf(await getTranslations(), request, viewerPersonId);
   return {
     kind: "rule",
+    hasReusableProof,
     token,
     namespaceId: resolved.namespaceId,
     namespaceSlug: resolved.namespaceSlug,

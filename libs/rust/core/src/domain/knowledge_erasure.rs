@@ -22,9 +22,10 @@ use uuid::Uuid;
 use super::agent_file_stores::cleanup_file_versions;
 use super::knowledge_files::end_replayed_proposal_files;
 use crate::entity::{
-    space_knowledge as entry, space_knowledge_mark as mark,
-    space_knowledge_mark_outcome as mark_outcome, space_knowledge_proposal as proposal,
-    space_knowledge_proposal_revision as revision, space_knowledge_read as knowledge_read,
+    space_knowledge as entry, space_knowledge_approval_outcome as approval_outcome,
+    space_knowledge_mark as mark, space_knowledge_mark_outcome as mark_outcome,
+    space_knowledge_proposal as proposal, space_knowledge_proposal_revision as revision,
+    space_knowledge_proposal_view as view, space_knowledge_read as knowledge_read,
     space_knowledge_version as version, space_person_request as request,
     space_request_hold as hold, space_request_relay as relay, space_step_up as step_up,
     space_task_knowledge as task_knowledge,
@@ -118,6 +119,16 @@ impl KnowledgeErasure {
         self.remove_files(tx, entitlements).await?;
         self.clear_references(tx).await?;
         if !self.proposals.is_empty() {
+            approval_outcome::Entity::delete_many()
+                .filter(approval_outcome::Column::TenantId.eq(self.tenant))
+                .filter(approval_outcome::Column::ProposalId.is_in(self.proposals.iter().copied()))
+                .exec(tx)
+                .await?;
+            view::Entity::delete_many()
+                .filter(view::Column::TenantId.eq(self.tenant))
+                .filter(view::Column::ProposalId.is_in(self.proposals.iter().copied()))
+                .exec(tx)
+                .await?;
             revision::Entity::delete_many()
                 .filter(revision::Column::TenantId.eq(self.tenant))
                 .filter(revision::Column::ProposalId.is_in(self.proposals.iter().copied()))

@@ -149,7 +149,7 @@ task-goal-not-in-force-change-dropped-unknown-reason = Nothing changed. { $goal 
 }: '{ $reason }'.
 task-not-abandoned = { $task } isn’t abandoned, so only its agent ends it. Stopping happens in its agent’s own chat.
     .title = Task not abandoned
-task-sponsor-state-invalid = This task is no longer working or failed.
+task-sponsor-state-invalid = This task is no longer working or failed, and you have no unpicked suggestion on it.
 task-sponsor-unavailable = You can no longer ask this agent’s sponsor about this task.
 task-other-sponsor = Only { $sponsor }'s agents may take { $task }'s next attempt.
     .title = Other sponsor
@@ -354,3 +354,9 @@ core-suggestion-decision-draft = the { $number } decision so far
 core-suggestion-anchor-outdated = { $label } · outdated
 core-suggestion-anchor-behind = { $label } · selected at rev { $selected }, now rev { $current }
 core-suggestion-anchor-current = { $label } · selected at rev { $revision }
+
+export-task-stepped-in = ## Where people stepped in
+export-task-stepped-in-suggestion = - { $key } from { $author }: { $words } (addressed by { $by })
+export-task-stepped-in-relay =   - Relayed by { $name }
+export-task-stepped-in-answer = - { $key } { $status } by { $by }: { $outcome }
+export-task-stepped-in-answer-bare = - { $key } { $status } by { $by }

@@ -512,7 +512,9 @@ function CompactOutlineHeader({
           <div className={local.compactByline}>
             {outline.byline && (
               <span className={local.compactBylineActor}>
-                <RecordMark actor={outline.byline.actor} size="sm" badge />
+                {outline.byline.actor.name && (
+                  <RecordMark actor={outline.byline.actor} size="sm" badge />
+                )}
                 <span>
                   {outline.byline.text}
                   {readerPresence && ` · ${readerPresence}`}

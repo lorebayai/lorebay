@@ -56,6 +56,7 @@ Stories in Storybook
 - Changed since opened · use latest
 - Changed since opened · keep my draft
 - Publish confirmation
+- Non-Latin combining marks
 
 ## Editor on a phone
 

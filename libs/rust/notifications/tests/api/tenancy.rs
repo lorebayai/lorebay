@@ -10,6 +10,7 @@ use lorebay_notifications::{TypeRegistry, core_types, list_deliveries};
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DbErr, DeriveIden, ExecResult, SqlErr, StatementBuilder};
 use serde_json::{Value, json};
+use url::Url;
 use uuid::Uuid;
 
 use crate::delivery::{TEST_ADDRESS, queue_mail};
@@ -766,4 +767,49 @@ fn assert_check_error<T: Debug>(result: Result<T, DbErr>, constraint: &str) {
         matches!(&result, Err(error) if error.to_string().contains(constraint)),
         "expected CHECK constraint {constraint}, got {result:?}"
     );
+}
+
+#[test]
+fn org_rejoined_uses_generic_line_and_skips_setup_link() -> Result<()> {
+    let (tenant, actor, person) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
+    let mut context = render_context()?;
+    context.web_base = Some(Url::parse("https://lorebay.example.com")?);
+    context.names = BTreeMap::from([
+        (tenant, named("Acme")),
+        (actor, named("Sam")),
+        (person, named("Ana Ruiz")),
+    ]);
+    let registry = TypeRegistry::new(core_types())?;
+    let added = registry.types_for("person.added", 1).context("missing")?;
+    let mut ev = tenancy_moment(
+        "person.added",
+        "AddPerson",
+        tenant,
+        Some(actor),
+        json!({"returning": true}),
+    )?;
+    ev.recipients = vec![person];
+    let fields = added.handler.fields(&ev).context("fields")?;
+    let lines = in_english(
+        registry
+            .render(&added.key, &fields, &context)
+            .context("render")?,
+    )
+    .lines;
+    assert_eq!(
+        lines,
+        [
+            verbatim("You were added to Acme by Sam"),
+            verbatim("Owned a private space before? Its Owner can add you back.")
+        ]
+    );
+    ev.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Person)
+            .person_id(person)
+            .channel(ActorChannel::WebApi)
+            .build(),
+    );
+    assert!(added.handler.fields(&ev).is_none());
+    Ok(())
 }

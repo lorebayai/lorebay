@@ -10,7 +10,7 @@ import {
   StationGlyph,
 } from "@lorebay/ui/goal-live-road";
 import { PersonAttribution } from "./request-panel";
-import { type Chapter, type Thing } from "./records";
+import { type Chapter, type ScopedChapter, type Thing } from "./records";
 import css from "./panel-content.module.css";
 import type { LiveView, OpenGoalPanel, PanelSelection } from "./view-model";
 
@@ -32,17 +32,20 @@ const groupKinds = [
 ] as const;
 
 export function openThing(view: LiveView, thing: Thing, open: PanelSelection) {
-  const ask = view.askFor(thing.id);
-  if (ask) {
-    open({ kind: "request", id: ask.id });
-  } else {
+  const ask =
+    view.askFor(thing.id) ??
+    view.scene.otherAsks?.find(
+      (ask) => ask.id === thing.requestId || ask.about.includes(thing.id),
+    );
+  if (ask) open({ kind: "request", id: ask.id });
+  else if (thing.kind === "made" && thing.href) view.navigate(thing.href);
+  else
     open({
       kind: ["working", "waiting", "stopped"].includes(thing.kind)
         ? "task"
         : "record",
       id: thing.id,
     });
-  }
 }
 
 export function EventRows({
@@ -67,15 +70,20 @@ export function EventRows({
               <>
                 <span>{event.line}</span>
                 <span className={css.attribution}>
-                  <PersonAttribution
-                    name={event.who}
-                    date={event.date}
-                    revision={
-                      event.kind === "round" || event.kind === "read-back"
-                        ? event.revision
-                        : undefined
-                    }
-                  />
+                  {event.who ? (
+                    <PersonAttribution
+                      name={event.who}
+                      date={event.date}
+                      agent={event.kind === "round" || event.kind === "update"}
+                      revision={
+                        event.kind === "round" || event.kind === "read-back"
+                          ? event.revision
+                          : undefined
+                      }
+                    />
+                  ) : (
+                    <bdi>{event.date}</bdi>
+                  )}
                 </span>
               </>
             }
@@ -92,7 +100,7 @@ export function ChapterRecords({
   open,
   periodPanel,
 }: {
-  chapter: Chapter;
+  chapter: Chapter & Pick<ScopedChapter, "checks">;
   view: LiveView;
   open: OpenGoalPanel;
   periodPanel?: boolean;
@@ -115,6 +123,21 @@ export function ChapterRecords({
       )}
       {chapter.ended && <p className={css.paragraph}>{chapter.ended}</p>}
       <EventRows chapter={chapter} />
+      {!chapter.live && !!chapter.checks?.length && (
+        <section className={css.group}>
+          <h3>{t("web.goalOutlines.request.checks")}</h3>
+          <RecordList>
+            {chapter.checks.map((check) => (
+              <Row
+                key={check.id}
+                title={check.name}
+                line={check.words}
+                mark={<Pip state={check.state} size={20} />}
+              />
+            ))}
+          </RecordList>
+        </section>
+      )}
       {groupKinds.map((group) => {
         const { kinds } = group;
         const entries = chapter.things.filter((thing) =>
@@ -151,6 +174,7 @@ export function ChapterRecords({
                           <PersonAttribution
                             name={thing.who}
                             date={thing.date}
+                            agent={thing.byAgent}
                           />
                         </span>
                       ) : thing.date ? (

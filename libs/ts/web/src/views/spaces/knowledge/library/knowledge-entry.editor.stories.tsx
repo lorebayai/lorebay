@@ -24,6 +24,7 @@ import {
   resolveKeptKnowledge,
   ruleImpact,
   seedDraft,
+  slugifyKnowledgeSegment,
   type Draft,
   type KnowledgeDraftTarget,
 } from "../editor/entry-draft";
@@ -538,5 +539,47 @@ export const WriteLostWhileEditing: Story = {
         "You can only read this space now, so this can’t be published.",
       ),
     ).toBeVisible();
+  },
+};
+
+export const NonLatinCombiningMarks: Story = {
+  name: "Non-Latin combining marks",
+  ...story("new-entry"),
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(slugifyKnowledgeSegment("हिन्दी नियम")).toBe("हिन्दी-नियम");
+    await expect(slugifyKnowledgeSegment("ภาษาไทย คู่มือ")).toBe("ภาษาไทย-คู่มือ");
+    await expect(slugifyKnowledgeSegment("Re\u0301sume\u0301")).toBe("résumé");
+
+    await userEvent.clear(canvas.getByRole("textbox", { name: "Title" }));
+    await userEvent.type(
+      canvas.getByRole("textbox", { name: "Title" }),
+      "हिन्दी नियम",
+    );
+    await userEvent.type(
+      canvas.getByRole("textbox", { name: "In one sentence" }),
+      "Short summary for the Hindi policy entry.",
+    );
+    await userEvent.type(
+      canvas.getByRole("textbox", { name: "Body" }),
+      "Guidance kept under its full Devanagari path segment.",
+    );
+    await userEvent.click(canvas.getByRole("combobox", { name: "Folder" }));
+    await userEvent.click(await page.findByRole("option", { name: "Pricing" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Publish" }));
+    const confirm = await page.findByRole("region", {
+      name: "Publish this change?",
+    });
+    await userEvent.click(
+      within(confirm).getByRole("button", { name: "Publish" }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: "हिन्दी नियम" }),
+    ).toBeVisible();
+    const entryLink = canvas.getByRole("link", { name: "हिन्दी नियम" });
+    await expect(entryLink).toBeVisible();
+    await expect(
+      decodeURIComponent(entryLink.getAttribute("href") ?? ""),
+    ).toMatch(/\/pricing\/हिन्दी-नियम$/u);
   },
 };

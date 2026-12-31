@@ -430,34 +430,37 @@ function buildResolvedState(
 
   const target = res.not_me;
   const detail =
-    formats(ctx.locale).list(
-      [
-        relayProvenance(
-          t("web.requests.channel.words", where),
-          res.relay?.attribution ?? undefined,
-        ),
-        target?.state === "voided" &&
-          !res.outcome_names_take_back &&
-          !batch &&
-          t("web.requests.notMe.takenBackBy", {
-            name: `\u2068${target.voided_by.name}\u2069`,
-          }),
-        res.relay?.quote &&
-          t("web.requests.notMe.said", {
-            name: `\u2068${res.relay.sponsor.name}\u2069`,
-            quote: `\u2068${res.relay.quote}\u2069`,
-          }),
-      ].filter((part): part is string => Boolean(part)),
-      "dot",
-    ) || undefined;
+    (!batch &&
+      formats(ctx.locale).list(
+        [
+          relayProvenance(
+            t("web.requests.channel.words", where),
+            res.relay?.attribution ?? undefined,
+          ),
+          target?.state === "voided" &&
+            !res.outcome_names_take_back &&
+            t("web.requests.notMe.takenBackBy", {
+              name: `\u2068${target.voided_by.name}\u2069`,
+            }),
+          res.relay?.quote &&
+            t("web.requests.notMe.said", {
+              name: `\u2068${res.relay.sponsor.name}\u2069`,
+              quote: `\u2068${res.relay.quote}\u2069`,
+            }),
+        ].filter((part): part is string => Boolean(part)),
+        "dot",
+      )) ||
+    undefined;
 
   const notMe =
+    !batch &&
     req.space !== null &&
     target?.operation === "not_me_request" &&
     target.state === "available"
       ? { decisionId: target.decision, mode: target.mode }
       : undefined;
   const notMeHold =
+    !batch &&
     req.space !== null &&
     target?.operation === "not_me_request" &&
     target.state === "held"

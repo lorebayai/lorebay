@@ -33,12 +33,13 @@ const RENAME_UNCERTAIN: &str = "Your username may have changed. Run the same com
 const EMAIL_INPUT: &str = "email";
 
 async fn show(store: &Store) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE)?;
+    let session =
+        addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE).await?;
     if let Some(agent) = &store.agent {
         let page = Some(PROFILE_WEB_PAGE);
         return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP, page).await;
     }
-    let profile = Http::new()?
+    let profile = Http::for_session(&session)?
         .authorized(&session, Method::GET, PROFILE_PATH, None)
         .await?;
     Ok(profile_outcome(profile))
@@ -51,12 +52,13 @@ async fn change(
     time_zone: Option<String>,
     email: Option<String>,
 ) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE)?;
+    let session =
+        addressing::resolve_sign_in_for_surface(store, PROFILE_GROUP, PROFILE_SURFACE).await?;
     if let Some(agent) = &store.agent {
         let page = Some(PROFILE_WEB_PAGE);
         return agent_shell::refuse_person_only(store, agent, PROFILE_GROUP, page).await;
     }
-    let http = Http::new()?;
+    let http = Http::for_session(&session)?;
     let others = name.is_some() || username.is_some() || time_zone.is_some();
     let request = change_request(name, username, time_zone);
     let Some(email) = email else {

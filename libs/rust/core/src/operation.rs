@@ -45,8 +45,8 @@ use crate::domain::live_database_now;
 use crate::domain::stored::{require_stored_id, stored_id};
 use crate::domain::validate_agent_session_key;
 use crate::domain::{
-    ArchiveRule, NewArrival, archive_rule, arrival_active_model, live_archived_space,
-    reads_archive_target,
+    ArchiveRule, NewArrival, archive_rule, arrival_active_model, emit_former_owner_returns,
+    live_archived_space, reads_archive_target,
 };
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
@@ -579,6 +579,15 @@ pub trait CallerResolver: Send + Sync {
         _ask: FreshAsk<'a>,
     ) -> BoxFuture<'a, InterfaceResult<()>> {
         Box::pin(async { Err(CallerError::FreshSignInRequired { challenge: None }.into()) })
+    }
+
+    /// Reports whether the caller has a reusable proof in their live browser session.
+    fn session_is_fresh_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(false) })
     }
 }
 
@@ -1456,6 +1465,10 @@ impl LibraryState {
             context.abandon_rate_limit_savepoint().await;
             return Err(error.into());
         }
+        if let Err(error) = boxed(|| flush_former_owner_returns(&mut context)).await {
+            context.abandon_rate_limit_savepoint().await;
+            return Err(error.into());
+        }
         Ok(WriteOutcome {
             value,
             erasure_records: context.erasure_records,
@@ -1965,6 +1978,7 @@ pub struct Write<'a> {
     /// The person the caller policy approved to accept a setup link in this write.
     // Boxed: every write future carries `Write`, and a second whole `Caller` overflows its stack.
     setup_link_joiner: Option<Box<Caller>>,
+    former_owner_returns: Option<(String, Uuid, Vec<Uuid>)>,
     person_removal_allowed: Option<(Caller, String)>,
     tenant_deletion_allowed: Option<(Caller, String)>,
     task_operation: Option<WriteOperation>,
@@ -2025,6 +2039,14 @@ pub(crate) fn route_arrival(task: Option<&space_task::Model>, item: &NewArrival)
         return ArrivalRoute::Task;
     }
     ArrivalRoute::Agent
+}
+
+async fn flush_former_owner_returns(write: &mut Write<'_>) -> InterfaceResult<()> {
+    let Some((tenant, person_id, spaces)) = write.take_former_owner_returns() else {
+        return Ok(());
+    };
+    emit_former_owner_returns(write, &tenant, person_id, &spaces).await?;
+    Ok(())
 }
 
 async fn flush_pending_arrivals(write: &mut Write<'_>) -> InterfaceResult<()> {
@@ -2160,6 +2182,7 @@ impl<'a> Write<'a> {
             caller: None,
             caller_policy_asked: None,
             setup_link_joiner: None,
+            former_owner_returns: None,
             person_removal_allowed: None,
             tenant_deletion_allowed: None,
             task_operation: None,
@@ -2931,7 +2954,8 @@ impl<'a> Write<'a> {
         self.state.preview_entitlements(self.transaction, ask).await
     }
 
-    pub(crate) async fn allow_server_write(
+    /// Checks Entitlements for a server write without a caller or operation slot.
+    pub async fn allow_server_write(
         &self,
         ask: &WriteAsk<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
@@ -3036,6 +3060,19 @@ impl<'a> Write<'a> {
             .take()
             .map(|joiner| *joiner)
             .context("A setup link's spaces need the caller policy's approval of that link")
+    }
+
+    pub(crate) fn set_former_owner_returns(
+        &mut self,
+        tenant: String,
+        person_id: Uuid,
+        spaces: Vec<Uuid>,
+    ) {
+        self.former_owner_returns = (!spaces.is_empty()).then_some((tenant, person_id, spaces));
+    }
+
+    pub(crate) fn take_former_owner_returns(&mut self) -> Option<(String, Uuid, Vec<Uuid>)> {
+        self.former_owner_returns.take()
     }
 
     /// Begins `AddMember` as the joiner, or turns the `AddPerson` that just added them into it.
@@ -4075,6 +4112,7 @@ pub enum WriteOperation {
     ProposePersonalContext,
     PursueGoal,
     ReadBackSuggestion,
+    ReassignRequest,
     RecordKeyOutcome,
     RecordKnowledgeReads,
     RecordRequestPickup,
@@ -4115,6 +4153,7 @@ pub enum WriteOperation {
     SuggestTask,
     UpToDateKnowledge,
     VerifyTask,
+    ViewKnowledge,
     WithdrawPersonRequest,
     WithdrawReport,
     WithdrawRequest,
@@ -4187,6 +4226,16 @@ pub struct FreshAction<'a> {
 }
 
 impl LibraryState {
+    pub(crate) async fn session_is_fresh(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<bool> {
+        self.caller
+            .session_is_fresh_in_transaction(transaction, caller)
+            .await
+    }
+
     /// Checks freshness on the operation's transaction after access and permission checks.
     pub async fn require_fresh_sign_in(
         &self,

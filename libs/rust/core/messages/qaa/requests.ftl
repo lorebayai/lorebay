@@ -36,6 +36,7 @@ export-request-closed-at = [qaa] Closed at { $at }.
 export-request-reason = [qaa] Reason: { $reason }
 request-withdrawn-offered-again = [qaa] { $task } was offered again
 request-withdrawn-offerer-is-next-owner = [qaa] it would have passed back to { $name }, who offered it
+request-withdrawn-member-removed = [qaa] { $name } was removed from the space
 
 request-stale-goal-dropped = [qaa] { $goal } was dropped
 request-stale-entry-removed = [qaa] { $entry } was removed

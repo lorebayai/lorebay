@@ -7,9 +7,11 @@ the configured sign-up policy to refuse new addresses that start with `held-`.
 Use it as an example of composing a host and running the shared isolation
 sweep against an executable. It registers the Approval kind `ref.vendor_check`
 with an allowing check and an empty effect.
-Its `ServerWords` entries replace all five agent places: first-space steps,
-no-space refusals, chat connect guidance, sponsor-only controls and the
-bring-back sentence for a sponsor who left an org or was removed.
+Its `ServerWords` entries supply English for five `ServerWordPlace` places
+covering request waiting, first-space steps, no-space guidance, the Inbox
+link and guidance for bringing back a sponsor. Its three `PersonWordPlace`
+entries supply catalog messages for the account join prompt, connector note
+and sponsor-only agent controls.
 
 ## Usage
 

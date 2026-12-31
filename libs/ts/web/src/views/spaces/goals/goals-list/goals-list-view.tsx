@@ -5,7 +5,7 @@ import { Button } from "@lorebay/ui/button";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { CheckPipsBar } from "@lorebay/ui/check-pips";
 import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
-import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import { formats, matchesFoldedText, useFormats } from "@lorebay/ui/format";
 import { GroupedListRow } from "@lorebay/ui/grouped-list";
 import { Icon } from "@lorebay/ui/icon";
@@ -221,7 +221,6 @@ function ScopedGoalsList({
   webBase = "",
   navigation,
   phone,
-  space,
   reader,
   readerId,
   goals,
@@ -483,6 +482,44 @@ function ScopedGoalsList({
   const ownerById = new Map(
     goals.map(({ ownerId, owner }) => [ownerId, owner]),
   );
+  const ownerLabel = t("web.goalPages.list.fieldOwner");
+  const ownerField: FilterField =
+    ownerById.size <= 10
+      ? filterField(
+          "owner",
+          ownerLabel,
+          [...ownerById.keys()],
+          (id) => ownerById.get(id) ?? id,
+        )
+      : {
+          id: "owner",
+          label: ownerLabel,
+          single: true,
+          options: (filters.owner ?? []).map((value) => ({
+            value,
+            label: ownerById.get(value) ?? value,
+          })),
+          find: {
+            label: t("web.goalPages.list.ownerFind.label"),
+            loading: t("web.goalPages.list.ownerFind.loading"),
+            more: t("web.goalPages.list.ownerFind.more"),
+            none: () => t("web.goalPages.list.ownerFind.none"),
+            failed: t("web.goalPages.list.ownerFind.failed"),
+            load: (words) => {
+              const limit = 6;
+              const matches = [...ownerById.entries()]
+                .filter(([, name]) => matchesFoldedText(name, words))
+                .sort((a, b) => format.compare(a[1], b[1]));
+              return Promise.resolve({
+                items: matches.slice(0, limit).map(([value, label]) => ({
+                  value,
+                  label,
+                })),
+                hasMore: matches.length > limit,
+              });
+            },
+          },
+        };
   const filterFields = [
     filterField("view", t("web.goalPages.list.fieldView"), presets, (value) =>
       t(presetKeys[value]),
@@ -499,12 +536,7 @@ function ScopedGoalsList({
       goalHealthOrder,
       (value) => healthLabel(t, value),
     ),
-    filterField(
-      "owner",
-      t("web.goalPages.list.fieldOwner"),
-      [...ownerById.keys()],
-      (id) => ownerById.get(id) ?? id,
-    ),
+    ownerField,
   ];
 
   const viewChoices = timelineReleased
@@ -1041,17 +1073,23 @@ function ScopedGoalsList({
             />
           </div>
         ) : onlyFinishedHidden ? (
-          <div className={css.onlyFinished}>
-            <p>{t("web.goalPages.list.onlyFinishedLine")}</p>
-            <Button
-              variant="secondary"
-              size={phone ? "touch" : "md"}
-              onClick={() => {
-                updateChoice({ facts: { finished: true } });
-              }}
-            >
-              {t("web.goalPages.list.showThem")}
-            </Button>
+          <div className={css.centeredState}>
+            <PageListState
+              pose="approved"
+              title={t("web.goalPages.list.onlyFinishedTitle")}
+              line={t("web.goalPages.list.onlyFinishedLine")}
+              actionContent={
+                <Button
+                  variant="secondary"
+                  size={phone ? "touch" : "lg"}
+                  onClick={() => {
+                    updateChoice({ facts: { finished: true } });
+                  }}
+                >
+                  {t("web.goalPages.list.showThem")}
+                </Button>
+              }
+            />
           </div>
         ) : isNoMatch ? (
           <div className={css.centeredState}>
@@ -1126,7 +1164,6 @@ function ScopedGoalsList({
           {...create}
           phone={phone}
           released={navigation.released}
-          space={space}
           owner={reader}
           onClose={() => {
             onDialog();

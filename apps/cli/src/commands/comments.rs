@@ -150,7 +150,7 @@ async fn write(
     record.bind(&key).await?;
     let result = async {
         let call = (method, &*record.path(&tail));
-        let body = Http::new()?
+        let body = Http::for_session(&session)?
             .authorized_keyed(&session, call, request, &key)
             .await?;
         let number = number
@@ -227,7 +227,7 @@ async fn confirm_removal(
     (yes, mode): (bool, OutputMode),
 ) -> Result<()> {
     let unconfirmed = json!({"confirm": false});
-    let preview = match Http::new()?
+    let preview = match Http::for_session(session)?
         .authorized_without_key(session, Method::DELETE, path, Some(&unconfirmed))
         .await
     {
@@ -372,7 +372,7 @@ fn one_proposal<'a>(request: &'a Value, entry: Option<&str>) -> Result<&'a Value
 }
 
 async fn read(space: &Space, path: &str) -> Result<Value> {
-    Http::new()?
+    Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, path, None)
         .await
 }

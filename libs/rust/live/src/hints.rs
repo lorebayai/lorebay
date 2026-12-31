@@ -9,8 +9,9 @@ use futures_util::future::{BoxFuture, ready};
 use lorebay_auth::notification_accounts_in;
 use lorebay_core::{
     Applied, ChangeConsumer, Event, EventScopes, HOLDER_ACCOUNT_ID, HandlerVersion, Hint, LiveBus,
-    LogHandler, REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED, REQUEST_HELD,
-    REQUEST_HOLD_TAKEN_BACK, REQUEST_OPENED, RESYNC_KIND, Scope, Start, TASK_VERDICT_VOIDED,
+    LogHandler, MEMBER_FORMER_OWNER_RETURNED, REQUEST_ANSWER_NOT_SENT, REQUEST_DECISION_VOIDED,
+    REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK, REQUEST_OPENED, RESYNC_KIND, Scope, Start,
+    TASK_VERDICT_VOIDED,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
@@ -199,10 +200,14 @@ fn hint_kinds(event: &Event) -> BTreeSet<String> {
     let mut kinds = BTreeSet::from([hint_kind(event.object()).to_owned()]);
     if matches!(
         event.kind.as_str(),
-        "knowledge.out_of_date"
-            | "knowledge.taken_back"
-            | "knowledge.version_erased"
-            | "knowledge.proposal_erased"
+        "knowledge.erased" | "knowledge.version_erased" | "knowledge.proposal_erased"
+    ) {
+        kinds.insert("feed".to_owned());
+        kinds.insert("pins".to_owned());
+        kinds.insert("requests".to_owned());
+    } else if matches!(
+        event.kind.as_str(),
+        "knowledge.out_of_date" | "knowledge.taken_back"
     ) || (event.kind == TASK_VERDICT_VOIDED.name
         && (event.metadata.contains_key("request")
             || event.metadata.contains_key("request_people")))
@@ -295,8 +300,8 @@ fn targets(event: &Event, accounts: &BTreeMap<(Uuid, Uuid), Uuid>) -> Vec<Scope>
             .into_iter()
             .collect();
     };
-    // No read changes, and a hint would tell others when the person opened it.
-    if event.kind == REQUEST_OPENED.name {
+    // No read changes, and a hint would tell others when the person opened it or a Private space exists.
+    if event.kind == REQUEST_OPENED.name || event.kind == MEMBER_FORMER_OWNER_RETURNED.name {
         return Vec::new();
     }
     // A held decision is its holder's alone: no shared page changes until it settles.

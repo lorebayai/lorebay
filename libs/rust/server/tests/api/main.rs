@@ -30,6 +30,7 @@ mod discovery;
 mod helpers;
 mod home;
 mod host_accounts;
+mod host_files;
 mod join_prompts;
 mod languages;
 mod large_bodies;

@@ -5,6 +5,7 @@ use lorebay_types::Secret;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::cli_env::CliEnv;
 use crate::commands::api_path;
 use crate::constants::CLI_USAGE;
 use crate::credentials::{Credential, SavedState, Session, SignIn};
@@ -23,10 +24,10 @@ pub(crate) struct PersonalToken {
     pub state: Arc<Mutex<SavedState>>,
 }
 
-pub(crate) async fn sign_in(value: &OsStr) -> Result<SignIn> {
+pub(crate) async fn sign_in(value: &OsStr, env: CliEnv) -> Result<SignIn> {
     let (namespace, secret) = split(value)?;
     let server = run_server(TOKEN_ENV)?;
-    let discovery = Http::new()?.discover(&server).await?;
+    let discovery = Http::default_for(env)?.discover(&server).await?;
     let id = Uuid::parse_str(&namespace).map_err(|_| invalid())?;
     Ok(SignIn::builder()
         .id(id)
@@ -68,7 +69,7 @@ fn invalid() -> Failure {
 
 pub(crate) async fn check_namespace(session: &Session, namespace: &str) -> Result<()> {
     let path = api_path(&["namespaces", namespace])?;
-    Http::new()?
+    Http::for_session(session)?
         .authorized(session, reqwest::Method::GET, &path, None)
         .await?;
     Ok(())

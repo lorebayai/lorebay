@@ -424,8 +424,8 @@ enum DiscoveredOwner {
 
 enum LockedOwner {
     AgentSignIn(Box<agent_sign_in::Model>),
-    PersonSignIn(Model),
-    Session(session_entity::Model),
+    PersonSignIn(Box<Model>),
+    Session(Box<session_entity::Model>),
 }
 
 impl LockedOwner {
@@ -952,7 +952,7 @@ async fn update_rotated_owner(
         LockedOwner::PersonSignIn(row) => {
             let current = state.settings.cli_use_at(now);
             let stored = state.settings.cli_use_at(wire_time(row.last_used_at));
-            let mut model: ActiveModel = row.into();
+            let mut model: ActiveModel = (*row).into();
             model.refresh_token_hash = Set(next_hash);
             if current > stored {
                 model.last_used_at = Set(stored_time(current)?);
@@ -965,7 +965,7 @@ async fn update_rotated_owner(
                 .await?;
         }
         LockedOwner::Session(row) => {
-            let mut model: session_entity::ActiveModel = row.into();
+            let mut model: session_entity::ActiveModel = (*row).into();
             model.refresh_token_hash = Set(Some(next_hash));
             model.last_used_at = Set(stored_time(state.settings.browser_use_at(now))?);
             SessionRepository::builder()
@@ -1698,7 +1698,7 @@ async fn lock_discovered_owner(
                 .build()
                 .lock_for_update(id)
                 .await?
-                .map(LockedOwner::Session)
+                .map(|row| LockedOwner::Session(Box::new(row)))
                 .ok_or(LoginError::Unauthorized)
         }
         DiscoveredOwner::PersonSignIn {
@@ -1716,7 +1716,7 @@ async fn lock_discovered_owner(
             if !matches!(row.end_reason.as_deref(), Some("removed")) {
                 refuse_inactive_account(tx, row.account_id).await?;
             }
-            Ok(LockedOwner::PersonSignIn(row))
+            Ok(LockedOwner::PersonSignIn(Box::new(row)))
         }
         DiscoveredOwner::AgentSignIn {
             id,

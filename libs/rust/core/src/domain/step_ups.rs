@@ -34,6 +34,7 @@ const STEP_UP_WINDOW_MINUTES: i64 = 10;
 pub struct StepUpDecision {
     #[serde(flatten)]
     pub decision: RequestDecision,
+    /// True if the decision needs a proof the caller's browser does not already have.
     pub fresh_sign_in: bool,
 }
 
@@ -234,10 +235,11 @@ pub async fn read_request_step_up(
         decision.decision.operation == "approve_request"
             && decision.decision.channel_limit == "step_up_page"
     });
-    let (row, fresh_sign_in) = state
+    let (row, session_is_fresh, control_needs_fresh) = state
         .run_server_read(async |handle| {
             let row = fresh_opener_in(handle.transaction(), request_id, person_id).await?;
-            let fresh_sign_in = if needs_fresh {
+            let session_is_fresh = state.session_is_fresh(handle.transaction(), caller).await?;
+            let control_needs_fresh = if needs_fresh && !session_is_fresh {
                 step_up_needs_fresh(
                     state.settings(),
                     handle.transaction(),
@@ -248,18 +250,9 @@ pub async fn read_request_step_up(
             } else {
                 false
             };
-            Ok::<_, PersonRequestError>((row, fresh_sign_in))
+            Ok::<_, PersonRequestError>((row, session_is_fresh, control_needs_fresh))
         })
         .await?;
-    if fresh_sign_in {
-        for decision in &mut decisions {
-            if decision.decision.operation == "approve_request"
-                && decision.decision.channel_limit == "step_up_page"
-            {
-                decision.fresh_sign_in = true;
-            }
-        }
-    }
     let edit = carried_edit(
         state,
         caller,
@@ -269,6 +262,12 @@ pub async fn read_request_step_up(
     .await?;
     if edit.as_ref().is_some_and(|e| e.review.requires_step_up) {
         upgrade_approval(&mut decisions, request);
+    }
+    for decision in &mut decisions {
+        let control_step_up = decision.decision.operation == "approve_request"
+            && decision.decision.channel_limit == "step_up_page";
+        decision.fresh_sign_in = !session_is_fresh
+            && (decision.decision.requires_step_up || (control_step_up && control_needs_fresh));
     }
     let opener = row.map(|row| match row.tool_name {
         Some(name) => StepUpOpener::Tool { name },

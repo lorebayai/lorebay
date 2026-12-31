@@ -15,13 +15,15 @@
   max-inline-size: 1108px;
 }
 
-.page[data-page-column]:not([data-phone]) > * {
+.page[data-page-column]:not([data-phone])
+  > :where(:not([data-slot="popover-content"])) {
   inline-size: 100%;
   max-inline-size: 640px;
   margin-inline: auto;
 }
 
-.page[data-page-column="task-result"]:not([data-phone]) > * {
+.page[data-page-column="task-result"]:not([data-phone])
+  > :where(:not([data-slot="popover-content"])) {
   max-inline-size: 640px;
 }
 
@@ -41,7 +43,8 @@
 }
 
 @container page (inline-size >= 1000px) {
-  .page[data-page-column]:not([data-phone]) > * {
+  .page[data-page-column]:not([data-phone])
+    > :where(:not([data-slot="popover-content"])) {
     max-inline-size: none;
   }
 

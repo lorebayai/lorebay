@@ -355,7 +355,7 @@ export const PhoneReviewSheetFailedCheck: Story = {
     const [first] = sheet.getAllByRole("button", {
       name: /^(Failed|Claimed pass|Not checked)/u,
     });
-    await expect(first).toHaveAccessibleName(/^Failed.*V-2/u);
+    await expect(first).toHaveAccessibleName(/^Failed/u);
     await expect(sheet.getByText(/Deliverables \d/u)).toBeInTheDocument();
     await expect(
       sheet.getByRole("radio", { name: "Looks good" }),
@@ -3470,9 +3470,9 @@ export const CheckCouldNotBeSavedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play(context) {
     const view = within(context.canvasElement);
-    const checksBtn = view.queryByRole("button", { name: /checked/i });
-    if (checksBtn && checksBtn.getAttribute("aria-expanded") !== "true") {
-      await context.userEvent.click(checksBtn);
+    const checks = view.getByRole("button", { name: "1 of 2 checked" });
+    if (checks.getAttribute("aria-expanded") !== "true") {
+      await context.userEvent.click(checks);
     }
     const { view: checkView } = await submitFailedCheck(context);
     await expect(

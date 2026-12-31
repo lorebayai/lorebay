@@ -11,11 +11,48 @@ use crate::helpers::{
     assert_rollback_content, assert_rollback_refusals, assert_success, confirm_deletion, create,
     create_entry, create_person_request, done_body, knowledge_context, knowledge_json,
     knowledge_key, list_items, next_command, output_args, pages, person_request_json, piped_yes,
-    request_key, rollback_second_version, run_list_hint, show_entry, space_path, terminal,
-    without_health_fields,
+    request_key, rollback_second_version, run_in_home, run_list_hint, save_agent_credentials,
+    show_entry, space_path, terminal, without_health_fields,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
+
+#[tokio::test]
+async fn knowledge_reads_prints_agent_reads_per_day() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Team").await;
+    let entry = create_entry(&server, &space, "guide.md", "Guide", "Read me").await;
+    let agent_home = save_agent_credentials(&server, "agent-home", &server.agent("Reader").await);
+    let shown = run_in_home(
+        &server,
+        &agent_home,
+        &["knowledge", "show", &knowledge_key(1), "--space", &space],
+        None,
+    )
+    .await;
+    assert_success(&shown);
+    let result = server
+        .run(&["knowledge", "reads", "--space", &space, "--json"])
+        .await;
+    assert_success(&result);
+    let body: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(body["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(body["entries"][0]["id"], entry["id"]);
+    assert_eq!(body["entries"][0]["key"], knowledge_key(1));
+    assert_eq!(body["entries"][0]["path"], "guide.md");
+    assert_eq!(
+        body["entries"][0]["daily"],
+        json!([{ "day": body["last_day"], "reads": 1 }])
+    );
+    let result = server.run(&["knowledge", "reads", "--space", &space]).await;
+    assert_success(&result);
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(text.contains(&format!(
+        "{}  guide.md  1  {} 1",
+        knowledge_key(1),
+        body["last_day"].as_str().unwrap(),
+    )));
+}
 
 #[tokio::test]
 async fn knowledge_write_then_show_prints_content() {

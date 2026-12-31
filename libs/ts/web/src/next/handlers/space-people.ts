@@ -3,6 +3,7 @@ import { z } from "zod";
 import { listMembers } from "../../api/space-members";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
+import { authorizedRole } from "../pages/space-members-data";
 import type { spacePeople } from "../pages/tasks-people";
 import { browserRead } from "./browser-read";
 import { busyResponse } from "./response";
@@ -27,10 +28,11 @@ export function GET(request: Request): Promise<Response> {
         { signal: request.signal },
       );
       return {
-        items: page.items.map(({ person: { id, username, name } }) => ({
-          id,
-          username,
-          name,
+        items: page.items.map((item) => ({
+          id: item.person.id,
+          username: item.person.username,
+          name: item.person.name,
+          role: authorizedRole(item),
         })),
         more: page.next_cursor !== null,
       } satisfies z.output<typeof spacePeople>;

@@ -52,11 +52,6 @@
   }
 }
 
-.panel[data-variant="seal"] .title {
-  font-size: 24px;
-  line-height: 1.25;
-}
-
 .panel[data-variant="seal"] .description {
   max-width: 38ch;
   font-size: 15px;

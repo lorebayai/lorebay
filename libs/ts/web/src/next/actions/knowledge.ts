@@ -10,6 +10,9 @@ import {
   dismissKnowledge,
   withdrawKnowledgeProposal,
   editKnowledge,
+  eraseKnowledge,
+  eraseKnowledgeProposal,
+  eraseKnowledgeVersion,
   getKnowledgeRequest,
   moveKnowledge,
   notMeKnowledge,
@@ -90,6 +93,26 @@ const moveSchema = z.strictObject({
 });
 const restoreSchema = z.strictObject({ ...entryVersionTarget, from: positive });
 const removeSchema = z.strictObject(entryVersionTarget);
+const eraseBase = {
+  namespace: z.uuidv7(),
+  space: z.uuidv7(),
+  reader,
+  name: z.string().min(1),
+  idempotencyKey: z.uuidv7(),
+};
+const eraseEntrySchema = z.strictObject({
+  ...eraseBase,
+  entry: z.uuidv7(),
+});
+const eraseVersionSchema = z.strictObject({
+  ...eraseBase,
+  entry: z.uuidv7(),
+  version: positive,
+});
+const eraseProposalSchema = z.strictObject({
+  ...eraseBase,
+  proposal: z.uuidv7(),
+});
 const approveSchema = z.strictObject(proposalTarget);
 const dismissSchema = z.strictObject({ ...scopeFields, proposal: z.uuidv7() });
 const withdrawSchema = dismissSchema.extend({ request: z.uuidv7() });
@@ -857,5 +880,93 @@ export async function withdrawProposalAction(
       await call(withdrawKnowledgeProposal, body, { idempotencyKey });
       return { kind: "done" };
     },
+  );
+}
+
+export type EraseKnowledgeAnswer = {
+  outcome: "done";
+  notice?: string;
+};
+
+export async function eraseEntryAction(
+  input: z.input<typeof eraseEntrySchema>,
+) {
+  return runWritableAction(
+    eraseEntrySchema,
+    input,
+    {
+      detail: "Lorebay couldn’t erase this entry. Try again.",
+      messageKey: "web.knowledge.refusal.erase",
+    },
+    async ({
+      idempotencyKey,
+      namespace,
+      space,
+      entry,
+      name,
+    }): Promise<EraseKnowledgeAnswer> =>
+      call(
+        eraseKnowledge,
+        { namespace, space, entry, confirm: true, name },
+        { idempotencyKey },
+      ),
+  );
+}
+
+export async function eraseVersionAction(
+  input: z.input<typeof eraseVersionSchema>,
+) {
+  return runWritableAction(
+    eraseVersionSchema,
+    input,
+    {
+      detail: "Lorebay couldn’t erase this version. Try again.",
+      messageKey: "web.knowledge.refusal.eraseVersion",
+    },
+    async ({
+      idempotencyKey,
+      namespace,
+      space,
+      entry,
+      version,
+      name,
+    }): Promise<EraseKnowledgeAnswer> =>
+      call(
+        eraseKnowledgeVersion,
+        {
+          namespace,
+          space,
+          entry,
+          version: String(version),
+          confirm: true,
+          name,
+        },
+        { idempotencyKey },
+      ),
+  );
+}
+
+export async function eraseProposalAction(
+  input: z.input<typeof eraseProposalSchema>,
+) {
+  return runWritableAction(
+    eraseProposalSchema,
+    input,
+    {
+      detail: "Lorebay couldn’t erase this proposal. Try again.",
+      messageKey: "web.knowledge.refusal.eraseProposal",
+    },
+    async ({
+      idempotencyKey,
+      namespace,
+      space,
+      proposal,
+      name,
+    }): Promise<EraseKnowledgeAnswer> =>
+      call(
+        eraseKnowledgeProposal,
+        { namespace, space, proposal, confirm: true, name },
+        { idempotencyKey },
+      ),
   );
 }

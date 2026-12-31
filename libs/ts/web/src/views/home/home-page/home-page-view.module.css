@@ -31,6 +31,32 @@
   min-block-size: var(--space-target-touch);
 }
 
+.page:has(> .firstSteps) {
+  position: relative;
+  max-inline-size: none;
+}
+
+.firstSteps {
+  display: grid;
+  min-block-size: var(--setup-card-solo-height);
+  align-content: center;
+}
+
+.setupMenu {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: var(--space-xs);
+}
+
+.setupOffline {
+  inline-size: min(100%, var(--home-page-width));
+  margin-inline: auto;
+}
+
+.setupMenu + .setupOffline {
+  padding-block-start: var(--space-target-touch);
+}
+
 .pageHead h1 {
   font: var(--type-headline-lg);
   font-variation-settings: var(--type-headline-lg-variation);
@@ -475,15 +501,6 @@ button.requestLine:hover {
 
 .sentence a:hover {
   text-decoration-color: currentcolor;
-}
-
-.shellTitle {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-sm);
-  max-inline-size: var(--home-page-width);
-  margin-inline: auto;
 }
 
 .homeCard {

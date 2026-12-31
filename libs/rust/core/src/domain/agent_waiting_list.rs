@@ -11,6 +11,7 @@ use super::agent_waiting::{
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::space_access::check_active_person;
+use super::waiting_requests::waiting_repository;
 use crate::entity::space_person_request;
 use crate::repository::{
     SpaceReach, SpaceSlugRepository, WaitingAccess, WaitingAfter, WaitingRequestRepository,
@@ -100,13 +101,14 @@ async fn agent_page(
     read: AgentWaitingRead<'_>,
 ) -> Result<AgentWaitingRequestsPage, PersonRequestError> {
     let now = super::request_decide::live_database_now(handle.transaction()).await?;
-    let repository = WaitingRequestRepository::builder()
-        .now(now)
-        .connection(handle.transaction())
-        .tenant(caller.tenant_id.as_str())
-        .person(caller.person_id())
-        .access(WaitingAccess::EligibleSponsor)
-        .build();
+    let repository = waiting_repository(
+        handle.transaction(),
+        caller,
+        (None, None),
+        WaitingAccess::EligibleSponsor,
+        now,
+    )
+    .await?;
     let eligible = repository.sponsor_spaces().await?;
     let allowed = readable_waiting_spaces(
         state,

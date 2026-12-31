@@ -114,8 +114,8 @@ async fn assert_token_pages(server: &Server, bearer: &Value) {
 }
 
 #[tokio::test]
-async fn personal_token_creation_requires_a_fresh_sign_in_under_the_default() {
-    let server = Server::start().await;
+async fn personal_token_creation_requires_a_fresh_sign_in_when_window_is_zero() {
+    let server = Server::configured(|config| config["sign_in"]["fresh_for"] = json!("0s")).await;
     let browser = create_password_session_ok(&server, DEVICE_A).await;
     let response = make(
         &server,

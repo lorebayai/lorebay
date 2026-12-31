@@ -39,6 +39,18 @@ export const EmptyFolderPhone: Story = {
   ...story("empty-folder", true),
   name: "Empty folder on a phone",
 };
+export const UnreadFolder: Story = {
+  ...story("unread-folder"),
+  name: "Folder without reads",
+};
+export const UnreadFolderPhone: Story = {
+  ...story("unread-folder", true),
+  name: "Folder without reads on a phone",
+};
+export const ActivityHidden: Story = {
+  ...story("activity-hidden"),
+  name: "Folder with read activity disabled",
+};
 export const Paging: Story = { ...story("paging"), name: "Past 60 entries" };
 export const PagingPhone: Story = {
   ...story("paging", true),

@@ -373,6 +373,9 @@ pub struct NamedJoin {
     pub namespace: Option<SessionNamespace>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sponsor: Option<SessionSponsor>,
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -879,6 +882,7 @@ async fn attach_join_part5(
 
 fn apply_join_session_start(answer: &mut NamedJoin, start: SessionStart) {
     answer.namespace = Some(start.namespace);
+    answer.language = Some(start.language);
     answer.sponsor = Some(start.sponsor);
     answer.binding = Some(start.binding);
     answer.spaces = Some(start.spaces);

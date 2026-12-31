@@ -71,10 +71,30 @@ export const PreparingPhone: Story = {
   ...story("preparing", true),
   name: "Preparing on a phone",
 };
-export const NoPreview: Story = { ...story("no-preview"), name: "No preview" };
+export const NoPreview: Story = {
+  ...story("no-preview"),
+  name: "No preview",
+  tags: ["rtl"],
+};
 export const NoPreviewPhone: Story = {
   ...story("no-preview", true),
   name: "No preview on a phone",
+};
+export const NoPreviewMinimum: Story = {
+  ...story("no-preview-minimum"),
+  name: "No preview with only storage facts",
+};
+export const NoPreviewMinimumPhone: Story = {
+  ...story("no-preview-minimum", true),
+  name: "No preview with only storage facts on a phone",
+};
+export const NoPreviewFull: Story = {
+  ...story("no-preview-full"),
+  name: "No preview with a long filename and version history",
+};
+export const NoPreviewFullPhone: Story = {
+  ...story("no-preview-full", true),
+  name: "No preview with a long filename and version history on a phone",
 };
 export const PreviewsOff: Story = {
   ...story("previews-off"),
@@ -356,6 +376,10 @@ async function openProposalFile({
   await expect(
     await canvas.findByRole("button", { name: "More file actions" }),
   ).toBeVisible();
+  await expect(
+    canvas.getByText("No preview for this kind of file."),
+  ).toBeVisible();
+  await expect(canvas.queryByText(/\(\.pdf,\s*\)/u)).not.toBeInTheDocument();
 }
 
 const copy = trackClipboardRefusal();

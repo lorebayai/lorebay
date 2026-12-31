@@ -16,7 +16,7 @@ use crate::args::OutputMode;
 use crate::constants::{CLI_CANCELLED, CLI_USAGE, CODE, NAMESPACES, NOT_FOUND_GENERIC};
 use crate::credentials::{Session, Store};
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response};
+use crate::http::{Http, invalid_response, poll_interval};
 use crate::links::{self, Given, Link};
 use crate::output::{self, Outcome};
 use crate::writes::WriteKey;
@@ -40,7 +40,7 @@ pub(super) async fn run(
 
 const GROUP: &str = "export";
 const EXPORTS: &str = "exports";
-const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 async fn export(
     store: &Store,
@@ -56,13 +56,13 @@ async fn export(
             (space.session, json!({"space": space.slug}), query)
         }
         None => (
-            resolve_sign_in(store, GROUP)?,
+            resolve_sign_in(store, GROUP).await?,
             json!({"org": true}),
             scope_query("org", "true"),
         ),
     };
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace, EXPORTS])?;
-    let http = Http::new()?;
+    let http = Http::for_session(&session)?;
     let record = read_or_start(&http, &session, &path, &query, &scope).await?;
     let id = record["id"].as_str().ok_or_else(invalid_response)?;
     let item = format!(
@@ -184,7 +184,8 @@ async fn wait_until_ready(
                 previous = Some(percent);
             }
         }
-        sleep(POLL_INTERVAL).await;
+        let delay = poll_interval(&record, DEFAULT_POLL_INTERVAL);
+        sleep(delay).await;
         record = http.authorized(session, Method::GET, item, None).await?;
     }
 }

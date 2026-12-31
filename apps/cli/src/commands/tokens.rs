@@ -21,7 +21,7 @@ pub(super) async fn run(command: TokenCommand, store: &Store) -> Result<Outcome>
         } => create(store, &name, space.as_deref(), &can, &expires).await,
         TokenCommand::List(page) => list(store, &page).await,
         TokenCommand::Revoke { token } => {
-            let session = resolve_sign_in_for_surface(store, "token", "tokens")?;
+            let session = resolve_sign_in_for_surface(store, "token", "tokens").await?;
             let path = api_path(&[
                 NAMESPACES,
                 &session.sign_in.namespace,
@@ -29,7 +29,7 @@ pub(super) async fn run(command: TokenCommand, store: &Store) -> Result<Outcome>
                 &token,
                 "revoke",
             ])?;
-            let body = Http::new()?
+            let body = Http::for_session(&session)?
                 .authorized_input(
                     &session,
                     (Method::POST, &path),
@@ -54,7 +54,7 @@ async fn create(
     can: &str,
     expires: &str,
 ) -> Result<Outcome> {
-    let session = resolve_sign_in_for_surface(store, "token", "tokens")?;
+    let session = resolve_sign_in_for_surface(store, "token", "tokens").await?;
     let (session, space) = match space {
         Some(space) => {
             let resolved = Space::resolve(store, space, "token").await?;
@@ -64,7 +64,7 @@ async fn create(
     };
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace, "tokens"])?;
     let input = json!({"name":name,"space":space,"can":can,"expires":expires});
-    let body = Http::new()?
+    let body = Http::for_session(&session)?
         .authorized_input(&session, (Method::POST, &path), Some(&input), Some(name))
         .await?;
     if body["outcome"] == "waiting" && body["reason"].is_null() {
@@ -87,7 +87,7 @@ async fn create(
 }
 
 async fn list(store: &Store, page: &Page) -> Result<Outcome> {
-    let session = resolve_sign_in_for_surface(store, "token", "tokens")?;
+    let session = resolve_sign_in_for_surface(store, "token", "tokens").await?;
     let listing = Listing::builder()
         .path(api_path(&[
             NAMESPACES,

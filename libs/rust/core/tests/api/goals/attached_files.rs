@@ -102,7 +102,9 @@ async fn attach_and_commit(
     let completed = complete_upload(state, caller, prepared).await.unwrap();
     let finding = match completed {
         CompletedUpload::Finding(finding) => Some(*finding),
-        CompletedUpload::Task(_) | CompletedUpload::Knowledge(_) => None,
+        CompletedUpload::Task(_) | CompletedUpload::Knowledge(_) | CompletedUpload::Staged(_) => {
+            None
+        }
     }
     .unwrap();
     (store, finding)

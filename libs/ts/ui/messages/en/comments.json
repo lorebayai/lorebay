@@ -5,6 +5,8 @@
     "placeholder": "Write a comment",
     "saving": "Saving",
     "sending": "Sending",
+    "loadingMembers": "Loading people…",
+    "membersFailed": "Couldn’t load the people here.",
     "saveFailed": "Couldn't save the comment. Try again.",
     "sendFailed": "Couldn't send. Try again.",
     "tooLong": "A comment holds up to {max, number} characters; yours has {count, number}.",

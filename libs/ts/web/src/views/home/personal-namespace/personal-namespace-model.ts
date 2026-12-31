@@ -28,6 +28,7 @@ export type PersonalLandingProps = PersonalLandingState & {
   frame?: Omit<AppFrameProps, "children" | "area">;
   /** Stands in place of the offer to create a space. */
   emptyCard?: ReactNode;
+  firstSteps?: ReactNode;
   /** The Host's banner, such as a waiting invitation, above the page's content. */
   inboxBanner?: ReactNode;
   /** Whether a banner is currently open (distinct while a dismissed banner finishes collapsing). */

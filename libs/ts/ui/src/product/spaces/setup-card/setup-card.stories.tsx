@@ -89,7 +89,6 @@ function SetupScene({
 }: SetupSceneOptions & { initialStep: SetupCardProps["step"] }) {
   const [step, setStep] = useState(initialStep);
   const [connected, setConnected] = useState(initiallyConnected);
-  const [hidden, setHidden] = useState(false);
   const [joined, setJoined] = useState(false);
   const [destination, setDestination] = useState("");
   const [completePending, setCompletePending] = useState(false);
@@ -137,7 +136,7 @@ function SetupScene({
       )}
       <div className={styles.body}>
         {!phone && <h1>{title}</h1>}
-        {!hidden && !joined && (
+        {!joined && (
           <SetupCard
             data={data}
             step={step}
@@ -154,9 +153,6 @@ function SetupScene({
               showSetupCardLine && <SlotPlaceholder name="setupCardLine" />
             }
             defaultBringYourOwnOpen={bringYourOwn}
-            onHide={() => {
-              setHidden(true);
-            }}
             onConnect={async () => {
               const reduced = window.matchMedia(
                 "(prefers-reduced-motion: reduce)",
@@ -188,7 +184,7 @@ function SetupScene({
             className={styles.destination}
           >
             <h2>
-              {destination === "#new-goal" ? "Set a goal" : "Connect your tool"}
+              {destination === "#new-goal" ? "Set a goal" : "Connect your AI"}
             </h2>
           </section>
         )}
@@ -219,7 +215,21 @@ function setupStory(
   };
 }
 
-export const ZeroOfTwo = setupStory("connect");
+export const ZeroOfTwo: Story = {
+  ...setupStory("connect"),
+  play: async ({ canvasElement, userEvent }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Paste the join prompt" }),
+    );
+    await expect(
+      canvas.getByRole("button", { name: "Copy prompt" }),
+    ).toBeEnabled();
+    await expect(
+      canvas.getByRole("button", { name: "Connect your AI", expanded: false }),
+    ).toBeVisible();
+  },
+};
 export const ZeroOfTwoOnPhone: Story = {
   ...setupStory("connect", { phone: true }),
   globals: { viewport: { value: "phone" } },
@@ -292,8 +302,7 @@ export const ReplacedJoinPrompt: Story = {
     });
     try {
       const canvas = within(canvasElement);
-      const copy = () =>
-        canvas.getByRole("button", { name: "Copy the join prompt" });
+      const copy = () => canvas.getByRole("button", { name: "Copy prompt" });
       await userEvent.click(copy());
       await userEvent.click(
         canvas.getByRole("button", { name: "Replace join prompt" }),
@@ -335,7 +344,7 @@ export const CopyFailed: Story = {
   play: async ({ canvasElement, userEvent }) => {
     await userEvent.click(
       await within(canvasElement).findByRole("button", {
-        name: "Copy the join prompt",
+        name: "Copy prompt",
       }),
     );
     await within(canvasElement).findByText(/Waiting for your agent to join/u);
@@ -406,7 +415,7 @@ export const MissingSetupDestination: Story = {
     const connection = within(canvas.getByLabelText("Connect a tool"));
     const goal = within(canvas.getByLabelText("Set a goal"));
     await expect(
-      connection.getByRole("link", { name: "Connect your tool" }),
+      connection.getByRole("link", { name: "Connect your AI" }),
     ).toHaveAttribute("href", "#connect-tool");
     await expect(
       connection.queryByRole("link", { name: "Set a goal" }),
@@ -415,7 +424,7 @@ export const MissingSetupDestination: Story = {
       goal.getByRole("link", { name: "Set a goal" }),
     ).toHaveAttribute("href", "#new-goal");
     await expect(
-      goal.queryByRole("link", { name: "Connect your tool" }),
+      goal.queryByRole("link", { name: "Connect your AI" }),
     ).not.toBeInTheDocument();
   },
 };
@@ -433,9 +442,9 @@ export const Plain: Story = {
   ),
   play: async ({ canvasElement }) => {
     const card = within(
-      within(canvasElement).getByRole("region", { name: "Get started" }),
+      within(canvasElement).getByRole("region", { name: "First steps" }),
     );
-    await expect(card.getByText("Connect your tool")).toBeVisible();
+    await expect(card.getByText("Connect your AI")).toBeVisible();
     await expect(card.getByText("Paste the join prompt")).toBeVisible();
     await expect(card.getByText(/Set a goal/)).toBeVisible();
     await expect(card.queryAllByRole("button")).toHaveLength(0);

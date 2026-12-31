@@ -22,6 +22,7 @@ use super::spaces::{SpaceIdentity, space_address, space_identity, space_namespac
 use super::stored::{require_stored_id, stored_micros, stored_time, valid_wire_time};
 use super::task_offers::claimable_exclusions;
 use super::task_review::{TaskReviewContext, apply_task_review, used_by_name};
+use super::task_snapshot;
 use super::tasks::{
     LIST_TASKS, ParentTask, TaskGoal, conceal_task_request, filter_goal, filter_person_id,
     goals_for, listing_filter, listing_space, named_task, names_for_with_former,
@@ -33,7 +34,7 @@ use crate::entity::{
 };
 use crate::repository::{
     GoalFilter, MemberRepository, PersonRequestRepository, TaskListFilter, TaskRepository,
-    TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
+    TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
     CallTarget, Caller, LibrarySettings, LibraryState, OperationHandle, SHORT_LINKS_SURFACE,
@@ -328,7 +329,7 @@ async fn load_web_group_page(
         None
     };
     let snapshot =
-        TaskSnapshot::for_spaces_all_requests(tx, &[space_id], db_now, tasks.claim_lease)
+        task_snapshot::for_spaces_all_requests(tx, &[space_id], db_now, tasks.claim_lease)
             .await?
             .with_wait_start();
     let done_after =
@@ -588,7 +589,7 @@ async fn run_list_task_groups(
         None
     };
     let snapshot =
-        TaskSnapshot::for_spaces(tx, &[space_id], None, db_now, tasks.claim_lease).await?;
+        task_snapshot::for_spaces(tx, &[space_id], None, db_now, tasks.claim_lease).await?;
     let read = GroupRead {
         repository: TaskRepository::builder()
             .connection(tx)

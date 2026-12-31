@@ -98,13 +98,13 @@ alone changes nothing:
 | --- | --- | --- | --- |
 | `sign_in.browser_idle` | `400d` | `1h` to `400d` | Browser sign-ins end after going unused this long. |
 | `sign_in.cli_idle` | `90d` | `2s` to `3650d` | CLI sign-ins end after going unused this long. |
-| `sign_in.fresh_for` | `0s` | `0s` to `3650d` | Maximum age of a qualifying sign-in for a sensitive write (`0s` disables the time window). |
+| `sign_in.fresh_for` | `1h` | `0s` to `3650d` | Maximum age of a qualifying browser sign-in or password confirmation for actions that ask for proof, including step-up approvals. At `0s`, each action requires its own proof. |
 | `sign_in.password_min_length` | `12` | `8` to `64` | Fewest characters accepted in a new password. |
 | `sign_in.setup_link` | `72h` | `1s` to `365d` | How long an invitation or password reset link works by default. |
 | `agents.writes_per_minute` | `60` | `1` to `10000` | Writes one agent can make in a minute before waiting. |
 | `agents.sign_ins_per_person` | `25` | `1` to `1000` | Live agent sign-ins allowed per person in an organization. |
 | `agents.disconnect_unused_after` | `90d` | `2s` to `3650d` | Unused agent sign-ins disconnect after this long. |
-| `tasks.claim_lease` | `30m` | `1s` to `tasks.lapse` | How long a task claim lasts without renewal (unset: smaller of `30m` and `tasks.lapse`; the plugin renews every `5m`). |
+| `tasks.claim_lease` | `30m` | `1s` to `tasks.lapse` | How long a task claim lasts without renewal (unset: smaller of `30m` and `tasks.lapse`; the plugin renews every sixth of `claim_lease`, every `5m` by default). |
 | `tasks.lapse` | `24h` | `1s` to `3650d` | How long an unrenewed claim stays with its agent before lapsing. |
 | `tasks.quiet` | `4h` | `1s` to `tasks.lapse` | Time without a write before a task shows as quiet (unset: smaller of `4h` and `tasks.lapse`). |
 | `tasks.done_shown_for` | `7d` | `1s` to `3650d` | How long Done tasks stay in the Done column. |

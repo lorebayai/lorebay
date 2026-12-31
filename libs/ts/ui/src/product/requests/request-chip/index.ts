@@ -1,6 +1,7 @@
 export {
   RequestChip,
   requestPhrase,
+  requestKindLabel,
   type RequestChipProps,
   type RequestKind,
 } from "./request-chip";

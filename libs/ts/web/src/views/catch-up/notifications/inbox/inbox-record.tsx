@@ -165,7 +165,7 @@ export function InboxRecord({
   focusPane: () => void;
   written: Readonly<Record<string, { text: string } | undefined>>;
   onWrite: (id: string, text: string) => void;
-  declineReasons: (requestId: string) => DeclineReasons;
+  declineReasons: (request: Request) => DeclineReasons;
   answerSent?: boolean;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
@@ -615,6 +615,7 @@ export function InboxRecord({
         error={knowledgeRefusal ? undefined : refusal}
         phone={phone}
         offline={view.offline}
+        proposalNotMe={actionsLocked ? undefined : view.proposalNotMe}
         recovery={
           (heldNote || knowledgeRefusal || Boolean(writeRetries?.length)) && (
             <>
@@ -746,7 +747,7 @@ export function InboxRecord({
         initialKnowledgeDecline={view.initialKnowledgeDecline}
         initialWriteAnswer={view.initialWriteAnswer}
         written={written[id]?.text}
-        declineReasons={declineReasons(id)}
+        declineReasons={declineReasons(current)}
         answerSent={answerSent}
         sending={busy.has(`decision:${id}`)}
         onWrite={(text) => {

@@ -129,4 +129,4 @@ function SettingsProfilePage() {
   return renderProfileSettingsPage("settings_profile");
 }
 
-export default withAreas(["account"], SettingsProfilePage);
+export default withAreas(["account", "web.passesOn"], SettingsProfilePage);

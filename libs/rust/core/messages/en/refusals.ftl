@@ -159,3 +159,6 @@ core-space-limit-reached = { $max ->
     }
 
 agent-declined-withdrawn-reason-period = { $agent }'s request to join { $space } was withdrawn: { $reason }.
+core-sponsor-only-agent-control = Only { $sponsor } or a Server admin can remove { $agent }.
+core-sponsor-only-agent-control-in-space = Only { $sponsor } or a Server admin can remove { $agent } from { $space }.
+core-sponsor-only-agent-control-generic = Only their person or a Server admin can remove the agent.
