@@ -42,25 +42,18 @@ async fn cli_keeps_its_sign_in_while_account_is_stopped() {
 
 #[tokio::test]
 async fn commands_name_server_after_sign_in_ends() {
-    let server = Server::signed_in().await;
-    server
-        .json(
-            Method::DELETE,
-            &api("/sign-in"),
-            Value::Null,
-            server.credentials()["access_token"].as_str(),
-        )
-        .await;
+    let fake = FakeServer::start().await;
+    mount_ended_sign_in(&fake).await;
     let args = ["agent", "list", "--json"];
-    assert_json_error(&server.run(&args).await, 3, "cli_sign_in.ended");
+    assert_json_error(&fake.run(&args).await, 3, "cli_sign_in.ended");
 
-    let output = server.run(&args).await;
+    let output = fake.run(&args).await;
     let error = assert_json_error(&output, 3, "cli.login_required");
     let detail = error["detail"].as_str().unwrap();
-    assert!(detail.contains(&format!("lorebay login --server {}", server.url)));
+    assert!(detail.contains(&format!("lorebay login --server {}", fake.url)));
 
-    let link = format!("{}/team/drafts/tasks/T-1", server.url);
-    let output = server.run(&["open", &link, "--json"]).await;
+    let link = format!("{}/team/drafts/tasks/T-1", fake.url);
+    let output = fake.run(&["open", &link, "--json"]).await;
     let error = assert_json_error(&output, 3, "cli.login_required");
     assert_eq!(error["detail"], detail);
 }
@@ -87,7 +80,7 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
     assert_invalid_refresh_modes(&fake).await;
 }
 
-async fn assert_ended_sign_in_modes(fake: &FakeServer) {
+async fn mount_ended_sign_in(fake: &FakeServer) {
     let agents_route = format!(
         "/api{}",
         api(&format!("/namespaces/{}/agents", fake.namespace_id))
@@ -104,6 +97,10 @@ async fn assert_ended_sign_in_modes(fake: &FakeServer) {
         }),
     )
     .await;
+}
+
+async fn assert_ended_sign_in_modes(fake: &FakeServer) {
+    mount_ended_sign_in(fake).await;
     for mode in ["human", "json"] {
         fake.seed_credentials(&fake.home.home());
         let credentials = fake.credentials();
