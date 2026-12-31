@@ -150,7 +150,7 @@ export function StagedSheet({
             {detailPage ? t("web.files.stagedSheet.details") : title}
           </Heading>
         )}
-        {!detailPage && toolbar}
+        {!detailPage && toolbar && <div className={css.toolbar}>{toolbar}</div>}
       </div>
       {banner}
       <div className={css.stage} data-details={detailPage || undefined}>

@@ -177,8 +177,15 @@ export const ReportedByReaderPhone: Story = {
 export const NothingRecorded: Story = {
   ...story("link-empty"),
   name: "Nothing recorded",
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("Nothing else was recorded.")).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "See details" }),
+    ).not.toBeInTheDocument();
+  },
 };
 export const NothingRecordedPhone: Story = {
+  ...NothingRecorded,
   ...story("link-empty", true),
   name: "Nothing recorded on a phone",
 };

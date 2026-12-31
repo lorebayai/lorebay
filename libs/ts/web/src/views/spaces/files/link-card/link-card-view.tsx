@@ -513,6 +513,14 @@ function LinkCard({
     },
     { label: t("web.files.linkCard.status"), value: statusValue },
   ];
+  const versions =
+    record.task.title ||
+    record.recordedAt ||
+    record.versionLabel ||
+    record.live ||
+    (fileContext?.versions.length ?? 0) > 1
+      ? fileContext?.versions
+      : undefined;
   const details = [
     {
       label: t("web.files.linkCard.task"),
@@ -530,10 +538,10 @@ function LinkCard({
     {
       label: t("web.files.linkCard.versions"),
       value:
-        record.versionLabel || fileContext?.versions.length ? (
+        record.versionLabel || versions?.length ? (
           <span className={css.versionLinks}>
             {record.versionLabel}
-            {fileContext?.versions.map(({ number, label, onOpen }) => (
+            {versions?.map(({ number, label, onOpen }) => (
               <Link
                 key={number}
                 render={<button type="button" />}
