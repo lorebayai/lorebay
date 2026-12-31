@@ -61,12 +61,14 @@ pub(super) fn addressed_suggestions(
         .collect()
 }
 
+pub(super) type TaskAnswerRows = HashMap<Uuid, Vec<(RequestRead<SteppedInAnswer>, Option<Uuid>)>>;
+
 pub(super) async fn task_answers(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     (tenant, tasks): (Uuid, &[Uuid]),
     caller: Option<&Caller>,
     now: DateTime<Utc>,
-) -> Result<HashMap<Uuid, Vec<(RequestRead<SteppedInAnswer>, Option<Uuid>)>>> {
+) -> Result<TaskAnswerRows> {
     let rows = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
@@ -160,7 +162,7 @@ fn project_answers(
     rows: &[space_person_request::Model],
     projected: Vec<crate::PersonRequestListItem>,
     names: &HashMap<String, String>,
-) -> Result<HashMap<Uuid, Vec<(RequestRead<SteppedInAnswer>, Option<Uuid>)>>> {
+) -> Result<TaskAnswerRows> {
     let by_id: HashMap<_, _> = rows.iter().map(|row| (row.id.to_string(), row)).collect();
     let mut answers: HashMap<_, Vec<_>> = HashMap::new();
     for details in projected {

@@ -4078,8 +4078,12 @@ async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
             "{people}"
         );
     }
+    assert_export_stepped_in_markdown(&mut zip, &task.key);
+}
+
+fn assert_export_stepped_in_markdown(zip: &mut ZipArchive<Cursor<Vec<u8>>>, key: &str) {
     let mut md = String::new();
-    zip.by_name(&format!("tasks/{}.md", task.key))
+    zip.by_name(&format!("tasks/{key}.md"))
         .unwrap()
         .read_to_string(&mut md)
         .unwrap();

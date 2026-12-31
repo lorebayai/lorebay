@@ -124,7 +124,8 @@ async fn project_tasks(
     let (agents, agent_sponsors) = load_agents(tx, space).await?;
     let mut results = TaskResults::load(tx, state, (tenant, space, db_now), &rows, &agents).await?;
     let mut stepped_in = export_stepped_in(handle, state, &rows, db_now).await?;
-    let people_map = load_people(tx, tenant, &rows, &results, &agent_sponsors, &stepped_in).await?;
+    let people_map =
+        load_people(tx, tenant, &rows, &results, (&agent_sponsors, &stepped_in)).await?;
     let (people, former) = split_people(&people_map);
     let mut names = people.clone();
     names.extend(
@@ -164,9 +165,7 @@ async fn project_tasks(
             let last_call = row.holder.and_then(|id| last_calls.get(&id).copied());
             let mut entry = results.project(
                 row,
-                history,
-                last_call,
-                task_stepped_in,
+                (history, last_call, task_stepped_in),
                 (&context, &people_map, &agents),
             )?;
             linked.apply(&mut entry.task);
@@ -354,8 +353,7 @@ async fn load_people(
     tenant: Uuid,
     tasks: &[task::Model],
     results: &TaskResults,
-    agent_sponsors: &HashMap<Uuid, Uuid>,
-    stepped_in: &HashMap<Uuid, ExportSteppedIn>,
+    (agent_sponsors, stepped_in): (&HashMap<Uuid, Uuid>, &HashMap<Uuid, ExportSteppedIn>),
 ) -> Result<HashMap<String, (String, bool)>> {
     let mut stepped_in_ids = Vec::new();
     for entry in stepped_in.values() {
@@ -591,9 +589,11 @@ impl TaskResults {
     fn project(
         &mut self,
         row: task::Model,
-        checkpoints: Vec<Checkpoint>,
-        last_call: Option<DateTimeWithTimeZone>,
-        task_stepped_in: Option<ExportSteppedIn>,
+        (checkpoints, last_call, task_stepped_in): (
+            Vec<Checkpoint>,
+            Option<DateTimeWithTimeZone>,
+            Option<ExportSteppedIn>,
+        ),
         (context, people_map, agents): (&TaskContext<'_>, &PeopleFlags, &HashMap<Uuid, String>),
     ) -> Result<ExportTask> {
         let rows = self.rows.remove(&row.id).unwrap_or_default();
