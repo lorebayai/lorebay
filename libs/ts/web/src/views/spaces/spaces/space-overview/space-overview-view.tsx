@@ -1009,17 +1009,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   factTone = "muted";
                 }
               } else if (content.type === "knowledgeHealth") {
-                const core =
-                  content.data.counts.brokenLinks +
-                  content.data.counts.reviewDatesPassed;
-                const drift = content.data.viewer
-                  ? 0
-                  : (content.data.driftCounts?.changedSinceMarkedUpToDate ??
-                      0) +
-                    (content.data.driftCounts?.orphaned ?? 0) +
-                    (content.data.driftCounts?.unused ?? 0);
-                const total = core + drift;
-                if (total > 0) {
+                const total = content.data.totalFlagged;
+                if (total !== undefined && total > 0) {
                   fact = format.number(total);
                   factTone = "muted";
                 }

@@ -1108,7 +1108,20 @@ export function OverviewWidgetFrame({
         seeAll={preview ? undefined : data.data.seeAll}
       />
     );
-  if (data.type === "knowledgeHealth")
+  if (data.type === "knowledgeHealth") {
+    const healthHref = data.data.seeAll?.href;
+    const healthTitleOpen =
+      preview || widget.loading
+        ? undefined
+        : (title ??
+          (data.data.seeAll?.onClick
+            ? data.data.seeAll.onClick
+            : healthHref
+              ? () => {
+                  if (navigation.onNavigate) navigation.onNavigate(healthHref);
+                  else window.location.assign(healthHref);
+                }
+              : undefined));
     return (
       <KnowledgeHealth
         headingLevel={frame.headingLevel}
@@ -1121,9 +1134,8 @@ export function OverviewWidgetFrame({
               }))
             : data.data.entries
         }
-        onTitleOpen={title}
+        onTitleOpen={healthTitleOpen}
         state={pending}
-        menu={preview ? { disabled: true } : menu}
         seeAll={preview ? undefined : data.data.seeAll}
         onNavigateEntry={
           preview
@@ -1134,6 +1146,7 @@ export function OverviewWidgetFrame({
         }
       />
     );
+  }
   const body = (
     <OverviewWidgetBody
       data={data}

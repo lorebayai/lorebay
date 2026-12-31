@@ -43,6 +43,43 @@ export const storyKnowledgeHealthOneEntry = {
   totalFlagged: 1,
 } satisfies Partial<KnowledgeHealthProps>;
 
+export const storyKnowledgeHealthDuplicateNames = {
+  space: { id: research.id, name: research.name },
+  counts: { brokenLinks: 2, reviewDatesPassed: 1 },
+  driftCounts: undefined,
+  totalFlagged: 3,
+  entries: [
+    {
+      id: "partners-pricing",
+      name: "Pricing",
+      path: "Partners › Pricing",
+      href: "/team/research/knowledge/partners/pricing",
+      flag: "broken",
+      linkCount: 2,
+      reads: 22,
+    },
+    {
+      id: "support-pricing",
+      name: "Pricing",
+      path: "Support › Pricing",
+      href: "/team/research/knowledge/support/pricing",
+      flag: "broken",
+      linkCount: 1,
+      reads: 14,
+    },
+    {
+      id: "partner-checklist",
+      name: "Interviewer checklist",
+      path: "Partners › Interviewer checklist",
+      href: "/team/research/knowledge/partners/interviewer-checklist",
+      flag: "review-passed",
+      reviewDate: "2026-11-18",
+      reviewSince: "Nov 18",
+      reads: 9,
+    },
+  ],
+} satisfies Partial<KnowledgeHealthProps>;
+
 export const storyKnowledgeHealthWorstCase = {
   ...storyKnowledgeHealthInput,
   space: { id: stressSpace.id, name: stressSpace.name },

@@ -180,7 +180,6 @@ const homeKinds: Partial<Record<WidgetKey, SpaceHomeWidgetKind>> = {
   spend: "spend",
   changes: "changes",
   feed: "feed",
-  knowledge: "knowledge",
   returned: "returned",
 };
 const galleryQuestions: Record<string, string> = {

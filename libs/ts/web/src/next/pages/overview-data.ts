@@ -768,6 +768,7 @@ async function readKnowledgeHealthSource(
       if (!flag) return [];
       const base = {
         id: item.id,
+        name: item.name,
         path: displayPath(item),
         reads: item.agent_reads.reads,
         href: page(context, "knowledge", { path: item.path }),

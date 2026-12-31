@@ -1,4 +1,4 @@
-.frame[data-state="stale"] .countWords {
+.frame[data-state="stale"] .summary {
   color: var(--color-on-surface-muted);
 }
 
@@ -49,9 +49,17 @@
   }
 }
 
-.countWords {
-  font: var(--type-body-md);
-  line-height: 1.35;
+.summary {
+  margin: 0;
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.4;
+}
+
+.summary b {
+  color: var(--color-on-surface);
+  font-weight: 600;
 }
 
 .rows {
@@ -84,51 +92,44 @@
 }
 
 .pathLink {
+  display: block;
   max-inline-size: 100%;
   min-inline-size: 0;
 }
 
 .path {
-  display: -webkit-box;
+  display: block;
+  max-inline-size: 100%;
   min-inline-size: 0;
   overflow: hidden;
-  overflow-wrap: anywhere;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: var(--type-body-md);
   font-weight: 500;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   unicode-bidi: plaintext;
-  text-align: -webkit-match-parent;
-  text-align: match-parent;
+  text-align: start;
 }
 
 .rowContent {
   display: flex;
   flex: 1;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: stretch;
   gap: var(--space-3xs);
   min-inline-size: 0;
-  overflow-wrap: anywhere;
 }
 
-.facts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3xs) var(--space-xs);
-  min-inline-size: 0;
-  overflow-wrap: anywhere;
-}
-
-.status {
+.fact {
+  margin: 0;
   max-inline-size: 100%;
-  white-space: normal;
-}
-
-.reads {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-on-surface-muted);
   font: var(--type-body-xs);
+  unicode-bidi: plaintext;
+  text-align: start;
 }
 
 @media (pointer: coarse) {

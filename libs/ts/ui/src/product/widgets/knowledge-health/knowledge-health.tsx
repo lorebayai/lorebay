@@ -3,10 +3,9 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import { BookOpen, Flag } from "lucide-react";
-import type { MouseEvent } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { BarSeries, type BarSeriesPoint } from "../../../patterns/bar-series";
-import { CountStrip } from "../../../patterns/count-strip";
 import {
   WidgetFrame,
   type WidgetFrameProps,
@@ -14,7 +13,6 @@ import {
 } from "../../../patterns/widget-frame";
 import { Link } from "../../../primitives/link";
 import { cx } from "../../../styles/cx";
-import { StatusLabel } from "../../shared/status-label";
 import styles from "./knowledge-health.module.css";
 
 export type KnowledgeOverviewSummaryProps = {
@@ -63,30 +61,12 @@ export function KnowledgeOverviewSummary({
   );
 }
 
-const coreFlags = [
-  {
-    id: "brokenLinks",
-    wordKey: "ui.spaceOverview.knowledgeHealth.flagBrokenLinksWord",
-  },
-  {
-    id: "reviewDatesPassed",
-    wordKey: "ui.spaceOverview.knowledgeHealth.flagReviewDatesPassedWord",
-  },
-] as const;
+const coreFlags = ["brokenLinks", "reviewDatesPassed"] as const;
 
 const driftFlags = [
-  {
-    id: "changedSinceMarkedUpToDate",
-    labelKey: "ui.spaceOverview.knowledgeHealth.driftChanged",
-  },
-  {
-    id: "orphaned",
-    labelKey: "ui.spaceOverview.knowledgeHealth.driftOrphaned",
-  },
-  {
-    id: "unused",
-    labelKey: "ui.spaceOverview.knowledgeHealth.driftUnused",
-  },
+  "changedSinceMarkedUpToDate",
+  "orphaned",
+  "unused",
 ] as const;
 
 type Destination =
@@ -94,15 +74,16 @@ type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 
 export type KnowledgeHealthCoreCounts = Readonly<
-  Record<(typeof coreFlags)[number]["id"], number>
+  Record<(typeof coreFlags)[number], number>
 >;
 
 export type KnowledgeHealthDriftCounts = Partial<
-  Readonly<Record<(typeof driftFlags)[number]["id"], number>>
+  Readonly<Record<(typeof driftFlags)[number], number>>
 >;
 
 export type KnowledgeHealthEntry = {
   id: string;
+  name?: string;
   path: string;
   reads: number;
   href?: string;
@@ -119,6 +100,7 @@ export type KnowledgeHealthProps = Omit<
   | "footer"
   | "seeAll"
   | "loadingPlaceholder"
+  | "menu"
   | "size"
 > & {
   space: { id: string; name: string };
@@ -160,43 +142,116 @@ function compareEntries(a: KnowledgeHealthEntry, b: KnowledgeHealthEntry) {
   return 0;
 }
 
-function FlagCounts({
+function entryTitle(entry: KnowledgeHealthEntry) {
+  if (entry.name) return entry.name;
+  const parts = entry.path.split(" \u203a ");
+  return parts.at(-1) ?? entry.path;
+}
+
+function FlagSummary({
   counts,
   driftCounts,
-}: Pick<KnowledgeHealthProps, "counts" | "driftCounts">) {
+  totalFlagged,
+}: Pick<KnowledgeHealthProps, "counts" | "driftCounts" | "totalFlagged">) {
   const t = useTranslations();
-  const items = [
-    ...coreFlags.flatMap((flag) => {
-      const count = counts[flag.id];
-      return count > 0
-        ? [
-            {
-              id: flag.id,
-              label: t(flag.wordKey, { count }),
-              count,
-            },
-          ]
-        : [];
-    }),
-    ...(driftCounts
-      ? driftFlags.flatMap(({ id, labelKey }) => {
-          const count = driftCounts[id];
-          return count !== undefined && count > 0
-            ? [{ id, label: t(labelKey), count }]
-            : [];
-        })
-      : []),
-  ];
+  const format = useFormats();
+  const kinds: string[] = [];
+  if (counts.brokenLinks > 0) {
+    kinds.push(
+      t("ui.spaceOverview.knowledgeHealth.summaryBrokenLinks", {
+        count: counts.brokenLinks,
+        number: format.number(counts.brokenLinks),
+      }),
+    );
+  }
+  if (counts.reviewDatesPassed > 0) {
+    kinds.push(
+      t("ui.spaceOverview.knowledgeHealth.summaryReviewPassed", {
+        number: format.number(counts.reviewDatesPassed),
+      }),
+    );
+  }
+  if (driftCounts) {
+    const changed = driftCounts.changedSinceMarkedUpToDate ?? 0;
+    if (changed > 0) {
+      kinds.push(
+        t("ui.spaceOverview.knowledgeHealth.summaryChanged", {
+          number: format.number(changed),
+        }),
+      );
+    }
+    const orphaned = driftCounts.orphaned ?? 0;
+    if (orphaned > 0) {
+      kinds.push(
+        t("ui.spaceOverview.knowledgeHealth.summaryOrphaned", {
+          number: format.number(orphaned),
+        }),
+      );
+    }
+    const unused = driftCounts.unused ?? 0;
+    if (unused > 0) {
+      kinds.push(
+        t("ui.spaceOverview.knowledgeHealth.summaryUnused", {
+          number: format.number(unused),
+        }),
+      );
+    }
+  }
+  const [first, second] = kinds;
+  const bold = { b: (chunks: ReactNode) => <b>{chunks}</b> };
 
-  return (
-    <CountStrip
-      className={styles.countWords}
-      variant="words"
-      cap={Number.MAX_SAFE_INTEGER}
-      name={t("ui.spaceOverview.knowledgeHealth.knowledgeFlags")}
-      items={items}
-    />
-  );
+  if (totalFlagged !== undefined && totalFlagged > 0) {
+    const number = format.number(totalFlagged);
+    if (first !== undefined && second !== undefined) {
+      return (
+        <p className={styles.summary}>
+          {t.rich("ui.spaceOverview.knowledgeHealth.summaryWithTwo", {
+            count: totalFlagged,
+            number,
+            first,
+            second,
+            ...bold,
+          })}
+        </p>
+      );
+    }
+    if (first !== undefined) {
+      return (
+        <p className={styles.summary}>
+          {t.rich("ui.spaceOverview.knowledgeHealth.summaryWithOne", {
+            count: totalFlagged,
+            number,
+            first,
+            ...bold,
+          })}
+        </p>
+      );
+    }
+    return (
+      <p className={styles.summary}>
+        {t.rich("ui.spaceOverview.knowledgeHealth.summaryTotal", {
+          count: totalFlagged,
+          number,
+          ...bold,
+        })}
+      </p>
+    );
+  }
+
+  if (first !== undefined && second !== undefined) {
+    return (
+      <p className={styles.summary}>
+        {t("ui.spaceOverview.knowledgeHealth.summaryPair", {
+          first,
+          second,
+        })}
+      </p>
+    );
+  }
+  if (first !== undefined) {
+    return <p className={styles.summary}>{first}</p>;
+  }
+  return null;
 }
 
 function FlaggedEntries({
@@ -209,6 +264,11 @@ function FlaggedEntries({
   const t = useTranslations();
   const format = useFormats();
   const ranked = entries.toSorted(compareEntries).slice(0, maxEntries);
+  const nameCounts = new Map<string, number>();
+  for (const entry of ranked) {
+    const title = entryTitle(entry);
+    nameCounts.set(title, (nameCounts.get(title) ?? 0) + 1);
+  }
   return (
     <ul
       role="list"
@@ -217,6 +277,21 @@ function FlaggedEntries({
     >
       {ranked.map((entry) => {
         const href = entry.href;
+        const title = entryTitle(entry);
+        const label = (nameCounts.get(title) ?? 0) > 1 ? entry.path : title;
+        const fact =
+          entry.flag === "broken"
+            ? entry.linkCount > 0
+              ? t("ui.spaceOverview.knowledgeHealth.rowBrokenLinks", {
+                  count: entry.linkCount,
+                  number: format.number(entry.linkCount),
+                })
+              : t("ui.spaceOverview.knowledgeHealth.rowBrokenLink")
+            : entry.reviewSince
+              ? t("ui.spaceOverview.knowledgeHealth.rowReviewPassedOn", {
+                  since: entry.reviewSince,
+                })
+              : t("ui.spaceOverview.knowledgeHealth.rowReviewPassed");
         return (
           <li key={entry.id} className={styles.row}>
             <span className={styles.book} aria-hidden="true">
@@ -237,38 +312,17 @@ function FlaggedEntries({
                   }
                 >
                   <span className={styles.path} title={entry.path}>
-                    {entry.path}
+                    {label}
                   </span>
                 </Link>
               ) : (
                 <span className={styles.path} title={entry.path}>
-                  {entry.path}
+                  {label}
                 </span>
               )}
-              <span className={styles.facts}>
-                <StatusLabel
-                  className={styles.status}
-                  object="flag"
-                  state={entry.flag}
-                  count={
-                    entry.flag === "broken" && entry.linkCount > 0
-                      ? format.number(entry.linkCount)
-                      : undefined
-                  }
-                  since={
-                    entry.flag === "review-passed"
-                      ? entry.reviewSince
-                      : undefined
-                  }
-                />
-                {entry.reads > 0 && (
-                  <span className={styles.reads}>
-                    {t("ui.spaceOverview.knowledgeHealth.readCount", {
-                      count: entry.reads,
-                    })}
-                  </span>
-                )}
-              </span>
+              <p className={styles.fact} title={fact}>
+                {fact}
+              </p>
             </div>
           </li>
         );
@@ -287,7 +341,7 @@ export function KnowledgeHealth({
   scopeIds,
   state,
   seeAll,
-  menu,
+  onTitleOpen,
   onNavigateEntry,
   cardClassName,
   ...frameProps
@@ -297,8 +351,8 @@ export function KnowledgeHealth({
   const inScope = !scopeIds?.length || scopeIds.includes(space.id);
   const hasFlags =
     inScope &&
-    (coreFlags.some(({ id }) => counts[id] > 0) ||
-      driftFlags.some(({ id }) => (visibleDrift?.[id] ?? 0) > 0));
+    (coreFlags.some((id) => counts[id] > 0) ||
+      driftFlags.some((id) => (visibleDrift?.[id] ?? 0) > 0));
   const empty = {
     kind: "empty",
     message: t("ui.spaceOverview.knowledgeHealth.emptyInSpace", {
@@ -321,6 +375,15 @@ export function KnowledgeHealth({
           count: flaggedTotal,
         })
       : t("ui.spaceOverview.knowledgeHealth.seeAll");
+  const titleOpen =
+    onTitleOpen ??
+    (hasFlags && frameState?.kind !== "loading" && seeAll
+      ? seeAll.onClick
+        ? seeAll.onClick
+        : () => {
+            window.location.assign(seeAll.href);
+          }
+      : undefined);
 
   return (
     <WidgetFrame
@@ -330,7 +393,7 @@ export function KnowledgeHealth({
       title={t("ui.spaceOverview.knowledgeHealth.title")}
       icon={Flag}
       state={frameState}
-      menu={menu}
+      onTitleOpen={titleOpen}
       seeAll={
         seeAll && hasFlags ? { ...seeAll, label: seeAllLabel } : undefined
       }
@@ -339,7 +402,11 @@ export function KnowledgeHealth({
         frameState?.kind === "stale" ||
         frameState === undefined) && (
         <>
-          <FlagCounts counts={counts} driftCounts={visibleDrift} />
+          <FlagSummary
+            counts={counts}
+            driftCounts={visibleDrift}
+            totalFlagged={totalFlagged}
+          />
           {entries.length > 0 && (
             <FlaggedEntries
               entries={entries}

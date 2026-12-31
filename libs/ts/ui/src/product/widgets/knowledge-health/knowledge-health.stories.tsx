@@ -9,6 +9,7 @@ import {
 } from "./knowledge-health";
 import {
   noKnowledgeHealthFlags,
+  storyKnowledgeHealthDuplicateNames,
   storyKnowledgeHealthInput,
   storyKnowledgeHealthOneEntry,
   storyKnowledgeHealthTwoEntries,
@@ -79,8 +80,10 @@ export const Stale: Story = { args: { state: { kind: "stale", age: "2 h" } } };
 export const Loading: Story = {
   args: { ...emptyData, state: { kind: "loading" } },
 };
+export const DuplicateNames: Story = {
+  args: storyKnowledgeHealthDuplicateNames,
+};
 export const Phone: Story = {
-  args: { menu: { onAddToHome: fn() } },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
