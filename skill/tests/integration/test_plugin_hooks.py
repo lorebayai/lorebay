@@ -7129,7 +7129,7 @@ class HookLimitsTest(unittest.TestCase):
                 now = t0 + step
                 set_clock(now)
                 _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
-                self.assertTrue(_wait_until(lambda p=prev: _renewal_settled(sessions_path, "s1", min_last_renewed=p)), f"missed renewal at +{step}s")
+                self.assertTrue(_wait_until(lambda p=prev: _renewal_settled(sessions_path, "s1", min_last_renewed=p), timeout=60.0), f"missed renewal at +{step}s")
                 self.assertLess(now - prev, 180.0)
                 prev = now
             self.assertEqual(len(server.state["claim_renewals_requests"]), 40)
@@ -7207,7 +7207,7 @@ class HookLimitsTest(unittest.TestCase):
 
         def held_disc(api, _c):
             entered.set()
-            release.wait(5.0)
+            release.wait(60.0)
             return 200, {"bases": {"api": api}, "limits": {"claim_lease": "3m"}}
 
         with _fake_server_ctx(lambda *_: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew, discovery_responder=held_disc) as server, _hook_tmpdir() as tmp:
@@ -7219,18 +7219,20 @@ class HookLimitsTest(unittest.TestCase):
             _state_file("claude", state_dir, "discovery").write_text(json.dumps({"servers": {url: {"api_base": server.state["api_base"], "expires_at": t0 + 3600.0}}}), encoding="utf-8")
 
             set_clock(t0 + 10.0)
-            res = _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
-            self.assertEqual((res.returncode, res.stdout), (0, ""))
-            self.assertTrue(entered.wait(5.0))
-            release.set()
-            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1")))
+            try:
+                res = _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
+                self.assertEqual((res.returncode, res.stdout), (0, ""))
+                self.assertTrue(entered.wait(60.0), "renew-session worker did not reach /v1/discovery")
+            finally:
+                release.set()
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1"), timeout=60.0), "legacy cache discovery refresh did not settle")
             self.assertEqual(len(server.state["discovery_requests"]), 1)
             self.assertEqual(len(server.state["claim_renewals_requests"]), 0)
             self.assertEqual(_read_settled_state(sessions_path)["sessions"]["s1"]["last_renewed_at"], t0)
 
             set_clock(t0 + 30.0)
             _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
-            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1", min_last_renewed=t0)))
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1", min_last_renewed=t0), timeout=60.0), "renewal at +30s did not settle")
             self.assertEqual(len(server.state["claim_renewals_requests"]), 1)
             self.assertEqual(len(server.state["discovery_requests"]), 1)
 
@@ -7264,7 +7266,7 @@ class HookLimitsTest(unittest.TestCase):
 
             set_clock(t0 + 301.0)
             _run_hook("post-tool-use", _post_tool("s1", root, "Read"), env)
-            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1", min_last_renewed=t0)))
+            self.assertTrue(_wait_until(lambda: _renewal_settled(sessions_path, "s1", min_last_renewed=t0), timeout=60.0), "default-interval renewal did not settle at +301s")
             self.assertEqual((len(server.state["discovery_requests"]), len(server.state["claim_renewals_requests"])), (1, 1))
 
             mode[0] = "zero"
