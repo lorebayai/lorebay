@@ -1,7 +1,7 @@
 # Troubleshooting and FAQ
 
-Match the startup message, HTTP status, or symptom below to the fix. For server
-startup refusals and runtime HTTP statuses, see
+Find your question below. For server startup refusals and runtime HTTP
+statuses, see
 [Check health and fix errors](../../server/keep-running/health-and-errors.md#startup-refusals).
 
 ## FAQ

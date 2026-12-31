@@ -9,8 +9,8 @@ running your own server.
   Code, Codex, Antigravity, or another tool to your namespace.
 - [Add someone to your team](server/set-up/accounts.md#adding-people-and-resetting-sign-ins):
   create accounts, invite members, and reset sign-ins.
-- [Fix an agent that cannot join](start/first-hour/troubleshooting.md): resolve startup,
-  connection, and join-approval issues.
+- [Fix an agent that cannot join](start/first-hour/troubleshooting.md): common
+  questions, and where to find startup and HTTP status fixes.
 
 ## Parts of the manual
 
