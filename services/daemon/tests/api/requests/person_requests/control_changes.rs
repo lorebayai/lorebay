@@ -610,26 +610,23 @@ async fn assert_no_token_secret_leaked(server: &Server, agent: &Value, owner: &V
     }
 }
 
-#[tokio::test]
-async fn token_ask_waits_for_cli_or_plain_web_and_declines_without_making_token() {
+async fn unproved_browser_server() -> (Server, Value) {
     let server = Server::configured_with_users(
-        &[
-            ("alice", helpers::TEST_PASSWORD),
-            ("bob", helpers::TEST_PASSWORD),
-        ],
+        &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         |c| c["sign_in"]["fresh_for"] = json!("0s"),
     )
     .await;
-    let browser = helpers::create_password_session_ok(&server, helpers::DEVICE_A).await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    (server, browser)
+}
+
+#[tokio::test]
+async fn token_ask_waits_for_cli_or_plain_web_and_declines_without_making_token() {
+    let (server, browser) = unproved_browser_server().await;
     let owner = server.tokens().await;
+    create_space(&server, &owner, "Ops").await;
     let agent = authorize_for(&server, &owner, "Harbor").await;
-    let asked = call(
-        &server,
-        &agent,
-        "ask_approval",
-        json!({"operation":"create_token","arguments":{"name":"release-script"}}),
-    )
-    .await;
+    let asked = ask_create_token(&server, &agent).await;
     let id = asked["request"]["id"].as_str().unwrap();
     let step_up = read_browser_request(&server, &browser, id).await;
     assert!(
@@ -661,12 +658,11 @@ async fn token_ask_waits_for_cli_or_plain_web_and_declines_without_making_token(
     )
     .await;
     assert_eq!(web_wait["outcome"], "waiting");
-    let decline = namespace_path(&format!("/requests/{id}/decline"));
     let declined = request(
         &server,
         &owner,
         Method::POST,
-        &decline,
+        &namespace_path(&format!("/requests/{id}/decline")),
         json!({"reason":"Not now"}),
     )
     .await;
