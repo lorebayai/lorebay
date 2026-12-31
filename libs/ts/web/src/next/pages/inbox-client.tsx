@@ -3180,7 +3180,9 @@ export function InboxClient({
               effects={preview.items.filter((item) => typeof item === "string")}
               phone={phone}
               pending={sendingPreview}
-              confirmDisabled={errorRows[preview.row]?.intent === "not-me"}
+              confirmDisabled={
+                errorRows[reversalId ?? preview.row]?.intent === "not-me"
+              }
               finalFocus={
                 preview.proposalId
                   ? () =>
@@ -3199,7 +3201,8 @@ export function InboxClient({
               }}
               onClose={() => {
                 setPreview(undefined);
-                clearRefusal(preview.row);
+                clearRefusal(reversalId ?? preview.row);
+                if (reversalId) recordError(preview.row);
               }}
             />
           ),
