@@ -58,6 +58,7 @@ export function PromptCopyAction({
       hidden={disabled || hidden}
       label={fallbackLabel}
       value={manual.text}
+      hideFailurePrefix
     />
   );
   return render ? (

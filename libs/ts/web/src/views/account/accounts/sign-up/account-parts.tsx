@@ -455,6 +455,8 @@ type FieldProps = {
   onChange: (value: string) => void;
   error?: string;
   hint?: string;
+  invalid?: boolean;
+  "aria-describedby"?: string;
   readOnly?: boolean;
   required?: boolean;
 };
@@ -466,6 +468,8 @@ export function AccountTextField({
   onChange,
   error,
   hint,
+  invalid,
+  "aria-describedby": describedBy,
   readOnly,
   autoFocus,
   autoComplete,
@@ -479,10 +483,11 @@ export function AccountTextField({
   code?: boolean;
 }) {
   return (
-    <Field name={name} invalid={Boolean(error)}>
+    <Field name={name} invalid={invalid ?? Boolean(error)}>
       <FieldLabel>{label}</FieldLabel>
       <Input
         aria-required
+        aria-describedby={describedBy}
         required={required}
         autoFocus={autoFocus}
         type={type}

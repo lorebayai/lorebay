@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from "@lorebay/ui/dialog";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { scrollFadeClass, useBlockScrollFade } from "@lorebay/ui/scroll-area";
 import { ArrowLeft, X } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { agentPaneWords } from "../../../shell/agent-pane-words";
@@ -118,7 +119,7 @@ function DialogPane({
             )}
           </header>
         )}
-        <DialogBody className={styles.phoneBody}>
+        <DialogBody className={styles.phoneBody} scrollFade>
           {identity && (
             <div className={styles.identity}>
               {identity.face}
@@ -149,6 +150,7 @@ function DesktopPane({
 }: PaneProps) {
   const words = agentPaneWords(useTranslations());
   const heading = useRef<HTMLHeadingElement>(null);
+  const bodyRef = useBlockScrollFade();
   useLayoutEffect(() => {
     const origin = document.activeElement;
     heading.current?.focus({ preventScroll: true });
@@ -162,6 +164,7 @@ function DesktopPane({
   return (
     <Card
       className={styles.desktopPane}
+      data-pane-variant={variant}
       data-connection={variant === "connect" || undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape" && !event.defaultPrevented) {
@@ -189,7 +192,10 @@ function DesktopPane({
         <IconButton label={words.close} icon={X} onClick={onClose} />
       </header>
       <div
-        className={styles.desktopBody}
+        ref={bodyRef}
+        className={[styles.desktopBody, scrollFadeClass]
+          .filter(Boolean)
+          .join(" ")}
         data-record={variant === "record" || undefined}
       >
         {children}
