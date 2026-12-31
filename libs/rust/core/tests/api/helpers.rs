@@ -1972,19 +1972,17 @@ pub async fn remove_space_member_confirmed(
     space: &str,
     username: &str,
 ) -> Result<(), SpaceMemberError> {
-    let Err(SpaceMemberError::ConfirmPreview(preview)) =
-        remove_space_member(state, caller, space, username, RemovalConfirmation::Preview).await
-    else {
-        return Ok(());
-    };
-    remove_space_member(
-        state,
-        caller,
-        space,
-        username,
-        RemovalConfirmation::Confirmed(preview.confirmation),
-    )
-    .await
+    let confirmation =
+        match remove_space_member(state, caller, space, username, RemovalConfirmation::Preview)
+            .await
+        {
+            Ok(()) => return Ok(()),
+            Err(SpaceMemberError::ConfirmPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        };
+    remove_space_member(state, caller, space, username, confirmation).await
 }
 
 pub async fn leave_space_confirmed(
@@ -1993,7 +1991,7 @@ pub async fn leave_space_confirmed(
     space: &str,
     recipients: &LeaveRecipients,
 ) -> Result<(), SpaceMemberError> {
-    let Err(SpaceMemberError::ConfirmLeavePreview(preview)) = leave_space(
+    let confirmation = match leave_space(
         state,
         caller,
         space,
@@ -2001,17 +1999,14 @@ pub async fn leave_space_confirmed(
         RemovalConfirmation::Preview,
     )
     .await
-    else {
-        return Ok(());
+    {
+        Ok(()) => return Ok(()),
+        Err(SpaceMemberError::ConfirmLeavePreview(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
     };
-    leave_space(
-        state,
-        caller,
-        space,
-        recipients,
-        RemovalConfirmation::Confirmed(preview.confirmation),
-    )
-    .await
+    leave_space(state, caller, space, recipients, confirmation).await
 }
 
 pub async fn archive_space_confirmed(
