@@ -1,6 +1,7 @@
 import { useTranslations } from "#translator";
+import { useReadFirstVersion } from "@lorebay/ui/read-first";
 import { resultReadKey } from "../../requests/read-first-keys";
-import { unreadResultPart } from "./result-read";
+import { revealUnreadPart, unreadResultPart } from "./result-read";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
 import { Button } from "@lorebay/ui/button";
@@ -50,6 +51,9 @@ export function Verdict({
   const t = useTranslations();
   const { canAccept, scene, version, acceptanceAuthority, latestVersion } =
     view;
+  useReadFirstVersion();
+  const isSheet = view.layout === "sheet";
+  const unread = unreadResultPart(view, version);
   const mode =
     view.mode === "changes" || view.mode === "decline" ? view.mode : null;
   const isAccepted = scene.status === "accepted";
@@ -154,8 +158,21 @@ export function Verdict({
                 key={view.resultEditorKey}
                 keptAs={`${scene.id}:${String(version)}`}
                 textKey={
-                  unreadResultPart(view, version)?.key ??
-                  resultReadKey(view.spaceId, scene.id, version)
+                  unread?.key ??
+                  (isSheet
+                    ? undefined
+                    : resultReadKey(view.spaceId, scene.id, version))
+                }
+                needsRest={isSheet && Boolean(unread)}
+                restLabel={
+                  isSheet ? t("web.tasks.taskReview.readTheRest") : undefined
+                }
+                onShowRest={
+                  isSheet && unread
+                    ? () => {
+                        revealUnreadPart(view, unread, version);
+                      }
+                    : undefined
                 }
                 editorKeys={{
                   changes: view.resultEditorKey,

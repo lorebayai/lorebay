@@ -65,6 +65,7 @@ export function isWaitingResultReview(view: TaskView) {
     !view.reviewer &&
     (view.canAccept || view.canRequestChanges);
   return (
+    view.layout !== "sheet" &&
     view.canDecideResult &&
     !view.compareOpen &&
     (view.decisionAsk?.kind === "verdict" || unrequested)
@@ -396,7 +397,10 @@ function useResultChecksOpen(view: TaskView) {
     .filter(({ state }) => state === "failed")
     .map(({ id }) => id);
   const failedKey = `${String(view.version)}:${failedIds.join(",")}`;
-  const [checksOpen, setChecksOpen] = useState(failedIds.length > 0);
+  const [checksOpen, setChecksOpen] = useState(
+    failedIds.length > 0 ||
+      Boolean(view.initialTested || view.initialCheck || view.initialTestedRow),
+  );
   const seenFailed = useRef({ version: view.version, ids: new Set(failedIds) });
   useEffect(() => {
     const previous = seenFailed.current;
@@ -520,7 +524,7 @@ function ResultDecisionBar({
 
   return (
     <div className={css.pinnedFooter} data-result-decision-bar="">
-      {conflict && (
+      {conflict && !view.reviewOpen && !view.verdictDialog && (
         <OutcomeLine outcome={{ kind: "refused", message: conflict }} />
       )}
       {showActions && !view.canAccept && view.acceptanceAuthority && (
@@ -894,7 +898,7 @@ export function ResultPage({
     reading ||
     clipHasOmittedPrefix ||
     Boolean(view.fileComments?.length);
-  const decisionBarNode = (
+  const decisionBarNode = view.layout !== "sheet" && (
     <ResultDecisionBar
       view={view}
       showActions={waitingReview}
@@ -945,15 +949,19 @@ export function ResultPage({
       {!view.compareOpen && item && item.id === view.reading?.fileId && (
         <FileThread view={view} />
       )}
-      {!view.compareOpen && view.result && !barShown && !waitingReview && (
-        <ResultReview
-          review={view.result}
-          phone={view.phone}
-          navigation={view.navigation}
-          spaceId={view.spaceId}
-          renderCheckpoint={renderTaskCheckpoint(view)}
-        />
-      )}
+      {view.layout !== "sheet" &&
+        !view.compareOpen &&
+        view.result &&
+        !barShown &&
+        !waitingReview && (
+          <ResultReview
+            review={view.result}
+            phone={view.phone}
+            navigation={view.navigation}
+            spaceId={view.spaceId}
+            renderCheckpoint={renderTaskCheckpoint(view)}
+          />
+        )}
       {!view.compareOpen && view.resultComments && (
         <CommentsPanel
           record={view.resultComments}

@@ -238,6 +238,15 @@
   padding: var(--space-sm) 0 0;
 }
 
+.phonePageContent {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: inherit;
+  min-block-size: 0;
+}
+
 .page[data-phone][data-review-dock] {
   margin-block-end: calc(-1 * var(--shell-inset-bottom, var(--space-lg)));
 }

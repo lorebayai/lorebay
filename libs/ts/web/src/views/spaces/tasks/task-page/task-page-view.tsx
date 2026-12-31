@@ -1426,6 +1426,7 @@ function TaskPage({
         onOpenChange={handleDecisionOpenChange}
       />
     ) : null;
+  const phoneDecisionOpen = Boolean(phoneSheetNode && view.showDecision);
   const additionalActions = (
     <>
       {phone && !phoneFull && retry}
@@ -1492,7 +1493,17 @@ function TaskPage({
         </>
       ) : (
         <>
-          {content}
+          {phoneFull ? (
+            <div
+              className={css.phonePageContent}
+              inert={phoneDecisionOpen}
+              aria-hidden={phoneDecisionOpen || undefined}
+            >
+              {content}
+            </div>
+          ) : (
+            content
+          )}
           {dock}
           {reviewDock}
           {additionalActions}
