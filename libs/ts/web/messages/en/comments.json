@@ -19,6 +19,7 @@
     "readOnlyHeld": "This space is on hold. You can read along.",
     "readOnly": "Comments are read-only. You can read along.",
     "unavailable": "Couldn’t save your comment. Try again.",
-    "unknownRemover": "an owner"
+    "unknownRemover": "an owner",
+    "manualLinkLabel": "Comment link to copy by hand"
   }
 }

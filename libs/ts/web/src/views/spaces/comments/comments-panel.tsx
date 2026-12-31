@@ -24,6 +24,7 @@ import {
 } from "@lorebay/ui/drawer";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Skeleton } from "@lorebay/ui/skeleton";
@@ -46,7 +47,6 @@ export interface RecordComments extends Pick<
   | "onRemoveText"
   | "onReadMore"
   | "onCopyLink"
-  | "searchMembers"
 > {
   namespaceId: string;
   /** The record's immutable address, including its kind and space. */
@@ -64,6 +64,8 @@ export interface RecordComments extends Pick<
   /** Resolved on the latest version, with its containing thread already loaded. */
   linkedCommentId?: string;
   unavailableLink?: boolean;
+  /** Shown for copying by hand when the clipboard refuses a comment link. */
+  manualCopyLink?: { url: string; attempt: number };
 }
 
 export function commentCount(record: RecordComments) {
@@ -188,7 +190,6 @@ function DraftComposer({
       variant={phone ? "docked" : "inline"}
       submitVariant={layout === "proposal" ? "secondary" : "primary"}
       members={record.members ?? noMembers}
-      searchMembers={record.searchMembers}
       draft={draft}
       onDraftChange={update}
       replyTo={replyTo?.author.name}
@@ -262,7 +263,6 @@ function CommentsBody({
       totalCount={commentCount(record)}
       viewerId={record.viewerId}
       members={record.members}
-      searchMembers={offline ? undefined : record.searchMembers}
       recordLabel={record.recordLabel}
       highlightedCommentId={record.linkedCommentId}
       onSend={send}
@@ -350,7 +350,18 @@ export function CommentsPanel({
       heading.current?.focus({ preventScroll: true });
     }
   }, [autoFocus, overlay, record.linkedCommentId]);
-  const body = <CommentsBody {...{ record, layout, phone }} />;
+  const body = (
+    <>
+      {record.manualCopyLink && (
+        <ManualCopy
+          key={record.manualCopyLink.attempt}
+          value={record.manualCopyLink.url}
+          label={t("web.comments.panel.manualLinkLabel")}
+        />
+      )}
+      <CommentsBody {...{ record, layout, phone }} />
+    </>
+  );
   const foot = footer && (
     <div className={css.foot}>
       <div className={css.footScroll}>{footer}</div>

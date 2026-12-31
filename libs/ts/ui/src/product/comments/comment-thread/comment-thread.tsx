@@ -60,7 +60,6 @@ import {
   ReadOnlyCommentComposer,
   mentionContent,
   type CommentComposerDraft,
-  type CommentComposerProps,
   type CommentComposerSubmission,
 } from "../comment-composer/comment-composer";
 import {
@@ -124,8 +123,6 @@ export type CommentThreadProps = Omit<PartProps<"div">, "children"> & {
   mentionNames?: readonly string[];
   /** People the built-in composer can tell. Their names are mentions too. */
   members?: readonly CommentComposerMember[];
-  /** Searches eligible members when the initial list does not include everyone. */
-  searchMembers?: CommentComposerProps["searchMembers"];
   /** The quoted source above the comments, usually a CommentThreadAnchor. */
   anchor?: ReactNode;
   context?: ReactNode;
@@ -220,7 +217,6 @@ function CommentText({
 function CommentEditor({
   comment,
   members,
-  searchMembers,
   phone,
   blocked,
   onSave,
@@ -229,7 +225,6 @@ function CommentEditor({
 }: {
   comment: CommentMessage;
   members: readonly CommentComposerMember[];
-  searchMembers?: CommentComposerProps["searchMembers"];
   phone: boolean;
   blocked?: string;
   onSave?: (submission: CommentComposerSubmission) => Promise<void>;
@@ -265,7 +260,6 @@ function CommentEditor({
     <ComposerForm
       className={styles.editor}
       members={members}
-      searchMembers={searchMembers}
       variant={phone ? "docked" : "inline"}
       placeholder={t("ui.comments.thread.editPlaceholder")}
       purpose="edit"
@@ -418,7 +412,6 @@ interface CommentItemProps {
   own: boolean;
   phone: boolean;
   members: readonly CommentComposerMember[];
-  searchMembers?: CommentComposerProps["searchMembers"];
   mentions: RegExp | undefined;
   onReply?: () => void;
   onEdit?: (submission: CommentComposerSubmission) => Promise<void>;
@@ -491,7 +484,6 @@ function CommentItem({
   own,
   phone,
   members,
-  searchMembers,
   mentions,
   onReply,
   onEdit,
@@ -645,7 +637,6 @@ function CommentItem({
           <CommentEditor
             comment={comment}
             members={members}
-            searchMembers={searchMembers}
             phone={phone}
             blocked={onEdit ? undefined : editBlocked}
             onSave={
@@ -725,7 +716,6 @@ export function CommentThread({
   variant = "flat",
   mentionNames = noMentions,
   members,
-  searchMembers,
   anchor,
   context,
   defaultEditingId,
@@ -949,7 +939,6 @@ export function CommentThread({
       own,
       phone,
       members: eligible,
-      searchMembers,
       editing: editingId === comment.id,
       arriving: arrivingId === comment.id,
       highlighted: highlightedCommentId === comment.id,
@@ -1148,7 +1137,6 @@ export function CommentThread({
         <div className={styles.composer} hidden={editing || decisionOpen}>
           <CommentComposer
             members={eligible}
-            searchMembers={searchMembers}
             variant={phone ? "docked" : "inline"}
             draft={builtInDraft}
             onDraftChange={setBuiltInDraft}

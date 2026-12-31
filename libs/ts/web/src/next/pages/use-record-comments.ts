@@ -134,6 +134,45 @@ function mergeItems(
   return Array.from(byId.values()).toSorted((a, b) => a.number - b.number);
 }
 
+function applyLocalDelete(state: LoadedState, id: string): LoadedState {
+  const target = state.items.find((item) => item.id === id);
+  if (!target) return state;
+  const hasLiveReply =
+    target.thread === null &&
+    state.items.some(
+      (item) => item.thread === target.number && item.state !== "deleted",
+    );
+  if (hasLiveReply) {
+    return {
+      ...state,
+      items: state.items.map((item) =>
+        item.id === id
+          ? { ...item, state: "deleted", body: null, mentions: [] }
+          : item,
+      ),
+    };
+  }
+  let removed = 1;
+  const remaining = state.items.filter((item) => item.id !== id);
+  const nextItems =
+    target.thread !== null &&
+    !remaining.some(
+      (item) => item.thread === target.thread && item.state !== "deleted",
+    )
+      ? remaining.filter((item) => {
+          const drop =
+            item.number === target.thread && item.state === "deleted";
+          if (drop) removed += 1;
+          return !drop;
+        })
+      : remaining;
+  return {
+    ...state,
+    items: nextItems,
+    totalCount: Math.max(0, state.totalCount - removed),
+  };
+}
+
 class CommentsReadError extends Error {
   readonly status: number;
 
@@ -217,7 +256,6 @@ export function useRecordComments(
   const [membersState, setMembersState] = useState<{
     scopeKey: string;
     items: readonly CommentComposerMember[];
-    more: boolean;
   }>();
   const [outcomesState, setOutcomesState] = useState<{
     scopeKey: string;
@@ -226,6 +264,11 @@ export function useRecordComments(
   const [sanitizedState, setSanitizedState] = useState<{
     scopeKey: string;
     entries: ReadonlyMap<string, string>;
+  }>();
+  const [manualCopyState, setManualCopyState] = useState<{
+    scopeKey: string;
+    url: string;
+    attempt: number;
   }>();
 
   const requestSeq = useRef(0);
@@ -397,72 +440,58 @@ export function useRecordComments(
 
   useReadOnReturn(enabled && !offline, onFocusRefresh);
 
-  const fetchMembers = useCallback(
-    async (query: string, signal: AbortSignal) => {
-      const params = new URLSearchParams({
-        namespace: namespaceId,
-        space: spaceId,
-      });
-      const q = Array.from(query.replaceAll("\0", "")).slice(0, 200).join("");
-      if (q) params.set("q", q);
-      const response = await fetch(
-        `${base}/web/space-people?${params.toString()}`,
-        { signal },
-      );
-      signal.throwIfAborted();
-      if (response.status === 401) {
-        window.location.reload();
-        return new Promise<never>(() => {});
-      }
-      if (!response.ok) throw new Error("Couldn’t load people.");
-      const body: unknown = await response.json();
-      signal.throwIfAborted();
-      const parsed = spacePeople.parse(body);
-      return {
-        items: parsed.items
+  useEffect(() => {
+    if (!enabled || !canPost || offline) return;
+    membersAbort.current?.abort();
+    const controller = new AbortController();
+    membersAbort.current = controller;
+    const params = new URLSearchParams({
+      namespace: namespaceId,
+      space: spaceId,
+    });
+    void (async () => {
+      try {
+        const response = await fetch(
+          `${base}/web/space-people?${params.toString()}`,
+          { signal: controller.signal },
+        );
+        controller.signal.throwIfAborted();
+        if (!response.ok) return;
+        const body: unknown = await response.json();
+        controller.signal.throwIfAborted();
+        const parsed = spacePeople.safeParse(body);
+        if (!parsed.success) return;
+        const items: CommentComposerMember[] = parsed.data.items
           .filter((person) => person.id !== viewerId)
           .map((person) => ({
             id: person.id,
             name: person.name,
             username: person.username,
             role: spaceRoleName(t, person.role),
-          })),
-        more: parsed.more,
-      };
-    },
-    [base, namespaceId, spaceId, t, viewerId],
-  );
-
-  useEffect(() => {
-    if (!enabled || !canPost || offline) return;
-    membersAbort.current?.abort();
-    const controller = new AbortController();
-    membersAbort.current = controller;
-    void fetchMembers("", controller.signal)
-      .then(({ items, more }) => {
-        if (!controller.signal.aborted) {
-          setMembersState({ scopeKey, items, more });
-        }
-      })
-      .catch(() => {
+          }));
+        setMembersState({ scopeKey, items });
+      } catch {
         // Ignore aborted or failed picker fetches; comments remain readable.
-      });
+      }
+    })();
     return () => {
       controller.abort();
     };
-  }, [canPost, enabled, fetchMembers, offline, scopeKey]);
-
-  const searchMembers = useCallback(
-    async (query: string, signal: AbortSignal) =>
-      (await fetchMembers(query, signal)).items,
-    [fetchMembers],
-  );
+  }, [
+    base,
+    canPost,
+    enabled,
+    namespaceId,
+    offline,
+    scopeKey,
+    spaceId,
+    t,
+    viewerId,
+  ]);
 
   const currentLoaded = loaded?.scopeKey === scopeKey ? loaded : undefined;
   const currentMembers =
     membersState?.scopeKey === scopeKey ? membersState.items : undefined;
-  const hasMoreMembers =
-    membersState?.scopeKey === scopeKey && membersState.more;
   const currentOutcomes =
     outcomesState?.scopeKey === scopeKey ? outcomesState.entries : undefined;
   const currentSanitized =
@@ -785,6 +814,11 @@ export function useRecordComments(
       }
       pendingWriteKeys.delete(slotKey);
       setSanitized(id, undefined);
+      setLoaded((current) =>
+        current?.scopeKey === scopeKey
+          ? applyLocalDelete(current, id)
+          : current,
+      );
       await readPages(loadedRef.current?.items.length ?? 0, readAt);
     },
     [
@@ -851,14 +885,24 @@ export function useRecordComments(
   );
 
   const onCopyLink = useCallback(
-    (commentId: string) => {
+    async (commentId: string) => {
       const number = numberById.get(commentId);
       if (!number) return;
       const url = new URL(recordHref, webBase);
       url.searchParams.set("comment", number);
-      return copyText(url.href);
+      try {
+        await copyText(url.href);
+        setManualCopyState(undefined);
+      } catch (error) {
+        setManualCopyState((current) => ({
+          scopeKey,
+          url: url.href,
+          attempt: (current?.attempt ?? 0) + 1,
+        }));
+        throw error;
+      }
     },
-    [numberById, recordHref, webBase],
+    [numberById, recordHref, scopeKey, webBase],
   );
 
   const onRetry = useCallback(() => {
@@ -899,13 +943,15 @@ export function useRecordComments(
     comments,
     totalCount: currentLoaded?.totalCount,
     members: currentMembers,
-    searchMembers:
-      hasMoreMembers && canPost && !offline ? searchMembers : undefined,
     status,
     outcomes: currentOutcomes,
     readOnlyReason,
     linkedCommentId: linkedMatch?.id,
     unavailableLink,
+    manualCopyLink:
+      manualCopyState?.scopeKey === scopeKey
+        ? { url: manualCopyState.url, attempt: manualCopyState.attempt }
+        : undefined,
     onSend: canPost ? onSend : undefined,
     onEdit: canPost ? onEdit : undefined,
     onDelete: canPost ? onDelete : undefined,

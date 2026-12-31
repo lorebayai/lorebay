@@ -67,11 +67,6 @@ export type CommentComposerSubmission = {
 export type CommentComposerProps = {
   /** Eligible people in this context, excluding the author. */
   members: readonly CommentComposerMember[];
-  /** Searches eligible members when the initial list does not include everyone. */
-  searchMembers?: (
-    query: string,
-    signal: AbortSignal,
-  ) => Promise<readonly CommentComposerMember[]>;
   /** Resolve after the comment is committed. Rejection leaves the draft available to retry. */
   onSend?: (submission: CommentComposerSubmission) => void | Promise<void>;
   /** Keeps the draft editable and selectable while disabling sending and showing this reason ("" shows the Viewer notice). */
@@ -160,27 +155,6 @@ const getShortcut = () =>
 
 const maxCommentLength = 5_000;
 
-function mergeMembers(
-  base: readonly CommentComposerMember[],
-  incoming: readonly CommentComposerMember[],
-): CommentComposerMember[] {
-  const byId = new Map<string, CommentComposerMember>();
-  for (const member of base) byId.set(member.id, member);
-  for (const member of incoming) byId.set(member.id, member);
-  return Array.from(byId.values());
-}
-
-function memberTriggerItem({ id, name, username }: CommentComposerMember) {
-  return {
-    value: id,
-    label: name,
-    keywords: [
-      ...name.split(/\s+/u),
-      ...(username ? [username.replace(/^@/u, "")] : []),
-    ],
-  };
-}
-
 export function CommentComposer(props: CommentComposerProps) {
   return <ComposerForm {...props} />;
 }
@@ -207,7 +181,6 @@ export function ReadOnlyCommentComposer({
 
 export function ComposerForm({
   members,
-  searchMembers,
   onSend,
   blocked,
   outcome,
@@ -305,15 +278,7 @@ export function ComposerForm({
       },
     );
   }, [pendingSend]);
-  const [loadedMembers, setLoadedMembers] = useState<
-    readonly CommentComposerMember[]
-  >([]);
-  const allMembers = useMemo(
-    () =>
-      loadedMembers.length ? mergeMembers(members, loadedMembers) : members,
-    [loadedMembers, members],
-  );
-  const memberById = useMemo(() => memberChoices(allMembers), [allMembers]);
+  const memberById = useMemo(() => memberChoices(members), [members]);
   const editPurpose = purpose === "edit";
   // Keep untouched mentions of former or unpaged members bound to their IDs on edit.
   const preservedIds = useMemo(
@@ -327,7 +292,7 @@ export function ComposerForm({
     ? t("ui.comments.composer.saveFailed")
     : t("ui.comments.composer.sendFailed");
   const visibleMentions = selectedMentions(
-    allMembers,
+    members,
     text,
     mentions,
     memberById,
@@ -439,7 +404,7 @@ export function ComposerForm({
     }
     const start = current.text.length - current.text.trimStart().length;
     const mentions = selectedMentions(
-      allMembers,
+      members,
       current.text,
       current.mentions,
       memberById,
@@ -652,35 +617,23 @@ export function ComposerForm({
                 {
                   char: "@",
                   pattern: /[\p{L}\p{M}\p{N}_.'’-]/u,
-                  ...(searchMembers
-                    ? {
-                        items: async (
-                          query: string,
-                          { signal }: { signal: AbortSignal },
-                        ) => {
-                          const found = await searchMembers(query, signal);
-                          signal.throwIfAborted();
-                          setLoadedMembers((current) =>
-                            mergeMembers(current, found),
-                          );
-                          return Array.from(
-                            memberChoices(found).values(),
-                            memberTriggerItem,
-                          );
-                        },
-                      }
-                    : {
-                        filter: (item, query) =>
-                          matchesComboboxQuery(item.label, query) ||
-                          (item.keywords?.some((keyword) =>
-                            matchesComboboxQuery(keyword, query),
-                          ) ??
-                            false),
-                        items: Array.from(
-                          memberById.values(),
-                          memberTriggerItem,
-                        ),
-                      }),
+                  filter: (item, query) =>
+                    matchesComboboxQuery(item.label, query) ||
+                    (item.keywords?.some((keyword) =>
+                      matchesComboboxQuery(keyword, query),
+                    ) ??
+                      false),
+                  items: Array.from(
+                    memberById.values(),
+                    ({ id, name, username }) => ({
+                      value: id,
+                      label: name,
+                      keywords: [
+                        ...name.split(/\s+/u),
+                        ...(username ? [username.replace(/^@/u, "")] : []),
+                      ],
+                    }),
+                  ),
                 },
               ]}
               onSelect={(id, { match, insert }) => {
@@ -847,13 +800,11 @@ export function ComposerForm({
                     }
                   </TriggerMenuList>
                   <TriggerMenuEmpty className={styles.empty}>
-                    {({ query, loading }) =>
-                      loading
-                        ? null
-                        : t.rich("ui.comments.composer.noMatches", {
-                            query,
-                            q: (chunks) => <bdi>{chunks}</bdi>,
-                          })
+                    {({ query }) =>
+                      t.rich("ui.comments.composer.noMatches", {
+                        query,
+                        q: (chunks) => <bdi>{chunks}</bdi>,
+                      })
                     }
                   </TriggerMenuEmpty>
                 </div>
