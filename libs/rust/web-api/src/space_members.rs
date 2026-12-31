@@ -60,7 +60,7 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
-    /// False previews making a member a Viewer. True with `confirmation` confirms it. Omission applies a change to an agent member. An agent caller leaves it out.
+    /// False previews making a member a Viewer. True with `confirmation` confirms it. Omission without `confirmation` applies a change to an agent member. An agent caller leaves it out.
     #[builder(default = None)]
     #[serde(
         default,
@@ -723,13 +723,10 @@ async fn resolve_agent_change_target(
 }
 
 fn agent_role_confirmation(request: &RoleRequest) -> RemovalConfirmation {
-    match request.confirm {
-        None => RemovalConfirmation::Approved,
-        Some(true) => request
-            .confirmation
-            .clone()
-            .map_or(RemovalConfirmation::Preview, RemovalConfirmation::Confirmed),
-        Some(false) => RemovalConfirmation::Preview,
+    match (request.confirm, request.confirmation.as_deref()) {
+        (None, None) => RemovalConfirmation::Approved,
+        (Some(true), Some(token)) => RemovalConfirmation::Confirmed(token.to_owned()),
+        _ => RemovalConfirmation::Preview,
     }
 }
 

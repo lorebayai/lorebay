@@ -541,6 +541,53 @@ async fn remove_space_member_fails_when_target_is_owner() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn agent_role_change_requires_confirm_when_confirmation_is_sent() {
+    let (server, owner) = setup().await;
+    let bob = login(&server, "bob").await;
+    add(&server, &owner, "bob", "contributor").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
+    let agent_id = api_helpers::named_agent_id(&server, &agent).await;
+    let task = tasks::create(&server, &agent, "team", "Active work").await;
+    let path = format!("{}/{agent_id}", members_path());
+
+    let refused = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &path,
+        json!({"role": "viewer", "sponsor": "bob", "confirmation": "invalid"}),
+    )
+    .await;
+    let preview = assert_problem(
+        refused,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let confirmation = preview["confirmation"].as_str().unwrap().to_owned();
+    assert_eq!(
+        tasks::read(&server, &owner, task["key"].as_str().unwrap()).await["state"],
+        "working"
+    );
+
+    let confirmed = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &path,
+        json!({"role": "viewer", "sponsor": "bob", "confirm": true, "confirmation": confirmation}),
+    )
+    .await;
+    assert_eq!(confirmed.status(), StatusCode::OK);
+    assert_eq!(confirmed.json::<Value>().await.unwrap()["role"], "viewer");
+    assert_eq!(
+        tasks::read(&server, &owner, task["key"].as_str().unwrap()).await["state"],
+        "canceled"
+    );
+    server.stop().await;
+}
+
 async fn assert_hidden_space(server: &Server, tokens: &Value) {
     let mut expected = None;
     for key in ["team", "missing"] {
