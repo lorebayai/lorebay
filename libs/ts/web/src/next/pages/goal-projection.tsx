@@ -532,6 +532,15 @@ export function projectGoalWork(
 }
 
 export function projectGoalSpendLines(t: Translate, goal: GoalRead): string[] {
+  if (
+    goal.spend.budget === null &&
+    goal.spend.total === null &&
+    goal.spend.figures.length === 0 &&
+    goal.spend.other_units.length === 0 &&
+    goal.spend.stopped.length === 0
+  ) {
+    return [];
+  }
   const otherUnits =
     goal.spend.budget !== null
       ? goal.spend.other_units.map((u) => u.words)

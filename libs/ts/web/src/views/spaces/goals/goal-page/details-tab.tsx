@@ -219,7 +219,6 @@ export interface DetailsTabProps {
   }[];
   history?: readonly { title: string; detail: ReactNode }[];
   spend?: Omit<GoalSpendProps, "onStop">;
-  liveSpendLines?: readonly string[];
   periods?: readonly StandingPeriod[];
   hideSpend?: boolean;
   hidePeriods?: boolean;

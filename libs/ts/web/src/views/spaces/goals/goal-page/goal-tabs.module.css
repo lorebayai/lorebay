@@ -26,30 +26,41 @@
 .inlineCheckBtn {
   flex: none;
 }
-.inlineDisclosureBtn {
-  display: inline-grid;
-  flex: none;
-  place-items: center;
-  inline-size: var(--space-control-sm);
-  block-size: var(--space-control-sm);
-  padding: 0;
+.phoneFlatRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding: var(--space-xs) 0;
   border: 0;
-  border-radius: var(--radius-md);
-  background: none;
-  color: var(--color-on-surface-subtle);
+  border-block-end: 1px solid var(--color-outline-subtle);
+  background: transparent;
+  color: inherit;
+  font: var(--type-body-md);
+  text-align: start;
   cursor: pointer;
 }
-.inlineDisclosureBtn[aria-expanded="true"] .disclosure {
-  rotate: 180deg;
+.phoneFlatTitle {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.inlineDisclosureBtn:focus-visible {
-  outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: var(--space-focus-offset);
+.phoneFlatMeta {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  white-space: nowrap;
 }
-@media (hover: hover) and (pointer: fine) {
-  .inlineDisclosureBtn:hover {
-    background: var(--color-surface-hover);
-  }
+.phoneFlatMeta[data-failed] {
+  color: var(--color-danger);
+  font-weight: 500;
+}
+.phoneFlatMeta[data-waiting] {
+  color: var(--color-on-surface);
+  font-weight: 500;
 }
 .meta[data-failed] {
   color: var(--color-danger);
@@ -274,6 +285,14 @@ button.row:hover {
 
 @container goal (inline-size < 20rem) {
   .terms > div {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2xs);
+  }
+}
+
+@container goal-fold (inline-size < 24rem) {
+  .terms > div,
+  .timeline li {
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--space-2xs);
   }

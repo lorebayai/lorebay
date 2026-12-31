@@ -543,13 +543,6 @@ export function GoalClient({
         }
       : undefined;
 
-  const checkTabLabel =
-    ready ||
-    goal.state === "achieved" ||
-    goal.state === "dropped" ||
-    goal.kind === "standing"
-      ? t("web.goalPages.page.tabChecksLabel")
-      : undefined;
   const finalStep =
     goal.state !== "active" || goal.kind !== "finite" || (ready && canAct)
       ? undefined
@@ -648,6 +641,14 @@ export function GoalClient({
             ? { date: goal.terms.deadline, started: goal.created_at }
             : undefined
         }
+        dateLabel={
+          !goal.terms.deadline && goal.terms.period
+            ? t("web.goalPages.page.everyPeriod", {
+                code: goal.terms.period,
+                value: goal.terms.period,
+              })
+            : undefined
+        }
         spend={primarySpend}
         working={projectGoalWorking(t, goal)}
         waiting={waiting}
@@ -660,7 +661,6 @@ export function GoalClient({
           if (next) openDialog(next);
           else closeDialog();
         }}
-        checkTabLabel={checkTabLabel}
         checks={{
           checks: projectGoalChecks(t, goal, clock.locale, clock.timeZone),
           openCheck,

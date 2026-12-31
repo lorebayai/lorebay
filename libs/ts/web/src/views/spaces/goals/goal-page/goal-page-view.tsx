@@ -97,7 +97,6 @@ export interface GoalPageViewProps extends SceneNavigation {
   liveSpendLines?: readonly string[];
   status: StatusLineProps;
   due?: { date: string; started: string };
-  deadlineFact?: Fact;
   spend?: { used?: number; limit?: number; currency?: string };
   working?: Omit<Fact, "desktopOnly"> & { liveHref?: string };
   waiting?: WaitingAction & { spaceId: string; goalId: string };
@@ -126,7 +125,6 @@ export interface GoalPageViewProps extends SceneNavigation {
   onTab: (tab: GoalTab) => void;
   dialog?: GoalDialog;
   onDialog: (dialog?: GoalDialog) => void;
-  checkTabLabel?: string;
   checks: Omit<ChecksTabProps, "onCheck" | "phone">;
   updates: UpdatesTabProps;
   work: Omit<WorkTabProps, "mapHref">;
@@ -145,10 +143,6 @@ function toPipState(
   state: ChecksTabProps["checks"][number]["state"],
 ): CheckPipState {
   return state === "claimed" ? "says" : state;
-}
-
-function isPlainText(value: ReactNode): value is string {
-  return typeof value === "string" && value.trim().length > 0;
 }
 
 export function GoalPageView(input: GoalPageViewProps) {
@@ -337,6 +331,7 @@ function GoalPage(input: GoalPageViewProps) {
 
   const [prevTab, setPrevTab] = useState(tab);
   const [checksOpenPhone, setChecksOpenPhone] = useState(false);
+  const [waitingOpenPhone, setWaitingOpenPhone] = useState(false);
   const [checksShownOnReady, setChecksShownOnReady] = useState(false);
   const [detailsSheetOpen, setDetailsSheetOpen] = useState(false);
   const [openFolds, setOpenFolds] = useState(() => ({
@@ -451,7 +446,7 @@ function GoalPage(input: GoalPageViewProps) {
       (work.results?.length ?? 0) +
       (work.finished?.length ?? 0);
   const tasksHrefScoped = work.mapHref;
-  const showTasksFold = hasWorkItems || Boolean(tasksHrefScoped);
+  const showTasksFold = hasWorkItems || tasksCount > 0;
 
   const workingNode = working && (
     <div className={css.workingRow}>
@@ -499,6 +494,10 @@ function GoalPage(input: GoalPageViewProps) {
         .querySelector<HTMLElement>("[data-goal-history]")
         ?.scrollIntoView({ block: "nearest" });
     });
+  };
+  const openDetailsSheet = () => {
+    setOpenFolds((current) => ({ ...current, details: true }));
+    setDetailsSheetOpen(true);
   };
   const moreTrigger = (
     <IconButton
@@ -569,11 +568,7 @@ function GoalPage(input: GoalPageViewProps) {
                   {t("web.goalPages.page.historyMenu")}
                 </PhoneSheetAction>
               )}
-              <PhoneSheetAction
-                onClick={() => {
-                  setDetailsSheetOpen(true);
-                }}
-              >
+              <PhoneSheetAction onClick={openDetailsSheet}>
                 {t("web.goalPages.page.seeDetails")}
               </PhoneSheetAction>
             </>
@@ -604,11 +599,7 @@ function GoalPage(input: GoalPageViewProps) {
                 </MenuItem>
               )}
               {phone && (
-                <MenuItem
-                  onClick={() => {
-                    setDetailsSheetOpen(true);
-                  }}
-                >
+                <MenuItem onClick={openDetailsSheet}>
                   {t("web.goalPages.page.seeDetails")}
                 </MenuItem>
               )}
@@ -621,16 +612,16 @@ function GoalPage(input: GoalPageViewProps) {
 
   const dateText =
     props.dateLabel ??
-    (hasPeriods
-      ? t("web.goalPages.page.repeatingWeekly")
-      : due
-        ? t("web.goalPages.page.dueDate", {
-            date: dueFormat.monthDay(due.date),
-          })
-        : undefined);
-  const periodsHeld =
-    periods?.filter(({ outcome }) => outcome === "held").length ?? 0;
-  const periodsTotal = Math.min(8, periods?.length ?? 0);
+    (due
+      ? t("web.goalPages.page.dueDate", {
+          date: dueFormat.monthDay(due.date),
+        })
+      : undefined);
+  const recentPeriods = periods?.slice(-8) ?? [];
+  const periodsHeld = recentPeriods.filter(
+    ({ outcome }) => outcome === "held",
+  ).length;
+  const periodsTotal = recentPeriods.length;
   const readyLabel = readyInfo
     ? readyInfo.claimCount > 0 && readyInfo.checkedCount > 0 && readyInfo.agent
       ? t.rich("web.goalPages.page.readyChecksLine", {
@@ -650,8 +641,21 @@ function GoalPage(input: GoalPageViewProps) {
           })
     : undefined;
 
+  const earlierWeeksFold = hasPeriods && periods && (
+    <GoalFold
+      title={t("web.goalPages.page.earlierWeeksFold")}
+      count={periods.length}
+      open={openFolds.periods}
+      onOpenChange={(open) => {
+        setOpenFolds((current) => ({ ...current, periods: open }));
+      }}
+    >
+      <GoalPeriodsList periods={periods} />
+    </GoalFold>
+  );
   const foldsContent = (
     <>
+      {earlierWeeksFold}
       {showTasksFold &&
         (!hasWorkItems && tasksHrefScoped ? (
           <a className={css.foldLink} href={tasksHrefScoped}>
@@ -711,18 +715,6 @@ function GoalPage(input: GoalPageViewProps) {
           )}
         </GoalFold>
       )}
-      {hasPeriods && periods && (
-        <GoalFold
-          title={t("web.goalPages.page.earlierWeeksFold")}
-          count={periods.length}
-          open={openFolds.periods}
-          onOpenChange={(open) => {
-            setOpenFolds((current) => ({ ...current, periods: open }));
-          }}
-        >
-          <GoalPeriodsList periods={periods} />
-        </GoalFold>
-      )}
       <div data-goal-details-fold="">
         <GoalFold
           title={t("web.goalPages.page.detailsFold")}
@@ -761,7 +753,14 @@ function GoalPage(input: GoalPageViewProps) {
     </div>
   );
 
-  const phoneNoDock = Boolean(waiting || opened || checksOpenPhone);
+  const isDirectPhoneWait = Boolean(
+    waiting &&
+    (readyInfo || waiting.id === "proposal" || checks.checks.length === 0),
+  );
+  const showPhoneWaiting = Boolean(
+    waiting && (isDirectPhoneWait || waitingOpenPhone),
+  );
+  const phoneNoDock = showPhoneWaiting;
   const waitingBody = waiting && (
     <>
       <div className={css.waitingHead}>
@@ -816,13 +815,14 @@ function GoalPage(input: GoalPageViewProps) {
         <>
           {!opened && (
             <div className={css.phoneHeaderRow} data-phone-header="">
-              {checksOpenPhone ? (
+              {checksOpenPhone || (waitingOpenPhone && !isDirectPhoneWait) ? (
                 <button
                   type="button"
                   className={css.phoneBack}
                   aria-label={t("web.goalPages.page.backLabel")}
                   onClick={() => {
-                    setChecksOpenPhone(false);
+                    if (checksOpenPhone) setChecksOpenPhone(false);
+                    else setWaitingOpenPhone(false);
                   }}
                 >
                   <Icon icon={ArrowLeft} />
@@ -862,9 +862,9 @@ function GoalPage(input: GoalPageViewProps) {
             />
           ) : checksOpenPhone ? (
             <div className={css.phoneChecksBody}>
-              <ChecksTab {...checks} phone onCheck={checkThis} />
+              <ChecksTab {...checks} phone inlineMode onCheck={checkThis} />
             </div>
-          ) : waiting ? (
+          ) : showPhoneWaiting && waiting ? (
             <div className={css.phoneScreen}>
               <div className={css.phoneAsk}>
                 {waitingBody}
@@ -874,7 +874,7 @@ function GoalPage(input: GoalPageViewProps) {
                 {receiptBlock}
               </div>
               <div className={css.phoneFoot}>
-                {readyLabel && (
+                {readyLabel ? (
                   <button
                     type="button"
                     className={css.phoneChecksToggle}
@@ -885,14 +885,25 @@ function GoalPage(input: GoalPageViewProps) {
                     <span>{readyLabel}</span>
                     <Icon icon={ChevronRight} />
                   </button>
+                ) : (
+                  checks.checks.length > 0 && (
+                    <button
+                      type="button"
+                      className={css.phoneChecksToggle}
+                      onClick={() => {
+                        setChecksOpenPhone(true);
+                      }}
+                    >
+                      <span>{t("web.goalPages.page.seeTheChecks")}</span>
+                      <Icon icon={ChevronRight} />
+                    </button>
+                  )
                 )}
                 <div className={css.waitingActions}>{waiting.actions}</div>
                 <button
                   type="button"
                   className={css.phoneSeeDetails}
-                  onClick={() => {
-                    setDetailsSheetOpen(true);
-                  }}
+                  onClick={openDetailsSheet}
                 >
                   {t("web.goalPages.page.seeDetails")}
                 </button>
@@ -912,7 +923,9 @@ function GoalPage(input: GoalPageViewProps) {
                     </h2>
                     <p>
                       {status.word}
-                      {dateText ? `, ${dateText.toLowerCase()}` : ""}
+                      {dateText
+                        ? `, ${dateText.replace(/^Due /u, "due ")}`
+                        : ""}
                     </p>
                   </>
                 ) : (
@@ -924,32 +937,71 @@ function GoalPage(input: GoalPageViewProps) {
                       ) : (
                         <>
                           {status.word}
-                          {dateText ? `, ${dateText.toLowerCase()}` : ""}
+                          {dateText
+                            ? `, ${dateText.replace(/^Due /u, "due ")}`
+                            : ""}
                         </>
                       )}
                     </h2>
-                    <p data-tone={status.tone === "off" ? "off" : undefined}>
-                      {title.length > 40
-                        ? (dateText ?? status.word)
-                        : isPlainText(status.reason)
-                          ? status.reason
-                          : undefined}
-                    </p>
+                    {title.length > 40 && (
+                      <p data-tone={status.tone === "off" ? "off" : undefined}>
+                        {status.word}
+                        {dateText
+                          ? `, ${dateText.replace(/^Due /u, "due ")}`
+                          : ""}
+                      </p>
+                    )}
+                    {status.reason && (
+                      <p
+                        data-tone={
+                          title.length <= 40 && status.tone === "off"
+                            ? "off"
+                            : undefined
+                        }
+                      >
+                        {status.reason}
+                      </p>
+                    )}
+                    {status.additional && (
+                      <div className={css.additionalReasons}>
+                        <Disclosure>
+                          <DisclosureTrigger variant="inline">
+                            {status.additionalLabel ??
+                              t("web.goalPages.page.moreReasons", { count: 1 })}
+                          </DisclosureTrigger>
+                          <DisclosurePanel>{status.additional}</DisclosurePanel>
+                        </Disclosure>
+                      </div>
+                    )}
                   </>
                 )}
                 {receiptBlock}
               </div>
               <div className={css.phoneFoot}>
-                {firstCheckable && checkThis && (
+                {waiting ? (
                   <Button
                     variant="primary"
                     size="touch"
                     onClick={() => {
-                      checkThis(firstCheckable.id);
+                      if (waiting.openDirect) waiting.openDirect();
+                      else setWaitingOpenPhone(true);
                     }}
                   >
-                    {t("web.goalPages.page.checkAction")}
+                    {waiting.openLabel}
                   </Button>
+                ) : (
+                  firstCheckable &&
+                  checkThis && (
+                    <Button
+                      variant="primary"
+                      size="touch"
+                      onClick={() => {
+                        checkThis(firstCheckable.id);
+                      }}
+                    >
+                      {t("web.goalPages.page.checkAction")}
+                    </Button>
+                  )
                 )}
                 <Button
                   size="touch"
@@ -999,7 +1051,7 @@ function GoalPage(input: GoalPageViewProps) {
             </div>
             {spaceBanner}
             {availability}
-            {status.reason && (
+            {!readyInfo && status.reason && (
               <p className={css.statusReason}>{status.reason}</p>
             )}
             {status.additional && (
@@ -1014,79 +1066,81 @@ function GoalPage(input: GoalPageViewProps) {
               </div>
             )}
           </header>
-          <div className={css.main}>
-            {waiting && (
-              <section
-                className={css.waitingCard}
-                aria-label={waiting.heading}
-                data-waiting-card=""
-              >
-                {waitingBody}
-                {readyLabel && (
-                  <div className={css.waitingMetaLine}>
-                    <button
-                      type="button"
-                      className={css.quietToggle}
-                      aria-expanded={checksShownOnReady}
-                      onClick={() => {
-                        setChecksShownOnReady((current) => !current);
-                      }}
-                    >
-                      <span>{readyLabel}</span>
-                      <Icon icon={ChevronDown} />
-                    </button>
-                    <button
-                      type="button"
-                      className={css.quietToggle}
-                      onClick={openDetails}
-                    >
-                      <span>{t("web.goalPages.page.seeDetails")}</span>
-                      <Icon icon={ChevronDown} />
-                    </button>
-                  </div>
-                )}
-                <div className={css.waitingActions}>{waiting.actions}</div>
-                {waiting.hint && (
-                  <p className={css.waitingHint}>{waiting.hint}</p>
-                )}
-              </section>
-            )}
-            {receiptBlock}
-            {hasPeriods && periods && (
-              <>
-                {!status.reason && (
-                  <p className={css.statusReason}>
-                    {t("web.goalPages.page.periodsGoodSummary", {
-                      held: periodsHeld,
-                      total: periodsTotal,
-                    })}
-                  </p>
-                )}
-                <GoalPeriods periods={periods} phone={false} />
-              </>
-            )}
-            {showChecksInline && (
-              <>
-                {!hasPeriods && !readyInfo && pipStates.length > 0 && (
-                  <div className={css.checksBar}>
-                    <CheckPipsBar states={pipStates} />
-                  </div>
-                )}
-                <ChecksTab
-                  {...checks}
-                  phone={false}
-                  onCheck={checkThis}
-                  inlineMode
-                />
-              </>
-            )}
+          <div className={css.bodyGrid}>
+            <div className={css.main}>
+              {waiting && (
+                <section
+                  className={css.waitingCard}
+                  aria-label={waiting.heading}
+                  data-waiting-card=""
+                >
+                  {waitingBody}
+                  {readyLabel && (
+                    <div className={css.waitingMetaLine}>
+                      <button
+                        type="button"
+                        className={css.quietToggle}
+                        aria-expanded={checksShownOnReady}
+                        onClick={() => {
+                          setChecksShownOnReady((current) => !current);
+                        }}
+                      >
+                        <span>{readyLabel}</span>
+                        <Icon icon={ChevronDown} />
+                      </button>
+                      <button
+                        type="button"
+                        className={css.quietToggle}
+                        onClick={openDetails}
+                      >
+                        <span>{t("web.goalPages.page.seeDetails")}</span>
+                        <Icon icon={ChevronDown} />
+                      </button>
+                    </div>
+                  )}
+                  <div className={css.waitingActions}>{waiting.actions}</div>
+                  {waiting.hint && (
+                    <p className={css.waitingHint}>{waiting.hint}</p>
+                  )}
+                </section>
+              )}
+              {receiptBlock}
+              {hasPeriods && periods && (
+                <>
+                  {!status.reason && (
+                    <p className={css.statusReason}>
+                      {t("web.goalPages.page.periodsGoodSummary", {
+                        held: periodsHeld,
+                        total: periodsTotal,
+                      })}
+                    </p>
+                  )}
+                  <GoalPeriods periods={periods} phone={false} />
+                </>
+              )}
+              {showChecksInline && (
+                <>
+                  {!hasPeriods && !readyInfo && pipStates.length > 0 && (
+                    <div className={css.checksBar}>
+                      <CheckPipsBar states={pipStates} />
+                    </div>
+                  )}
+                  <ChecksTab
+                    {...checks}
+                    phone={false}
+                    onCheck={checkThis}
+                    inlineMode
+                  />
+                </>
+              )}
+            </div>
+            <aside
+              className={css.folds}
+              aria-label={t("web.goalPages.page.detailsFold")}
+            >
+              {foldsContent}
+            </aside>
           </div>
-          <aside
-            className={css.folds}
-            aria-label={t("web.goalPages.page.detailsFold")}
-          >
-            {foldsContent}
-          </aside>
         </div>
       )}
     </article>

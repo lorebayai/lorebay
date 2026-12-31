@@ -10,8 +10,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
 const GAP = 24;
 
 function arcColor(state: CheckPipState | "claimed") {
-  if (state === "passed" || state === "frozen")
-    return "var(--color-dot-success)";
+  if (state === "passed") return "var(--color-dot-success)";
   if (state === "failed") return "var(--color-dot-danger)";
   return "var(--color-outline-subtle)";
 }
@@ -24,9 +23,7 @@ export function GoalProgressRing({
   const t = useTranslations();
   const format = useFormats();
   const total = states.length;
-  const passed = states.filter(
-    (state) => state === "passed" || state === "frozen",
-  ).length;
+  const passed = states.filter((state) => state === "passed").length;
   const failed = states.filter((state) => state === "failed").length;
   const says = states.filter(
     (state) => state === "says" || state === "claimed",
@@ -75,7 +72,8 @@ export function GoalProgressRing({
                   cy="84"
                   r={RADIUS}
                   stroke="var(--color-dot-success)"
-                  strokeDasharray={`${String(dash / 2)} ${String(CIRCUMFERENCE)}`}
+                  strokeLinecap="butt"
+                  strokeDasharray={`${String(Math.max(2, dash * 0.45))} ${String(CIRCUMFERENCE)}`}
                   strokeDashoffset={String(offset)}
                 />
               )}

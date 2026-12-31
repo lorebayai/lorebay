@@ -26,25 +26,27 @@ export function GoalFold({
 }) {
   const t = useTranslations();
   return (
-    <Disclosure
-      open={open}
-      defaultOpen={defaultOpen}
-      onOpenChange={onOpenChange}
-    >
-      <DisclosureTrigger variant="row" className={css.foldTrigger}>
-        <span className={css.foldLabel}>
-          {title}
-          {count !== undefined && (
-            <span className={css.foldCount}>
-              {" "}
-              {typeof count === "number"
-                ? t("web.goalPages.page.foldCount", { count })
-                : count}
-            </span>
-          )}
-        </span>
-      </DisclosureTrigger>
-      <DisclosurePanel className={css.foldPanel}>{children}</DisclosurePanel>
-    </Disclosure>
+    <div className={css.fold}>
+      <Disclosure
+        open={open}
+        defaultOpen={defaultOpen}
+        onOpenChange={onOpenChange}
+      >
+        <DisclosureTrigger variant="detail" className={css.foldTrigger}>
+          <span className={css.foldLabel}>
+            {title}
+            {count !== undefined && (
+              <span className={css.foldCount}>
+                {" "}
+                {typeof count === "number"
+                  ? t("web.goalPages.page.foldCount", { count })
+                  : count}
+              </span>
+            )}
+          </span>
+        </DisclosureTrigger>
+        <DisclosurePanel className={css.foldPanel}>{children}</DisclosurePanel>
+      </Disclosure>
+    </div>
   );
 }

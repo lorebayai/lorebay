@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
+import { CheckPip } from "@lorebay/ui/check-pips";
 import { CheckListRow, CheckPage } from "@lorebay/ui/check-row";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
@@ -397,14 +398,13 @@ function CheckRow({
   const inlineCheckable =
     inlineMode &&
     Boolean(check.canCheck && onCheck) &&
-    check.state !== "passed" &&
-    check.state !== "frozen";
+    Boolean(check.mayDecide) &&
+    check.state === "unchecked";
   const inlineSummary =
-    inlineMode &&
-    check.state === "unchecked" &&
-    check.defaultSummary &&
-    inlineCheckable
-      ? t("web.goals.checksTab.waitingOnYou")
+    inlineMode && check.state === "unchecked" && check.defaultSummary
+      ? check.mayDecide
+        ? t("web.goals.checksTab.waitingOnYou")
+        : ""
       : inlineMode && check.state === "failed"
         ? t("web.goals.checksTab.failedBare")
         : inlineMode &&
@@ -414,14 +414,16 @@ function CheckRow({
           ? `${check.badge.name} ${summary}`
           : summary;
   const failedLead =
-    inlineMode &&
-    check.state === "failed" &&
-    (author || check.observedOn) &&
-    !(author && finding.startsWith(author))
-      ? [[author, check.observedOn].filter(Boolean).join(", "), finding]
-          .filter(Boolean)
-          .join(": ")
+    inlineMode && check.state === "failed" && (author || check.observedOn)
+      ? author && finding.startsWith(`${author}:`)
+        ? check.observedOn
+          ? finding.replace(`${author}:`, `${author}, ${check.observedOn}:`)
+          : finding
+        : [[author, check.observedOn].filter(Boolean).join(", "), finding]
+            .filter(Boolean)
+            .join(": ")
       : finding;
+  const isSays = check.state === "claimed" || check.state === "says";
   const trigger = (
     <button
       type="button"
@@ -432,15 +434,19 @@ function CheckRow({
       onClick={onToggle}
     >
       <span className={css.mark} data-state={check.state}>
-        <Icon
-          icon={
-            check.state === "failed"
-              ? X
-              : check.state === "passed"
-                ? Check
-                : Circle
-          }
-        />
+        {inlineMode && isSays ? (
+          <CheckPip state="says" size="sm" />
+        ) : (
+          <Icon
+            icon={
+              check.state === "failed"
+                ? X
+                : check.state === "passed"
+                  ? Check
+                  : Circle
+            }
+          />
+        )}
       </span>
       <span className={css.rowTitle}>{check.title}</span>
       <VisuallyHidden>
@@ -471,9 +477,7 @@ function CheckRow({
           inlineSummary
         )}
       </span>
-      {!inlineCheckable && (
-        <Icon className={css.disclosure} icon={ChevronDown} />
-      )}
+      <Icon className={css.disclosure} icon={ChevronDown} />
     </button>
   );
   return (
@@ -484,16 +488,6 @@ function CheckRow({
           <Button className={css.inlineCheckBtn} size="sm" onClick={onCheck}>
             {t("web.goals.checksTab.checkAction")}
           </Button>
-          <button
-            type="button"
-            className={css.inlineDisclosureBtn}
-            aria-expanded={expanded}
-            aria-controls={id}
-            aria-label={check.title}
-            onClick={onToggle}
-          >
-            <Icon className={css.disclosure} icon={ChevronDown} />
-          </button>
         </div>
       ) : (
         trigger
@@ -609,23 +603,71 @@ export function ChecksTab({
   );
   if (evidenceHref)
     return <ul className={css.rows}>{checks.map(computerRow)}</ul>;
-  const phoneRow = (check: GoalCheck) => (
-    <li key={check.id}>
-      <CheckListRow
-        data-check-row={check.id}
-        state={check.state === "claimed" ? "says" : check.state}
-        title={check.title}
-        line={checkLine(t, formats, check)}
-        onClick={() => {
-          onOpenCheck(check.id);
-        }}
-      />
-    </li>
-  );
+  const phoneRow = (check: GoalCheck) => {
+    if (inlineMode) {
+      const pipState = check.state === "claimed" ? "says" : check.state;
+      const isFailed = check.state === "failed";
+      const isWaiting = Boolean(check.mayDecide && check.state === "unchecked");
+      const shortMeta = isFailed
+        ? t("web.goals.checksTab.failedBare")
+        : isWaiting
+          ? t("web.goals.checksTab.waitingOnYou")
+          : check.state === "claimed" || check.state === "says"
+            ? t("web.goals.checksTab.claimedBare")
+            : undefined;
+      return (
+        <li key={check.id}>
+          <button
+            type="button"
+            className={css.phoneFlatRow}
+            data-check-row={check.id}
+            onClick={() => {
+              onOpenCheck(check.id);
+            }}
+          >
+            <span className={css.mark} data-state={check.state}>
+              {pipState === "says" ? (
+                <CheckPip state="says" size="sm" />
+              ) : (
+                <Icon
+                  icon={
+                    isFailed ? X : check.state === "passed" ? Check : Circle
+                  }
+                />
+              )}
+            </span>
+            <span className={css.phoneFlatTitle}>{check.title}</span>
+            {shortMeta && (
+              <span
+                className={css.phoneFlatMeta}
+                data-failed={isFailed || undefined}
+                data-waiting={isWaiting || undefined}
+              >
+                {shortMeta}
+              </span>
+            )}
+          </button>
+        </li>
+      );
+    }
+    return (
+      <li key={check.id}>
+        <CheckListRow
+          data-check-row={check.id}
+          state={check.state === "claimed" ? "says" : check.state}
+          title={check.title}
+          line={checkLine(t, formats, check)}
+          onClick={() => {
+            onOpenCheck(check.id);
+          }}
+        />
+      </li>
+    );
+  };
   const row = phone ? phoneRow : computerRow;
   if (inlineMode) {
     return (
-      <ul className={css.rows} data-inline="">
+      <ul className={css.rows} data-inline={phone ? undefined : ""}>
         {left.map(row)}
         {passed.map(row)}
         {finalStep && (

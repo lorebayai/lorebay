@@ -32,11 +32,13 @@
   font: var(--type-label-md);
   text-decoration: none;
 }
-.backLink:hover,
-.foldLink:hover,
-.foldTrigger:hover,
-.quietToggle:hover {
-  color: var(--color-on-surface);
+@media (hover: hover) and (pointer: fine) {
+  .backLink:hover,
+  .foldLink:hover,
+  .fold .foldTrigger[data-variant="detail"]:hover,
+  .quietToggle:hover {
+    color: var(--color-on-surface);
+  }
 }
 .header {
   display: grid;
@@ -92,6 +94,13 @@
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
 }
+.bodyGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  align-items: start;
+  min-inline-size: 0;
+}
 .main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -136,9 +145,16 @@
   min-inline-size: 0;
 }
 .waitingActorText strong {
+  display: grid;
+  gap: var(--space-3xs);
   color: var(--color-on-surface);
   font: var(--type-body-md);
   font-weight: 600;
+}
+.waitingActorText small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-weight: 400;
 }
 .waitingActorText span,
 .waitingHint,
@@ -173,7 +189,9 @@
 }
 .waitingFigureCount {
   color: var(--color-on-surface);
-  font: var(--type-number-lg);
+  font: var(--type-headline-lg);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
   font-variant-numeric: tabular-nums;
 }
 .waitingDetail {
@@ -253,20 +271,25 @@
   min-inline-size: 0;
 }
 .folds {
+  container: goal-fold / inline-size;
   display: grid;
-  gap: var(--space-2xs);
+  gap: 0;
   min-inline-size: 0;
   border-block-start: 1px solid var(--color-outline-subtle);
 }
-.foldLink,
-.foldTrigger {
+.fold .foldTrigger[data-variant="detail"],
+.foldLink {
   inline-size: 100%;
   min-block-size: var(--space-control-lg);
   padding-inline: 0;
+  border-radius: 0;
   border-block-end: 1px solid var(--color-outline-subtle);
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
   text-align: start;
+}
+.foldTrigger {
+  inline-size: 100%;
 }
 .foldLink {
   display: flex;
@@ -363,19 +386,19 @@
 @container goal (inline-size >= 1000px) {
   .page:not([data-phone]) > .layout {
     max-inline-size: var(--page-column-task-wide-width);
+  }
+  .page:not([data-phone]) .bodyGrid {
     grid-template-columns: minmax(0, 740px) 304px;
     column-gap: 64px;
     row-gap: var(--space-md);
-  }
-  .page:not([data-phone]) :is(.header, .backLink) {
-    grid-column: 1 / -1;
+    align-items: start;
   }
   .page:not([data-phone]) .main {
     grid-column: 1;
   }
   .page:not([data-phone]) .folds {
     grid-column: 2;
-    grid-row: 2 / span 8;
+    grid-row: 1;
     align-self: start;
     align-content: start;
     position: sticky;
@@ -388,6 +411,7 @@
 .page[data-phone] {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   flex: 1 0 auto;
   min-block-size: 100%;
   max-inline-size: none;
@@ -446,7 +470,7 @@
   .quietToggle:active,
   .phoneChecksToggle:active,
   .phoneSeeDetails:active {
-    scale: 0.97;
+    scale: var(--scale-button-press);
   }
 }
 .phoneHeaderTitle {
@@ -560,6 +584,7 @@
 }
 .phoneChecksBody {
   flex: 1 1 auto;
+  inline-size: 100%;
   min-block-size: 0;
 }
 .phoneSheetFolds {
