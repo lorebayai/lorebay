@@ -1,10 +1,10 @@
 "use client";
 
-import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import { ReasonForm } from "../waiting-on-you/decision-reason";
@@ -94,7 +94,6 @@ export function GoalStepUpView({
       allDecided={!pending}
       refreshFailed={refreshFailed}
       signInNotice={signInNotice}
-      decisionStatus={decisionStatus}
       navigation={navigation}
       onRetryOnline={onRetryOnline}
     >
@@ -141,6 +140,13 @@ export function GoalStepUpView({
             )}
           </SheetDetails>
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />
+          <OutcomeLine
+            outcome={
+              resolution && decisionStatus?.kind === "accepted"
+                ? undefined
+                : decisionStatus
+            }
+          />
           {!pending ? (
             resolution ? (
               <Receipt
