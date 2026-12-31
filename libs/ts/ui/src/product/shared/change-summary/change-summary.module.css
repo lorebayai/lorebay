@@ -14,7 +14,7 @@
 .summary h2,
 .summary h3 {
   margin: 0;
-  color: var(--color-on-surface-muted);
+  color: var(--color-on-surface);
   font: var(--type-label-md);
 }
 
