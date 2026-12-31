@@ -486,6 +486,7 @@ async fn agent_create_token_ask_approves_on_step_up_page_and_shows_secret_once()
             .contains("no-store")
     );
     let approved_body: Value = approved.json().await.unwrap();
+    assert_eq!(approved_body["token"]["name"], "release-script");
     let secret = approved_body["secret"].as_str().unwrap();
     assert!(secret.starts_with("lbt_"));
     assert_token_works(&server, secret, &namespace_space_path("ops")).await;
@@ -495,6 +496,7 @@ async fn agent_create_token_ask_approves_on_step_up_page_and_shows_secret_once()
         .await
         .unwrap();
     assert!(replay.get("secret").is_none_or(Value::is_null));
+    assert!(replay.get("token").is_none_or(Value::is_null));
     assert_no_token_secret_leaked(&server, &agent, &owner, id).await;
     server.stop().await;
 }
@@ -530,7 +532,7 @@ async fn assert_create_token_approval_read(server: &Server, browser: &Value, id:
     assert!(
         values
             .iter()
-            .any(|v| v["name"] == "Where" && v["value"].as_str().unwrap().contains("Ops"))
+            .any(|v| v["name"] == "Where" && v["value"] == "Team · Ops")
     );
     assert!(
         values
