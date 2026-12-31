@@ -454,7 +454,11 @@ function EvidenceText({ evidence }: { evidence: string }) {
       </TaskLink>
     );
   }
-  return <span>{renderLinkedText(evidence, scope)}</span>;
+  return (
+    <span className={css.evidenceText}>
+      {renderLinkedText(evidence, scope)}
+    </span>
+  );
 }
 
 function OutcomeEntry({
