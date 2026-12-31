@@ -11,6 +11,8 @@
   "exports": {
     "./eslint": "./eslint.interface-text.js",
     "./styles.css": "./src/styles/styles.css",
+    "./tokens.css": "./src/styles/tokens.css",
+    "./fonts.css": "./src/styles/fonts.css",
     "./tokens": "./src/styles/tokens.ts",
     "./messages": "./messages/index.ts",
     "./story-data": "./src/product/story-data/public.ts",

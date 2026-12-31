@@ -1,1 +1,244 @@
-{}
+{
+  "storage": {
+    "underOnePercent": "Under 1%",
+    "limitConsequence": "At the limit, agents can't store new files. Links still work, and everything stays viewable."
+  },
+  "linkCard": {
+    "open": "Open",
+    "openCompactSr": "{title} in {source} (opens in a new tab)",
+    "openIn": "Open in {source}",
+    "openNewTab": "(opens in a new tab)",
+    "evidenceLine": "<check>Backs <pip></pip></check> <quote>\"{checkText}\" ·</quote> <copy>copy as of {date}</copy>",
+    "withdrawingReport": "Withdrawing report",
+    "reportingProblem": "Reporting access problem",
+    "withdrawReport": "Withdraw my report",
+    "cantOpen": "I can't open this",
+    "recordedByLine": "<label>Recorded by</label> <agent></agent> <for>for <v>{person}</v> · {date}</for>",
+    "agentSummary": "<v>{name}</v>'s summary:",
+    "liveStatus": "<head>Live link · follows the latest ·</head> <asOf>status as of {date} ({age})</asOf>",
+    "commitLine": "<head>At commit</head> <commit>{commitHash}</commit> <asOf>· {state}, as of {date}</asOf>",
+    "access": "Who can open it: {access}",
+    "reportedAnnouncement": "Reported that you can't open {title}. {person} is told.",
+    "location": "Lives in {source}. {brand} does not preview it."
+  },
+  "storageBar": {
+    "name": "Storage",
+    "end": "New files stop at {limit}",
+    "overLimit": "{amount} past the limit",
+    "empty": "Nothing stored yet",
+    "stored": "{usage} stored",
+    "storedRich": "<strong>{usage}</strong> stored",
+    "usedLabel": "Stored",
+    "restLabel": "Room before new files stop",
+    "overLabel": "Held past the limit",
+    "updated": "Figures updated {updated} ago"
+  },
+  "promptCopy": {
+    "copyFor": "Copy a prompt for <v>{agent}</v>",
+    "renew": "Get a new prompt",
+    "copied": "Copied",
+    "copyAgain": "Copy again",
+    "expired": "This prompt has expired. Get a new one.",
+    "pasteHint": "Paste it into <v>{agent}</v>'s chat to pick up <v>{task}</v>.",
+    "copiedHint": "<strong>Copied. Next, paste it into <v>{agent}</v>'s chat</strong>",
+    "refusedHint": "<strong>Press {shortcut}</strong> to copy the selected prompt, then paste it into <v>{agent}</v>'s chat."
+  },
+  "readOnlyHold": {
+    "archivedTitle": "<v>{space}</v> is archived · {date}.",
+    "unarchive": "Unarchive",
+    "archivedBody": "You can read everything in it; nothing in it changes."
+  },
+  "tombstone": {
+    "erasedBy": "erased by <v>{actor}</v>",
+    "removedBy": "removed by <v>{actor}</v>",
+    "fileVersionDeleted": "<v>{subject}</v> deleted by <v>{actor}</v>",
+    "proposalErased": "<v>{subject}</v> erased by <v>{actor}</v>"
+  },
+  "stepUpGate": {
+    "title": "Sign in again to continue",
+    "failed": "That sign-in didn't finish. Try again.",
+    "switchAccount": "Not you? Switch account",
+    "passwordVerify": "Enter your password",
+    "passwordVerifying": "Waiting for your password…",
+    "passwordWaiting": "Enter your password in the sign-in window.",
+    "passkeyVerify": "Use your passkey",
+    "passkeyVerifying": "Waiting for your passkey…",
+    "passkeyWaiting": "Confirm it's you on your device.",
+    "providerVerify": "Continue with {name}",
+    "providerVerifying": "Waiting for {name}…",
+    "providerWaiting": "Finish in the {name} window."
+  },
+  "notMeAction": {
+    "notMe": "Not me",
+    "notMeHistory": "Not me?",
+    "takenBack": "Taken back",
+    "undo": "Undo",
+    "seconds": "{seconds} s",
+    "undoHint": "Undo for 10 seconds.",
+    "reopened": "Back in Waiting on you.",
+    "decision": "Decision",
+    "takenBackOn": "Taken back by you (Not me) · {date}",
+    "takenBackRecord": "taken back by you (Not me)",
+    "confirmTitle": "Take back your approval of the new deadline?",
+    "confirmDescription": "Returns \u2068{goal}\u2069's deadline to {previousDueDate} and removes \u2068{checkKey}\u2069 \"\u2068{checkTitle}\u2069\".",
+    "cancel": "Cancel",
+    "confirm": "Take it back",
+    "confirmFailed": "Couldn’t take back the approval. Try again.",
+    "takeBackFailed": "Couldn’t take back the decision. Try again.",
+    "undoFailed": "Couldn’t undo the take-back."
+  },
+  "halo": {
+    "statusChanged": "{status}, was {previous}, \u2068{actor}\u2069, {time}.",
+    "statusWas": "was {previous}, \u2068{actor}\u2069, {time}.",
+    "textChange": "\u2068{text}\u2069, \u2068{actor}\u2069, {time}.",
+    "was": "was <strong>{status}</strong>",
+    "fewer": "Fewer",
+    "more": "{number, plural, one {{count} more} other {{count} more}}",
+    "fewerFor": "Fewer · \u2068{name}\u2069",
+    "moreFor": "{number, plural, one {{count} more · \u2068{name}\u2069} other {{count} more · \u2068{name}\u2069}}"
+  },
+  "sampleRows": {
+    "sample": "Sample",
+    "tasksDescription": "Sample: what Tasks will hold",
+    "filesDescription": "Sample: what Files will hold",
+    "spendDescription": "Sample: what Spend will hold",
+    "deck": "Deck",
+    "sheet": "Sheet",
+    "link": "Link",
+    "filesNote": "Your agents' results show here"
+  },
+  "relayedDecision": {
+    "takenBackAnnouncement": "Taken back. Undo for 10 seconds",
+    "undoneAnnouncement": "Take back undone",
+    "notMe": "Not me",
+    "takeItBack": "Take it back",
+    "decided": "{outcome, select, answered {answered} approved {approved} other {taken back}} by <strong><v>{actor}</v></strong>, {date}",
+    "cancel": "Cancel"
+  },
+  "samplePromptAction": {
+    "copy": "Copy a prompt for your agent",
+    "copyFor": "Copy a prompt for <v>{agent}</v>",
+    "copied": "Copied",
+    "retry": "Try again",
+    "copiedAnnouncement": "Prompt copied",
+    "manual": "Prompt to copy by hand"
+  },
+  "actorStack": {
+    "extra": "{number, plural, one {{count} more} other {{count} more}}",
+    "namesAndExtra": "{number, plural, one {{names} and {count} more} other {{names} and {count} more}}"
+  },
+  "qrCodeSetup": {
+    "title": "Set up two-step sign-in",
+    "openApp": "Open your authenticator app",
+    "scan": "Scan this code",
+    "enterCode": "Enter the 6-digit code",
+    "addToApp": "Add {brand} to your authenticator app",
+    "openInApp": "Open in your authenticator",
+    "showCode": "Show the QR code",
+    "scanFromAnotherDevice": "Scan it from another device.",
+    "cantScan": "Can't scan? Enter this key",
+    "enterKey": "Or enter this key",
+    "copyKey": "Copy the key",
+    "symbol": "QR code for two-step sign-in"
+  },
+  "backupCodeInput": {
+    "wrong": "That code didn't work. Check it and try again.",
+    "done": "Signed in.",
+    "incomplete": "A backup code has 8 characters.",
+    "verify": "Verify"
+  },
+  "toggleChips": {
+    "removeFilter": "Remove the {label} filter",
+    "labelValue": "{label}: {value}",
+    "fieldLabel": "{label}:",
+    "change": "{name}. Change",
+    "filterBy": "Filter by {label}"
+  },
+  "dangerZone": {
+    "error": "The change couldn't be made. Try again.",
+    "matches": "Matches",
+    "typeToContinue": "Type <v>{text}</v> to continue",
+    "useLowercase": "Use lowercase: <v>{text}</v>",
+    "matchCapitalization": "Match capitalization: <v>{text}</v>",
+    "typeToConfirm": "Type <code><v>{text}</v></code> to confirm"
+  },
+  "dotStrip": {
+    "legend": "Legend",
+    "weekColumn": "Week",
+    "caption": "One row per cell",
+    "stateColumn": "State"
+  },
+  "copyField": {
+    "copyFailed": "Select and copy",
+    "copyItem": "Copy the {label}",
+    "copied": "{label} copied"
+  },
+  "answerCard": {
+    "why": "Why",
+    "meanwhile": "Meanwhile",
+    "deadline": "Deadline",
+    "checks": "Checks",
+    "newRule": "New",
+    "addsCheck": "Adds",
+    "rationale": "says why",
+    "approvalTerms": "to \u2068{payee}\u2069 · for \u2068{period}\u2069",
+    "openProposal": "Open the proposal",
+    "proposalHint": "Approve it or keep {previousDeadline} on the proposal.",
+    "inbox": "Inbox",
+    "panelLabel": "{kind} from \u2068{asker}\u2069",
+    "decision": "Decision"
+  },
+  "requestRow": {
+    "open": "Open",
+    "notMe": "Not me",
+    "blocking": "Blocking",
+    "more": "more",
+    "moreLabel": "more of the question",
+    "meanwhile": "Meanwhile: <v>“<text></text>”</v>",
+    "readInFull": "Read it in full to answer."
+  },
+  "anchorChip": {
+    "selectedIn": "Selected in {version}, now {latest}",
+    "lookAt": "Look at {latest}",
+    "remove": "Remove \u2068{name}\u2069",
+    "removeQuote": "Remove quote",
+    "removeSelection": "Remove selection",
+    "quoteRemoved": "Quote removed.",
+    "anchorRemoved": "Anchor removed.",
+    "deleted": "Deleted"
+  },
+  "suggestComposer": {
+    "kindFirst": "Look at this first",
+    "kindReorder": "Reorder",
+    "kindAdd": "Add work",
+    "kindDrop": "Drop work",
+    "kindChange": "Change the goal",
+    "suggest": "Suggest",
+    "suggestTo": "Suggest to",
+    "suggestToLine": "<label>Suggest to</label> <agent></agent>",
+    "suggestToName": "Suggest to <v>{name}</v>",
+    "suggestAgain": "Suggest again",
+    "close": "Close",
+    "done": "Done",
+    "field": "Your suggestion",
+    "placeholder": "Tell \u2068{agent}\u2069 what to do about this",
+    "nextCall": "Reaches \u2068{agent}\u2069 at its next call.",
+    "sent": "Sent at {time}.",
+    "sendFailed": "Couldn't send your suggestion. Try again.",
+    "withdrawFailed": "Couldn't withdraw your suggestion. Try again.",
+    "goalChangeOther": "\u2068{agent}\u2069 may propose it; \u2068{decider}\u2069 decides",
+    "goalChangeSelf": "\u2068{agent}\u2069 may propose it; you decide",
+    "on": "On:",
+    "kinds": "Start from",
+    "send": "Send",
+    "sending": "Sending",
+    "viewerHeading": "Viewers can't suggest.",
+    "viewerDetail": "You can read along."
+  },
+  "faceTab": {
+    "answeredOnWeb": "\u2068{by}\u2069 answered · \u2068{choice}\u2069 · on the web ·"
+  },
+  "waitingOnBanner": {
+    "answeredOnWeb": "\u2068{answer}\u2069 · on the web"
+  }
+}

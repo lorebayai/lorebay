@@ -43,8 +43,8 @@ const cleanCode = (code: string) =>
 const formatCode = (code: string) =>
   code.length > 4 ? `${code.slice(0, 4)}-${code.slice(4, 8)}` : code;
 const backupMessage = {
-  wrong: "ui.primitives.backupCodeInput.wrong",
-  done: "ui.primitives.backupCodeInput.done",
+  wrong: "ui.compositions.backupCodeInput.wrong",
+  done: "ui.compositions.backupCodeInput.done",
 } as const;
 
 export function BackupCodeInput({
@@ -68,8 +68,8 @@ export function BackupCodeInput({
       ? t(backupMessage[status])
       : undefined);
   const incompleteText =
-    incompleteMessage ?? t("ui.primitives.backupCodeInput.incomplete");
-  const verifyText = verifyLabel ?? t("ui.primitives.backupCodeInput.verify");
+    incompleteMessage ?? t("ui.compositions.backupCodeInput.incomplete");
+  const verifyText = verifyLabel ?? t("ui.compositions.backupCodeInput.verify");
   const [code, setCode] = useState(() => formatCode(cleanCode(defaultValue)));
   const [incomplete, setIncomplete] = useState(false);
   const field = useRef<HTMLInputElement>(null);

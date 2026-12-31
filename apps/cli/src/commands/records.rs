@@ -357,7 +357,7 @@ async fn resolve_short(
                 return Err(unsupported(&[group.to_owned()]));
             }
             let path = path(&session.sign_in)?;
-            let http = Http::new()?;
+            let http = Http::for_session(&session)?;
             let link = http.authorized(&session, Method::GET, &path, None).await?;
             (session, link)
         };

@@ -217,7 +217,9 @@ function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
   return tab === "all"
     ? data.items
     : [
-        ...(data.waiting?.items ?? []),
+        ...(data.waiting?.items ?? []).toSorted(
+          (left, right) => Number(right.blocking) - Number(left.blocking),
+        ),
         ...(data.waiting?.also_decide ?? []),
         ...(data.waiting?.resolved ?? []),
       ]

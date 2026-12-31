@@ -153,14 +153,14 @@ export function RecordPane({
           {actions && <div className={css.paneActions}>{actions}</div>}
           <PointerSheetClose
             className={css.plainClose}
-            aria-label={t("ui.spaces.recordPane.closeRecord")}
+            aria-label={t("ui.spaceParts.recordPane.closeRecord")}
           />
         </div>
         <div
           className={css.paneBody}
           role={compact ? "region" : undefined}
           aria-label={
-            compact ? t("ui.spaces.recordPane.recordDetails") : undefined
+            compact ? t("ui.spaceParts.recordPane.recordDetails") : undefined
           }
           tabIndex={compact ? 0 : undefined}
         >
@@ -198,7 +198,7 @@ export function RecordPane({
         <IconButton
           className={css.plainClose}
           icon={X}
-          label={t("ui.spaces.recordPane.closeRecord")}
+          label={t("ui.spaceParts.recordPane.closeRecord")}
           onClick={onClose}
         />
       </div>
@@ -206,7 +206,7 @@ export function RecordPane({
         className={css.paneBody}
         role={pinned ? "region" : undefined}
         aria-label={
-          pinned ? t("ui.spaces.recordPane.recordDetails") : undefined
+          pinned ? t("ui.spaceParts.recordPane.recordDetails") : undefined
         }
         tabIndex={pinned ? 0 : undefined}
       >
@@ -264,7 +264,9 @@ export function Modal({
     <div
       className={css.modalBody}
       role={scrollBody ? "region" : undefined}
-      aria-label={scrollBody ? t("ui.spaces.recordPane.details") : undefined}
+      aria-label={
+        scrollBody ? t("ui.spaceParts.recordPane.details") : undefined
+      }
       tabIndex={scrollBody ? 0 : undefined}
     >
       {children}
@@ -320,7 +322,7 @@ export function Modal({
           <DialogTitle className={css.dialogTitle}>{title}</DialogTitle>
           <DialogClose
             className={css.plainClose}
-            aria-label={t("ui.spaces.recordPane.close")}
+            aria-label={t("ui.spaceParts.recordPane.close")}
             disabled={!onClose}
           />
           {description && <DialogDescription>{description}</DialogDescription>}
@@ -350,7 +352,7 @@ export function Cancel({
   const t = useTranslations();
   return (
     <Button variant="ghost" disabled={disabled} onClick={onClick}>
-      {t("ui.spaces.recordPane.cancel")}
+      {t("ui.spaceParts.recordPane.cancel")}
     </Button>
   );
 }

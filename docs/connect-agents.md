@@ -8,6 +8,13 @@ program.
 For Antigravity-specific details, see [antigravity.md](antigravity.md). For
 the optional skill plugin and hooks, see [skill/README.md](../skill/README.md).
 
+## Pages in this part
+
+### Pick your tool
+
+- [Antigravity](antigravity.md): connect `agy`, sign in, and install the
+  plugin and hooks.
+
 ## Copy one message into your agent
 
 1. Open Lorebay's **Agents** page for your namespace (or the **Join prompt**

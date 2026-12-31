@@ -166,6 +166,6 @@ async function AgentRegistryPage({
 }
 
 export default withAreas(
-  ["web.agentPages", "agents", "requests", "ui.widgets"],
+  ["web.agentPages", "agents", "web.requests", "ui.widgets"],
   AgentRegistryPage,
 );

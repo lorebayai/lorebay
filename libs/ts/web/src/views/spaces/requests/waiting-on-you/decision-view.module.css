@@ -434,8 +434,9 @@
   min-inline-size: min(100%, 8rem);
 }
 
-.declinedCount {
+.declinedCount[data-tone="warning"] {
   margin-block-end: var(--space-xs);
+  font: var(--type-body-md);
 }
 
 .rowProgress {

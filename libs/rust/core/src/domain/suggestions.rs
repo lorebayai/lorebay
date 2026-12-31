@@ -316,7 +316,7 @@ pub async fn suggest_task(
         &caller.tenant_id,
         vec![object_refs("suggestion", row.id, Some(task.space_id))],
     );
-    let mut sent = hydrate_one_task(write.state(), write.transaction(), caller, &task, row).await?;
+    let mut sent = hydrate_one_task(write.state(), write.transaction(), &task, row).await?;
     sent.removed = removed;
     Ok(sent)
 }
@@ -355,7 +355,7 @@ pub async fn suggest_goal(
         &caller.tenant_id,
         vec![object_refs("suggestion", row.id, Some(goal.space_id))],
     );
-    let mut sent = hydrate_one_goal(write.state(), write.transaction(), caller, &goal, row).await?;
+    let mut sent = hydrate_one_goal(write.state(), write.transaction(), &goal, row).await?;
     sent.removed = removed;
     Ok(sent)
 }
@@ -532,8 +532,7 @@ async fn record_goal_correction(
         &caller.tenant_id,
         vec![object_refs("suggestion", reply.id, Some(goal.space_id))],
     );
-    let mut sent =
-        hydrate_one_goal(write.state(), write.transaction(), caller, goal, reply).await?;
+    let mut sent = hydrate_one_goal(write.state(), write.transaction(), goal, reply).await?;
     sent.removed = removed;
     Ok(sent)
 }
@@ -1514,20 +1513,18 @@ async fn present_suggestion(
         });
     }
     Ok(RequestRead::Full(match owner {
-        SuggestionOwner::Task(task) => hydrate_one_task(state, tx, caller, task, row).await?,
-        SuggestionOwner::Goal(goal) => hydrate_one_goal(state, tx, caller, goal, row).await?,
+        SuggestionOwner::Task(task) => hydrate_one_task(state, tx, task, row).await?,
+        SuggestionOwner::Goal(goal) => hydrate_one_goal(state, tx, goal, row).await?,
     }))
 }
 
 async fn hydrate_one_task(
     state: &LibraryState,
     tx: &impl ConnectionTrait,
-    caller: &Caller,
     task: &space_task::Model,
     row: suggestion::Model,
 ) -> Result<Suggestion, SuggestionError> {
-    let mut hydrated =
-        hydrate_suggestions(state, tx, caller, (from_ref(&task), &[]), vec![row]).await?;
+    let mut hydrated = hydrate_suggestions(state, tx, (from_ref(&task), &[]), vec![row]).await?;
     hydrated
         .pop()
         .ok_or_else(|| SuggestionError::Database(DbErr::Type("Missing suggestion".into())))
@@ -1536,12 +1533,10 @@ async fn hydrate_one_task(
 async fn hydrate_one_goal(
     state: &LibraryState,
     tx: &impl ConnectionTrait,
-    caller: &Caller,
     goal: &space_goal::Model,
     row: suggestion::Model,
 ) -> Result<Suggestion, SuggestionError> {
-    let mut hydrated =
-        hydrate_suggestions(state, tx, caller, (&[], from_ref(&goal)), vec![row]).await?;
+    let mut hydrated = hydrate_suggestions(state, tx, (&[], from_ref(&goal)), vec![row]).await?;
     hydrated
         .pop()
         .ok_or_else(|| SuggestionError::Database(DbErr::Type("Missing suggestion".into())))
@@ -1724,7 +1719,6 @@ async fn save_anchors(
 pub(super) async fn suggestions_for_task(
     state: &LibraryState,
     tx: &impl ConnectionTrait,
-    caller: &Caller,
     task: &space_task::Model,
 ) -> Result<Vec<Suggestion>, TaskError> {
     let rows = MemberSuggestionRepository::builder()
@@ -1732,7 +1726,7 @@ pub(super) async fn suggestions_for_task(
         .build()
         .for_task(task.tenant_id, task.space_id, task.id)
         .await?;
-    hydrate_suggestions(state, tx, caller, (from_ref(&task), &[]), rows).await
+    hydrate_suggestions(state, tx, (from_ref(&task), &[]), rows).await
 }
 
 pub(super) async fn suggestions_for_goal(
@@ -1761,7 +1755,7 @@ pub(super) async fn suggestions_for_goal(
     {
         return shared_goal_suggestion_reads((state, tx), caller, (goal, space_slug), rows).await;
     }
-    let hydrated = hydrate_suggestions(state, tx, caller, (&[], from_ref(&goal)), rows)
+    let hydrated = hydrate_suggestions(state, tx, (&[], from_ref(&goal)), rows)
         .await
         .map_err(|e| match e {
             TaskError::Database(err) => GoalError::Database(err),
@@ -1825,7 +1819,6 @@ async fn shared_goal_suggestion_reads(
 pub(super) async fn hydrate_suggestions(
     state: &LibraryState,
     tx: &impl ConnectionTrait,
-    caller: &Caller,
     (tasks, goals): (&[&space_task::Model], &[&space_goal::Model]),
     rows: Vec<suggestion::Model>,
 ) -> Result<Vec<Suggestion>, TaskError> {
@@ -1839,7 +1832,7 @@ pub(super) async fn hydrate_suggestions(
     let tenant_id = rows[0].tenant_id;
     let (anchors, records_by_task, records_by_goal) =
         load_suggestion_anchors(tx, tenant_id, (&task_map, &goal_map), &rows).await?;
-    let (names, agents, last_calls) = load_suggestion_actors(tx, caller, tenant_id, &rows).await?;
+    let (names, agents, last_calls) = load_suggestion_actors(tx, tenant_id, &rows).await?;
     let pursuits = load_suggestion_pursuits(tx, &rows).await?;
     let corrects_keys = load_corrects_keys(tx, &rows).await?;
     let (addressed_by_id, addressed_by_number) =
@@ -2153,7 +2146,6 @@ type LoadedSuggestionActors = (
 
 async fn load_suggestion_actors(
     tx: &impl ConnectionTrait,
-    caller: &Caller,
     tenant_id: Uuid,
     rows: &[suggestion::Model],
 ) -> Result<LoadedSuggestionActors, DbErr> {
@@ -2163,7 +2155,7 @@ async fn load_suggestion_actors(
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    let names = people_names(tx, &caller.tenant_id, &authors).await?;
+    let names = people_names(tx, &tenant_id.to_string(), &authors).await?;
     let space_ids: Vec<_> = rows
         .iter()
         .map(|row| row.space_id)
