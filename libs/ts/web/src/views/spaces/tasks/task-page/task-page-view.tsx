@@ -1002,6 +1002,7 @@ function TaskPage({
     isWaitingResultReview(view) &&
     (result || delivered);
   const phoneNoDock = phoneQuestion || phoneApproval || phoneReviewWaiting;
+  const phoneDecisionOpen = view.showDecision && Boolean(waiting || receipt);
   const phoneDecisionBody = (() => {
     if (phoneQuestion && view.decisionAsk) {
       const ask = view.decisionAsk;
@@ -1016,6 +1017,7 @@ function TaskPage({
       return (
         <PhoneTaskScreen
           align="start"
+          inert={phoneDecisionOpen}
           center={
             <div className={css.phoneAsk}>
               {safeRequestPager && (
@@ -1164,6 +1166,7 @@ function TaskPage({
       return (
         <PhoneTaskScreen
           align="start"
+          inert={phoneDecisionOpen}
           center={
             <div className={css.phoneAsk}>
               {safeRequestPager && (
@@ -1426,7 +1429,6 @@ function TaskPage({
         onOpenChange={handleDecisionOpenChange}
       />
     ) : null;
-  const phoneDecisionOpen = Boolean(phoneSheetNode && view.showDecision);
   const additionalActions = (
     <>
       {phone && !phoneFull && retry}
@@ -1493,17 +1495,7 @@ function TaskPage({
         </>
       ) : (
         <>
-          {phoneFull ? (
-            <div
-              className={css.phonePageContent}
-              inert={phoneDecisionOpen}
-              aria-hidden={phoneDecisionOpen || undefined}
-            >
-              {content}
-            </div>
-          ) : (
-            content
-          )}
+          {content}
           {dock}
           {reviewDock}
           {additionalActions}
