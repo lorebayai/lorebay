@@ -407,7 +407,6 @@ const sharedRoutes = {
     frame: "shell",
     hints: [
       "spaces",
-      "goals",
       "knowledge",
       "requests",
       "members",

@@ -75,23 +75,9 @@ function buildPayload(
     due: draft.due ?? "",
     ...(draft.constraints ? { constraints: draft.constraints } : {}),
     ...(cadence ? { cadence } : {}),
-    checks: draft.checks.map((check) => ({
-      wording: check.title,
-      ...(check.finding ? { evidence_needed: check.finding } : {}),
-      ...(check.target
-        ? {
-            kind: "target" as const,
-            target: {
-              name: check.target.name ?? check.title,
-              unit: check.target.unit,
-              direction: check.target.direction,
-              baseline: check.target.baseline,
-              target: check.target.target,
-            },
-          }
-        : check.decider
-          ? { kind: "judgment" as const, decider: check.decider }
-          : {}),
+    checks: draft.checks.map((c) => ({
+      wording: c.title,
+      ...(c.finding ? { evidence_needed: c.finding } : {}),
     })),
     ...(draft.budget !== undefined && draft.budgetUnit
       ? { budget: { amount: draft.budget, unit: draft.budgetUnit } }
@@ -103,23 +89,22 @@ function buildPayload(
   };
 }
 
-export function GoalsClient(props: GoalsClientProps) {
-  const {
-    namespaceId,
-    spaceName,
-    scene,
-    webBase,
-    reader,
-    readerId,
-    goals,
-    members,
-    today,
-    query,
-    canSet,
-    openNew,
-    closed,
-    spaceBanner,
-  } = props;
+export function GoalsClient({
+  namespaceId,
+  spaceName,
+  scene,
+  webBase,
+  reader,
+  readerId,
+  goals,
+  members,
+  today,
+  query,
+  canSet,
+  openNew,
+  closed,
+  spaceBanner,
+}: GoalsClientProps) {
   const t = useTranslations();
   const router = useRouter();
   const refresh = useAppRefresh();
@@ -133,19 +118,15 @@ export function GoalsClient(props: GoalsClientProps) {
   const [serverErrorsVersion, setServerErrorsVersion] = useState(0);
   const [submitError, setSubmitError] = useState<string>();
   const submittingRef = useRef(false);
-  const lastDraftRef = useRef<string | undefined>(undefined);
-  const keyRef = useRef<string | undefined>(undefined);
-
-  function resetAttempt() {
-    lastDraftRef.current = undefined;
-    keyRef.current = undefined;
-  }
+  const attemptRef = useRef<{ fingerprint: string; key: string } | undefined>(
+    undefined,
+  );
 
   function handleDialog(next?: GoalListDialog) {
     if (pending) return;
     setServerErrors({});
     setSubmitError(undefined);
-    resetAttempt();
+    attemptRef.current = undefined;
     setDialog(next);
     if (!next && shown.new === "1") change({ new: undefined });
   }
@@ -157,37 +138,34 @@ export function GoalsClient(props: GoalsClientProps) {
     setSubmitError(undefined);
     const fingerprint = JSON.stringify(draft);
     const key =
-      lastDraftRef.current === fingerprint && keyRef.current
-        ? keyRef.current
+      attemptRef.current?.fingerprint === fingerprint
+        ? attemptRef.current.key
         : newIdempotencyKey();
-    lastDraftRef.current = fingerprint;
-    keyRef.current = key;
-    const payload = buildPayload(namespaceId, scene.spaceId, draft, key);
+    attemptRef.current = { fingerprint, key };
     try {
-      const result = await networkResult(() => setGoalAction(payload));
+      const result = await networkResult(() =>
+        setGoalAction(buildPayload(namespaceId, scene.spaceId, draft, key)),
+      );
       if (result.ok) {
-        resetAttempt();
+        attemptRef.current = undefined;
         setDialog(undefined);
         setServerErrors({});
-        router.push(
-          sceneRouteHref(webBase, scene, "goal", result.value.key) ??
-            routePath("goal", {
-              namespace: scene.namespace,
-              space: result.value.space.slug,
-              key: result.value.key,
-            }),
+        const goalHref = sceneRouteHref(
+          webBase,
+          scene,
+          "goal",
+          result.value.key,
         );
+        if (goalHref) router.push(goalHref);
+        else refresh();
         return;
       }
-      if (result.code !== "unavailable") resetAttempt();
-      const mapped = mapGoalSetupRefusal(
-        {
-          code: result.code,
-          detail: refusalText(t, result),
-          fieldErrors: "fieldErrors" in result ? result.fieldErrors : undefined,
-        },
-        payload.checks.length,
-      );
+      if (result.code !== "unavailable") attemptRef.current = undefined;
+      const mapped = mapGoalSetupRefusal({
+        code: result.code,
+        detail: refusalText(t, result),
+        fieldErrors: "fieldErrors" in result ? result.fieldErrors : undefined,
+      });
       setServerErrors(mapped.serverErrors);
       setServerErrorsVersion((v) => v + 1);
       setSubmitError(
@@ -196,7 +174,7 @@ export function GoalsClient(props: GoalsClientProps) {
             ? t("web.goalPages.list.createUnavailable", { brand: t("brand") })
             : undefined),
       );
-      if (createRefreshCodes.has(result.code)) router.refresh();
+      if (createRefreshCodes.has(result.code)) refresh();
     } catch {
       setSubmitError(
         t("web.goalPages.list.createUnavailable", { brand: t("brand") }),
@@ -241,8 +219,8 @@ export function GoalsClient(props: GoalsClientProps) {
               serverErrorsVersion,
               submitError,
               onClearServerError: (field) => {
-                setServerErrors((current) =>
-                  current[field] ? { ...current, [field]: undefined } : current,
+                setServerErrors((cur) =>
+                  cur[field] ? { ...cur, [field]: undefined } : cur,
                 );
               },
             }
@@ -259,9 +237,7 @@ export function GoalsClient(props: GoalsClientProps) {
       onCreate={(draft) => {
         void handleCreate(draft);
       }}
-      onRetry={() => {
-        refresh();
-      }}
+      onRetry={refresh}
       onBack={() => {
         router.push(
           routePath("space", {

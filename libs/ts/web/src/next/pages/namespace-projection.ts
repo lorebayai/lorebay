@@ -41,7 +41,6 @@ export function directorySpace(
   space: ListedSpace,
   waiting: number,
   href: string,
-  goalHealth?: { goals: DirectorySpace["goals"]; goalCount: number },
 ): DirectorySpace {
   const member = isMemberSpace(space);
   const counts = "counts" in space ? space.counts : undefined;
@@ -61,8 +60,7 @@ export function directorySpace(
       ? space.member_preview.map((person) => person.name)
       : undefined,
     entries: member ? space.counts.knowledge : undefined,
-    goals: goalHealth?.goals ?? [],
-    goalCount: goalHealth?.goalCount,
+    goals: [],
     waiting: member ? waiting : 0,
     changed: false,
   };

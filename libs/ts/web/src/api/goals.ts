@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { goalText } from "./decision-review";
 import type { Endpoint } from "./endpoint";
+import { checksPassed } from "./objects";
 
 const time = z.iso.datetime();
 const person = z.object({ id: z.string(), name: z.string() });
@@ -211,27 +212,6 @@ export const getGoalPage = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const checksPassed = z.string().transform((value, ctx) => {
-  const match = /^Checks (\d+) of (\d+)$/u.exec(value);
-  if (!match) {
-    ctx.addIssue({
-      code: "custom",
-      message: "Expected Checks <passed> of <total>",
-    });
-    return z.NEVER;
-  }
-  const passed = Number(match[1]);
-  const total = Number(match[2]);
-  if (passed > total) {
-    ctx.addIssue({
-      code: "custom",
-      message: "Passed checks exceed total",
-    });
-    return z.NEVER;
-  }
-  return { passed, total };
-});
-
 export const goalSummarySchema = z.object({
   id: z.uuid(),
   key: z.string(),
@@ -257,52 +237,25 @@ export const goalSummarySchema = z.object({
 });
 export type GoalSummary = z.output<typeof goalSummarySchema>;
 
-export const goalPageAnswer = z.object({
-  items: z.array(goalSummarySchema),
-  next_cursor: z.string().nullable(),
-  empty: z.string().nullable(),
-  can_set: z.boolean(),
-});
-export type GoalPageAnswer = z.output<typeof goalPageAnswer>;
-
 export const listGoalsPage = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/goals",
   input: z.object({
     namespace: z.string().min(1),
     space: z.string().min(1),
-    view: z
-      .enum(["active", "waiting", "mine", "repeating", "finished"])
-      .optional(),
-    state: z.string().optional(),
-    health: z.string().optional(),
-    owner: z.string().optional(),
-    pursuer: z.string().optional(),
     order: z.enum(["health", "deadline"]).optional(),
     limit: z.number().int().min(1).max(100).optional(),
     cursor: z.string().optional(),
   }),
-  answer: goalPageAnswer,
+  answer: z.object({
+    items: z.array(goalSummarySchema),
+    next_cursor: z.string().nullable(),
+    empty: z.string().nullable(),
+    can_set: z.boolean(),
+  }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-const setGoalCheckInput = z.strictObject({
-  wording: z.string().optional(),
-  evidence_needed: z.string().optional(),
-  kind: z.enum(["pass_fail", "target", "judgment"]).optional(),
-  target: z
-    .strictObject({
-      name: z.string(),
-      unit: z.string(),
-      direction: z.enum(["at_least", "at_most"]),
-      baseline: z.number(),
-      baseline_unit: z.string().optional(),
-      target: z.number(),
-    })
-    .optional(),
-  decider: z.uuid().optional(),
-});
 
 export const setGoalInput = z.strictObject({
   namespace: z.string().min(1),
@@ -312,12 +265,18 @@ export const setGoalInput = z.strictObject({
   constraints: z.string().optional(),
   due: z.string(),
   cadence: z.enum(["daily", "weekly", "two_weeks", "monthly"]).optional(),
-  checks: z.array(setGoalCheckInput).min(1),
+  checks: z
+    .array(
+      z.strictObject({
+        wording: z.string().trim().min(1),
+        evidence_needed: z.string().trim().min(1).optional(),
+      }),
+    )
+    .min(1),
   budget: z
     .strictObject({
       amount: z.number().nonnegative(),
       unit: z.string().trim().min(1),
-      words: z.string().optional(),
     })
     .optional(),
   gates: z
@@ -326,19 +285,18 @@ export const setGoalInput = z.strictObject({
   offer_to: z.uuid().optional(),
 });
 
-export const setGoalAnswer = z.object({
-  outcome: z.enum(["done", "partly_done", "waiting"]),
-  id: z.uuid(),
-  key: z.string(),
-  space: z.object({ id: z.uuid(), slug: z.string() }),
-});
-export type SetGoalAnswer = z.output<typeof setGoalAnswer>;
-
 export const setGoal = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/goals",
   input: setGoalInput,
-  answer: setGoalAnswer,
+  answer: z.object({
+    outcome: z.enum(["done", "partly_done", "waiting"]),
+    id: z.uuid(),
+    key: z.string(),
+    space: z.object({ id: z.uuid(), slug: z.string() }),
+  }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export type SetGoalAnswer = z.output<typeof setGoal.answer>;

@@ -1,4 +1,3 @@
-import type { DirectorySpace } from "@lorebay/ui/space-card";
 import type { GoalSummary } from "../../api/goals";
 import type { WebApiFieldError } from "../../server/caller";
 import {
@@ -11,7 +10,7 @@ import type {
 } from "../../views/spaces/goals/goals-list/goals-list-model";
 import type { GoalListAddress } from "../../views/spaces/goals/goals-list/goals-list-view";
 import type { GoalSetupServerErrors } from "../../views/spaces/goals/new-goal/goal-setup-view";
-import { oneOf, type Search, words } from "./query-values";
+import { oneOf, pageNumber, type Search, words } from "./query-values";
 
 export const goalViews = [
   "active",
@@ -44,27 +43,47 @@ export type GoalOrder = (typeof goalOrders)[number];
 export interface GoalsQuery {
   q?: string;
   view?: GoalView;
-  state?: GoalFilterState;
-  health?: GoalHealthValue;
-  owner?: string;
+  state?: readonly GoalFilterState[];
+  health?: readonly GoalHealthValue[];
+  owner?: readonly string[];
   order?: GoalOrder;
+  page: number;
   new?: "1";
+}
+
+function listOf<T extends string>(
+  raw: Search[string],
+  allowed?: readonly T[],
+): T[] | undefined {
+  const values = Array.isArray(raw) ? raw : raw === undefined ? [] : [raw];
+  const kept = values.flatMap((item) => {
+    const cleaned = allowed ? oneOf(item, allowed) : words(item);
+    return cleaned !== undefined ? [cleaned as T] : [];
+  });
+  return kept.length ? [...new Set(kept)] : undefined;
 }
 
 export const goalsQuery = (search: Search): GoalsQuery => ({
   q: words(search.q),
   view: oneOf(search.view, goalViews),
-  state: oneOf(search.state, goalFilterStates),
-  health: oneOf(search.health, goalHealthValues),
-  owner: words(search.owner),
+  state: listOf(search.state, goalFilterStates),
+  health: listOf(search.health, goalHealthValues),
+  owner: listOf(search.owner),
   order: oneOf(search.order, goalOrders),
+  page: pageNumber(search.page),
   new: oneOf(search.new, ["1"]),
 });
 
 export function goalsSearch(query: GoalsQuery): URLSearchParams {
   const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(query))
-    if (v !== undefined) params.set(k, String(v));
+  if (query.q !== undefined) params.set("q", query.q);
+  if (query.view !== undefined) params.set("view", query.view);
+  for (const v of query.state ?? []) params.append("state", v);
+  for (const v of query.health ?? []) params.append("health", v);
+  for (const v of query.owner ?? []) params.append("owner", v);
+  if (query.order !== undefined) params.set("order", query.order);
+  if (query.page > 1) params.set("page", String(query.page));
+  if (query.new === "1") params.set("new", "1");
   return params;
 }
 
@@ -100,70 +119,46 @@ const healthLabel: Record<GoalHealthValue, GoalHealth> = {
 };
 const labelHealth = flip(healthLabel);
 
+function mapValues<T extends string>(
+  values: readonly string[] | undefined,
+  map: Record<string, T>,
+) {
+  const out = (values ?? []).flatMap((v) =>
+    Object.hasOwn(map, v) ? [map[v] as T] : [],
+  );
+  return out.length ? [...new Set(out)] : undefined;
+}
+
 export function toGoalListAddress(query: GoalsQuery): GoalListAddress {
   const filters: Record<string, string[]> = {};
   const preset = query.view ? viewPreset[query.view] : undefined;
   if (preset) filters.view = [preset];
-  if (query.state) filters.state = [stateLabel[query.state]];
-  if (query.health) filters.health = [healthLabel[query.health]];
-  if (query.owner) filters.owner = [query.owner];
+  if (query.state?.length)
+    filters.state = query.state.map((s) => stateLabel[s]);
+  if (query.health?.length)
+    filters.health = query.health.map((h) => healthLabel[h]);
+  if (query.owner?.length) filters.owner = [...query.owner];
+  // URL `order` supersedes saved display sort until GoalSummary carries `due`.
   return {
     query: query.q ?? "",
     filters,
     sort: query.order === "deadline" ? "deadline" : "urgency",
-    page: 0,
+    page: Math.max(0, query.page - 1),
   };
 }
 
 export function fromGoalListAddress(address: GoalListAddress): GoalsQuery {
   const v = address.filters.view?.at(-1);
-  const s = address.filters.state?.at(-1);
-  const h = address.filters.health?.at(-1);
-  const o = address.filters.owner?.at(-1);
+  const owners = address.filters.owner?.filter(Boolean);
   return {
     q: address.query.trim() || undefined,
     view: v && Object.hasOwn(presetView, v) ? presetView[v] : undefined,
-    state: s && Object.hasOwn(labelState, s) ? labelState[s] : undefined,
-    health:
-      h && Object.hasOwn(labelHealth, h)
-        ? labelHealth[h as GoalHealth]
-        : undefined,
-    owner: o || undefined,
+    state: mapValues(address.filters.state, labelState),
+    health: mapValues(address.filters.health, labelHealth),
+    owner: owners?.length ? [...new Set(owners)] : undefined,
     order: address.sort === "deadline" ? "deadline" : undefined,
+    page: Math.max(1, address.page + 1),
   };
-}
-
-export const goalHealthStates = {
-  off_track: "off",
-  blocked_goal: "blocked",
-  at_risk: "risk",
-  update_missing: "missing",
-  on_track: "on",
-  proposed: "proposed",
-} as const;
-
-type DirectoryHealth = DirectorySpace["goals"][number];
-
-const directoryHealth: Record<GoalHealthValue, DirectoryHealth> = {
-  off_track: "off-track",
-  blocked_goal: "blocked",
-  at_risk: "at-risk",
-  update_missing: "update-missing",
-  on_track: "on-track",
-  proposed: "proposed",
-};
-
-export function goalHealthForDirectory(items: readonly GoalSummary[]) {
-  const goals: DirectoryHealth[] = [];
-  let goalCount = 0;
-  for (const item of items) {
-    if (item.state !== "active" && item.state !== "proposed") continue;
-    goalCount += 1;
-    if (item.state === "proposed") goals.push("proposed");
-    else if (item.health.health)
-      goals.push(directoryHealth[item.health.health]);
-  }
-  return { goals, goalCount };
 }
 
 export function projectGoalSummary(
@@ -261,28 +256,24 @@ const fieldKey: Readonly<
   offer_to: "offer",
 };
 
-export function mapGoalSetupRefusal(
-  result: {
-    code: string;
-    detail?: string;
-    fieldErrors?: readonly WebApiFieldError[];
-  },
-  checkCount: number,
-): { serverErrors: GoalSetupServerErrors; submitError?: string } {
+export function mapGoalSetupRefusal(result: {
+  code: string;
+  detail?: string;
+  fieldErrors?: readonly WebApiFieldError[];
+}): {
+  serverErrors: GoalSetupServerErrors;
+  submitError?: string;
+} {
   const serverErrors: GoalSetupServerErrors = {};
   const unmapped: string[] = [];
   const checkMessages: string[] = [];
-  const addCheck = (detail: string) => {
-    checkMessages.push(detail);
-    if (checkCount === 1) serverErrors.check = detail;
-  };
   for (const error of result.fieldErrors ?? []) {
-    const mappedKey = Object.hasOwn(fieldKey, error.field)
+    const key = Object.hasOwn(fieldKey, error.field)
       ? fieldKey[error.field]
       : undefined;
     if (error.field === "checks" || error.field.startsWith("checks."))
-      addCheck(error.detail);
-    else if (mappedKey) serverErrors[mappedKey] = error.detail;
+      checkMessages.push(error.detail);
+    else if (key) serverErrors[key] = error.detail;
     else unmapped.push(error.detail);
   }
   if (
@@ -290,7 +281,7 @@ export function mapGoalSetupRefusal(
       result.code === "goal.decider_not_allowed") &&
     result.detail
   )
-    addCheck(result.detail);
+    checkMessages.push(result.detail);
   else if (result.code === "goal.offer_not_allowed" && result.detail)
     serverErrors.offer = result.detail;
   if (checkMessages.length) serverErrors.checksGroup = checkMessages.join(" ");

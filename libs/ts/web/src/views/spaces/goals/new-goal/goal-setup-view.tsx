@@ -120,11 +120,15 @@ function Picker<T extends string>({
   label,
   value,
   options,
+  invalid,
+  describedBy,
   set,
 }: {
   label: string;
   value: T;
   options: readonly { value: T; label: string }[];
+  invalid?: boolean;
+  describedBy?: string;
   set: (value: T) => void;
 }) {
   return (
@@ -135,7 +139,11 @@ function Picker<T extends string>({
         if (option) set(option.value);
       }}
     >
-      <SelectTrigger aria-label={label}>
+      <SelectTrigger
+        aria-label={label}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -251,13 +259,15 @@ export function GoalGateFields({
           <Picker
             label={t("web.goals.setup.whoApproves")}
             value={value.approver}
+            invalid={Boolean(approverError)}
+            describedBy={approverError ? `${id}-approver-error` : undefined}
             set={(approver) => {
               onChange({ ...value, approver });
             }}
             options={approverOptions}
           />
           {approverError && (
-            <p className={css.error} role="alert">
+            <p className={css.error} id={`${id}-approver-error`} role="alert">
               {approverError}
             </p>
           )}
@@ -457,7 +467,7 @@ export function GoalSetupView({
       checksGroup: undefined,
       targets: { ...previous.targets, [key]: undefined },
     }));
-    if (field === "wording") onClearServerError?.("check");
+    onClearServerError?.("check");
     onClearServerError?.("checksGroup");
   }
 
@@ -596,6 +606,12 @@ export function GoalSetupView({
     };
   }
 
+  const populatedCheckIndices = draft.flatMap((check, index) =>
+    check.wording.trim() ? [index] : [],
+  );
+  const singlePopulatedCheck =
+    populatedCheckIndices.length === 1 ? populatedCheckIndices[0] : undefined;
+
   return (
     <Modal
       title={
@@ -605,11 +621,11 @@ export function GoalSetupView({
       }
       description={context}
       phone={phone}
-      onClose={onClose}
+      onClose={pending ? undefined : onClose}
       scrollBody
       action={
         <>
-          <Cancel onClick={onClose} />
+          <Cancel disabled={pending} onClick={onClose} />
           <Button
             variant="primary"
             type="submit"
@@ -748,7 +764,15 @@ export function GoalSetupView({
                       onValueChange={(value) => {
                         updateCheck(check.key, "wording", value);
                       }}
-                      {...(index === invalidCheck ? errorProps("check") : {})}
+                      {...(index === invalidCheck && shownError("check")
+                        ? errorProps("check")
+                        : index === singlePopulatedCheck &&
+                            shownError("checksGroup")
+                          ? {
+                              "aria-invalid": true,
+                              "aria-describedby": `${id}-checksGroup-error`,
+                            }
+                          : {})}
                     />
                     {index === invalidCheck && error("check")}
                   </div>
@@ -1030,6 +1054,10 @@ export function GoalSetupView({
                     <Picker
                       label={t("web.goals.setup.offerToMember")}
                       value={offer}
+                      invalid={Boolean(shownError("offer"))}
+                      describedBy={
+                        shownError("offer") ? `${id}-offer-error` : undefined
+                      }
                       set={(value) => {
                         setOffer(value);
                         clearField("offer");

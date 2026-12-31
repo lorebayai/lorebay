@@ -8,6 +8,7 @@ import {
 import {
   getGoalPage,
   setGoal,
+  setGoalInput,
   type GoalRead,
   type SetGoalAnswer,
 } from "../../api/goals";
@@ -254,51 +255,13 @@ export async function notYetGoalAction(
   });
 }
 
-const setGoalActionSchema = z.strictObject({
+const setGoalActionSchema = setGoalInput.extend({
   namespace: z.uuid(),
   space: z.uuid(),
   idempotencyKey: z.uuidv7(),
   title: z.string().trim().min(1),
   outcome: z.string().trim().min(1),
   due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
-  constraints: z.string().trim().min(1).optional(),
-  cadence: z.enum(["daily", "weekly", "two_weeks", "monthly"]).optional(),
-  checks: z
-    .array(
-      z.strictObject({
-        wording: z.string().trim().min(1).optional(),
-        evidence_needed: z.string().trim().min(1).optional(),
-        kind: z.enum(["pass_fail", "target", "judgment"]).optional(),
-        target: z
-          .strictObject({
-            name: z.string().trim().min(1),
-            unit: z.string().trim().min(1),
-            direction: z.enum(["at_least", "at_most"]),
-            baseline: z.number(),
-            baseline_unit: z.string().trim().min(1).optional(),
-            target: z.number(),
-          })
-          .optional(),
-        decider: z.uuid().optional(),
-      }),
-    )
-    .min(1),
-  budget: z
-    .strictObject({
-      amount: z.number().nonnegative(),
-      unit: z.string().trim().min(1),
-      words: z.string().trim().min(1).optional(),
-    })
-    .optional(),
-  gates: z
-    .array(
-      z.strictObject({
-        wording: z.string().trim().min(1),
-        person: z.uuid(),
-      }),
-    )
-    .optional(),
-  offer_to: z.uuid().optional(),
 });
 
 export type SetGoalActionInput = z.input<typeof setGoalActionSchema>;
@@ -307,20 +270,7 @@ export async function setGoalAction(
   input: SetGoalActionInput,
 ): Promise<ActionResult<SetGoalAnswer> & { fieldErrors?: WebApiFieldError[] }> {
   const parsed = setGoalActionSchema.safeParse(input);
-  if (!parsed.success) {
-    const fieldErrors: WebApiFieldError[] = parsed.error.issues.map(
-      (issue) => ({
-        field: issue.path.join("."),
-        code: "validation.failed",
-        detail: issue.message,
-      }),
-    );
-    return {
-      ok: false,
-      code: "validation.failed",
-      fieldErrors,
-    };
-  }
+  if (!parsed.success) return { ok: false, code: "rejected" };
   const { idempotencyKey, ...body } = parsed.data;
   return answerAction(
     async () => {

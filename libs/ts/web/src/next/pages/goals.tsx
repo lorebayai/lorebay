@@ -6,6 +6,7 @@ import { call } from "../../server/caller";
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { walkMembers } from "../../server/people-data";
+import { authorizedRole } from "./space-members-data";
 import { viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
@@ -53,7 +54,7 @@ async function readGoalsRoute(scope: Params, search: Search) {
     items: goalsPage.items,
     serverCanSet: goalsPage.first.can_set,
     members: members
-      .filter((m) => m.role !== "viewer")
+      .filter((m) => authorizedRole(m) !== "viewer")
       .map((m) => ({ id: m.person.id, name: m.person.name })),
     discovery,
     locale,
