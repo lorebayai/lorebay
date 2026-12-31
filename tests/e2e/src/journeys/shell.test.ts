@@ -110,7 +110,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         `/${org.slug}/settings/agents`,
         "agent_registry",
         "manage_agents",
-        "Agents",
+        "Members",
       ],
     ] as const;
     // A personal address is completed with the namespace this browser drew last.
@@ -204,9 +204,6 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
       );
       await expect(signedIn.getByRole("main")).toHaveCount(1);
       await signedIn.goto(orgUrl.href);
-      await signedIn
-        .getByRole("searchbox", { name: "Search spaces", exact: true })
-        .fill(spaceName);
       await expect(
         signedIn.getByRole("link", {
           name: new RegExp(escapeRegExp(spaceName)),

@@ -7,7 +7,8 @@ use lorebay_core::{
     CallTarget, Caller, CallerError, DecisionTarget, InboxRecordFact, InboxRecordRef, InboxRecords,
     InboxScope, LibraryState, NotMe, NotMeRead, ProposalFacts, SpaceAccessError, SpaceError, Write,
     WriteCall, WriteOperation, Written, inbox_scope_in, inbox_task_record,
-    read_authorized_inbox_record, read_inbox_records_in, read_not_me_states, write_once,
+    read_authorized_inbox_record, read_inbox_record_links, read_inbox_records_in,
+    read_not_me_states_within, write_once,
 };
 use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -77,6 +78,8 @@ pub(crate) struct InboxListOptions {
 
 #[derive(Debug, Error)]
 pub(crate) enum InboxReadError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
     #[error("invalid after cursor")]
     InvalidAfter,
     #[error("invalid update code")]
@@ -217,7 +220,7 @@ pub(crate) async fn list_inbox_page(
 }
 
 pub(crate) async fn show_inbox_update(
-    state: &NotificationsState,
+    (state, library): (&NotificationsState, &LibraryState),
     scope: &InboxScope,
     account_id: Uuid,
     (raw_code, locale): (&str, Locale),
@@ -226,6 +229,14 @@ pub(crate) async fn show_inbox_update(
     let canonical = parse_inbox_code(raw_code).ok_or(InboxReadError::InvalidCode)?;
     let reader = InboxReader::new(state, scope, account_id, caller)?;
     let base = render_context_for(state, account_id).await?;
+    if caller.token_space().is_some() {
+        check_token_update_space(
+            (&reader, library, scope, caller),
+            (account_id, &canonical, raw_code),
+        )
+        .await?;
+    }
+
     let resolved = reader
         .visible_code(&canonical, &base)
         .await?
@@ -252,17 +263,52 @@ pub(crate) async fn show_inbox_update(
         kind: &resolved.kind,
         record_id,
         record_title: None,
+        short_link: records.first().and_then(|r| r.short_link.clone()),
         rendered: &resolved.rendered,
         update: &resolved.update,
     };
     let mut detail = build_update_detail(scope, &item, records, state.web_base.as_ref(), &locale);
-    (detail.not_me, detail.not_me_command) = inbox_not_me(state, scope, &resolved.fields).await?;
+    (detail.not_me, detail.not_me_command) =
+        inbox_not_me(state, scope, caller.token_space(), &resolved.fields).await?;
     Ok(detail)
+}
+
+async fn check_token_update_space(
+    (reader, library, scope, caller): (&InboxReader<'_>, &LibraryState, &InboxScope, &Caller),
+    (account_id, canonical, raw_code): (Uuid, &str, &str),
+) -> Result<(), InboxReadError> {
+    let Some(update) = reader
+        .db
+        .find_code(account_id, canonical)
+        .await
+        .map_err(anyhow::Error::from)?
+    else {
+        return Ok(());
+    };
+    if update.row.tenant_id.is_some_and(|id| id != scope.tenant_id) {
+        return Ok(());
+    }
+    reader.check_token_security(&update)?;
+    if let Some(space) = update.row.space_id {
+        lorebay_core::read_space(library, caller, &space.to_string())
+            .await
+            .map_err(|error| match error {
+                SpaceError::Caller(error) | SpaceError::Access(SpaceAccessError::Caller(error)) => {
+                    InboxReadError::Caller(error)
+                }
+                SpaceError::Access(SpaceAccessError::NotFound) | SpaceError::Tenant(_) => {
+                    InboxReadError::NotFound(raw_code.into())
+                }
+                error => InboxReadError::Unavailable(error.into()),
+            })?;
+    }
+    Ok(())
 }
 
 async fn attach_held_not_me(
     state: &NotificationsState,
     scope: &InboxScope,
+    token_space: Option<Uuid>,
     items: &mut [(Place, InboxListItemResponse)],
     targets: Vec<(usize, DecisionTarget)>,
 ) -> Result<(), InboxReadError> {
@@ -278,10 +324,9 @@ async fn attach_held_not_me(
     let tx = begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
-    let states = read_not_me_states(
+    let states = read_not_me_states_within(
         &tx,
-        scope.tenant_id,
-        scope.person_id,
+        (scope.tenant_id, scope.person_id, token_space),
         &unique,
         state.library.settings(),
     )
@@ -302,6 +347,7 @@ async fn attach_held_not_me(
 async fn inbox_not_me(
     state: &NotificationsState,
     scope: &InboxScope,
+    token_space: Option<Uuid>,
     fields: &Fields,
 ) -> Result<(Option<Value>, Option<String>), InboxReadError> {
     let Some(target) = decision_target(fields) else {
@@ -310,10 +356,9 @@ async fn inbox_not_me(
     let tx = begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
-    let mut states = read_not_me_states(
+    let mut states = read_not_me_states_within(
         &tx,
-        scope.tenant_id,
-        scope.person_id,
+        (scope.tenant_id, scope.person_id, token_space),
         &[target],
         state.library.settings(),
     )
@@ -585,6 +630,7 @@ struct RenderedResolved {
 }
 
 struct BatchRender<'a, 'b> {
+    links: &'a HashMap<Uuid, String>,
     kept: &'a HashMap<Uuid, BTreeMap<Uuid, MessageValue>>,
     named: &'a InboxRecords,
     req: &'a ScanRequest<'b>,
@@ -705,9 +751,15 @@ impl<'a> InboxReader<'a> {
             .filter(|n| n.surface.is_none_or(|s| self.state.released.contains(s)))
             .filter(|n| {
                 n.all_policies().any(|p| {
-                    p.update_kind
-                        .as_ref()
-                        .is_some_and(|k| kind.is_none_or(|g| k.group() == g))
+                    p.update_kind.as_ref().is_some_and(|k| {
+                        (self
+                            .reader
+                            .caller
+                            .as_ref()
+                            .is_none_or(|c| c.token.is_none())
+                            || !matches!(k, UpdateKind::Security))
+                            && kind.is_none_or(|g| k.group() == g)
+                    })
                 })
             })
             .map(|n| n.key.clone())
@@ -780,7 +832,14 @@ impl<'a> InboxReader<'a> {
                 }),
             })
             .await?;
-        attach_held_not_me(self.state, self.scope, &mut page.items, page.targets).await?;
+        attach_held_not_me(
+            self.state,
+            self.scope,
+            self.reader.caller.as_ref().and_then(Caller::token_space),
+            &mut page.items,
+            page.targets,
+        )
+        .await?;
         let total = if request.after.is_none() {
             page.total
         } else {
@@ -934,7 +993,17 @@ impl<'a> InboxReader<'a> {
             .moment_facts(self.state.directory.as_ref(), &self.reader, &evs)
             .await?;
         let named = self.records_of(&ready, req).await?;
+        let refs: Vec<_> = ready
+            .iter()
+            .filter_map(|r| first_record_ref(&r.update, &r.fields))
+            .collect();
+        let links = if req.page.is_some() {
+            self.record_links(&refs, &named).await?
+        } else {
+            HashMap::new()
+        };
         let batch = BatchRender {
+            links: &links,
             kept: &kept,
             named: &named,
             req,
@@ -962,6 +1031,13 @@ impl<'a> InboxReader<'a> {
             r.comment.as_deref(),
             batch.named,
         );
+        let short_link = if let Some(comment) = r.comment.as_ref() {
+            comment.records.first().and_then(|r| r.short_link.clone())
+        } else if is_erased(&r.fields) {
+            None
+        } else {
+            first_record_ref(&r.update, &r.fields).and_then(|rec| batch.links.get(&rec.id).cloned())
+        };
         let Some((context, rendered)) = render_text(
             self.state,
             batch.req.base,
@@ -988,6 +1064,7 @@ impl<'a> InboxReader<'a> {
             kind: &r.kind,
             record_id,
             record_title: task_title(r.update.row.record_id, batch.named),
+            short_link,
             rendered: &rendered,
             update: &r.update,
         };
@@ -1003,7 +1080,16 @@ impl<'a> InboxReader<'a> {
         let shown = req.page.is_some() || req.filter.delivered == Some(Delivered::NewWork);
         let ids: Vec<_> = ready
             .iter()
-            .filter_map(|update| update.update.row.record_id.filter(|_| shown))
+            .flat_map(|update| {
+                [
+                    update.update.row.record_id.filter(|_| shown),
+                    first_record_ref(&update.update, &update.fields)
+                        .map(|r| r.id)
+                        .filter(|_| req.page.is_some()),
+                ]
+                .into_iter()
+                .flatten()
+            })
             .collect();
         Ok(self.inbox_records(&ids).await?)
     }
@@ -1029,6 +1115,49 @@ impl<'a> InboxReader<'a> {
         }
     }
 
+    async fn record_links(
+        &self,
+        refs: &[InboxRecordRef],
+        named: &InboxRecords,
+    ) -> Result<HashMap<Uuid, String>> {
+        let settings = self.state.library.settings();
+        match self.db {
+            InboxDb::Pool(conn) => {
+                let tx = begin_read(conn).await?;
+                let links = read_inbox_record_links(&tx, settings, self.scope, refs, named).await?;
+                tx.commit().await?;
+                Ok(links)
+            }
+            InboxDb::Tx(tx) => {
+                Ok(read_inbox_record_links(tx, settings, self.scope, refs, named).await?)
+            }
+        }
+    }
+
+    fn check_token_security(&self, update: &StoredUpdate) -> Result<(), InboxReadError> {
+        let Some(token) = self
+            .reader
+            .caller
+            .as_ref()
+            .and_then(|caller| caller.token.as_ref())
+        else {
+            return Ok(());
+        };
+        let fields: Fields =
+            serde_json::from_value(update.row.fields.clone()).map_err(anyhow::Error::from)?;
+        if self
+            .state
+            .registry
+            .get(&update.row.type_key)
+            .and_then(|notice| notice.policy_for(&fields))
+            .and_then(|policy| policy.update_kind)
+            .is_some_and(|kind| matches!(kind, UpdateKind::Security))
+        {
+            return Err(CallerError::Refused(token.security()).into());
+        }
+        Ok(())
+    }
+
     async fn visible_code(
         &self,
         code: &str,
@@ -1045,6 +1174,7 @@ impl<'a> InboxReader<'a> {
         if u.row.tenant_id.is_some_and(|t| t != self.scope.tenant_id) {
             return Ok(None);
         }
+        self.check_token_security(&u)?;
         let Some(resolved) = self.evaluate_batch(vec![u], None).await?.pop() else {
             return Ok(None);
         };
@@ -1143,6 +1273,15 @@ impl<'a> InboxReader<'a> {
         kind_filter: Option<KindGroup>,
     ) -> Option<(Fields, UpdateKind, NotificationCandidate)> {
         let row = &u.row;
+        if self
+            .reader
+            .caller
+            .as_ref()
+            .and_then(Caller::token_space)
+            .is_some_and(|id| row.space_id != Some(id))
+        {
+            return None;
+        }
         if row.occurred_at.to_utc() < self.cutoff {
             return None;
         }
@@ -1155,6 +1294,15 @@ impl<'a> InboxReader<'a> {
         }
         let fields: Fields = serde_json::from_value(row.fields.clone()).ok()?;
         let kind = notice.policy_for(&fields)?.update_kind?;
+        if self
+            .reader
+            .caller
+            .as_ref()
+            .is_some_and(|c| c.token.is_some())
+            && matches!(kind, UpdateKind::Security)
+        {
+            return None;
+        }
         if kind_filter.is_some_and(|g| kind.group() != g) {
             return None;
         }
@@ -1193,19 +1341,8 @@ impl<'a> InboxReader<'a> {
         }
         let (mut records, mut seen) = (Vec::new(), HashSet::new());
         let proposal = fields.uuid(PROPOSAL_ID).zip(fields.text(PROPOSAL_KEY));
-        // A declined proposal's own record is its request, listed below.
-        let record = parse_refs(&u.row.object_refs)
-            .unwrap_or_default()
-            .record
-            .filter(|rec| rec.kind != "operator_act")
-            .filter(|rec| proposal.is_none_or(|(request, _)| rec.id != request));
-        if let Some(rec) = record {
-            let target = InboxRecordRef {
-                id: rec.id,
-                key: record_key(fields),
-                kind: rec.kind,
-            };
-            if let Some(fact) = read_authorized_inbox_record(
+        if let Some(target) = first_record_ref(u, fields)
+            && let Some(fact) = read_authorized_inbox_record(
                 self.state.database.connection(),
                 self.state.library.settings(),
                 self.scope,
@@ -1213,10 +1350,9 @@ impl<'a> InboxReader<'a> {
                 named,
             )
             .await?
-            {
-                seen.insert(fact.key.clone());
-                records.push(record_response(fact));
-            }
+        {
+            seen.insert(fact.key.clone());
+            records.push(record_response(fact));
         }
         // A proposal that is not the entry's next version opens as its request.
         if let Some((id, key)) = proposal {
@@ -1302,6 +1438,18 @@ impl ScanState {
             self.more = true;
         }
     }
+}
+
+fn first_record_ref(update: &StoredUpdate, fields: &Fields) -> Option<InboxRecordRef> {
+    let proposal = fields.uuid(PROPOSAL_ID).zip(fields.text(PROPOSAL_KEY));
+    // A declined proposal's own record is its request, listed separately.
+    let record = parse_refs(&update.row.object_refs)?.record?;
+    (record.kind != "operator_act" && proposal.is_none_or(|(request, _)| record.id != request))
+        .then(|| InboxRecordRef {
+            id: record.id,
+            kind: record.kind,
+            key: record_key(fields),
+        })
 }
 
 fn parse_refs(value: &Value) -> Option<NotificationRefs> {

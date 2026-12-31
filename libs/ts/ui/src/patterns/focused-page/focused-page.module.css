@@ -779,7 +779,6 @@
 }
 
 .facts[data-variant="rows"] {
-  grid-template-columns: fit-content(42%) minmax(0, 1fr);
   gap: 0;
   border-radius: 0;
   border-block: var(--space-border) solid var(--color-outline-subtle);
@@ -953,6 +952,17 @@
 .page[data-bare] .actions {
   margin-block-start: var(--space-xs);
   padding-block-start: 0;
+}
+
+@container (width <= 520px) {
+  .page[data-bare][data-pin-phone-actions] .center {
+    align-items: stretch;
+  }
+
+  .page[data-bare][data-full-screen][data-pin-phone-actions]
+    .layout:has(> .brand):not(:has(> .bottom)) {
+    grid-template-rows: auto 1fr;
+  }
 }
 
 .page[data-bare] .actions > :where(a, button, [data-slot="button"]) {

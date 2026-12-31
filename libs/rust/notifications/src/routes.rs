@@ -296,6 +296,18 @@ pub(crate) async fn list(
         .await
         .map_err(scope_problem)?;
     let parsed = parse_list_query(pairs, HttpLimits::of(&extensions).pages)?;
+    if library_caller.token_space().is_some()
+        && let Some(space) = parsed.space.as_deref()
+    {
+        lorebay_core::read_space(&auth.library, &library_caller, space)
+            .await
+            .map_err(|error| match error {
+                SpaceError::Caller(error) => error.into(),
+                SpaceError::Access(error) => scope_problem(error),
+                error => internal(&error, "read Inbox space"),
+            })?;
+    }
+
     let space = parsed
         .space
         .as_deref()
@@ -364,9 +376,15 @@ pub(crate) async fn show(
         .map_err(|error| internal(&error, "read account ID"))?;
     let language = asked(language);
     let shown = (update.as_str(), language.locale());
-    let detail = show_inbox_update(&state, &scope, account_id, shown, &library_caller)
-        .await
-        .map_err(|error| inbox_problem(error, "read Inbox update"))?;
+    let detail = show_inbox_update(
+        (&state, &auth.library),
+        &scope,
+        account_id,
+        shown,
+        &library_caller,
+    )
+    .await
+    .map_err(|error| inbox_problem(error, "read Inbox update"))?;
     Ok(worded_answer(language, detail))
 }
 
@@ -827,6 +845,7 @@ fn scope_problem(error: SpaceAccessError) -> AuthProblem {
 
 fn inbox_problem(error: InboxReadError, operation: &'static str) -> AuthProblem {
     match error {
+        InboxReadError::Caller(error) => error.into(),
         InboxReadError::InvalidAfter => {
             validation_failed(vec![invalid_field("after", "invalid", update_id_message())]).into()
         }

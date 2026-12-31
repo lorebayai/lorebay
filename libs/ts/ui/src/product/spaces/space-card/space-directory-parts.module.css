@@ -165,7 +165,8 @@
 }
 
 .mark,
-.bar {
+.bar,
+.helpWords {
   --health-ink: var(--color-on-surface-muted);
   --health-fill: var(--color-surface-hover);
 }
@@ -248,30 +249,36 @@
   color: var(--color-primary);
 }
 
-.overview {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: center;
-  align-items: last baseline;
-  gap: var(--space-2xs) var(--space-lg);
-  min-block-size: 82px;
-  padding-block: var(--space-sm);
-  border-block-end: 1px solid var(--color-outline);
-}
-
-.takeaway {
-  flex-basis: 100%;
-  font: var(--type-headline-lg);
-  text-wrap: balance;
-}
-
-.takeaway[data-quiet] {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
-}
-
-.scope {
+.helpWords {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
   font: var(--type-body-sm);
+  color: var(--color-on-surface);
+  white-space: nowrap;
+}
+
+.helpDot {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: var(--radius-full);
+  background: var(--health-ink);
+}
+
+.waitingBadge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-inline-size: var(--badge-height);
+  block-size: var(--badge-height);
+  padding-inline: var(--space-2xs);
+  border-radius: var(--badge-rounded);
+  background: var(--badge-background-color);
+  color: var(--badge-text-color);
+  font: var(--badge-typography);
+  font-variant-numeric: tabular-nums;
 }
 
 .joinableRow {

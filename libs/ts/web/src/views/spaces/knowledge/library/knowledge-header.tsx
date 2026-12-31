@@ -116,7 +116,7 @@ export function KnowledgeMenu({
   onAction,
   onReview,
   onHealth,
-  fixCount,
+  healthSummary,
   order,
   onOrder,
   activity,
@@ -133,7 +133,7 @@ export function KnowledgeMenu({
   onAction: (action: string) => void;
   onReview: () => void;
   onHealth?: () => void;
-  fixCount?: number;
+  healthSummary?: { show: boolean; count?: number };
   order: KnowledgeOrder;
   onOrder: (order: KnowledgeOrder) => void;
   activity: boolean;
@@ -187,9 +187,13 @@ export function KnowledgeMenu({
             {t("web.library.header.newEntry")}
           </MenuItem>
         )}
-        {onHealth && fixCount !== undefined && fixCount > 0 && (
+        {onHealth && healthSummary?.show && (
           <MenuItem onClick={onHealth}>
-            {t("web.library.header.needsALook", { count: fixCount })}
+            {healthSummary.count !== undefined && healthSummary.count > 0
+              ? t("web.library.header.needsALook", {
+                  count: healthSummary.count,
+                })
+              : t("web.library.header.needsALookMore")}
           </MenuItem>
         )}
         {folder && orders.length > 1 && (

@@ -2,6 +2,7 @@ import { useTranslations } from "#translator";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import {
+  deletionRefusalSample,
   deletionSample,
   deletionStepUpSample,
   profileAccount,
@@ -30,7 +31,10 @@ function DeletionStory({
       exportHref={profileExportHref()}
       error={error}
       deletionRefusal={
-        state === "refusal" ? deletionStepUpSample.refusal : undefined
+        state === "refusal" ? deletionRefusalSample.sentence : undefined
+      }
+      deletionRefusalOrgs={
+        state === "refusal" ? deletionRefusalSample.orgs : undefined
       }
       onDelete={() => {
         setError(deletionStepUpSample.mismatch);

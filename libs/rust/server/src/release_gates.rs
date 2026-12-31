@@ -45,6 +45,7 @@ pub(crate) const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("mcp"), true),
     (Surface("oauth"), true),
     (Surface("web_api"), true),
+    (Surface("tokens"), true),
     (UPLOADS_SURFACE, true),
     (TRIM_SURFACE, true),
     (Surface("api_reference"), true),

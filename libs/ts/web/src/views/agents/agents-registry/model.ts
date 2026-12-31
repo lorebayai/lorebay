@@ -1,24 +1,20 @@
 import type { RegistryAgentActivity } from "@lorebay/ui/agent-registry";
 import { matchesFoldedText, type Formats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
-import type { StatusLabelValue } from "@lorebay/ui/status-label";
+import type { AgentStatusTone } from "@lorebay/ui/at-work-now";
 import type { AgentStatusTask } from "../my-agents/model";
 
-const statusLabels = {
-  waiting_on_you: {
-    object: "agent",
-    state: "waiting-you",
-    label: "Waiting on you",
-  },
-  failed: { object: "agent", state: "failed", label: "Failed" },
-  quiet: { object: "agent", state: "quiet", label: "Quiet" },
-  waiting_on: { object: "agent", state: "waiting", label: "Waiting" },
-  blocked: { object: "agent", state: "blocked", label: "Blocked by a task" },
-  working: { object: "agent", state: "working", label: "Working" },
-  idle: { object: "agent", state: "idle", label: "Idle" },
-} as const satisfies Record<string, StatusLabelValue & { label: string }>;
+const registryStatuses = {
+  waiting_on_you: { label: "Waiting on you", tone: "waiting" },
+  failed: { label: "Failed", tone: "failed" },
+  quiet: { label: "Quiet", tone: "neutral" },
+  waiting_on: { label: "Waiting", tone: "neutral" },
+  blocked: { label: "Blocked by a task", tone: "neutral" },
+  working: { label: "Working", tone: "working" },
+  idle: { label: "Idle", tone: "neutral" },
+} as const satisfies Record<string, { label: string; tone: AgentStatusTone }>;
 
-export type RegistryAgentStatusKey = keyof typeof statusLabels;
+export type RegistryAgentStatusKey = keyof typeof registryStatuses;
 type AgentStatus = RegistryAgentStatusKey;
 
 export type RegistryDisconnectActor =
@@ -35,10 +31,12 @@ export type RegistryDisconnection = {
 export type RegistryAgentRecord = {
   id: string;
   name: string;
-  vendor: { code?: string | null; name: string };
+  vendor: { code?: string | null; name: string; harness?: string };
   sponsor: { id: string; name: string };
   spaces: readonly { id: string; name: string }[];
   private_spaces: number;
+  work?: string;
+  tone?: "tint-1" | "tint-2" | "tint-3";
   status: AgentStatus;
   connection?: string;
   last_task_at: string | null;
@@ -71,21 +69,6 @@ export type RegistryDisconnectResult = { id: string } & (
 
 export type RegistryAvailability = "ready" | "loading" | "failed" | "stale";
 
-export type RegistryCount = { label: string; count: number };
-export type RegistryStatusCount = {
-  status: AgentStatus;
-  count: number;
-  who?: string;
-};
-/** Counts of the registry's live agents, before search and filters. */
-export type RegistryCounts = {
-  sponsors?: number;
-  vendors?: readonly RegistryCount[];
-  statuses?: readonly RegistryStatusCount[];
-  /** Agents disconnected in the last 30 days, which the total leaves out. */
-  disconnected?: number;
-};
-
 /** The display data for an approval in the registry's resolved requests. */
 export type RegistryPastRequest = {
   id: string;
@@ -97,21 +80,24 @@ export type RegistryPastRequest = {
   href?: string;
 };
 
-export function agentRegistryStatus(status: AgentStatus) {
-  return statusLabels[status];
+export function agentRegistryStatusLabel(status: AgentStatus) {
+  return status === "waiting_on"
+    ? "Waiting on another person"
+    : registryStatuses[status].label;
+}
+
+export function registryStatusTone(status: AgentStatus) {
+  return registryStatuses[status].tone;
 }
 
 function registryVendor({ vendor }: RegistryAgentRecord) {
-  return vendor.code ? `code:${vendor.code}` : `name:${vendor.name}`;
-}
-
-export function registryStatus(record: RegistryAgentRecord) {
-  return record.disconnected ? "disconnected" : record.status;
+  return vendor.code || vendor.name;
 }
 
 export function registryConnection(record: RegistryAgentRecord) {
-  if (record.connection) return record.connection;
-  return record.disconnected ? "disconnected" : "connected";
+  return record.disconnected
+    ? "disconnected"
+    : (record.connection ?? "connected");
 }
 
 export const registryStatusOrder = [
@@ -133,46 +119,9 @@ export const registryConnectionLabels = {
   disconnected: "Disconnected",
 } as const;
 
-function tally(labels: readonly string[]) {
-  const counts = new Map<string, number>();
-  for (const label of labels) counts.set(label, (counts.get(label) ?? 0) + 1);
-  return Array.from(counts, ([label, count]) => ({ label, count }));
-}
-
-export function registryCounts(
-  agents: readonly RegistryAgentRecord[],
-  details: Readonly<Record<string, RegistryStatusDetail>> = {},
-): RegistryCounts {
-  const live = agents.filter(({ disconnected }) => !disconnected);
-  const statusEntries = new Map<string, RegistryStatusCount>();
-  for (const status of registryStatusOrder) {
-    for (const agent of live) {
-      if (agent.status !== status) continue;
-      const who = details[agent.id]?.who?.trim().split(/\s+/u)[0];
-      const hasWho = status === "waiting_on" && Boolean(who);
-      const key = hasWho ? `${status}:${who ?? ""}` : status;
-      const existing = statusEntries.get(key);
-      if (existing) existing.count += 1;
-      else {
-        statusEntries.set(key, {
-          status,
-          count: 1,
-          ...(hasWho && who ? { who } : {}),
-        });
-      }
-    }
-  }
-  return {
-    sponsors: new Set(live.map(({ sponsor }) => sponsor.id)).size,
-    vendors: tally(live.map(({ vendor }) => vendor.name)),
-    statuses: Array.from(statusEntries.values()),
-    disconnected: agents.length - live.length,
-  };
-}
-
 export type RegistryChoices = Record<
   keyof RegistryFilters,
-  readonly { value: string; label: string }[]
+  readonly { value: string; label: string; count?: number }[]
 >;
 
 export function registryChoices(
@@ -181,9 +130,11 @@ export function registryChoices(
   t?: Translate,
 ): RegistryChoices {
   const unique = (entries: readonly (readonly [string, string])[]) =>
-    Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(
-      (a, b) => compare(a.label, b.label),
-    );
+    Array.from(new Map(entries), ([value, label]) => ({
+      value,
+      label,
+      count: entries.filter(([entry]) => entry === value).length,
+    })).sort((a, b) => compare(a.label, b.label));
   const statuses = new Set(
     agents.filter((agent) => !agent.disconnected).map(({ status }) => status),
   );
@@ -204,7 +155,10 @@ export function registryChoices(
         value: state,
         label: t
           ? t("web.agents.registry.statusLabel", { status: state })
-          : statusLabels[state].label,
+          : registryStatuses[state].label,
+        count: agents.filter(
+          (agent) => !agent.disconnected && agent.status === state,
+        ).length,
       })),
     connection: Object.entries(registryConnectionLabels)
       .filter(([value]) => connections.has(value))
@@ -213,6 +167,8 @@ export function registryChoices(
         label: t
           ? t("web.agents.registry.connectionLabel", { connection: value })
           : label,
+        count: agents.filter((agent) => registryConnection(agent) === value)
+          .length,
       })),
   };
 }
@@ -228,8 +184,7 @@ export function matchingRegistryAgents(
       (!filters.sponsor || agent.sponsor.id === filters.sponsor) &&
       (!filters.vendor || registryVendor(agent) === filters.vendor) &&
       (!filters.space || agent.spaces.some(({ id }) => id === filters.space)) &&
-      (!filters.status ||
-        (!agent.disconnected && agent.status === filters.status)) &&
+      (!filters.status || agent.status === filters.status) &&
       (!filters.connection || registryConnection(agent) === filters.connection),
   );
 }

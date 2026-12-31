@@ -151,7 +151,7 @@ export function ActionDialog({
   );
   return (
     <Dialog
-      key={phone ? "phone" : "desktop"}
+      key={phone && !full ? "sheet" : "dialog"}
       open={open}
       onOpenChangeComplete={onOpenChangeComplete}
       presentation={phone && !full ? "sheet" : "dialog"}

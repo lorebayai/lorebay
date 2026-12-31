@@ -7,7 +7,7 @@ import {
 } from "../../../shell/route-navigation";
 import type { WidgetRequest } from "@lorebay/ui/widget-content";
 import type { WidgetKind } from "./catalog";
-import type { LayoutItem } from "./edit";
+import type { LayoutItem } from "./layout";
 import type { HomeContributor, HomeSpace } from "@lorebay/ui/widget-content";
 import { requestHref } from "../../spaces/requests/request";
 

@@ -105,6 +105,7 @@ pub use person_grants::*;
 mod latest_results;
 mod personal_context;
 mod personal_context_erasure;
+mod personal_tokens;
 pub use person_request_apply::*;
 pub use person_request_input::*;
 pub use person_request_list::*;
@@ -114,6 +115,7 @@ pub use person_request_withdraw::*;
 pub use person_requests::*;
 pub use personal_context::*;
 pub use personal_context_erasure::*;
+pub use personal_tokens::*;
 mod goals;
 mod home;
 pub use goals::*;
@@ -294,6 +296,26 @@ pub enum CallerError {
     Refused(Refusal),
     SecondStepRequired,
     SessionEnded,
+    TokenExpired {
+        name: String,
+        at: String,
+    },
+    TokenHeld {
+        name: Option<String>,
+        reason: Message,
+    },
+    TokenRevoked {
+        name: String,
+    },
+    TokenStopped {
+        name: String,
+        reason: String,
+    },
+    TokenWaiting {
+        name: String,
+        whom: String,
+    },
+    TokensOff,
 }
 
 impl CallerError {
@@ -319,6 +341,12 @@ impl CallerError {
             Self::Refused(refusal) => refusal.code,
             Self::SecondStepRequired => SESSION_SECOND_STEP_REQUIRED_CODE,
             Self::SessionEnded => SESSION_ENDED_CODE,
+            Self::TokenExpired { .. } => "token.expired",
+            Self::TokenHeld { .. } => "token.held",
+            Self::TokenRevoked { .. } => "token.revoked",
+            Self::TokenStopped { .. } => "token.stopped",
+            Self::TokenWaiting { .. } => "token.waiting",
+            Self::TokensOff => "server.feature_unsupported",
         }
     }
 
@@ -351,19 +379,7 @@ impl CallerError {
                 idle,
             } => cli_sign_in_ended(device, *reason, host, *idle),
             Self::InvalidCallerHeader { header, too_long } => {
-                if *too_long {
-                    message!(
-                        messages,
-                        "core-validation-failed-caller-header-too-long",
-                        header = Value::Text((*header).to_owned())
-                    )
-                } else {
-                    message!(
-                        messages,
-                        "core-validation-failed-caller-header-missing",
-                        header = Value::Text((*header).to_owned())
-                    )
-                }
+                caller_header_message(header, *too_long)
             }
             Self::InvalidSession => {
                 message!(messages, "core-validation-failed-session-key-too-long")
@@ -377,8 +393,47 @@ impl CallerError {
             Self::Refused(refusal) => refusal.sentence.clone(),
             Self::SecondStepRequired => message!(messages, "core-session-second-step-required"),
             Self::SessionEnded => message!(messages, "core-session-ended"),
+            Self::TokenExpired { name, at } => message!(
+                messages,
+                "token-expired",
+                name = Value::Text(name.clone()),
+                at = Value::Text(at.clone())
+            ),
+            Self::TokenRevoked { name } => {
+                message!(messages, "token-revoked", name = Value::Text(name.clone()))
+            }
+            Self::TokenHeld { name, reason } => token_held(name.as_deref(), reason),
+            Self::TokenWaiting { name, whom } => token_waiting(name, whom),
+            Self::TokenStopped { name, reason } => message!(
+                messages,
+                "token-stopped",
+                name = Value::Text(name.clone()),
+                reason = Value::Text(reason.clone())
+            ),
+            Self::TokensOff => message!(messages, "token-off"),
         }
     }
+}
+
+fn token_held(name: Option<&str>, reason: &Message) -> Message {
+    match name {
+        Some(name) => message!(
+            messages,
+            "token-held",
+            name = Value::Text(name.into()),
+            reason = Value::Message(reason.clone())
+        ),
+        None => reason.clone(),
+    }
+}
+
+fn token_waiting(name: &str, whom: &str) -> Message {
+    message!(
+        messages,
+        "token-waiting",
+        name = Value::Text(name.into()),
+        whom = Value::Text(whom.into())
+    )
 }
 
 /// The user-facing `cli_sign_in.ended` detail sentence.
@@ -636,6 +691,21 @@ mod verdict_not_me;
 mod stored_reason;
 pub use stored_reason::StoredReason;
 
+fn caller_header_message(header: &str, too_long: bool) -> Message {
+    if too_long {
+        message!(
+            messages,
+            "core-validation-failed-caller-header-too-long",
+            header = Value::Text(header.to_owned())
+        )
+    } else {
+        message!(
+            messages,
+            "core-validation-failed-caller-header-missing",
+            header = Value::Text(header.to_owned())
+        )
+    }
+}
 mod agent_org_join;
 pub use agent_org_join::*;
 

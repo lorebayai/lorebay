@@ -75,6 +75,10 @@
   overflow: clip;
 }
 
+.trail:has([data-workflow="history"]:not([data-phone])) {
+  max-block-size: calc(100dvh - 184px);
+}
+
 @container knowledge-page (width < 720px) {
   .page:not([data-phone]) .trail [data-column] {
     flex-basis: 224px;
@@ -90,6 +94,12 @@
   min-inline-size: 0;
   container: knowledge-pane / inline-size;
   transform-origin: calc(50% - 50% * var(--inline-direction-sign)) center;
+}
+
+.pane:has([data-workflow="history"]:not([data-phone])) {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
 }
 
 .page[data-phone] .trail {

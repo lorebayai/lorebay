@@ -1,11 +1,39 @@
 # Agents registry
 
-Every agent that joined an org, for the people who may disconnect any of
-them.
+The Agents side of Members, for people who manage the organization’s agents.
 
-Its states, in [the wireframes](wireframes.md):
+States in the [wireframes](wireframes.md).
 
 - [Agents registry](wireframes.md#agents-registry-1)
+- [Agents registry with organization controls](wireframes.md#agents-registry-with-organization-controls)
 - [Agents registry on a phone](wireframes.md#agents-registry-on-a-phone)
+- [Display open](wireframes.md#display-open)
+- [Display open on a phone](wireframes.md#display-open-on-a-phone)
+- [Filter open](wireframes.md#filter-open)
+- [Agents registry filters on a phone](wireframes.md#agents-registry-filters-on-a-phone)
+- [Agents registry narrowed on a phone](wireframes.md#agents-registry-narrowed-on-a-phone)
+- [Agent panel open](wireframes.md#agent-panel-open)
+- [Full registry](wireframes.md#full-registry)
+- [Full registry on a phone](wireframes.md#full-registry-on-a-phone)
 - [No agents yet](wireframes.md#no-agents-yet)
+- [No agents yet on a phone](wireframes.md#no-agents-yet-on-a-phone)
+- [One agent](wireframes.md#one-agent)
+- [Selection mode with no picks](wireframes.md#selection-mode-with-no-picks)
+- [Selected agents on a phone](wireframes.md#selected-agents-on-a-phone)
 - [Disconnect selected agents](wireframes.md#disconnect-selected-agents)
+- [Disconnect selected agents on a phone](wireframes.md#disconnect-selected-agents-on-a-phone)
+- [Confirm disconnection of the selected agents](wireframes.md#confirm-disconnection-of-the-selected-agents)
+- [Disconnect preview refused](wireframes.md#disconnect-preview-refused)
+- [Registry stop prompt copy refused](wireframes.md#registry-stop-prompt-copy-refused)
+- [Failed and blocked agents](wireframes.md#failed-and-blocked-agents)
+- [Failed and blocked agents on a phone](wireframes.md#failed-and-blocked-agents-on-a-phone)
+- [Agents registry with long names and many spaces](wireframes.md#agents-registry-with-long-names-and-many-spaces)
+- [Long names on a phone](wireframes.md#long-names-on-a-phone)
+- [Large text on a phone](wireframes.md#large-text-on-a-phone)
+- [Ten selected agents](wireframes.md#ten-selected-agents)
+- [No matching agents](wireframes.md#no-matching-agents)
+- [Agents registry loading](wireframes.md#agents-registry-loading)
+- [Agents registry couldn’t load](wireframes.md#agents-registry-couldnt-load)
+- [Agents registry offline](wireframes.md#agents-registry-offline)
+- [Agents registry with more agents](wireframes.md#agents-registry-with-more-agents)
+- [Agents registry’s next page failed](wireframes.md#agents-registrys-next-page-failed)

@@ -234,8 +234,14 @@ impl Marker<'_> {
         progress: &mut Progress,
     ) -> Result<bool, FeedError> {
         if let Some(position) = position {
-            if let Some(batch) =
-                next_part(write.transaction(), position, self.tenant, self.person).await?
+            if let Some(batch) = next_part(
+                write.transaction(),
+                position,
+                self.tenant,
+                self.person,
+                self.caller.token_space(),
+            )
+            .await?
             {
                 if let Some(part) = self
                     .sealed_part(write, (mark, sealed), batch.space, &batch.changes)

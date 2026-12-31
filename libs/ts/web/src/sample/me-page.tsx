@@ -1,5 +1,6 @@
 import { useLocale } from "#translator";
 import { useMedia } from "@lorebay/ui/goal-live-road";
+import { routePath } from "../routes";
 import { settingsCompactViewport } from "../shell/settings-frame";
 import { profileInitial } from "../views/account/accounts/profile/model";
 import { digestTime } from "../views/catch-up/notifications/notification-settings/model";
@@ -31,10 +32,10 @@ import { activeWork } from "./people";
 import { sampleBases } from "./ways-in";
 import {
   changedEmail,
+  deletionRefusalSample,
   deletionSample,
   offeredZone,
   onlyOwnerOf,
-  onlyOwnerOrgs,
   ownerProfile,
   pendingEmail,
   profileAccount,
@@ -555,7 +556,14 @@ export function ProfileStory({
       />
     );
   if (scenario === "email-link" || scenario === "email-other-link") {
-    if (firstEmailConfirmed) return <EmailChangeConfirmedView />;
+    if (firstEmailConfirmed)
+      return (
+        <EmailChangeConfirmedView
+          confirmBoth
+          continueHref={routePath("settings_profile")}
+          signedIn
+        />
+      );
     return (
       <ConfirmEmailLinkView
         kind="email_change"
@@ -645,11 +653,11 @@ export function ProfileStory({
             downloadRefusal={downloadRefusal}
             deletionRefusal={
               scenario === "only-owner"
-                ? "The server’s rule holds back account deletion."
+                ? deletionRefusalSample.sentence
                 : undefined
             }
             deletionRefusalOrgs={
-              scenario === "only-owner" ? onlyOwnerOrgs : undefined
+              scenario === "only-owner" ? deletionRefusalSample.orgs : undefined
             }
             deletion={deletion}
             deleting={deleting}

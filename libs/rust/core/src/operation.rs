@@ -1,3 +1,4 @@
+use crate::token_policy;
 use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -28,7 +29,7 @@ use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
 
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{OnceCell, Semaphore};
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
@@ -181,6 +182,8 @@ pub struct PersonSignInLookup {
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
     #[builder(default = None)]
+    pub token: Option<TokenIdentity>,
+    #[builder(default = None)]
     pub sign_in_device: Option<String>,
     #[builder(default = None)]
     pub account_id: Option<String>,
@@ -199,6 +202,22 @@ pub struct Caller {
     pub channel: Option<crate::ActorChannel>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TokenIdentity {
+    pub id: String,
+    pub name: String,
+    pub space: Option<Uuid>,
+    pub can: TokenGrant,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TokenGrant {
+    Read,
+    ReadWrite,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize, utoipa::ToSchema)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentIdentity {
@@ -207,6 +226,10 @@ pub struct AgentIdentity {
 }
 
 impl Caller {
+    pub fn token_space(&self) -> Option<Uuid> {
+        self.token.as_ref().and_then(|token| token.space)
+    }
+
     pub fn person_id(&self) -> &str {
         &self.person_id
     }
@@ -1604,7 +1627,12 @@ impl LibraryState {
             new_agent: false,
             host_kind: None,
         };
-        if allowed(self.caller_policy.allow(transaction, &call).await?).is_err() {
+        if allowed(
+            self.caller_policy.allow(transaction, &call).await?,
+            sponsor.token.as_ref(),
+        )
+        .is_err()
+        {
             return Ok(false);
         }
         let ask = WriteAsk {
@@ -1630,6 +1658,7 @@ impl LibraryState {
     ) -> InterfaceResult<Result<(), CallerError>> {
         Ok(allowed(
             self.caller_policy.allow_account(transaction, call).await?,
+            None,
         ))
     }
 
@@ -1654,7 +1683,10 @@ impl LibraryState {
             space_id: None,
             subject: Some(WriteSubject::Account(account_id)),
         };
-        Ok(allowed(self.entitlements.allow(transaction, &ask).await?))
+        Ok(allowed(
+            self.entitlements.allow(transaction, &ask).await?,
+            None,
+        ))
     }
 
     pub(crate) async fn allow_call(
@@ -1731,7 +1763,13 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         call: &CallContext<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
-        Ok(allowed(self.caller_policy.allow(transaction, call).await?))
+        if let Some(refusal) = token_policy::single(transaction, call).await? {
+            return Ok(Err(CallerError::Refused(refusal)));
+        }
+        Ok(allowed(
+            self.caller_policy.allow(transaction, call).await?,
+            call.caller.token.as_ref(),
+        ))
     }
 
     pub(crate) async fn allow_caller_policy_batch(
@@ -1739,7 +1777,7 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         calls: &[CallContext<'_>],
     ) -> InterfaceResult<Vec<Allowance>> {
-        let answers = self.caller_policy.allow_batch(transaction, calls).await?;
+        let answers = token_policy::batch(self.caller_policy.as_ref(), transaction, calls).await?;
         anyhow::ensure!(
             answers.len() == calls.len(),
             "Unexpected caller policy batch size"
@@ -1752,7 +1790,7 @@ impl LibraryState {
         &self.events
     }
 
-    pub(crate) fn caller_policy(&self) -> &dyn CallerPolicy {
+    pub fn caller_policy(&self) -> &dyn CallerPolicy {
         self.caller_policy.as_ref()
     }
 }
@@ -1865,6 +1903,8 @@ pub struct MembershipPosition<'a> {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct MembershipPage<'a> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub person_id: &'a str,
     pub tenant_id: &'a str,
     /// Memberships after this one, ordered by `fold_letters` of the space name (byte order), then
@@ -2242,6 +2282,44 @@ impl<'a> Write<'a> {
     ) -> InterfaceResult<Result<(), CallerError>> {
         self.begin_operation_on(caller, operation, target, None)
             .await
+    }
+
+    /// Authorizes token creation while preserving a Host's approval request.
+    pub async fn begin_token_creation(&mut self, caller: &Caller) -> InterfaceResult<Allowance> {
+        anyhow::ensure!(
+            self.operations == 0 && self.caller_policy_asked.is_none(),
+            "Token creation must begin before other operations"
+        );
+        let call = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Write(WriteOperation::CreateToken))
+            .target(CallTarget::None)
+            .build();
+        if let Some(refusal) = token_policy::single(self.transaction, &call).await? {
+            return Ok(Allowance::Refused(refusal));
+        }
+        let allowance = self
+            .state
+            .caller_policy
+            .allow(self.transaction, &call)
+            .await?;
+        if matches!(allowance, Allowance::Allowed | Allowance::Hold(_)) {
+            self.caller_policy_asked = Some(AskedCall {
+                caller: caller.clone(),
+                operation: WriteOperation::CreateToken,
+                person_add: None,
+            });
+            if let Err(error) = self
+                .begin_operation(caller, WriteOperation::CreateToken, CallTarget::None)
+                .await?
+            {
+                return match error {
+                    CallerError::Refused(refusal) => Ok(Allowance::Refused(refusal)),
+                    error => Err(error.into()),
+                };
+            }
+        }
+        Ok(allowance)
     }
 
     /// Authorizes a display write against the space held by the mark's transaction.
@@ -2822,7 +2900,10 @@ impl<'a> Write<'a> {
             space_id,
             subject,
         };
-        Ok(allowed(entitlements.allow(self.transaction, &ask).await?))
+        Ok(allowed(
+            entitlements.allow(self.transaction, &ask).await?,
+            caller.token.as_ref(),
+        ))
     }
 
     pub(crate) async fn preview_server_write(
@@ -2844,7 +2925,10 @@ impl<'a> Write<'a> {
         {
             return Ok(Ok(()));
         }
-        Ok(allowed(entitlements.allow(self.transaction, ask).await?))
+        Ok(allowed(
+            entitlements.allow(self.transaction, ask).await?,
+            ask.caller.and_then(|caller| caller.token.as_ref()),
+        ))
     }
 
     /// Begins a write no caller makes, such as the users file's or a cleanup's; it asks nothing.
@@ -3069,6 +3153,11 @@ impl<'a> Write<'a> {
         {
             Allowance::Allowed => Ok(()),
             Allowance::Refused(refusal) => Err(CallerError::Refused(refusal).into()),
+            Allowance::TokenHeld(reason) => Err(CallerError::TokenHeld {
+                name: caller.token.as_ref().map(|token| token.name.clone()),
+                reason,
+            }
+            .into()),
             // The create opens no request, so the Host's line, which names a wait, would mislead.
             Allowance::Hold(_) => Err(SpaceAccessError::AgentJoinWaiting {
                 detail: created_join_waiting(self.transaction(), caller).await?,
@@ -3564,6 +3653,7 @@ impl<'a> Write<'a> {
                     },
                 )
                 .await?,
+            caller.token.as_ref(),
         ))
     }
 
@@ -3897,6 +3987,7 @@ pub enum WriteOperation {
     CreateStepUp,
     CreateTask,
     CreateTenant,
+    CreateToken,
     DeclineAgent,
     DeclineGoal,
     DeclinePersonalContextProposal,
@@ -3985,6 +4076,7 @@ pub enum WriteOperation {
     RevisePersonRequest,
     RevisePlan,
     RevokeExports,
+    RevokeToken,
     RollBackKnowledgeEntry,
     RotateJoinCode,
     RuleKnowledge,
@@ -4121,11 +4213,15 @@ enum WriteProgress {
     Pending,
 }
 
-fn allowed(allowance: Allowance) -> Result<(), CallerError> {
+fn allowed(allowance: Allowance, token: Option<&crate::TokenIdentity>) -> Result<(), CallerError> {
     match allowance {
         Allowance::Allowed => Ok(()),
         Allowance::Hold(_) => Err(CallerError::AgentRequired),
         Allowance::Refused(refusal) => Err(CallerError::Refused(refusal)),
+        Allowance::TokenHeld(reason) => Err(CallerError::TokenHeld {
+            name: token.map(|token| token.name.clone()),
+            reason,
+        }),
     }
 }
 

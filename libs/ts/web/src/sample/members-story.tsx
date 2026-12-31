@@ -1015,7 +1015,6 @@ function MembersScenario({
           <SpaceLedger
             title="Your spaces"
             spaces={directory ? [directorySpace] : []}
-            portfolio={directory ? [directorySpace] : []}
             controls={
               directoryReceipt &&
               !directorySpace.archived && (

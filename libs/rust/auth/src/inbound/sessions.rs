@@ -1,3 +1,5 @@
+use crate::domain::personal_token_lifecycle;
+use crate::repository::personal_token::PersonalTokenRepository;
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
@@ -18,6 +20,7 @@ use super::{AccountInbound, InboundError};
 use crate::domain::account::account_scoped_record;
 use crate::domain::account_deletion::{refuse_deleted_account, refuse_inactive_account};
 use crate::domain::device_sign_in::delete_approved_device_requests;
+use crate::domain::person_sign_in::cli_sign_in_is_live;
 use crate::domain::session::{SessionError, session_idle_cutoff};
 use crate::domain::session_end::sign_out_metadata;
 use crate::domain::tenant_deletion::end_person_sign_ins;
@@ -56,7 +59,6 @@ pub struct EndedSessions {
     /// Browser sessions that were still live when ended.
     pub browsers: u64,
     pub cli_sign_ins: u64,
-    /// Always zero while the server issues no personal tokens.
     pub tokens: u64,
 }
 
@@ -73,6 +75,7 @@ pub(crate) struct SessionEndInput {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SessionEndDetail {
+    pub token_ids: Vec<Uuid>,
     pub sessions: Vec<Uuid>,
     pub live_sessions: Vec<Uuid>,
     pub cli_sign_in_ids: Vec<Uuid>,
@@ -82,6 +85,9 @@ impl SessionEndDetail {
     /// The kinds of credential the change ended, as an account event lists them.
     pub(crate) fn ended_kinds(&self) -> Vec<&'static str> {
         let mut ended = Vec::new();
+        if !self.token_ids.is_empty() {
+            ended.push("tokens");
+        }
         if !self.live_sessions.is_empty() {
             ended.push("browsers");
         }
@@ -216,28 +222,29 @@ impl AccountInbound {
             .cutoff
             .filter(|_| !matches!(input.reason, SessionsEnd::SecondStepSetUp))
             .map(|cutoff| cutoff.fixed_offset());
-        let (method, end_reason) = input.reason.session_filter();
-        let end = EndOthers::builder()
-            .account(account_id)
-            .except(input.except)
-            .method(method)
-            .lorebay_issued(matches!(input.reason, SessionsEnd::PasskeyRemoved))
-            .signed_in_before(before)
-            .ended_at(now.fixed_offset())
-            .reason(end_reason)
-            .build();
-        let ended = SessionRepository::builder()
-            .connection(transaction)
-            .build()
-            .end_others(&end)
-            .await?;
+        let ended = end_other_browsers(transaction, &input, before, now).await?;
         let since = session_idle_cutoff(now.timestamp_millis(), self.state.settings.browser_idle)?;
         let live_sessions = ended
             .iter()
             .filter(|(_, last_used)| *last_used > since)
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
-        if input.call.is_some() && live_sessions.is_empty() {
+        let cli = if let Some(reason) = input.reason.cli_end_reason() {
+            let rows = PersonSignInRepository::builder()
+                .connection(transaction)
+                .build()
+                .lock_by_account_for_no_key_update(account_id, before)
+                .await?;
+            Some((reason, rows))
+        } else {
+            None
+        };
+        let has_live_cli = cli.as_ref().is_some_and(|(_, rows)| {
+            rows.iter().any(|row| {
+                cli_sign_in_is_live(row, now.timestamp_millis(), self.state.settings.cli_idle)
+            })
+        });
+        if input.call.is_some() && live_sessions.is_empty() && !has_live_cli {
             return Err(SessionError::OnlyBrowser);
         }
         let sessions = ended.iter().map(|(id, _)| *id).collect::<Vec<_>>();
@@ -248,28 +255,83 @@ impl AccountInbound {
             history.delete_by_sessions(batch).await?;
         }
 
-        let reason = input.reason;
-        let cli_sign_in_ids =
-            end_cli_sessions(transaction, account, now, reason.cli_end_reason(), before).await?;
+        let cli = cli.map(|(reason, rows)| (reason, rows.into_iter().map(|row| row.id).collect()));
+        let cli_sign_in_ids = end_cli_sessions(transaction, account, now, cli, before).await?;
 
+        let token_ids = self
+            .end_personal_tokens(transaction, account_id, (now, before), &input.reason)
+            .await?;
         let detail = SessionEndDetail {
+            token_ids,
             sessions,
             live_sessions,
             cli_sign_in_ids,
         };
-        if let Some(mut event) = reason.into_event(account_id, now, &detail) {
-            if let Some(session_id) = input.except.filter(|_| input.call.is_some()) {
-                event.metadata = sign_out_metadata(
+        self.record_end_event(
+            transaction,
+            (account_id, now),
+            (input.reason, input.except, input.call.is_some()),
+            &detail,
+        )
+        .await?;
+        Ok(detail)
+    }
+
+    async fn end_personal_tokens(
+        &self,
+        transaction: &DatabaseTransaction,
+        account_id: Uuid,
+        (now, before): (DateTime<Utc>, Option<DateTime<FixedOffset>>),
+        reason: &SessionsEnd,
+    ) -> Result<Vec<Uuid>, SessionError> {
+        Ok(if reason.cli_end_reason().is_some() {
+            let repo = PersonalTokenRepository::builder()
+                .connection(transaction)
+                .build();
+            let rows = repo.lock_account(account_id).await?;
+            let rows: Vec<_> = rows
+                .into_iter()
+                .filter(|row| {
+                    row.ended_at.is_none()
+                        && row.expires_at > now.fixed_offset()
+                        && before.is_none_or(|cutoff| row.created_at < cutoff)
+                })
+                .collect();
+            let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+            if matches!(reason, SessionsEnd::SetupLinkReset) {
+                personal_token_lifecycle::stop(
+                    self.state.library.events(),
                     transaction,
-                    account_id,
-                    session_id,
-                    !detail.cli_sign_in_ids.is_empty(),
+                    rows,
+                    ("server_rule", "your sign-in was reset", "server_rule"),
+                    now.timestamp_millis(),
                 )
                 .await?;
+            } else {
+                repo.end(&ids, now.fixed_offset(), "revoked", None).await?;
+            }
+            ids
+        } else {
+            Vec::new()
+        })
+    }
+
+    async fn record_end_event(
+        &self,
+        transaction: &DatabaseTransaction,
+        (account_id, now): (Uuid, DateTime<Utc>),
+        (reason, except, called): (SessionsEnd, Option<Uuid>, bool),
+        detail: &SessionEndDetail,
+    ) -> Result<(), SessionError> {
+        if let Some(mut event) = reason.into_event(account_id, now, detail) {
+            if let Some(session_id) = except.filter(|_| called) {
+                event.metadata =
+                    sign_out_metadata(transaction, account_id, session_id, &detail.ended_kinds())
+                        .await?;
             }
             append_account_event(&self.state.library, transaction, event).await?;
         }
-        Ok(detail)
+        Ok(())
     }
 
     async fn lock_session_account(
@@ -328,6 +390,8 @@ impl SessionEndDetail {
             .chain(idle)
             .chain([Uuid::nil()])
             .chain(self.cli_sign_in_ids)
+            .chain([Uuid::nil()])
+            .chain(self.token_ids)
             .collect::<Vec<_>>();
         RecordedOutcome::builder()
             .status(200_u16)
@@ -443,21 +507,44 @@ fn ended_sessions(outcome: &RecordedOutcome) -> anyhow::Result<EndedSessions> {
         .sessions(sessions)
         .browsers(live.len() as u64)
         .cli_sign_ins(cli.len() as u64)
-        .tokens(0_u64)
+        .tokens(parts.next().map_or(0, |ids| ids.len() as u64))
         .build())
+}
+
+async fn end_other_browsers(
+    transaction: &DatabaseTransaction,
+    input: &SessionEndInput,
+    before: Option<DateTime<FixedOffset>>,
+    now: DateTime<Utc>,
+) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, SessionError> {
+    let (method, reason) = input.reason.session_filter();
+    let end = EndOthers::builder()
+        .account(input.account_id)
+        .except(input.except)
+        .method(method)
+        .lorebay_issued(matches!(input.reason, SessionsEnd::PasskeyRemoved))
+        .signed_in_before(before)
+        .ended_at(now.fixed_offset())
+        .reason(reason)
+        .build();
+    Ok(SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .end_others(&end)
+        .await?)
 }
 
 async fn end_cli_sessions(
     transaction: &DatabaseTransaction,
     account: account::Model,
     now: DateTime<Utc>,
-    cli_reason: Option<CliSignInEndReason>,
+    cli: Option<(CliSignInEndReason, Vec<Uuid>)>,
     before: Option<DateTime<FixedOffset>>,
 ) -> Result<Vec<Uuid>, SessionError> {
     let accounts = AccountRepository::builder().connection(transaction).build();
     let account_id = account.id;
     let signed_out = before.unwrap_or_else(|| now.fixed_offset());
-    let Some(cli_reason) = cli_reason else {
+    let Some((cli_reason, ids)) = cli else {
         return Ok(Vec::new());
     };
     if account
@@ -468,11 +555,6 @@ async fn end_cli_sessions(
         update.signed_out_before = Set(Some(signed_out));
         accounts.update(update).await?;
     }
-    let ids = PersonSignInRepository::builder()
-        .connection(transaction)
-        .build()
-        .lock_by_account_for_no_key_update(account_id, before)
-        .await?;
     delete_approved_device_requests(transaction, account_id, before).await?;
     Ok(end_person_sign_ins(transaction, &ids, now.timestamp_millis(), cli_reason).await?)
 }

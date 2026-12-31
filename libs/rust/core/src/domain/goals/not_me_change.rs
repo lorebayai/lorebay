@@ -205,7 +205,10 @@ async fn open_reversing(
         .map_err(anyhow::Error::from)?;
     let mut reversing = current.clone();
     super::reversing::reverse(&mut reversing, &before, &approved)?;
-    if super::difference::lines(&current, &reversing).is_empty() {
+    if super::difference::named_lines(write.transaction(), &caller.tenant_id, &current, &reversing)
+        .await?
+        .is_empty()
+    {
         return Ok(());
     }
     let person = crate::people_names(

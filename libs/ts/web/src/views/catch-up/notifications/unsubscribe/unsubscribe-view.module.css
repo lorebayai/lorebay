@@ -1,3 +1,13 @@
+@container (inline-size < 45rem) {
+  .confirm :global([data-slot="focused-page-actions"]) {
+    --focused-page-compact: 1;
+  }
+
+  .confirm :global([data-slot="focused-page-actions"][data-layout="row"]) {
+    flex-direction: column-reverse;
+  }
+}
+
 .settings {
   text-align: center;
 

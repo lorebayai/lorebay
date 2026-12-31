@@ -6,6 +6,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::change::{goal_key, text_words};
+use super::check_state::{absent_deciders, deciding};
 use super::{
     Goal, GoalError, GoalGateApproval, GoalRequest, GoalWaiting, confirmation, health, words,
 };
@@ -19,7 +20,7 @@ use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::task_leases;
 use crate::entity::{space_goal, space_person_request};
 use crate::repository::{
-    GoalRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository, TaskRepository,
+    GoalRepository, GoalTermsRepository, PersonRequestRepository, TaskRepository,
 };
 use crate::{AskApproval, Caller, PersonRequestError, StoredReason, Write, messages};
 use crate::{LibraryState, PersonRequestStatus, RequestRead, ServerWordsInput};
@@ -113,20 +114,8 @@ pub(in crate::domain) async fn gate_recipient(
 ) -> Result<Uuid, PersonRequestError> {
     let person: Uuid =
         serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
-    let members = MemberRepository::builder()
-        .connection(tx)
-        .build()
-        .active_in_space(&goal.tenant_id.to_string(), &goal.space_id.to_string())
-        .await?;
-    Ok(
-        if members.iter().any(|member| {
-            member.account_id == person && member.agent_id.is_none() && member.role != "viewer"
-        }) {
-            person
-        } else {
-            goal.owner_person_id
-        },
-    )
+    let absent = absent_deciders(tx, goal.space_id, &[person]).await?;
+    Ok(deciding(person, goal.owner_person_id, &absent))
 }
 
 pub(super) async fn stale_gate_approvals(

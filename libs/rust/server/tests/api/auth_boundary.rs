@@ -15,9 +15,9 @@ use lorebay_auth::{
     WEB_API_SURFACE, caller_resolver, delete_account, token_verifier,
 };
 use lorebay_core::{
-    Caller, NewSpace, OperationWriteRecord, PersonDetails, RecordRef, Refs, SpaceRole,
-    TenantDetails, TenantError, TenantKind, TenantSlug, WriteOperation, WriteScope, add_person,
-    change_tenant, create_space_as_owner, delete_tenant, people_in_tenant, read_role,
+    AllowAll, Caller, CallerPolicy, NewSpace, OperationWriteRecord, PersonDetails, RecordRef, Refs,
+    SpaceRole, TenantDetails, TenantError, TenantKind, TenantSlug, WriteOperation, WriteScope,
+    add_person, change_tenant, create_space_as_owner, delete_tenant, people_in_tenant, read_role,
     resolve_space,
 };
 use lorebay_database::DatabaseOptions;
@@ -92,6 +92,8 @@ async fn person_bearer_resolves_bound_tenant_when_org_handle_is_unset() {
         parts.insert(auth.database.connection().clone());
         parts.insert(auth.clock.clone());
         parts.insert(auth.agent_timers.clone());
+        parts.insert(auth.library.settings().released.clone());
+        parts.insert(Arc::new(AllowAll) as Arc<dyn CallerPolicy>);
         parts.insert(auth.settings.clone());
         parts.insert(auth.bases.clone());
         let org_tenant = OrgTenant::default();
@@ -374,6 +376,7 @@ async fn sync_people_forwards_add_remove_and_restore_records_with_original_effec
         transaction.commit().await?;
         assert_resolved_people(&fixture, (&auth, &source_parts), &token, &alice.id, None).await?;
         let caller = Caller {
+            token: None,
             sign_in_device: None,
             account_id: None,
             person_id: alice.id.clone(),
@@ -1521,6 +1524,8 @@ pub(super) fn verifier_for(auth: &AuthState) -> Result<Arc<dyn TokenVerifier>> {
     parts.insert(auth.identity.clone());
     parts.insert(auth.clock.clone());
     parts.insert(auth.agent_timers.clone());
+    parts.insert(auth.library.settings().released.clone());
+    parts.insert(Arc::new(AllowAll) as Arc<dyn CallerPolicy>);
     token_verifier(&parts)
 }
 
@@ -1550,6 +1555,8 @@ pub(super) async fn caller_parts(
     parts.insert(auth.database.connection().clone());
     parts.insert(auth.clock.clone());
     parts.insert(auth.agent_timers.clone());
+    parts.insert(auth.library.settings().released.clone());
+    parts.insert(Arc::new(AllowAll) as Arc<dyn CallerPolicy>);
     parts.insert(auth.settings.clone());
     parts.insert(auth.bases.clone());
     parts.insert(Arc::new(

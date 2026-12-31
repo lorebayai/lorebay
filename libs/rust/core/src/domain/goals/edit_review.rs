@@ -226,7 +226,7 @@ pub(super) async fn review_edits(
     let (difference, effects, requires_step_up) = if let Some(base) = base.as_ref() {
         let before = Box::pin(super::read::render(context, goal.clone(), space, None)).await?;
         (
-            super::difference::lines(base, &edited),
+            super::difference::named_lines(tx, &context.2.tenant_id, base, &edited).await?,
             super::change_proposal::effects(&before, &preview),
             super::difference::reworded(base, &edited),
         )

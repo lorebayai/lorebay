@@ -79,6 +79,7 @@ export type DeletionRefusalOrg = {
   id: string;
   slug: string;
   name: string;
+  only_member?: boolean;
 };
 
 export type DeletionRequestGroup = {
