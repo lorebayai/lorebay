@@ -307,10 +307,8 @@ pub async fn deliver_session(
     request: DeliveryRequest,
 ) -> Result<Option<SessionDelivery>, DeliveryError> {
     validate_agent_session_key(request.session.as_deref())?;
-    let Some(sign_in_id) = caller.agent_sign_in_id.as_deref() else {
-        return Ok(None);
-    };
-    let Some(agent) = caller.agent.clone() else {
+    let (Some(sign_in_id), Some(agent)) = (caller.agent_sign_in_id.as_deref(), &caller.agent)
+    else {
         return Ok(None);
     };
     let mut selected_caller = caller.clone();
@@ -322,10 +320,13 @@ pub async fn deliver_session(
         agent: parse_id(&agent.id)?,
     };
     let tagged_key = tagged_session_key(request.session.as_deref(), sign_in_id);
-    let locale = state.person_locale(caller).await?;
+    let locale = match request.mode {
+        DeliveryMode::Direct => Some(state.person_locale(caller).await?),
+        DeliveryMode::Ordinary => None,
+    };
     let keys = (&request, ids, tagged_key.as_str(), locale);
-    let snapshot = read_delivery_snapshot(state, &selected_caller, target, keys).await?;
-    let Some(snapshot) = snapshot else {
+    let Some(snapshot) = read_delivery_snapshot(state, &selected_caller, target, keys).await?
+    else {
         return Ok(None);
     };
     let mut delivery = match snapshot {
@@ -342,6 +343,11 @@ pub async fn deliver_session(
             delivery
         }
         SnapshotOutcome::NeedsWrite(plan) => {
+            let locale = match locale {
+                Some(locale) => locale,
+                None => state.person_locale(caller).await?,
+            };
+            let keys = (&request, ids, tagged_key.as_str(), locale);
             run_delivery_write(state, &selected_caller, keys, plan).await?
         }
     };
@@ -550,7 +556,7 @@ async fn read_delivery_snapshot(
     state: &LibraryState,
     caller: &Caller,
     target: CallTarget<'_>,
-    (request, ids, tagged_key, locale): (&DeliveryRequest, DeliveryIds, &str, Locale),
+    (request, ids, tagged_key, locale): (&DeliveryRequest, DeliveryIds, &str, Option<Locale>),
 ) -> Result<Option<SnapshotOutcome>, DeliveryError> {
     state
         .run_server_read(async |handle| {
@@ -574,9 +580,9 @@ async fn read_delivery_snapshot(
             let Some(snapshot_admission) =
                 snapshot_missing_delivery(tx, (ids, tagged_key), space_uuid).await?
             else {
-                if request.mode == DeliveryMode::Ordinary {
+                let Some(locale) = locale else {
                     return Ok(Some(SnapshotOutcome::FastPath(None)));
-                }
+                };
                 let start = build_fast_path_start(
                     state,
                     handle,

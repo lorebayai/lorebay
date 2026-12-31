@@ -4,10 +4,11 @@ use axum::Router;
 use axum::routing::get;
 use lorebay_core::{PersonWordPlace, ServerWords};
 use lorebay_http::ProblemResponse;
-use lorebay_messages::{HostCatalogs, message};
+use lorebay_messages::{HostCatalogs, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, Problem};
 use lorebay_server::{HostRoute, Listener, Server, ServerError};
 use serde_json::{Value, json};
+use uuid::Uuid;
 
 use crate::helpers::{
     Fixture, ListenerAddresses, browser_session, join_space_agent, json_call, mcp_tool_call,
@@ -139,7 +140,7 @@ const SPACES: &str = "/v1/namespaces/team/spaces";
 
 #[tokio::test]
 async fn get_space_join_prompt_follows_accept_language() {
-    let mut fixture = language_fixture(&["alice"]).await;
+    let fixture = language_fixture(&["alice"]).await;
     let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
     let alice = browser_session(internal, "alice").await;
     create_ops(internal, &alice).await;
@@ -154,12 +155,12 @@ async fn get_space_join_prompt_follows_accept_language() {
 
 #[tokio::test]
 async fn get_account_join_prompt_localizes_host_goal_for_person() {
-    let mut fixture = language_fixture(&["alice"]).await;
+    let fixture = language_fixture(&["alice"]).await;
     let words = ServerWords::default().entry_message(PersonWordPlace::AccountJoinPrompt, |input| {
         Some(message!(
             messages,
             "ref-join-prompt",
-            namespace = lorebay_messages::Value::Text(input.namespace_id.clone())
+            namespace = MessageValue::Text(input.namespace_id.clone())
         ))
     });
     let builder = users_file_builder(fixture.config.clone())
@@ -187,7 +188,7 @@ async fn get_account_join_prompt_localizes_host_goal_for_person() {
 
 #[tokio::test]
 async fn disconnect_agent_words_sponsor_refusal_in_request_language() {
-    let mut fixture = language_fixture(&["alice", "bob"]).await;
+    let fixture = language_fixture(&["alice", "bob"]).await;
     let (serving, (_, internal, _)) = serve(users_file_builder(fixture.config.clone())).await;
     let bob = browser_session(internal, "bob").await;
     let response = mounted_request(
@@ -211,7 +212,7 @@ async fn disconnect_agent_words_sponsor_refusal_in_request_language() {
 
 #[tokio::test]
 async fn get_session_start_names_person_language() {
-    let mut fixture = language_fixture(&["alice"]).await;
+    let fixture = language_fixture(&["alice"]).await;
     let (serving, addresses) = serve(users_file_builder(fixture.config.clone())).await;
     let (public, agent, space) = agent_of_fixture_language(addresses).await;
     let start = mcp_result(
@@ -234,7 +235,7 @@ async fn get_session_start_names_person_language() {
 
 #[tokio::test]
 async fn get_personal_context_returns_disclosure_in_person_language() {
-    let mut fixture = language_fixture(&["alice"]).await;
+    let fixture = language_fixture(&["alice"]).await;
     let (serving, addresses) = serve(users_file_builder(fixture.config.clone())).await;
     let (public, agent, space) = agent_of_fixture_language(addresses).await;
     let result = mcp_result(
@@ -252,14 +253,14 @@ async fn get_personal_context_returns_disclosure_in_person_language() {
 
 #[tokio::test]
 async fn mcp_tool_refusal_stays_english_when_person_prefers_qaa() {
-    let mut fixture = language_fixture(&["alice"]).await;
+    let fixture = language_fixture(&["alice"]).await;
     let (serving, addresses) = serve(users_file_builder(fixture.config.clone())).await;
     let (public, agent, _) = agent_of_fixture_language(addresses).await;
     let result = mcp_result(
         public,
         &agent,
         "get_personal_context",
-        json!({"space_id":uuid::Uuid::now_v7()}),
+        json!({"space_id":Uuid::now_v7()}),
     )
     .await;
     assert_eq!(result["isError"], true, "{result}");
