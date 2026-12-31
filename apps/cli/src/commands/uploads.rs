@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use typed_builder::TypedBuilder;
 
+use crate::args::OutputMode;
 use crate::constants::CLI_USAGE;
 use crate::error::{Failure, Result};
 
@@ -51,4 +52,24 @@ pub(super) fn read_inline_upload(path: &Path) -> Result<InlineUpload> {
         "encoding": "base64",
     });
     Ok(InlineUpload::builder().digest(digest).body(body).build())
+}
+
+/// The server's inline limit may be below this client's.
+pub(super) fn inline_refusal(error: Failure, mode: OutputMode) -> Failure {
+    let body = error.body();
+    let too_large = body["status"] == 413
+        || body["status"] == 422
+            && body["errors"].as_array().is_some_and(|fields| {
+                fields.iter().any(|field| {
+                    matches!(field["field"].as_str(), Some("content" | "file.content"))
+                        && field["code"] == "too_large"
+                })
+            });
+    if matches!(mode, OutputMode::Json) || !too_large {
+        return error;
+    }
+    Failure::local(
+        CLI_USAGE,
+        "The file exceeds this server's inline upload limit; attach it via the streamed API.",
+    )
 }

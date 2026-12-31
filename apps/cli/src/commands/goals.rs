@@ -1547,19 +1547,9 @@ async fn check_with_file(
     let result = async {
         let target = resolve_check_target(&http, space, store, &write, (goal, check)).await?;
         let path = target.path.as_deref().ok_or_else(invalid_response)?;
-        match http
-            .authorized_write(&space.session, (Method::POST, path), &request, &write)
+        http.authorized_write(&space.session, (Method::POST, path), &request, &write)
             .await
-        {
-            Ok(body) => Ok(body),
-            Err(error) if !matches!(mode, OutputMode::Json) && is_inline_too_large(&error) => {
-                Err(Failure::local(
-                    CLI_USAGE,
-                    "The file exceeds this server's inline upload limit; attach it via the streamed API.",
-                ))
-            }
-            Err(error) => Err(error),
-        }
+            .map_err(|error| super::uploads::inline_refusal(error, mode))
     }
     .await;
     write
@@ -1615,19 +1605,6 @@ async fn resolve_check_target(
             WriteTarget::builder().id(uuid).path(Some(path)).build(),
         )
         .await
-}
-
-fn is_inline_too_large(error: &Failure) -> bool {
-    let body = error.body();
-    if body["status"] == 413 {
-        return true;
-    }
-    body["status"] == 422
-        && body["errors"].as_array().is_some_and(|fields| {
-            fields
-                .iter()
-                .any(|field| field["field"] == "file.content" && field["code"] == "too_large")
-        })
 }
 
 async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
