@@ -356,6 +356,7 @@ async fn apply_rebuilt(
     let shows_task = query.chapter.is_some() || query.part == 1;
     if (shows_task && changes.task_changed)
         || (changes.task_waiting_changed && !loaded.suggestions.is_empty())
+        || suggestion_anchor_changed(&loaded.suggestions, changes)
     {
         return Err(reset_revision());
     }
@@ -405,6 +406,28 @@ async fn apply_rebuilt(
         );
     }
     Ok(task_state)
+}
+
+fn suggestion_anchor_changed(suggestions: &[OutlineSuggestion], changes: &RebuiltChanges) -> bool {
+    suggestions.iter().any(|s| {
+        let Some(suggestion) = s.item.full() else {
+            return false;
+        };
+        suggestion
+            .on
+            .iter()
+            .any(|anchor| match anchor.kind.as_str() {
+                "file" => anchor.record.parse::<Uuid>().is_ok_and(|id| {
+                    changes.dropped_files.contains(&id)
+                        || changes
+                            .dropped_file_versions
+                            .iter()
+                            .any(|(fid, _)| *fid == id)
+                }),
+                "decision" | "verified_item" => changes.task_changed,
+                _ => false,
+            })
+    })
 }
 
 fn drop_new_records(

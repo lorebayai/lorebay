@@ -5,8 +5,8 @@ use chrono::DateTime;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AddressSuggestionInput, AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask,
-    LibraryState, MEMBER_ADDED, NewCheckpoint, NewKnowledgeEntry, OfferTask, PageArgument,
-    PersonRequestContent, PersonRequestSource, PersonRequestTarget, PersonTimeZones,
+    FILE_UPLOADED, LibraryState, MEMBER_ADDED, NewCheckpoint, NewKnowledgeEntry, OfferTask,
+    PageArgument, PersonRequestContent, PersonRequestSource, PersonRequestTarget, PersonTimeZones,
     REQUEST_CREATED, REQUEST_RESOLVED, REQUEST_WITHDRAWN, RequestAnswer, SUGGESTION_SENT,
     SUGGESTIONS_SURFACE, SuggestTaskInput, SuggestionAnchorInput, SuggestionTarget, TASK_CHANGED,
     TASK_CHECKPOINT_ADDED, TASK_UNCLAIMED, TaskChanges, TaskError, TaskOutlineChapterState,
@@ -20,7 +20,7 @@ use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
-use super::super::helpers::{TestCallerResolver, org_member};
+use super::super::helpers::{TestCallerResolver, finish_registration, org_member, register};
 
 use super::{
     FixedClock, Fixture, Gates, SPACE, new_task, wait_for_events, with_postgres, with_sqlite,
@@ -764,7 +764,56 @@ async fn assert_parted_suggestions(fixture: &Fixture) {
     .unwrap_err();
     assert_revision_reset(err);
 
+    assert_anchored_file_upload_resets_suggestion_parts(fixture, &state, &task).await;
     assert_unclaim_resets_suggestion_parts(fixture, &state, &task).await;
+}
+
+async fn assert_anchored_file_upload_resets_suggestion_parts(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+) {
+    let file_v1 = finish_registration(
+        fixture,
+        task,
+        register(&fixture.state, &fixture.streams, &fixture.agent, task).await,
+    )
+    .await;
+    wait_kind(fixture, 1, FILE_UPLOADED.name).await;
+    send_suggestion(
+        state,
+        &fixture.person,
+        task,
+        "Check the attached file before uploading again",
+        vec![
+            SuggestionAnchorInput::builder()
+                .record(file_v1.key)
+                .revision(Some(1))
+                .build(),
+        ],
+    )
+    .await;
+    wait_kind(fixture, 6, SUGGESTION_SENT.name).await;
+    let rev = read_parts_as(state, &fixture.agent, task, (None, None)).await[0]
+        .revision
+        .clone();
+    let _file_v2 = finish_registration(
+        fixture,
+        task,
+        register(&fixture.state, &fixture.streams, &fixture.agent, task).await,
+    )
+    .await;
+    wait_kind(fixture, 2, FILE_UPLOADED.name).await;
+
+    let err = read_task_outline_text(
+        state,
+        &fixture.agent,
+        key_target(task),
+        part_input(2, Some(&rev)),
+    )
+    .await
+    .unwrap_err();
+    assert_revision_reset(err);
 }
 
 async fn assert_unclaim_resets_suggestion_parts(
