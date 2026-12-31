@@ -39,6 +39,9 @@ const proof: AuthRefusal["changes"] = {
 
 const dead = { code: "sign_in.failed", sentence: "That link didn't work." };
 
+const longRecoveryEmail =
+  "aleksandra.wisniewska-kowalczyk.engineering-operations@rowanfield-international.example";
+
 const refusals: Partial<Record<string, typeof dead>> = {
   dead,
   unsaved: {
@@ -155,6 +158,9 @@ export const hostedAccountAuth: WebAuth = {
     if (form.step !== "confirm_link") return { kind: "refused", ...dead };
     if (form.code === "reset") return confirmRecovery();
     if (form.code === "reset-other") return confirmRecovery("another");
+    if (form.code === "reset-long") return confirmRecovery("long");
+    if (form.code === "not-known") return confirmRecovery();
+    if (form.code === "mismatch") return confirmRecovery("another");
     if (form.code === "joined")
       return {
         kind: "signed_in",
@@ -186,6 +192,34 @@ export const hostedAccountAuth: WebAuth = {
       changes: { cookies: [], headers: {} },
       next: "/sign-in",
     };
+  },
+  // Skip record() so reading a link leaves existing call-count assertions unchanged.
+  readRecoveryLink(code) {
+    switch (code) {
+      case "reset":
+      case "mismatch":
+        return Promise.resolve({
+          kind: "live",
+          email: "elena@rowanfield.example",
+          accountId: "viewer",
+        });
+      case "reset-other":
+        return Promise.resolve({
+          kind: "live",
+          email: "jordan@rowanfield.example",
+          accountId: "another",
+        });
+      case "reset-long":
+        return Promise.resolve({
+          kind: "live",
+          email: longRecoveryEmail,
+          accountId: "long",
+        });
+      case "dead":
+        return Promise.resolve({ kind: "ended" });
+      default:
+        return Promise.resolve({ kind: "not_known" });
+    }
   },
   async signIn(form) {
     await record("signIn", { form });

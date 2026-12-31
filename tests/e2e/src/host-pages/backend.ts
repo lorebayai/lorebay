@@ -213,18 +213,38 @@ export async function startBackend(
       response.writeHead(401, { "Content-Type": "application/problem+json" });
       return response.end(JSON.stringify({ code: state.refusal }));
     }
-    if (path === "/v1/me/profile" && request.method === "GET")
+    if (path === "/v1/me/profile" && request.method === "GET") {
+      const token = request.headers.authorization?.replace(/^Bearer\s+/iu, "");
+      const payload = token?.split(".")[1];
+      let sub = "viewer";
+      if (payload) {
+        try {
+          const decoded = JSON.parse(
+            Buffer.from(payload, "base64url").toString("utf8"),
+          ) as { sub?: unknown };
+          if (typeof decoded.sub === "string") sub = decoded.sub;
+        } catch {
+          sub = "viewer";
+        }
+      }
+      const profileEmail =
+        sub === "another"
+          ? "jordan@rowanfield.example"
+          : sub === "long"
+            ? "aleksandra.wisniewska-kowalczyk.engineering-operations@rowanfield-international.example"
+            : "elena@rowanfield.example";
       return json({
-        id: "viewer",
+        id: sub,
         name: "Elena Ortiz",
         username: "elena",
         username_confirmed: state.usernameConfirmed,
-        email: "elena@rowanfield.example",
+        email: profileEmail,
         email_change: null,
         time_zone: "Europe/Lisbon",
         photo: null,
         updated_at: "2026-12-16T00:00:00Z",
       });
+    }
     if (path === "/v1/me/sessions/refresh") {
       response.writeHead(401, { "Content-Type": "application/problem+json" });
       return response.end(JSON.stringify({ code: "session.ended" }));

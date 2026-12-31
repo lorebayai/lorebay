@@ -104,7 +104,22 @@ test("web/account/accounts: Reset a forgotten password through the account store
     },
   ]);
   await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await expect(page.getByText(`For ${address}.`)).toBeVisible();
   await expect(fieldText(page, "Use at least 8 characters.")).toBeVisible();
+  const describedBy = await page
+    .getByLabel("New password", { exact: true })
+    .getAttribute("aria-describedby");
+  const descriptionTexts = await Promise.all(
+    (describedBy ?? "")
+      .split(/\s+/u)
+      .filter(Boolean)
+      .map((id) => page.locator(`[id="${id}"]`).textContent()),
+  );
+  expect(descriptionTexts.join(" ")).toContain(`For ${address}.`);
+  expect(descriptionTexts.join(" ")).toContain("Use at least 8 characters.");
+  // Revisit the link because useStripCode removes code from the address bar on mount.
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await expect(page.getByText(`For ${address}.`)).toBeVisible();
   // 40 characters, and 80 bytes.
   await save(page, "é".repeat(40));
   await expect(fieldText(page, "Use a shorter password.")).toBeVisible();
@@ -162,6 +177,7 @@ test("web/account/accounts: Finish a reset on the new password page after a seco
     web + "/sign-in/second-step?next=%2Fforgot-password%2Fnew-password",
   );
   await page.goto(web + "/forgot-password/new-password");
+  await expect(page.getByText(`For ${address}.`)).toBeVisible();
 
   // Without scripts, a second press takes a new key, so it cannot report another save.
   const bare = await browser.newContext({
@@ -352,11 +368,93 @@ test("web/account/accounts: Say a used reset link may have a newer one", async (
   await page.goto(
     `${discovery.bases.web}/auth/confirm?code=dead&kind=recovery`,
   );
-  await save(page, "orchard-lantern");
-  await expect(page.getByText("This link has ended")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "This link has ended" }),
+  ).toBeVisible();
   await expect(
     page.getByText("If a newer email from us arrived, use its link."),
   ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Back to sign in" }),
+  ).toBeVisible();
+  expect(new URL(page.url()).searchParams.has("code")).toBe(false);
+});
+
+test("web/account/accounts: Say a link ended on save when its state is unknown", async ({
+  page,
+  discovery,
+}) => {
+  await page.goto(
+    `${discovery.bases.web}/auth/confirm?code=dead-on-save&kind=recovery`,
+  );
+  await expect(page.getByText(/^For\s+\S+@/u)).toHaveCount(0);
+  await save(page, "orchard-lantern");
+  await expect(page.getByText("This link has ended")).toBeVisible();
+  await expect(page.getByText("Your password wasn’t saved.")).toBeVisible();
+});
+
+test("web/account/accounts: Warn when a reset link switches accounts and refuse a mismatch", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  await signIn(page, web, "their-lantern");
+  await expect.poll(() => signIns(page)).not.toEqual([]);
+  const before = (await signIns(page)).map(({ value }) => value);
+
+  await page.goto(`${web}/auth/confirm?code=reset-other&kind=recovery`);
+  await expect(page.getByText("For jordan@rowanfield.example.")).toBeVisible();
+  await expect(
+    page.getByText("Saving switches this browser to this account."),
+  ).toBeVisible();
+
+  const sent = changes(hostRun.backend.calls).length;
+  await page.goto(`${web}/auth/confirm?code=mismatch&kind=recovery`);
+  await expect(page.getByText(`For ${address}.`)).toBeVisible();
+  await save(page, "orchard-lantern");
+  await expect(page.getByText("This link has ended")).toBeVisible();
+  await expect(page.getByText("Your password wasn’t saved.")).toBeVisible();
+  expect(changes(hostRun.backend.calls)).toHaveLength(sent);
+  expect((await signIns(page)).map(({ value }) => value)).toEqual(before);
+});
+
+test("web/account/accounts: Leave a reset page unchanged when the link state is not known", async ({
+  page,
+  discovery,
+}) => {
+  await page.goto(
+    `${discovery.bases.web}/auth/confirm?code=not-known&kind=recovery`,
+  );
+  await expect(
+    page.getByRole("heading", { name: "Set a new password" }),
+  ).toBeVisible();
+  await expect(page.getByText(/^For\s+\S+@/u)).toHaveCount(0);
+  await save(page, "orchard-lantern");
+  await expect(
+    page.getByRole("heading", { name: "Your password is saved" }),
+  ).toBeVisible();
+});
+
+test("web/account/accounts: Wrap a long recovery address on a phone", async ({
+  page,
+  discovery,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(
+    `${discovery.bases.web}/auth/confirm?code=reset-long&kind=recovery`,
+  );
+  await expect(
+    page.getByText(
+      "For aleksandra.wisniewska-kowalczyk.engineering-operations@rowanfield-international.example.",
+    ),
+  ).toBeVisible();
+  const overflow = await page.evaluate(
+    () =>
+      document.documentElement.scrollWidth >
+      document.documentElement.clientWidth,
+  );
+  expect(overflow).toBe(false);
 });
 
 test("web/account/accounts: Reset a password before choosing a username", async ({
@@ -400,6 +498,7 @@ test("web/account/accounts: Set a new password before choosing a username", asyn
   await page.goto(
     `${discovery.bases.web}/auth/confirm?code=reset&kind=recovery`,
   );
+  await expect(page.getByText(`For ${address}.`)).toBeVisible();
   await page.getByRole("button", { name: "Confirm" }).click();
   await save(page, "orchard-lantern");
   await page.getByRole("link", { name: "Continue" }).click();
