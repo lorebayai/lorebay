@@ -51,8 +51,8 @@ use super::agent_file_stores::erase_storage_scope;
 use super::helpers::messages as hold_messages;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    SPACE, TENANT_ID, TIMEOUT, change_space_member_role, mk_space, new_space, next_pid, org_member,
-    page, spawn_tenant, uid, wait_for_events, with_postgres, with_sqlite,
+    SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, org_member, page,
+    spawn_tenant, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 use super::person_requests::archive_requests;
@@ -494,12 +494,19 @@ async fn tenants_without_creator_finds_the_creatorless_tenant() {
 async fn active_open_space_ids_keep_held_spaces_in_input_order() {
     async fn scenario(fixture: &Fixture) -> anyhow::Result<()> {
         let (state, owner) = (&fixture.state, &fixture.person);
-        let open = mk_space(state, owner, "Open").await;
-        let held = mk_space(state, owner, "Held").await;
-        let private = mk_space(state, owner, "Private").await;
-        let archived = mk_space(state, owner, "Archived").await;
-        let deleted = mk_space(state, owner, "Deleted").await;
-        let foreign = mk_space(state, &other_tenant(fixture).await, "Foreign").await;
+        let create = async |owner: &Caller, name: &str| -> anyhow::Result<String> {
+            Ok(
+                create_space_as_owner(state, owner, NewSpace::new(name.to_owned(), None)?)
+                    .await?
+                    .id,
+            )
+        };
+        let open = create(owner, "Open").await?;
+        let held = create(owner, "Held").await?;
+        let private = create(owner, "Private").await?;
+        let archived = create(owner, "Archived").await?;
+        let deleted = create(owner, "Deleted").await?;
+        let foreign = create(&other_tenant(fixture).await, "Foreign").await?;
         hold_for_review(state, &owner.tenant_id, SpaceHoldScope::Space(uid(&held))).await?;
         let changes = SpaceChanges::with_access(
             None,

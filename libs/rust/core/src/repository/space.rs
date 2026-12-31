@@ -193,12 +193,12 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     pub async fn active_open_ids_in_tenant(
         &self,
         tenant: Uuid,
-        ids: &[Uuid],
+        ids: impl IntoIterator<Item = Uuid>,
     ) -> Result<Vec<Uuid>, DbErr> {
         Entity::find()
             .select_only()
             .column(Column::Id)
-            .filter(Column::Id.is_in(ids.iter().copied()))
+            .filter(Column::Id.is_in(ids))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::State.eq("active"))
             .filter(Column::Visibility.eq(SpaceVisibility::Open.as_str()))
