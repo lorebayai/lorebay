@@ -571,18 +571,15 @@ async fn writer(
         T::Verdict => Ok((row.try_get("", "decided_by")?, None)),
         T::Outcome | T::Result => Ok((row.try_get("", "person_id")?, row.try_get("", "agent_id")?)),
         T::Task => {
-            if matches!(column, FieldColumn::Brief) {
-                let agent: Option<Uuid> = row.try_get("", "planner_agent_id")?;
-                let person: Option<Uuid> = row.try_get("", "planner_person_id")?;
-                if agent.is_some() || person.is_some() {
-                    return Ok((person, agent));
-                }
-            } else if !matches!(column, FieldColumn::Title) {
-                let agent: Option<Uuid> = row.try_get("", "state_changed_agent_id")?;
-                let person: Option<Uuid> = row.try_get("", "state_changed_by")?;
-                if agent.is_some() || person.is_some() {
-                    return Ok((person, agent));
-                }
+            let (person_col, agent_col) = match column {
+                FieldColumn::Brief => ("planner_person_id", "planner_agent_id"),
+                FieldColumn::Title => ("title_person_id", "title_agent_id"),
+                _ => ("state_changed_by", "state_changed_agent_id"),
+            };
+            let agent: Option<Uuid> = row.try_get("", agent_col)?;
+            let person: Option<Uuid> = row.try_get("", person_col)?;
+            if agent.is_some() || person.is_some() {
+                return Ok((person, agent));
             }
             Ok((row.try_get("", "person_id")?, row.try_get("", "agent_id")?))
         }

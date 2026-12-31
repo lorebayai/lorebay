@@ -727,6 +727,8 @@ pub(super) enum SpaceTask {
     TenantId,
     TextFolded,
     Title,
+    TitleAgentId,
+    TitlePersonId,
 }
 
 #[derive(Clone, Copy, DeriveIden)]
