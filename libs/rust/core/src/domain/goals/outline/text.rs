@@ -22,9 +22,11 @@ use crate::domain::agent_names::stored_agent_names;
 use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::{AgentForms, BOUNDED_TITLE_CHARS};
 use crate::domain::space_access::AuthorizedSpace;
+use crate::domain::suggestions::{OutlineSuggestion, SuggestionOwnerRef, outline_suggestions};
 use crate::domain::task_outline::cursor::{CursorRead, Subject, invalid, number, text};
 use crate::entity::{space_goal, space_task};
-use crate::{Caller, LibraryState, OperationHandle, PageArgument};
+use crate::repository::MemberSuggestionRepository;
+use crate::{Caller, LibraryState, OperationHandle, PageArgument, SUGGESTIONS_SURFACE};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
 #[builder(field_defaults(default = None, setter(into)))]
@@ -114,6 +116,7 @@ pub(super) struct Loaded {
     pub tasks: Vec<space_task::Model>,
     pub periods: Vec<super::Chapter>,
     pub records: Records,
+    pub suggestions: Vec<OutlineSuggestion>,
     pub dead_ends: Vec<String>,
 }
 
@@ -190,6 +193,26 @@ async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
     if let Some(chapter) = chapters.values().next_back() {
         header.goal.checks.clone_from(&chapter.checks);
     }
+    let suggestions = if c.state.settings().released.contains(SUGGESTIONS_SURFACE) {
+        let rows = MemberSuggestionRepository::builder()
+            .connection(tx)
+            .build()
+            .for_goal(read.goal.tenant_id, read.goal.space_id, read.goal.id)
+            .await?;
+        outline_suggestions(
+            (c.state, tx),
+            c.caller,
+            SuggestionOwnerRef::Goal(read.goal),
+            rows,
+        )
+        .await
+        .map_err(from_task)?
+        .into_iter()
+        .filter(|suggestion| suggestion.waiting)
+        .collect()
+    } else {
+        Vec::new()
+    };
     Ok(Loaded {
         header,
         chapters,
@@ -198,6 +221,7 @@ async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
         tasks,
         periods,
         records,
+        suggestions,
         dead_ends: bearings::dead_ends(tx, read.goal.id).await?,
     })
 }

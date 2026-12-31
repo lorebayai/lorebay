@@ -4,15 +4,16 @@ use std::sync::Arc;
 use chrono::DateTime;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask, LibraryState,
-    NewCheckpoint, NewKnowledgeEntry, PageArgument, PersonRequestContent, PersonRequestSource,
-    PersonRequestTarget, PersonTimeZones, REQUEST_CREATED, REQUEST_RESOLVED, REQUEST_WITHDRAWN,
-    RequestAnswer, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TaskChanges, TaskError,
+    AddressSuggestionInput, AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask,
+    LibraryState, NewCheckpoint, NewKnowledgeEntry, PageArgument, PersonRequestContent,
+    PersonRequestSource, PersonRequestTarget, PersonTimeZones, REQUEST_CREATED, REQUEST_RESOLVED,
+    REQUEST_WITHDRAWN, RequestAnswer, SUGGESTIONS_SURFACE, SuggestTaskInput, SuggestionAnchorInput,
+    SuggestionTarget, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TaskChanges, TaskError,
     TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskResultDraft,
     TaskResultInput, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
-    add_checkpoint, answer_request, approve_person_request, ask_question, change_task,
-    read_person_request_by_proposal_id, read_task_outline_text, submit_person_request,
-    withdraw_person_request,
+    add_checkpoint, address_suggestion, answer_request, approve_person_request, ask_question,
+    change_task, deliver_ordinary_arrivals, read_person_request_by_proposal_id,
+    read_task_outline_text, submit_person_request, suggest_task, withdraw_person_request,
 };
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
@@ -566,4 +567,193 @@ async fn assert_part_refusals(fixture: &Fixture) {
     .await
     .unwrap_err();
     assert_revision_reset(err2);
+}
+
+#[tokio::test]
+async fn read_task_outline_text_shows_picked_up_and_waiting_suggestions() {
+    with_postgres(assert_task_outline_suggestions).await;
+    with_sqlite(async |fixture, _| assert_task_outline_suggestions(fixture).await).await;
+}
+
+async fn send_suggestion(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    words: &str,
+    on: Vec<SuggestionAnchorInput>,
+) -> String {
+    state
+        .run_write(async |write| {
+            suggest_task(
+                write,
+                caller,
+                key_target(task),
+                SuggestTaskInput::builder().words(words).on(on).build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .id
+}
+
+async fn seed_task_outline_suggestions(fixture: &Fixture, state: &LibraryState) -> CreatedTask {
+    let task = new_task(state, &fixture.agent, "Task with suggestions").await;
+    let anchor = SuggestionAnchorInput::builder()
+        .record(task.key.clone())
+        .revision(Some(1))
+        .build();
+    let s1_id = send_suggestion(
+        state,
+        &fixture.person,
+        &task,
+        "Try one region first",
+        vec![anchor],
+    )
+    .await;
+    deliver_ordinary_arrivals(state, &fixture.agent)
+        .await
+        .unwrap();
+    let cp = NewCheckpoint {
+        spend: None,
+        headline: CheckpointHeadline::try_from("Started region rollout".to_owned()).unwrap(),
+        body: None,
+        steps: None,
+        result: None,
+    };
+    let saved = state
+        .run_write(async |write| add_checkpoint(write, &fixture.agent, key_target(&task), cp).await)
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                &fixture.agent,
+                SuggestionTarget::builder()
+                    .path_space(Some(SPACE))
+                    .suggestion_id(s1_id.as_str())
+                    .build(),
+                AddressSuggestionInput::builder()
+                    .by(saved.checkpoint.id)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    send_suggestion(
+        state,
+        &fixture.person,
+        &task,
+        "Keep the retry budget small",
+        Vec::new(),
+    )
+    .await;
+    task
+}
+
+async fn assert_task_outline_suggestions(fixture: &Fixture) {
+    fixture.space().await;
+    let state = fixture.state_with(Gates {
+        surfaces: vec![SUGGESTIONS_SURFACE],
+        ..Gates::default()
+    });
+    let task = seed_task_outline_suggestions(fixture, &state).await;
+    let whole = read_task_outline_text(&state, &fixture.agent, key_target(&task), empty_input())
+        .await
+        .unwrap();
+    for needle in [
+        "Suggestion S-1 picked up from alice: Try one region first",
+        "T-1 · selected at rev 1",
+        "Suggestion S-2 from alice, waiting for ",
+        "Keep the retry budget small",
+    ] {
+        assert!(
+            whole.text.contains(needle),
+            "missing {needle}: {}",
+            whole.text
+        );
+    }
+    assert!(
+        !whole.text.contains("Suggestion S-1 from alice, waiting"),
+        "{}",
+        whole.text
+    );
+
+    let ch1 = read_task_outline_text(
+        &state,
+        &fixture.agent,
+        key_target(&task),
+        TaskOutlineTextInput::builder()
+            .chapter(PageArgument::Text("1".to_owned()))
+            .build(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        ch1.text
+            .contains("Suggestion S-1 picked up from alice: Try one region first"),
+        "{}",
+        ch1.text
+    );
+    assert!(
+        !ch1.text.contains("Keep the retry budget small"),
+        "{}",
+        ch1.text
+    );
+}
+
+#[tokio::test]
+async fn read_task_outline_text_keeps_waiting_suggestions_whole_in_parts() {
+    with_postgres(assert_parted_suggestions).await;
+    with_sqlite(async |fixture, _| assert_parted_suggestions(fixture).await).await;
+}
+
+async fn assert_parted_suggestions(fixture: &Fixture) {
+    fixture.space().await;
+    let state = fixture.state_with(Gates {
+        surfaces: vec![SUGGESTIONS_SURFACE],
+        ..Gates::default()
+    });
+    let task = new_task(&state, &fixture.agent, "Parted suggestions").await;
+    let mut bodies = Vec::new();
+    for idx in 1..=4 {
+        let body = format!(
+            "S{idx}: {}",
+            char::from(b'a' + u8::try_from(idx).unwrap())
+                .to_string()
+                .repeat(1_990)
+        );
+        send_suggestion(&state, &fixture.person, &task, &body, Vec::new()).await;
+        bodies.push(body);
+    }
+
+    let parts = read_parts_as(&state, &fixture.agent, &task, (None, None)).await;
+    assert!(parts.len() >= 2);
+    for body in &bodies {
+        assert!(
+            parts.iter().any(|part| part.text.contains(body)),
+            "suggestion was split or omitted"
+        );
+    }
+    let rev = parts[0].revision.clone();
+    send_suggestion(
+        &state,
+        &fixture.person,
+        &task,
+        "New suggestion invalidates parts",
+        Vec::new(),
+    )
+    .await;
+
+    let err = read_task_outline_text(
+        &state,
+        &fixture.agent,
+        key_target(&task),
+        part_input(2, Some(&rev)),
+    )
+    .await
+    .unwrap_err();
+    assert_revision_reset(err);
 }

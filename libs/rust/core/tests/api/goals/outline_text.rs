@@ -2,13 +2,15 @@ use std::sync::Arc;
 
 use lorebay_core::PageArgument::{Json, Text};
 use lorebay_core::{
-    AskQuestion, ConfidenceLevel, DecisionInput, GoalAnswer, GoalBlock, GoalChanges, GoalError,
-    GoalHealthValue, GoalOutlineTextInput as Input, NewGoalBudget, NewPlanItem, NewPlanRevision,
-    NewRoundFound, NotePassageInput, OpenNoteInput, OpenNoteKind, ProposedGoalChange,
-    RequestAnswer, ResultConfidence, TaskEnding, TaskFinishInput, TaskNote, TaskResultDraft,
-    TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput, answer_goal,
-    answer_request, ask_question, block_goal, change_goal, finish_task, get_goal_bearings,
-    propose_goal_change, read_goal_outline_text as outline, set_goal, verify_task,
+    AskQuestion, ConfidenceLevel, DecisionInput, DeclineSuggestionInput, GoalAnswer, GoalBlock,
+    GoalChanges, GoalError, GoalHealthValue, GoalOutlineTextInput as Input, NewGoalBudget,
+    NewPlanItem, NewPlanRevision, NewRoundFound, NotePassageInput, OpenNoteInput, OpenNoteKind,
+    ProposedGoalChange, RequestAnswer, ResultConfidence, SUGGESTIONS_SURFACE, SuggestTaskInput,
+    SuggestionAnchorInput, SuggestionTarget, TaskEnding, TaskFinishInput, TaskNote,
+    TaskResultDraft, TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
+    answer_goal, answer_request, ask_question, block_goal, change_goal, decline_suggestion,
+    deliver_ordinary_arrivals, finish_task, get_goal_bearings, propose_goal_change,
+    read_goal_outline_text as outline, set_goal, suggest_goal, verify_task,
 };
 use serde_json::json;
 
@@ -778,4 +780,138 @@ async fn text_arguments_refuse_unknown_records_and_unpinned_parts() {
             assert!(matches!(outline(&t.state, &t.sam, at("G-1"), input).await, Err(GoalError::Validation { field: actual, .. }) if actual == field), "{field}");
         }
     }).await;
+}
+
+#[tokio::test]
+async fn waiting_suggestions_appear_whole_and_none_wait_note_follows_requests() {
+    databases(async |f| {
+        let mut t = team(f).await;
+        t.state = f.state_with(Gates {
+            surfaces: vec![SUGGESTIONS_SURFACE],
+            clock: Some(t.clock.clone()),
+            ..Gates::default()
+        });
+        start(f, &t, vec![pass_fail("Ready")]).await;
+        assert_waiting_goal_suggestion(&t).await;
+        assert_parted_goal_requests_without_suggestions(&t).await;
+    })
+    .await;
+}
+
+async fn assert_waiting_goal_suggestion(t: &super::findings::Team) {
+    let empty = outline(&t.state, &t.quill, at("G-1"), Input::default())
+        .await
+        .unwrap();
+    assert!(
+        empty.text.contains("No suggestions wait."),
+        "{}",
+        empty.text
+    );
+    assert!(!empty.text.contains("Waiting on people:"), "{}", empty.text);
+
+    let anchor = SuggestionAnchorInput::builder().record("G-1").build();
+    let sent = t
+        .state
+        .run_write(async |w| {
+            suggest_goal(
+                w,
+                &t.ana,
+                at("G-1"),
+                SuggestTaskInput::builder()
+                    .words("Check vendor SLA")
+                    .on(vec![anchor])
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let ana_view = outline(&t.state, &t.ana, at("G-1"), Input::default())
+        .await
+        .unwrap();
+    let quill_view = outline(&t.state, &t.quill, at("G-1"), Input::default())
+        .await
+        .unwrap();
+    assert_eq!(ana_view.revision, quill_view.revision);
+    assert_eq!(quill_view.text.replace(" (you)", ""), ana_view.text);
+    for needle in [
+        "Waiting on people:",
+        "Suggestion S-1 from ana, waiting for sam's Quill:",
+        "Check vendor SLA",
+        "G-1 · selected at rev 1",
+    ] {
+        assert!(
+            ana_view.text.contains(needle),
+            "missing {needle}: {}",
+            ana_view.text
+        );
+    }
+    assert!(
+        !ana_view.text.contains("No suggestions wait."),
+        "{}",
+        ana_view.text
+    );
+    decline_and_recheck_goal_suggestion(t, &sent.id).await;
+}
+
+async fn decline_and_recheck_goal_suggestion(t: &super::findings::Team, id: &str) {
+    deliver_ordinary_arrivals(&t.state, &t.quill).await.unwrap();
+    t.state
+        .run_write(async |w| {
+            decline_suggestion(
+                w,
+                &t.quill,
+                SuggestionTarget::builder()
+                    .path_space(Some(SPACE))
+                    .suggestion_id(id)
+                    .build(),
+                DeclineSuggestionInput::builder()
+                    .reason("Already covered")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let after_decline = outline(&t.state, &t.ana, at("G-1"), Input::default())
+        .await
+        .unwrap();
+    assert!(
+        after_decline.text.contains("No suggestions wait."),
+        "{}",
+        after_decline.text
+    );
+    assert!(
+        !after_decline.text.contains("Check vendor SLA"),
+        "{}",
+        after_decline.text
+    );
+}
+
+async fn assert_parted_goal_requests_without_suggestions(t: &super::findings::Team) {
+    let parent = goal_parent(&t.state, &t.quill, "Parted goal requests").await;
+    for n in 0..5 {
+        let question: AskQuestion = serde_json::from_value(json!({"to":t.sam.person_id(), "task_id":parent.task_id.expose(), "question":format!("Region {n}? {}", "\u{754c}".repeat(1_980))})).unwrap();
+        t.state
+            .run_write(async |w| ask_question(w, &t.quill, SPACE, question).await)
+            .await
+            .unwrap();
+    }
+    let p1 = outline(&t.state, &t.sam, at("G-1"), Input::default())
+        .await
+        .unwrap();
+    assert_eq!(p1.parts, 2);
+    assert!(p1.text.contains("No suggestions wait."), "{}", p1.text);
+    let p2 = outline(
+        &t.state,
+        &t.sam,
+        at("G-1"),
+        Input::builder()
+            .part(Some(Json(json!(2))))
+            .revision(Some(Text(p1.revision)))
+            .build(),
+    )
+    .await
+    .unwrap();
+    assert!(!p2.text.contains("No suggestions wait."), "{}", p2.text);
 }
