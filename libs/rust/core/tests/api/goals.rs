@@ -422,11 +422,13 @@ async fn assert_lead_removal_goal_offers(f: &Fixture, lead: &Caller, priya: &Cal
     let ana = member(f, "ana", SpaceRole::Admin).await;
     let viewer = member(f, "goal-viewer", SpaceRole::Viewer).await;
     let offered = set(f, &ana, SPACE, input()).await.unwrap();
+    let offered_second = set(f, &ana, SPACE, input()).await.unwrap();
     let kept = set(f, &ana, SPACE, input()).await.unwrap();
     let unnamed = set(f, &ana, SPACE, input()).await.unwrap();
     let leads_own = set(f, lead, SPACE, input()).await.unwrap();
     let goals = BTreeMap::from([
         (offered.key.clone(), priya.person_id().into()),
+        (offered_second.key.clone(), f.person.person_id().into()),
         (kept.key.clone(), lead.person_id().into()),
     ]);
     assert_lead_removal_preview_and_validation(
@@ -438,15 +440,25 @@ async fn assert_lead_removal_goal_offers(f: &Fixture, lead: &Caller, priya: &Cal
     remove_with_goals(f, lead, "ana", goals, RemovalConfirmation::Confirmed)
         .await
         .unwrap();
-    let after = get_goal(&f.state, lead, SPACE, &offered.key, None)
-        .await
-        .unwrap()
-        .goal;
-    assert_eq!(after.owner.id, uid(lead.person_id()));
-    assert!(after.waiting.iter().any(|row| {
-        let req = row.expect_full();
-        req.kind == "ownership" && req.waits_on.id == uid(priya.person_id())
-    }));
+    let mut offer_keys = Vec::new();
+    for (goal_key, recipient) in [
+        (&offered.key, priya.person_id()),
+        (&offered_second.key, f.person.person_id()),
+    ] {
+        let after = get_goal(&f.state, lead, SPACE, goal_key, None)
+            .await
+            .unwrap()
+            .goal;
+        assert_eq!(after.owner.id, uid(lead.person_id()));
+        let req = after
+            .waiting
+            .iter()
+            .map(|row| row.expect_full())
+            .find(|req| req.kind == "ownership" && req.waits_on.id == uid(recipient))
+            .expect("ownership offer waiting on recipient");
+        offer_keys.push(req.request.key.clone());
+    }
+    assert_ne!(offer_keys[0], offer_keys[1]);
     for unchanged in [&kept.key, &unnamed.key] {
         let goal = get_goal(&f.state, lead, SPACE, unchanged, None)
             .await

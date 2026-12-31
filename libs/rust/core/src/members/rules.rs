@@ -24,7 +24,7 @@ use crate::domain::request_routing::{
 use crate::domain::space_state::{open_spaces, space_hold_at};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::{
-    GoalError, offer_goal_in, pass_ineligible_goals, pass_ineligible_goals_with_targets,
+    GoalError, offer_goals_in, pass_ineligible_goals, pass_ineligible_goals_with_targets,
     preview_passing_goals_with_targets,
 };
 use crate::domain::{
@@ -1704,7 +1704,7 @@ pub(super) async fn apply_member_removal(
     .await?;
     pass_member_requests(write, tenant, &[affected_space], changed_person, passing).await?;
     if let Some((lead, goals)) = offers {
-        offer_lead_removed_goals(write, lead, &goals).await?;
+        offer_lead_removed_goals(write, affected_space, lead, &goals).await?;
     }
     record_removal(
         write,
@@ -1718,24 +1718,25 @@ pub(super) async fn apply_member_removal(
 
 async fn offer_lead_removed_goals(
     write: &mut Write<'_>,
+    space_id: Uuid,
     lead: Uuid,
     goals: &BTreeMap<Uuid, Uuid>,
 ) -> Result<(), SpaceMemberError> {
-    if goals.values().all(|recipient| *recipient == lead) {
+    let offers: Vec<(Uuid, Uuid)> = goals
+        .iter()
+        .filter(|&(_, &recipient)| recipient != lead)
+        .map(|(&goal_id, &recipient)| (goal_id, recipient))
+        .collect();
+    if offers.is_empty() {
         return Ok(());
     }
     let caller = write
         .caller()
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Missing removing lead caller"))?;
-    for (&goal_id, &recipient) in goals {
-        if recipient != lead {
-            offer_goal_in(write, &caller, goal_id, recipient)
-                .await
-                .map_err(goal_offer_error)?;
-        }
-    }
-    Ok(())
+    offer_goals_in(write, &caller, space_id, &offers)
+        .await
+        .map_err(goal_offer_error)
 }
 
 fn record_removal(

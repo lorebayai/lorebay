@@ -1260,30 +1260,48 @@ pub(super) async fn open(
     caller: &Caller,
     row: space_person_request::Model,
 ) -> Result<(), GoalError> {
+    open_many(write, caller, from_ref(&row)).await
+}
+
+pub(super) async fn open_many(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    rows: &[space_person_request::Model],
+) -> Result<(), GoalError> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let active = rows
+        .iter()
+        .cloned()
+        .map(IntoActiveModel::into_active_model)
+        .collect();
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .insert_many(vec![row.clone().into_active_model()])
+        .insert_many(active)
         .await?;
-    let arrival = NewArrival::request(
-        row.space_id,
-        row.waits_on.ok_or(GoalError::NotFound)?,
-        row.id,
-        None,
-        row.created_at,
-    );
-    write.queue_arrival(row.tenant_id, arrival);
-    let refs = vec![object_refs("request", row.id, row.space_id)];
-    let metadata = request_event_metadata(&row, REQUEST_CREATED, false);
     let operation = write
         .current_operation()
         .ok_or_else(|| anyhow::anyhow!("Missing goal operation"))?;
-    write.record_kind_metadata(
-        operation,
-        REQUEST_CREATED,
-        &caller.tenant_id,
-        (refs, metadata),
-    );
+    for row in rows {
+        let arrival = NewArrival::request(
+            row.space_id,
+            row.waits_on.ok_or(GoalError::NotFound)?,
+            row.id,
+            None,
+            row.created_at,
+        );
+        write.queue_arrival(row.tenant_id, arrival);
+        let refs = vec![object_refs("request", row.id, row.space_id)];
+        let metadata = request_event_metadata(row, REQUEST_CREATED, false);
+        write.record_kind_metadata(
+            operation,
+            REQUEST_CREATED,
+            &caller.tenant_id,
+            (refs, metadata),
+        );
+    }
     Ok(())
 }
 
@@ -1297,7 +1315,7 @@ pub(super) async fn new_request(
     let (number, link_token) = next_identifiers(write, &space).await?;
     let values = values(checks);
     let now = stored_time(write.now_millis()?)?;
-    let opening = AchievementRequestOpening::builder()
+    let opening = RequestOpening::builder()
         .id(primary_key())
         .number(number)
         .link_token(link_token)
@@ -1310,20 +1328,19 @@ pub(super) async fn new_request(
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct AchievementRequestOpening {
-    id: Uuid,
-    number: i64,
-    link_token: String,
-    requested_by: Uuid,
-    requester_agent_id: Option<Uuid>,
-    created_at: DateTimeWithTimeZone,
+pub(super) struct RequestOpening {
+    pub id: Uuid,
+    pub number: i64,
+    pub link_token: String,
+    pub requested_by: Uuid,
+    pub requester_agent_id: Option<Uuid>,
+    pub created_at: DateTimeWithTimeZone,
 }
 
-fn achievement_request_model(
+pub(super) fn new_request_model(
     goal: &space_goal::Model,
-    values: &AchievementValues,
     revision: i64,
-    opening: AchievementRequestOpening,
+    opening: RequestOpening,
 ) -> space_person_request::Model {
     space_person_request::Model {
         text_folded: String::new(),
@@ -1357,13 +1374,13 @@ fn achievement_request_model(
         created_at: opening.created_at,
         target_version: revision,
         blocking: false,
-        prompt: Some(values.label(None)),
+        prompt: None,
         why: None,
         meanwhile: None,
         if_no_answer_text: None,
         if_no_answer_at: None,
         options: None,
-        values: Some(json!(values)),
+        values: None,
         details: None,
         decided_channel: None,
         decided_device: None,
@@ -1383,6 +1400,18 @@ fn achievement_request_model(
         host_target: None,
         host_target_kind: None,
     }
+}
+
+fn achievement_request_model(
+    goal: &space_goal::Model,
+    values: &AchievementValues,
+    revision: i64,
+    opening: RequestOpening,
+) -> space_person_request::Model {
+    let mut row = new_request_model(goal, revision, opening);
+    row.prompt = Some(values.label(None));
+    row.values = Some(json!(values));
+    row
 }
 
 async fn refresh(
