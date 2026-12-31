@@ -9,7 +9,10 @@ import {
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { FileTile } from "@lorebay/ui/file-tile";
-import type { FileKind } from "@lorebay/ui/file-thumbnail";
+import type {
+  FileKind,
+  FileThumbnailPreview,
+} from "@lorebay/ui/file-thumbnail";
 import { Icon } from "@lorebay/ui/icon";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
@@ -69,6 +72,7 @@ type Draft = {
   id: string;
   label: string;
   kind?: FileKind;
+  thumbnailPreview?: FileThumbnailPreview;
   /** Bytes. */
   size?: number;
   unscanned?: boolean;
@@ -544,6 +548,7 @@ function Drafts({
               label,
               href,
               kind,
+              thumbnailPreview,
               size,
               unscanned,
               cantOpenNotice,
@@ -582,9 +587,10 @@ function Drafts({
                         : undefined
                     }
                     preview={
-                      kind
+                      thumbnailPreview ??
+                      (kind
                         ? { kind: "cover", file: { kind, draft } }
-                        : { kind: "pdf", draw: "doc", title: "", sub: "" }
+                        : { kind: "pdf", draw: "doc", title: "", sub: "" })
                     }
                   />
                 </li>

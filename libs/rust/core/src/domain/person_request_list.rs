@@ -314,6 +314,11 @@ pub struct RequestResolution {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub drops_goal: Option<bool>,
+    /// The owner edited the goal proposal or change before approving it.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub edited: Option<bool>,
     pub version: i64,
     pub bound: DecisionBound,
     #[schema(required = true)]
@@ -3027,6 +3032,7 @@ impl RequestProjection<'_> {
             outcome_names_take_back: web.then_some(names_take_back),
             result_decline_detail: detail,
             drops_goal: drops_goal(row, decision),
+            edited: goal_edited(row, decision),
             version: row.target_version,
             bound: self.resolution_bound(row),
             relay: resolution_relay,
@@ -4217,6 +4223,16 @@ fn drops_goal(row: &space_person_request::Model, decision: &str) -> Option<bool>
             .as_ref()
             .is_some_and(|values| values["drop_reason"].is_string());
     drops.then_some(true)
+}
+
+fn goal_edited(row: &space_person_request::Model, decision: &str) -> Option<bool> {
+    let edited = matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
+        && decision == "approve_goal"
+        && row
+            .values
+            .as_ref()
+            .is_some_and(|values| values["edited"].as_bool() == Some(true));
+    edited.then_some(true)
 }
 
 fn request_state(row: &space_person_request::Model) -> Result<RequestState, PersonRequestError> {

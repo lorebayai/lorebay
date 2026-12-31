@@ -47,7 +47,7 @@ impl Space {
         if store.agent.is_some() || store.token.is_some() {
             return Ok(None);
         }
-        let sign_in = store.load()?.ok_or_else(Failure::login_required)?;
+        let sign_in = store.require_sign_in()?;
         let Some(kept) = sign_in.kept_space.clone() else {
             return Ok(None);
         };
@@ -217,7 +217,8 @@ pub(crate) async fn resolve_namespace_sign_in(
         store.namespace = Some(namespace.to_owned());
         return resolve_sign_in(&store, group).await;
     }
-    let mut session = match store.select(&store.read()?, Some(namespace))? {
+    let saved = store.read()?;
+    let mut session = match store.select(&saved, Some(namespace))? {
         Selection::Picked(sign_in) => {
             let session = Session::builder()
                 .store(store.clone())
@@ -232,7 +233,7 @@ pub(crate) async fn resolve_namespace_sign_in(
                 .await?
                 .0
         }
-        Selection::SignedOut => return Err(Failure::login_required()),
+        Selection::SignedOut => return Err(saved.login_required()),
     };
     session.sign_in.namespace = namespace.to_owned();
     Ok(session)

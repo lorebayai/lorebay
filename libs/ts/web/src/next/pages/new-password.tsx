@@ -3,11 +3,14 @@ import { notFound } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 
 import { releasedSurfaces } from "../../capabilities";
+import { requestAddress } from "../../server/address";
 import { readDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
+import { requireViewer } from "../../server/session";
 import { validation } from "../../views/account/accounts/sign-up/account-validation";
 import { newPasswordAction } from "../actions/new-password";
 import { entryAddress, releasedEntryAddress } from "../auth/account-entry";
+import { readCookies } from "../auth/auth-action";
 import {
   AuthLinkNotice,
   authPageMetadata,
@@ -33,16 +36,19 @@ const Page = withAuthPageRetry(async function NewPasswordPage() {
     mode === "run"
       ? (await getTranslations())(validation.passwordRule)
       : host.passwordRule?.(await getLocale()).sentence;
+  const expired = !(await host.auth.readRecoveryReference(await readCookies()));
+  const { userId } = await requireViewer(await requestAddress());
   return (
     <SignedOutLanguage show={!access.viewer}>
       <NewPasswordClient
-        action={newPasswordAction}
+        action={newPasswordAction.bind(null, userId)}
         passwordRule={passwordRule}
         signInHref={signInHref}
         recovery={{
           forgotPasswordHref: entryAddress("forgot_password"),
           newerEmail: mode === "hosted",
           webBase: host.bases.web,
+          expired,
         }}
       />
     </SignedOutLanguage>
