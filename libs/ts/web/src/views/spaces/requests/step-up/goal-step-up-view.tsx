@@ -23,7 +23,7 @@ import {
   SheetActions,
   StepUpShell,
   StepUpRefusal,
-  StepUpPassword,
+  StepUpConfirmationForm,
   useRequestFactRows,
   useStepUpCardFocus,
 } from "./step-up-shell";
@@ -206,18 +206,19 @@ export function GoalStepUpView({
               }}
             />
           ) : (
-            <form
+            <StepUpConfirmationForm
               className={cardCss.confirmForm}
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (disabled || left > 0) return;
+              password={
+                card.needsPassword
+                  ? { value: card.password, onChange: onPassword }
+                  : undefined
+              }
+              canConfirm={() => !disabled && left === 0}
+              onConfirm={() => {
                 move("settled");
                 onConfirm();
               }}
             >
-              {card.needsPassword && (
-                <StepUpPassword value={card.password} onChange={onPassword} />
-              )}
               {left > 0 && (
                 <p className={css.count} role="status">
                   {t("web.goalStepUp.toCheck", { count: left })}
@@ -264,7 +265,7 @@ export function GoalStepUpView({
                   )
                 )}
               </SheetActions>
-            </form>
+            </StepUpConfirmationForm>
           )}
         </div>
       )}

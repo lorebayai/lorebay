@@ -426,6 +426,7 @@ function Confirmation({
       >
         {correcting && (
           <form
+            noValidate
             id={input + "-form"}
             onSubmit={(event) => {
               event.preventDefault();
@@ -487,6 +488,7 @@ function Confirmation({
         confirmDisabled={pending}
         reason={
           <form
+            noValidate
             onSubmit={(event) => {
               event.preventDefault();
               if (!pending && words.trim()) onSubmit(words.trim());
@@ -497,7 +499,7 @@ function Confirmation({
               <Textarea
                 id={input}
                 rows={1}
-                required
+                aria-required
                 onKeyDown={(event) => {
                   if (
                     event.key !== "Enter" ||

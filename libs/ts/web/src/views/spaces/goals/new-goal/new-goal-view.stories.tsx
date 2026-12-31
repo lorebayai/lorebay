@@ -1,4 +1,4 @@
-import { world } from "@lorebay/ui/story-data";
+import { chineseSample, world } from "@lorebay/ui/story-data";
 import { useContext, useState } from "react";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
@@ -24,6 +24,19 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const NewGoal: Story = { name: "New goal", args: { state: "new-goal" } };
+
+export const ChineseShortName: Story = {
+  args: { state: "new-goal" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const outcome = page.getByRole("textbox", { name: "What should be true?" });
+    await userEvent.click(outcome);
+    await userEvent.paste(chineseSample.goalName + chineseSample.goalEnding);
+    await expect(
+      page.getByText(chineseSample.goalName, { exact: true }),
+    ).toBeVisible();
+  },
+};
 
 export const NewGoalPhone: Story = {
   name: "New goal on a phone",

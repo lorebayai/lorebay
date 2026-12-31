@@ -81,7 +81,6 @@ async fn run_host() -> Result<()> {
             &ServiceInfo::builder()
                 .name("reference_host")
                 .version(env!("CARGO_PKG_VERSION"))
-                .environment("development")
                 .build(),
             &config.telemetry,
         )?)

@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { Bot, ChevronRight, Copy, Ellipsis, Lock, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
@@ -49,7 +50,7 @@ export function MemberAvatar({
 }) {
   return (
     <Avatar size={large ? "lg" : "md"} aria-hidden="true">
-      <AvatarFallback>{Array.from(name.trim())[0]}</AvatarFallback>
+      <AvatarFallback>{personInitials(name, 1)}</AvatarFallback>
     </Avatar>
   );
 }

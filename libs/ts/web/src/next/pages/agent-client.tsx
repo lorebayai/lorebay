@@ -621,6 +621,7 @@ export default function AgentClient({
                   : t("web.agentPages.agent.newName")}
               </FieldLabel>
               <Input
+                dir={isRetry ? "ltr" : "auto"}
                 id={inputId}
                 value={formModal.value}
                 placeholder={

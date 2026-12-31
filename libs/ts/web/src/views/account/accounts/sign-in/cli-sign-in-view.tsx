@@ -155,6 +155,7 @@ export function CliSignInView({
       />
       {controls && (
         <form
+          noValidate
           id={formId}
           action={controls.action}
           onSubmit={controls.onSubmit}

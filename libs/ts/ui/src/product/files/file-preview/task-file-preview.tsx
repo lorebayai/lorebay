@@ -79,7 +79,8 @@ export function TaskFilePreview({
       })}
       data-phone={phone || undefined}
       onKeyDown={(event) => {
-        if (event.key === "Escape") onClose?.();
+        if (event.key === "Escape" && !event.nativeEvent.isComposing)
+          onClose?.();
         if (event.target !== heading.current) return;
         const step =
           event.key === "ArrowDown"

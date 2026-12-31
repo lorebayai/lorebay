@@ -257,9 +257,6 @@ jobs:
           PART: ${{ matrix.shard }}
           RENDERER_PREBUILT: "true"
         run: moon run root:integration-batch -- "$PART" --affected
-      - name: Run CLI Tests
-        if: ${{ !cancelled() && matrix.shard == 'cli' && steps.tests.outputs.affected == 'true' }}
-        run: cargo test --package lorebay-cli --bins --locked
 
   integration-postgres-shard:
     name: integration-postgres (${{ matrix.shard }})

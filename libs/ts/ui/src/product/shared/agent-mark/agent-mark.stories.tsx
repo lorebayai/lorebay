@@ -7,11 +7,13 @@ import {
   ListboxSeparator,
 } from "@ui-sdk/react/listbox";
 import { Bot } from "lucide-react";
+import { expect } from "storybook/test";
 import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Card } from "../../../primitives/card";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { cx } from "../../../styles/cx";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
+import { chineseSample } from "../../story-data/chinese";
 import { agent, member, world } from "../../story-data/world";
 import { AgentMark, type AgentMarkProps } from "./agent-mark";
 import styles from "./agent-mark-stories.module.css";
@@ -124,6 +126,20 @@ export const Muted: Story = {
       ]}
     />
   ),
+};
+
+export const ChineseName: Story = {
+  render: () => (
+    <AgentMark name={chineseSample.agent} sponsor={chineseSample.person} />
+  ),
+  async play({ canvas }) {
+    await expect(
+      canvas.getByText(chineseSample.person, { exact: true }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(chineseSample.initial, { exact: true }),
+    ).toBeVisible();
+  },
 };
 
 const scoutHeader: AgentMarkProps = {

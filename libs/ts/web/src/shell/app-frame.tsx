@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { AgentNoticeShellContext, FrameContext } from "./frame-context";
 
 import {
@@ -493,12 +494,7 @@ const spaceIcons = new Map([
 
 const spaceTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
-// The rail has room for a first name only; keep non-Latin or mixed-script names whole.
-function shortName(name: string) {
-  return /^[\p{Script=Latin}\p{Mark}\s'’-]+$/u.test(name)
-    ? (name.split(" ")[0] ?? name)
-    : name;
-}
+const shortName = personFirstName;
 
 function isPlainClick(event: MouseEvent) {
   return (

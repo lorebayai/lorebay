@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { Unlink } from "lucide-react";
 import { useState } from "react";
@@ -101,7 +102,7 @@ function PersonName({
   person: CantOpenPerson;
   detailed: boolean;
 }) {
-  const firstName = person.name.trim().split(/\s+/u)[0];
+  const firstName = personFirstName(person.name);
   return (
     <span title={person.name}>
       <span aria-hidden="true">
