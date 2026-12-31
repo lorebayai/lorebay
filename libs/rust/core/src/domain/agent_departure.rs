@@ -2044,9 +2044,7 @@ impl DepartureRows {
                 .tasks
                 .iter()
                 .filter(|row| !self.returns(row) && sponsors.contains(&task_sponsor(row)))
-                .map(|row| {
-                    departure_key(row.id, row.space_id, KeyKind::Task, row.number, &row.title)
-                })
+                .map(task_departure_key)
                 .collect(),
             spaces: self
                 .members
@@ -2058,51 +2056,45 @@ impl DepartureRows {
                 .tasks
                 .iter()
                 .filter(|row| !self.returns(row))
-                .map(|row| {
-                    departure_key(row.id, row.space_id, KeyKind::Task, row.number, &row.title)
-                })
+                .map(task_departure_key)
                 .collect(),
             returned_task_keys: self
                 .tasks
                 .iter()
                 .filter(|row| self.returns(row))
-                .map(|row| {
-                    departure_key(row.id, row.space_id, KeyKind::Task, row.number, &row.title)
-                })
+                .map(task_departure_key)
                 .collect(),
             withdrawn_request_keys: self
                 .requests
                 .iter()
-                .filter_map(|row| {
-                    row.space_id.zip(row.number).map(|(space, number)| {
-                        departure_key(
-                            row.id,
-                            space,
-                            KeyKind::Request,
-                            number,
-                            &super::request_notifications::request_row_words(row)
-                                .unwrap_or_default(),
-                        )
-                    })
-                })
+                .filter_map(request_departure_key)
                 .collect(),
-            released_goal_keys: self
-                .pursued_goals
-                .iter()
-                .map(|goal| {
-                    departure_key(
-                        goal.id,
-                        goal.space_id,
-                        KeyKind::Goal,
-                        goal.number,
-                        &goal.title,
-                    )
-                })
-                .collect(),
+            released_goal_keys: self.pursued_goals.iter().map(goal_departure_key).collect(),
             ..AgentDeparture::default()
         }
         .counted()
     }
+}
+
+fn task_departure_key(row: &space_task::Model) -> AgentDepartureKey {
+    departure_key(row.id, row.space_id, KeyKind::Task, row.number, &row.title)
+}
+
+fn request_departure_key(row: &space_person_request::Model) -> Option<AgentDepartureKey> {
+    row.space_id.zip(row.number).map(|(space, number)| {
+        let title = super::request_notifications::request_row_words(row).unwrap_or_default();
+        departure_key(row.id, space, KeyKind::Request, number, &title)
+    })
+}
+
+fn goal_departure_key(goal: &space_goal::Model) -> AgentDepartureKey {
+    departure_key(
+        goal.id,
+        goal.space_id,
+        KeyKind::Goal,
+        goal.number,
+        &goal.title,
+    )
 }
 
 async fn locked_departure_rows(
@@ -3383,13 +3375,7 @@ fn preview_departure_tasks(
                 &mut preview.canceled_tasks
             };
             if readable {
-                keys.push(departure_key(
-                    task.id,
-                    task.space_id,
-                    KeyKind::Task,
-                    task.number,
-                    &task.title,
-                ));
+                keys.push(task_departure_key(task));
             }
         }
     }
@@ -3682,17 +3668,8 @@ async fn count_departure_requests(
             .and_then(|id| previews.get_mut(&id))
         {
             preview.requests_withdrawn += 1;
-            if let Some((space, number)) = request.space_id.zip(request.number).filter(|_| readable)
-            {
-                let title =
-                    super::request_notifications::request_row_words(request).unwrap_or_default();
-                preview.withdrawn_requests.push(departure_key(
-                    request.id,
-                    space,
-                    KeyKind::Request,
-                    number,
-                    &title,
-                ));
+            if let Some(key) = readable.then(|| request_departure_key(request)).flatten() {
+                preview.withdrawn_requests.push(key);
             }
         }
     }
