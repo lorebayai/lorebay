@@ -280,13 +280,24 @@ export function ComposerForm({
   }, [pendingSend]);
   const memberById = useMemo(() => memberChoices(members), [members]);
   const editPurpose = purpose === "edit";
+  // Keep untouched mentions of former or unpaged members bound to their IDs on edit.
+  const preservedIds = useMemo(
+    () => (editPurpose ? new Set(previousRecipientIds) : undefined),
+    [editPurpose, previousRecipientIds],
+  );
   const pendingLabel = editPurpose
     ? t("ui.comments.composer.saving")
     : t("ui.comments.composer.sending");
   const failedLabel = editPurpose
     ? t("ui.comments.composer.saveFailed")
     : t("ui.comments.composer.sendFailed");
-  const visibleMentions = selectedMentions(members, text, mentions, memberById);
+  const visibleMentions = selectedMentions(
+    members,
+    text,
+    mentions,
+    memberById,
+    preservedIds,
+  );
   const recipients = Array.from(
     new Set(visibleMentions.map(({ id }) => id)),
   ).filter((id) => !previousRecipientIds.includes(id));
@@ -397,6 +408,7 @@ export function ComposerForm({
       current.text,
       current.mentions,
       memberById,
+      preservedIds,
     )
       .filter((span) => span.start >= start && span.end <= start + value.length)
       .map((span) => ({
@@ -613,12 +625,12 @@ export function ComposerForm({
                       false),
                   items: Array.from(
                     memberById.values(),
-                    ({ id, name, handle }) => ({
+                    ({ id, name, username }) => ({
                       value: id,
                       label: name,
                       keywords: [
                         ...name.split(/\s+/u),
-                        ...(handle ? [handle.replace(/^@/u, "")] : []),
+                        ...(username ? [username.replace(/^@/u, "")] : []),
                       ],
                     }),
                   ),
@@ -763,9 +775,9 @@ export function ComposerForm({
                                 </Avatar>
                                 <span className={styles.qualifiedName}>
                                   {member.name}
-                                  {member.handle && (
+                                  {member.username && (
                                     <span className={styles.detail}>
-                                      @{member.handle.replace(/^@/u, "")}
+                                      @{member.username.replace(/^@/u, "")}
                                     </span>
                                   )}
                                   {member.detail && (

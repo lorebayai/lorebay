@@ -2,7 +2,7 @@ export type CommentComposerMember = {
   id: string;
   name: string;
   role: string;
-  handle?: string;
+  username?: string;
   imageUrl?: string;
   /** A public qualifier, such as an office, that distinguishes an identical name and role. */
   detail?: string;
@@ -148,7 +148,7 @@ export function memberChoices(members: readonly CommentComposerMember[]) {
     const counts = groups.get(sameLabelKey(member));
     const detail = member.detail?.trim();
     const count = counts?.get(normalizedLabel(detail ?? ""));
-    if (member.handle || (counts?.size === 1 && count === 1)) {
+    if (member.username || (counts?.size === 1 && count === 1)) {
       choices.set(member.id, { ...member, detail: undefined });
     } else if (detail && count === 1) {
       choices.set(member.id, { ...member, detail });
@@ -162,31 +162,36 @@ export function selectedMentions(
   text: string,
   mentions: readonly Mention[],
   choices = memberChoices(members),
+  preservedIds?: ReadonlySet<string>,
 ) {
   const aliases = new Map<string, { spelling: string; id: string } | null>();
-  const handles = new Map<string, string>();
+  const usernames = new Map<string, string>();
   for (const member of members) {
     const spelling = firstName(member.name);
     const label = normalizedLabel(spelling);
     aliases.set(label, aliases.has(label) ? null : { spelling, id: member.id });
-    if (member.handle) {
-      handles.set(normalizedLabel(member.handle.replace(/^@/u, "")), member.id);
+    if (member.username) {
+      usernames.set(
+        normalizedLabel(member.username.replace(/^@/u, "")),
+        member.id,
+      );
     }
   }
 
   const endsInWord = /[\p{L}\p{M}\p{N}_@]$/u;
   const extendsAlias = /^(?:[\p{L}\p{M}\p{N}_'’-]|\.[\p{L}\p{M}\p{N}_])/u;
-  const resolved = mentions.flatMap(({ id, start, end }) =>
-    id &&
-    choices.has(id) &&
-    text[start] === "@" &&
-    end > start &&
-    end <= text.length &&
-    !endsInWord.test(text.slice(0, start)) &&
-    !extendsAlias.test(text.slice(end))
+  const resolved = mentions.flatMap(({ id, start, end }) => {
+    const preserved = Boolean(id && preservedIds?.has(id));
+    return id &&
+      (choices.has(id) || preserved) &&
+      text[start] === "@" &&
+      end > start &&
+      end <= text.length &&
+      !endsInWord.test(text.slice(0, start)) &&
+      (preserved || !extendsAlias.test(text.slice(end)))
       ? [{ id, start, end }]
-      : [],
-  );
+      : [];
+  });
 
   for (const match of text.matchAll(
     /(?<![\p{L}\p{M}\p{N}_@])@[\p{L}\p{M}\p{N}_][\p{L}\p{M}\p{N}_'’-]*/gu,
@@ -204,7 +209,7 @@ export function selectedMentions(
     const label = normalizedLabel(spelling);
     const alias = aliases.get(label);
     const id =
-      handles.get(label) ??
+      usernames.get(label) ??
       (alias?.spelling === spelling ? alias.id : undefined);
     if (id && choices.has(id)) resolved.push({ id, start, end });
   }

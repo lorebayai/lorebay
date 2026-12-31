@@ -628,7 +628,7 @@ function CommentItem({
             onEdit={live && onEdit ? onStartEdit : undefined}
             onCopyLink={onCopyLink}
             onRemove={live ? onRemove : undefined}
-            onDelete={!comment.deleted ? onDelete : undefined}
+            onDelete={live ? onDelete : undefined}
           />
         </div>
         {comment.deleted ? (
@@ -788,7 +788,7 @@ export function CommentThread({
         ? target.author.id !== viewerId && !target.removedText && recordLabel
           ? onRemoveText
           : undefined
-        : target.author.id === viewerId
+        : target.author.id === viewerId && !target.removedText
           ? onDelete
           : undefined
       : undefined;

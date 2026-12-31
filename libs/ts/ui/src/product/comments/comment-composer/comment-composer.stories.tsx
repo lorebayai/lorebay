@@ -466,7 +466,12 @@ export const AliasAndHandle: Story = {
   args: {
     members: [
       { id: "dana", name: "Dana Brooks", role: "Contributor" },
-      { id: "imani", name: "Imani Reed", role: "Contributor", handle: "dana" },
+      {
+        id: "imani",
+        name: "Imani Reed",
+        role: "Contributor",
+        username: "dana",
+      },
     ],
   },
 };
