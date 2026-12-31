@@ -14,7 +14,7 @@ import {
   type TextEditorAdapter,
   type TriggerMenuDataItem,
 } from "@ui-sdk/react/trigger-menu";
-import { Bell, Lock } from "lucide-react";
+import { Bell, Lock, X } from "lucide-react";
 import {
   Fragment,
   useCallback,
@@ -82,7 +82,7 @@ export type CommentComposerProps = {
   replyTo?: string;
   /** Clears the reply target; without it the reply bar has no Cancel. */
   onCancelReply?: () => void;
-  /** Defaults to "Reply to <first name>" while replying, otherwise "Add a comment". */
+  /** Defaults to "Write a reply" while replying, otherwise "Write a comment". */
   placeholder?: string;
   className?: string;
   textareaRef?: (element: HTMLTextAreaElement | null) => void;
@@ -93,8 +93,6 @@ export type CommentComposerProps = {
   purpose?: "post" | "edit";
   previousRecipientIds?: readonly string[];
   readOnlyReason?: string;
-  /** Closes the comment surface from the post footer. */
-  onDone?: () => void;
 };
 
 type TextareaProps = Omit<ComponentProps<typeof UiTextarea>, "className"> & {
@@ -201,15 +199,15 @@ export function ComposerForm({
   purpose = "post",
   previousRecipientIds = [],
   readOnlyReason,
-  onDone,
   onCancelEdit,
 }: CommentComposerProps & { onCancelEdit?: () => void }) {
   const t = useTranslations();
   const format = useFormats();
-  const fieldPlaceholder =
+  const [focused, setFocused] = useState(false);
+  const basePlaceholder =
     placeholder ??
     (replyTo
-      ? t("ui.comments.composer.replyPlaceholder", { name: firstName(replyTo) })
+      ? t("ui.comments.composer.replyPlaceholder")
       : t("ui.comments.composer.placeholder"));
   const hintId = useId();
   const focusAfterSend = useRef(false);
@@ -244,6 +242,10 @@ export function ComposerForm({
   }, [currentDraft]);
   const beforeInput = useRef<(NativeEdit & { text: string }) | null>(null);
   const { text, mentions } = currentDraft;
+  const fieldPlaceholder =
+    focused && !text && !placeholder && purpose === "post"
+      ? t("ui.comments.composer.mentionHint")
+      : basePlaceholder;
   const pending =
     status === "sending" || Boolean(pendingSend && pendingSend !== settledSend);
   const hasOutcome = Boolean(
@@ -474,30 +476,16 @@ export function ComposerForm({
     }
   }, [editor, pending, status]);
 
-  const secondaryAction = (
-    <>
-      {onCancelEdit && (
-        <Button
-          type="button"
-          variant="ghost"
-          size={variant === "docked" ? "page-action" : "sm"}
-          disabled={pending}
-          onClick={onCancelEdit}
-        >
-          {t("ui.comments.composer.cancel")}
-        </Button>
-      )}
-      {onDone && (
-        <Button
-          type="button"
-          variant="ghost"
-          size={variant === "docked" ? "page-action" : "sm"}
-          onClick={onDone}
-        >
-          {t("ui.comments.composer.done")}
-        </Button>
-      )}
-    </>
+  const secondaryAction = onCancelEdit && (
+    <Button
+      type="button"
+      variant="ghost"
+      size={variant === "docked" ? "page-action" : "sm"}
+      disabled={pending}
+      onClick={onCancelEdit}
+    >
+      {t("ui.comments.composer.cancel")}
+    </Button>
   );
   const docked = variant === "docked";
 
@@ -533,31 +521,27 @@ export function ComposerForm({
       }}
     >
       {replyTo && (
-        <p className={styles.replyTo}>
-          <span>
-            {t.rich("ui.comments.composer.replyingTo", {
-              name: replyTo,
-              b: (chunks) => (
-                <b>
-                  <bdi>{chunks}</bdi>
-                </b>
-              ),
-            })}
+        <div className={styles.replyPillRow}>
+          <span className={styles.replyPill}>
+            <span>
+              {t.rich("ui.comments.composer.replyingTo", {
+                name: firstName(replyTo),
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })}
+            </span>
+            {onCancelReply && (
+              <button
+                type="button"
+                disabled={pending}
+                className={styles.cancelReply}
+                aria-label={t("ui.comments.composer.cancelReply")}
+                onClick={onCancelReply}
+              >
+                <Icon icon={X} className={styles.cancelReplyIcon} />
+              </button>
+            )}
           </span>
-          {onCancelReply && (
-            <Button
-              type="button"
-              variant="ghost"
-              size={variant === "docked" ? "touch" : "sm"}
-              disabled={pending}
-              className={styles.cancelReply}
-              aria-label={t("ui.comments.composer.cancelReply")}
-              onClick={onCancelReply}
-            >
-              {t("ui.comments.composer.cancel")}
-            </Button>
-          )}
-        </p>
+        </div>
       )}
       <div className={styles.fieldArea} ref={setAnchor}>
         {hasMentions && (
@@ -685,8 +669,14 @@ export function ComposerForm({
               }
             }}
             placeholder={fieldPlaceholder}
-            aria-label={fieldPlaceholder}
+            aria-label={basePlaceholder}
             aria-describedby={hintId}
+            onFocus={() => {
+              setFocused(true);
+            }}
+            onBlur={() => {
+              setFocused(false);
+            }}
             readOnly={pending}
             data-mentions={hasMentions || undefined}
             aria-invalid={Boolean(error) || undefined}
@@ -855,13 +845,7 @@ export function ComposerForm({
                   enter: (chunks) => <Kbd>{chunks}</Kbd>,
                 })}
               </span>
-            ) : (
-              <span>
-                {t.rich("ui.comments.composer.mentionHint", {
-                  at: () => <Kbd>@</Kbd>,
-                })}
-              </span>
-            )}
+            ) : null}
           </p>
         )}
         {(!docked || error) && secondaryAction}

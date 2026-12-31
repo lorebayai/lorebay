@@ -22,32 +22,76 @@
   background: var(--color-surface-raised);
 }
 
-.replyTo {
+.replyPillRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3xs) 10px;
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
+  min-inline-size: 0;
+}
+
+.replyPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  max-inline-size: 100%;
+  border-radius: var(--radius-full);
+  padding-block: 3px;
+  padding-inline: var(--space-xs) var(--space-2xs);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  font: var(--type-label-sm);
   overflow-wrap: anywhere;
 }
 
-.replyTo b {
-  color: var(--color-on-surface);
-  font-weight: 600;
-}
-
 .cancelReply {
-  min-block-size: var(--space-target-min);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   padding: 0;
   background: transparent;
-  color: var(--color-primary);
-  font: var(--type-label-button);
+  color: inherit;
   cursor: pointer;
   touch-action: manipulation;
+  transition:
+    background-color var(--duration-button-hover) var(--easing-button-hover),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.cancelReply:active {
+  transform: scale(var(--scale-button-press));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cancelReply {
+    transition: none;
+  }
+
+  .cancelReply:active {
+    transform: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .cancelReply {
+  transition: none;
+}
+
+:global(:root[data-motion="reduce"]) .cancelReply:active {
+  transform: none;
+}
+
+.cancelReply:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.cancelReplyIcon[data-size] {
+  inline-size: var(--space-icon-xs);
+  block-size: var(--space-icon-xs);
 }
 
 .fieldArea {
@@ -354,8 +398,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .cancelReply:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    background: var(--color-surface-hover);
   }
 }
 
@@ -367,9 +410,18 @@
     line-height: 1.45;
   }
 
-  .option,
-  .cancelReply {
+  .option {
     min-block-size: var(--space-target-touch);
+  }
+
+  .cancelReply {
+    position: relative;
+  }
+
+  .cancelReply::before {
+    content: "";
+    position: absolute;
+    inset: calc(-1 * var(--space-xs));
   }
 }
 

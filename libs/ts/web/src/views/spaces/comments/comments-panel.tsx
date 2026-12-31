@@ -15,13 +15,13 @@ import {
   type CommentThreadProps,
 } from "@lorebay/ui/comment-thread";
 import {
-  Dialog,
-  DialogBackdrop,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@lorebay/ui/dialog";
+  Drawer,
+  DrawerBackdrop,
+  DrawerClose,
+  DrawerContent,
+  DrawerHandle,
+  DrawerTitle,
+} from "@lorebay/ui/drawer";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Notice } from "@lorebay/ui/notice";
@@ -40,7 +40,12 @@ import css from "./comments-panel.module.css";
 
 export interface RecordComments extends Pick<
   CommentThreadProps,
-  "onSend" | "onEdit" | "onDelete" | "onRemoveText" | "onReadMore"
+  | "onSend"
+  | "onEdit"
+  | "onDelete"
+  | "onRemoveText"
+  | "onReadMore"
+  | "onCopyLink"
 > {
   namespaceId: string;
   /** The record's immutable address, including its kind and space. */
@@ -145,7 +150,6 @@ function DraftComposer({
   record,
   layout,
   phone,
-  onClose,
   replyTo,
   onCancelReply,
   focusRef,
@@ -155,7 +159,6 @@ function DraftComposer({
   record: RecordComments;
   layout: Layout;
   phone: boolean;
-  onClose?: () => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const bindField = useCallback(
@@ -209,7 +212,6 @@ function DraftComposer({
             }
           : undefined
       }
-      onDone={onClose}
     />
   );
 }
@@ -218,12 +220,10 @@ function CommentsBody({
   record,
   layout,
   phone,
-  onClose,
 }: {
   record: RecordComments;
   layout: Layout;
   phone: boolean;
-  onClose?: () => void;
 }) {
   const t = useTranslations();
   const offline = record.status === "offline";
@@ -272,6 +272,7 @@ function CommentsBody({
       }
       onEdit={readOnly ? undefined : record.onEdit}
       onDelete={readOnly ? undefined : record.onDelete}
+      onCopyLink={record.onCopyLink}
       onRemoveText={offline ? undefined : record.onRemoveText}
       onReadMore={offline ? undefined : record.onReadMore}
       context={
@@ -304,7 +305,7 @@ function CommentsBody({
         <DraftComposer
           key={props.replyTo?.id ?? "root"}
           {...props}
-          {...{ record, layout, phone, onClose }}
+          {...{ record, layout, phone }}
         />
       )}
     />
@@ -340,35 +341,33 @@ export function CommentsPanel({
   const id = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const modal =
-    layout === "file" ||
-    ((layout === "entry" || layout === "proposal") && phone);
+  const overlay = layout !== "result";
   useLayoutEffect(() => {
-    if (autoFocus && !modal && !record.linkedCommentId) {
+    if (autoFocus && !overlay && !record.linkedCommentId) {
       heading.current?.focus({ preventScroll: true });
     }
-  }, [autoFocus, modal, record.linkedCommentId]);
-  const body = <CommentsBody {...{ record, layout, phone, onClose }} />;
+  }, [autoFocus, overlay, record.linkedCommentId]);
+  const body = <CommentsBody {...{ record, layout, phone }} />;
   const foot = footer && (
     <div className={css.foot}>
       <div className={css.footScroll}>{footer}</div>
     </div>
   );
 
-  if (modal) {
+  if (overlay) {
     return (
-      <Dialog
+      <Drawer
+        side={phone ? "bottom" : "end"}
         open={open}
         onOpenChangeComplete={onOpenChangeComplete}
-        presentation={phone ? "sheet" : "dialog"}
         onOpenChange={(next) => {
           if (!next) onClose?.();
         }}
       >
-        <DialogBackdrop />
-        <DialogContent
+        <DrawerBackdrop />
+        <DrawerContent
           inert={!open}
-          className={css.dialog}
+          className={phone ? css.sheet : css.sidePanel}
           data-comments-panel={layout}
           data-phone={phone || undefined}
           ref={content}
@@ -381,19 +380,26 @@ export function CommentsPanel({
               : "content"
           }
           finalFocus={finalFocus}
-          data-scroll-body=""
         >
-          <DialogHeader className={css.dialogHeader}>
-            <DialogTitle>{t("web.comments.panel.title")}</DialogTitle>
-            <DialogClose
-              aria-label={t("web.comments.panel.close")}
-              className={phone ? css.phoneClose : undefined}
+          {phone && (
+            <DrawerHandle
+              className={css.sheetHandle}
+              aria-label={t("web.comments.panel.sheetHandle")}
             />
-          </DialogHeader>
+          )}
+          <div className={css.drawerHeader}>
+            <DrawerTitle>{t("web.comments.panel.title")}</DrawerTitle>
+            <DrawerClose
+              aria-label={t("web.comments.panel.close")}
+              className={[css.drawerClose, phone && css.phoneClose]
+                .filter(Boolean)
+                .join(" ")}
+            />
+          </div>
           {body}
           {foot}
-        </DialogContent>
-      </Dialog>
+        </DrawerContent>
+      </Drawer>
     );
   }
   return (

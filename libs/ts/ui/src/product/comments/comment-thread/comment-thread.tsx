@@ -37,7 +37,12 @@ import {
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
 import { PointerSheetSurface } from "../../../primitives/dialog/form-sheet";
-import { Drawer, DrawerTitle, DrawerTrigger } from "../../../primitives/drawer";
+import {
+  Drawer,
+  DrawerHandle,
+  DrawerTitle,
+  DrawerTrigger,
+} from "../../../primitives/drawer";
 import { IconButton } from "../../../primitives/icon-button";
 import { prefersReducedMotion } from "../../../primitives/sheet-motion/use-sheet-motion";
 import {
@@ -53,6 +58,7 @@ import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { InlineOverflow } from "../../../styles/inline-overflow";
 import { useOverflowProps } from "../../../styles/overflow";
 import { partClassName } from "../../../styles/part-class-name";
+import { observeBlockScrollEdges } from "../../../styles/scroll-edges";
 import {
   CommentComposer,
   ComposerForm,
@@ -145,6 +151,8 @@ export type CommentThreadProps = Omit<PartProps<"div">, "children"> & {
   ) => void | Promise<void>;
   /** Commit the deletion before returning or resolving. Throw or reject to allow retry. */
   onDelete?: (id: string) => void | Promise<void>;
+  /** Copy a link to the comment. */
+  onCopyLink?: (id: string) => void | Promise<void>;
   recordLabel?: string;
   onRemoveText?: (id: string) => void | Promise<void>;
   highlightedCommentId?: string;
@@ -153,10 +161,10 @@ export type CommentThreadProps = Omit<PartProps<"div">, "children"> & {
 
 function AuthorAvatar({
   author,
-  size,
+  size = "md",
 }: {
   author: CommentAuthor;
-  size: "xs" | "sm";
+  size?: "xs" | "sm" | "md";
 }) {
   return (
     <Avatar size={size} aria-hidden="true">
@@ -273,19 +281,64 @@ function CommentEditor({
   );
 }
 
-function OwnerActions({
+type MenuAction = "reply" | "edit" | "copy-link" | "remove" | "delete";
+
+function CommentActionsMenu({
   name,
   phone,
+  triggerRef,
+  onReply,
+  onEdit,
+  onCopyLink,
   onRemove,
+  onDelete,
 }: {
   name: string;
   phone: boolean;
-  onRemove: (trigger: HTMLElement | null) => void;
+  triggerRef: React.RefObject<HTMLButtonElement | null>;
+  onReply?: () => void;
+  onEdit?: () => void;
+  onCopyLink?: () => void;
+  onRemove?: (trigger: HTMLElement | null) => void;
+  onDelete?: (trigger: HTMLElement | null) => void;
 }) {
   const t = useTranslations();
   const [open, setOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const removeAfterClose = useRef(false);
+  const pendingAction = useRef<MenuAction | undefined>(undefined);
+
+  function run(action: MenuAction) {
+    if (action === "reply") onReply?.();
+    else if (action === "edit") onEdit?.();
+    else if (action === "copy-link") onCopyLink?.();
+    else if (action === "remove") onRemove?.(triggerRef.current);
+    else onDelete?.(triggerRef.current);
+  }
+
+  const items: { id: MenuAction; label: string }[] = [
+    ...(onReply
+      ? [{ id: "reply" as const, label: t("ui.comments.thread.reply") }]
+      : []),
+    ...(onEdit
+      ? [{ id: "edit" as const, label: t("ui.comments.thread.edit") }]
+      : []),
+    ...(onCopyLink
+      ? [{ id: "copy-link" as const, label: t("ui.comments.thread.copyLink") }]
+      : []),
+    ...(onRemove
+      ? [
+          {
+            id: "remove" as const,
+            label: t("ui.comments.thread.removeTextMenu"),
+          },
+        ]
+      : []),
+    ...(onDelete
+      ? [{ id: "delete" as const, label: t("ui.comments.thread.delete") }]
+      : []),
+  ];
+
+  if (items.length === 0) return null;
+
   const trigger = (
     <IconButton
       ref={triggerRef}
@@ -302,13 +355,16 @@ function OwnerActions({
       <Menu presentation="popover">
         <MenuTrigger render={trigger} />
         <MenuContent align="end" variant="compact">
-          <MenuItem
-            onSelect={() => {
-              onRemove(triggerRef.current);
-            }}
-          >
-            {t("ui.comments.thread.removeTextMenu")}
-          </MenuItem>
+          {items.map((item) => (
+            <MenuItem
+              key={item.id}
+              onSelect={() => {
+                run(item.id);
+              }}
+            >
+              {item.label}
+            </MenuItem>
+          ))}
         </MenuContent>
       </Menu>
     );
@@ -320,30 +376,37 @@ function OwnerActions({
       driver="pointer"
       open={open}
       onOpenChange={setOpen}
-      onOpenChangeComplete={(open) => {
-        if (!open && removeAfterClose.current) {
-          removeAfterClose.current = false;
-          onRemove(triggerRef.current);
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen && pendingAction.current) {
+          const action = pendingAction.current;
+          pendingAction.current = undefined;
+          run(action);
         }
       }}
     >
       <DrawerTrigger render={trigger} />
       <PointerSheetSurface className={styles.ownerActions}>
+        <DrawerHandle
+          aria-label={t("ui.comments.thread.actionsFor", { name })}
+        />
         <VisuallyHidden render={<DrawerTitle render={<h1 />} />}>
           {t("ui.comments.thread.actionsFor", { name })}
         </VisuallyHidden>
-        <Button
-          variant="ghost"
-          size="page-action"
-          className={styles.ownerAction}
-          data-drawer-no-drag=""
-          onClick={() => {
-            removeAfterClose.current = true;
-            setOpen(false);
-          }}
-        >
-          {t("ui.comments.thread.removeTextMenu")}
-        </Button>
+        {items.map((item) => (
+          <Button
+            key={item.id}
+            variant="ghost"
+            size="page-action"
+            className={styles.ownerAction}
+            data-drawer-no-drag=""
+            onClick={() => {
+              pendingAction.current = item.id;
+              setOpen(false);
+            }}
+          >
+            {item.label}
+          </Button>
+        ))}
       </PointerSheetSurface>
     </Drawer>
   );
@@ -365,8 +428,11 @@ interface CommentItemProps {
   onRequestCancelEdit: (close: () => void) => void;
   onStartEdit: () => void;
   onCloseEdit: () => void;
-  onDelete?: (trigger: HTMLElement) => void;
+  onDelete?: (trigger: HTMLElement | null) => void;
   onRemove?: (trigger: HTMLElement | null) => void;
+  onCopyLink?: () => void;
+  selected?: boolean;
+  onSelectThread?: () => void;
   children?: ReactNode;
 }
 
@@ -436,11 +502,14 @@ function CommentItem({
   onCloseEdit,
   onDelete,
   onRemove,
+  onCopyLink,
+  selected,
+  onSelectThread,
   children,
 }: CommentItemProps) {
   const t = useTranslations();
   const item = useRef<HTMLLIElement>(null);
-  const editButton = useRef<HTMLButtonElement>(null);
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   const restoreEditFocus = useRef(false);
   const live = !comment.deleted && !comment.removedText;
 
@@ -498,7 +567,7 @@ function CommentItem({
   useLayoutEffect(() => {
     if (editing || !restoreEditFocus.current) return;
     restoreEditFocus.current = false;
-    editButton.current?.focus({ preventScroll: true });
+    menuTrigger.current?.focus({ preventScroll: true });
   }, [editing]);
 
   function closeEditor() {
@@ -515,9 +584,28 @@ function CommentItem({
       data-comment-id={comment.id}
       data-arriving={arriving || undefined}
       data-highlighted={highlighted || undefined}
+      data-selected={selected || undefined}
+      data-selectable={onSelectThread ? "" : undefined}
       tabIndex={-1}
+      onClick={
+        onSelectThread
+          ? (event) => {
+              const target = event.target;
+              if (
+                !(target instanceof Element) ||
+                target.closest(
+                  'button, a, input, textarea, [role="menuitem"], [role="menu"]',
+                )
+              ) {
+                return;
+              }
+              if (window.getSelection()?.toString()) return;
+              onSelectThread();
+            }
+          : undefined
+      }
     >
-      <AuthorAvatar author={comment.author} size="sm" />
+      <AuthorAvatar author={comment.author} size="md" />
       <div className={styles.main}>
         <div className={styles.meta}>
           <div className={styles.byline}>
@@ -540,13 +628,16 @@ function CommentItem({
               </span>
             )}
           </div>
-          {live && onRemove && (
-            <OwnerActions
-              name={comment.author.name}
-              phone={phone}
-              onRemove={onRemove}
-            />
-          )}
+          <CommentActionsMenu
+            name={comment.author.name}
+            phone={phone}
+            triggerRef={menuTrigger}
+            onReply={live ? onReply : undefined}
+            onEdit={live && onEdit ? onStartEdit : undefined}
+            onCopyLink={onCopyLink}
+            onRemove={live ? onRemove : undefined}
+            onDelete={!comment.deleted ? onDelete : undefined}
+          />
         </div>
         {comment.deleted ? (
           <p className={styles.notice}>{t("ui.comments.thread.deleted")}</p>
@@ -584,43 +675,6 @@ function CommentItem({
             {live && own && comment.sanitizationNotice && (
               <p className={styles.notice}>{comment.sanitizationNotice}</p>
             )}
-            {((live && (onReply || onEdit)) || onDelete) && (
-              <div className={styles.actions}>
-                {live && onReply && (
-                  <Button
-                    type="button"
-                    size={phone ? "page-action" : "sm"}
-                    variant="ghost"
-                    onClick={onReply}
-                  >
-                    {t("ui.comments.thread.reply")}
-                  </Button>
-                )}
-                {live && onEdit && (
-                  <Button
-                    ref={editButton}
-                    type="button"
-                    size={phone ? "page-action" : "sm"}
-                    variant="ghost"
-                    onClick={onStartEdit}
-                  >
-                    {t("ui.comments.thread.edit")}
-                  </Button>
-                )}
-                {onDelete && (
-                  <Button
-                    type="button"
-                    size={phone ? "page-action" : "sm"}
-                    variant="ghost"
-                    onClick={(event) => {
-                      onDelete(event.currentTarget);
-                    }}
-                  >
-                    {t("ui.comments.thread.delete")}
-                  </Button>
-                )}
-              </div>
-            )}
           </>
         )}
         {children}
@@ -633,6 +687,7 @@ const noMentions: readonly string[] = [];
 const noMembers: readonly CommentComposerMember[] = [];
 const visibleReplyCount = 3;
 const maximumUnfoldedReplies = 4;
+const phoneVisibleThreads = 2;
 
 type Decision = {
   kind: "delete" | "remove";
@@ -677,6 +732,7 @@ export function CommentThread({
   onSend: sendComment,
   onEdit: editComment,
   onDelete: deleteComment,
+  onCopyLink,
   recordLabel,
   onRemoveText,
   highlightedCommentId,
@@ -706,6 +762,9 @@ export function CommentThread({
   const [openReplies, setOpenReplies] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const [olderExpanded, setOlderExpanded] = useState(false);
+  const listRef = useRef<HTMLUListElement>(null);
+  const revealOlderFocus = useRef(false);
   const [arrivingId, setArrivingId] = useState<string>();
   const [announcement, setAnnouncement] = useState({ text: "", sequence: 0 });
   const [decision, setDecision] = useState<Decision>();
@@ -814,9 +873,24 @@ export function CommentThread({
     composerTarget.current?.focus({ preventScroll: true });
   }, []);
   useLayoutEffect(() => {
+    const element = streamRef.current;
+    if (!element) return;
+    return observeBlockScrollEdges(element);
+  }, []);
+  useLayoutEffect(() => {
     const thread = streamRef.current?.parentElement;
     if (phone && recordLabel && thread) return bindViewport(thread);
   }, [phone, recordLabel]);
+  useLayoutEffect(() => {
+    if (olderExpanded && revealOlderFocus.current) {
+      revealOlderFocus.current = false;
+      listRef.current
+        ?.querySelector<HTMLElement>("li[data-comment-id]")
+        ?.focus({
+          preventScroll: true,
+        });
+    }
+  }, [olderExpanded]);
   const canCompose = Boolean(onSend && (renderComposer ?? members));
   const showBuiltInComposer = Boolean(
     !renderComposer && members && (onSend || builtInDraft.text),
@@ -916,8 +990,39 @@ export function CommentThread({
               ask("remove", comment.id, trigger);
             }
           : undefined,
+      onCopyLink: onCopyLink
+        ? () => {
+            void Promise.resolve(onCopyLink(comment.id)).then(
+              () => {
+                announce(t("ui.comments.thread.linkCopied"));
+              },
+              () => undefined,
+            );
+          }
+        : undefined,
     };
   }
+
+  const olderTarget =
+    phone &&
+    comments.length > phoneVisibleThreads &&
+    comments
+      .slice(0, -phoneVisibleThreads)
+      .some((root) =>
+        [root, ...(root.replies ?? [])].some(
+          ({ id }) =>
+            id === highlightedCommentId || id === editingId || id === replyToId,
+        ),
+      );
+  const threadsFolded =
+    phone &&
+    comments.length > phoneVisibleThreads &&
+    !olderExpanded &&
+    !olderTarget;
+  const shownComments = threadsFolded
+    ? comments.slice(-phoneVisibleThreads)
+    : comments;
+  const olderCount = comments.length - shownComments.length;
 
   const count = totalCount ?? all.length;
   const stream = (
@@ -931,6 +1036,7 @@ export function CommentThread({
       {anchor}
       {comments.length === 0 && recordLabel && context ? null : context}
       <ul
+        ref={listRef}
         className={styles.list}
         aria-label={t("ui.comments.thread.listLabel")}
       >
@@ -944,37 +1050,59 @@ export function CommentThread({
             )}
           </li>
         )}
-        {comments.map((comment) => (
-          <CommentItem
-            key={comment.id}
-            {...itemProps(comment)}
-            onReply={
-              canCompose
-                ? () => {
-                    replyFocus.current = true;
-                    setReplyToId(comment.id);
-                    composerTarget.current?.focus({ preventScroll: phone });
-                  }
-                : undefined
-            }
-          >
-            {comment.replies && comment.replies.length > 0 && (
-              <CommentReplies
-                replies={comment.replies}
-                expanded={
-                  openReplies.has(comment.id) ||
-                  comment.replies.some(
-                    ({ id }) => id === highlightedCommentId || id === editingId,
-                  )
+        {threadsFolded && (
+          <li className={styles.earlierRow}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="page-action"
+              className={styles.earlier}
+              onClick={() => {
+                revealOlderFocus.current = true;
+                setOlderExpanded(true);
+              }}
+            >
+              {t("ui.comments.thread.seeOlder", { count: olderCount })}
+            </Button>
+          </li>
+        )}
+        {shownComments.map((comment) => {
+          const liveRoot = !comment.deleted && !comment.removedText;
+          const selectThread =
+            canCompose && liveRoot
+              ? () => {
+                  replyFocus.current = true;
+                  setReplyToId(comment.id);
+                  composerTarget.current?.focus({ preventScroll: phone });
                 }
-                onExpand={() => {
-                  openEarlierReplies(comment.id);
-                }}
-                itemProps={itemProps}
-              />
-            )}
-          </CommentItem>
-        ))}
+              : undefined;
+          return (
+            <CommentItem
+              key={comment.id}
+              {...itemProps(comment)}
+              selected={replyTo?.id === comment.id}
+              onSelectThread={selectThread}
+              onReply={selectThread}
+            >
+              {comment.replies && comment.replies.length > 0 && (
+                <CommentReplies
+                  replies={comment.replies}
+                  expanded={
+                    openReplies.has(comment.id) ||
+                    comment.replies.some(
+                      ({ id }) =>
+                        id === highlightedCommentId || id === editingId,
+                    )
+                  }
+                  onExpand={() => {
+                    openEarlierReplies(comment.id);
+                  }}
+                  itemProps={itemProps}
+                />
+              )}
+            </CommentItem>
+          );
+        })}
       </ul>
       {onReadMore && totalCount !== undefined && all.length < totalCount && (
         <LoadMore

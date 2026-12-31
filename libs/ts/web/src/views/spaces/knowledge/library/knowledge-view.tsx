@@ -645,39 +645,37 @@ function KnowledgeLibrary(
 
   const reading =
     props.entryHistory ??
-    (!phone && shownComments
-      ? renderComments(shownComments)
-      : entry && (
-          <KnowledgeReading
-            hue={at.hue}
-            {...{
-              entry,
-              root,
-              all,
-              phone,
-              activity,
-              onEntry,
-              onAction,
-              onFix,
-              waiting,
-              changeLink: props.changeLink,
-              versionCount: props.versionCount,
-              asOf,
-              baseHref,
-              destination: { base: webBase, navigation },
-              attachmentHref: allowedRouteHref(
-                webBase,
-                navigation,
-                entry.attachment?.href,
-                ["file", "file_link", "goal_check_file"],
-                { spaceId },
-              ),
-              spaceName,
-              canFix: canFix && canWrite,
-              provenanceOpen: props.provenanceOpen,
-            }}
-          />
-        ));
+    (entry && (
+      <KnowledgeReading
+        hue={at.hue}
+        {...{
+          entry,
+          root,
+          all,
+          phone,
+          activity,
+          onEntry,
+          onAction,
+          onFix,
+          waiting,
+          changeLink: props.changeLink,
+          versionCount: props.versionCount,
+          asOf,
+          baseHref,
+          destination: { base: webBase, navigation },
+          attachmentHref: allowedRouteHref(
+            webBase,
+            navigation,
+            entry.attachment?.href,
+            ["file", "file_link", "goal_check_file"],
+            { spaceId },
+          ),
+          spaceName,
+          canFix: canFix && canWrite,
+          provenanceOpen: props.provenanceOpen,
+        }}
+      />
+    ));
 
   const ancestors = levels.slice(0, -1);
   const parentDepth = ancestors.length - 1;
@@ -1266,28 +1264,26 @@ function KnowledgeLibrary(
           </div>
         </div>
       )}
-      {phone && (
-        <OverlayPresence
-          selection={shownComments}
-          selectionKey={
-            shownComments
-              ? viewStateKey(shownComments.namespaceId, shownComments.recordId)
-              : undefined
-          }
-          canShow={(record) =>
-            record.namespaceId === commentRecord?.namespaceId &&
-            record.recordId === commentRecord.recordId
-          }
-        >
-          {(record, lifecycle) =>
-            commentRecord &&
-            renderComments(
-              { ...commentRecord, linkedCommentId: record.linkedCommentId },
-              lifecycle,
-            )
-          }
-        </OverlayPresence>
-      )}
+      <OverlayPresence
+        selection={shownComments}
+        selectionKey={
+          shownComments
+            ? viewStateKey(shownComments.namespaceId, shownComments.recordId)
+            : undefined
+        }
+        canShow={(record) =>
+          record.namespaceId === commentRecord?.namespaceId &&
+          record.recordId === commentRecord.recordId
+        }
+      >
+        {(record, lifecycle) =>
+          commentRecord &&
+          renderComments(
+            { ...commentRecord, linkedCommentId: record.linkedCommentId },
+            lifecycle,
+          )
+        }
+      </OverlayPresence>
       <OverlayPresence
         selection={contextOpening}
         selectionKey={contextOpening && String(contextOpening.id)}

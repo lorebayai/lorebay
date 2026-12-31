@@ -46,7 +46,7 @@ async function openComments(canvasElement: HTMLElement) {
 async function typeDraft(canvasElement: HTMLElement) {
   await userEvent.click(
     await inPage(canvasElement).findByRole("textbox", {
-      name: "Add a comment",
+      name: "Write a comment",
     }),
   );
   await userEvent.paste(draft);
@@ -112,7 +112,7 @@ const steps = {
       });
       await openComments(canvasElement);
       const field = await page.findByRole("textbox", {
-        name: "Add a comment",
+        name: "Write a comment",
       });
       if (!(field instanceof HTMLTextAreaElement) || field.value !== draft)
         throw new Error("The draft changed after closing comments");
