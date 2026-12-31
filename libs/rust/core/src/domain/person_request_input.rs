@@ -256,6 +256,8 @@ pub enum PersonRequestError {
     #[error("{}", self.message().english())]
     AmbiguousKey,
     #[error("{}", self.message().english())]
+    BatchNotViewed { viewed: u64, of: u64 },
+    #[error("{}", self.message().english())]
     BrowserOnly,
     #[error(transparent)]
     Caller(#[from] CallerError),
@@ -354,6 +356,8 @@ pub enum PersonRequestError {
     Space(#[from] SpaceError),
     #[error("The request’s attached spaces changed while the operation was being planned")]
     StalePlan,
+    #[error("{}", self.message().english())]
+    StepUpRequired,
     #[error(transparent)]
     Task(#[from] TaskAccessError),
     #[error("{}", self.message().english())]
@@ -383,6 +387,7 @@ impl PersonRequestError {
             }
             Self::AlreadyDecided(_) => "request.already_decided",
             Self::AlreadyStale(_) => "request.already_stale",
+            Self::BatchNotViewed { .. } => "knowledge.batch_not_viewed",
             Self::HeldChanged(_) => "request.held_changed",
             Self::BrowserOnly | Self::NeedsClick(_) => "caller.browser_only",
             Self::NoApprovalPage(_) => "server.feature_unsupported",
@@ -418,6 +423,7 @@ impl PersonRequestError {
             Self::ProposalStale => "knowledge.proposal_stale",
             Self::Space(error) => error.code(),
             Self::StalePlan => "server.timeout",
+            Self::StepUpRequired => "knowledge.step_up_required",
             Self::InvalidHash | Self::InvalidDuplicateOf | Self::InvalidReason(_) => {
                 "validation.failed"
             }
@@ -449,6 +455,15 @@ impl PersonRequestError {
             | Self::Withdrawn(detail) => detail.clone(),
             Self::AmbiguousKey => {
                 message!(messages, "request-invalid-query-ambiguous-request")
+            }
+            Self::BatchNotViewed { viewed, of } => {
+                let count = |value: u64| Value::Count(i64::try_from(value).unwrap_or(i64::MAX));
+                message!(
+                    messages,
+                    "core-knowledge-batch-not-viewed",
+                    viewed = count(*viewed),
+                    of = count(*of)
+                )
             }
             Self::BrowserOnly => message!(messages, "core-caller-browser-only-request-pick"),
             Self::Caller(error) => error.message(),
@@ -516,6 +531,7 @@ impl PersonRequestError {
             ),
             Self::Space(error) => error.message(),
             Self::StalePlan => message!(messages, "core-server-timeout-stale-plan"),
+            Self::StepUpRequired => message!(messages, "core-knowledge-step-up-required"),
             Self::Task(error) => error.message(),
             Self::TooManyCharacters {
                 field,

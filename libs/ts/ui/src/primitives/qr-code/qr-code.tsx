@@ -260,18 +260,20 @@ export function QrCodeSetup({
 }: QrCodeSetupProps) {
   const t = useTranslations();
   const defaultSetupLabels: QrCodeSetupLabels = {
-    title: t("ui.primitives.qrCodeSetup.title"),
-    openApp: t("ui.primitives.qrCodeSetup.openApp"),
-    scan: t("ui.primitives.qrCodeSetup.scan"),
-    enterCode: t("ui.primitives.qrCodeSetup.enterCode"),
-    addToApp: t("ui.primitives.qrCodeSetup.addToApp", { brand: t("brand") }),
-    openInApp: t("ui.primitives.qrCodeSetup.openInApp"),
-    showCode: t("ui.primitives.qrCodeSetup.showCode"),
-    scanFromAnotherDevice: t("ui.primitives.qrCodeSetup.scanFromAnotherDevice"),
-    cantScan: t("ui.primitives.qrCodeSetup.cantScan"),
-    enterKey: t("ui.primitives.qrCodeSetup.enterKey"),
-    copyKey: t("ui.primitives.qrCodeSetup.copyKey"),
-    symbol: t("ui.primitives.qrCodeSetup.symbol"),
+    title: t("ui.compositions.qrCodeSetup.title"),
+    openApp: t("ui.compositions.qrCodeSetup.openApp"),
+    scan: t("ui.compositions.qrCodeSetup.scan"),
+    enterCode: t("ui.compositions.qrCodeSetup.enterCode"),
+    addToApp: t("ui.compositions.qrCodeSetup.addToApp", { brand: t("brand") }),
+    openInApp: t("ui.compositions.qrCodeSetup.openInApp"),
+    showCode: t("ui.compositions.qrCodeSetup.showCode"),
+    scanFromAnotherDevice: t(
+      "ui.compositions.qrCodeSetup.scanFromAnotherDevice",
+    ),
+    cantScan: t("ui.compositions.qrCodeSetup.cantScan"),
+    enterKey: t("ui.compositions.qrCodeSetup.enterKey"),
+    copyKey: t("ui.compositions.qrCodeSetup.copyKey"),
+    symbol: t("ui.compositions.qrCodeSetup.symbol"),
   };
   const layout: SetupLayout =
     variant === "phone" ? { variant, defaultOpen } : { variant: "paired" };

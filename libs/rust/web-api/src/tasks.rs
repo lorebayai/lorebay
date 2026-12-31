@@ -1314,6 +1314,8 @@ pub(crate) struct TaskResponse {
     state_changed_agent_sponsor: Option<PersonRef>,
     #[schema(required = true)]
     result: Option<TaskResultResponse>,
+    #[schema(required = true)]
+    stepped_in: Option<SteppedInResponse>,
     result_version: i64,
     verdicts: Vec<TaskVerdictResponse>,
     #[schema(required = true)]
@@ -1350,6 +1352,22 @@ pub(crate) struct TaskResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     results: Option<Page<TaskResultVersionResponse>>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SteppedInResponse {
+    suggestions: Vec<RequestRead<lorebay_core::Suggestion>>,
+    answers: Vec<RequestRead<lorebay_core::SteppedInAnswer>>,
+}
+
+impl From<lorebay_core::SteppedIn> for SteppedInResponse {
+    fn from(value: lorebay_core::SteppedIn) -> Self {
+        Self {
+            suggestions: value.suggestions,
+            answers: value.answers,
+        }
+    }
 }
 
 /// A person's page of checkpoints, oldest first, or an agent's preview, newest first.
@@ -2650,6 +2668,7 @@ impl TryFrom<TaskRead> for TaskResponse {
                     .map(TaskResultResponse::try_from)
                     .transpose()?,
             )
+            .stepped_in(task.stepped_in.map(Into::into))
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
             .used_by(

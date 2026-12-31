@@ -1363,7 +1363,7 @@ pub async fn start_finding_file(
         streams,
         caller,
         (row.space_id, parent, store_id),
-        (input.file.name, input.file.size, attach_json),
+        (input.file.name, input.file.size, attach_json, None),
     )
     .await?;
     goal_store_answer(write.handle(), caller, write.state(), (&file, &version))

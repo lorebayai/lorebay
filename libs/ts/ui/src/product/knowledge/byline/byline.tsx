@@ -141,7 +141,7 @@ function actorLabel(t: Translate, actor: ProvenanceActor) {
 function provenanceLabel(t: Translate, provenance: readonly ProvenanceRow[]) {
   return provenance
     .map((row) =>
-      t("ui.knowledge.byline.provenanceRow", {
+      t("ui.knowledgeParts.byline.provenanceRow", {
         label: row.label,
         actor: actorLabel(t, row),
         hasSponsor: row.forWhom ? "yes" : "no",
@@ -170,11 +170,11 @@ export function ReadCount({
   const formattedCount = formats.number(count);
   const label =
     tasks === undefined
-      ? t("ui.knowledge.byline.readsSummary", {
+      ? t("ui.knowledgeParts.byline.readsSummary", {
           number: count,
           count: formattedCount,
         })
-      : t("ui.knowledge.byline.readsInTasksSummary", {
+      : t("ui.knowledgeParts.byline.readsInTasksSummary", {
           number: count,
           count: formattedCount,
           taskNumber: tasks,
@@ -194,8 +194,8 @@ export function ReadCount({
         <span className={styles.readCount} aria-hidden="true">
           {t.rich(
             phone
-              ? "ui.knowledge.byline.readsCount"
-              : "ui.knowledge.byline.agentReadsCount",
+              ? "ui.knowledgeParts.byline.readsCount"
+              : "ui.knowledgeParts.byline.agentReadsCount",
             {
               number: count,
               count: formattedCount,
@@ -237,7 +237,7 @@ export function ProvenanceDetails({
               {sponsor && (
                 <small className={styles.sponsor}>
                   {face(sponsor)}{" "}
-                  {t.rich("ui.knowledge.byline.forSponsor", {
+                  {t.rich("ui.knowledgeParts.byline.forSponsor", {
                     actor: () => actorName(t, sponsor),
                   })}
                 </small>
@@ -297,20 +297,20 @@ export function Byline({
       : (approver ?? author ?? provenance[0]);
   if (compact) {
     const line = proposer
-      ? t("ui.knowledge.byline.proposedAgo", { age: proposer.age })
+      ? t("ui.knowledgeParts.byline.proposedAgo", { age: proposer.age })
       : (putBack ??
         (approver
           ? t(
               phone
-                ? "ui.knowledge.byline.approvedByShort"
-                : "ui.knowledge.byline.approvedByOn",
+                ? "ui.knowledgeParts.byline.approvedByShort"
+                : "ui.knowledgeParts.byline.approvedByOn",
               {
                 name: personLabel(t, approver),
                 date: approver.date,
               },
             )
           : author &&
-            t("ui.knowledge.byline.writtenByOn", {
+            t("ui.knowledgeParts.byline.writtenByOn", {
               name: personLabel(t, author),
               date: author.date,
             })));
@@ -349,9 +349,11 @@ export function Byline({
         </strong>
         <small className={approver && !proposer ? styles.approval : undefined}>
           {proposer
-            ? t("ui.knowledge.byline.proposedAgo", { age: proposer.age })
+            ? t("ui.knowledgeParts.byline.proposedAgo", { age: proposer.age })
             : approver
-              ? t("ui.knowledge.byline.approvedOn", { date: approver.date })
+              ? t("ui.knowledgeParts.byline.approvedOn", {
+                  date: approver.date,
+                })
               : provenance[0]?.date}
         </small>
         {putBack && !proposer && !onlyPutBack && (
@@ -389,14 +391,14 @@ export function Byline({
             <PopoverContent className={styles.provenance}>
               <div className={styles.provenanceHeader}>
                 <PopoverTitle>
-                  {t("ui.knowledge.byline.provenanceTitle")}
+                  {t("ui.knowledgeParts.byline.provenanceTitle")}
                 </PopoverTitle>
                 <PopoverClose
                   className={styles.provenanceClose}
                   render={
                     <IconButton
                       icon={X}
-                      label={t("ui.knowledge.byline.closeProvenance")}
+                      label={t("ui.knowledgeParts.byline.closeProvenance")}
                     />
                   }
                 />

@@ -2220,7 +2220,96 @@ fn task_markdown(entry: &ExportTask, space_files: &SpaceFiles) -> Result<String>
     for result in results {
         write_task_result(&mut md, result, &space_files.paths)?;
     }
+    if let Some(stepped_in) = &task.stepped_in {
+        write_stepped_in(&mut md, stepped_in)?;
+    }
     Ok(md)
+}
+
+fn write_stepped_in(md: &mut String, stepped_in: &crate::SteppedIn) -> Result<()> {
+    if stepped_in.suggestions.is_empty() && stepped_in.answers.is_empty() {
+        return Ok(());
+    }
+    writeln!(md, "{}\n", msg!("export-task-stepped-in"))?;
+    for item in &stepped_in.suggestions {
+        let crate::RequestRead::Full(item) = item else {
+            continue;
+        };
+        write_stepped_in_suggestion(md, item)?;
+    }
+    for item in &stepped_in.answers {
+        let crate::RequestRead::Full(item) = item else {
+            continue;
+        };
+        write_stepped_in_answer(md, item)?;
+    }
+    writeln!(md)?;
+    Ok(())
+}
+
+fn write_stepped_in_suggestion(md: &mut String, item: &crate::Suggestion) -> Result<()> {
+    let by = item
+        .receipts
+        .iter()
+        .find(|r| r.kind == "addressed")
+        .and_then(|r| r.by.as_ref())
+        .map(|by| by.label.as_str())
+        .unwrap_or_default();
+    writeln!(
+        md,
+        "{}",
+        msg!(
+            "export-task-stepped-in-suggestion",
+            key = item.key.clone(),
+            author = former_person_name(&item.author.name, item.author.former),
+            words = item.words.clone(),
+            by = by
+        )
+    )?;
+    if let Some(agent) = &item.relayed_by {
+        writeln!(
+            md,
+            "{}",
+            msg!("export-task-stepped-in-relay", name = agent.name.clone())
+        )?;
+    }
+    Ok(())
+}
+
+fn write_stepped_in_answer(md: &mut String, item: &crate::SteppedInAnswer) -> Result<()> {
+    let by = item
+        .resolution
+        .as_ref()
+        .and_then(|r| r.by.as_ref())
+        .map_or_else(
+            || item.decided_by.clone().unwrap_or_default(),
+            |by| former_person_name(&by.name, by.former),
+        );
+    let key = item.key.clone().unwrap_or_else(|| item.id.clone());
+    let status = item.status.as_str();
+    let outcome = item
+        .resolution
+        .as_ref()
+        .map(|r| r.outcome.as_str())
+        .unwrap_or_default();
+    let line = if outcome.is_empty() {
+        msg!(
+            "export-task-stepped-in-answer-bare",
+            key = key,
+            status = status,
+            by = by
+        )
+    } else {
+        msg!(
+            "export-task-stepped-in-answer",
+            key = key,
+            status = status,
+            by = by,
+            outcome = outcome
+        )
+    };
+    writeln!(md, "{line}")?;
+    Ok(())
 }
 
 fn shown_export_person(person: &ExportPerson) -> String {

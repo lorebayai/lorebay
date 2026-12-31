@@ -121,7 +121,7 @@ export function AnswerCardPanel({
     contentKey,
     label:
       panelLabel ??
-      t("ui.requests.answerCard.panelLabel", {
+      t("ui.compositions.answerCard.panelLabel", {
         kind: kindLabel,
         asker: asker.name,
       }),
@@ -152,13 +152,15 @@ export function AnswerCardPanel({
           {...props}
           variant="push"
           list={list}
-          phoneBackLabel={phoneBackLabel ?? t("ui.requests.answerCard.inbox")}
+          phoneBackLabel={
+            phoneBackLabel ?? t("ui.compositions.answerCard.inbox")
+          }
           phoneFooter={phoneFooter}
           phoneActions={
             <h1 className={styles.phoneTitle}>
               {phoneTitle ??
                 (kind === "Goal decision"
-                  ? t("ui.requests.answerCard.decision")
+                  ? t("ui.compositions.answerCard.decision")
                   : kindLabel)}
             </h1>
           }

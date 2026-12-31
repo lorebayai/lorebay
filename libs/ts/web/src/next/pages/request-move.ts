@@ -21,34 +21,34 @@ export type HandOffEntry = {
 
 const passedCodeKeys = {
   "request_passed.role_changed": {
-    toYou: "web.requests.moved.roleChangedToYou",
-    toOther: "web.requests.moved.roleChangedToOther",
-    unassigned: "web.requests.moved.unassignedRoleChanged",
+    toYou: "web.requestMove.moved.roleChangedToYou",
+    toOther: "web.requestMove.moved.roleChangedToOther",
+    unassigned: "web.requestMove.moved.unassignedRoleChanged",
   },
   "request_passed.goal_accepted": {
-    toYou: "web.requests.moved.goalAcceptedToYou",
-    toOther: "web.requests.moved.goalAcceptedToOther",
-    unassigned: "web.requests.moved.unassignedGoalAccepted",
+    toYou: "web.requestMove.moved.goalAcceptedToYou",
+    toOther: "web.requestMove.moved.goalAcceptedToOther",
+    unassigned: "web.requestMove.moved.unassignedGoalAccepted",
   },
   "request_passed.member_removed": {
-    toYou: "web.requests.moved.memberRemovedToYou",
-    toOther: "web.requests.moved.memberRemovedToOther",
-    unassigned: "web.requests.moved.unassignedMemberRemoved",
+    toYou: "web.requestMove.moved.memberRemovedToYou",
+    toOther: "web.requestMove.moved.memberRemovedToOther",
+    unassigned: "web.requestMove.moved.unassignedMemberRemoved",
   },
   "request_passed.member_left": {
-    toYou: "web.requests.moved.memberLeftToYou",
-    toOther: "web.requests.moved.memberLeftToOther",
-    unassigned: "web.requests.moved.unassignedMemberLeft",
+    toYou: "web.requestMove.moved.memberLeftToYou",
+    toOther: "web.requestMove.moved.memberLeftToOther",
+    unassigned: "web.requestMove.moved.unassignedMemberLeft",
   },
   "request_passed.person_removed": {
-    toYou: "web.requests.moved.personRemovedToYou",
-    toOther: "web.requests.moved.personRemovedToOther",
-    unassigned: "web.requests.moved.unassignedPersonRemoved",
+    toYou: "web.requestMove.moved.personRemovedToYou",
+    toOther: "web.requestMove.moved.personRemovedToOther",
+    unassigned: "web.requestMove.moved.unassignedPersonRemoved",
   },
   "request_passed.person_left": {
-    toYou: "web.requests.moved.personLeftToYou",
-    toOther: "web.requests.moved.personLeftToOther",
-    unassigned: "web.requests.moved.unassignedPersonLeft",
+    toYou: "web.requestMove.moved.personLeftToYou",
+    toOther: "web.requestMove.moved.personLeftToOther",
+    unassigned: "web.requestMove.moved.unassignedPersonLeft",
   },
 } as const;
 
@@ -83,7 +83,7 @@ function passedMoveSentence(
   if (!entry.to) {
     return known
       ? t(known.unassigned, { hasFrom, from })
-      : t("web.requests.moved.unassignedFallback", {
+      : t("web.requestMove.moved.unassignedFallback", {
           hasFrom,
           from,
           hasReason,
@@ -97,13 +97,13 @@ function passedMoveSentence(
       : t(known.toOther, { hasFrom, from, to });
   }
   return toYou
-    ? t("web.requests.moved.passedFallbackToYou", {
+    ? t("web.requestMove.moved.passedFallbackToYou", {
         hasFrom,
         from,
         hasReason,
         reason,
       })
-    : t("web.requests.moved.passedFallbackToOther", {
+    : t("web.requestMove.moved.passedFallbackToOther", {
         hasFrom,
         from,
         to,
@@ -125,13 +125,13 @@ function authoredMoveSentence(
   const toYou = Boolean(reader && entry.to?.id === reader);
   if (entry.kind === "reassigned") {
     return toYou
-      ? t("web.requests.moved.reassignedToYou", {
+      ? t("web.requestMove.moved.reassignedToYou", {
           hasBy,
           by,
           hasReason,
           reason,
         })
-      : t("web.requests.moved.reassignedToOther", {
+      : t("web.requestMove.moved.reassignedToOther", {
           hasBy,
           by,
           to,
@@ -140,13 +140,13 @@ function authoredMoveSentence(
         });
   }
   return toYou
-    ? t("web.requests.moved.handedOffToYou", {
+    ? t("web.requestMove.moved.handedOffToYou", {
         hasBy,
         by,
         hasReason,
         reason,
       })
-    : t("web.requests.moved.handedOffToOther", {
+    : t("web.requestMove.moved.handedOffToOther", {
         hasBy,
         by,
         to,
@@ -188,22 +188,22 @@ export function handOffHistoryEntry(
   const text = fullSentence
     ? reason
     : from && to && reason
-      ? t("web.requests.moved.historyChangeReason", { from, to, reason })
+      ? t("web.requestMove.moved.historyChangeReason", { from, to, reason })
       : from && to
-        ? t("web.requests.moved.historyChange", { from, to })
+        ? t("web.requestMove.moved.historyChange", { from, to })
         : from && reason
-          ? t("web.requests.moved.historyFromReason", { from, reason })
+          ? t("web.requestMove.moved.historyFromReason", { from, reason })
           : to && reason
-            ? t("web.requests.moved.historyToReason", { to, reason })
+            ? t("web.requestMove.moved.historyToReason", { to, reason })
             : ([from, to, reason].find(Boolean) ?? "");
   return {
     label: fullSentence
       ? ""
       : entry.kind === "hand_off"
-        ? t("web.requests.moved.handedOffLabel")
+        ? t("web.requestMove.moved.handedOffLabel")
         : entry.kind === "reassigned"
-          ? t("web.requests.moved.reassignedLabel")
-          : t("web.requests.moved.passedOnLabel"),
+          ? t("web.requestMove.moved.reassignedLabel")
+          : t("web.requestMove.moved.passedOnLabel"),
     actor: entry.by ? personLabel(t, entry.by) : undefined,
     text,
   };

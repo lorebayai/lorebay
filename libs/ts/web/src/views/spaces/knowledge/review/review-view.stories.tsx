@@ -1,3 +1,4 @@
+import { approvalQuote } from "../../../../sample/proposal-decisions";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { KnowledgeStory } from "../../../../sample/knowledge-story";
@@ -447,4 +448,38 @@ export const RequestErased: Story = {
 export const RequestErasedPhone: Story = {
   ...story("request-erased", true),
   name: "Erased request on a phone",
+};
+
+export const RelayBatch: Story = {
+  ...story("review-relayed-batch"),
+  tags: ["rtl"],
+  name: "A batch with decisions made in chat",
+};
+
+export const RelayBatchPhone: Story = {
+  ...story("review-relayed-batch", true),
+  tags: ["rtl"],
+  name: "A batch with decisions made in chat on a phone",
+};
+
+export const RelayBatchReader: Story = {
+  ...story("review-relayed-reader"),
+  tags: ["rtl"],
+  name: "A batch read by someone else",
+  async play({ canvasElement }) {
+    const page = inPage(canvasElement);
+    await expect(
+      await page.findByText(approvalQuote, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      page.queryByRole("button", { name: /^Not me$/u }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const RelayBatchReaderPhone: Story = {
+  ...RelayBatchReader,
+  ...story("review-relayed-reader", true),
+  tags: ["rtl"],
+  name: "A batch read by someone else on a phone",
 };

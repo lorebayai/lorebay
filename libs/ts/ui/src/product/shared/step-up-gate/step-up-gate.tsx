@@ -57,16 +57,16 @@ function methodPresentation(t: Translate, method: StepUpMethod) {
   switch (method.kind) {
     case "password":
       return {
-        verify: t("ui.shared.stepUpGate.passwordVerify"),
-        verifying: t("ui.shared.stepUpGate.passwordVerifying"),
-        waiting: t("ui.shared.stepUpGate.passwordWaiting"),
+        verify: t("ui.compositions.stepUpGate.passwordVerify"),
+        verifying: t("ui.compositions.stepUpGate.passwordVerifying"),
+        waiting: t("ui.compositions.stepUpGate.passwordWaiting"),
         mark: <Icon icon={KeyRound} />,
       };
     case "passkey":
       return {
-        verify: t("ui.shared.stepUpGate.passkeyVerify"),
-        verifying: t("ui.shared.stepUpGate.passkeyVerifying"),
-        waiting: t("ui.shared.stepUpGate.passkeyWaiting"),
+        verify: t("ui.compositions.stepUpGate.passkeyVerify"),
+        verifying: t("ui.compositions.stepUpGate.passkeyVerifying"),
+        waiting: t("ui.compositions.stepUpGate.passkeyWaiting"),
         mark: <Icon icon={Fingerprint} />,
       };
     case "oidc":
@@ -74,9 +74,9 @@ function methodPresentation(t: Translate, method: StepUpMethod) {
       const { name } = method.kind === "oidc" ? method.provider : method;
       const id = method.kind === "oidc" ? method.provider.id : undefined;
       return {
-        verify: t("ui.shared.stepUpGate.providerVerify", { name }),
-        verifying: t("ui.shared.stepUpGate.providerVerifying", { name }),
-        waiting: t("ui.shared.stepUpGate.providerWaiting", { name }),
+        verify: t("ui.compositions.stepUpGate.providerVerify", { name }),
+        verifying: t("ui.compositions.stepUpGate.providerVerifying", { name }),
+        waiting: t("ui.compositions.stepUpGate.providerWaiting", { name }),
         mark: id !== undefined && findProvider(id) && (
           <span className={styles.providerChip}>
             <VendorMark vendor={id} kind="provider" />
@@ -120,9 +120,9 @@ export function StepUpGate({
   const t = useTranslations();
   const { mark, ...methodLabels } = methodPresentation(t, method);
   const labels = {
-    title: t("ui.shared.stepUpGate.title"),
-    failed: t("ui.shared.stepUpGate.failed"),
-    switchAccount: t("ui.shared.stepUpGate.switchAccount"),
+    title: t("ui.compositions.stepUpGate.title"),
+    failed: t("ui.compositions.stepUpGate.failed"),
+    switchAccount: t("ui.compositions.stepUpGate.switchAccount"),
     ...methodLabels,
     ...customLabels,
   };

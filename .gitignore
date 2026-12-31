@@ -52,6 +52,11 @@ out/
 next-env.d.ts
 apps/app/public/email/
 
+# Docusaurus
+apps/docs/build/
+apps/docs/.docusaurus/
+apps/docs/static/brand/
+
 # Storybook build output
 storybook-static/
 storybook.lock

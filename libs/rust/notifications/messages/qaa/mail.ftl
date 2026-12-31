@@ -74,4 +74,5 @@ notifications-relay-entry-decision = [qaa]
 notifications-request-passed-goal-owner = [qaa] It was waiting on { $from }, who no longer owns the goal.
 notifications-always-operator-message = [qaa] Lorebay always sends messages from the server's operator.
 notifications-why-operator-message = [qaa] You're receiving this email because you have an account with a verified address on this server.
+notifications-org-deleted-operator = [qaa] { $org } was deleted by the server's operator
 

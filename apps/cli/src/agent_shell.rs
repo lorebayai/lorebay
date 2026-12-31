@@ -6,7 +6,6 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
 
 use lorebay_types::{Reference, Secret};
 use reqwest::Method;
@@ -24,6 +23,7 @@ use url::{Url, form_urlencoded};
 use uuid::Uuid;
 
 use crate::addressing::valid_username;
+use crate::cli_env::{CliEnv, ResolvedLimits};
 use crate::commands::api_path;
 use crate::constants::{
     AGENT_SHELL_ENV, AGENT_SHELLS_DIR, ANTIGRAVITY_SESSION_ENV, CALLER_PERSON_ONLY,
@@ -74,6 +74,7 @@ pub(crate) struct AgentShell {
     pub surfaces: Vec<String>,
     pub discovery: Discovery,
     pub source: Source,
+    pub env: CliEnv,
     token_state: Arc<Mutex<AgentTokenState>>,
 }
 
@@ -122,8 +123,7 @@ const TOOL_SESSION_ENVS: [(Tool, &str); 3] = [
     (Tool::ClaudeCode, CLAUDE_SESSION_ENV),
     (Tool::Codex, CODEX_SESSION_ENV),
 ];
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_POINTER_BYTES: usize = 64 * 1024;
 const SENTENCE_B: &str = "This session has no Lorebay agent yet. Call get_session_start through MCP, then run this command again.";
 const SENTENCE_C: &str = "This shell can't use its tool's Lorebay connection. Use MCP for this command, or start a new session.";
 
@@ -158,17 +158,18 @@ pub(crate) fn read_pointer() -> Result<Option<Pointer>> {
     Ok(pointer)
 }
 
-pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
+pub(crate) async fn from_environment(env: CliEnv) -> Result<Option<AgentShell>> {
     // A run's credential comes before an agent's shell and every saved sign-in, broken or not.
     if let Some(credential) = env::var_os(RUN_CREDENTIAL_ENV) {
-        return unattended_run::sign_in(&credential).await.map(Some);
+        return unattended_run::sign_in(&credential, env).await.map(Some);
     }
     let Some(pointer) = read_pointer()? else {
         return Ok(None);
     };
     let (pointer_namespace, pointer_id) = parse_server_namespace(&pointer.server)?;
-    let (token, agent_id, space) = read_command_answer(&pointer.command, &pointer.session).await?;
-    let discovery = Http::new()?.discover(&pointer.server).await?;
+    let (token, agent_id, space) =
+        read_command_answer(&pointer.command, &pointer.session, env).await?;
+    let discovery = Http::default_for(env)?.discover(&pointer.server).await?;
     verify_mcp_base(
         &discovery.bases.mcp,
         &pointer_namespace,
@@ -190,12 +191,16 @@ pub(crate) async fn from_environment() -> Result<Option<AgentShell>> {
             .surfaces(discovery.surfaces.clone())
             .discovery(discovery)
             .source(Source::Shell(shell))
+            .env(env)
             .token_state(AgentTokenState::shared(token))
             .build(),
     ))
 }
 
 impl AgentShell {
+    pub(crate) fn limits(&self) -> ResolvedLimits {
+        self.discovery.resolved_limits()
+    }
     pub(crate) fn sign_in(&self, namespace: String) -> SignIn {
         SignIn::builder()
             .id(self.id)
@@ -239,8 +244,12 @@ impl AgentShell {
         }
         state.refreshed = true;
         let new_token = match &self.source {
-            Source::Run(run) => run.grant.access_token(&Http::new()?).await?,
-            Source::Shell(shell) => shell.reread(self.id, &state.token).await?,
+            Source::Run(run) => {
+                run.grant
+                    .access_token(&Http::for_agent(self.env, self)?)
+                    .await?
+            }
+            Source::Shell(shell) => shell.reread(self.id, &state.token, self.env).await?,
         };
         state.token = new_token.clone();
         Ok(new_token)
@@ -257,8 +266,13 @@ impl AgentTokenState {
 }
 
 impl Shell {
-    async fn reread(&self, agent: Uuid, refused: &Secret<String>) -> Result<Secret<String>> {
-        let (token, agent_id, _) = read_command_answer(&self.command, &self.session).await?;
+    async fn reread(
+        &self,
+        agent: Uuid,
+        refused: &Secret<String>,
+        env: CliEnv,
+    ) -> Result<Secret<String>> {
+        let (token, agent_id, _) = read_command_answer(&self.command, &self.session, env).await?;
         if agent_id != agent {
             return Err(sentence_c());
         }
@@ -282,7 +296,7 @@ pub(crate) async fn read_names(store: &Store, agent: &AgentShell) -> Result<Agen
         .append_pair("check", "true")
         .append_pair("agent_id", &agent.id.to_string())
         .finish();
-    let body = Http::new()?
+    let body = Http::for_agent(store.env, agent)?
         .authorized(&session, Method::GET, &format!("{base}?{query}"), None)
         .await?;
     Ok(AgentNames::builder()
@@ -399,10 +413,10 @@ fn read_private_file(folder: &Path, name: &str) -> Result<Option<Vec<u8>>> {
     check_private(&file, FileType::RegularFile)?;
     let mut buffer = Vec::new();
     File::from(file)
-        .take((MAX_OUTPUT_BYTES + 1) as u64)
+        .take((MAX_POINTER_BYTES + 1) as u64)
         .read_to_end(&mut buffer)
         .map_err(|_| sentence_c())?;
-    if buffer.len() > MAX_OUTPUT_BYTES {
+    if buffer.len() > MAX_POINTER_BYTES {
         return Err(sentence_c());
     }
     Ok(Some(buffer))
@@ -454,6 +468,7 @@ fn verify_mcp_base(mcp_base: &str, slug: &str, id: &str, pointer_server: &str) -
 async fn read_command_answer(
     command: &[String],
     expected_session: &str,
+    env: CliEnv,
 ) -> Result<(Secret<String>, Uuid, Option<String>)> {
     let Some((program, args)) = command.split_first().filter(|(prog, _)| !prog.is_empty()) else {
         return Err(sentence_c());
@@ -467,13 +482,14 @@ async fn read_command_answer(
         .spawn()
         .map_err(|_| sentence_c())?;
     let mut stdout = child.stdout.take().ok_or_else(sentence_c)?;
-    let (status, buffer) = timeout(COMMAND_TIMEOUT, async {
+    let max_output = env.agent_shell_output;
+    let (status, buffer) = timeout(env.agent_shell_timeout, async {
         let mut buffer = Vec::new();
         (&mut stdout)
-            .take((MAX_OUTPUT_BYTES + 1) as u64)
+            .take((max_output + 1) as u64)
             .read_to_end(&mut buffer)
             .await?;
-        if buffer.len() > MAX_OUTPUT_BYTES {
+        if buffer.len() > max_output {
             return Ok(None);
         }
         let status = child.wait().await?;
