@@ -394,13 +394,17 @@
   font: var(--type-label-md);
 }
 
+/* The Me tab marks the place; DESIGN.md draws these rows unmarked. */
 .indexRow.indexRow[aria-current="page"] {
-  background: var(--list-row-selected-background-color);
-  color: var(--list-row-selected-text-color);
+  background: none;
+  color: var(--nav-item-text-color);
 }
 
-.indexRow.indexRow[aria-current="page"] :is(.indexSummary, .waitingTrail) {
-  color: var(--list-row-selected-text-color);
+@media (hover: hover) {
+  .indexRow.indexRow[aria-current="page"]:hover {
+    background: var(--nav-item-hover-background-color);
+    color: var(--nav-item-hover-text-color);
+  }
 }
 
 .indexRow.indexRow[aria-disabled="true"] {
