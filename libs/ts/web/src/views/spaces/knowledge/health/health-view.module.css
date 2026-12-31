@@ -10,6 +10,19 @@
   overflow-wrap: anywhere;
 }
 
+.emptyState {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-block-size: 480px;
+  inline-size: 100%;
+  padding: var(--space-2xl);
+  box-sizing: border-box;
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
+}
+
 .page h1 {
   margin: 0;
   font: var(--type-headline-lg);
@@ -17,7 +30,8 @@
   letter-spacing: var(--type-headline-lg-tracking);
 }
 
-.page h2 {
+.folders h2,
+.entries h2 {
   margin: 0;
   font: var(--type-headline-sm);
 }
@@ -25,6 +39,14 @@
 .page[data-phone] {
   padding-block-start: var(--space-2xs);
   gap: var(--space-sm);
+}
+
+.page[data-phone] .emptyState {
+  min-block-size: 0;
+  padding-inline: 0;
+  background: transparent;
+  border-radius: 0;
+  box-shadow: none;
 }
 
 .title {

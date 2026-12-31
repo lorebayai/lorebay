@@ -571,8 +571,21 @@ export async function readWayToChange({
     row.proposals.some((p) => hereWaiting(p) && canApproveProposal(p)),
   );
   const [first] = approvable;
+  const own = !first
+    ? open.filter((row) => Boolean(whoseChange(row, viewerPersonId)))
+    : [];
+  const [firstOwn] = own;
   const t = await getTranslations();
   const seenAuthors = new Map<string, string>();
+  const seenActors = new Map<
+    string,
+    {
+      name: string;
+      bareName?: string;
+      harness?: string;
+      type: "agent" | "person";
+    }
+  >();
   for (const row of open) {
     if (!row.proposals.some(hereWaiting)) continue;
     const isReversal = Boolean(row.words?.note);
@@ -589,10 +602,30 @@ export async function readWayToChange({
             })
           : t("brand")
         : baseName;
-      if (name) seenAuthors.set(authorKey, name);
+      if (name) {
+        seenAuthors.set(authorKey, name);
+        if (!isReversal) {
+          seenActors.set(authorKey, {
+            name,
+            bareName:
+              row.asker.kind === "agent"
+                ? (row.requester_agent_name ?? undefined)
+                : undefined,
+            harness:
+              row.asker.kind === "agent"
+                ? (row.asker.vendor?.code ?? row.asker.vendor?.name)
+                : undefined,
+            type: row.asker.kind === "person" ? "person" : "agent",
+          });
+        }
+      }
     }
   }
   const authors = Array.from(seenAuthors.values());
+  const actor =
+    seenAuthors.size === 1 && seenActors.size === 1
+      ? seenActors.values().next().value
+      : undefined;
   return {
     entryId,
     count: open.reduce(
@@ -600,9 +633,15 @@ export async function readWayToChange({
       0,
     ),
     authors,
+    actor,
     link: first && {
       ...(opensRequest && approvable.length === 1
         ? { request: first.key ?? first.id }
+        : {}),
+    },
+    ownLink: firstOwn && {
+      ...(opensRequest && own.length === 1
+        ? { request: firstOwn.key ?? firstOwn.id }
         : {}),
     },
   };

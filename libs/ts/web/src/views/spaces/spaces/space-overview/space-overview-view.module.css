@@ -164,8 +164,9 @@
   display: contents;
 }
 
-.intro:has(.identity[data-phone]) {
-  padding-block-start: var(--space-2xs);
+.intro:has(.identity[data-phone]),
+.page[data-phone] > .intro {
+  padding-block-start: 0;
 }
 
 .edit {
@@ -174,18 +175,6 @@
   flex-wrap: wrap;
   gap: var(--space-xs);
   margin-inline-start: auto;
-}
-
-.titleRow {
-  position: relative;
-  inline-size: 100%;
-  padding-inline-end: calc(var(--space-target-touch) + var(--space-xs));
-}
-
-.setupMenu {
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline-end: 0;
 }
 
 .title {
@@ -253,5 +242,9 @@
   align-items: center;
   justify-content: flex-start;
   gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.phoneSummaryList {
   min-inline-size: 0;
 }

@@ -33,6 +33,58 @@ use uuid::Uuid;
 use crate::helpers::{Fixture, verbatim};
 
 #[tokio::test]
+async fn get_discovery_shows_effective_limits_in_canonical_units() {
+    let fixture = Fixture::new().await;
+    let texts = json!({"title":100,"note":21000,"knowledge_entry":51000,"rules":11000,
+            "advanced":{"name":101,"about":121,"summary":501,"suggestion":1999,"reason":2001,
+                "brief":4001,"comment":5001,"personal_context":2001,"knowledge_path":201,
+                "link":{"address":"1024B","detail":"256B"},"passage":301,"unit":33,
+                "search":201,"cut":{"label":61}}});
+    let mut config: lorebay_server::ServerConfig = serde_json::from_value(json!({
+        "sign_in":{"password_min_length":16,"advanced":{"password_max_length":160,"step":"1200s"}},
+        "tasks":{"claim_lease":"180s","done_shown_for":"14d"},
+        "requests":{"undo":"20s"}, "history":{"catch_up":"21d","advanced":{"write_replay":"60d"}},
+        "agents":{"disconnect_unused_after":"60d","advanced":{"hook":{
+            "reminder_every":"600s","pause_after_failure":"15s","refresh_every":"300s"
+        }}},
+        "spaces":{"advanced":{"home_widgets":25,"home_pins":50}},
+        "files":{"largest_file":"1000000B","export_ready_for":"24h","advanced":{
+            "part_size":"16MiB","scanned_text":"128000B"
+        }},
+        "live":{"advanced":{"viewer_shown_for":"45s","spaces_followed":50}},
+        "capacity":{"request_timeout":"60000ms"},
+        "texts":texts
+    }))
+    .unwrap();
+    config.database_url.clone_from(&fixture.config.database_url);
+    config
+        .data_directory
+        .clone_from(&fixture.config.data_directory);
+    config.identity.clone_from(&fixture.config.identity);
+    let router = Server::builder(config).build().await.unwrap();
+    let answer = get_json(&router, "/api/v1/discovery").await;
+    let texts = json!({"title":100,"note":21000,"knowledge_entry":51000,"rules":11000,
+                "name":101,"about":121,"summary":501,"suggestion":1999,"reason":2001,
+                "brief":4001,"comment":5001,"personal_context":2001,"knowledge_path":201,
+                "link":{"address":"1KiB","detail":"256B"},"passage":301,"unit":33,
+                "search":201,"cut":{"title":100,"label":61}});
+    assert_eq!(
+        answer["limits"],
+        json!({
+            "password_min_length":16,"password_max_length":160,"step":"20m",
+            "claim_lease":"3m","undo":"20s","done_shown_for":"14d","catch_up":"21d",
+            "disconnect_unused_after":"60d","home_widgets":25,"home_pins":50,
+            "largest_file":"1MB","largest_preview":"1MB","inline_upload":"1MB",
+            "part_size":"16MiB","scanned_text":"125KiB","export_ready_for":"24h","write_replay":"60d",
+            "viewer_shown_for":"45s","spaces_followed":50,"request_timeout":"1m",
+            "hook":{"reminder_every":"10m","pause_after_failure":"15s","refresh_every":"5m"},
+            "texts":texts
+        })
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn get_discovery_publishes_the_wired_adapters_capabilities() {
     for (on, surface, provides, many_orgs, create_org, sign_up) in [
         (

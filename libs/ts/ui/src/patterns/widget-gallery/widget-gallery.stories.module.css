@@ -25,7 +25,7 @@
   block-size: var(--widget-gallery-small-icon-size);
 }
 
-.phone :global([data-grid-item="knowledge-to-review"]) {
+.phone :global([data-widget-card="knowledge-to-review"]) {
   animation: enter var(--widget-grid-enter-size) var(--easing-out);
 }
 
@@ -37,14 +37,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .phone :global([data-grid-item="knowledge-to-review"]) {
+  .phone :global([data-widget-card="knowledge-to-review"]) {
     animation: none;
   }
 }
 
 :global(:root[data-motion="reduce"])
   .phone
-  :global([data-grid-item="knowledge-to-review"]) {
+  :global([data-widget-card="knowledge-to-review"]) {
   animation: none;
 }
 
