@@ -514,14 +514,40 @@ async fn assert_mute_space_token(
 
 async fn assert_mute_delete(server: &Server, browser: &Value, mute_id: &str) {
     let del_path = format!("/v1/namespaces/team/feed/mutes/{mute_id}");
+    let del_key = Uuid::now_v7().to_string();
     let remove = mute_write(
         server,
         browser,
         (Method::DELETE, &del_path, true),
         None,
-        &Uuid::now_v7().to_string(),
+        &del_key,
     )
     .await;
     assert_eq!(remove.status(), StatusCode::OK);
     assert_eq!(remove.json::<Value>().await.unwrap()["outcome"], "done");
+
+    let same_ns_replay = mute_write(
+        server,
+        browser,
+        (Method::DELETE, &del_path, true),
+        None,
+        &del_key,
+    )
+    .await;
+    assert_eq!(same_ns_replay.status(), StatusCode::OK);
+    assert_eq!(
+        same_ns_replay.json::<Value>().await.unwrap()["outcome"],
+        "done"
+    );
+
+    let wrong_ns_path = format!("/v1/namespaces/missing/feed/mutes/{mute_id}");
+    let wrong_ns_replay = mute_write(
+        server,
+        browser,
+        (Method::DELETE, &wrong_ns_path, true),
+        None,
+        &del_key,
+    )
+    .await;
+    assert_problem(wrong_ns_replay, StatusCode::NOT_FOUND, "not_found.generic").await;
 }

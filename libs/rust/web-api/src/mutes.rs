@@ -5,7 +5,8 @@ use axum::routing::{delete, get};
 use axum::{Json, Router};
 use lorebay_core::{
     CallTarget, FeedMute, FeedPosition, MuteInput, TargetKind, WriteCall, WriteOperation, Written,
-    add_mute, list_mutes, remove_mute, replay_mute, require_mutes_released, write_once,
+    add_mute, list_mutes, remove_mute, replay_mute, replay_mute_remove, require_mutes_released,
+    write_once,
 };
 use lorebay_http::{
     IdempotencyKey, OutcomeResponse, Page, PageQuery, RecordedOutcome, WriteResult,
@@ -253,8 +254,11 @@ pub(crate) async fn remove<S: WebApiState>(
         Ok::<_, ApiProblem>(((), outcome))
     })
     .await?;
-    if matches!(written, Written::First(())) {
-        state.drain_live_bus().await;
+    match written {
+        Written::First(()) => state.drain_live_bus().await,
+        Written::Repeated(_) => replay_mute_remove(library, &caller, &path.namespace)
+            .await
+            .map_err(feed_problem)?,
     }
     Ok(Json(OutcomeResponse::done()))
 }

@@ -35,7 +35,7 @@ use crate::entity::{member, mute, space};
 use crate::repository::{GoalRepository, PersonRepository, WaitingAccess, reader_spaces_within};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, Caller, CallerError, LibraryState,
-    OperationAccess, Page, TargetKind, Write, WriteOperation, messages,
+    OperationAccess, OperationHandle, Page, TargetKind, Write, WriteOperation, messages,
 };
 
 pub const MUTES_SURFACE: lorebay_types::Surface = lorebay_types::Surface("mutes");
@@ -284,13 +284,8 @@ pub async fn replay_mute(
     require_mutes_released(state)?;
     state
         .run_server_read(async |handle| {
-            let tx = handle.transaction();
-            let tenant_row = check_caller_namespace(tx, caller, namespace).await?;
-            require_feed_person(tx, caller).await?;
-            check_active_person(handle, caller).await?;
-            let tenant = require_stored_id(&tenant_row.id)?;
-            let person = require_stored_id(caller.person_id())?;
-            load_person_mutes(tx, tenant, person, caller.token_space())
+            let (tenant, person) = verify_mute_replay_caller(handle, caller, namespace).await?;
+            load_person_mutes(handle.transaction(), tenant, person, caller.token_space())
                 .await?
                 .into_iter()
                 .find(|row| row.id == mute_id)
@@ -298,6 +293,35 @@ pub async fn replay_mute(
                 .ok_or(FeedError::NotFound)
         })
         .await
+}
+
+/// Verifies namespace, person caller, and active membership for an idempotent DELETE replay.
+pub async fn replay_mute_remove(
+    state: &LibraryState,
+    caller: &Caller,
+    namespace: &str,
+) -> Result<(), FeedError> {
+    require_mutes_released(state)?;
+    state
+        .run_server_read(async |handle| {
+            verify_mute_replay_caller(handle, caller, namespace).await?;
+            Ok(())
+        })
+        .await
+}
+
+async fn verify_mute_replay_caller(
+    handle: OperationHandle<'_>,
+    caller: &Caller,
+    namespace: &str,
+) -> Result<(Uuid, Uuid), FeedError> {
+    let tx = handle.transaction();
+    let tenant_row = check_caller_namespace(tx, caller, namespace).await?;
+    require_feed_person(tx, caller).await?;
+    check_active_person(handle, caller).await?;
+    let tenant = require_stored_id(&tenant_row.id)?;
+    let person = require_stored_id(caller.person_id())?;
+    Ok((tenant, person))
 }
 
 /// Returns `true` when `caller` is a person; agents receive `caller.person_only` naming their sponsor.
