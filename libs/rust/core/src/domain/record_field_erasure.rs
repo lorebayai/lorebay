@@ -10,7 +10,9 @@ use lorebay_storage::{
     PurgeStep, Scope, ScopeKind, StorageError, erase, unjournaled_entries_for_tenant,
 };
 use sea_orm::sea_query::LockType;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, EntityTrait};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -19,10 +21,11 @@ use uuid::Uuid;
 use super::key::{KeyKind, format_key};
 use super::operator_record::OperatorRecord;
 use super::record_field_catalogue::{
-    FieldRows, SelectedField, apply_rows, logical_field_rows, select_field,
+    FieldRows, FieldTable, SelectedField, apply_rows, logical_field_rows, select_field,
 };
 use super::record_field_copies::{derived_copies, rewrite_names};
-use crate::entity::space_task;
+use super::stored::{stored_time, wire_time};
+use crate::entity::{space_checkpoint as checkpoint, space_task, space_task_result as result};
 use crate::messages;
 use crate::operation::object_refs;
 use crate::repository::{MemberRepository, SpaceRepository, TaskRepository};
@@ -86,6 +89,7 @@ pub async fn erase_record_field(
         writer_person,
         writer_agent,
     } = select_field(tx, record, field).await?;
+    let source_draft = snapshot_source_draft(tx, record, &task).await?;
     let part = RecordFieldPart {
         tenant: record.tenant_id,
         space: record.space_id,
@@ -94,6 +98,7 @@ pub async fn erase_record_field(
         outermost: record.outermost_id,
         field: field.into(),
         rows: vec![rows],
+        source_draft,
         erased_at_millis: erased_at,
         act,
     };
@@ -147,6 +152,13 @@ pub fn record_field_erasure_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+struct SnapshotSourceDraft {
+    id: Uuid,
+    before_millis: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 struct RecordFieldPart {
     tenant: Uuid,
     space: Uuid,
@@ -155,8 +167,52 @@ struct RecordFieldPart {
     outermost: Uuid,
     field: String,
     rows: Vec<FieldRows>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_draft: Option<SnapshotSourceDraft>,
     erased_at_millis: i64,
     act: Uuid,
+}
+
+async fn snapshot_source_draft(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    task: &space_task::Model,
+) -> Result<Option<SnapshotSourceDraft>> {
+    if record.kind != "result" {
+        return Ok(None);
+    }
+    let target = result::Entity::find_by_id(record.db_id)
+        .filter(result::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+        .context("record not found")?;
+    let Some(cp_id) = target.checkpoint_id else {
+        return Ok(None);
+    };
+    let cp = checkpoint::Entity::find_by_id(cp_id)
+        .filter(checkpoint::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+        .context("checkpoint not found")?;
+    let drafts_and_submitted = result::Entity::find()
+        .filter(result::Column::TenantId.eq(record.tenant_id))
+        .filter(result::Column::TaskId.eq(record.outermost_id))
+        .filter(result::Column::CheckpointId.is_null())
+        .order_by_asc(result::Column::Version)
+        .all(tx)
+        .await?;
+    let submitted_after = drafts_and_submitted.iter().find(|row| {
+        row.version > 0
+            && (row.created_at >= cp.created_at
+                || (row.version == task.result_version && task.state == "done"))
+    });
+    let draft_id = submitted_after
+        .or_else(|| drafts_and_submitted.iter().find(|row| row.version == 0))
+        .map(|row| row.id);
+    Ok(draft_id.map(|id| SnapshotSourceDraft {
+        id,
+        before_millis: wire_time(target.created_at).min(wire_time(cp.created_at)),
+    }))
 }
 
 async fn lock_record(
@@ -253,13 +309,69 @@ async fn apply_field_erasure(tx: &DatabaseTransaction, part: &RecordFieldPart) -
     if let Some(logical) = logical_field_rows(tx, &record, &part.field).await? {
         apply_rows(tx, part.tenant, &logical, &text).await?;
     }
-    for copy in derived_copies(tx, &record, &part.field, &part.rows).await? {
+    let mut copy_rows = part.rows.clone();
+    if let Some(extra) = apply_snapshot_source_draft(tx, &record, part, &text).await? {
+        copy_rows.push(extra);
+    }
+    for copy in derived_copies(tx, &record, &part.field, &copy_rows).await? {
         apply_rows(tx, part.tenant, &copy, &text).await?;
     }
     if part.kind == "task" && part.field == "title" {
         rewrite_names(tx, part.tenant, part.outermost, &text).await?;
     }
     Ok(())
+}
+
+async fn apply_snapshot_source_draft(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    part: &RecordFieldPart,
+    text: &str,
+) -> Result<Option<FieldRows>> {
+    let Some(source) = part.source_draft.as_ref() else {
+        return Ok(None);
+    };
+    // Only pre-checkpoint backups lack the snapshot row; post-checkpoint backups keep newer live drafts.
+    let snapshot_exists = result::Entity::find_by_id(part.id)
+        .filter(result::Column::TenantId.eq(part.tenant))
+        .one(tx)
+        .await?
+        .is_some();
+    if snapshot_exists {
+        return Ok(None);
+    }
+    let before = stored_time(source.before_millis)?;
+    let Some(draft) = result::Entity::find_by_id(source.id)
+        .filter(result::Column::TenantId.eq(part.tenant))
+        .filter(result::Column::TaskId.eq(part.outermost))
+        .filter(result::Column::Version.eq(0))
+        .filter(result::Column::CheckpointId.is_null())
+        .filter(result::Column::CreatedAt.lt(before))
+        .one(tx)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(first) = part.rows.first() else {
+        return Ok(None);
+    };
+    if matches!(first.table, FieldTable::Result) {
+        let rows = FieldRows {
+            table: FieldTable::Result,
+            column: first.column,
+            ids: vec![draft.id],
+        };
+        apply_rows(tx, part.tenant, &rows, text).await?;
+        return Ok(Some(rows));
+    }
+    let draft_record = OperatorRecord {
+        db_id: draft.id,
+        ..record.clone()
+    };
+    if let Some(logical) = logical_field_rows(tx, &draft_record, &part.field).await? {
+        apply_rows(tx, part.tenant, &logical, text).await?;
+    }
+    Ok(None)
 }
 
 struct RecordFieldErasurePurge;
