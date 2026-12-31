@@ -3993,6 +3993,10 @@ async fn seed_export_stepped_in(
     let dan = add_stepped_in_contributor(state, owner, "dan", "Dan").await;
     let task = super::helpers::new_task(state, &f.agent, "People guided the result").await;
     let sent_id = seed_stepped_in_suggestions(f, state, &cara, owner, &task).await;
+    state
+        .run_write(async |write| leave_person(write, &owner.tenant_id, &cara.person_id).await)
+        .await
+        .unwrap();
     let (entry_key, title, _) = seed_erased_task_knowledge_proposal(f, state, owner, &task).await;
     let dan_q = seed_former_decider_answer(f, state, owner, &dan, &task).await;
     let answer = super::suggestions::finish_with_person_answer(f, state, &task, &f.agent).await;
@@ -4059,6 +4063,10 @@ async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
     let manifest = zip_json(&mut zip, "manifest.json");
     assert_eq!(data["task"]["stepped_in"]["suggestions"][0]["id"], sent_id);
     assert_eq!(
+        data["task"]["stepped_in"]["suggestions"][0]["author"]["former"],
+        true
+    );
+    assert_eq!(
         data["task"]["stepped_in"]["suggestions"]
             .as_array()
             .unwrap()
@@ -4071,7 +4079,11 @@ async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
     assert_eq!(answers[1]["id"], answer);
     for people in [&data["people"], &manifest["people"]] {
         let list = people.as_array().unwrap();
-        assert!(list.iter().any(|p| p["id"] == cara_id), "{people}");
+        assert!(
+            list.iter()
+                .any(|p| p["id"] == cara_id && p["former"] == true),
+            "{people}"
+        );
         assert!(
             list.iter()
                 .any(|p| p["id"] == dan_id && p["former"] == true),
@@ -4090,7 +4102,7 @@ fn assert_export_stepped_in_markdown(zip: &mut ZipArchive<Cursor<Vec<u8>>>, key:
     let section = md.split("## Where people stepped in").nth(1).unwrap();
     assert!(
         section.contains("Use smaller batches")
-            && section.contains("Cara")
+            && section.contains("Cara · former member")
             && section.contains("checkpoint"),
         "{md}"
     );

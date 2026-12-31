@@ -424,6 +424,23 @@ async fn load_checkpoints(
     Ok(grouped)
 }
 
+fn attach_export_stepped_in(
+    task: &mut Task,
+    task_stepped_in: Option<ExportSteppedIn>,
+    former: &HashSet<String>,
+) -> Vec<Uuid> {
+    let Some(mut loaded) = task_stepped_in.filter(|_| task.result.is_some()) else {
+        return Vec::new();
+    };
+    for suggestion in &mut loaded.stepped_in.suggestions {
+        if let RequestRead::Full(item) = suggestion {
+            item.author.former = former.contains(&item.author.id.to_string());
+        }
+    }
+    task.stepped_in = Some(loaded.stepped_in);
+    loaded.deciders
+}
+
 struct TaskContext<'a> {
     names: HashMap<String, String>,
     former: HashSet<String>,
@@ -610,13 +627,8 @@ impl TaskResults {
             (open_result.as_ref(), last_accepted),
             (last_call, context),
         )?;
-        let mut stepped_in_deciders = Vec::new();
-        if task.result.is_some()
-            && let Some(loaded) = task_stepped_in
-        {
-            task.stepped_in = Some(loaded.stepped_in);
-            stepped_in_deciders = loaded.deciders;
-        }
+        let stepped_in_deciders =
+            attach_export_stepped_in(&mut task, task_stepped_in, &context.former);
         let version_context = ResultVersionContext {
             names: &context.names,
             former: &context.former,
