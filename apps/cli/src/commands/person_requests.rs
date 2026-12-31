@@ -1814,11 +1814,6 @@ pub(super) async fn verify_proposal_read(
     (action, mode): (&str, OutputMode),
 ) -> Result<Option<Outcome>> {
     if goal_proposal_review(current).is_some() {
-        if hash.is_some() {
-            return Err(Failure::Usage(
-                "--hash applies to a single Knowledge proposal.".into(),
-            ));
-        }
         return verify_goal_proposal_read(session, current, version, (action, mode)).await;
     }
     let Some(child) = single_proposal(current) else {
@@ -1910,7 +1905,12 @@ async fn verify_goal_proposal_read(
         format!("Review this proposal, then run {action} again.")
     };
     let mut preview = current.clone();
-    preview[APPROVAL_VERSION] = json!(goal_approval_mark(request, version));
+    if current["decisions"]
+        .as_array()
+        .is_some_and(|decisions| decisions.iter().any(|d| d["operation"] == "approve_goal"))
+    {
+        preview[APPROVAL_VERSION] = json!(goal_approval_mark(request, version));
+    }
     if matches!(mode, OutputMode::Human) {
         output::success(mode, request_outcome(preview.clone()))?;
     }
