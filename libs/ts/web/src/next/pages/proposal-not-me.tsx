@@ -1,5 +1,3 @@
-"use client";
-
 import { useTranslations } from "#translator";
 import { useContext, useState } from "react";
 import type {

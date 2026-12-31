@@ -1,5 +1,3 @@
-"use client";
-
 import { Button } from "@lorebay/ui/button";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { ProvenanceLine } from "@lorebay/ui/provenance-line";
