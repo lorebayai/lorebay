@@ -1061,6 +1061,9 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
 }
 
 async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response: &[u8]) {
+    if state.record_polls.load(Ordering::SeqCst) {
+        return;
+    }
     let record_get = state.record_space_gets.load(Ordering::SeqCst)
         && headers.starts_with(&format!("GET /api{}", api("/namespaces/team/spaces")));
     if record_get
