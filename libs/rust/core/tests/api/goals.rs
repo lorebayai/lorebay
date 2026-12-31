@@ -14,6 +14,7 @@ mod health;
 mod history;
 mod offers;
 mod outline;
+mod outline_text;
 mod plans;
 mod proposed_changes;
 mod proposing;

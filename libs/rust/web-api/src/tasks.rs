@@ -3667,7 +3667,7 @@ pub(crate) async fn outline<S: WebApiState>(
 ) -> Result<Json<TaskOutlineAnswer>, ApiProblem> {
     let library = state.library();
     let task = path.task.expose();
-    let as_text = match outline_form(&query) {
+    let as_text = match outline_form(&query, &["part", "revision"]) {
         Ok(as_text) => as_text,
         Err(field) => {
             // Access comes before arguments, so a task out of reach stays not found.
@@ -3709,7 +3709,10 @@ pub(crate) async fn outline<S: WebApiState>(
 }
 
 /// Whether the query asks for the text, or the argument that the asked form doesn't take.
-fn outline_form(query: &[(String, String)]) -> Result<bool, &'static str> {
+pub(crate) fn outline_form(
+    query: &[(String, String)],
+    text_only: &[&'static str],
+) -> Result<bool, &'static str> {
     let sent = |name: &str| query.iter().any(|(key, _)| key == name);
     let as_text = match page_argument(query, "text") {
         None => false,
@@ -3717,10 +3720,10 @@ fn outline_form(query: &[(String, String)]) -> Result<bool, &'static str> {
         Some(PageArgument::Text(value)) if value == "true" => true,
         Some(_) => return Err("text"),
     };
-    let others: &[&str] = if as_text {
+    let others = if as_text {
         &["since", "limit", "cursor"]
     } else {
-        &["part", "revision"]
+        text_only
     };
     match others.iter().find(|name| sent(name)) {
         Some(name) => Err(name),
