@@ -1111,7 +1111,7 @@ export function OverviewWidgetFrame({
   if (data.type === "knowledgeHealth") {
     const healthHref = data.data.seeAll?.href;
     const healthTitleOpen =
-      preview || widget.loading
+      preview || widget.loading || Boolean(widget.retry) || widget.empty
         ? undefined
         : (title ??
           (data.data.seeAll?.onClick

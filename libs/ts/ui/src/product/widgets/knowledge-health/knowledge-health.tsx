@@ -377,7 +377,10 @@ export function KnowledgeHealth({
       : t("ui.spaceOverview.knowledgeHealth.seeAll");
   const titleOpen =
     onTitleOpen ??
-    (hasFlags && frameState?.kind !== "loading" && seeAll
+    (hasFlags &&
+    frameState?.kind !== "loading" &&
+    frameState?.kind !== "failed" &&
+    seeAll
       ? seeAll.onClick
         ? seeAll.onClick
         : () => {

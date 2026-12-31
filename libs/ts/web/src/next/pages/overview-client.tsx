@@ -81,7 +81,7 @@ const overviewHintSources: Partial<
   goals: ["goals", "waiting", "returned", "spend"],
   tasks: ["tasks", "waiting", "results", "returned", "pins"],
   requests: requestSources,
-  knowledge: ["pins"],
+  knowledge: ["pins", "knowledgeHealth"],
   files: ["results", "pins"],
   agents: ["members", "tasks", "waiting", "results", "feed", "pins", "spend"],
   figures: ["returned", "spend"],
