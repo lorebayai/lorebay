@@ -1,134 +1,222 @@
-import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
-import { HealthView as KnowledgeHealth } from "./health-view";
-import { expect, waitFor, within } from "storybook/test";
-import { knowledgeSample } from "../../../../sample/knowledge";
-import { requiredFixture } from "../../../../sample/required-fixture";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { KnowledgeStory } from "../../../../sample/knowledge-story";
+import { expect, waitFor, within } from "storybook/test";
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { SampleAppFrame } from "../../../../sample/frame-search";
+import { requiredFixture } from "../../../../sample/required-fixture";
+import { useSpaceStorySession } from "../../../../sample/space-story-route";
+import {
+  HealthStoryView,
+  type HealthStoryScenario,
+} from "../../../../sample/health-story";
+import { world } from "@lorebay/ui/story-data";
+
+function StoryFrame({
+  scenario = "default",
+  phone = false,
+  phoneDetail = false,
+}: {
+  scenario?: HealthStoryScenario;
+  phone?: boolean;
+  phoneDetail?: boolean;
+}) {
+  const session = useSpaceStorySession();
+  const space = requiredFixture(
+    sharedFrame.spaces.find(({ id }) => id === "crew") ?? sharedFrame.spaces[0],
+    "A sample space",
+  );
+  return (
+    <SampleAppFrame
+      {...sharedFrame}
+      origin={{ session, phone }}
+      area="spaces"
+      section="knowledge"
+      spaceId={space.id}
+      breadcrumb={{
+        ancestors: [
+          { label: space.name, href: space.href },
+          {
+            label: "Knowledge",
+            href: `/${world.org.slug}/${space.id}/knowledge`,
+          },
+        ],
+        current: "Needs a look",
+      }}
+      onNavigate={() => undefined}
+      onCreateSpace={() => undefined}
+      onSignOut={() => undefined}
+      singleKeyShortcuts={false}
+      onSingleKeyShortcutsChange={() => undefined}
+      scrollPhoneWorkspace={phone}
+      phonePage="full"
+    >
+      <HealthStoryView
+        scenario={scenario}
+        phone={phone}
+        phoneDetail={phoneDetail}
+        navigation={sampleNavigation(sharedFrame, undefined, true)}
+        namespace={world.org.slug}
+        spaceId={space.id}
+        spaceSlug={space.id}
+        onBack={() => undefined}
+        onOpenEntry={() => undefined}
+      />
+    </SampleAppFrame>
+  );
+}
+
 const meta = {
   title: "Spaces/Knowledge/Health view",
-  component: KnowledgeStory,
+  component: StoryFrame,
   parameters: { layout: "fullscreen" },
-  args: { state: "health" },
-} satisfies Meta<typeof KnowledgeStory>;
+  args: { scenario: "default", phone: false, phoneDetail: false },
+} satisfies Meta<typeof StoryFrame>;
+
 export default meta;
 type Story = StoryObj<typeof meta>;
-function story(state: string, phone = false): Story {
+
+function makeStory(
+  scenario: HealthStoryScenario,
+  name: string,
+  options?: { phone?: boolean; phoneDetail?: boolean },
+): Story {
+  const phone = options?.phone ?? false;
   return {
-    args: { state, phone },
+    name,
+    args: {
+      scenario,
+      phone,
+      phoneDetail: options?.phoneDetail ?? false,
+    },
     globals: phone
       ? { viewport: { value: "phone", isRotated: false } }
       : undefined,
   };
 }
-export const HealthView: Story = { ...story("health"), name: "Health view" };
-export const HealthViewPhone: Story = {
-  ...story("health", true),
-  name: "Health view on a phone",
-};
-export const HealthEmpty: Story = {
-  ...story("health-empty"),
-  name: "Health · no flags",
-};
-export const HealthEmptyPhone: Story = {
-  ...story("health-empty", true),
-  name: "Health · no flags on a phone",
-};
 
-const emptyLibrary = knowledgeSample("health-empty").root;
-const readableEntry = requiredFixture(
-  emptyLibrary.entries.find((entry) => !entry.removed && !entry.proposed),
-  "A readable Knowledge entry",
+export const HealthView: Story = makeStory("default", "Health view");
+export const HealthViewPhone: Story = makeStory(
+  "default",
+  "Health view on a phone",
+  { phone: true },
 );
-
-const reviewDueEntry = requiredFixture(
-  emptyLibrary.entries.find(
-    (entry) =>
-      entry.id !== readableEntry.id && !entry.removed && !entry.proposed,
-  ),
-  "A second readable Knowledge entry",
+export const HealthPhoneDetail: Story = makeStory(
+  "default",
+  "Health · phone detail",
+  { phone: true, phoneDetail: true },
 );
-
-export const ProjectedBrokenLink: Story = {
-  ...story("health-empty"),
-  name: "Projected broken link without link details",
-  render: () => (
-    <KnowledgeHealth
-      root={{
-        ...emptyLibrary,
-        folders: [],
-        entries: [
-          {
-            ...readableEntry,
-            flag: "broken-links",
-            reviewBy: undefined,
-            linksTo: undefined,
-          },
-          {
-            ...reviewDueEntry,
-            flag: "review-due",
-            reviewBy: undefined,
-            linksTo: undefined,
-          },
-        ],
-      }}
-      navigation={sampleNavigation(sharedFrame, undefined, true)}
-      namespace="rowanfield"
-      spaceId="crew"
-      spaceSlug="crew"
-      phone={false}
-      canFix
-      waits={[]}
-      changesByEntry={{}}
-      onEntry={() => undefined}
-      onBack={() => undefined}
-      onMark={() => undefined}
-    />
-  ),
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    const broken = canvas.getByText("Broken links", { selector: "dt" });
-    await expect(broken.nextElementSibling).toHaveTextContent(/^1$/);
+export const HealthEmpty: Story = makeStory("empty", "Health · no flags");
+export const HealthEmptyPhone: Story = makeStory(
+  "empty",
+  "Health · no flags on a phone",
+  { phone: true },
+);
+export const HealthAllUnused: Story = {
+  ...makeStory("all-unused", "Health · all unused, none opened"),
+  play: async ({ canvas }) => {
     await expect(
-      canvas.queryByText("No entries need care."),
-    ).not.toBeInTheDocument();
-    const peer = new RegExp(reviewDueEntry.name);
-    await expect(canvas.getByRole("button", { name: peer })).toBeVisible();
-    await userEvent.click(canvas.getByRole("combobox", { name: "Flag" }));
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(
-      await page.findByRole("option", { name: "Broken links" }),
-    );
-    await expect(
-      canvas.getByRole("button", { name: new RegExp(readableEntry.name) }),
+      canvas.getByText("Choose an entry to inspect it."),
     ).toBeVisible();
-    await expect(
-      canvas.queryByRole("button", { name: peer }),
-    ).not.toBeInTheDocument();
   },
 };
-
-export const MarkReviewDate: Story = {
-  ...story("health"),
-  name: "Mark an entry up to date from Health",
-  play: async ({ canvas, canvasElement, userEvent }) => {
-    const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(canvas.getByRole("combobox", { name: "Flag" }));
-    await userEvent.click(
-      await page.findByRole("option", { name: "Review date passed" }),
-    );
-    const selected = canvas.getByRole("checkbox", {
-      name: "Select \u2068Phone support hours\u2069 to mark up to date",
+export const HealthMultiFlag: Story = makeStory(
+  "multi-flag",
+  "Health · entry with two flags",
+);
+export const HealthBrokenLinks: Story = {
+  ...makeStory("broken-links", "Health · broken links"),
+  play: async ({ canvas }) => {
+    const headline = canvas.getByRole("heading", {
+      name: "2 links are broken",
     });
-    await userEvent.click(selected);
+    await expect(headline).toBeVisible();
+    const band = headline.closest("section");
+    if (!band) throw new Error("Expected broken links problem band");
+    await expect(within(band).getByText("Press list 2025")).toBeVisible();
+    await expect(within(band).getByText("Studio photos")).toBeVisible();
+  },
+};
+export const HealthMarkUpToDate: Story = {
+  ...makeStory("default", "Health · mark up to date"),
+  play: async ({ canvas, userEvent }) => {
+    const dueGroup = canvas.getByRole("region", { name: "Check date passed" });
     await userEvent.click(
-      canvas.getByRole("button", { name: "Mark up to date" }),
+      within(dueGroup).getByRole("button", { name: /Phone support hours/i }),
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "Still right" }));
+    await waitFor(async () => {
+      await expect(
+        canvas.getByText("Marked 1 entry up to date."),
+      ).toBeVisible();
+    });
+  },
+};
+export const HealthSameParty: Story = makeStory(
+  "same-party",
+  "Health · same-party refusal",
+);
+export const HealthSelectSeveral: Story = {
+  ...makeStory("default", "Health · select several"),
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "List options" }));
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await body.findByRole("menuitem", { name: "Select several" }),
+    );
+    await userEvent.click(
+      canvas.getByRole("checkbox", {
+        name: "Select \u2068Phone support hours\u2069 to mark up to date",
+      }),
     );
     await waitFor(async () => {
       await expect(
-        canvas.queryByRole("checkbox", {
-          name: "Select \u2068Phone support hours\u2069 to mark up to date",
-        }),
-      ).not.toBeInTheDocument();
+        canvas.getByRole("button", { name: "Mark up to date" }),
+      ).toBeVisible();
     });
   },
 };
+export const HealthSelectSeveralPhone: Story = {
+  ...makeStory("default", "Health · select several on a phone", {
+    phone: true,
+  }),
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "List options" }));
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await body.findByRole("menuitem", { name: "Select several" }),
+    );
+    await expect(
+      canvas.getByRole("button", { name: "Select all" }),
+    ).toBeVisible();
+  },
+};
+export const HealthFolderFilter: Story = makeStory(
+  "folder",
+  "Health · folder filter",
+);
+export const HealthOffline: Story = makeStory("offline", "Health · offline");
+export const HealthViewer: Story = {
+  ...makeStory("viewer", "Health · viewer"),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("region", { name: "Broken links" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("region", { name: "Not read in 90 days" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("region", { name: "Nothing links here" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("button", { name: "Edit the links" }),
+    ).not.toBeInTheDocument();
+  },
+};
+export const HealthLongNames: Story = makeStory(
+  "long-names",
+  "Health · long names",
+);
+export const HealthLongNamesPhone: Story = makeStory(
+  "long-names",
+  "Health · long names on a phone",
+  { phone: true },
+);
