@@ -445,7 +445,7 @@ opens the single-column edit form for the proposal fields; `Review edits` asks
 the server for the resulting difference, effects, terms and health preview, and
 `Approve with your edits` stays unavailable until the exact current draft has
 been reviewed. When edits are carried from off-page, a notice explains that
-they are pending and offers `Abandon edits`, which restores the live unedited
+they are pending and offers `Discard edits`, which restores the live unedited
 proposal without changing it.
 
 Stories in Storybook, under Goal decision step-up

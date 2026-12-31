@@ -262,7 +262,7 @@ export const CarriedEditStepUp: Story = {
   args: { model: sampleGoalCarriedEditStepUp },
   play: async ({ canvas }) => {
     await expect(
-      canvas.getByRole("button", { name: "Abandon edits" }),
+      canvas.getByRole("button", { name: "Discard edits" }),
     ).toBeVisible();
     await expect(
       canvas.getByRole("button", { name: "Edit, then approve" }),
@@ -275,7 +275,7 @@ export const CarriedEditClearsStepUp: Story = {
   args: { model: sampleGoalCarriedEditClearsStepUp },
   play: async ({ canvas }) => {
     await expect(
-      canvas.getByRole("button", { name: "Abandon edits" }),
+      canvas.getByRole("button", { name: "Discard edits" }),
     ).toBeVisible();
     await readToEnd(canvas);
     await expect(

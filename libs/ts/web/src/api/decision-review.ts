@@ -286,8 +286,9 @@ export type GoalEditSource = {
 export function goalTextPlain(text: GoalText | null | undefined): string {
   if (!text) return "";
   return text.parts
-    .map((part) => ("quoted" in part ? part.quoted : part.inferred))
-    .join("");
+    .map((part) => ("quoted" in part ? part.quoted : part.inferred).trim())
+    .filter(Boolean)
+    .join(" ");
 }
 
 export function goalEditSourceFromTerms(
