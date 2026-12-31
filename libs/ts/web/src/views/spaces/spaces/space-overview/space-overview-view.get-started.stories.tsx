@@ -3,7 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SpaceOverviewStory } from "../../../../sample/space-overview-story";
 
 const meta = {
-  title: "Spaces/Spaces/Get started",
+  title: "Spaces/Spaces/First steps",
   component: SpaceOverviewStory,
   parameters: { layout: "fullscreen" },
 } satisfies Meta<typeof SpaceOverviewStory>;

@@ -31,6 +31,22 @@
   min-block-size: var(--space-target-touch);
 }
 
+.page:has(> .firstSteps) {
+  position: relative;
+}
+
+.firstSteps {
+  display: grid;
+  min-block-size: var(--setup-card-solo-height);
+  align-content: center;
+}
+
+.setupMenu {
+  position: absolute;
+  inset-block-start: var(--space-sm);
+  inset-inline-end: 0;
+}
+
 .pageHead h1 {
   font: var(--type-headline-lg);
   font-variation-settings: var(--type-headline-lg-variation);

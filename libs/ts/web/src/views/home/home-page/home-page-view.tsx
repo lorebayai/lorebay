@@ -1733,16 +1733,6 @@ function HomePageContent({
         agentsHref={agentsHref}
         namespaceHref={namespaceHref}
         setupCardLine={setupCardLine}
-        onHide={
-          ready && onLayoutChange
-            ? () => {
-                writeLayout((current) => ({
-                  ...current,
-                  items: current.items.filter((entry) => entry.id !== item.id),
-                }));
-              }
-            : undefined
-        }
       />
     );
 
@@ -1836,6 +1826,19 @@ function HomePageContent({
               : undefined
           }
           loading={!left && availability === "loading"}
+          phone={phone}
+          onHide={
+            kind === "start" && ready && !activeEdit && onLayoutChange
+              ? () => {
+                  writeLayout((current) => ({
+                    ...current,
+                    items: current.items.filter(
+                      (entry) => entry.id !== item.id,
+                    ),
+                  }));
+                }
+              : undefined
+          }
           onClear={
             actionsUnavailable ||
             !ready ||
@@ -2633,7 +2636,39 @@ function HomePageContent({
     goals.length === 0 &&
     roster.length === 0 &&
     recentChanges.length === 0 &&
-    (noSpace || (ready && renderItems.every(({ kind }) => kind === "start")));
+    (noSpace ||
+      (ready &&
+        !loading &&
+        renderItems.every(
+          ({ id, kind }) =>
+            kind === "start" ||
+            ((kind === "goals" || kind === "agents") &&
+              !leftItems?.has(id) &&
+              reading(kind, null).state === "ready"),
+        )));
+  const layoutMenu = ready &&
+    !noSpace &&
+    canEdit &&
+    !editing &&
+    onStartEdit && (
+      <Menu presentation={phone ? "sheet" : undefined}>
+        <MenuTrigger
+          render={
+            <IconButton
+              icon={Ellipsis}
+              label={t("web.home.view.homeMenu")}
+              size="touch"
+              data-home-edit-start=""
+            />
+          }
+        />
+        <MenuContent align="end" aria-label={t("web.home.view.homeMenu")}>
+          <MenuItem onSelect={() => onStartEdit(null)}>
+            {t("web.home.view.editLayout")}
+          </MenuItem>
+        </MenuContent>
+      </Menu>
+    );
 
   return (
     <>
@@ -2667,8 +2702,14 @@ function HomePageContent({
           />
         ) : soloSetup ? (
           <>
+            {layoutMenu &&
+              (phoneHeaderMenu ? (
+                <PhoneHeaderEnd>{layoutMenu}</PhoneHeaderEnd>
+              ) : (
+                <div className={css.setupMenu}>{layoutMenu}</div>
+              ))}
             {offline && <OfflineNotice onRetry={onRefresh} />}
-            {setupPage}
+            <div className={css.firstSteps}>{setupPage}</div>
           </>
         ) : failed ? (
           <>
@@ -2714,35 +2755,9 @@ function HomePageContent({
                   canEdit &&
                   !activeEdit &&
                   onStartEdit && <EditLayoutButton onStartEdit={onStartEdit} />}
-                {phoneHeaderMenu &&
-                  ready &&
-                  canEdit &&
-                  !activeEdit &&
-                  onStartEdit && (
-                    <PhoneHeaderEnd>
-                      <Menu presentation="sheet">
-                        <MenuTrigger
-                          render={
-                            <IconButton
-                              icon={Ellipsis}
-                              label={t("web.home.view.homeMenu")}
-                              size="touch"
-                              data-home-edit-start=""
-                            />
-                          }
-                        />
-                        <MenuContent aria-label={t("web.home.view.homeMenu")}>
-                          <MenuItem
-                            onSelect={() => {
-                              onStartEdit(null);
-                            }}
-                          >
-                            {t("web.home.view.editLayout")}
-                          </MenuItem>
-                        </MenuContent>
-                      </Menu>
-                    </PhoneHeaderEnd>
-                  )}
+                {phoneHeaderMenu && layoutMenu && (
+                  <PhoneHeaderEnd>{layoutMenu}</PhoneHeaderEnd>
+                )}
                 {!phone && editing && renderLayoutList(false)}
               </header>
             )}

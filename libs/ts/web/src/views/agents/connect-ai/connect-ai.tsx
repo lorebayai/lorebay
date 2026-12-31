@@ -113,11 +113,11 @@ export function ConnectAiCard({
       tools={tools}
       onSelectTool={onChoose}
       joinPrompt={prompt}
-      joinContent={next && <ConnectedNextStep {...next} />}
+      joinContent={next && <ConnectedNextStep {...next} inChecklist />}
       offline={offline}
       goalHref={goalHref}
       moreContent={solo ? addressCopy : undefined}
-      setupCardLine={line}
+      belowCard={line}
     />
   );
 }
@@ -134,6 +134,7 @@ export function ConnectedNextStep({
   onChoose,
   plugin,
   secondary = false,
+  inChecklist = false,
 }: {
   tool: string;
   label: string;
@@ -148,6 +149,7 @@ export function ConnectedNextStep({
   plugin?: PluginOffer;
   /** A banner above holds the page's primary action. */
   secondary?: boolean;
+  inChecklist?: boolean;
 }) {
   const t = useTranslations();
   const field = useRef<HTMLQuoteElement>(null);
@@ -171,6 +173,7 @@ export function ConnectedNextStep({
         ? undefined
         : prompt;
   const again = tool === "claude-code" ? message : undefined;
+  const Ways = inChecklist ? "div" : Disclosure;
   return (
     <div className={styles.next}>
       <p
@@ -216,7 +219,7 @@ export function ConnectedNextStep({
           )}
         </>
       )}
-      <Disclosure className={styles.ways}>
+      <Ways className={styles.ways}>
         {again !== undefined && (
           <CopyButton
             className={styles.again}
@@ -231,9 +234,11 @@ export function ConnectedNextStep({
             disabled={offline}
           />
         )}
-        <DisclosureTrigger variant="inline" className={styles.another}>
-          {t("web.connectAi.join.connectAnotherTool")}
-        </DisclosureTrigger>
+        {!inChecklist && (
+          <DisclosureTrigger variant="inline" className={styles.another}>
+            {t("web.connectAi.join.connectAnotherTool")}
+          </DisclosureTrigger>
+        )}
         {again !== undefined && refused && (
           <div className={styles.below}>
             <ManualCopy
@@ -242,8 +247,8 @@ export function ConnectedNextStep({
             />
           </div>
         )}
-        <DisclosurePanel className={styles.choice}>
-          <div>
+        {!inChecklist && (
+          <DisclosurePanel className={styles.choice}>
             <ToolList
               tools={tools}
               phone={phone}
@@ -251,9 +256,9 @@ export function ConnectedNextStep({
               offline={offline}
               onToolChange={onChoose}
             />
-          </div>
-        </DisclosurePanel>
-      </Disclosure>
+          </DisclosurePanel>
+        )}
+      </Ways>
       {plugin && (
         <div className={styles.offer}>
           <OfferedPlugin

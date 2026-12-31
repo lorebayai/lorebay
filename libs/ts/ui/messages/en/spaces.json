@@ -34,8 +34,7 @@
     "manualPromptLabel": "Join prompt to copy by hand",
     "goalFirst": "Set a goal first",
     "more": "More",
-    "moreTools": "More tools",
-    "menu": "First steps options"
+    "moreTools": "More tools"
   },
   "directory": {
     "private": "Private",

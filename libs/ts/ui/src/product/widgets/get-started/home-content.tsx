@@ -1,16 +1,9 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronRight, Ellipsis, Plug, Target } from "lucide-react";
+import { ChevronRight, Plug, Target } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
-import { IconButton } from "../../../primitives/icon-button";
-import {
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuTrigger,
-} from "../../../primitives/menu";
 import { setupWords } from "../../spaces/setup-card";
 import { Rows } from "../widget-content";
 
@@ -19,7 +12,6 @@ type Props = {
   hidden?: boolean;
   onConnect: () => void;
   onSetGoal: () => void;
-  onHide?: () => void;
   setupCardLine?: ReactNode;
 };
 
@@ -28,7 +20,6 @@ export function HomeGetStarted({
   hidden,
   onConnect,
   onSetGoal,
-  onHide,
   setupCardLine,
 }: Props) {
   const words = setupWords(useTranslations());
@@ -76,16 +67,6 @@ export function HomeGetStarted({
         <div inert={preview} aria-hidden={preview}>
           {setupCardLine}
         </div>
-      )}
-      {onHide && !preview && (
-        <Menu>
-          <MenuTrigger
-            render={<IconButton icon={Ellipsis} label={words.menu} />}
-          />
-          <MenuContent aria-label={words.menu}>
-            <MenuItem onSelect={onHide}>{words.hide}</MenuItem>
-          </MenuContent>
-        </Menu>
       )}
     </>
   );

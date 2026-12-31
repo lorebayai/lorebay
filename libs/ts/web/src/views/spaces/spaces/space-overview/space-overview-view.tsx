@@ -719,7 +719,11 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     </Dialog>
   );
   const canvas = (
-    <div className={css.page} data-phone={props.phone || undefined}>
+    <div
+      className={css.page}
+      data-phone={props.phone || undefined}
+      data-solo={solo || undefined}
+    >
       {phoneCompact ? (
         <>
           <VisuallyHidden render={<h1>{props.title}</h1>} />
@@ -737,7 +741,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       ) : (
         <div className={css.intro}>
           {solo ? (
-            <div className={css.setupMenu}>{setupMenu}</div>
+            setupMenu && <div className={css.setupMenu}>{setupMenu}</div>
           ) : (
             <div className={css.identity}>
               {heading}

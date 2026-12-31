@@ -291,6 +291,7 @@
   },
   "widgets": {
     "optionsLabel": "{title} options",
+    "hideSetup": "Hide",
     "order": "Order",
     "all": "All",
     "seeAllPins": "{title}, see all pins",

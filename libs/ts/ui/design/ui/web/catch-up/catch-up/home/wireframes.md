@@ -161,8 +161,7 @@ Stories in Storybook
 ## A personal namespace with no space
 
 The page says there are no spaces yet and offers to create one. With
-nothing else on it, the whole page is empty and centered. A banner, a
-The first steps center under a welcome seal when there is no banner or host content.
+nothing else on it, first steps center under a welcome seal.
 
 Stories in Storybook
 

@@ -54,6 +54,7 @@ export type SetupCardProps = Pick<
   title?: ReactNode;
   description?: ReactNode;
   joinContent?: ReactNode;
+  belowCard?: ReactNode;
   headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
 };
 
@@ -74,6 +75,7 @@ export function SetupCard({
   title,
   description,
   joinContent,
+  belowCard,
   offline,
   headingLevel = solo ? 1 : 2,
   plain = false,
@@ -210,6 +212,7 @@ export function SetupCard({
         <Card className={styles.card}>
           <SetupSteps
             {...steps}
+            solo={solo}
             size={size}
             offline={offline}
             goalHref={goalHref}
@@ -231,7 +234,7 @@ export function SetupCard({
                   <Button
                     ref={actionRef}
                     variant="secondary"
-                    size={size ? "sm" : undefined}
+                    size={size === "S" ? "touch" : "md"}
                     disabled={offline}
                     onClick={onRetry}
                   >
@@ -250,7 +253,7 @@ export function SetupCard({
                     ref={actionRef}
                     text={joinPrompt}
                     variant="primary"
-                    size={size ? "sm" : undefined}
+                    size={size === "S" ? "touch" : "md"}
                     label={t("ui.spaces.setup.copyPrompt")}
                     copiedLabel={
                       activity === "copied"
@@ -291,6 +294,7 @@ export function SetupCard({
             }
           />
         </Card>
+        {belowCard}
       </section>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
     </>

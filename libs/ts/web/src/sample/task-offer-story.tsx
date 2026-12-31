@@ -199,7 +199,7 @@ export function TaskOfferStory({
               organization={world.org.name}
               tools={joinTools(agentServer)}
               phone={phone}
-              address={sampleBases.web + taskHref}
+              address={sampleBases.web.replace(/^https:\/\//u, "") + taskHref}
               prompt={joinTarget?.prompt}
               space={joinTarget?.name}
               onChoose={noop}

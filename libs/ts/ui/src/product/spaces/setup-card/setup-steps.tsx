@@ -156,7 +156,7 @@ function Step({
 }
 
 export function SetupSteps(
-  props: SetupStepsProps & { joinAction?: ReactNode },
+  props: SetupStepsProps & { joinAction?: ReactNode; solo?: boolean },
 ) {
   const t = useTranslations();
   const {
@@ -193,6 +193,12 @@ export function SetupSteps(
   const joinLabel = t("ui.spaces.setup.pastePrompt");
   const goalLabel = t("ui.spaces.setup.setGoal");
   const phone = size === "S";
+  const quickTools =
+    props.solo &&
+    phone &&
+    step === "connect" &&
+    props.tools &&
+    props.onSelectTool;
   const copied = activity === "copied";
   const waiting = copied || activity === "waiting";
   const pasteWhere = data.space
@@ -202,25 +208,28 @@ export function SetupSteps(
         bdi: (chunks) => <bdi>{chunks}</bdi>,
       })
     : undefined;
-  const goalText =
-    phone && !optional && !joining ? t("ui.spaces.setup.goalFirst") : goalLabel;
   const goal = (goalHref || onSetGoal) && (
-    <Button
-      className={styles.goal}
-      render={goalHref ? <a href={goalHref} /> : undefined}
-      variant="ghost"
-      disabled={offline}
-      onClick={onSetGoal}
-      trailingIcon={ChevronRight}
-    >
-      {goalText}
-      {!phone && !optional && (
-        <span className={styles.note} aria-hidden="true">
-          {" "}
-          {t("ui.spaces.setup.optional")}
-        </span>
-      )}
-    </Button>
+    <div className={styles.goalRow}>
+      <Button
+        className={styles.goal}
+        render={goalHref ? <a href={goalHref} /> : undefined}
+        variant="ghost"
+        disabled={offline}
+        onClick={onSetGoal}
+      >
+        {quickTools ? (
+          t("ui.spaces.setup.goalFirst")
+        ) : (
+          <span className={styles.goalLabel}>
+            {goalLabel}
+            <span className={styles.note}>
+              {!phone && !optional && t("ui.spaces.setup.optional")}
+              <Icon icon={ChevronRight} />
+            </span>
+          </span>
+        )}
+      </Button>
+    </div>
   );
 
   if (plain)
@@ -244,12 +253,55 @@ export function SetupSteps(
       </>
     );
 
-  const steps = (
-    <ol
-      className={styles.steps}
-      role="list"
-      data-tools={Boolean(props.tools) || undefined}
-    >
+  const joinBody = (
+    <>
+      {waiting && data.space ? (
+        <p className={styles.pending}>
+          <Spinner aria-hidden="true" className={styles.spinner} />
+          {t.rich("ui.spaces.setup.waitingForAgent", {
+            space: data.space,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })}
+        </p>
+      ) : (
+        pasteWhere && <p>{pasteWhere}</p>
+      )}
+      {joinAction ??
+        (onCopy && (
+          <Button
+            ref={actionRef}
+            variant="primary"
+            size={phone ? "touch" : "md"}
+            leadingIcon={Copy}
+            successful={copied}
+            successLabel={t("ui.spaces.setup.copied")}
+            loading={activity === "copying"}
+            disabled={offline}
+            onClick={onCopy}
+          >
+            {t("ui.spaces.setup.copyPrompt")}
+          </Button>
+        ))}
+      {manualPrompt && (
+        <ManualCopy
+          value={manualPrompt}
+          label={t("ui.spaces.setup.manualPromptLabel")}
+        />
+      )}
+    </>
+  );
+  const steps = quickTools ? (
+    <ToolChoices
+      {...props}
+      moreContent={
+        <>
+          {props.moreContent}
+          <div className={styles.stepBody}>{joinBody}</div>
+        </>
+      }
+    />
+  ) : (
+    <ol className={styles.steps} role="list">
       <Step
         number={1}
         label={connectLabel}
@@ -285,46 +337,19 @@ export function SetupSteps(
           setOpen(expanded ? "join" : undefined);
         }}
       >
-        {waiting && data.space ? (
-          <p className={styles.pending}>
-            <Spinner aria-hidden="true" className={styles.spinner} />
-            {t.rich("ui.spaces.setup.waitingForAgent", {
-              space: data.space,
-              bdi: (chunks) => <bdi>{chunks}</bdi>,
-            })}
-          </p>
-        ) : (
-          pasteWhere && <p>{pasteWhere}</p>
-        )}
-        {joinAction ??
-          (onCopy && (
-            <Button
-              ref={actionRef}
-              variant="primary"
-              leadingIcon={Copy}
-              successful={copied}
-              successLabel={t("ui.spaces.setup.copied")}
-              loading={activity === "copying"}
-              disabled={offline}
-              onClick={onCopy}
-            >
-              {t("ui.spaces.setup.copyPrompt")}
-            </Button>
-          ))}
-        {manualPrompt && (
-          <ManualCopy
-            value={manualPrompt}
-            label={t("ui.spaces.setup.manualPromptLabel")}
-          />
-        )}
+        {joinBody}
       </Step>
     </ol>
   );
   return (
-    <div className={styles.contents} data-size={size}>
+    <div
+      className={styles.contents}
+      data-size={size}
+      data-quick-tools={Boolean(quickTools) || undefined}
+    >
       {optional ? (
         <Disclosure defaultOpen={defaultBringYourOwnOpen}>
-          <DisclosureTrigger>
+          <DisclosureTrigger variant="row" className={styles.option}>
             {t("ui.spaces.setup.bringYourOwn")}
           </DisclosureTrigger>
           <DisclosurePanel>{steps}</DisclosurePanel>
@@ -347,7 +372,6 @@ export function setupWords(t: Translate) {
   return {
     title: t("ui.spaces.setup.title"),
     hide: t("ui.spaces.setup.hide"),
-    menu: t("ui.spaces.setup.menu"),
     bringYourOwn: t("ui.spaces.setup.bringYourOwn"),
     connectTool: t("ui.spaces.setup.connectTool"),
     pastePrompt: t("ui.spaces.setup.pastePrompt"),

@@ -111,8 +111,8 @@
     "dismiss": "Dismiss",
     "showFailed": "Couldn't show Setup steps. Try again.",
     "hideFailed": "Couldn't hide Setup steps. Try again.",
-    "dismissed": "Setup steps is gone for everyone in <v>{space}</v>.",
-    "hidden": "Setup steps is hidden.",
+    "dismissed": "Setup steps are gone for everyone in <v>{space}</v>.",
+    "hidden": "Setup steps hidden.",
     "joined": "<aName>{agent}</aName> joined <sName>{space}</sName>.",
     "yourTool": "your tool",
     "yourAgent": "Your agent"

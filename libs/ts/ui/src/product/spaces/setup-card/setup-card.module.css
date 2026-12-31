@@ -7,7 +7,6 @@
 
 .setup[data-solo] {
   inline-size: min(100%, var(--setup-card-solo-width));
-  min-block-size: var(--setup-card-solo-height);
   margin-inline: auto;
   align-content: center;
   padding-block: var(--space-xl);
@@ -61,16 +60,25 @@
   list-style: none;
 }
 
-.steps > li + li,
-.goal {
+.goalRow {
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.step[data-variant="row"] {
+.step[data-variant="row"],
+.option[data-variant="row"] {
   inline-size: 100%;
   padding-inline: 0;
   min-block-size: var(--space-target-touch);
   font: var(--type-label-button-touch);
+}
+
+.option[data-variant="row"],
+[aria-current="step"] .step[data-variant="row"] {
+  color: var(--color-on-surface);
+}
+
+:is(.step, .more) > svg {
+  display: none;
 }
 
 .stepLabel {
@@ -116,6 +124,10 @@
   justify-items: start;
 }
 
+[data-size="S"] .stepBody > :global([data-slot="button"]) {
+  justify-self: stretch;
+}
+
 .stepBody > p,
 .note,
 .plain p {
@@ -143,10 +155,7 @@
 .toolGrid {
   display: grid;
   gap: var(--space-xs);
-  grid-template-columns: repeat(
-    auto-fit,
-    minmax(min(100%, var(--setup-card-tool-width)), 1fr)
-  );
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .tool,
@@ -163,11 +172,13 @@
 }
 
 .more[data-variant="row"] {
+  min-block-size: var(--button-lg-height);
   text-align: center;
-  font: var(--type-label-button-touch);
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-md);
-  padding-inline: var(--space-sm);
+  color: var(--color-on-surface);
+  font: var(--button-lg-typography);
+  border: var(--space-border) solid var(--color-button-outline);
+  border-radius: var(--button-rounded);
+  padding-inline: var(--button-lg-padding);
 }
 
 .morePanel {
@@ -175,13 +186,37 @@
 }
 
 .goal {
-  justify-self: stretch;
-  justify-content: start;
+  inline-size: 100%;
+  padding-inline: 0;
+  min-block-size: var(--space-target-touch);
+  border-radius: 0;
   --button-typography: var(--type-label-button-touch);
+}
+
+.goalLabel,
+.goalLabel .note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.goalLabel {
+  justify-content: space-between;
+  text-align: start;
+}
+
+.goalLabel .note svg {
+  inline-size: var(--disclosure-row-size);
+  block-size: var(--disclosure-row-size);
 }
 
 [data-size="S"] .toolGrid {
   grid-template-columns: minmax(0, 1fr);
+}
+
+[data-size="S"] .more[data-variant="row"] {
+  min-block-size: var(--space-target-touch);
+  font: var(--type-label-button-touch);
 }
 
 .setup[data-solo][data-phone] .card {
@@ -191,15 +226,7 @@
   background: transparent;
 }
 
-.setup[data-solo][data-phone]
-  .steps[data-tools]
-  > li:first-child[aria-current]
-  .step[data-open] {
-  display: none;
-}
-
-.setup[data-solo][data-phone] .more[data-variant="row"],
-.setup[data-solo][data-phone] .goal {
-  justify-content: center;
+[data-quick-tools] .more[data-variant="row"],
+[data-quick-tools] .goalRow {
   border: 0;
 }

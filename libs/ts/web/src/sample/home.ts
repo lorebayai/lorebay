@@ -302,8 +302,6 @@ export function startLayout(state: string) {
         (item) => !["changes", "goals", "waiting"].includes(item.kind),
       ),
     ];
-  } else if (state === "first-setup") {
-    items = [widget("start", "M")];
   } else if (state === "connect-ai-space") {
     // The card takes this widget's place.
     items = [widget("start", "M"), ...items];

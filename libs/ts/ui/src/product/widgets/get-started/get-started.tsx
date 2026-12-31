@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronRight, Ellipsis, ListChecks } from "lucide-react";
+import { ChevronRight, ListChecks } from "lucide-react";
 import {
   useEffect,
   useImperativeHandle,
@@ -15,13 +15,7 @@ import {
   type WidgetFrameProps,
   type WidgetFrameState,
 } from "../../../patterns/widget-frame";
-import { IconButton } from "../../../primitives/icon-button";
-import {
-  Menu,
-  MenuContent,
-  MenuItem,
-  MenuTrigger,
-} from "../../../primitives/menu";
+import { Button } from "../../../primitives/button";
 import { Link } from "../../../primitives/link";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
@@ -324,26 +318,14 @@ function GetStartedFrame({
           <>
             {headerActions}
             {active && setupReady && !hidden && (
-              <Menu presentation={size === "phone" ? "sheet" : undefined}>
-                <MenuTrigger
-                  render={
-                    <IconButton
-                      ref={visibility?.hideRef}
-                      icon={Ellipsis}
-                      label={words.menu}
-                    />
-                  }
-                />
-                <MenuContent aria-label={words.menu} align="end">
-                  <MenuItem
-                    onSelect={(_, details) => {
-                      hide(details.source === "keyboard");
-                    }}
-                  >
-                    {words.hide}
-                  </MenuItem>
-                </MenuContent>
-              </Menu>
+              <Button
+                ref={visibility?.hideRef}
+                variant="ghost"
+                size="sm"
+                onClick={(event) => hide(event.detail === 0)}
+              >
+                {words.hide}
+              </Button>
             )}
           </>
         )

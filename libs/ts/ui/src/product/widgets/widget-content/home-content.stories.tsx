@@ -463,7 +463,6 @@ export const DoneLatelyPhone: Story = {
   ),
 };
 
-const hideSetup = fn();
 const setupProps = {
   onConnect: () => {
     shared.onOpen(
@@ -475,7 +474,6 @@ const setupProps = {
   onSetGoal: () => {
     shared.onOpen("Set a goal", undefined, storyGetStartedHome.goalHref);
   },
-  onHide: hideSetup,
 };
 
 export const GetStarted: Story = {

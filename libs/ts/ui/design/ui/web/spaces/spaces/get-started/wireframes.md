@@ -11,10 +11,10 @@ anything waiting on the reader. Viewers never see the setup offer.
 
 On a computer, the first step opens with Claude, Claude Code, Codex and
 More in two columns. On a phone, the tools are full rows and More tools
-opens the remaining tools. Each tool opens its existing connect dialog or
-sheet. A completed connection checks step 1 and opens step 2. A reader can
-also open step 2 directly to copy the join prompt. Set a goal is optional
-and appears where goals can be set.
+opens the remaining tools and provides early access to the join prompt.
+Each tool opens its existing connect dialog or sheet. A completed
+connection checks step 1 and opens step 2. A reader at a computer can also
+open step 2 directly. Set a goal is optional and appears where supported.
 
 On Overview, Hide sits in the space menu. The card goes once the server
 answers, and “Setup steps hidden.” offers Undo. Owners and Admins can also

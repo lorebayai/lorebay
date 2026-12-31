@@ -68,7 +68,7 @@
     "pluginFactRemove": "To remove it",
     "pluginValueRemoveCodex": "Ask your agent",
     "pluginValueRemoveClaudeCode": "Under /plugin, Installed",
-    "copyRequest": "Copy message",
+    "copyRequest": "Copy plugin request",
     "pluginAlreadyAddedCodex": "Added it already? Start a new chat.",
     "pluginAlreadyAddedClaudeCode": "Added it already? Start a new chat.",
     "notNow": "Not now",

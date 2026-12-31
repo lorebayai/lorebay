@@ -431,7 +431,7 @@ function AgentSetup({
         tabIndex={-1}
       >
         {connect}
-        {createSpace}
+        {hasSpaces ? setupCardLine : createSpace}
       </section>
     );
   }

@@ -130,7 +130,7 @@ function PersonalContent(props: PersonalLandingProps) {
       )}
       {props.inboxBanner}
       {soloSetup ? (
-        props.firstSteps
+        <div className={css.firstSteps}>{props.firstSteps}</div>
       ) : personalSpaces ? (
         filled(props.emptyCard) ? (
           props.emptyCard
