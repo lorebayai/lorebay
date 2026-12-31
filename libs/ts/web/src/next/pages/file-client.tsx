@@ -800,20 +800,27 @@ function FileDetailView({
           file.link.version && file.link.version !== "live"
             ? file.link.version
             : undefined,
-        status: file.link.status
-          ? linkStatusDate
-            ? t("web.files.fileClient.statusAsOf", {
-                status: file.link.status,
-                date: linkStatusDate,
-              })
-            : file.link.status
-          : linkStatusDate
+        status:
+          file.link.status ||
+          (linkStatusDate
             ? t("web.files.fileClient.asOf", { date: linkStatusDate })
-            : "",
+            : ""),
         statusAge:
-          file.link.status_at && linkStatusDays > 7
+          file.link.status && linkStatusDays > 0
             ? t("web.files.fileClient.daysAgo", { count: linkStatusDays })
             : undefined,
+        statusAt: file.link.status_at ?? undefined,
+        statusExact: file.link.status_at
+          ? format.dateTime(file.link.status_at, {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })
+          : undefined,
+        statusStale: linkStatusDays > 7,
+        recordedAt: format.dateTime(file.created_at, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }),
         access: linkAudienceText(t, format, file.link.audience),
         accessKind: file.link.audience?.kind,
         task:

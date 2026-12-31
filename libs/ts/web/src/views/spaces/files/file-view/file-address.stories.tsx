@@ -196,10 +196,12 @@ export const FileOnlyRoute: Story = {
   name: "File-only navigation with task and goal withheld",
   render: () => <MountedFileAddress routes={["file"]} />,
   play: async ({ canvas, userEvent }) => {
-    const file = await canvas.findByRole("article", { name: previewTitle });
+    const file = await canvas.findByRole("article", {
+      name: "crew-launch-preview.key",
+    });
     await expect(file).toBeVisible();
     const details = within(file);
-    await openDisclosure(details, /^Details\b/u, userEvent);
+    await openDisclosure(details, /^See details\b/u, userEvent);
     await expect(details.getByText("Task", { exact: true })).toBeVisible();
     await expect(
       details.getByText("Crew launch", { exact: true }),
@@ -217,9 +219,11 @@ export const FileTaskAtOverlappingMount: Story = {
   name: "Open the file’s task at an overlapping mount",
   render: () => <MountedFileAddress routes={["file", "task", "goal"]} />,
   play: async ({ canvas, userEvent }) => {
-    const file = await canvas.findByRole("article", { name: previewTitle });
+    const file = await canvas.findByRole("article", {
+      name: "crew-launch-preview.key",
+    });
     const details = within(file);
-    await openDisclosure(details, /^Details\b/u, userEvent);
+    await openDisclosure(details, /^See details\b/u, userEvent);
     await expect(
       details.getByRole("link", { name: "Crew launch" }),
     ).toBeVisible();

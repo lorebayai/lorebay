@@ -69,13 +69,19 @@ export function linkRecord(reported: boolean): LinkCardRecord {
     href: "https://docs.google.com/document/",
     host: "docs.google.com",
     source: "Google Docs",
-    kind: "Document",
+    kind: "document",
     author: harbor,
     sponsor: harbor.sponsor,
     date: "Nov 24",
     summary: "The FAQ and both launch emails match the Crew plan sheet.",
     live: reported,
-    status: "Available, as of Nov 16",
+    status: "Available",
+    statusAt: "2026-11-16T16:15:00Z",
+    statusExact: "Nov 16, 2026, 4:15 PM",
+    statusStale: true,
+    recordedAt: "Nov 24, 2026, 10:31 AM",
+    copyDate: "Nov 24",
+    copyAt: "Nov 24, 2026, 10:30 AM",
     statusAge: "9 days ago",
     access: "Audience unknown",
     accessKind: "unknown",
@@ -96,6 +102,64 @@ export function linkRecord(reported: boolean): LinkCardRecord {
       : [],
     reportedOn: reported ? "Nov 23, Nov 24" : undefined,
   };
+}
+
+export function stagedLinkRecord(state: string): LinkCardRecord {
+  const link = linkRecord(
+    state === "link-reported" || state === "link-reported-reader",
+  );
+  switch (state) {
+    case "link-empty":
+      return {
+        ...link,
+        title: "Crew reference",
+        source: "",
+        kind: "",
+        summary: "",
+        sponsor: "",
+        date: "",
+        status: "",
+        access: "",
+        task: { title: "", key: "", href: "" },
+        check: undefined,
+        recordedAt: undefined,
+        copyAt: undefined,
+        statusExact: undefined,
+        sampleCopy: [],
+      };
+    case "link-summary":
+      return {
+        ...link,
+        sampleCopy: [],
+        copyAt: undefined,
+        copyDate: undefined,
+      };
+    case "link-long":
+      return {
+        ...link,
+        title:
+          "Crew plan sheet — usage limits, team access, and support handoff",
+        sampleCopy: [
+          ...link.sampleCopy,
+          ...downloadableText(
+            requiredFixture(recordsFor("review", false)[0], "Crew FAQ"),
+          )
+            .split("\n")
+            .filter(Boolean)
+            .slice(0, 28),
+        ],
+      };
+    case "link-reported-reader":
+      return {
+        ...link,
+        reporters: [
+          ...link.reporters,
+          { id: world.me.personal, name: world.me.name },
+        ],
+      };
+    default:
+      return link;
+  }
 }
 
 export function fileFixtures(state: string): FileViewRecord[] {
