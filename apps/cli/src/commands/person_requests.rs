@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use clap::ValueEnum;
+use lorebay_types::sha256_hex;
 use reqwest::Method;
 use serde_json::{Value, json};
 use tokio::signal::ctrl_c;
@@ -26,7 +27,10 @@ use crate::credentials::{
 use crate::error::{Failure, Result};
 use crate::http::{Http, invalid_response, on_bases, poll_interval};
 use crate::login::launch_browser;
-use crate::output::{self, AfterOutput, Field, Fields, Outcome, ProposalReviewDelivery, Render};
+use crate::output::{
+    self, AfterOutput, Field, Fields, GoalProposalReviewDelivery, Outcome, ProposalReviewDelivery,
+    Render,
+};
 use crate::writes::WriteKey;
 
 use super::goals;
@@ -103,7 +107,7 @@ pub(super) async fn run(
             text,
         } => {
             let input = decline_input(reason, duplicate_of, text);
-            decline(store, (space.as_deref(), &person_request), input).await
+            decline(store, (space.as_deref(), &person_request), input, mode).await
         }
         PersonRequestCommand::List {
             relayed: true,
@@ -361,6 +365,7 @@ async fn decline(
     store: &Store,
     (space, person_request): (Option<&str>, &str),
     mut input: Value,
+    mode: OutputMode,
 ) -> Result<Outcome> {
     let named = records::named(store, space, person_request, RecordKind::Request).await?;
     let store = &named.store;
@@ -369,8 +374,22 @@ async fn decline(
         Some(current) => current,
         None => place.read(&key).await?,
     };
-    if let Some(outcome) = decline_goal_request(&place, &current, &input).await? {
+    if let Some(outcome) = decline_goal_request(&place, &current, &input, mode).await? {
         return Ok(outcome);
+    }
+    if WriteKey::saved_target(store, &place.session().sign_in)
+        .await?
+        .is_none()
+        && let Some(preview) = verify_proposal_read(
+            place.session(),
+            &current,
+            &key,
+            (None, None),
+            ("decline", mode),
+        )
+        .await?
+    {
+        return Ok(preview);
     }
     if let (RequestPlace::Space(space), Some(duplicate_of)) =
         (&place, input["duplicate_of"].as_str().map(str::to_owned))
@@ -387,6 +406,7 @@ async fn decline_goal_request(
     place: &RequestPlace,
     current: &Value,
     input: &Value,
+    mode: OutputMode,
 ) -> Result<Option<Outcome>> {
     if current["target"]["kind"] != "goal" {
         return Ok(None);
@@ -420,15 +440,14 @@ async fn decline_goal_request(
                 .ok_or_else(|| Failure::local(CLI_USAGE, "Give a decline reason with --text."))?;
             goals::decide_proposal(
                 (space, goal),
-                current["id"].as_str(),
+                (current["id"].as_str(), None),
                 (
                     "decline",
                     current["target"]["version"].as_i64(),
                     Some(reason),
                     None,
-                    false,
                 ),
-                None,
+                (None, (mode, false)),
             )
             .await
             .map(Some)
@@ -685,7 +704,50 @@ fn proposal_review(request: &Value) -> Option<(Uuid, ReviewedProposal)> {
     ))
 }
 
+pub(super) fn goal_proposal_review(request: &Value) -> Option<(Uuid, i64)> {
+    if request["kind"] != "proposal" || request["target"]["kind"] != "goal" {
+        return None;
+    }
+    Some((
+        Uuid::parse_str(request["id"].as_str()?).ok()?,
+        request["target"]["version"].as_i64()?,
+    ))
+}
+
+fn goal_approval_mark(request: Uuid, version: i64) -> String {
+    const APPROVAL_MARK_HEX_DIGITS: usize = 24;
+    sha256_hex(&format!("{request}:{version}"))
+        .chars()
+        .take(APPROVAL_MARK_HEX_DIGITS)
+        .collect()
+}
+
+pub(super) fn remember_goal_after_output(
+    mut outcome: Outcome,
+    session: &Session,
+    request: Uuid,
+    version: i64,
+) -> Outcome {
+    outcome.ending = Some(AfterOutput::RememberGoalProposal(Box::new(
+        GoalProposalReviewDelivery::builder()
+            .session(session.clone())
+            .request(request)
+            .version(version)
+            .build(),
+    )));
+    outcome
+}
+
 fn reviewed_outcome(session: &Session, mut current: Value) -> Outcome {
+    if let Some((request, version)) = goal_proposal_review(&current) {
+        if current["decisions"]
+            .as_array()
+            .is_some_and(|decisions| decisions.iter().any(|d| d["operation"] == "approve_goal"))
+        {
+            current[APPROVAL_VERSION] = json!(goal_approval_mark(request, version));
+        }
+        return remember_goal_after_output(request_outcome(current), session, request, version);
+    }
     let Some((request, proposal)) = proposal_review(&current) else {
         return request_outcome(current);
     };
@@ -1636,11 +1698,6 @@ async fn approve(
     if changes.has_edits() {
         return approve_with_edits((&place, &key), current, review, changes, (no_wait, mode)).await;
     }
-    if let Some(preview) =
-        verify_proposal_read(place.session(), &current, &key, review, mode).await?
-    {
-        return Ok(preview);
-    }
     if current["target"]["kind"] == "goal" && current["kind"] == "proposal" {
         let goal = current["target"]["id"]
             .as_str()
@@ -1648,19 +1705,26 @@ async fn approve(
         let RequestPlace::Space(space) = place else {
             return Err(Failure::local(CLI_USAGE, "The goal has no space."));
         };
+        if review.1.is_some() {
+            return Err(Failure::Usage(
+                "--hash applies to a single Knowledge proposal.".into(),
+            ));
+        }
         return goals::decide_proposal(
             (&space, goal),
-            current["id"].as_str(),
+            (current["id"].as_str(), review.0),
+            ("approve", current["target"]["version"].as_i64(), None, None),
             (
-                "approve",
-                current["target"]["version"].as_i64(),
-                None,
-                None,
-                no_wait,
+                goals::edit_body(&space, edit, matches).await?,
+                (mode, no_wait),
             ),
-            goals::edit_body(&space, edit, matches).await?,
         )
         .await;
+    }
+    if let Some(preview) =
+        verify_proposal_read(place.session(), &current, &key, review, ("approve", mode)).await?
+    {
+        return Ok(preview);
     }
     if is_agent_join(&current) {
         return approve_agent_join(place.session(), current, no_wait).await;
@@ -1684,7 +1748,8 @@ async fn approve_with_edits(
         .await?
         .is_some();
     if !possible_retry
-        && let Some(preview) = verify_proposal_read(session, &current, key, review, wait.1).await?
+        && let Some(preview) =
+            verify_proposal_read(session, &current, key, review, ("approve", wait.1)).await?
     {
         return Ok(preview);
     }
@@ -1702,7 +1767,8 @@ async fn approve_with_edits(
         None => {
             if possible_retry
                 && let Some(preview) =
-                    verify_proposal_read(session, &current, key, review, wait.1).await?
+                    verify_proposal_read(session, &current, key, review, ("approve", wait.1))
+                        .await?
             {
                 return Ok(preview);
             }
@@ -1754,22 +1820,31 @@ async fn approval_outcome(
     Ok(Outcome::sentence(body, text))
 }
 
-async fn verify_proposal_read(
+pub(super) async fn verify_proposal_read(
     session: &Session,
     current: &Value,
     key: &str,
     (version, hash): (Option<&str>, Option<&str>),
-    mode: OutputMode,
+    (action, mode): (&str, OutputMode),
 ) -> Result<Option<Outcome>> {
+    if goal_proposal_review(current).is_some() {
+        return verify_goal_proposal_read(session, current, version, (action, mode)).await;
+    }
     let Some(child) = single_proposal(current) else {
-        return if version.is_none() && hash.is_none() {
-            Ok(None)
-        } else {
-            Err(Failure::Usage(
+        if version.is_some() || hash.is_some() {
+            return Err(Failure::Usage(
                 "--version and --hash apply to a single Knowledge proposal.".into(),
-            ))
-        };
+            ));
+        }
+        return Ok(None);
     };
+    if action == "decline"
+        && (session.store.agent.is_some()
+            || current["status"] != "pending"
+            || child["status"] != "pending")
+    {
+        return Ok(None);
+    }
     let (request, proposal) = proposal_review(current).ok_or_else(invalid_response)?;
     let seen = session
         .store
@@ -1781,15 +1856,14 @@ async fn verify_proposal_read(
         })?;
     let mark = proposal.mark(request);
     let seen_here = seen.as_ref() == Some(&proposal);
-    let verified = match (version, hash) {
+    if match (version, hash) {
         (Some(version), _) => version == mark,
         (_, Some(hash)) => hash == proposal.hash && (seen_here || Uuid::parse_str(key).is_ok()),
         _ => seen_here,
-    };
-    if verified {
+    } {
         return Ok(None);
     }
-    if !can_approve(current, child) {
+    if action == "approve" && !can_approve(current, child) {
         return unavailable_proposal_approval(current, child).map(Some);
     }
     let detail = if hash == Some(proposal.hash.as_str()) && !seen_here {
@@ -1798,7 +1872,8 @@ async fn verify_proposal_read(
         "This proposal changed since you read it. Review the current proposal, then run approve again."
     } else {
         "Review this proposal, then run approve again."
-    };
+    }
+    .replace("run approve again", &format!("run {action} again"));
     let mut preview = current.clone();
     preview[APPROVAL_VERSION] = json!(mark);
     if matches!(mode, OutputMode::Human) {
@@ -1806,10 +1881,58 @@ async fn verify_proposal_read(
     }
     output::failure(
         mode,
-        &Failure::local(CLI_USAGE, detail).local_with_preview(preview),
+        &Failure::local(CLI_USAGE, &detail).local_with_preview(preview),
     )?;
     // The refusal has reached the caller, so a save failure can't replace it.
     let _ = session.remember_proposal(request, proposal).await;
+    Ok(Some(Outcome::streamed_with_code(USAGE_EXIT)))
+}
+
+async fn verify_goal_proposal_read(
+    session: &Session,
+    current: &Value,
+    mark: Option<&str>,
+    (action, mode): (&str, OutputMode),
+) -> Result<Option<Outcome>> {
+    if session.store.agent.is_some() || current["status"] != "pending" {
+        return Ok(None);
+    }
+    let (request, version) = goal_proposal_review(current).ok_or_else(invalid_response)?;
+    let seen = session
+        .store
+        .with_state(session.sign_in.id, StateAccess::ReadOnly, |state| {
+            Ok((
+                false,
+                state.and_then(|s| s.reviewed_goal_proposals.get(&request).copied()),
+            ))
+        })?;
+    if mark.map_or(seen == Some(version), |mark| {
+        mark == goal_approval_mark(request, version)
+    }) {
+        return Ok(None);
+    }
+    let detail = if mark.is_some() || seen.is_some() {
+        format!(
+            "This proposal changed since you read it. Review the current proposal, then run {action} again."
+        )
+    } else {
+        format!("Review this proposal, then run {action} again.")
+    };
+    let mut preview = current.clone();
+    if current["decisions"]
+        .as_array()
+        .is_some_and(|decisions| decisions.iter().any(|d| d["operation"] == "approve_goal"))
+    {
+        preview[APPROVAL_VERSION] = json!(goal_approval_mark(request, version));
+    }
+    if matches!(mode, OutputMode::Human) {
+        output::success(mode, request_outcome(preview.clone()))?;
+    }
+    output::failure(
+        mode,
+        &Failure::local(CLI_USAGE, &detail).local_with_preview(preview),
+    )?;
+    let _ = session.remember_goal_proposal(request, version).await;
     Ok(Some(Outcome::streamed_with_code(USAGE_EXIT)))
 }
 
@@ -2173,11 +2296,40 @@ fn request_label(request: &Value) -> Option<&str> {
         .or_else(|| request["short_link"].as_str())
 }
 
-fn receipt_line(body: &Value, action: &str) -> String {
-    if let Some(say) = output::notice_say(body) {
-        return say.to_owned();
+pub(super) fn goal_approval_subject(request: &Value) -> String {
+    let key = display_value(&request["target"]["key"]);
+    let kind = if !request["words"]["proposals"][0]["base_version"].is_number() {
+        "new goal"
+    } else if request["words"]["proposals"][0]["goal"].is_object()
+        || (request["status"] == "resolved" && request["resolution"]["drops_goal"] != true)
+    {
+        "change of"
+    } else {
+        "drop of"
+    };
+    format!("{kind} {key}")
+}
+
+fn knowledge_approval_subject(proposal: &Value) -> String {
+    format!(
+        "Knowledge {} revision {}",
+        display_value(&proposal["target"]["key"]),
+        display_value(&proposal["revision"])
+    )
+}
+
+fn approval_receipt_subject(body: &Value) -> Option<String> {
+    if let Some((_, version)) = goal_proposal_review(body) {
+        return Some(format!(
+            "{} at version {version}",
+            goal_approval_subject(body)
+        ));
     }
-    let verb = match body["resolution"]["decision"].as_str() {
+    single_proposal(body).map(knowledge_approval_subject)
+}
+
+fn receipt_verb(body: &Value, action: &str) -> &'static str {
+    match body["resolution"]["decision"].as_str() {
         Some("approve_goal" | "ok_agent") => "approved",
         Some("confirm_goal") => "confirmed",
         Some("not_yet_goal") => "answered not yet",
@@ -2194,9 +2346,21 @@ fn receipt_line(body: &Value, action: &str) -> String {
             "approve" => "approved",
             _ => "declined",
         },
-    };
+    }
+}
+
+fn receipt_line(body: &Value, action: &str) -> String {
+    if let Some(say) = output::notice_say(body) {
+        return say.to_owned();
+    }
+    let verb = receipt_verb(body, action);
     let named = request_label(body).or_else(|| body["id"].as_str());
     let mut line = format!("{} {verb}", named.unwrap_or("the request"));
+    if verb == "approved"
+        && let Some(subject) = approval_receipt_subject(body)
+    {
+        line.push_str(&format!(" · {subject}"));
+    }
     let resolution = &body["resolution"];
     let (by, at, channel, reason) = if resolution.is_object() {
         (
@@ -2243,6 +2407,9 @@ fn change_receipt(body: &Value, change: &Value) -> String {
     };
     let named = request_label(body).or_else(|| body["id"].as_str());
     let mut line = format!("{} {verb}", named.unwrap_or("the request"));
+    if verb == "approved" {
+        line.push_str(&format!(" · {}", knowledge_approval_subject(change)));
+    }
     if let (Some(by), Some(at)) = (change["decided_by"].as_str(), change["decided_at"].as_str())
         && let Some(time) = utc_clock(at)
     {

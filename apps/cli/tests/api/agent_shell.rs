@@ -665,6 +665,14 @@ async fn agent_shell_refuses_person_only_command() {
             server.username, server.url
         )
     );
+    let refused = run_shell(&server, &env, &["inbox", "list", "--json"]).await;
+    assert_eq!(
+        assert_json_error(&refused, 1, "caller.person_only")["detail"],
+        format!(
+            "lorebay inbox runs only as a person. Ask {} to run it from their own CLI sign-in.",
+            server.username
+        )
+    );
     let before = body(&server.run(&["profile", "show", "--json"]).await);
     for args in [
         &["profile", "show", "--json"][..],

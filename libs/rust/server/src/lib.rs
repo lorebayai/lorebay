@@ -36,6 +36,7 @@ mod data_directory;
 mod delivery;
 mod digest_sections;
 mod discovery;
+mod email_test;
 #[expect(
     clippy::arbitrary_source_item_ordering,
     reason = "sea-orm-cli emits columns in database order"

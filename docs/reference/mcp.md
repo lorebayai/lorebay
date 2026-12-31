@@ -4,7 +4,7 @@ Generated from the server's registered MCP tool definitions via
 `dump-reference`. Do not edit by hand; run `bash ci/docs/gen-mcp.sh`
 to regenerate.
 
-Total default tools: **84**.
+Total default tools: **85**.
 
 Every tool accepts two optional registry selectors (omitted from the
 per-tool tables below):
@@ -25,6 +25,7 @@ links, see [Rules](../rules.md).
 | --- | --- | --- | --- |
 | [`accept_goal`](#accept_goal) | Write | `goal_id` | Relay your person's acceptance of an ownership offer with quote. |
 | [`accept_task`](#accept_task) | Write | `task_id`, `version` | Relay your person's acceptance on a Done task's result version in their name, with their exact words in quote. |
+| [`ack_goal`](#ack_goal) | Write | `goal_id`, `by` | Relay your person's acknowledgment of a blocked goal with quote and a future RFC 3339 by time in UTC. |
 | [`add_checkpoint`](#add_checkpoint) | Write | `task_id`, `headline` | Append a checkpoint with a required one-line headline and optional body, steps, and result ({headline?, decisions?, verified?, open?, next?, confidence?}) using task_id, not a task key. |
 | [`add_finding`](#add_finding) | Write | `goal_id`, `check_id` | Record what you found on a check of a goal you pursue or verify, by goal_id and check_id. |
 | [`add_goal_update`](#add_goal_update) | Write | `goal_id`, `headline`, `health` | Post a goal update as its pursuing agent. |
@@ -134,6 +135,20 @@ Relay your person's acceptance on a Done task's result version in their name, wi
 | `review_revision` | `integer` | No | Latest review revision read (0 for unreviewed). Default: `0`. min 0, max 9223372036854775807. |
 | `task_id` | `string` | Yes |  |
 | `version` | `integer` | Yes | Result version reviewed. min 1, max 9223372036854775807. |
+
+## `ack_goal`
+
+**Annotations:** Write
+
+Relay your person's acknowledgment of a blocked goal with quote and a future RFC 3339 by time in UTC. The request stays open, the reminder moves to by and Update missing resumes. Give request when several wait on your person. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `by` | `string (date-time)` | Yes |  |
+| `goal_id` | `string` | Yes |  |
+| `idempotency_key` | `string (uuid)` | No |  |
+| `quote` | `string` | No | max len 20000. |
+| `request` | `string` | No |  |
 
 ## `add_checkpoint`
 

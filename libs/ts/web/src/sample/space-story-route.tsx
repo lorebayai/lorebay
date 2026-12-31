@@ -4521,12 +4521,9 @@ function SpaceStoryRouteBody({
       const catalogue = session.catalog
         ? Object.values(session.catalog.versions).map(({ record }) => record)
         : fileRecords;
-      const isCatalogueFile =
-        attached &&
-        addressedPath &&
-        catalogue.some(
-          ({ filename, task }) => fileHref(filename, task) === canonicalPath,
-        );
+      const listed = catalogue.some(
+        ({ filename, task }) => fileHref(filename, task) === canonicalPath,
+      );
       const registeredLink = addressedPath
         ? session.fileSession.links[
             storyLinkHref(
@@ -4535,41 +4532,66 @@ function SpaceStoryRouteBody({
             )
           ]
         : undefined;
-      view =
-        registeredLink || (attached && !isCatalogueFile) ? (
-          <FileDetail
-            key={href}
-            state={noticeState}
-            recordHref={registeredLink ? undefined : canonicalAddress}
-            records={attached ? [attached] : undefined}
-            recordLink={registeredLink}
-            linkId={addressedPath}
-            fileSession={session.fileSession}
-            memberSession={scopeMembers}
-            phone={phone}
-            origin={
-              searchVisit
-                ? undefined
-                : { label: "Back to previous page", onBack }
-            }
-            context={{
-              authority: reader,
-              entryAttachment: attached?.attached,
-              readOnly: !writable,
-              onRetry: () => undefined,
-            }}
-          />
-        ) : (
-          <Files
-            key={href}
-            phone={phone}
-            state={noticeState === "offline" ? "search-failed" : "grid"}
-            initialTask={
-              new URL(href, "http://sample.invalid").searchParams.get("task") ??
-              undefined
-            }
-          />
-        );
+      const record =
+        attached ??
+        fileFixtures("default").find(({ href }) => href === canonicalPath);
+      const detail = (panel?: { navigate: (href: string) => void }) => (
+        <FileDetail
+          key={href}
+          state={noticeState}
+          recordHref={registeredLink ? undefined : canonicalAddress}
+          records={record ? [record] : undefined}
+          recordLink={registeredLink}
+          linkId={addressedPath}
+          fileSession={session.fileSession}
+          memberSession={scopeMembers}
+          phone={phone}
+          panel={panel}
+          onBack={registeredLink || (attached && !listed) ? undefined : onBack}
+          origin={
+            panel || searchVisit
+              ? undefined
+              : { label: "Back to previous page", onBack }
+          }
+          context={{
+            authority: reader,
+            entryAttachment: attached?.attached,
+            readOnly: !writable,
+            onRetry: () => undefined,
+          }}
+        />
+      );
+      const files = (opened?: { content: ReactNode; onClose: () => void }) => (
+        <Files
+          key={href}
+          phone={phone}
+          state={noticeState === "offline" ? "search-failed" : "grid"}
+          initialTask={
+            new URL(href, "http://sample.invalid").searchParams.get("task") ??
+            undefined
+          }
+          opened={opened}
+        />
+      );
+      if (registeredLink || (attached && !listed)) view = detail();
+      else if (addressedPath && (record || !listed)) {
+        view =
+          restrictedTo && !restrictedTo.includes("files")
+            ? detail()
+            : files({
+                content: detail({ navigate }),
+                onClose: record
+                  ? () => {
+                      navigate(
+                        routePath("files", {
+                          namespace: world.org.slug,
+                          space: "crew",
+                        }),
+                      );
+                    }
+                  : onBack,
+              });
+      } else view = files();
     } else if (
       section === "tasks" &&
       subview === "live" &&

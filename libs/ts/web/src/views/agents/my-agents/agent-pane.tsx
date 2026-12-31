@@ -34,7 +34,7 @@ type PaneProps = {
   /** On a computer, a dialog where the page has no column for the pane. */
   overlay?: boolean;
   variant?: "record" | "request" | "join" | "connect";
-  /** Omits the header bar for compact receipts that carry their own heading. */
+  /** A dialog or sheet then has no title of its own: the children render a `DialogTitle`. */
   hideHeader?: boolean;
   /** Drives the dialog; the desktop pane ignores it. */
   open?: boolean;
@@ -92,9 +92,7 @@ function DialogPane({
         initialFocus={overlay && !phone ? undefined : "content"}
         finalFocus={focusReturn && (() => returnTarget(focusReturn))}
       >
-        {hideHeader ? (
-          <DialogTitle className={styles.srOnly}>{title}</DialogTitle>
-        ) : full ? (
+        {hideHeader ? null : full ? (
           <>
             <div className={styles.phoneHead}>
               <Button

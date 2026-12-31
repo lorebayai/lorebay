@@ -64,7 +64,7 @@ async fn create(
     let body = Http::for_session(&session)?
         .authorized_input(&session, (Method::POST, &path), Some(&input), Some(name))
         .await?;
-    let human = match body["secret"].as_str() {
+    let mut human = match body["secret"].as_str() {
         Some(secret) => format!(
             "{secret}\nLOREBAY_TOKEN={secret}\nLOREBAY_SERVER={}",
             session.sign_in.bases.api
@@ -73,6 +73,10 @@ async fn create(
             format!("Token {name} already exists. Its secret is shown only when it is created.")
         }
     };
+    if body["outcome"] == "waiting" {
+        let reason = required_text(&body, "reason")?;
+        human.push_str(&format!("\nToken {name} {reason}."));
+    }
     Ok(Outcome::text(body, human))
 }
 

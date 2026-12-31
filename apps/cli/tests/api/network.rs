@@ -386,13 +386,14 @@ pub(super) const LOSE_PERSON_REMOVE: u8 = 74;
 pub(super) const LOSE_TASK_NOT_ME: u8 = 75;
 pub(super) const DROP_TASK_NOT_ME: u8 = 76;
 const LOSE_PROPOSAL_APPROVAL: u8 = 77;
+const LOSE_GOAL_APPROVAL: u8 = 86;
 pub(super) const FILE_DELETE_WITHOUT_PREVIEW: u8 = 80;
 pub(super) const LOSE_FILE_TRIM: u8 = 83;
 pub(super) const REFUSE_ENCODED_SLASH: u8 = 85;
-const HOLD_AGENTS_50S: u8 = 86;
-const STREAM_CHUNKS: u8 = 87;
-const LOSE_COMMENT_ADD: u8 = 88;
-const WRITE_IN_PROGRESS_5S: u8 = 89;
+const HOLD_AGENTS_50S: u8 = 87;
+const STREAM_CHUNKS: u8 = 88;
+const LOSE_COMMENT_ADD: u8 = 89;
+const WRITE_IN_PROGRESS_5S: u8 = 90;
 
 #[derive(Debug, Default)]
 struct DiscoveryOverride {
@@ -685,7 +686,10 @@ fn lose_write_reply(state: &ProxyState, headers: &str) -> bool {
                 || (path.contains("/comments ") && take_fault(&state.fault, LOSE_COMMENT_ADD))
                 || (path.contains("/knowledge/proposals/")
                     && path.contains("/approve ")
-                    && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL))))
+                    && take_fault(&state.fault, LOSE_PROPOSAL_APPROVAL))
+                || (path.contains("/goals/")
+                    && path.contains("/approve ")
+                    && take_fault(&state.fault, LOSE_GOAL_APPROVAL))))
         || (is_task_not_me_write(headers) && take_fault(&state.fault, LOSE_TASK_NOT_ME))
 }
 
@@ -1416,6 +1420,7 @@ async fn assert_missing_surfaces(proxy: &Proxy, space: &str, full: &str) {
         vec!["namespace", "show", "team"],
         vec!["file", "list", "--space", space],
         vec!["request", "list"],
+        vec!["inbox", "list"],
     ] {
         let output = proxy.server.run(&output_args("json", &args)).await;
         assert_eq!(output.status.code(), Some(7));
@@ -1457,6 +1462,7 @@ async fn assert_missing_surface_help(proxy: &Proxy) {
         "Read and manage a space's tasks",
         "List an org's people and change a name or role",
         "Read and change your profile",
+        "Read your Inbox in the namespace the CLI acts in",
     ] {
         assert!(!text.contains(description), "{text}");
     }
@@ -1509,6 +1515,40 @@ async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
     let entry = show_entry(server, &space, "guide.md").await;
     assert_eq!(entry["content"], "Final draft");
     assert_eq!(entry["version"], 1);
+}
+
+#[tokio::test]
+async fn goal_approve_replays_the_reviewed_request_after_a_lost_reply() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let server = &proxy.server;
+    let space = create(server, "Goal replay").await;
+    assert_success(&super::goals::set(server, &space, &["--check", "Ready"]).await);
+    let goal = super::goals::propose_goal_change(
+        server,
+        &space,
+        "goal-replay",
+        &["--title", "Small launch", "--rationale", "Focus"],
+    )
+    .await;
+    let key = goal["waiting"][0]["request"]["key"].as_str().unwrap();
+    assert_success(
+        &server
+            .run(&["request", "show", key, "--space", &space])
+            .await,
+    );
+    let command = ["goal", "approve", "G-1", "--space", &space, "--json"];
+    proxy.fault.store(LOSE_GOAL_APPROVAL, Ordering::SeqCst);
+    assert_eq!(server.run(&command).await.status.code(), Some(8));
+    let replay = server.run(&command).await;
+    assert_success(&replay);
+    assert_eq!(body(&replay)["terms"]["version"], 2);
+    let current = server
+        .run(&["goal", "show", "G-1", "--space", &space, "--json"])
+        .await;
+    assert_success(&current);
+    assert_eq!(body(&current)["terms"]["version"], 2);
+    assert_eq!(body(&current)["title"], "Small launch");
 }
 
 #[expect(

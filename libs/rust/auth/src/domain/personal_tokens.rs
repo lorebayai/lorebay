@@ -1,13 +1,17 @@
+use std::time::Duration;
+
 use lorebay_core::{
-    CallTarget, Caller, CallerError, FreshAction, FreshAsk, FreshNeed, RecordRef, Refs,
-    SpaceAccessError, SpaceError, SpaceRole, TenantError, TokenGrant, TokenIdentity, Write,
-    WriteOperation, check_personal_token_space,
+    ActorChannel, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerError,
+    FreshAction, FreshAsk, FreshNeed, HeldJoin, RecordRef, Refs, SpaceAccessError, SpaceError,
+    SpaceRole, TenantError, TokenGrant, TokenIdentity, TokenRequestState, Write, WriteOperation,
+    check_personal_token_space, hold_personal_token, token_requests_in,
 };
+use lorebay_database::begin_read;
 use lorebay_http::{
     Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, RecordedOutcome,
     RouteCall, claim_write,
 };
-use lorebay_types::{Secret, sha256_hex, unix_millis};
+use lorebay_types::{Secret, Surface, sha256_hex, unix_millis};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DbErr, Set, SqlErr};
 use serde::{Deserialize, Serialize};
@@ -17,9 +21,13 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use crate::caller_resolver::{VerifierParts, map_verification_refusal};
-use crate::token_verifier::Verified;
+use crate::token_verifier::{PERSONAL_TOKEN_METHOD, Verified};
 
-use super::access::{AccessError, active_linked_person, lock_account_link, reads_only};
+use super::access::{
+    AccessError, active_linked_person, linked_caller_person, lock_account_link, reads_only,
+    save_use, tenant_kind,
+};
+use super::account_deletion::refuse_inactive_account;
 use super::caller::VerifiedCaller;
 use super::named_agents::build_keyed_write;
 use super::person_sign_in::new_refresh_token;
@@ -57,6 +65,8 @@ pub(crate) enum PersonalTokenError {
     Caller(#[from] CallerError),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("The requested token life exceeds the server's longest token life.")]
+    ExpiryTooLong,
     #[error(transparent)]
     Idempotency(#[from] IdempotencyError),
     #[error(transparent)]
@@ -127,9 +137,18 @@ async fn create_in(
     (input, keyed): (&NewToken, &KeyedWrite),
 ) -> Result<CreatedToken, PersonalTokenError> {
     let claim = claim_write(write.transaction(), keyed).await?;
-    write
-        .begin_operation(caller, WriteOperation::CreateToken, CallTarget::None)
-        .await??;
+    let held = match write.begin_token_creation(caller).await? {
+        Allowance::Allowed => None,
+        Allowance::Hold(held) => Some(held),
+        Allowance::Refused(refusal) => return Err(CallerError::Refused(refusal).into()),
+        Allowance::TokenHeld(reason) => {
+            return Err(CallerError::TokenHeld {
+                name: Some(input.name.clone()),
+                reason,
+            }
+            .into());
+        }
+    };
     let (owner, read_only) = lock_owner(write, caller).await?;
     if let Claim::Recorded(outcome) = &claim {
         let id = *outcome.result_ids.first().ok_or(TenantError::NotFound)?;
@@ -143,7 +162,14 @@ async fn create_in(
         write.finish_without_record();
         return Ok(CreatedToken { row, secret: None });
     }
-    let created = create_new(state, write, caller, (input, keyed), (owner, read_only)).await?;
+    let created = create_new(
+        state,
+        write,
+        caller,
+        (input, keyed),
+        (owner, read_only, held.as_ref()),
+    )
+    .await?;
     let row = &created.row;
     let Claim::Fresh(claim) = claim else {
         return Err(anyhow::anyhow!("Missing token write claim").into());
@@ -152,7 +178,7 @@ async fn create_in(
         .record(
             write.transaction(),
             &RecordedOutcome {
-                status: 201,
+                status: if row.request_id.is_some() { 202 } else { 201 },
                 result_ids: vec![row.id],
                 erasure_entry_id: None,
             },
@@ -289,16 +315,18 @@ fn default_expiry() -> String {
     "30d".into()
 }
 
+pub(crate) fn verification_call(caller: &Caller) -> CallContext<'_> {
+    CallContext::builder()
+        .caller(caller)
+        .operation(CallOperation::Read("verify_personal_token"))
+        .target(CallTarget::None)
+        .build()
+}
+
 pub(crate) async fn verify(
     parts: &VerifierParts,
     bearer: &Secret<String>,
 ) -> anyhow::Result<Option<Verified>> {
-    use super::access::linked_person;
-    use super::access::save_use;
-    use super::account_deletion::refuse_inactive_account;
-    use crate::token_verifier::PERSONAL_TOKEN_METHOD;
-    use lorebay_database::begin_read;
-    use lorebay_types::Surface;
     if !parts.released.contains(Surface("tokens")) {
         return Err(CallerError::TokensOff.into());
     }
@@ -315,14 +343,10 @@ pub(crate) async fn verify(
         return map_verification_refusal(error);
     }
     require_live(&row, unix_millis(parts.clock.now())?)?;
-    let person = match linked_person(&tx, row.account_id, &row.tenant_id.to_string()).await {
-        Ok(person) => person,
-        Err(error) => return map_verification_refusal(error),
-    };
-    if person.is_none_or(|person| person.id != row.person_id.to_string()) {
+    require_approved(&tx, &row).await?;
+    let Some(token) = checked_identity(parts, &tx, &row).await? else {
         return Ok(None);
-    }
-    let token = identity(&row)?;
+    };
     tx.commit().await?;
     let now = unix_millis(parts.clock.now())?;
     if parts
@@ -353,6 +377,62 @@ pub(crate) async fn verify(
     ))
 }
 
+async fn checked_identity(
+    parts: &VerifierParts,
+    tx: &sea_orm::DatabaseTransaction,
+    row: &Model,
+) -> anyhow::Result<Option<TokenIdentity>> {
+    let tenant = row.tenant_id.to_string();
+    let kind = tenant_kind(tx, &tenant).await?;
+    let person = match linked_caller_person(tx, row.account_id, &tenant, kind).await {
+        Ok(person) => person,
+        Err(error) => return map_verification_refusal(error),
+    };
+    let Some((person, role)) = person.filter(|(person, _)| person.id == row.person_id.to_string())
+    else {
+        return Ok(None);
+    };
+    let token = identity(row)?;
+    let caller = Caller::builder()
+        .token(Some(token.clone()))
+        .account_id(Some(row.account_id.to_string()))
+        .person_id(person.id)
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_id(tenant)
+        .tenant_kind(kind)
+        .org_role(role)
+        .channel(Some(ActorChannel::WebApi))
+        .build();
+    let call = verification_call(&caller);
+    if let Allowance::TokenHeld(reason) = parts.caller_policy.allow(tx, &call).await? {
+        return Err(CallerError::TokenHeld {
+            name: Some(row.name.clone()),
+            reason,
+        }
+        .into());
+    }
+    Ok(Some(token))
+}
+
+async fn require_approved(tx: &sea_orm::DatabaseTransaction, row: &Model) -> anyhow::Result<()> {
+    if let Some(id) = row.request_id {
+        let requests = token_requests_in(tx, &row.tenant_id.to_string(), &[id]).await?;
+        match requests.get(&id) {
+            Some(TokenRequestState::Waiting(whom)) => {
+                return Err(CallerError::TokenWaiting {
+                    name: row.name.clone(),
+                    whom: whom.clone(),
+                }
+                .into());
+            }
+            Some(TokenRequestState::Approved) => {}
+            _ => anyhow::bail!("Token approval is missing or ended without stopping its token"),
+        }
+    }
+    Ok(())
+}
+
 async fn lock_owner(
     write: &Write<'_>,
     caller: &Caller,
@@ -379,9 +459,20 @@ async fn create_new(
     write: &mut Write<'_>,
     caller: &Caller,
     (input, keyed): (&NewToken, &KeyedWrite),
-    (owner, read_only): ((Uuid, Uuid), bool),
+    (owner, read_only, held): ((Uuid, Uuid), bool, Option<&HeldJoin>),
 ) -> Result<CreatedToken, PersonalTokenError> {
     let days = validate(input, state.settings.token_name_length)?;
+    let life =
+        Duration::from_secs(u64::try_from(days * DAY_MILLIS / 1000).map_err(anyhow::Error::from)?);
+    if state
+        .library
+        .caller_policy()
+        .longest_token_life(write.transaction(), caller)
+        .await?
+        .is_some_and(|max| life > max)
+    {
+        return Err(PersonalTokenError::ExpiryTooLong);
+    }
     if input.can == TokenGrant::ReadWrite && read_only {
         return Err(PersonalTokenError::ViewerReadOnly);
     }
@@ -395,6 +486,65 @@ async fn create_new(
         }
         None => None,
     };
+    require_fresh_token(state, write, caller, (input, keyed)).await?;
+    let now = stored_time(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)?;
+    let repo = PersonalTokenRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let removed = repo.remove_expired_name(owner, &input.name, now).await?;
+    if repo.by_name(owner, &input.name).await?.is_some() {
+        return Err(PersonalTokenError::NameTaken);
+    }
+    let secret = Secret::from(format!("lbt_{}.{}", owner.1, new_refresh_token()?.expose()));
+    let model = token_model(caller, owner, input, (now, days, space), &secret)?;
+    let row = persist_new_token(write, caller, model, (input, space, held, removed)).await?;
+    Ok(CreatedToken {
+        row,
+        secret: Some(secret),
+    })
+}
+
+async fn persist_new_token(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut model: ActiveModel,
+    (input, space, held, removed): (&NewToken, Option<Uuid>, Option<&HeldJoin>, Option<Model>),
+) -> Result<Model, PersonalTokenError> {
+    if let Some(held) = held {
+        let token = TokenIdentity::builder()
+            .id(model.id.as_ref().to_string())
+            .name(input.name.clone())
+            .space(space)
+            .can(input.can)
+            .build();
+        let request = hold_personal_token(write, caller, &token, held).await?;
+        model.request_id = Set(Some(request));
+        model.reason_code = Set(Some(held.code.into()));
+        model.reason_name = Set(Some(held.line.english()));
+    }
+    let row = PersonalTokenRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .insert(model)
+        .await
+        .map_err(token_insert_error)?;
+    if let Some(removed) = removed {
+        record(
+            write,
+            caller,
+            WriteOperation::DeleteExpiredSignIns,
+            &removed,
+        );
+    }
+    Ok(row)
+}
+
+async fn require_fresh_token(
+    state: &AuthState,
+    write: &Write<'_>,
+    caller: &Caller,
+    (input, keyed): (&NewToken, &KeyedWrite),
+) -> Result<(), PersonalTokenError> {
     state
         .library
         .require_fresh_sign_in(
@@ -414,29 +564,7 @@ async fn create_new(
             Ok(e) => PersonalTokenError::Caller(e),
             Err(e) => e.into(),
         })?;
-    let now = stored_time(unix_millis(state.clock.now()).map_err(anyhow::Error::from)?)?;
-    let repo = PersonalTokenRepository::builder()
-        .connection(write.transaction())
-        .build();
-    let removed = repo.remove_expired_name(owner, &input.name, now).await?;
-    if repo.by_name(owner, &input.name).await?.is_some() {
-        return Err(PersonalTokenError::NameTaken);
-    }
-    let secret = Secret::from(format!("lbt_{}.{}", owner.1, new_refresh_token()?.expose()));
-    let model = token_model(caller, owner, input, (now, days, space), &secret)?;
-    let row = repo.insert(model).await.map_err(token_insert_error)?;
-    if let Some(removed) = removed {
-        record(
-            write,
-            caller,
-            WriteOperation::DeleteExpiredSignIns,
-            &removed,
-        );
-    }
-    Ok(CreatedToken {
-        row,
-        secret: Some(secret),
-    })
+    Ok(())
 }
 
 fn token_insert_error(error: DbErr) -> PersonalTokenError {
@@ -481,5 +609,6 @@ fn token_model(
         end_state: Set(None),
         reason_code: Set(None),
         reason_name: Set(None),
+        request_id: Set(None),
     })
 }
