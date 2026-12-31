@@ -261,18 +261,16 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
 
   const viewerText = "Keep replies short and warm.";
   await saveText(viewer.cli, space.slug, viewerText);
-  const viewerMember = cliRecord<{ person_id: string; name: string }>(
-    await owner.cli.run(
-      "member",
-      "change",
-      viewerPerson.username,
-      "--role",
-      "viewer",
-      "--space",
-      space.slug,
-      "--yes",
-    ),
-  );
+  const viewerMember = (await confirmCli(
+    owner,
+    "member",
+    "change",
+    viewerPerson.username,
+    "--role",
+    "viewer",
+    "--space",
+    space.slug,
+  )) as { person_id: string; name: string };
 
   const viewerContext = new PersonalContextPage(viewer.page, web);
   const contributorContext = new PersonalContextPage(contributor.page, web);

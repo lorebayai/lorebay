@@ -442,15 +442,7 @@ async fn viewer_cannot_make_a_writing_token_and_departure_stops_a_scoped_token()
     assert_problem(refused, StatusCode::FORBIDDEN, "token.viewer_read_only").await;
     let created = token(&server, &browser, json!({"name":"ops-bot","space":"team"})).await;
     let read_token = token(&server, &browser, json!({"name":"reader"})).await;
-    let response = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &namespace_path("/spaces/team/members/bob"),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    helpers::remove_space_member_confirmed(&server, &owner, "team", "bob").await;
     let bob = assert_stopped(&server, &created).await;
     let inbox = inbox::wait_for_inbox_update(
         &server,
@@ -740,15 +732,7 @@ async fn expired_token_stays_expired_without_notice_when_member_is_removed() {
     )
     .await;
     backdate_token(&server, &created).await;
-    let removed = request(
-        &server,
-        &owner,
-        Method::DELETE,
-        &namespace_path("/spaces/team/members/bob"),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(removed.status(), StatusCode::OK);
+    helpers::remove_space_member_confirmed(&server, &owner, "team", "bob").await;
     let refused = server
         .json(
             Method::GET,
@@ -1036,15 +1020,7 @@ async fn removed_sales_notice_code(server: &Server, browser: &Value) -> String {
     .await;
     assert_eq!(add.status(), StatusCode::CREATED);
     token(server, browser, json!({"name":"sales-bot","space":"sales"})).await;
-    let del = request(
-        server,
-        &bob,
-        Method::DELETE,
-        &namespace_path("/spaces/sales/members/alice"),
-        json!({"confirm":true}),
-    )
-    .await;
-    assert_eq!(del.status(), StatusCode::OK);
+    helpers::remove_space_member_confirmed(server, &bob, "sales", "alice").await;
     let bearer = browser["access_token"].as_str().unwrap();
     let inbox = inbox::wait_for_inbox_update(server, bearer, &namespace_path("/inbox"), |i| {
         i.to_string().contains("sales-bot")
