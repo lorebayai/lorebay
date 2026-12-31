@@ -489,6 +489,9 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await reader.evaluate(() => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
+  await expect(
+    reader.getByRole("button", { name: "Versions 3", exact: true }),
+  ).toBeVisible();
   const details = await openFileDetails(reader);
   await expect(details).toContainText(/Restored by .+ from v1/u);
   await reader.keyboard.press("Escape");
