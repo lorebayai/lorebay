@@ -487,6 +487,11 @@ button.quietRow {
   text-overflow: ellipsis;
 }
 
+.quietName:has(+ .quietSponsor) {
+  flex-shrink: 0;
+  max-inline-size: 50%;
+}
+
 .quietLine,
 .quietSponsor {
   min-inline-size: 0;
