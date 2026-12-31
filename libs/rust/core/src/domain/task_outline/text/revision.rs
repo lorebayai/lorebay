@@ -23,11 +23,14 @@ use crate::events::{
     Event, FILE_LINKED, FILE_RESTORED, FILE_UPLOADED, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED,
     KNOWLEDGE_DISMISSED, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, Position, REQUEST_CREATED,
     REQUEST_HANDED_OFF, REQUEST_PASSED_ON, REQUEST_REASSIGNED, REQUEST_RESOLVED, REQUEST_REVISED,
-    REQUEST_STALE, REQUEST_WITHDRAWN, TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED,
-    TASK_CLAIMED, TASK_PLANNED, TASK_STARTED, TASK_UNCLAIMED, has_uncommitted_space_event,
-    head_event, head_position, outline_event_by_id,
+    REQUEST_STALE, REQUEST_WITHDRAWN, SUGGESTION_ADDRESSED, SUGGESTION_DECLINED,
+    SUGGESTION_PICKED_UP, SUGGESTION_SENT, SUGGESTION_WITHDRAWN, TASK_CANCELED, TASK_CHANGED,
+    TASK_CHECKPOINT_ADDED, TASK_CLAIMED, TASK_PLANNED, TASK_STARTED, TASK_UNCLAIMED,
+    has_uncommitted_space_event, head_event, head_position, outline_event_by_id,
 };
-use crate::repository::{KnowledgeProposalRepository, TaskResultRepository};
+use crate::repository::{
+    KnowledgeProposalRepository, MemberSuggestionRepository, TaskResultRepository,
+};
 
 const TEXT_REVISION_VERSION: u8 = 1;
 const TOKEN_LEN: usize = 63;
@@ -46,6 +49,8 @@ pub(super) struct RebuiltChanges {
     pub restored_state: Option<TaskState>,
     /// The state, title, holder or draft of the task or of an existing child changed.
     pub task_changed: bool,
+    /// This task's state crossed the working/waiting boundary after the revision was issued.
+    pub task_waiting_changed: bool,
     /// An existing child recorded other work, which the live chapter's line for it shows.
     pub child_worked: bool,
 }
@@ -149,6 +154,7 @@ async fn analyze_events(
     revision: String,
     events: Vec<Event>,
 ) -> Result<RebuiltChanges, TaskError> {
+    check_suggestion_events(read, &events).await?;
     let knowledge = knowledge_events(&events, Some(KNOWLEDGE_OUT_OF_DATE.name));
     if !knowledge.is_empty()
         && has_knowledge_conflict(
@@ -184,6 +190,9 @@ async fn analyze_events(
             changed.insert(task_id);
         }
         if task_id == read.task.id {
+            if is_waiting_state_change(event) {
+                rebuilt.task_waiting_changed = true;
+            }
             let kind_id = if record.kind == "task" {
                 ("task", record.id)
             } else {
@@ -201,6 +210,42 @@ async fn analyze_events(
         .await?;
     finalize_batch_checks(read, &batch).await?;
     Ok(rebuilt)
+}
+
+async fn check_suggestion_events(
+    read: &OutlineRead<'_>,
+    events: &[Event],
+) -> Result<(), TaskError> {
+    let ids: Vec<Uuid> = events
+        .iter()
+        .filter_map(|event| {
+            let record = event.refs.record.as_ref()?;
+            (record.kind == "suggestion"
+                && [
+                    SUGGESTION_SENT.name,
+                    SUGGESTION_PICKED_UP.name,
+                    SUGGESTION_WITHDRAWN.name,
+                    SUGGESTION_ADDRESSED.name,
+                    SUGGESTION_DECLINED.name,
+                ]
+                .contains(&event.kind.as_str()))
+            .then_some(record.id)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rows = MemberSuggestionRepository::builder()
+        .connection(read.handle.transaction())
+        .build()
+        .by_ids(&ids)
+        .await?;
+    if rows.len() != ids.len() || rows.iter().any(|row| row.task_id == Some(read.task.id)) {
+        return Err(reset_revision());
+    }
+    Ok(())
 }
 
 async fn apply_child_and_draft_checks(
@@ -235,9 +280,12 @@ async fn apply_child_and_draft_checks(
 
 /// Whether the event changes a task's state, title, holder or draft.
 fn changes_task(event: &Event) -> bool {
+    is_waiting_state_change(event) || event.kind == TASK_CHANGED.name
+}
+
+fn is_waiting_state_change(event: &Event) -> bool {
     [
         TASK_CANCELED,
-        TASK_CHANGED,
         TASK_CLAIMED,
         TASK_FINISHED,
         TASK_RETURNED,

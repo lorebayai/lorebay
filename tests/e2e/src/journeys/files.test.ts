@@ -332,7 +332,6 @@ async function publishTwoVersions(agent: Agent, spaceId: string, name: string) {
 async function openVersions(page: Page) {
   const trigger = page.getByRole("button", {
     name: /^Versions\b/u,
-    expanded: false,
   });
   const versions = page.getByRole("region", { name: "Versions" });
   await expect(trigger.or(versions)).toBeVisible();
@@ -342,12 +341,24 @@ async function openVersions(page: Page) {
   return versions;
 }
 
+async function openFileDetails(page: Page) {
+  await page.getByRole("button", { name: "More file actions" }).click();
+  await page.getByRole("menuitem", { name: "Details" }).click();
+  return page.getByRole("dialog", { name: "Details" });
+}
+
 async function restoreAfterLosingReply(page: Page, address: URL) {
   const versions = await openVersions(page);
-  const restore = versions.getByRole("button", { name: "Restore v1…" });
+  const restore = versions.getByRole("button", {
+    name: "Use this version again, v1",
+  });
   await restore.click();
-  const dialog = page.getByRole("alertdialog", { name: "Restore file v1?" });
-  const confirm = dialog.getByRole("button", { name: "Restore version" });
+  const dialog = page.getByRole("alertdialog", {
+    name: "Use this version again?",
+  });
+  const confirm = dialog.getByRole("button", {
+    name: "Use this version again",
+  });
   await page.route(
     address.href,
     async (route) => {
@@ -381,8 +392,11 @@ async function restoreAfterLosingReply(page: Page, address: URL) {
     failRead.resolve(undefined);
   }
   await page.getByRole("button", { name: "Try again" }).click();
+  const details = await openFileDetails(page);
+  await expect(details).toContainText(/Restored by .+ from v1/u);
+  await page.keyboard.press("Escape");
+  await expect(details).toBeHidden();
   const reloaded = await openVersions(page);
-  await expect(reloaded).toContainText(/Restored by .+ from v1/u);
   await expect(reloaded.getByRole("link", { name: /^File v3/u })).toBeVisible();
   await expect(reloaded.getByRole("link", { name: /^File v4/u })).toHaveCount(
     0,
@@ -404,9 +418,9 @@ async function readPublishedComparison(reader: Page, address: URL) {
   const preview = reader.getByRole("region", { name: "File preview" });
   await expect(preview.getByText(/^- .*Draft.*count:.*12/u)).toBeVisible();
   await expect(preview.getByText(/^\+ .*Published.*count:.*9/u)).toBeVisible();
-  await expect(reader.getByRole("button", { name: /^Restore v/u })).toHaveCount(
-    0,
-  );
+  await expect(
+    reader.getByRole("button", { name: /^Use this version again/u }),
+  ).toHaveCount(0);
   await reader.reload();
   await expect(reader).toHaveURL(
     (url) => url.searchParams.get("compare") === "1..2",
@@ -414,9 +428,16 @@ async function readPublishedComparison(reader: Page, address: URL) {
   await expect(source).toBeVisible();
   const secondTab = await reader.context().newPage();
   await secondTab.goto(reader.url());
-  await expect(
-    secondTab.getByRole("combobox", { name: "To version" }),
-  ).toContainText("File v2");
+  const picker = secondTab.getByRole("button", { name: "Compare with" });
+  const toVersion = secondTab.getByRole("combobox", { name: "To version" });
+  await expect(picker.or(toVersion)).toBeVisible();
+  if (await picker.isVisible()) {
+    await expect(
+      secondTab.getByRole("button", { name: /^File v2\b.*To version/u }),
+    ).toBeVisible();
+    await picker.click();
+  }
+  await expect(toVersion).toContainText("File v2");
   await secondTab.close();
   await reader.goto(`${address.href}?compare=1..3`);
   await expect(
@@ -468,9 +489,13 @@ test("web/spaces/files: Restore an earlier version and compare as a member", asy
   await reader.evaluate(() => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
-  await expect(await openVersions(reader)).toContainText(
-    /Restored by .+ from v1/u,
-  );
+  await expect(
+    reader.getByRole("button", { name: "Versions 3", exact: true }),
+  ).toBeVisible();
+  const details = await openFileDetails(reader);
+  await expect(details).toContainText(/Restored by .+ from v1/u);
+  await reader.keyboard.press("Escape");
+  await expect(details).toBeHidden();
   await expect(
     reader.getByRole("combobox", { name: "To version" }),
   ).toHaveCount(0);

@@ -273,8 +273,25 @@ pub(crate) async fn resolve_leave_recipients(
         .as_deref()
         .map(|person| find_recipient(&eligible, person, "requests"))
         .transpose()?;
-    let goals = resolve_goal_targets(transaction, target, &recipients.goals, &eligible).await?;
+    let ownership = if target.account_id.to_string() == caller.person_id() {
+        GoalOwnership::SelfOwned
+    } else {
+        GoalOwnership::RemovedMember
+    };
+    let goals = resolve_goal_targets(
+        transaction,
+        target,
+        &recipients.goals,
+        (&eligible, ownership),
+    )
+    .await?;
     Ok(ResolvedRecipients { goals, requests })
+}
+
+#[derive(Clone, Copy)]
+enum GoalOwnership {
+    RemovedMember,
+    SelfOwned,
 }
 
 pub(super) struct EligibleRecipient {
@@ -383,7 +400,7 @@ async fn resolve_goal_targets(
     transaction: &DatabaseTransaction,
     target: &member::Model,
     raw: &BTreeMap<String, String>,
-    eligible: &[EligibleRecipient],
+    (eligible, ownership): (&[EligibleRecipient], GoalOwnership),
 ) -> Result<BTreeMap<Uuid, Uuid>, SpaceMemberError> {
     if raw.is_empty() {
         return Ok(BTreeMap::new());
@@ -395,7 +412,7 @@ async fn resolve_goal_targets(
         .await?;
     let mut resolved = BTreeMap::new();
     for (goal_ref, person_ref) in raw {
-        let goal = find_goal(&goals, goal_ref)?;
+        let goal = find_goal(&goals, goal_ref, ownership)?;
         let recipient = find_recipient(eligible, person_ref, "goals")?;
         if let Some(existing) = resolved.insert(goal.id, recipient)
             && existing != recipient
@@ -413,11 +430,17 @@ async fn resolve_goal_targets(
 fn find_goal<'a>(
     goals: &'a [space_goal::Model],
     reference: &str,
+    ownership: GoalOwnership,
 ) -> Result<&'a space_goal::Model, SpaceMemberError> {
     let invalid = || SpaceMemberError::InvalidInput {
         field: "goals",
         code: "invalid",
-        detail: message!(messages, "core-validation-failed-member-goal"),
+        detail: match ownership {
+            GoalOwnership::RemovedMember => {
+                message!(messages, "core-validation-failed-member-removal-goal")
+            }
+            GoalOwnership::SelfOwned => message!(messages, "core-validation-failed-member-goal"),
+        },
     };
     match Reference::parse(reference) {
         Reference::Id(id) => goals.iter().find(|goal| goal.id == id),

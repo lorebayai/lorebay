@@ -1,4 +1,4 @@
-use crate::TextSettings;
+use crate::{LibrarySettings, TextSettings};
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::fmt::Display;
@@ -856,6 +856,16 @@ pub(super) async fn space_record_destination(
     ))
 }
 
+pub(super) fn is_step_up_page_only(
+    settings: &LibrarySettings,
+    row: &space_person_request::Model,
+) -> bool {
+    row.operation
+        .as_deref()
+        .and_then(|name| settings.control_operations.get(name))
+        .is_some_and(|control| control.step_up_page_only())
+}
+
 /// The page where this request's person approves it; none where this server shows no such page.
 pub(super) async fn approval_page(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
@@ -864,6 +874,12 @@ pub(super) async fn approval_page(
 ) -> Result<Option<String>, PersonRequestError> {
     let settings = state.settings();
     let pages = settings.decision_pages;
+    if is_step_up_page_only(settings, row) {
+        return Ok(pages
+            .step_up
+            .then(|| request_short_link(settings, &row.link_token))
+            .flatten());
+    }
     let base = &settings.web_base;
     if let Some((space_id, number)) = row.space_id.zip(row.number)
         && pages.space
@@ -1346,8 +1362,13 @@ async fn check_approval_page(
     caller: &Caller,
     row: &space_person_request::Model,
 ) -> Result<(), PersonRequestError> {
-    let pages = write.state().settings().decision_pages;
-    let shown = pages.inbox || (row.space_id.is_some() && pages.space);
+    let settings = write.state().settings();
+    let pages = settings.decision_pages;
+    let shown = if is_step_up_page_only(settings, row) {
+        pages.step_up
+    } else {
+        pages.inbox || (row.space_id.is_some() && pages.space)
+    };
     let Some(recipient) = row.waits_on.filter(|_| row.kind == "approval" && !shown) else {
         return Ok(());
     };
@@ -1848,6 +1869,22 @@ pub(super) async fn next_identifiers(
     Ok((number, link_token))
 }
 
+pub(super) async fn lock_tenant_opening(
+    write: &Write<'_>,
+    caller: &Caller,
+    changes_people: bool,
+) -> Result<Caller, PersonRequestError> {
+    if changes_people {
+        lock_caller_for_people_change(write, caller).await
+    } else {
+        let locked = lock_caller(write, caller).await?;
+        lock_tenant_for_write(write.transaction(), &caller.tenant_id)
+            .await
+            .map_err(SpaceAccessError::from)?;
+        Ok(locked)
+    }
+}
+
 async fn opening_in_tenant(
     write: &Write<'_>,
     caller: &Caller,
@@ -1858,15 +1895,7 @@ async fn opening_in_tenant(
     if caller.is_agent() {
         caller.agent()?;
     }
-    let caller = &if kind.changes_people() {
-        lock_caller_for_people_change(write, caller).await?
-    } else {
-        let locked = lock_caller(write, caller).await?;
-        lock_tenant_for_write(write.transaction(), &caller.tenant_id)
-            .await
-            .map_err(SpaceAccessError::from)?;
-        locked
-    };
+    let caller = &lock_tenant_opening(write, caller, kind.changes_people()).await?;
     if task.is_some() {
         return Err(invalid(
             "task_id",

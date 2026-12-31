@@ -1,7 +1,7 @@
 {
   "number": 4,
   "name": "A proposal leaves work Working; a Question holds it Waiting",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

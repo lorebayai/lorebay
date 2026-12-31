@@ -356,3 +356,5 @@ export function DiffView({
     </div>
   );
 }
+
+export { ImageCompare, type ImageCompareProps } from "./image-compare";

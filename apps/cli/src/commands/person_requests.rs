@@ -1532,6 +1532,7 @@ enum Watched {
     Join,
     /// One change: its request stays open while another change in it is pending.
     Proposal(Uuid),
+    Request,
 }
 
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -1606,11 +1607,28 @@ async fn poll_approval_status(
         Watched::Join => join_poll(body),
         Watched::Goal => goal_poll(body),
         Watched::Proposal(proposal) => change_poll(body, proposal),
+        Watched::Request => request_poll(body),
     }?;
     Ok(match result {
         ApprovalPoll::Pending(_) => ApprovalPoll::Pending(Some(next_interval)),
         other => other,
     })
+}
+
+fn request_poll(body: Value) -> Result<ApprovalPoll> {
+    match body["status"].as_str() {
+        Some("pending") => Ok(ApprovalPoll::Pending(None)),
+        Some("resolved") => {
+            let text = receipt_line(&body, "approve");
+            Ok(ApprovalPoll::Done(Box::new(Outcome::sentence(body, text))))
+        }
+        Some("stale") => Err(Failure::local(
+            REQUEST_ALREADY_STALE,
+            "This request is already stale.",
+        )),
+        Some("withdrawn") => Err(withdrawn_while_waiting()),
+        _ => Err(invalid_response()),
+    }
 }
 
 fn goal_poll(body: Value) -> Result<ApprovalPoll> {
@@ -1729,9 +1747,27 @@ async fn approve(
     if is_agent_join(&current) {
         return approve_agent_join(place.session(), current, no_wait).await;
     }
+    let step_up_page_only = is_step_up_page_only(&current);
     let (target, body) =
         send_decision(store, (&place, &key), "approve", json!({}), Some(current)).await?;
-    approval_outcome(place.session(), target, body, (no_wait, mode)).await
+    approval_outcome(
+        place.session(),
+        target,
+        body,
+        (no_wait, mode, step_up_page_only),
+    )
+    .await
+}
+
+fn is_step_up_page_only(current: &Value) -> bool {
+    current["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|decision| {
+            decision["operation"] == "approve_request"
+                && decision["channel_limit"] == "step_up_page"
+        })
 }
 
 async fn approve_with_edits(
@@ -1783,7 +1819,7 @@ async fn approve_with_edits(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     let body = decision_result(place, key, result).await?;
-    approval_outcome(session, target, body, wait).await
+    approval_outcome(session, target, body, (wait.0, wait.1, false)).await
 }
 
 fn editable_review(
@@ -1811,14 +1847,21 @@ async fn approval_outcome(
     session: &Session,
     target: WriteTarget,
     body: Value,
-    wait: (bool, OutputMode),
+    (no_wait, mode, step_up_page_only): (bool, OutputMode, bool),
 ) -> Result<Outcome> {
     if let Some(receipt) = Outcome::recovered_decision(&body) {
         return Ok(receipt);
     }
     // A plain Approval waits with a destination too, and must open nothing.
     if matches!(target.kind, WriteTargetKind::Proposal) && body[DESTINATION].is_string() {
-        return hand_off_step_up(session, body, target.id, wait).await;
+        return hand_off_step_up(session, body, target.id, (no_wait, mode)).await;
+    }
+    if step_up_page_only && body["outcome"] == "waiting" && body[DESTINATION].is_string() {
+        let line = body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return wait_in_browser(session, body, (line, Watched::Request), no_wait).await;
     }
     let text = receipt_line(&body, "approve");
     Ok(Outcome::sentence(body, text))
@@ -2375,6 +2418,7 @@ fn receipt_verb(body: &Value, action: &str) -> &'static str {
         }
         Some("decline_agent" | "decline_goal") => "declined",
         Some("decline_request") if body["kind"] == "question" => "dismissed",
+        Some("decline_request") => "declined",
         _ => match action {
             "answer" => "answered",
             "approve" => "approved",
@@ -2423,7 +2467,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
     if (matches!(action, "answer" | "decline")
         || matches!(
             resolution["decision"].as_str(),
-            Some("not_yet_goal" | "decline_goal")
+            Some("not_yet_goal" | "decline_goal" | "decline_request")
         ))
         && let Some(reason) = reason.filter(|text| !text.is_empty())
     {
