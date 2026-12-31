@@ -7,6 +7,7 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { useFormats } from "@lorebay/ui/format";
+import { LtrValue } from "@lorebay/ui/ltr-value";
 import {
   MarkdownView,
   type MarkdownEntryLink,
@@ -243,11 +244,12 @@ export function ChangeEffects({
   drafts,
   impact,
   pending,
-  warningsOnly,
+  part,
 }: Omit<EvidenceProps, "links"> & {
   impact?: ReturnType<typeof ruleImpact>;
   pending: boolean;
-  warningsOnly?: boolean;
+  /** A phone splits them: "sight" is what breaks, moves or renames. */
+  part?: "sight" | "behind";
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -312,81 +314,81 @@ export function ChangeEffects({
         )
       : undefined;
 
-  const rest = warningsOnly
-    ? []
-    : [
-        pending && rule && !change.withdrawn && (
-          <Effect key="rule" icon={arrow}>
-            {stopsRule
-              ? t("web.knowledgeReview.change.ruleStops")
-              : impact
-                ? t("web.knowledgeReview.change.ruleSpace", {
-                    share: impact.share,
-                  })
-                : t("web.knowledgeReview.change.rule")}
-          </Effect>
-        ),
-        change.kind !== "new" && moved && (
-          <Effect key="moves" icon={arrow}>
-            {t.rich("web.knowledgeReview.change.moves", {
-              known: from && from !== moved ? "yes" : "no",
-              from: from ?? "",
-              to: moved,
-              source: bdi,
-              target: bdi,
-            })}
-          </Effect>
-        ),
-        renamed && (
-          <Effect key="renames" icon={arrow}>
-            {t.rich("web.knowledgeReview.change.renames", {
-              from: change.nameBefore ?? "",
-              to: renamed,
-              source: bdi,
-              target: bdi,
-            })}
-          </Effect>
-        ),
-        ...change.effects.map((effect) => (
-          <Effect key={effect} icon={arrow}>
-            <span dir="auto">{effect}</span>
-          </Effect>
-        )),
-        !!change.similar?.length && (
-          <Effect key="similar" icon={<FileText aria-hidden="true" />}>
-            {t("web.knowledgeReview.reviewEvidence.similarEntries", {
-              entries: change.similar.map(isolate).join(" · "),
-            })}
-          </Effect>
-        ),
-        change.kind === "remove" && (
-          <Effect key="restore" icon={<History aria-hidden="true" />}>
-            {t("web.knowledgeReview.change.restore")}
-          </Effect>
-        ),
-        folderHueOf && (
-          <Effect
-            key="goes-in"
-            icon={
-              <i
-                className={[css.swatch, coverColors(folderHueOf)].join(" ")}
-                aria-hidden="true"
-              />
-            }
-          >
-            {t.rich("web.knowledgeReview.change.goesIn", {
-              folder: edited ?? change.destinationFolder ?? "",
-              value: bdi,
-            })}
-          </Effect>
-        ),
-      ].filter(Boolean);
+  const rest = [
+    part !== "sight" && pending && rule && !change.withdrawn && (
+      <Effect key="rule" icon={arrow}>
+        {stopsRule
+          ? t("web.knowledgeReview.change.ruleStops")
+          : impact
+            ? t.rich("web.knowledgeReview.change.ruleSpace", {
+                share: impact.afterLabel,
+                value: (chunks) => <LtrValue>{chunks}</LtrValue>,
+              })
+            : t("web.knowledgeReview.change.rule")}
+      </Effect>
+    ),
+    part !== "behind" && change.kind !== "new" && moved && (
+      <Effect key="moves" icon={arrow}>
+        {t.rich("web.knowledgeReview.change.moves", {
+          known: from && from !== moved ? "yes" : "no",
+          from: from ?? "",
+          to: moved,
+          source: bdi,
+          target: bdi,
+        })}
+      </Effect>
+    ),
+    part !== "behind" && renamed && (
+      <Effect key="renames" icon={arrow}>
+        {t.rich("web.knowledgeReview.change.renames", {
+          from: change.nameBefore ?? "",
+          to: renamed,
+          source: bdi,
+          target: bdi,
+        })}
+      </Effect>
+    ),
+    ...(part === "sight" ? [] : change.effects).map((effect) => (
+      <Effect key={effect} icon={arrow}>
+        <span dir="auto">{effect}</span>
+      </Effect>
+    )),
+    part !== "sight" && !!change.similar?.length && (
+      <Effect key="similar" icon={<FileText aria-hidden="true" />}>
+        {t("web.knowledgeReview.reviewEvidence.similarEntries", {
+          entries: change.similar.map(isolate).join(" · "),
+        })}
+      </Effect>
+    ),
+    part !== "sight" && change.kind === "remove" && (
+      <Effect key="restore" icon={<History aria-hidden="true" />}>
+        {t("web.knowledgeReview.change.restore")}
+      </Effect>
+    ),
+    part !== "sight" && folderHueOf && (
+      <Effect
+        key="goes-in"
+        icon={
+          <i
+            className={[css.swatch, coverColors(folderHueOf)].join(" ")}
+            aria-hidden="true"
+          />
+        }
+      >
+        {t.rich("web.knowledgeReview.change.goesIn", {
+          folder: edited ?? change.destinationFolder ?? "",
+          value: bdi,
+        })}
+      </Effect>
+    ),
+  ].filter(Boolean);
+  const warned = part === "behind" ? [] : [...breaks, ...named];
 
-  return breaks.length + rest.length + named.length ? (
+  return warned.length + rest.length ? (
     <ul className={css.effects}>
-      {breaks}
+      {part !== "behind" && breaks}
       {rest}
-      {named}
+      {part !== "behind" && named}
     </ul>
   ) : null;
 }
@@ -464,11 +466,13 @@ export function WholeEntry({
   label,
   defaultOpen,
   why,
+  effects,
   ...rest
 }: EvidenceProps & {
   label: string;
   defaultOpen?: boolean;
   why?: ReactNode;
+  effects?: ReactNode;
 }) {
   const t = useTranslations();
   const { change } = rest;
@@ -479,6 +483,7 @@ export function WholeEntry({
       <DisclosureTrigger variant="detail">{label}</DisclosureTrigger>
       <DisclosurePanel className={css.wholeEntryPanel}>
         {why}
+        {effects}
         {change.writtenFor && (
           <p className={css.meta} dir="auto">
             {t("web.knowledge.writtenFor", { version: change.writtenFor })}
@@ -491,48 +496,62 @@ export function WholeEntry({
 }
 
 /** Takes the text's place once the entry has moved on: nothing here can be approved. */
-export function StaleChange({
+export function StaleNotice({
+  change,
   person,
   agent,
+}: {
+  change: Change;
+  person: boolean;
+  agent: string;
+}) {
+  const t = useTranslations();
+  return (
+    <div className={css.stale}>
+      <h3>
+        {t("web.knowledgeReview.change.staleTitle", {
+          removed: change.staleReason === "removed" ? "yes" : "no",
+        })}
+      </h3>
+      <p>
+        {t.rich("web.knowledgeReview.change.staleLine", {
+          mine: person ? "person" : "other",
+          name: agent,
+          value: (name) => <bdi>{name}</bdi>,
+        })}
+      </p>
+    </div>
+  );
+}
+
+export function StaleWritten({
+  person,
+  agent,
+  why,
   ...rest
-}: EvidenceProps & { person: boolean; agent: string }) {
+}: EvidenceProps & { person: boolean; agent: string; why?: ReactNode }) {
   const t = useTranslations();
   const { change } = rest;
   return (
-    <>
-      <div className={css.stale}>
-        <h3>
-          {t("web.knowledgeReview.change.staleTitle", {
-            removed: change.staleReason === "removed" ? "yes" : "no",
-          })}
-        </h3>
-        <p>
-          {t.rich("web.knowledgeReview.change.staleLine", {
-            mine: person ? "person" : "other",
-            name: agent,
-            value: (name) => <bdi>{name}</bdi>,
-          })}
-        </p>
-      </div>
-      <Disclosure className={css.wholeEntry}>
-        <DisclosureTrigger variant="detail">
-          {t.rich("web.knowledgeReview.change.whatWritten", {
-            mine: person ? "person" : "other",
-            name: agent,
-            value: (name) => <bdi>{name}</bdi>,
-          })}
-        </DisclosureTrigger>
-        <DisclosurePanel className={css.wholeEntryPanel}>
-          {change.writtenFor && (
-            <p className={css.meta} dir="auto">
-              {t("web.knowledge.writtenFor", { version: change.writtenFor })}
-            </p>
-          )}
-          <div className={css.band}>
-            <ChangeText {...rest} />
-          </div>
-        </DisclosurePanel>
-      </Disclosure>
-    </>
+    <Disclosure className={css.wholeEntry}>
+      <DisclosureTrigger variant="detail">
+        {t.rich("web.knowledgeReview.change.whatWritten", {
+          mine: person ? "person" : "other",
+          name: agent,
+          value: (name) => <bdi>{name}</bdi>,
+        })}
+      </DisclosureTrigger>
+      <DisclosurePanel className={css.wholeEntryPanel}>
+        {why}
+        {change.writtenFor && (
+          <p className={css.meta} dir="auto">
+            {t("web.knowledge.writtenFor", { version: change.writtenFor })}
+          </p>
+        )}
+        <div className={css.band}>
+          <ChangeText {...rest} />
+        </div>
+      </DisclosurePanel>
+    </Disclosure>
   );
 }

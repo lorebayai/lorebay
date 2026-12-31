@@ -94,7 +94,8 @@ import { WithdrawnMeta, WithdrawnOutcome } from "./review-withdrawn";
 import {
   ChangeEffects,
   ChangeEvidence,
-  StaleChange,
+  StaleNotice,
+  StaleWritten,
   WholeEntry,
 } from "./review-evidence";
 import {
@@ -1314,6 +1315,16 @@ export function FocusedReview({
                 ? "rename"
                 : "other";
     const own = proposal.mine === "person";
+    const past =
+      decidedElsewhere ||
+      Boolean(proposal.erasure) ||
+      Boolean(
+        change &&
+        (change.stale ||
+          change.withdrawn ||
+          change.erasure ||
+          decisions[change.id]),
+      );
     const name = () => (
       <strong>
         <bdi>{proposal.person?.name ?? proposal.agent}</bdi>
@@ -1335,10 +1346,10 @@ export function FocusedReview({
           />
         )}
         <span>
-          {change?.stale
+          {past
             ? own
-              ? t("web.knowledgeReview.change.bylineStaleYou")
-              : t.rich("web.knowledgeReview.change.bylineStale", { name })
+              ? t("web.knowledgeReview.change.bylinePastYou", { act })
+              : t.rich("web.knowledgeReview.change.bylinePast", { act, name })
             : own
               ? t("web.knowledgeReview.change.bylineYou", { act })
               : t.rich("web.knowledgeReview.change.byline", { act, name })}
@@ -1519,18 +1530,16 @@ export function FocusedReview({
       onViewed={markViewed}
     />
   );
-  const effects = (
-    <ChangeEffects
-      context={context}
-      proposal={proposal}
-      change={current}
-      decisions={decisions}
-      drafts={ruleDrafts}
-      impact={impactFor(current)}
-      pending={pendingIds.has(current.id)}
-      warningsOnly={phone}
-    />
-  );
+  const effectProps = {
+    context,
+    proposal,
+    change: current,
+    decisions,
+    drafts: ruleDrafts,
+    impact: impactFor(current),
+    pending: pendingIds.has(current.id),
+  };
+  const effects = <ChangeEffects {...effectProps} />;
 
   if (reversing && !decisions[current.id] && !confirmationRule) {
     const entry = reversalEntry;
@@ -1761,6 +1770,9 @@ export function FocusedReview({
       }
       why={phone ? quoted(why) : undefined}
       defaultOpen={opening.preview}
+      effects={
+        phone ? <ChangeEffects {...effectProps} part="behind" /> : undefined
+      }
     />
   );
   const hasWholeEntry = phone ? Boolean(why) || !plain : !plain;
@@ -1928,6 +1940,14 @@ export function FocusedReview({
 
   const staleHere =
     current.stale && !current.withdrawn && !decisions[current.id];
+  const written = (
+    <StaleWritten
+      {...evidence}
+      person={proposal.mine === "person"}
+      agent={proposal.agent}
+      why={phone ? quoted(why) : undefined}
+    />
+  );
   return renderPane(
     entryLink(entryTitle),
     <>
@@ -1941,15 +1961,22 @@ export function FocusedReview({
       {closingApproval && relay}
       {notices}
       {staleHere ? (
-        <StaleChange
-          {...evidence}
-          person={proposal.mine === "person"}
-          agent={proposal.agent}
-        />
+        <>
+          <StaleNotice
+            change={current}
+            person={proposal.mine === "person"}
+            agent={proposal.agent}
+          />
+          {!phone && written}
+        </>
       ) : (
         <>
           {changeEvidence}
-          {effects}
+          {phone && hasWholeEntry ? (
+            <ChangeEffects {...effectProps} part="sight" />
+          ) : (
+            effects
+          )}
         </>
       )}
       {outcome && <OutcomeLine outcome={outcome} />}
@@ -1985,10 +2012,14 @@ export function FocusedReview({
           </Button>
         )}
     </>,
-    !hasWholeEntry || staleHere
-      ? {}
-      : phone
-        ? { below: wholeEntry }
-        : { aside: wholeEntry },
+    staleHere
+      ? phone
+        ? { below: written }
+        : {}
+      : !hasWholeEntry
+        ? {}
+        : phone
+          ? { below: wholeEntry }
+          : { aside: wholeEntry },
   );
 }

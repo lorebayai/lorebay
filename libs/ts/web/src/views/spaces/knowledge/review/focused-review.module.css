@@ -40,7 +40,8 @@
 }
 
 @container knowledge-pane (width >= 1000px) {
-  .column:has(> .aside) {
+  /* The side track stays when empty, so every change keeps the cover title's edge. */
+  .column {
     grid-template:
       "main side" auto
       "actions side" 1fr /
@@ -50,11 +51,11 @@
     max-inline-size: calc(var(--knowledge-pane-width) - 2 * var(--pane-gutter));
   }
 
-  .column:has(> .aside) > .main {
+  .column > .main {
     grid-area: main;
   }
 
-  .column:has(> .aside) > .actions {
+  .column > .actions {
     grid-area: actions;
     align-self: start;
   }
@@ -491,6 +492,13 @@
   margin-inline: calc(-1 * var(--pane-gutter));
   border-radius: 0;
   padding-inline: var(--pane-gutter);
+}
+
+/* The disclosure panel clips, so a band inside it cannot reach past the gutter. */
+.review[data-phone] .wholeEntryPanel .band {
+  margin-inline: 0;
+  border-radius: var(--radius-md);
+  padding-inline: var(--space-md);
 }
 
 .phonePane[data-presentation="dialog"],
