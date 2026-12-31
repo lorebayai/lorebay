@@ -102,6 +102,7 @@ async fn claim_after_role_change(fixture: &Fixture) {
                     &owner.tenant_id,
                     TenantKind::Org,
                     sponsor.person_id(),
+                    None,
                     input,
                     true,
                 )

@@ -83,7 +83,7 @@
         "description": "Goals, entries and live views you open often."
       },
       "start": {
-        "title": "Get started",
+        "title": "First steps",
         "description": "Bring your agent or set a goal."
       },
       "tools": {
@@ -214,11 +214,13 @@
     }
   },
   "sentence": {
+    "welcome": "Hello, <person>{name}</person>",
+    "firstSteps": "Your agents’ questions and results will show here.",
+    "firstStepsPhone": "Connect your AI. It is easiest on your computer.",
     "noSpace": "You’re in no spaces yet",
     "phoneMoreInInbox": "{count, plural, one {# more in your Inbox} other {# more in your Inbox}}",
     "greeting": "Hello, <person>{name}</person>.",
     "waitingEmpty": "Nothing is waiting on you, <person>{name}</person>.",
-    "thisGoal": "This goal",
     "changes": "{count, plural, one {# change since you looked} other {# changes since you looked}}",
     "waiting": "{count, plural, =0 {Nothing is waiting on you} =1 {One thing is waiting on you} =2 {Two things are waiting on you} =3 {Three things are waiting on you} =4 {Four things are waiting on you} =5 {Five things are waiting on you} =6 {Six things are waiting on you} =7 {Seven things are waiting on you} =8 {Eight things are waiting on you} =9 {Nine things are waiting on you} other {# things are waiting on you}}",
     "goalsOn": "All goals are on track",
@@ -259,7 +261,7 @@
     "unpin": "Unpin",
     "pinnedGoalNote": "<spaceMark>{space}</spaceMark> · {state}",
     "goalFallback": "Goal",
-    "connectTitle": "Connect your tool",
+    "connectTitle": "Connect your AI",
     "connectDetail": "Paste the join prompt",
     "setGoalTitle": "Set a goal",
     "setGoalDetail": "Choose a space for your goal",
@@ -288,6 +290,7 @@
   },
   "widgets": {
     "optionsLabel": "{title} options",
+    "hideSetup": "Hide",
     "order": "Order",
     "all": "All",
     "seeAllPins": "{title}, see all pins",

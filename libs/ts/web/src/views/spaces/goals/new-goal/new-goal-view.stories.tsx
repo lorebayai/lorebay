@@ -99,7 +99,7 @@ export const DraftNeedsFutureDueDate: Story = {
     await expect(
       page.queryByText(/^Created Verify launch assets/u),
     ).not.toBeInTheDocument();
-    await userEvent.click(page.getByRole("button", { name: /^Due /u }));
+    await userEvent.click(page.getByRole("button", { name: /^Until when\?/u }));
     await userEvent.click(
       await page.findByRole("button", { name: "Tomorrow" }),
     );
@@ -107,5 +107,32 @@ export const DraftNeedsFutureDueDate: Story = {
     await expect(
       await page.findByText(/^Created Verify launch assets · due /u),
     ).toBeVisible();
+  },
+};
+
+export const ChecksOnPhone: Story = {
+  name: "New goal · checks and date on a phone",
+  args: { state: "new-goal", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(
+      await page.findByRole("dialog", { name: "New goal" }),
+    );
+    const draft = launchAssetGoalDraft();
+    const outcome = dialog.getByRole("textbox", {
+      name: "What should be true?",
+    });
+    await userEvent.type(outcome, draft.outcome);
+    await userEvent.click(dialog.getByRole("button", { name: "Next" }));
+    const check = dialog.getByRole("textbox", { name: "Check 1" });
+    const wording = draft.checks[0]?.wording ?? draft.title;
+    await userEvent.type(check, wording);
+    await userEvent.click(dialog.getByRole("button", { name: "Back" }));
+    await expect(outcome).toHaveValue(draft.outcome);
+    await userEvent.click(dialog.getByRole("button", { name: "Next" }));
+    await expect(dialog.getByRole("textbox", { name: "Check 1" })).toHaveValue(
+      wording,
+    );
   },
 };

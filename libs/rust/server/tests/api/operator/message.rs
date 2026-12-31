@@ -19,6 +19,7 @@ use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_testkit::MailStub;
 use lorebay_types::Secret;
 use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use tokio::process::Command;
 use tokio::sync::Notify;
@@ -166,6 +167,57 @@ async fn operator_message_second_run_refused_while_first_sends() -> Result<()> {
     first.abort();
     assert!(first.await.unwrap_err().is_cancelled());
     assert_eq!(provider.state.calls.lock().unwrap().len(), 3);
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_message_stops_with_recipients_pending_when_smtp_refuses_credentials() -> Result<()>
+{
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    cfg.help_email = Some("help@example.com".into());
+    cfg.notifier.adapter = NotifierAdapter::Smtp;
+    cfg.notifier.smtp_server = Some(listener.local_addr()?.to_string());
+    cfg.notifier.smtp_username = Some("user".to_owned().into());
+    cfg.notifier.smtp_password = Some("wrong password".to_owned().into());
+    cfg.notifier.transactional_from = Some("notices@msg.example.com".into());
+    let provider = tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(stream);
+            stream.write_all(b"220 localhost\r\n").await.unwrap();
+            let mut command = String::new();
+            stream.read_line(&mut command).await.unwrap();
+            assert!(command.starts_with("EHLO "), "{command}");
+            stream
+                .write_all(b"250-localhost\r\n250 AUTH PLAIN\r\n")
+                .await
+                .unwrap();
+            command.clear();
+            stream.read_line(&mut command).await.unwrap();
+            assert!(command.starts_with("AUTH PLAIN "), "{command}");
+            stream.write_all(b"535 5.7.8 Refused\r\n").await.unwrap();
+        }
+    });
+    let (serving, _, auth) = serve_auth(Server::builder(cfg.clone())).await?;
+    create_db_account(&auth, "alice", "alice@example.com").await?;
+    create_db_account(&auth, "bob", "bob@example.com").await?;
+    serving.abort();
+    let _ = serving.await;
+    let body = body_file(&fixture)?;
+    let output = message_cli(&fixture, &cfg, &body, Some(2)).await?;
+    assert!(
+        output.contains("sent=0 possibly_sent=0 skipped=0 left=2"),
+        "{output}"
+    );
+    assert_eq!(output.matches("not_sent=").count(), 1, "{output}");
+    let preview = message_cli(&fixture, &cfg, &body, None).await?;
+    assert!(preview.contains("recipients=2 left=2"), "{preview}");
+    provider.abort();
     fixture.close().await;
     Ok(())
 }

@@ -253,6 +253,25 @@ fn print_list(preview: &Value, (mode, yes): (OutputMode, bool), agent_verb: &str
             item.to_string()
         };
         output::hint(&line)?;
+        if item["kind"] == "agent" {
+            print_agent_work(item)?;
+        }
+    }
+    Ok(())
+}
+
+fn print_agent_work(item: &Value) -> Result<()> {
+    for (field, label) in [
+        ("canceled_tasks", "Canceled"),
+        ("returned_tasks", "Returned"),
+        ("withdrawn_requests", "Withdrawn"),
+    ] {
+        for work in item[field].as_array().into_iter().flatten() {
+            let key = output::safe(work["key"].as_str().unwrap_or_default());
+            let title = output::safe(work["title"].as_str().unwrap_or_default());
+            let separator = if title.is_empty() { "" } else { " " };
+            output::hint(&format!("  {label}: {key}{separator}{title}"))?;
+        }
     }
     Ok(())
 }

@@ -462,6 +462,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::AskSponsor
         | WriteOperation::DeclineRequest
         | WriteOperation::HandOffRequest
+        | WriteOperation::ReassignRequest
+        | WriteOperation::ViewKnowledge
         | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::CorrectSuggestion

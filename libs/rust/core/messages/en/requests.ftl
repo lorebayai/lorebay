@@ -42,6 +42,7 @@ export-request-closed-at = Closed at { $at }.
 export-request-reason = Reason: { $reason }
 request-withdrawn-offered-again = { $task } was offered again
 request-withdrawn-offerer-is-next-owner = it would have passed back to { $name }, who offered it
+request-withdrawn-member-removed = { $name } was removed from the space
 core-validation-failed-offer-self = Offer it to someone else. Your own agent claims it with claim_task.
 core-validation-failed-offer-text = An offer takes only one of its two options.
 core-validation-failed-note-line = note must be a single line.
@@ -348,7 +349,7 @@ request-agent-departure-tasks = Tasks canceled
 request-agent-departure-planned = Planned tasks returned
 request-agent-departure-requests = Requests withdrawn
 request-agent-departure-goals = Goals released
-request-agent-departure-key = { $key } in { $space }
+request-agent-departure-key = { $work } in { $space }
 
 core-validation-failed-gate-needs-goal = Name the goal when naming a gate.
 core-validation-failed-gate-task-goal = The task belongs to another goal.

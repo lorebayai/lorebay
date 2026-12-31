@@ -156,6 +156,7 @@ export interface KnowledgeViewProps extends SceneNavigation {
   onAction: (href: string) => void;
   onReview: (entry?: Entry) => void;
   onHealth?: () => void;
+  healthSummary?: { show: boolean; count?: number };
   onFix: (entry: Entry) => void;
 }
 
@@ -255,6 +256,7 @@ function KnowledgeLibrary(
     onQuery,
     onAction,
     onHealth,
+    healthSummary,
     onReview,
     onFix,
     activity = true,
@@ -880,9 +882,12 @@ function KnowledgeLibrary(
       onOrder={(next) => {
         onLocation({ ...location, order: next });
       }}
-      fixCount={
-        !listBlocked && activity && !props.empty && !path.length && !entry
-          ? counts.fix
+      healthSummary={
+        !listBlocked && !props.empty && !path.length && !entry
+          ? (healthSummary ??
+            (activity
+              ? { show: counts.fix > 0, count: counts.fix }
+              : undefined))
           : undefined
       }
       onReview={onReview}
@@ -1173,15 +1178,28 @@ function KnowledgeLibrary(
                     )}
                     {entry.removed && (
                       <div className={styles.coverTools}>
-                        <IconButton
-                          className={styles.coverIcon}
-                          size={phone ? "touch" : "md"}
-                          icon={Link2}
-                          label={t("web.library.header.copyLink")}
-                          onClick={() => {
-                            handleEntryAction("/copy-link");
-                          }}
-                        />
+                        {props.entryActions?.length ? (
+                          <EntryMenu
+                            name={entry.name}
+                            showHistory={false}
+                            activity={false}
+                            canEdit={false}
+                            actions={props.entryActions}
+                            phone={phone}
+                            onAction={handleEntryAction}
+                            cover
+                          />
+                        ) : (
+                          <IconButton
+                            className={styles.coverIcon}
+                            size={phone ? "touch" : "md"}
+                            icon={Link2}
+                            label={t("web.library.header.copyLink")}
+                            onClick={() => {
+                              handleEntryAction("/copy-link");
+                            }}
+                          />
+                        )}
                         {hasPhoneSearch && (
                           <IconButton
                             data-cover-search=""

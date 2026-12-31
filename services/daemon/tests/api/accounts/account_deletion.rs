@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::database_accounts::{join_ren, restart_on_database_accounts};
+use super::database_accounts::{join_ren, restart_on_database_accounts_with};
 use crate::helpers::{
     DEVICE_A, REDIRECT_URI, Server, TEST_TIMEOUT, TEST_USERNAME, assert_problem,
     create_password_session_ok, create_space, exchange_client_with, join_agent_in_space,
@@ -18,7 +18,11 @@ async fn claim_returned_task_succeeds_after_sponsor_deletes_account() {
     let server = Server::start().await;
     let owner = server.tokens().await;
     let owner_web = create_password_session_ok(&server, DEVICE_A).await;
-    let server = restart_on_database_accounts(server.stop().await, &[TEST_USERNAME]).await;
+    let server =
+        restart_on_database_accounts_with(server.stop().await, &[TEST_USERNAME], |config| {
+            config["sign_in"]["fresh_for"] = json!("0s");
+        })
+        .await;
     let (ren, ren_id) = join_ren(&server).await;
     let path = returned_report(&server, &owner, &ren).await;
     let replacement = connect_report_agent(&server, &owner_web, "Replacement").await;

@@ -6,27 +6,32 @@ use uuid::Uuid;
 
 use super::records::push;
 use super::{Chapter, GoalOutlineContent as Content, GoalOutlineHeader, Objects, Read, from_task};
-use crate::domain::agent_names::agent_names_for_caller;
+use crate::domain::agent_names::{agent_names_for_caller, stored_agent_names};
+use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::goals::requests::word_blocks;
 use crate::domain::goals::{GoalChapterEvent, GoalError, GoalHealthValue};
 use crate::domain::live::readable_live_tasks;
+use crate::domain::people::people_names;
 use crate::domain::person_request_list::{
-    PersonRequestListItem, RequestProjectionMode, effective_requests, project_requests_at,
+    PersonRequestListItem, RequestProjectionMode, RequestWords, effective_requests,
+    project_requests_at,
 };
 use crate::domain::person_requests::decided;
 use crate::domain::request_decide::{decision_outcome, live_database_now};
 use crate::domain::request_reads::conceals_request_details;
 use crate::domain::space_access::read_operation_allowed;
+use crate::domain::spaces::space_namespace;
 use crate::domain::stored::wire_time;
 use crate::domain::task_list::summaries;
 use crate::domain::task_outline::records::{Target, linked_targets};
 use crate::domain::task_results::{filter_task_files, hydrate_results_for_tasks};
+use crate::domain::task_snapshot;
 use crate::domain::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use crate::domain::task_verified::derive_state;
 use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
     GoalUpdateResultRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
-    TaskSnapshot, TaskVerdictRepository,
+    TaskVerdictRepository,
 };
 use crate::{
     CallTarget, NewRoundUsed, PersonRequest, RequestAsker, RequestAudience, TaskResult,
@@ -43,7 +48,7 @@ pub(super) async fn records(
     let tx = c.handle.transaction();
     let db_now = live_database_now(tx).await?;
     let timers = &c.state.settings().core.tasks;
-    let snapshot = TaskSnapshot::for_goals(
+    let snapshot = task_snapshot::for_goals(
         tx,
         (read.goal.tenant_id, &[read.goal.id]),
         db_now,
@@ -167,14 +172,22 @@ impl Results {
             .into_iter()
             .filter(|r| r.version > 0)
             .collect::<Vec<_>>();
-        let agents = agent_names_for_caller(tx, &[read.goal.space_id], c.caller).await?;
+        let agents = if read.text {
+            stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?
+        } else {
+            agent_names_for_caller(tx, &[read.goal.space_id], c.caller).await?
+        };
         let numbers = tasks
             .iter()
             .map(|t| (t.id, t.number))
             .collect::<HashMap<_, _>>();
         let mut hydrated = hydrate_results_for_tasks(
             tx,
-            (&c.caller.tenant_id, read.goal.space_id, Some(c.caller)),
+            (
+                &c.caller.tenant_id,
+                read.goal.space_id,
+                (!read.text).then_some(c.caller),
+            ),
             (&numbers, &agents, c.state.settings()),
             &rows,
             |_, _, _| {},
@@ -201,7 +214,7 @@ impl Results {
         })
     }
 
-    fn append(&self, chapters: &[Chapter], objects: &mut Objects) {
+    fn append(&self, chapters: &[Chapter], objects: &mut Objects, text: bool) {
         for row in &self.rows {
             let Some(result) = self.hydrated.get(&row.id) else {
                 continue;
@@ -243,7 +256,11 @@ impl Results {
                         task_key: task_key.clone(),
                         by: self
                             .agents
-                            .get(&row.agent_id)
+                            .get(&if text {
+                                row.used_by_agent_id.unwrap_or(row.agent_id)
+                            } else {
+                                row.agent_id
+                            })
                             .cloned()
                             .unwrap_or_else(|| row.agent_id.to_string()),
                         version: row.version,
@@ -300,7 +317,9 @@ async fn results(
     objects: &mut Objects,
     tasks: &[space_task::Model],
 ) -> Result<(), GoalError> {
-    Results::load(read, tasks).await?.append(chapters, objects);
+    Results::load(read, tasks)
+        .await?
+        .append(chapters, objects, read.text);
     Ok(())
 }
 
@@ -334,12 +353,24 @@ async fn requests(
         .filter_map(|(row, item)| (!shared && item.words.is_some()).then_some(row.id))
         .collect();
     redact_header_requests(header.as_deref_mut(), &readable, c.state.read_time());
+    let namespace = if shared && read.text {
+        Some(
+            space_namespace(tx, &c.caller.tenant_id)
+                .await
+                .map_err(anyhow::Error::from)?,
+        )
+    } else {
+        None
+    };
+
+    let namespace = namespace.as_ref().map(|n| n.slug.as_str());
     let task_refs = task_refs(tasks);
     for (row, details) in items {
         let mut request = projected_request(&row, details, &task_refs);
         if concealed {
             request.details.key = request.details.key.map(|_| row.id.to_string());
         }
+        shared_notice(read, namespace, &row, &mut request);
         if row.status == "pending"
             && let Some(h) = header.as_deref_mut()
         {
@@ -348,6 +379,9 @@ async fn requests(
             } else {
                 h.requests.push(request.clone());
             }
+        }
+        if read.text && row.from_task_id.is_some() {
+            continue;
         }
         for chapter in chapters {
             request_objects(objects, chapter, &row, &request, (shared, read.goal.number));
@@ -363,7 +397,7 @@ async fn request_details(
     let c = &read.cursor;
     let tx = c.handle.transaction();
     let now = live_database_now(tx).await?;
-    let details = project_requests_at(
+    let mut details = project_requests_at(
         (c.handle, c.state),
         &c.caller.tenant_id,
         Some(c.caller),
@@ -372,6 +406,17 @@ async fn request_details(
     )
     .await
     .map_err(anyhow::Error::from)?;
+    if read.text {
+        let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
+        for item in &mut details {
+            if let RequestAsker::Agent { id, name, .. } = &mut item.asker
+                && let Some(canonical) = Uuid::parse_str(id).ok().and_then(|id| agents.get(&id))
+            {
+                name.clone_from(canonical);
+            }
+        }
+        replace_proposal_person_ids(tx, &c.caller.tenant_id, &mut details).await?;
+    }
     let links = details
         .iter()
         .map(linked_targets)
@@ -562,7 +607,7 @@ fn outcome_at_close(
     }
 }
 
-fn redact_header_requests(
+pub(super) fn redact_header_requests(
     header: Option<&mut GoalOutlineHeader>,
     readable: &BTreeSet<Uuid>,
     now: DateTime<Utc>,
@@ -674,6 +719,73 @@ async fn update_results(
                     })
                 })
                 .collect();
+        }
+    }
+    Ok(())
+}
+
+fn shared_notice(
+    read: &Read<'_>,
+    namespace: Option<&str>,
+    row: &space_person_request::Model,
+    request: &mut PersonRequest,
+) {
+    if let Some(namespace) = namespace
+        && request.details.key.is_some()
+    {
+        let id = row.id.to_string();
+        let (_, notice) = generic_waiting_sentence(
+            &read.cursor.state.settings().web_base,
+            (namespace, &read.cursor.caller.tenant_id),
+            Some(&read.space.slug),
+            &id,
+            Some(&id),
+        );
+        request.details.key = Some(notice);
+    }
+}
+
+async fn replace_proposal_person_ids(
+    tx: &sea_orm::DatabaseTransaction,
+    tenant_id: &str,
+    details: &mut [PersonRequestListItem],
+) -> Result<(), GoalError> {
+    let mut ids = details
+        .iter()
+        .filter_map(|item| match &item.words {
+            Some(RequestWords::Proposal(words)) => Some(&words.proposals),
+            _ => None,
+        })
+        .flatten()
+        .filter(|p| p.target.kind == "goal")
+        .flat_map(|p| &p.difference)
+        .flat_map(|line| line.split(|c: char| !c.is_ascii_hexdigit() && c != '-'))
+        .filter(|token| token.len() == 36 && Uuid::parse_str(token).is_ok())
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let names = people_names(tx, tenant_id, &ids).await?;
+    if names.is_empty() {
+        return Ok(());
+    }
+    for line in details
+        .iter_mut()
+        .filter_map(|item| match &mut item.words {
+            Some(RequestWords::Proposal(words)) => Some(&mut words.proposals),
+            _ => None,
+        })
+        .flatten()
+        .filter(|p| p.target.kind == "goal")
+        .flat_map(|p| &mut p.difference)
+    {
+        for (id, name) in &names {
+            if line.contains(id) {
+                *line = line.replace(id, name);
+            }
         }
     }
     Ok(())

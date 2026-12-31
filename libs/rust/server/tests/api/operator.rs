@@ -1425,49 +1425,6 @@ async fn assert_address_release_and_users_file(
 }
 
 #[tokio::test]
-async fn operator_close_finish_deletes_account_and_records_operator_audit_and_act_list()
--> Result<()> {
-    let mut fixture = Fixture::new().await;
-    configure(&mut fixture.config);
-    let mut cfg = fixture.config.clone();
-    cfg.audit = true;
-    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
-    cfg.bases.web = Some("http://localhost:8080".parse()?);
-    let clock = TestClock::new(SystemTime::now());
-    let (serving, internal, auth) =
-        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
-    let (alice, alice_ns, act_id) = seed_acme_close(&auth, internal, &clock).await?;
-    serving.abort();
-    let _ = serving.await;
-
-    clock.advance(Duration::from_secs(7 * 86_400));
-    let finish = finish_cmd(act_id, "finisher", "wait elapsed");
-    run_cmd_clock(cfg.clone(), finish, &clock).await?;
-    let (serving, internal, auth) =
-        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock))).await?;
-    assert_account_removed_and_event(&auth, alice, alice_ns, act_id).await?;
-    assert_operator_audit_json_and_csv(internal).await?;
-    serving.abort();
-    let _ = serving.await;
-    let listed = run_act_list(&fixture, &cfg)?;
-    let line = listed
-        .lines()
-        .find(|line| line.contains(&act_id.to_string()))
-        .context("missing act_id in act list output")?;
-    for expected in [
-        "finished account_close",
-        "by=ops",
-        &format!("reason={REASON}"),
-        "decided_by=finisher",
-        "decided_reason=wait elapsed",
-    ] {
-        assert!(line.contains(expected), "missing {expected} in {line}");
-    }
-    fixture.close().await;
-    Ok(())
-}
-
-#[tokio::test]
 async fn operator_close_refusal_does_not_migrate_empty_database() -> Result<()> {
     let stub = MailStub::start().await?;
     let mut fixture = Fixture::unmigrated().await;
@@ -1573,51 +1530,6 @@ async fn operator_close_journal_replay_preserves_operator_act() -> Result<()> {
     Ok(())
 }
 
-async fn seed_acme_close(
-    auth: &AuthState,
-    internal: SocketAddr,
-    clock: &TestClock,
-) -> Result<(Uuid, Uuid, Uuid)> {
-    let alice = create_db_account(auth, "alice", "alice@example.com").await?;
-    let bob = create_db_account(auth, "bob", "bob@example.com").await?;
-    let created = create_org(
-        auth,
-        NewOrg::builder()
-            .details(TenantDetails::new(
-                "Acme".to_owned(),
-                TenantSlug::try_from("acme".to_owned())?,
-            )?)
-            .creator(bob)
-            .channel(ActorChannel::Web)
-            .build(),
-    )
-    .await?;
-    let org = Uuid::parse_str(&created.tenant.id)?;
-    let bob_token = browser_session(internal, "bob@example.com").await;
-    let bob_caller = session_caller(auth, &bob_token, "acme").await?;
-    add_org_person(
-        auth,
-        OrgPersonJoin::builder()
-            .tenant_id(org)
-            .actor_account_id(bob)
-            .target_account_id(alice)
-            .username("alice")
-            .name("Alice")
-            .role(OrgRole::Member)
-            .caller(bob_caller)
-            .build(),
-    )
-    .await?;
-    let act_id = start_close_act(auth, alice, clock).await?;
-    let ns_row = auth
-        .database
-        .connection()
-        .query_one(&qeq("account", "namespace_tenant_id", "id", alice))
-        .await?
-        .context("missing alice")?;
-    Ok((alice, col(&ns_row, 0)?, act_id))
-}
-
 async fn wait_until<T, F, Fut>(label: &str, mut check: F) -> Result<T>
 where
     F: FnMut() -> Fut,
@@ -1633,95 +1545,6 @@ where
     })
     .await
     .with_context(|| format!("timed out waiting for {label}"))?
-}
-
-async fn assert_account_removed_and_event(
-    auth: &AuthState,
-    alice: Uuid,
-    alice_ns: Uuid,
-    act_id: Uuid,
-) -> Result<()> {
-    wait_until("account removal", || async {
-        let row = auth
-            .database
-            .connection()
-            .query_one(&qeq("account", "id", "id", alice))
-            .await?;
-        Ok(row.is_none().then_some(()))
-    })
-    .await?;
-    let ns_left = auth
-        .database
-        .connection()
-        .query_one(&qeq("space_tenant", "deleted_at", "id", alice_ns))
-        .await?
-        .context("missing personal namespace tombstone")?;
-    let ns_deleted_at: Option<DateTime<FixedOffset>> = col(&ns_left, 0)?;
-    assert!(ns_deleted_at.is_some());
-    let started_event = auth
-        .database
-        .connection()
-        .query_one(&qeq(
-            "event",
-            "actor,metadata",
-            "kind",
-            "account.deletion_started",
-        ))
-        .await?
-        .context("missing account.deletion_started event")?;
-    let actor: Option<Value> = col(&started_event, 0)?;
-    let meta: Value = col(&started_event, 1)?;
-    assert!(actor.is_none());
-    assert_eq!(meta["operator_act"], act_id.to_string());
-    Ok(())
-}
-
-async fn assert_operator_audit_json_and_csv(internal: SocketAddr) -> Result<()> {
-    let bob_token = browser_session(internal, "bob@example.com").await;
-    let page = wait_until("operator audit entry", || async {
-        let page = json_call(
-            internal,
-            ("GET", "/v1/namespaces/acme/audit-events"),
-            &bob_token,
-            Value::Null,
-            200,
-        )
-        .await;
-        let hit = page["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|item| item["actor"]["kind"] == "operator");
-        Ok(hit.then_some(page))
-    })
-    .await?;
-    let op_item = page["items"]
-        .as_array()
-        .context("items")?
-        .iter()
-        .find(|item| item["actor"]["kind"] == "operator")
-        .context("missing operator audit item")?;
-    assert_eq!(
-        op_item["actor"],
-        json!({"kind": "operator", "name": "finisher", "reason": "wait elapsed"})
-    );
-    let csv = Client::builder()
-        .no_proxy()
-        .build()?
-        .get(format!("http://{internal}/v1/namespaces/acme/audit-events"))
-        .bearer_auth(&bob_token)
-        .header("Accept", "text/csv")
-        .send()
-        .await?
-        .text()
-        .await?;
-    assert!(
-        csv.contains("actor_operator_name,actor_operator_reason"),
-        "{csv}"
-    );
-    assert!(csv.contains(",operator,"), "{csv}");
-    assert!(csv.contains(",finisher,wait elapsed"), "{csv}");
-    Ok(())
 }
 
 async fn session_caller(auth: &AuthState, bearer: &str, namespace: &str) -> Result<Caller> {

@@ -73,6 +73,7 @@ pub(crate) struct InboxListItemResponse {
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) record_title: Option<String>,
+    /// The short link of the record the update names first; null when it names none, the record is removed or erased, the reader can't open its space, or short links aren't released.
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) short_link: Option<String>,
@@ -166,6 +167,7 @@ pub(crate) struct InboxUpdateResponse {
     #[builder(default = None)]
     pub(crate) record_key: Option<String>,
     pub(crate) records: Vec<InboxRecordResponse>,
+    /// The short link of the record the update names first; null when it names none, the record is removed or erased, the reader can't open its space, or short links aren't released.
     #[schema(required = true)]
     #[builder(default = None)]
     pub(crate) short_link: Option<String>,
@@ -195,6 +197,7 @@ pub(crate) struct RenderedUpdate<'a> {
     pub(crate) kind: &'a UpdateKind,
     pub(crate) record_id: Option<String>,
     pub(crate) record_title: Option<String>,
+    pub(crate) short_link: Option<String>,
     pub(crate) rendered: &'a RenderedText,
     pub(crate) update: &'a StoredUpdate,
 }
@@ -297,14 +300,16 @@ pub(crate) fn build_list_item(
         record_id,
         record_key: record_key(item.fields),
         record_title: item.record_title.clone(),
-        short_link: (*item.kind == UpdateKind::Goal)
-            .then(|| {
-                item.context
-                    .goal
-                    .as_ref()
-                    .and_then(|goal| goal.short_link.clone())
-            })
-            .flatten(),
+        short_link: item.short_link.clone().or_else(|| {
+            (*item.kind == UpdateKind::Goal)
+                .then(|| {
+                    item.context
+                        .goal
+                        .as_ref()
+                        .and_then(|goal| goal.short_link.clone())
+                })
+                .flatten()
+        }),
         space: actor_info.space,
         task_activity: activity.as_ref().map(|note| worded(note, locale)),
         text: body(item.rendered, locale),
@@ -357,14 +362,16 @@ pub(crate) fn build_update_detail(
         record_id,
         record_key: record_key(item.fields),
         records,
-        short_link: (*item.kind == UpdateKind::Goal)
-            .then(|| {
-                item.context
-                    .goal
-                    .as_ref()
-                    .and_then(|goal| goal.short_link.clone())
-            })
-            .flatten(),
+        short_link: item.short_link.clone().or_else(|| {
+            (*item.kind == UpdateKind::Goal)
+                .then(|| {
+                    item.context
+                        .goal
+                        .as_ref()
+                        .and_then(|goal| goal.short_link.clone())
+                })
+                .flatten()
+        }),
         space: actor_info.space,
         text: body(item.rendered, locale),
     }

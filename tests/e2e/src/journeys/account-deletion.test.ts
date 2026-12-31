@@ -96,11 +96,6 @@ test("web/account/accounts: delete from the CLI through the step-up page", async
   await view.expectRefusal(`Type ${person.username} to delete your account.`);
   expect((await session.cli.run("profile", "show")).exitCode).toBe(0);
   await view.confirm(person.username);
-  await expect(session.page).toHaveURL(/\/sign-in\?/u);
-  await new SignInPage(session.page, web).submit(
-    loginOf(person),
-    person.password,
-  );
   await expect(session.page).toHaveURL(/\/account-deleted$/u);
   await expect(
     session.page.getByRole("heading", {

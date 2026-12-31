@@ -217,9 +217,10 @@ The card offers Claude, Claude Code and Codex, with Cursor, Copilot CLI,
 Antigravity (with Google's one-color mark) and Another tool under More. More
 stays open once the person opens it to pick a tool. A choice
 opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
-over the page. On a phone the card first says to set this up on the computer,
-with an address short enough to type there, and to copy. It shows no
-`https://` and holds no ID.
+over the page. On a phone the card says setup is easiest on a computer.
+More tools holds the copyable page address in the empty Inbox. When the
+card is embedded with other content, the address stands beside the hint.
+It shows no `https://` and holds no ID.
 
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next

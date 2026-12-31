@@ -24,6 +24,7 @@ import {
 } from "@lorebay/ui/drawer";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { Notice } from "@lorebay/ui/notice";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Skeleton } from "@lorebay/ui/skeleton";
@@ -35,7 +36,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { useCommentDraft } from "./comment-drafts";
+import { useCommentDraft, useCommentEditDrafts } from "./comment-drafts";
 import css from "./comments-panel.module.css";
 
 export interface RecordComments extends Pick<
@@ -55,6 +56,8 @@ export interface RecordComments extends Pick<
   totalCount?: number;
   viewerId?: string;
   members?: readonly CommentComposerMember[];
+  membersFailed?: boolean;
+  onRetryMembers?: () => void;
   status?: "ready" | "loading" | "error" | "offline";
   /** Outcomes by the comment being answered; undefined identifies the root composer. */
   outcomes?: ReadonlyMap<string | undefined, WriteOutcome>;
@@ -63,6 +66,9 @@ export interface RecordComments extends Pick<
   /** Resolved on the latest version, with its containing thread already loaded. */
   linkedCommentId?: string;
   unavailableLink?: boolean;
+  /** Shown for copying by hand when the clipboard refuses a comment link. */
+  manualCopyLink?: { url: string; attempt: number };
+  onDismissManualCopy?: () => void;
 }
 
 export function commentCount(record: RecordComments) {
@@ -91,8 +97,6 @@ export function commentLauncher(
 }
 
 type Layout = "entry" | "result" | "file" | "proposal";
-
-const noMembers: readonly CommentComposerMember[] = [];
 
 function LoadingComments() {
   const t = useTranslations();
@@ -186,7 +190,9 @@ function DraftComposer({
     <CommentComposer
       variant={phone ? "docked" : "inline"}
       submitVariant={layout === "proposal" ? "secondary" : "primary"}
-      members={record.members ?? noMembers}
+      members={record.members}
+      membersFailed={record.membersFailed}
+      onRetryMembers={record.onRetryMembers}
       draft={draft}
       onDraftChange={update}
       replyTo={replyTo?.author.name}
@@ -226,6 +232,11 @@ function CommentsBody({
   phone: boolean;
 }) {
   const t = useTranslations();
+  const editDrafts = useCommentEditDrafts(
+    record.namespaceId,
+    record.recordId,
+    record.viewerId ?? "",
+  );
   const offline = record.status === "offline";
   const readOnly = offline || Boolean(record.readOnlyReason);
   if (record.status === "loading") return <LoadingComments />;
@@ -260,8 +271,14 @@ function CommentsBody({
       totalCount={commentCount(record)}
       viewerId={record.viewerId}
       members={record.members}
+      membersFailed={record.membersFailed}
+      onRetryMembers={record.onRetryMembers}
       recordLabel={record.recordLabel}
       highlightedCommentId={record.linkedCommentId}
+      defaultEditingId={editDrafts.editingId}
+      editDrafts={editDrafts.drafts}
+      onEditDraftChange={editDrafts.setDraft}
+      onEditingChange={editDrafts.setEditingId}
       onSend={send}
       readOnlyReason={
         !send
@@ -347,7 +364,29 @@ export function CommentsPanel({
       heading.current?.focus({ preventScroll: true });
     }
   }, [autoFocus, overlay, record.linkedCommentId]);
-  const body = <CommentsBody {...{ record, layout, phone }} />;
+  const body = (
+    <div
+      className={css.body}
+      data-manual-copy={record.manualCopyLink ? "" : undefined}
+    >
+      {record.manualCopyLink && (
+        <div className={css.manualCopy}>
+          <ManualCopy
+            key={record.manualCopyLink.attempt}
+            value={record.manualCopyLink.url}
+            label={t("web.comments.panel.manualLinkLabel")}
+          />
+        </div>
+      )}
+      <CommentsBody {...{ record, layout, phone }} />
+    </div>
+  );
+  const dismissAndClose = onClose
+    ? () => {
+        record.onDismissManualCopy?.();
+        onClose();
+      }
+    : undefined;
   const foot = footer && (
     <div className={css.foot}>
       <div className={css.footScroll}>{footer}</div>
@@ -360,9 +399,12 @@ export function CommentsPanel({
         side={phone ? "bottom" : "end"}
         open={open}
         modal={phone}
-        onOpenChangeComplete={onOpenChangeComplete}
+        onOpenChangeComplete={(nextOpen) => {
+          if (!nextOpen) record.onDismissManualCopy?.();
+          onOpenChangeComplete?.(nextOpen);
+        }}
         onOpenChange={(next) => {
-          if (!next) onClose?.();
+          if (!next) dismissAndClose?.();
         }}
       >
         {phone && <DrawerBackdrop />}
@@ -410,9 +452,13 @@ export function CommentsPanel({
       data-phone={phone || undefined}
       aria-labelledby={labelId ?? id}
       onKeyDown={(event) => {
-        if (onClose && event.key === "Escape" && !event.defaultPrevented) {
+        if (
+          dismissAndClose &&
+          event.key === "Escape" &&
+          !event.defaultPrevented
+        ) {
           event.stopPropagation();
-          onClose();
+          dismissAndClose();
         }
       }}
     >
@@ -420,12 +466,12 @@ export function CommentsPanel({
         <h2 ref={heading} id={labelId ?? id} tabIndex={-1}>
           {t("web.comments.panel.title")}
         </h2>
-        {onClose && (
+        {dismissAndClose && (
           <IconButton
             icon={X}
             label={t("web.comments.panel.close")}
             variant="ghost"
-            onClick={onClose}
+            onClick={dismissAndClose}
           />
         )}
       </div>

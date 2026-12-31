@@ -14,13 +14,14 @@ use super::super::person_requests::decided;
 use super::super::space_access::read_operation_allowed;
 use super::super::stored::require_stored_id;
 use super::super::task_list::summaries;
+use super::super::task_snapshot;
 use super::changes::{Changes, reset};
 use super::{
     Chapter, OutlineOrder, OutlineRead, PersonRequest, Position, TaskError,
     TaskOutlineContent as Content, TaskOutlineHeader, TaskSummary, wire_time,
 };
 use crate::entity::space_person_request;
-use crate::repository::{OutlineChildRow, RESULT_BATCH, TaskRepository, TaskSnapshot};
+use crate::repository::{OutlineChildRow, RESULT_BATCH, TaskRepository};
 use crate::{
     Allowance, CallContext, CallOperation, CallTarget, CallerError, PersonRequestStatus,
     RequestAudience, RequestRead, TargetKind, TaskReviewState, TaskState, TaskWaitingRequest,
@@ -169,7 +170,7 @@ impl OutlineRead<'_> {
         let timers = &self.state.settings().core.tasks;
         let mut ids = self.visible_children(records, extras).await?;
         ids.push(self.task.id);
-        let snapshot = TaskSnapshot::for_tasks(tx, &ids, db_now, timers.claim_lease).await?;
+        let snapshot = task_snapshot::for_tasks(tx, &ids, db_now, timers.claim_lease).await?;
         let mut tasks = TaskRepository::builder()
             .connection(tx)
             .snapshot(Some(snapshot))

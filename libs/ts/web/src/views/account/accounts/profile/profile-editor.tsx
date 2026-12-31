@@ -38,8 +38,6 @@ import {
 } from "./time-zones";
 import styles from "./profile-view.module.css";
 
-const letters = new Intl.Segmenter();
-
 type ValidationReason = "name" | "username" | "email" | "sameEmail";
 
 function validate(
@@ -47,10 +45,7 @@ function validate(
   value: string,
   invalidEmail: boolean,
 ): ValidationReason | undefined {
-  if (
-    field === "name" &&
-    (!value || Array.from(letters.segment(value)).length > 100)
-  )
+  if (field === "name" && (!value || Array.from(value).length > 100))
     return "name";
   if (field === "username" && !slugShape.test(value)) return "username";
   if (field === "email" && (!value || invalidEmail)) return "email";

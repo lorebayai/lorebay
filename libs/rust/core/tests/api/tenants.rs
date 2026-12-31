@@ -2486,6 +2486,7 @@ async fn check_person_join(fixture: &Fixture) -> anyhow::Result<()> {
                 &person.tenant_id,
                 TenantKind::Org,
                 &id,
+                None,
                 SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Access policy")?,
                 true,
             )
@@ -2861,7 +2862,7 @@ async fn check_add_member_asks(fixture: &Fixture) -> anyhow::Result<()> {
     let tenant = owner.tenant_id.as_str();
     state
         .run_write(async |write| {
-            change_space_role_cap(write, tenant, TenantKind::Org, &id, cap, true).await
+            change_space_role_cap(write, tenant, TenantKind::Org, &id, None, cap, true).await
         })
         .await?;
     let recorder = Arc::new(MemberAsks {

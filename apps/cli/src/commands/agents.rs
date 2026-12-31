@@ -632,13 +632,13 @@ fn append_effects(
         ("Requests withdrawn", "requests", "withdrawn_request_keys"),
     ] {
         description.push_str(&format!("\n{label}: {}", effects[count]));
-        if let Some(keys) = effects[keys].as_array() {
-            for key in keys {
-                if let (Some(space), Some(key)) = (key["space_id"].as_str(), key["key"].as_str()) {
-                    let name = space_names.get(space).map_or(space, String::as_str);
-                    let (key, name) = (output::safe(key), output::safe(name));
-                    description.push_str(&format!("\n  {key} in {name}"));
-                }
+        for key in effects[keys].as_array().into_iter().flatten() {
+            if let (Some(space), Some(work_key)) = (key["space_id"].as_str(), key["key"].as_str()) {
+                let name = space_names.get(space).map_or(space, String::as_str);
+                let title = output::safe(key["title"].as_str().unwrap_or_default());
+                let (key, name) = (output::safe(work_key), output::safe(name));
+                let separator = if title.is_empty() { "" } else { " " };
+                description.push_str(&format!("\n  {key}{separator}{title} in {name}"));
             }
         }
     }

@@ -9,7 +9,8 @@ use lorebay_core::{
     create_knowledge_entry, decline_request, delete_knowledge_entry, delete_task,
     list_agent_waiting_requests, list_arrivals, list_person_requests, list_waiting_requests,
     not_me_request, read_knowledge_entry, read_not_me_states, read_person_request, read_task_by_id,
-    reject_person_request, rule_knowledge, submit_person_request, submit_person_requests,
+    record_proposal_views_if_needed, reject_person_request, rule_knowledge, submit_person_request,
+    submit_person_requests,
 };
 use lorebay_http::PageSizes;
 use serde_json::{Value, json};
@@ -703,6 +704,51 @@ async fn propose_pair(relayed: &Relayed, agent: &Caller) -> PersonRequest {
         .unwrap()
         .swap_remove(0)
         .person_request
+}
+
+#[tokio::test]
+async fn automatic_views_count_proposals_reopened_by_due_not_me() {
+    with_sqlite(async |fixture, _| views_after_due_void(fixture).await).await;
+    with_postgres(views_after_due_void).await;
+}
+
+async fn views_after_due_void(fixture: &Fixture) {
+    let relayed = relayed_answer(fixture, false).await;
+    let single = propose(&relayed.state, &relayed.agent, creation("Single")).await;
+    let pair = propose_pair(&relayed, &relayed.agent).await;
+    for request in [single, pair] {
+        let declined = declined(fixture, &relayed, &request).await;
+        hold(&declined).await;
+        questions::backdate(fixture, &declined.id).await.unwrap();
+        let mut current = read_person_request(&declined.state, &declined.web, SPACE, &declined.id)
+            .await
+            .unwrap();
+        assert!(
+            current
+                .details
+                .proposals
+                .iter()
+                .all(|p| p.viewed == Some(false))
+        );
+        record_proposal_views_if_needed(&declined.state, &declined.web, &mut current)
+            .await
+            .unwrap();
+        assert!(
+            current
+                .details
+                .proposals
+                .iter()
+                .all(|p| p.viewed == Some(true))
+        );
+        let saved = read(&declined.state, &declined.web, &declined.id).await;
+        assert!(
+            saved["proposals"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|p| p["viewed"] == true)
+        );
+    }
 }
 
 /// Runs the hold job until it settles a later-deadline pick, so earlier due holds were seen.

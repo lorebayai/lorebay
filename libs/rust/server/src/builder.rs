@@ -94,11 +94,11 @@ use crate::release_gates::released;
 use crate::restore::{self, RestoreBlock};
 use crate::router::Routers;
 use crate::{
-    AccountAction, ActAction, AllowlistAction, AppState, HostExtension, HostRoute, MessageAction,
-    MigrationRefusal, OrgAction, OrgDirectory, OssMigrator, RecordAction, ServerCommand,
-    ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
+    AccountAction, ActAction, AllowlistAction, AppState, EmailAction, HostExtension, HostRoute,
+    MessageAction, MigrationRefusal, OrgAction, OrgDirectory, OssMigrator, RecordAction,
+    ServerCommand, ServerConfig, ServerError, ServerListeners, catalogs, default_org_directory,
 };
-use crate::{discovery, server_setting};
+use crate::{discovery, email_test, server_setting};
 use crate::{messages, server_admins};
 
 /// Where every host builds its server.
@@ -437,6 +437,12 @@ impl ServerBuilder {
         if matches!(command, ServerCommand::Serve) {
             return self.run_server().await;
         }
+        if let ServerCommand::Email {
+            action: EmailAction::Test { to },
+        } = command
+        {
+            return self.run_email_test(&to).await;
+        }
         let filter = EnvFilter::builder().parse_lossy(&self.config.telemetry.log_filter);
         let logs = fmt::layer().with_writer(io::stderr);
         let logs = match self.config.telemetry.log_format {
@@ -446,6 +452,17 @@ impl ServerBuilder {
         self.run_command(command)
             .with_subscriber(registry().with(filter).with(logs))
             .await
+    }
+
+    async fn run_email_test(mut self, to: &str) -> Result<()> {
+        self.build_settings()?;
+        let emails = self
+            .parts
+            .get::<EmailSettings>()
+            .context("missing EmailSettings")?;
+        let catalogs = catalogs(self.host_catalogs).with_default(&self.config.default_language);
+        let message = email_test::run(&self.config, &emails, &catalogs, to).await?;
+        writeln!(io::stdout().lock(), "{message}").context("could not write email test result")
     }
 
     async fn run_command(mut self, command: ServerCommand) -> Result<()> {
@@ -750,7 +767,9 @@ impl ServerBuilder {
             ServerCommand::Restore { action } => {
                 restore::command(&self.config, &self.parts, database, action).await
             }
-            ServerCommand::Serve => Err(anyhow!("unexpected serve command")),
+            ServerCommand::Email { .. } | ServerCommand::Serve => {
+                Err(anyhow!("unexpected early command"))
+            }
         }
     }
 

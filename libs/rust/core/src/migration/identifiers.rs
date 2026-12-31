@@ -559,6 +559,18 @@ pub(super) enum SpaceKnowledgeProposalRevision {
     WrittenAt,
 }
 
+#[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceKnowledgeProposalView {
+    CreatedAt,
+    Id,
+    PersonId,
+    ProposalHash,
+    ProposalId,
+    Table,
+    TenantId,
+    UpdatedAt,
+}
+
 #[derive(DeriveIden)]
 pub(super) enum SpaceStepUp {
     CreatedAt,

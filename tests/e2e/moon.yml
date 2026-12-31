@@ -12,6 +12,14 @@ tasks:
       # The installed browser sits outside moon's hash, so a cached pass proves nothing.
       cache: false
       runInCI: false
+  docs-shots:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "playwright test --config docs-shots.config.ts"
+    deps: ["@lorebay/web:build-storybook"]
+    options:
+      # The installed browser sits outside moon's hash, so a cached pass proves nothing.
+      cache: false
+      runInCI: false
   install-chromium:
     toolchains: ["javascript", "node", "typescript"]
     command: "playwright install chromium"

@@ -286,7 +286,8 @@ this section wins.
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below).
 3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
-   sharing both edges. On a phone: a sheet from the bottom, as wide as the screen.
+   sharing both edges. On a phone, a sheet opens from the bottom at full width.
+   New goal uses a full-height form in two steps.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -526,6 +527,7 @@ button labels only.
 | `home-sentence` | Unused legacy token. |
 | `headline-lg` | Unused legacy token. |
 | `headline-md` | Section and empty-state titles. |
+| `task-phone-status` | Status headings and the main question of each phone goal form step. |
 | `headline-sm` | Card, panel and dialog titles, and prose headings below the second level. |
 | `body-lg` | Long-form reading. |
 | `body-md` | Interface text. |
@@ -1416,9 +1418,11 @@ here.
 - **This week and Deadlines.** Upcoming deadlines and overdue goals in date
   order.
 - **Pinned.** Saved pins in order; editors can unpin with 10s Undo.
-- **Get started.** Centered 460px column with 112px seal, title, one sentence
-  and the first steps (Connect your AI, Paste the join prompt, optional Set a
-  goal). No progress bar, no empty card; "Hide" sits in ⋯.
+- **First steps.** An empty page centers the welcome seal at 112px wide,
+  title, one line and a 460px checklist. Step 1 opens with tools in two
+  columns, full rows on a phone. A completed step has a green check.
+  Selecting step 2 opens its prompt. Set a goal has no number. The space
+  menu holds Hide. An embedded checklist omits the seal.
 - **Waiting on you.** Heading links the count to Inbox; shows the first
   request in the one waiting card, with "N more waiting on you" below it.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
@@ -1457,9 +1461,17 @@ here.
   `Join or create a space`, and trailing chevron (a two-choice bottom sheet
   when both apply, direct action when only one applies, omitted when neither
   applies). Create a space uses a 460px dialog (`--confirm-dialog-width`) with
-  `Name`, `Who can find it`, and the address behind `Change address`, with
+  `Name`, `Who can find it`, and the address behind `Change address` (opening
+  automatically with a free suggestion and explanation when the name has no
+  Latin letters or numbers), with
   equal full-width footer buttons that stack when narrow or at 200% text size
   and no × button on its phone sheet.
+- **New goal.** The 460px form opens with the outcome, an editable short
+  name derived from its first sentence, checks and a date four weeks ahead.
+  The footer shares its width equally between Cancel and Create goal.
+  The full-height phone form asks for the outcome first, then for checks
+  and a date. It keeps a single full-width action at the foot of each step.
+  Proof and further goal settings open from one disclosure.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
   row on desktop, five from 1500px), files waiting on the reader (`To review`)
   first, then reported links marked `Can’t open`, then newest, then stable ID.
@@ -2483,7 +2495,6 @@ components:
   done-lately-story-shell: {width: 388px, height: 560px}
   done-lately-story-phone: {width: 346px}
   done-lately-story-phone-narrow: {width: 278px}
-  get-started-hide: {height: 26px}
   get-started-loading: {height: 180px}
   get-started-failed: {height: 152px}
   get-started-undo: {size: 10000ms}
@@ -2529,7 +2540,9 @@ components:
   setup-card-marker: {size: 22px}
   setup-card-marker-outline: {width: 1.5px}
   setup-card-small-icon: {size: 14px}
-  setup-card-progress: {width: 220px}
+  setup-card-solo: {width: 460px, height: 72dvh, typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
+  setup-card-seal: {width: 112px}
+  setup-card-step: {size: 28px}
   setup-card-story: {width: 1160px}
   setup-card-phone: {width: 338px}
   feed-card-figure: {width: 300px}

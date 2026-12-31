@@ -616,6 +616,7 @@ mod task_list;
 mod task_marks;
 mod task_offers;
 pub use task_marks::AgentMark;
+mod outline_text;
 mod task_not_me;
 mod task_outline;
 mod task_passages;
@@ -685,6 +686,7 @@ mod request_openings;
 pub use request_not_me::*;
 pub use request_openings::*;
 mod request_relays;
+mod task_snapshot;
 mod verdict_not_me;
 
 mod stored_reason;
