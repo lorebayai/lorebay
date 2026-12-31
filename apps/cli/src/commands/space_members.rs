@@ -176,8 +176,13 @@ async fn remove(
             .await?;
         return Ok(Outcome::completion_with_body(body, "Member removed."));
     }
+    let view = PreviewRender {
+        mode,
+        agent_verb: " leaves",
+        render: render_member_preview,
+    };
     if let Some(body) =
-        replay_saved_confirmation(&space.session, Method::DELETE, &json!({})).await?
+        replay_saved_confirmation(&space.session, Method::DELETE, &json!({}), view).await?
     {
         return Ok(Outcome::completion_with_body(body, "Member removed."));
     }
@@ -195,10 +200,8 @@ async fn remove(
         ConfirmPrompt {
             action: "Remove",
             target: &target_label,
-            agent_verb: " leaves",
             yes,
-            mode,
-            render: render_member_preview,
+            view,
         },
     )
     .await?;
@@ -206,13 +209,18 @@ async fn remove(
 }
 
 #[derive(Clone, Copy)]
+pub(super) struct PreviewRender {
+    pub mode: OutputMode,
+    pub agent_verb: &'static str,
+    pub render: fn(&Value, OutputMode, &str) -> Result<()>,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct ConfirmPrompt<'a> {
     pub action: &'a str,
     pub target: &'a str,
-    pub agent_verb: &'a str,
     pub yes: bool,
-    pub mode: OutputMode,
-    pub render: fn(&Value, OutputMode, &str) -> Result<()>,
+    pub view: PreviewRender,
 }
 
 pub(super) struct ConfirmTarget<'a> {
@@ -233,6 +241,7 @@ pub(super) async fn replay_saved_confirmation(
     session: &Session,
     method: Method,
     base_body: &Value,
+    view: PreviewRender,
 ) -> Result<Option<Value>> {
     let Some((write, target)) =
         WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
@@ -246,6 +255,7 @@ pub(super) async fn replay_saved_confirmation(
         .await;
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(&session.store, exit).await?;
+    hint_preview_changed(&result, view)?;
     result.map(Some)
 }
 
@@ -254,15 +264,15 @@ pub(super) async fn confirmed_write(
     prompt: ConfirmPrompt<'_>,
 ) -> Result<Value> {
     if let Some(token) = target.confirmation.as_deref() {
-        return send_explicit_confirmation(&target, token, prompt).await;
+        return send_explicit_confirmation(&target, token, prompt.view).await;
     }
     let (preview, confirmation) = match fetch_preview(&target).await? {
         PreviewStep::Done(body) => return Ok(body),
         PreviewStep::NeedsConfirm(preview, confirmation) => (preview, confirmation),
     };
     if prompt.yes {
-        if !matches!(prompt.mode, OutputMode::Json) {
-            (prompt.render)(&preview, prompt.mode, prompt.agent_verb)?;
+        if !matches!(prompt.view.mode, OutputMode::Json) {
+            (prompt.view.render)(&preview, prompt.view.mode, prompt.view.agent_verb)?;
         }
         return Err(Failure::local(
             CLI_CANCELLED,
@@ -276,7 +286,7 @@ pub(super) async fn confirmed_write(
 async fn send_explicit_confirmation(
     target: &ConfirmTarget<'_>,
     token: &str,
-    prompt: ConfirmPrompt<'_>,
+    view: PreviewRender,
 ) -> Result<Value> {
     let write = WriteKey::begin_with_target(&target.session.store, &target.session.sign_in).await?;
     let bound = bind_confirmation_target(&write, target, token).await?;
@@ -291,17 +301,22 @@ async fn send_explicit_confirmation(
         .await;
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
     write.finish(&target.session.store, exit).await?;
-    if let Err(Failure::Server { ref body, .. }) = result
+    hint_preview_changed(&result, view)?;
+    result
+}
+
+fn hint_preview_changed(result: &Result<Value>, view: PreviewRender) -> Result<()> {
+    if let Err(Failure::Server { body, .. }) = result
         && body["code"] == REQUEST_PREVIEW_CHANGED
-        && !matches!(prompt.mode, OutputMode::Json)
+        && !matches!(view.mode, OutputMode::Json)
     {
         output::hint("This changed since you read it.")?;
-        (prompt.render)(&body["preview"], prompt.mode, prompt.agent_verb)?;
+        (view.render)(&body["preview"], view.mode, view.agent_verb)?;
         if let Some(new_val) = body["confirmation"].as_str() {
             output::hint(&format!("Confirm with --confirmation {new_val}"))?;
         }
     }
-    result
+    Ok(())
 }
 
 async fn fetch_preview(target: &ConfirmTarget<'_>) -> Result<PreviewStep> {
@@ -342,12 +357,12 @@ async fn interactive_confirm_loop(
     let http = Http::new()?;
     let mut write: Option<WriteKey> = None;
     loop {
-        show_interactive_preview(&preview, &confirmation, prompt)?;
+        show_interactive_preview(&preview, &confirmation, prompt.view)?;
         if let Err(error) = output::confirm(prompt.action, prompt.target) {
             if let Some(key) = write.take() {
                 key.finish(&target.session.store, error.exit_code()).await?;
             }
-            return Err(if matches!(prompt.mode, OutputMode::Json) {
+            return Err(if matches!(prompt.view.mode, OutputMode::Json) {
                 error.local_with_confirmation(preview, confirmation)
             } else {
                 error
@@ -375,7 +390,7 @@ async fn interactive_confirm_loop(
                     && body["preview"].is_array()
                     && body["confirmation"].is_string() =>
             {
-                if !matches!(prompt.mode, OutputMode::Json) {
+                if !matches!(prompt.view.mode, OutputMode::Json) {
                     output::hint("This changed since you read it.")?;
                 }
                 preview = body["preview"].clone();
@@ -394,9 +409,9 @@ async fn interactive_confirm_loop(
 fn show_interactive_preview(
     preview: &Value,
     confirmation: &str,
-    prompt: ConfirmPrompt<'_>,
+    view: PreviewRender,
 ) -> Result<()> {
-    if matches!(prompt.mode, OutputMode::Json) {
+    if matches!(view.mode, OutputMode::Json) {
         if io::stdin().is_terminal() {
             writeln!(
                 io::stderr().lock(),
@@ -406,7 +421,7 @@ fn show_interactive_preview(
         }
         return Ok(());
     }
-    (prompt.render)(preview, prompt.mode, prompt.agent_verb)
+    (view.render)(preview, view.mode, view.agent_verb)
 }
 
 async fn ensure_confirmation_key<'a>(
@@ -533,7 +548,13 @@ async fn make_viewer(
     let space = Space::required(store, space, MEMBER_GROUP).await?;
     let role = Role::Viewer.as_str();
     let base_body = json!({"role": role});
-    if let Some(body) = replay_saved_confirmation(&space.session, Method::PATCH, &base_body).await?
+    let view = PreviewRender {
+        mode,
+        agent_verb: "",
+        render: render_member_preview,
+    };
+    if let Some(body) =
+        replay_saved_confirmation(&space.session, Method::PATCH, &base_body, view).await?
     {
         return Ok(space_member_output(body));
     }
@@ -552,10 +573,8 @@ async fn make_viewer(
         ConfirmPrompt {
             action: "Make",
             target: &target_label,
-            agent_verb: "",
             yes,
-            mode,
-            render: render_member_preview,
+            view,
         },
     )
     .await?;

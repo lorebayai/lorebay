@@ -19,8 +19,8 @@ use crate::http::{Http, invalid_response};
 use crate::output::{self, Field, Fields, Outcome, confirm, shell_word};
 
 use super::space_members::{
-    ConfirmPrompt, ConfirmTarget, confirmed_write, print_preview, render_member_preview,
-    replay_saved_confirmation, space_member_output,
+    ConfirmPrompt, ConfirmTarget, PreviewRender, confirmed_write, print_preview,
+    render_member_preview, replay_saved_confirmation, space_member_output,
 };
 use super::{Listing, api_path, page_outcome, read_page};
 
@@ -364,7 +364,14 @@ async fn leave(
             .await?;
         return Ok(Outcome::completion_with_body(answer, "Left the space."));
     }
-    if let Some(answer) = replay_saved_confirmation(&space.session, Method::POST, &body).await? {
+    let view = PreviewRender {
+        mode,
+        agent_verb: " leaves",
+        render: render_member_preview,
+    };
+    if let Some(answer) =
+        replay_saved_confirmation(&space.session, Method::POST, &body, view).await?
+    {
         return Ok(Outcome::completion_with_body(answer, "Left the space."));
     }
     let space = super::pin_space_for_retry(&http, &space).await?;
@@ -382,10 +389,8 @@ async fn leave(
         ConfirmPrompt {
             action: "Leave",
             target: &space.slug,
-            agent_verb: " leaves",
             yes,
-            mode,
-            render: render_member_preview,
+            view,
         },
     )
     .await?;
@@ -661,7 +666,14 @@ async fn archive(
             "Archive approval requested.",
         ));
     }
-    if let Some(body) = replay_saved_confirmation(&space.session, Method::POST, &json!({})).await? {
+    let view = PreviewRender {
+        mode,
+        agent_verb: "",
+        render: render_archive_preview,
+    };
+    if let Some(body) =
+        replay_saved_confirmation(&space.session, Method::POST, &json!({}), view).await?
+    {
         return Ok(Outcome::completion_with_body(body, ARCHIVED));
     }
     let (space, _) = super::pin_target(&http, &space, None).await?;
@@ -679,10 +691,8 @@ async fn archive(
         ConfirmPrompt {
             action: "Archive",
             target: &space.slug,
-            agent_verb: "",
             yes,
-            mode,
-            render: render_archive_preview,
+            view,
         },
     )
     .await?;
