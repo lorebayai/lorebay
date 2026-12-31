@@ -4,7 +4,7 @@ Generated from the server's registered MCP tool definitions via
 `dump-reference`. Do not edit by hand; run `bash ci/docs/gen-mcp.sh`
 to regenerate.
 
-Total default tools: **85**.
+Total default tools: **86**.
 
 Every tool accepts two optional registry selectors (omitted from the
 per-tool tables below):
@@ -60,6 +60,7 @@ links, see [Rules](../rules.md).
 | [`get_goal_dead_ends`](#get_goal_dead_ends) | Read | `goal_id` | Read every dead end of the goal's rounds, newest first, in parts of at most 8,000 characters. |
 | [`get_goal_done_condition`](#get_goal_done_condition) | Read | `goal_id` | Read the goal's current done condition, under 4,000 characters. |
 | [`get_goal_history`](#get_goal_history) | Read | `goal_id` | Read a goal's history chapter by chapter, newest first, with dated events oldest first inside each chapter. |
+| [`get_goal_outline`](#get_goal_outline) | Read | `goal_id` | Read a goal's outline as text under 8,000 characters, with its header and last two chapters. |
 | [`get_knowledge`](#get_knowledge) | Read | — | Read the latest version of one Knowledge entry. |
 | [`get_link`](#get_link) | Read | `link` | Resolve a Lorebay short link or web address of this server pasted by your person, under your current read access. |
 | [`get_personal_context`](#get_personal_context) | Read | — | Read your sponsoring person's private Personal context in a space (leave out space_id if you have only one space, active or waiting) before writing, even when session start omitted it. |
@@ -804,6 +805,21 @@ Read a goal's history chapter by chapter, newest first, with dated events oldest
 | `goal_id` | `string` | Yes |  |
 | `limit` | `integer` | No | Default: `25`. min 1, max 100. |
 
+## `get_goal_outline`
+
+**Annotations:** Read
+
+Read a goal's outline as text under 8,000 characters, with its header and last two chapters. chapter or round reads one in full; order is oldest or newest. Waiting requests, large chapters and rounds come in revision-pinned parts. The outline also gives waiting suggestions whole beside waiting requests, or says none wait. Read every part before acting; fetch chapters and rounds named by cuts. Text revision is not a typed since position.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chapter` | `integer` | No | min 1. |
+| `goal_id` | `string` | Yes |  |
+| `order` | `string` | No | Values: `oldest`, `newest`. |
+| `part` | `integer` | No | min 1. |
+| `revision` | `string` | No |  |
+| `round` | `integer` | No | min 1. |
+
 ## `get_knowledge`
 
 **Annotations:** Read
@@ -896,7 +912,7 @@ Read every checkpoint of a task by task_id, oldest first, each with headline, bo
 
 **Annotations:** Read
 
-Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order. A chapter or part 1 of a revision answers "Read the outline again." after the task's state, title, holder or draft changes (a wait starting or ending aside), or a child task's; later parts of the whole outline still read then. Whenever you get that answer, read again without revision.
+Read a task's outline as text by task_id, capped at 8,000 characters. Returns kind, task_id, key, revision, part, parts, text, and chapters ({number, name, state}). When parts is more than 1, read every part of the same revision before acting. Pass chapter to read one chapter, part with revision to read another part, and order (oldest or newest) to choose order. The outline gives picked-up suggestions as key events in their chapters and waiting suggestions whole in the live chapter. A chapter or part 1 of a revision answers "Read the outline again." after the task's state, title, holder or draft changes (a wait starting or ending aside), or a child task's, and any part answers "Read the outline again." after a suggestion changes; later parts of the whole outline otherwise still read. Whenever you get that answer, read again without revision.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -1359,7 +1375,7 @@ Suggest one pending private Personal context replacement in a space (leave out s
 
 **Annotations:** Write
 
-Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, bearings, and say, a handover read-back instruction when taking over with a plan, or null. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, outline, bearings, and say, a handover read-back instruction when taking over with a plan, or null. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

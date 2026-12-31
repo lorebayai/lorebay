@@ -965,7 +965,7 @@ function FileDetailView({
         link={linkCard}
         mayReportLink={Boolean(file.link) && !space.closed}
         showVersions={!file.link}
-        canCompare={isComparableText(file.kind)}
+        canCompare={isComparableText(file.kind) || showImagePreview}
         namespaceId={namespaceId}
         viewer={reader}
         viewerId={reader}
@@ -1016,6 +1016,12 @@ function FileDetailView({
           if (comparison) router.push(recordHref, { scroll: false });
           else router.back();
         }}
+        downloadHref={
+          file.link
+            ? undefined
+            : (record, copy) =>
+                spaceFileDownloadHref(webBase, scene, record.id, copy.number)
+        }
         onDownload={
           file.link
             ? undefined

@@ -1220,6 +1220,23 @@ async fn task_suggest_sends_anchors_and_prints_receipt() {
     assert!(text.contains("S-1"));
     assert!(text.contains("Start with one region"));
     assert!(text.contains("sent"));
+    let outline = server
+        .run(&["task", "outline", "T-1", "--space", &space])
+        .await;
+    assert_success(&outline);
+    let outline_text = String::from_utf8(outline.stdout).unwrap();
+    assert!(
+        outline_text.contains("Suggestion S-1 from "),
+        "{outline_text}"
+    );
+    assert!(
+        outline_text.contains("Start with one region"),
+        "{outline_text}"
+    );
+    assert!(
+        outline_text.contains("T-1 · selected at rev 1"),
+        "{outline_text}"
+    );
 }
 
 #[tokio::test]
