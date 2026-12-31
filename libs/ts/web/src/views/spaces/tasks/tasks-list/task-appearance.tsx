@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import type { Translate } from "@lorebay/ui/messages";
 import type { Formats } from "@lorebay/ui/format";
 import {
@@ -118,7 +119,7 @@ export function statusWord(
   readerId?: string,
 ) {
   const reader = isWaitingOnReader(task, currentReader, readerId);
-  const recipient = task.waiter?.split(" ")[0];
+  const recipient = personFirstName(task.waiter ?? "") || undefined;
   if (task.status === "waiting")
     return "Waiting on " + (reader ? "you" : (recipient ?? "someone"));
   return stylesFor[task.status].word;
@@ -337,12 +338,7 @@ export function TaskAgent(props: ComponentProps<typeof Agent>) {
   );
 }
 
-export function taskFirstName(name: string) {
-  return /[\p{Letter}&&\p{Script=Latin}]/v.test(name) &&
-    !/[\p{Letter}&&\P{Script=Latin}]/v.test(name)
-    ? (name.split(" ")[0] ?? name)
-    : name;
-}
+export const taskFirstName = personFirstName;
 
 export function spokenAgent(t: Translate, { agent, agentInfo }: Task) {
   const name = `\u2068${agent}\u2069`;

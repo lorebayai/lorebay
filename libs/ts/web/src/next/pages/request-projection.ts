@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import type { Translate } from "@lorebay/ui/messages";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
@@ -577,7 +578,7 @@ export function projectFocusedRequest(
         name: requesterName,
         type: "agent",
         tint: 1,
-        initial: Array.from(bareName ?? requesterName)[0],
+        initial: personInitials(bareName ?? requesterName, 1),
         ...(harness ? { harness } : {}),
       }
     : { name: requesterName, type: "person" };

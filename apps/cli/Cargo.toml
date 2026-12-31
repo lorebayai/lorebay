@@ -37,8 +37,8 @@ whoami.workspace = true
 anyhow.workspace = true
 rustix = { workspace = true, features = ["pty"] }
 lorebay-testkit.workspace = true
-sea-orm = { workspace = true, features = ["runtime-tokio", "sqlx-postgres", "sqlx-sqlite", "with-uuid"] }
 tokio = { workspace = true, features = ["io-util", "net", "process", "sync"] }
+wiremock.workspace = true
 
 [[test]]
 name = "api"

@@ -1,3 +1,4 @@
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import {
   mergeProps,
@@ -115,9 +116,7 @@ export function WaitingOnRecipients({
               {recipients.map(({ id, name, detail, state }) => (
                 <li key={id} className={styles.person}>
                   <Avatar aria-hidden="true">
-                    <AvatarFallback>
-                      {Array.from(name.trim())[0]}
-                    </AvatarFallback>
+                    <AvatarFallback>{personInitials(name, 1)}</AvatarFallback>
                   </Avatar>
                   <span className={styles.who}>
                     <b>{name}</b>

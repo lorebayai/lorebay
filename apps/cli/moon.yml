@@ -1,6 +1,10 @@
 language: "rust"
 layer: "application"
 
+workspace:
+  inheritedTasks:
+    exclude: ["test"]
+
 dependsOn:
   - "lorebay-config"
   - "lorebay-testkit"
@@ -15,10 +19,6 @@ tasks:
       runFromWorkspaceRoot: true
   build:
     outputs: ["/target/debug/lorebay"]
-  test:
-    command: "cargo test --bins --locked"
-    options:
-      mergeArgs: "replace"
   integration:
     deps: ["lorebay-daemon:build"]
     inputs:

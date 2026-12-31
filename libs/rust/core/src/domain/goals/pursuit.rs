@@ -230,6 +230,55 @@ fn build_pursuit(
     }
 }
 
+pub(super) fn latest_pursuit_cached(
+    cache: &super::cache::GoalCache,
+    caller: &Caller,
+) -> Result<Option<Pursuit>, GoalError> {
+    let Some(row) = cache.latest_pursuit_row().cloned() else {
+        return Ok(None);
+    };
+    Ok(with_names_cached(cache, caller, vec![row])?.pop())
+}
+
+fn with_names_cached(
+    cache: &super::cache::GoalCache,
+    caller: &Caller,
+    rows: Vec<space_goal_pursuit::Model>,
+) -> Result<Vec<Pursuit>, GoalError> {
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = unique_uuids(&rows.iter().map(|row| row.agent_id).collect::<Vec<_>>());
+    let qualified = qualifies_for_caller(caller);
+    let reader = qualified.then_some(caller);
+    let agents = cache.named_agents_in_memory(reader, &ids)?;
+    let bare_names = qualified.then(|| cache.agent_names());
+    let reader_person = stored_id(caller.person_id());
+    rows.into_iter()
+        .map(|row| {
+            let agent = agents
+                .get(&row.agent_id)
+                .ok_or_else(|| anyhow::anyhow!("Missing pursuit agent"))?;
+            let bare_name = match &bare_names {
+                Some(names) => agent_name(names, row.agent_id)?,
+                None => agent.name.clone(),
+            };
+            let sponsor = cache
+                .people
+                .get(&row.sponsor_person_id.to_string())
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing pursuit sponsor"))?;
+            Ok(build_pursuit(
+                row,
+                agent,
+                bare_name,
+                sponsor,
+                (qualified, reader_person),
+            ))
+        })
+        .collect()
+}
+
 /// Names each row's agent and sponsor, keeping the rows' order.
 async fn with_names(
     (tx, state): (&DatabaseTransaction, &LibraryState),
@@ -435,17 +484,28 @@ async fn build_pursued_goal(
     row: space_goal::Model,
     space: &AuthorizedSpace,
 ) -> Result<PursuedGoal, GoalError> {
-    let goal = render((tx, state, caller), row.clone(), space, None).await?;
-    let (current, previous) = latest_two_pursuits((tx, state), caller, row.id).await?;
+    let cache = super::cache::GoalCache::load((tx, state, caller), &row).await?;
+    let goal =
+        super::read::render_with_cache((tx, state, caller), Some(&cache), row.clone(), space, None)
+            .await?;
+    let (current, previous) = latest_two_pursuits_cached(&cache, caller)?;
     let (plan, say) = match current.filter(|c| c.row.ended_at.is_none()) {
         Some(current) => {
             let reader = (tx, state, caller);
-            pursuit_plan_and_say(reader, &row, (&current, previous.as_ref())).await?
+            pursuit_plan_and_say(reader, Some(&cache), &row, (&current, previous.as_ref())).await?
         }
         None => (None, None),
     };
-    let bearings = bearings((tx, state, caller), &goal).await?;
-    let outline = super::outline::for_pursuit((tx, state, caller), &row, space).await?;
+    let (bearings, dead_ends) =
+        super::bearings::bearings_with_cache((tx, state, caller), Some(&cache), &goal).await?;
+    let outline = super::outline::for_pursuit_cached(
+        (tx, state, caller),
+        &cache,
+        &row,
+        space,
+        (&goal, plan.as_ref(), &dead_ends),
+    )
+    .await?;
     Ok(PursuedGoal {
         goal,
         plan,
@@ -455,21 +515,12 @@ async fn build_pursued_goal(
     })
 }
 
-async fn latest_two_pursuits(
-    (tx, state): (&DatabaseTransaction, &LibraryState),
+fn latest_two_pursuits_cached(
+    cache: &super::cache::GoalCache,
     caller: &Caller,
-    goal_id: Uuid,
 ) -> Result<(Option<Pursuit>, Option<Pursuit>), GoalError> {
-    let mut rows = GoalPursuitRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goal(goal_id)
-        .await?;
-    rows.sort_by(|a, b| {
-        (b.ended_at.is_none(), b.started_at, b.id).cmp(&(a.ended_at.is_none(), a.started_at, a.id))
-    });
-    rows.truncate(2);
-    let mut latest = with_names((tx, state), caller, rows).await?.into_iter();
+    let rows = cache.latest_two_pursuit_rows();
+    let mut latest = with_names_cached(cache, caller, rows)?.into_iter();
     Ok((latest.next(), latest.next()))
 }
 

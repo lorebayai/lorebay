@@ -5,9 +5,10 @@ use std::process::Output;
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    CREDENTIALS_FILE, DeviceSigningIn, Server, add_namespace, assert_json_error,
+    CREDENTIALS_FILE, DeviceSigningIn, FakeServer, Server, add_namespace, assert_json_error,
     assert_long_step_accepted, assert_namespace_refusals, assert_private_credentials,
-    assert_success, assert_usage, assert_usage_lines, body, list_items, output_args,
+    assert_success, assert_usage, assert_usage_lines, assert_write_retries, body, list_items,
+    output_args,
 };
 
 #[tokio::test]
@@ -16,10 +17,10 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
         Server::configured(json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}})).await;
     server.login().await;
     let previous = server.credentials();
-    let other = add_namespace(&server);
+    let other = add_namespace(&server.cli_home);
     let path = server.home().join(CREDENTIALS_FILE);
-    let marker = server.directory.path().join("browser-opened");
-    let opener = server.directory.path().join("opener");
+    let marker = server.cli_home.directory.path().join("browser-opened");
+    let opener = server.cli_home.directory.path().join("opener");
     fs::write(
         &opener,
         format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
@@ -40,8 +41,8 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
     let saved = server.credentials();
     assert_eq!(saved["bases"]["api"], format!("{}/api", server.url));
     assert!(saved["access_token"] != previous["access_token"]);
-    assert_private_credentials(&server);
-    assert_namespace_refusals(&server).await;
+    assert_private_credentials(&server.cli_home);
+    assert_namespace_refusals(&server.cli_home).await;
     let later = server
         .run(&["agent", "list", "--namespace", "team", "--json"])
         .await;
@@ -72,59 +73,100 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
 
 #[tokio::test]
 async fn login_device_fails_when_person_declines() {
-    let server =
-        Server::configured(json!({"sign_in": {"advanced": {"device": {"poll": "1s"}}}})).await;
-    let login = server.device_signing_in().await;
-    server.decide_device(&login, "decline").await;
-    assert_failure(&login.finish().await, "access_denied", "declined");
-    assert!(!server.home().join(CREDENTIALS_FILE).exists());
+    let fake = FakeServer::unauthenticated().await;
+    fake.mount_json(
+        "POST",
+        "/api/oauth/device",
+        200,
+        json!({
+            "device_code": "dev-decline",
+            "user_code": "ABCD-1234",
+            "verification_uri": format!("{}/sign-in/code", fake.url),
+            "verification_uri_complete": format!("{}/sign-in/code?code=ABCD-1234", fake.url),
+            "expires_in": 600,
+            "interval": 1,
+        }),
+    )
+    .await;
+    fake.mount_json(
+        "POST",
+        "/api/oauth/token",
+        400,
+        json!({"error": "access_denied", "error_description": "Sign-in declined."}),
+    )
+    .await;
+    let output = fake
+        .run(&[
+            "login",
+            "--server",
+            &fake.url,
+            "--device",
+            "--no-browser",
+            "--json",
+        ])
+        .await;
+    assert_failure(&output, "access_denied", "declined");
+    assert!(!fake.home.home().join(CREDENTIALS_FILE).exists());
 }
 
 #[tokio::test]
 async fn login_preserves_permissions_when_credentials_directory_exists() {
-    let server = Server::start().await;
-    fs::create_dir(server.home()).unwrap();
-    fs::set_permissions(server.home(), fs::Permissions::from_mode(0o750)).unwrap();
-    server.login().await;
+    let fake = FakeServer::unauthenticated().await;
+    fake.mount_device_login("team", &fake.namespace_id, "perm-tok")
+        .await;
+    fake.mount_json(
+        "GET",
+        &format!("/api/v1/namespaces/{}/agents", fake.namespace_id),
+        200,
+        json!({"items": [], "next_cursor": null}),
+    )
+    .await;
+    fs::create_dir(fake.home.home()).unwrap();
+    fs::set_permissions(fake.home.home(), fs::Permissions::from_mode(0o750)).unwrap();
+    assert_success(
+        &fake
+            .run(&["login", "--server", &fake.url, "--device", "--no-browser"])
+            .await,
+    );
     assert_eq!(
-        fs::metadata(server.home()).unwrap().permissions().mode() & 0o777,
+        fs::metadata(fake.home.home()).unwrap().permissions().mode() & 0o777,
         0o750
     );
     assert_eq!(
-        fs::metadata(server.home().join(CREDENTIALS_FILE))
+        fs::metadata(fake.home.home().join(CREDENTIALS_FILE))
             .unwrap()
             .permissions()
             .mode()
             & 0o777,
         0o600
     );
-    assert_success(&server.run(&["agent", "list"]).await);
+    assert_success(&fake.run(&["agent", "list"]).await);
 }
 
 #[tokio::test]
 async fn login_fails_when_server_is_plain_http_outside_loopback() {
-    let server = Server::start().await;
+    let fake = FakeServer::unauthenticated().await;
     for address in [
         "http://example.com",
         "http://192.168.1.1",
         "http://[::2]",
         "ftp://localhost",
     ] {
-        let output = server
+        let output = fake
             .run(&["login", "--server", address, "--device", "--json"])
             .await;
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["code"], "cli.usage");
-        assert!(!server.home().join(CREDENTIALS_FILE).exists());
+        assert!(!fake.home.home().join(CREDENTIALS_FILE).exists());
     }
 }
 
 #[tokio::test]
 async fn help_and_usage_use_documented_exit_codes() {
-    let server = Server::start().await;
-    assert_command_help_documented(&server).await;
+    let fake = FakeServer::unauthenticated().await;
+    assert_command_help_documented(&fake).await;
     for arguments in [
         vec!["login", "http://127.0.0.1:8080"],
         vec!["task"],
@@ -159,27 +201,27 @@ async fn help_and_usage_use_documented_exit_codes() {
         vec!["profile", "change"],
         vec!["open"],
     ] {
-        let output = server.run(&arguments).await;
+        let output = fake.run(&arguments).await;
         assert_eq!(output.status.code(), Some(2));
         assert!(output.stdout.is_empty());
         if arguments.contains(&"--json") {
             let error: Value = serde_json::from_slice(&output.stderr).unwrap();
             assert_eq!(error["code"], "cli.usage");
         } else {
-            assert_usage_lines(&server, &arguments, &output).await;
+            assert_usage_lines(&fake.home, &arguments, &output).await;
         }
     }
-    assert_records_need_sign_in(&server).await;
-    let unsupported = server.run(&["extension", "--json"]).await;
+    assert_records_need_sign_in(&fake).await;
+    let unsupported = fake.run(&["extension", "--json"]).await;
     assert_eq!(unsupported.status.code(), Some(7));
     let error: Value = serde_json::from_slice(&unsupported.stderr).unwrap();
     assert_eq!(error["exit_code"], 7);
     assert_eq!(error["code"], "server.feature_unsupported");
-    assert!(!server.home().exists());
-    assert_version_preserves_credentials(&server).await;
+    assert!(!fake.home.home().exists());
+    assert_version_preserves_credentials(&fake).await;
 }
 
-async fn assert_records_need_sign_in(server: &Server) {
+async fn assert_records_need_sign_in(fake: &FakeServer) {
     for arguments in [
         &["knowledge", "show", "K-1"][..],
         &["request", "show", "R-1"],
@@ -189,7 +231,7 @@ async fn assert_records_need_sign_in(server: &Server) {
         &["task", "list", "--after", "-cursor"],
         &["task", "show", "T-1", "--results", "--after", "--c"],
     ] {
-        let output = server.run(&output_args("json", arguments)).await;
+        let output = fake.run(&output_args("json", arguments)).await;
         assert_json_error(&output, 3, "cli.login_required");
     }
 }
@@ -268,19 +310,15 @@ const HELP_COMMANDS: &[&[&str]] = &[
     &["status", "--help"],
 ];
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "The scenario owns its temporary credentials file."
-)]
-async fn assert_version_preserves_credentials(server: &Server) {
-    let home = server.home();
+async fn assert_version_preserves_credentials(fake: &FakeServer) {
+    let home = fake.home.home();
     let credentials = home.join(CREDENTIALS_FILE);
     let invalid = b"invalid credentials";
-    fs::create_dir(home).unwrap();
+    fs::create_dir(&home).unwrap();
     fs::write(&credentials, invalid).unwrap();
     fs::set_permissions(&credentials, fs::Permissions::from_mode(0o644)).unwrap();
 
-    let version = server.run(&["--version"]).await;
+    let version = fake.run(&["--version"]).await;
     assert_success(&version);
     assert_eq!(
         version.stdout,
@@ -294,19 +332,15 @@ async fn assert_version_preserves_credentials(server: &Server) {
     );
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "The scenario reads the command help and usage problem."
-)]
-async fn assert_command_help_documented(server: &Server) {
+async fn assert_command_help_documented(fake: &FakeServer) {
     for group in ["request", "knowledge"] {
-        let output = server.run(&[group, "--help"]).await;
+        let output = fake.run(&[group, "--help"]).await;
         assert_success(&output);
         let help = String::from_utf8(output.stdout).unwrap();
         assert!(help.contains("decline"));
         assert!(!help.contains("reject"));
     }
-    let removed = server
+    let removed = fake
         .run(&["request", "reject", "R-1", "--space", "team", "--json"])
         .await;
     assert_usage(&removed);
@@ -318,7 +352,7 @@ async fn assert_command_help_documented(server: &Server) {
             .contains("unrecognized subcommand 'reject'")
     );
     for arguments in HELP_COMMANDS {
-        let output = server.run(arguments).await;
+        let output = fake.run(arguments).await;
         assert_success(&output);
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(stdout.contains("Usage:"));
@@ -388,10 +422,6 @@ fn strip_clap_annotations(mut text: &str) -> String {
     description
 }
 
-#[expect(
-    clippy::unwrap_used,
-    reason = "The executable scenario must return a complete error object."
-)]
 fn assert_failure(output: &Output, code: &str, message: &str) {
     assert_eq!(
         output.status.code(),
@@ -411,10 +441,19 @@ fn assert_failure(output: &Output, code: &str, message: &str) {
 
 #[tokio::test]
 async fn fresh_step_accepts_configured_twenty_minute_lifetime() {
-    let server = Server::configured(json!({
-        "sign_in": {"advanced": {"step": "20m", "device": {"code": "20m"}}}
-    }))
-    .await;
-    server.login().await;
-    assert_long_step_accepted(&server).await;
+    let fake = FakeServer::unauthenticated().await;
+    let mut discovery = fake.default_discovery();
+    discovery["limits"]["step"] = json!("20m");
+    fake.mount_discovery(discovery).await;
+    fake.seed_credentials(&fake.home.home());
+    let mut saved = fake.credentials();
+    saved["limits"]["step"] = json!("20m");
+    fake.save_credentials(&saved);
+    assert_long_step_accepted(&fake.home, &fake.url).await;
+}
+
+#[tokio::test]
+async fn write_retries_keep_pending_keys_and_step_up_confirmed_writes() {
+    let fake = FakeServer::start().await;
+    assert_write_retries(&fake.home, &fake.url).await;
 }

@@ -4,11 +4,12 @@ use std::time::Duration;
 
 use lorebay_core::{
     AskApproval, AskedRequest, GoalAccept, GoalGateChanges, GoalGateEdit, GoalHealthValue,
-    GoalOffer, LibraryState, PersonRequest, PersonRequestError, PersonRequestStatus,
-    PersonRequestTarget, RequestApproval, RequestDecline, RequestWords, SpendInput, TaskChanges,
-    TaskGoalChange, TaskSettings, WaitingRequestFilters, accept_goal, add_spend_report,
-    approve_request, ask_approval, change_goal_gates, change_task, count_waiting_requests,
-    decline_request, list_waiting_requests, not_me_request, offer_goal, read_person_request,
+    GoalOffer, GoalOutlineInput, LibraryState, PersonRequest, PersonRequestError,
+    PersonRequestStatus, PersonRequestTarget, RequestApproval, RequestDecline, RequestWords,
+    SpendInput, TaskChanges, TaskGoalChange, TaskSettings, WaitingRequestFilters, accept_goal,
+    add_spend_report, approve_request, ask_approval, change_goal_gates, change_task,
+    count_waiting_requests, decline_request, get_goal_outline, list_waiting_requests,
+    not_me_request, offer_goal, read_person_request, read_pursuit,
 };
 use lorebay_types::Clock;
 
@@ -449,6 +450,43 @@ async fn change_goal_gates_refreshes_goal_health_after_staling_gate_ask() {
     .await;
 }
 
+async fn assert_cached_goal_omits_foreign_gates(
+    state: &LibraryState,
+    caller: &Caller,
+    key: &str,
+    expected: &Goal,
+) {
+    let pursued = read_pursuit(state, caller, &expected.id.to_string())
+        .await
+        .unwrap();
+    assert_eq!(pursued.goal.waiting.len(), expected.waiting.len());
+    assert!(
+        pursued
+            .goal
+            .terms
+            .gates
+            .iter()
+            .all(|g| g.approvals.is_empty())
+    );
+    let outline = get_goal_outline(
+        state,
+        caller,
+        super::pursuit::at(key),
+        GoalOutlineInput::builder().build(),
+    )
+    .await
+    .unwrap();
+    let header_goal = outline.header.unwrap().goal.goal;
+    assert_eq!(header_goal.waiting.len(), expected.waiting.len());
+    assert!(
+        header_goal
+            .terms
+            .gates
+            .iter()
+            .all(|g| g.approvals.is_empty())
+    );
+}
+
 #[tokio::test]
 async fn change_goal_gates_refreshes_other_goal_when_staled_task_was_filed_under_it() {
     databases(async |f| {
@@ -483,6 +521,7 @@ async fn change_goal_gates_refreshes_other_goal_when_staled_task_was_filed_under
             .goal;
         assert_eq!(waiting.spend.coverage, Some(true));
         assert_eq!(waiting.health.health, Some(GoalHealthValue::AtRisk));
+        assert_cached_goal_omits_foreign_gates(&state, &f.person, "G-2", &waiting).await;
 
         let changes = GoalGateChanges {
             remove: Some("1".into()),

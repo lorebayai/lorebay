@@ -147,6 +147,7 @@ export function InvitePeopleForm({
 
   return (
     <form
+      noValidate
       className={styles.invite}
       data-variant={variant}
       aria-labelledby={headingId ?? `${id}-title`}

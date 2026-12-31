@@ -522,9 +522,16 @@ pub(super) async fn waiting(
         .filter_map(|row| row.waits_on.map(|id| id.to_string()))
         .collect::<Vec<_>>();
     let names = people_with_former(tx, &goal.tenant_id.to_string(), &ids).await?;
+    waiting_from_rows(rows, &names)
+}
+
+pub(super) fn waiting_from_rows(
+    rows: Vec<space_person_request::Model>,
+    names: &words::Names,
+) -> Result<Vec<RequestRead<GoalWaiting>>, GoalError> {
     rows.into_iter()
         .filter(|row| row.status == "pending")
-        .map(|row| super::requests::waiting_row(row, &names).map(RequestRead::Full))
+        .map(|row| super::requests::waiting_row(row, names).map(RequestRead::Full))
         .collect()
 }
 
@@ -543,6 +550,15 @@ pub(super) async fn read_approvals(
         .filter_map(|row| row.decided_by.map(|id| id.to_string()))
         .collect::<Vec<_>>();
     let names = people_with_former(tx, &row.tenant_id.to_string(), &ids).await?;
+    apply_read_approvals(state, rows, &names, (goal, server_words))
+}
+
+pub(super) fn apply_read_approvals(
+    state: &LibraryState,
+    rows: Vec<space_person_request::Model>,
+    names: &words::Names,
+    (goal, server_words): (&mut Goal, Option<&ServerWordsInput>),
+) -> Result<(), GoalError> {
     let limit =
         usize::try_from(state.settings().core.requests.gate_approvals_shown).unwrap_or(usize::MAX);
     for row in rows {
@@ -570,7 +586,7 @@ pub(super) async fn read_approvals(
                 request: request_identity(&row),
                 action: row.prompt.clone().unwrap_or_default(),
                 values: approval_values(row.values.as_ref()).map_err(anyhow::Error::from)?,
-                approver: words::person(&names, row.decided_by.ok_or(GoalError::NotFound)?)?,
+                approver: words::person(names, row.decided_by.ok_or(GoalError::NotFound)?)?,
                 when: words::api_time(row.decided_at.ok_or(GoalError::NotFound)?),
                 channel: row.decided_channel.clone().unwrap_or_default(),
             })

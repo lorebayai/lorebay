@@ -137,6 +137,7 @@ export function BackupCodeInput({
 
   return (
     <form
+      noValidate
       className={cx(styles.frame, className)}
       data-variant="backup"
       data-status={feedbackStatus}
@@ -144,6 +145,7 @@ export function BackupCodeInput({
     >
       <div className={styles.backupRow}>
         <Input
+          dir="ltr"
           {...props}
           ref={field}
           value={code}

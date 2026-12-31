@@ -7,6 +7,8 @@ import { cx } from "../../styles/cx";
 import { focusOriginProps } from "./focus-origin";
 import styles from "./input.module.css";
 
+export { useScalarLimit } from "./use-scalar-limit";
+
 export type InputProps = Omit<
   ComponentProps<typeof UiInput>,
   "className" | "size"

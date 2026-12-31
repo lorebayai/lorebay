@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { useEffect, useEffectEvent, useState } from "react";
 import type { SponsorQuestionTask } from "../../api/tasks";
@@ -81,7 +82,7 @@ export function useTaskSponsorQuestion(
 
   function label(task: SponsorQuestionTask) {
     return t("web.tasks.taskPage.askSponsorAboutAgent", {
-      sponsor: task.person.split(" ")[0] ?? task.person,
+      sponsor: personFirstName(task.person),
       agent: task.agent_name ?? "",
     });
   }

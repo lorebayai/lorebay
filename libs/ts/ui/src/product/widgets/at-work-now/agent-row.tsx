@@ -1,3 +1,4 @@
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import { ChevronRight } from "lucide-react";
 import { useId, type CSSProperties, type ReactNode } from "react";
@@ -44,7 +45,7 @@ export function AgentFace({
               : "sm"
         }
         tone={agent.tone}
-        letter={Array.from(agent.name)[0] ?? "?"}
+        letter={personInitials(agent.name, 1) || "?"}
       />
       {agent.harness && size !== "compact" && (
         <span className={styles.harness}>

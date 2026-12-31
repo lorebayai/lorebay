@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -237,7 +238,7 @@ export function readOnlyRequest(
       ask?.kind !== "verdict")
   )
     return undefined;
-  const first = ask.answerer?.split(" ")[0];
+  const first = personFirstName(ask.answerer ?? "") || undefined;
   const question = ask.kind === "answer";
   const forReader = isAskForReader(ask, viewer);
   const elsewhere = Boolean(ask.answerer && !forReader);
@@ -426,7 +427,7 @@ export function currentAction(
       ? (view.waitingOnReviewer ??
         (!view.canAnswer && ask.answerer
           ? t("web.tasks.taskReview.waitingOnPersonAlsoDecide", {
-              name: ask.answerer.split(" ")[0] ?? ask.answerer,
+              name: personFirstName(ask.answerer),
             })
           : undefined))
       : ask.kind === "verdict" && (!view.canAccept || !view.canAnswer)

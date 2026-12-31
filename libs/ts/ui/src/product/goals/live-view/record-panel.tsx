@@ -132,6 +132,7 @@ export function RecordPanel({
           ? (event) => {
               if (
                 event.key !== "Escape" ||
+                event.nativeEvent.isComposing ||
                 event.defaultPrevented ||
                 event.currentTarget.closest(
                   '[role="dialog"][aria-modal="true"]',

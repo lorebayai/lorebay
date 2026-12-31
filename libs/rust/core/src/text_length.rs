@@ -1,3 +1,4 @@
+use icu_segmenter::GraphemeClusterSegmenter;
 use typed_builder::TypedBuilder;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
@@ -5,6 +6,23 @@ use typed_builder::TypedBuilder;
 pub struct OverLimit {
     pub actual: usize,
     pub limit: usize,
+}
+
+/// Returns the longest grapheme-aligned prefix within a Unicode scalar limit.
+pub fn grapheme_prefix(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
+        return text;
+    }
+    let end = grapheme_ends(text)
+        .scan((0, limit), |(start, remaining), end| {
+            let length = text[*start..end].chars().count();
+            *remaining = remaining.checked_sub(length)?;
+            *start = end;
+            Some(end)
+        })
+        .last()
+        .unwrap_or(0);
+    &text[..end]
 }
 
 /// Measures Unicode scalar values, including whitespace.
@@ -29,6 +47,10 @@ pub fn check_bytes_changed(
     limit: usize,
 ) -> Result<(), OverLimit> {
     check_changed_with(text, stored, limit, str::len)
+}
+
+pub(crate) fn grapheme_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
+    GraphemeClusterSegmenter::new().segment_str(text).skip(1)
 }
 
 fn check_measured(actual: usize, limit: usize) -> Result<(), OverLimit> {

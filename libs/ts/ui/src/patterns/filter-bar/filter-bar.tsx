@@ -364,6 +364,7 @@ function InlineFilterBar({
         <div className={styles.search}>
           <Icon icon={Search} className={styles.searchIcon} />
           <Input
+            dir="auto"
             ref={input}
             type="search"
             autoComplete="off"

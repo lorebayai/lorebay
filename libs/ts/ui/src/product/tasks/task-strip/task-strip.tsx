@@ -1,3 +1,4 @@
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import {
   mergeProps,
@@ -238,7 +239,7 @@ function TimelineRow({
     days[
       Math.min(days.length - 1, Math.max(Math.floor(start), Math.ceil(end) - 1))
     ];
-  const initials = Array.from(task.who?.trim() ?? "")[0];
+  const initials = personInitials(task.who ?? "", 1);
   const bounds: CSSProperties = {
     insetInlineStart: percentage(days, start),
     inlineSize: percentage(days, end - start),

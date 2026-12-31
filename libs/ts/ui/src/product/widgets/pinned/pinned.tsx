@@ -28,7 +28,7 @@ import {
 } from "../../../primitives/avatar";
 import { Button } from "../../../primitives/button";
 import { Tile, type TileProps } from "../../../primitives/tile";
-import { personInitials } from "../../shared/person-initials";
+import { personFirstName, personInitials } from "../../shared/person-initials";
 import {
   createToaster,
   LongToastDuration,
@@ -130,8 +130,8 @@ export type PinnedProps = Omit<
 const limits = { S: 3, M: 3, L: 3, phone: 3 };
 
 function Actor({ actor }: { actor: PinnedActor }) {
-  const first = actor.name.trim().split(/\s+/u)[0] ?? "";
-  const initial = Array.from(first)[0] ?? "";
+  const first = personFirstName(actor.name);
+  const initial = personInitials(first, 1);
   return (
     <>
       {actor.kind === "person" ? (

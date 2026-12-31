@@ -26,13 +26,11 @@ use crate::{Caller, Write};
 /// Each person's name, and whether they have left the tenant.
 pub(super) type Names = HashMap<String, (String, bool)>;
 
-pub(super) async fn names<'a, C: ConnectionTrait>(
-    tx: &C,
-    tenant: &str,
+pub(super) fn name_ids<'a>(
     (rows, findings): (&[goal::Model], impl Iterator<Item = &'a finding::Model>),
     terms: &[terms::Model],
     checks: &[term_check::Model],
-) -> Result<Names, GoalError> {
+) -> Vec<String> {
     let mut ids: HashSet<_> = findings
         .flat_map(|finding| {
             once(finding.person_id.to_string())
@@ -60,7 +58,18 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
             collect_text_ids(value, &mut ids);
         }
     }
-    Ok(people_with_former(tx, tenant, &ids.into_iter().collect::<Vec<_>>()).await?)
+    ids.into_iter().collect()
+}
+
+pub(super) async fn names<'a, C: ConnectionTrait>(
+    tx: &C,
+    tenant: &str,
+    (rows, findings): (&[goal::Model], impl Iterator<Item = &'a finding::Model>),
+    terms: &[terms::Model],
+    checks: &[term_check::Model],
+) -> Result<Names, GoalError> {
+    let ids = name_ids((rows, findings), terms, checks);
+    Ok(people_with_former(tx, tenant, &ids).await?)
 }
 
 pub(in crate::domain) fn collect_text_ids(value: &Value, ids: &mut HashSet<String>) {

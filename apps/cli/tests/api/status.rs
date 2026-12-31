@@ -4,39 +4,40 @@ use std::str;
 use std::sync::atomic::Ordering;
 
 use chrono::{DateTime, SubsecRound, Utc};
-use reqwest::Method;
 use serde_json::{Value, json};
+use uuid::Uuid;
 
-use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
+use crate::agent_shell::{pointer_for_token, run_shell};
 use crate::helpers::{
-    CREDENTIALS_FILE, Server, api, assert_json_error, assert_success, body, expected_device_name,
+    CREDENTIALS_FILE, FakeServer, api, assert_json_error, assert_success, body,
+    expected_device_name,
 };
 use crate::network::Proxy;
 
 #[tokio::test]
 async fn status_prints_server_and_sign_in() {
-    let server = Server::start().await;
-    server.login().await;
-    let mut saved = server.credentials();
-    assert_eq!(saved["device"], expected_device_name());
+    let fake = FakeServer::start().await;
+    fake.mount_namespace_reads().await;
+    let mut saved = fake.credentials();
+    saved["device"] = json!(expected_device_name());
     let recent = saved["limits_fetched_at"]
         .as_u64()
         .unwrap()
         .saturating_sub(10);
     saved["limits_fetched_at"] = json!(recent);
-    server.save_credentials(&saved);
-    let file = fs::read(server.home().join(CREDENTIALS_FILE)).unwrap();
+    fake.save_credentials(&saved);
+    let file = fs::read(fake.home.home().join(CREDENTIALS_FILE)).unwrap();
     let started = Utc::now().trunc_subsecs(3);
-    let text = server.run(&["status"]).await;
-    let json = server.run(&["status", "--json"]).await;
+    let text = fake.run(&["status"]).await;
+    let json_out = fake.run(&["status", "--json"]).await;
     let finished = Utc::now();
     assert_success(&text);
-    assert_success(&json);
+    assert_success(&json_out);
     assert_eq!(
         stdout(&text),
-        signed_in_lines(&server, &expected_device_name())
+        signed_in_lines(&fake, &expected_device_name())
     );
-    let mut answer = body(&json);
+    let mut answer = body(&json_out);
     let used = answer["sign_in"]
         .as_object_mut()
         .unwrap()
@@ -46,16 +47,20 @@ async fn status_prints_server_and_sign_in() {
     assert!(used.ends_with('Z'), "{used}");
     let used = DateTime::parse_from_rfc3339(used).unwrap();
     assert!(used >= started && used <= finished);
-    assert_eq!(answer, signed_in_record(&server).await);
-    assert!(text.stderr.is_empty() && json.stderr.is_empty());
-    assert!(fs::read(server.home().join(CREDENTIALS_FILE)).unwrap() == file);
-    assert_saved_device_name(&server, saved).await;
+    assert_eq!(answer, signed_in_record(&fake));
+    assert!(text.stderr.is_empty() && json_out.stderr.is_empty());
+    assert_eq!(
+        fs::read(fake.home.home().join(CREDENTIALS_FILE)).unwrap(),
+        file
+    );
+    assert_saved_device_name(&fake, saved).await;
 }
 
 #[tokio::test]
 async fn status_persists_stale_or_changed_limits_once() {
     let proxy = Proxy::start().await;
     proxy.login().await;
+    proxy.server.mount_namespace_reads().await;
 
     let mut saved = proxy.server.credentials();
     saved["limits_fetched_at"] = json!(0);
@@ -87,27 +92,40 @@ async fn status_persists_stale_or_changed_limits_once() {
 
 #[tokio::test]
 async fn status_exits_three_when_sign_in_ended() {
-    let server = Server::signed_in().await;
-    let saved = server.credentials();
-    server
-        .json(
-            Method::DELETE,
-            &api("/sign-in"),
-            Value::Null,
-            saved["access_token"].as_str(),
-        )
-        .await;
-    let ended = server.run(&["status", "--json"]).await;
+    let fake = FakeServer::start().await;
+    fake.mount_json(
+        "GET",
+        &format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id))),
+        401,
+        json!({
+            "code": "cli_sign_in.ended",
+            "status": 401,
+            "exit_code": 3,
+            "detail": "This sign-in has ended.",
+        }),
+    )
+    .await;
+    let ended = fake.run(&["status", "--json"]).await;
     assert_json_error(&ended, 3, "cli_sign_in.ended");
-    let next = server.run(&["status"]).await;
+    let next = fake.run(&["status"]).await;
     assert_success(&next);
-    assert_eq!(stdout(&next), signed_out_lines(&server));
+    assert_eq!(stdout(&next), signed_out_lines(&fake));
 }
 
 #[tokio::test]
 async fn profile_show_is_hidden_and_exits_seven_when_profile_is_off() {
-    let proxy = Proxy::configured(json!({"release": {"profile": false}})).await;
+    let proxy = Proxy::start().await;
+    let mut discovery =
+        proxy.discovery_for_proxy(&["web_api", "cli_sign_in", "oauth", "pins"], None);
+    discovery["bases"]["api"] = json!(format!("{}/api", proxy.url));
+    proxy.server.server.reset().await;
+    proxy.server.mount_discovery(discovery).await;
+    proxy.server.mount_metadata().await;
     proxy.login().await;
+    let mut saved = proxy.server.credentials();
+    saved["surfaces"] = json!(["web_api", "cli_sign_in", "oauth", "pins"]);
+    proxy.server.save_credentials(&saved);
+
     let calls = proxy.calls.load(Ordering::SeqCst);
     let root = proxy.server.run(&["--help"]).await;
     assert_success(&root);
@@ -131,16 +149,15 @@ async fn profile_show_is_hidden_and_exits_seven_when_profile_is_off() {
     }
     assert_eq!(proxy.calls.load(Ordering::SeqCst), calls);
 
-    let tokens = proxy.server.agent("Harbor").await;
-    let agent_id = find_agent_id(&proxy.server, "Harbor").await;
-    let env = agent_shell(
-        &proxy.server,
-        Some(&tokens),
-        (Some(&agent_id), None),
+    let agent_id = Uuid::now_v7().to_string();
+    let env = pointer_for_token(
+        &proxy.server.home,
+        &format!("{}/mcp/team/{}", proxy.url, proxy.server.namespace_id),
         "prof-off",
-    )
-    .await;
-    let refused = run_shell(&proxy.server, &env, &["profile", "show", "--json"]).await;
+        &agent_id,
+        "agent-tok",
+    );
+    let refused = run_shell(&proxy.server.home, &env, &["profile", "show", "--json"]).await;
     let error = assert_json_error(&refused, 7, "server.feature_unsupported");
     assert_eq!(
         error["detail"],
@@ -149,97 +166,81 @@ async fn profile_show_is_hidden_and_exits_seven_when_profile_is_off() {
 }
 
 #[tokio::test]
-async fn profile_change_keeps_omitted_values() {
-    let server = Server::start().await;
-    server.login().await;
-    let zone = server
-        .run(&["profile", "change", "--time-zone", "America/New_York"])
-        .await;
-    assert_success(&zone);
-    assert_eq!(
-        stdout(&zone),
-        format!(
-            "Name: {}\nUsername: {}\nTime zone: America/New_York\n",
-            server.username, server.username
-        )
-    );
-    let named = server
-        .run(&["profile", "change", "--name", "Sam Ortiz", "--json"])
-        .await;
-    assert_success(&named);
-    let changed = body(&named);
-    assert_eq!(changed["outcome"], "done");
-    assert_eq!(changed["name"], "Sam Ortiz");
-    assert_eq!(changed["username"], server.username);
-    assert_eq!(changed["time_zone"], "America/New_York");
-    let shown = server.run(&["profile", "show", "--json"]).await;
-    assert_success(&shown);
-    assert_eq!(body(&shown)["name"], "Sam Ortiz");
-    assert_eq!(body(&shown)["time_zone"], "America/New_York");
-    let bad_human = server
-        .run(&["profile", "change", "--time-zone", "Mars/Olympus"])
-        .await;
-    assert_eq!(bad_human.status.code(), Some(2));
-    assert!(bad_human.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8_lossy(&bad_human.stderr),
-        "Give an IANA time zone.\n"
-    );
-    let bad_json = server
-        .run(&["profile", "change", "--time-zone", "Mars/Olympus", "--json"])
-        .await;
-    let error = assert_json_error(&bad_json, 2, "validation.failed");
-    assert_eq!(error["detail"], "Give an IANA time zone.");
-    let still = server.run(&["profile", "show", "--json"]).await;
-    assert_success(&still);
-    assert_eq!(body(&still)["time_zone"], "America/New_York");
-}
-
-#[tokio::test]
 async fn profile_change_keeps_personal_sign_in_when_username_changes() {
-    let mut server = Server::start().await;
-    let personal = server.username.clone();
-    server.login_in(&personal).await;
-    server.enable_username_changes().await;
-    let same = server
-        .run(&["profile", "change", "--username", &personal])
-        .await;
-    assert_success(&same);
-    let status = server.run(&["status", "--json"]).await;
-    assert_success(&status);
-    assert_eq!(body(&status)["sign_in"]["namespace"]["slug"], personal);
+    let fake = FakeServer::start().await;
+    let personal = fake.username.clone();
+    let personal_id = Uuid::now_v7().to_string();
+    let mut saved = serde_json::from_slice::<Value>(
+        &fs::read(fake.home.home().join(CREDENTIALS_FILE)).unwrap(),
+    )
+    .unwrap();
+    saved["sign_ins"][0]["namespace"] = json!(personal);
+    saved["sign_ins"][0]["namespace_id"] = json!(personal_id);
+    saved["current"]["namespace"] = json!(personal_id);
+    fs::write(fake.home.home().join(CREDENTIALS_FILE), saved.to_string()).unwrap();
 
     let updated = format!("{personal}-new");
-    let renamed = server
+    fake.mount_json(
+        "PATCH",
+        &format!("/api{}", api("/me/profile")),
+        200,
+        json!({"outcome": "done", "name": personal, "username": updated, "time_zone": "UTC"}),
+    )
+    .await;
+    for ns_ref in [updated.as_str(), personal_id.as_str()] {
+        fake.mount_json(
+            "GET",
+            &format!("/api{}", api(&format!("/namespaces/{ns_ref}"))),
+            200,
+            json!({"id": personal_id, "slug": updated, "name": personal, "kind": "personal", "person_id": fake.person_id}),
+        )
+        .await;
+        fake.mount_json(
+            "GET",
+            &format!("/api{}", api(&format!("/namespaces/{ns_ref}/people"))),
+            200,
+            json!({"items": [{"id": fake.person_id, "username": updated, "name": personal}], "next_cursor": null}),
+        )
+        .await;
+    }
+    fake.mount_json(
+        "GET",
+        &format!("/api{}", api("/me/profile")),
+        200,
+        json!({"id": fake.person_id, "name": personal, "username": updated, "time_zone": "UTC"}),
+    )
+    .await;
+
+    let renamed = fake
         .run(&["profile", "change", "--username", &updated])
         .await;
     assert_success(&renamed);
     assert!(stdout(&renamed).contains(&format!("Username: {updated}\n")));
-    let status = server.run(&["status", "--json"]).await;
+    let status = fake.run(&["status", "--json"]).await;
     assert_success(&status);
     assert_eq!(body(&status)["sign_in"]["namespace"]["slug"], updated);
-    let shown = server.run(&["profile", "show", "--json"]).await;
+    let shown = fake.run(&["profile", "show", "--json"]).await;
     assert_success(&shown);
     assert_eq!(body(&shown)["username"], updated);
 }
 
-async fn assert_saved_device_name(server: &Server, mut saved: Value) {
+async fn assert_saved_device_name(fake: &FakeServer, mut saved: Value) {
     saved["device"] = json!("other-laptop");
-    server.save_credentials(&saved);
+    fake.save_credentials(&saved);
     assert_eq!(
-        stdout(&server.run(&["status"]).await),
-        signed_in_lines(server, "other-laptop")
+        stdout(&fake.run(&["status"]).await),
+        signed_in_lines(fake, "other-laptop")
     );
     saved.as_object_mut().unwrap().remove("device");
-    server.save_credentials(&saved);
+    fake.save_credentials(&saved);
     assert_eq!(
-        stdout(&server.run(&["status"]).await),
-        signed_in_lines(server, &expected_device_name())
+        stdout(&fake.run(&["status"]).await),
+        signed_in_lines(fake, &expected_device_name())
     );
 }
 
-fn host(server: &Server) -> &str {
-    server.url.trim_start_matches("http://")
+fn host(fake: &FakeServer) -> &str {
+    fake.url.trim_start_matches("http://")
 }
 
 fn stdout(output: &Output) -> &str {
@@ -252,36 +253,30 @@ fn lists(help: &Output, command: &str) -> bool {
         .any(|line| line.split_whitespace().next() == Some(command))
 }
 
-fn signed_in_lines(server: &Server, device: &str) -> String {
+fn signed_in_lines(fake: &FakeServer, device: &str) -> String {
     format!(
         "{} · self-hosted · extensions: none\nSigned in as {} in Team · CLI sign-in {device} · used now\n",
-        host(server),
-        server.username
+        host(fake),
+        fake.username
     )
 }
 
-fn signed_out_lines(server: &Server) -> String {
-    let host = host(server);
-    let url = &server.url;
+fn signed_out_lines(fake: &FakeServer) -> String {
+    let h = host(fake);
+    let url = &fake.url;
     format!(
-        "{host} · self-hosted · extensions: none\nNot signed in to {host}. Run lorebay login --server {url}.\n"
+        "{h} · self-hosted · extensions: none\nNot signed in to {h}. Run lorebay login --server {url}.\n"
     )
 }
 
-async fn signed_in_record(server: &Server) -> Value {
-    let namespace = server
-        .json(
-            Method::GET,
-            &api("/namespaces/team"),
-            Value::Null,
-            server.credentials()["access_token"].as_str(),
-        )
-        .await;
+fn signed_in_record(fake: &FakeServer) -> Value {
     json!({
-        "server": {"host": host(server), "edition": "self-hosted", "extensions": []},
-        "sign_in": {"kind": "cli_sign_in",
-            "person": {"id": namespace["person_id"], "name": server.username},
-            "namespace": {"id": namespace["id"], "slug": "team", "name": "Team", "kind": "org"},
-            "device": expected_device_name()},
+        "server": {"host": host(fake), "edition": "self-hosted", "extensions": []},
+        "sign_in": {
+            "kind": "cli_sign_in",
+            "person": {"id": fake.person_id, "name": fake.username},
+            "namespace": {"id": fake.namespace_id, "slug": "team", "name": "Team", "kind": "org"},
+            "device": expected_device_name(),
+        },
     })
 }

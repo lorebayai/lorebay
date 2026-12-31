@@ -24,7 +24,7 @@ import {
 } from "../../../primitives/avatar";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { cx } from "../../../styles/cx";
-import { personInitials } from "../../shared/person-initials";
+import { personFirstName, personInitials } from "../../shared/person-initials";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
 import { resolveStatusLabel } from "../../shared/status-label/status-label";
 import styles from "./deadlines.module.css";
@@ -101,7 +101,7 @@ const healthMarkers: Partial<Record<StatusState<"goal">, TimelineChartHealth>> =
   };
 
 function firstName(name: string) {
-  return name.trim().split(/\s+/u)[0] ?? "";
+  return personFirstName(name);
 }
 
 function ownerMark(
@@ -109,7 +109,7 @@ function ownerMark(
   agendaLabel?: string,
 ): TimelineChartItem["owner"] {
   const first = firstName(actor.name);
-  const initial = Array.from(first)[0] ?? "";
+  const initial = personInitials(first, 1);
   return actor.kind === "agent"
     ? {
         label: actor.name,

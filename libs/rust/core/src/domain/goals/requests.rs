@@ -341,13 +341,20 @@ pub(super) async fn waiting(
         .filter_map(|row| row.waits_on.map(|id| id.to_string()))
         .collect::<Vec<_>>();
     let names = people_with_former(tx, tenant, &ids).await?;
+    waiting_from_rows(rows, &names)
+}
+
+pub(super) fn waiting_from_rows(
+    rows: Vec<space_person_request::Model>,
+    names: &super::words::Names,
+) -> Result<HashMap<Uuid, Vec<GoalWaiting>>, GoalError> {
     let mut waits = HashMap::<Uuid, Vec<GoalWaiting>>::new();
     for row in rows {
         let goal = row.goal_id.ok_or(GoalError::NotFound)?;
         waits
             .entry(goal)
             .or_default()
-            .push(waiting_row(row, &names)?);
+            .push(waiting_row(row, names)?);
     }
     Ok(waits)
 }
@@ -366,18 +373,49 @@ pub(super) async fn add_blocks(
         .await?
         .remove(&row.id)
         .unwrap_or_default();
-    *health = word_blocks(
-        health.clone(),
-        &open,
-        state.read_time(),
-        (words, Some(slug)),
-    );
+    apply_blocks(open, state.read_time(), (waits, health, words, slug));
+    Ok(())
+}
+
+pub(super) fn add_blocks_cached(
+    cache: &super::cache::GoalCache,
+    row: &space_goal::Model,
+    (waits, health, words, slug): (
+        &mut Vec<RequestRead<GoalWaiting>>,
+        &mut GoalHealth,
+        Option<&ServerWordsInput>,
+        &str,
+    ),
+) -> Result<(), GoalError> {
+    let rows: Vec<_> = cache
+        .effective_requests
+        .iter()
+        .filter(|r| r.goal_id == Some(row.id) && r.from_task_id.is_none() && r.status == "pending")
+        .cloned()
+        .collect();
+    let open = waiting_from_rows(rows, &cache.people)?
+        .remove(&row.id)
+        .unwrap_or_default();
+    apply_blocks(open, cache.read_time, (waits, health, words, slug));
+    Ok(())
+}
+
+fn apply_blocks(
+    open: Vec<GoalWaiting>,
+    read_time: DateTime<Utc>,
+    (waits, health, words, slug): (
+        &mut Vec<RequestRead<GoalWaiting>>,
+        &mut GoalHealth,
+        Option<&ServerWordsInput>,
+        &str,
+    ),
+) {
+    *health = word_blocks(health.clone(), &open, read_time, (words, Some(slug)));
     waits.extend(
         open.into_iter()
             .filter(|wait| matches!(wait.kind.as_str(), "blocked_goal" | "ownership"))
             .map(RequestRead::Full),
     );
-    Ok(())
 }
 
 pub(super) fn word_blocks(

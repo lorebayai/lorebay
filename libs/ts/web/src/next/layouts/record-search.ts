@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { clipToScalars } from "@lorebay/ui/format";
 import {
   ArrowRight,
   BookOpen,
@@ -153,11 +154,7 @@ export function useRecordSearch(
   const spaceId = space?.id;
   const { items, status, setQuery, reload } = useAsyncOptions<Answer>(
     async (typed, { signal }) => {
-      // The server takes 200 characters; a cut never leaves half a surrogate pair.
-      const q = typed
-        .trim()
-        .slice(0, 200)
-        .replace(/[\uD800-\uDBFF]$/u, "");
+      const q = clipToScalars(typed.trim(), 200);
       if (!q) return [];
       const asked = { namespaceId, spaceId, q };
       // A failure is an answer, so an older one never comes back while it is retried.

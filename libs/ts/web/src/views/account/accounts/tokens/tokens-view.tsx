@@ -282,6 +282,7 @@ function TokensBody({
       onKeyDown={(event) => {
         if (
           event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
           selected &&
           !visibleDialog &&
           !event.defaultPrevented

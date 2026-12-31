@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 
@@ -115,9 +116,7 @@ export function RemoveSomeoneView({
   const listed = agent
     ? agents.filter(({ effects }) => effects.length > 0)
     : agents;
-  const first = agent
-    ? person.name
-    : (person.name.split(" ")[0] ?? person.name);
+  const first = agent ? person.name : personFirstName(person.name);
   const leaving = change.kind === "leave";
   const demoting = change.kind === "viewer";
   const requestList = requestGroups?.length

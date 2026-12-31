@@ -288,7 +288,7 @@ export function SuggestionEditor({
           {reply && (
             <p className={css.paragraph}>
               <strong>{t("web.goalOutlines.record.reply")}</strong>{" "}
-              <q>{reply}</q>
+              <q dir="auto">{reply}</q>
             </p>
           )}
         </div>

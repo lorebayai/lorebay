@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "@lorebay/ui/person-initials";
 import { useLocale, useTimeZone, useTranslations } from "#translator";
 import { useFormats, type Formats } from "@lorebay/ui/format";
 import { Link } from "@lorebay/ui/link";
@@ -239,7 +240,7 @@ function deadlinesBody(
           kind: "person" as const,
           person: {
             name: request.asker,
-            initial: Array.from(request.asker)[0] ?? "",
+            initial: personInitials(request.asker, 1),
           },
         };
   return {
