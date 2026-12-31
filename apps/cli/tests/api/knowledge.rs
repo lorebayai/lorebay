@@ -132,13 +132,17 @@ async fn knowledge_approve_applies_edits_to_a_reviewed_proposal() {
         }),
     )
     .await;
-    fake.mount_json(
-        "POST",
-        &format!("{ns_path}/spaces/{space}/knowledge/proposals/{prop_id}/approve"),
-        200,
-        json!({"outcome": "done"}),
-    )
-    .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "{ns_path}/spaces/{space}/knowledge/proposals/{prop_id}/approve"
+        )))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"edit": {"content": "Deployment checklist"}, "hash": "hash-1"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
+        .expect(1)
+        .mount(&fake.server)
+        .await;
 
     let batch = fake
         .run(&[

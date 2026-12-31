@@ -508,37 +508,33 @@ async fn file_delete_refuses_success_without_preview() {
     assert_eq!(body(&shown)["version"], 1);
 }
 
-#[tokio::test]
-async fn file_delete_superseded_recovers_confirmed_plan_after_lost_reply() {
-    let proxy = Proxy::start().await;
-    proxy.login().await;
-    let ns_path = format!(
-        "/api{}",
-        api(&format!("/namespaces/{}", proxy.server.namespace_id))
-    );
+async fn mount_superseded_trim_mocks(fake: &FakeServer, plan_id: &str, other_plan_id: &str) {
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
     let space_id = Uuid::now_v7().to_string();
-    let plan_id = Uuid::now_v7().to_string();
-    proxy
-        .server
-        .mount_json(
-            "GET",
-            &format!("{ns_path}/spaces/team"),
-            200,
-            json!({"id": space_id, "slug": "team", "name": "Team"}),
-        )
-        .await;
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team"),
+        200,
+        json!({"id": space_id, "slug": "team", "name": "Team"}),
+    )
+    .await;
     use wiremock::matchers::body_json;
     let trim_path = format!("{ns_path}/spaces/{space_id}/files/versions");
-    Mock::given(method("DELETE"))
-        .and(path(&trim_path))
-        .and(query_param("superseded", "true"))
-        .and(body_json(json!({"reason": "Old drafts"})))
-        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
-            "code": "validation.failed",
-            "preview": [{"plan": plan_id, "versions": 1, "bytes": 100}],
-        })))
-        .mount(&proxy.server.server)
-        .await;
+    for (times, expected, id) in [(Some(1), None, plan_id), (None, Some(0), other_plan_id)] {
+        let mock = Mock::given(method("DELETE"))
+            .and(path(&trim_path))
+            .and(query_param("superseded", "true"))
+            .and(body_json(json!({"reason": "Old drafts"})))
+            .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+                "code": "validation.failed",
+                "preview": [{"plan": id, "versions": 1, "bytes": 100}],
+            })));
+        match (times, expected) {
+            (Some(n), _) => mock.up_to_n_times(n).mount(&fake.server).await,
+            (None, Some(e)) => mock.expect(e).mount(&fake.server).await,
+            _ => mock.mount(&fake.server).await,
+        }
+    }
     Mock::given(method("DELETE"))
         .and(path(&trim_path))
         .and(query_param("superseded", "true"))
@@ -546,8 +542,16 @@ async fn file_delete_superseded_recovers_confirmed_plan_after_lost_reply() {
         .respond_with(ResponseTemplate::new(200).set_body_json(
             json!({"outcome": "done", "state": "done", "versions_deleted": 1, "bytes_deleted": 100, "versions_kept": 0}),
         ))
-        .mount(&proxy.server.server)
+        .mount(&fake.server)
         .await;
+}
+
+#[tokio::test]
+async fn file_delete_superseded_recovers_confirmed_plan_after_lost_reply() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let (plan_id, other_plan_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    mount_superseded_trim_mocks(&proxy.server, &plan_id, &other_plan_id).await;
 
     let args = [
         "file",
@@ -564,6 +568,12 @@ async fn file_delete_superseded_recovers_confirmed_plan_after_lost_reply() {
     let retried = proxy.server.run(&args).await;
     assert_success(&retried);
     assert!(String::from_utf8_lossy(&retried.stdout).contains("Deleted 1 older version in Team"));
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 3);
+    assert!(!requests[1]["key"].as_str().unwrap().is_empty());
+    assert_eq!(requests[1]["key"], requests[2]["key"]);
+    let replayed: Value = serde_json::from_str(requests[2]["body"].as_str().unwrap()).unwrap();
+    assert_eq!(replayed["plan"], plan_id);
 }
 
 #[tokio::test]

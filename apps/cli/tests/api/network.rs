@@ -574,6 +574,7 @@ async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response
         || headers.starts_with(&format!("PATCH /api{} ", api("/me/profile")))
         || headers.starts_with(&format!("POST /api{}/", agents_path("team")))
         || (headers.starts_with("POST ") && headers.contains("/comments "))
+        || headers.starts_with(&format!("DELETE /api{}", api("/namespaces/team/people/")))
         || ["POST", "PATCH", "DELETE"].iter().any(|method| {
             headers.starts_with(&format!("{method} /api{}", api("/namespaces/team/spaces")))
         })
@@ -1667,6 +1668,11 @@ async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
         body(&replay)["applied"]["edited_by"]["name"],
         proxy.server.username
     );
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[0]["key"].as_str().unwrap().is_empty());
+    assert_eq!(requests[0]["key"], requests[1]["key"]);
+    assert!(requests[0]["body"].as_str().unwrap().contains("Final draft"));
 }
 
 async fn mount_edited_proposal_approval(fake: &FakeServer) {
@@ -1682,13 +1688,19 @@ async fn mount_edited_proposal_approval(fake: &FakeServer) {
         "id": req_id, "key": "R-1", "kind": "proposal", "status": "pending", "approval_version": "av-1",
         "proposals": [{"id": proposal_id, "hash": "hash-1", "action": "create", "revision": 1, "status": "pending", "entry_path": "guide.md", "decisions": [{"operation": "approve_knowledge"}]}],
     })).await;
-    fake.mount_json(
-        "POST",
-        &format!("{space_path}/knowledge/proposals/{proposal_id}/approve"),
-        200,
-        json!({"outcome": "done", "applied": {"edited_by": {"name": fake.username}}}),
-    )
-    .await;
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "{space_path}/knowledge/proposals/{proposal_id}/approve"
+        )))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"edit": {"content": "Final draft"}, "hash": "hash-1"}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"outcome": "done", "applied": {"edited_by": {"name": fake.username}}})),
+        )
+        .mount(&fake.server)
+        .await;
 }
 
 #[tokio::test]
@@ -1709,6 +1721,10 @@ async fn goal_approve_replays_the_reviewed_request_after_a_lost_reply() {
     let replay = proxy.server.run(&command).await;
     assert_success(&replay);
     assert_eq!(body(&replay)["terms"]["version"], 2);
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[0]["key"].as_str().unwrap().is_empty());
+    assert_eq!(requests[0]["key"], requests[1]["key"]);
 }
 
 async fn mount_goal_replay_approval(fake: &FakeServer) {
@@ -2192,9 +2208,11 @@ async fn discovery_refresh_caches_applies_new_limits_and_handles_old_or_failing_
         .await;
     Mock::given(method("POST"))
         .and(path(format!("{ns_path}/spaces/refresh-team/goals")))
-        .respond_with(ResponseTemplate::new(201).set_body_json(
-            json!({"outcome": "done", "key": "G-1", "title": format!("{}end", "word ".repeat(59))}),
-        ))
+        .respond_with(|req: &wiremock::Request| {
+            let input: Value = serde_json::from_slice(&req.body).unwrap();
+            ResponseTemplate::new(201)
+                .set_body_json(json!({"outcome": "done", "key": "G-1", "title": input["title"]}))
+        })
         .up_to_n_times(2)
         .mount(&proxy.server.server)
         .await;

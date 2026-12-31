@@ -252,6 +252,17 @@ async fn task_not_me_nonterminal_and_overlapping_retries_replay() {
             .unwrap()
             .success()
     );
+    let keyed: Vec<_> = proxy
+        .requests
+        .lock()
+        .await
+        .iter()
+        .filter(|req| !req["key"].as_str().unwrap_or_default().is_empty())
+        .cloned()
+        .collect();
+    assert_eq!(keyed.len(), 3);
+    assert_eq!(keyed[0]["key"], keyed[1]["key"]);
+    assert_eq!(keyed[0]["key"], keyed[2]["key"]);
 }
 
 #[tokio::test]

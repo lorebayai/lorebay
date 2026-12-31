@@ -1,11 +1,7 @@
-use std::fs;
-
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{
-    CREDENTIALS_FILE, FakeServer, api, assert_json_error, assert_success, body, next_command,
-};
+use crate::helpers::{FakeServer, api, assert_json_error, assert_success, body, next_command};
 
 async fn mount_kept_space_tasks(fake: &FakeServer, kept_id: &str) {
     let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
@@ -143,14 +139,19 @@ async fn space_use_is_not_passed_to_another_person() {
     )
     .await;
     assert_success(&fake.run(&["space", "use", "annual-plans"]).await);
-    let path = fake.home.home().join(CREDENTIALS_FILE);
-    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    saved["sign_ins"][0]["person_id"] = json!(Uuid::now_v7().to_string());
-    saved["sign_ins"][0]
-        .as_object_mut()
-        .unwrap()
-        .remove("kept_space");
-    fs::write(&path, saved.to_string()).unwrap();
+    assert_eq!(fake.credentials()["kept_space"]["id"], kept_id);
+
+    fake.reset_default().await;
+    let other_person = Uuid::now_v7().to_string();
+    fake.mount_device_login_as("team", &fake.namespace_id, &other_person, "other-tok")
+        .await;
+    assert_success(
+        &fake
+            .run(&["login", "--server", &fake.url, "--device", "--no-browser"])
+            .await,
+    );
+    assert_eq!(fake.credentials()["person_id"], other_person);
+    assert!(fake.credentials()["kept_space"].is_null());
 
     assert_needs_space(&fake, &["task", "list"], "This command needs a space.").await;
 }

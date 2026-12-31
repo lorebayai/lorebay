@@ -133,27 +133,27 @@ async fn person_remove_requires_an_id_for_an_ambiguous_selector() {
     assert_json_error(&refused, 2, "validation.failed");
 }
 
-#[tokio::test]
-async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_reply() {
-    let proxy = Proxy::start().await;
-    proxy.login().await;
-    let anna_id = Uuid::now_v7().to_string();
+async fn mount_lost_person_remove(proxy: &Proxy, anna_id: &str, bobby_id: &str) {
     let ns_path = format!(
         "/api{}",
         api(&format!("/namespaces/{}", proxy.server.namespace_id))
     );
+    for (times, id, username) in [(Some(1), anna_id, "anna"), (None, bobby_id, "bobby")] {
+        let mock = Mock::given(method("GET"))
+            .and(path(format!("{ns_path}/people")))
+            .and(query_param("former", "false"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "items": [{"id": id, "username": username, "name": "anna"}],
+                "next_cursor": null,
+            })));
+        match times {
+            Some(n) => mock.up_to_n_times(n).mount(&proxy.server.server).await,
+            None => mock.mount(&proxy.server.server).await,
+        }
+    }
     Mock::given(method("GET"))
         .and(path(format!("{ns_path}/people")))
-        .and(query_param("former", "false"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "items": [{"id": anna_id, "username": "anna", "name": "anna"}],
-            "next_cursor": null,
-        })))
-        .mount(&proxy.server.server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path(format!("{ns_path}/people")))
-        .and(query_param("person_id", &anna_id))
+        .and(query_param("person_id", anna_id))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "items": [{"id": anna_id, "username": "anna", "name": "anna"}],
             "next_cursor": null,
@@ -161,6 +161,12 @@ async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_
         .mount(&proxy.server.server)
         .await;
     proxy.server.mount_namespace_reads().await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("{ns_path}/people/{bobby_id}")))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&proxy.server.server)
+        .await;
     Mock::given(method("DELETE"))
         .and(path(format!("{ns_path}/people/{anna_id}")))
         .and(body_json(json!({"confirm": false})))
@@ -176,6 +182,14 @@ async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
         .mount(&proxy.server.server)
         .await;
+}
+
+#[tokio::test]
+async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_reply() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let (anna_id, bobby_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    mount_lost_person_remove(&proxy, &anna_id, &bobby_id).await;
 
     let remove = ["person", "remove", "anna", "--yes"];
     proxy.fault.store(LOSE_PERSON_REMOVE, Ordering::SeqCst);
@@ -187,6 +201,11 @@ async fn person_remove_keeps_to_confirmed_person_when_name_passes_on_after_lost_
     assert!(
         String::from_utf8_lossy(&again.stdout).contains("That finishes the removal sent before.")
     );
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 3);
+    assert!(!requests[1]["key"].as_str().unwrap().is_empty());
+    assert_eq!(requests[1]["key"], requests[2]["key"]);
+    assert!(requests[2]["path"].as_str().unwrap().contains(&anna_id));
 }
 
 #[tokio::test]

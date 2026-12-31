@@ -4,6 +4,7 @@ use std::process::Output;
 
 use reqwest::Method;
 use serde_json::{Value, json};
+use uuid::Uuid;
 use wiremock::matchers::{body_string_contains, header, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
@@ -198,13 +199,22 @@ async fn login_includes_namespace_in_verification_link() {
 #[tokio::test]
 async fn login_ends_only_replaced_sign_in() {
     let fake = FakeServer::start().await;
-    Mock::given(method("DELETE"))
-        .and(path("/api/v1/sign-in"))
-        .and(header("authorization", "Bearer fake-access-token"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
-        .expect(1)
-        .mount(&fake.server)
-        .await;
+    let mut kept = fake.credentials();
+    kept["id"] = json!(Uuid::now_v7());
+    kept["namespace"] = json!("personal");
+    kept["namespace_id"] = json!(Uuid::now_v7());
+    kept["access_token"] = json!("personal-access-token");
+    kept["refresh_token"] = json!("personal-refresh-token");
+    let team = fake.credentials();
+    fs::write(
+        fake.home.home().join(CREDENTIALS_FILE),
+        json!({
+            "current": {"server": team["bases"]["api"], "namespace": fake.namespace_id},
+            "sign_ins": [team, kept],
+        })
+        .to_string(),
+    )
+    .unwrap();
     fake.mount_device_login("team", &fake.namespace_id, "new-tok")
         .await;
     assert_success(
@@ -212,6 +222,22 @@ async fn login_ends_only_replaced_sign_in() {
             .run(&["login", "--server", &fake.url, "--device", "--no-browser"])
             .await,
     );
+    let requests = fake.server.received_requests().await.unwrap();
+    let deletes: Vec<_> = requests
+        .iter()
+        .filter(|req| req.method.as_str() == "DELETE" && req.url.path() == "/api/v1/sign-in")
+        .collect();
+    assert_eq!(deletes.len(), 1);
+    assert_eq!(
+        deletes[0].headers.get("authorization").unwrap().to_str().unwrap(),
+        "Bearer fake-access-token"
+    );
+    let saved: Value =
+        serde_json::from_slice(&fs::read(fake.home.home().join(CREDENTIALS_FILE)).unwrap())
+            .unwrap();
+    let sign_ins = saved["sign_ins"].as_array().unwrap();
+    assert_eq!(sign_ins.len(), 2);
+    assert!(sign_ins.iter().any(|entry| entry["access_token"] == "personal-access-token"));
 }
 
 #[tokio::test]

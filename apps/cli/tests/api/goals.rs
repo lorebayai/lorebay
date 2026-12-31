@@ -259,13 +259,18 @@ async fn goal_change_relay_infers_version_without_decision_controls() {
         }),
     )
     .await;
-    fake.mount_json(
-        "POST",
-        &format!("{ns_path}/spaces/team/goals/{goal_id}/approve"),
-        200,
-        json!({"outcome": "done", "terms": {"version": 2}, "title": "Small launch"}),
-    )
-    .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{ns_path}/spaces/team/goals/{goal_id}/approve")))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"version": 1, "request": req_id}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"outcome": "done", "terms": {"version": 2}, "title": "Small launch"})),
+        )
+        .expect(1)
+        .mount(&fake.server)
+        .await;
 
     assert_success(
         &fake
@@ -314,13 +319,18 @@ async fn goal_decline_infers_change_version_while_offer_waits_on_another_member(
         }),
     )
     .await;
-    fake.mount_json(
-        "POST",
-        &format!("{ns_path}/spaces/team/goals/{goal_id}/decline"),
-        200,
-        json!({"outcome": "done", "changes_waiting": null, "waiting": [{"kind": "ownership"}]}),
-    )
-    .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{ns_path}/spaces/team/goals/{goal_id}/decline")))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"version": 1, "request": req_id, "reason": "Keep the current scope"}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"outcome": "done", "changes_waiting": null, "waiting": [{"kind": "ownership"}]})),
+        )
+        .expect(1)
+        .mount(&fake.server)
+        .await;
 
     assert_success(
         &fake

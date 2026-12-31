@@ -190,6 +190,17 @@ impl FakeServer {
     }
 
     pub async fn mount_device_login(&self, namespace: &str, namespace_id: &str, token: &str) {
+        self.mount_device_login_as(namespace, namespace_id, &self.person_id, token)
+            .await;
+    }
+
+    pub async fn mount_device_login_as(
+        &self,
+        namespace: &str,
+        namespace_id: &str,
+        person_id: &str,
+        token: &str,
+    ) {
         self.mount_json(
             "POST",
             "/api/oauth/device",
@@ -218,22 +229,23 @@ impl FakeServer {
             }),
         )
         .await;
-        self.mount_device_namespace(namespace, namespace_id).await;
+        self.mount_device_namespace(namespace, namespace_id, person_id)
+            .await;
         self.mount_json("DELETE", "/api/v1/sign-in", 200, json!({}))
             .await;
     }
 
-    async fn mount_device_namespace(&self, namespace: &str, namespace_id: &str) {
+    async fn mount_device_namespace(&self, namespace: &str, namespace_id: &str, person_id: &str) {
         let ns_body = json!({
             "id": namespace_id,
             "slug": namespace,
             "name": if namespace == "team" { "Team" } else { namespace },
             "kind": if namespace == "team" { "org" } else { "personal" },
-            "person_id": self.person_id,
+            "person_id": person_id,
         });
         let people_body = json!({
             "items": [{
-                "id": self.person_id,
+                "id": person_id,
                 "username": self.username,
                 "name": self.username,
                 "role": "admin",

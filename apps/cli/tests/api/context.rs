@@ -1,6 +1,7 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
 use serde_json::{Value, json};
@@ -302,7 +303,23 @@ async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
             json!({"revision": rev1, "text": "Changed rerun"}),
         )
         .await;
-    proxy.server.mount_json("POST", &ctx_path, 200, json!({"outcome": "done", "replayed": true, "revision": rev1, "text": "Private secret-marker-xyz"})).await;
+    let seen_keys = Arc::new(Mutex::new(HashSet::new()));
+    Mock::given(method("POST"))
+        .and(path(&ctx_path))
+        .respond_with(move |req: &wiremock::Request| {
+            let key = req
+                .headers
+                .get("idempotency-key")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default()
+                .to_owned();
+            let replayed = !key.is_empty() && !seen_keys.lock().unwrap().insert(key);
+            ResponseTemplate::new(200).set_body_json(json!({
+                "outcome": "done", "replayed": replayed, "revision": rev1, "text": "Private secret-marker-xyz"
+            }))
+        })
+        .mount(&proxy.server.server)
+        .await;
 
     let secret_text = "Private secret-marker-xyz";
     let file_path = proxy.server.home.directory.path().join("secret-path.txt");
@@ -337,6 +354,12 @@ async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
         (None, secret_text),
     )
     .await;
+    let requests = proxy.requests.lock().await;
+    assert_eq!(requests.len(), 6);
+    for pair in requests.chunks_exact(2) {
+        assert!(!pair[0]["key"].as_str().unwrap().is_empty());
+        assert_eq!(pair[0]["key"], pair[1]["key"]);
+    }
 }
 
 #[tokio::test]

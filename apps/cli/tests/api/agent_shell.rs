@@ -549,13 +549,19 @@ async fn agent_shell_records_write_as_agent_when_person_is_signed_in() {
         "/api{}",
         api(&format!("/namespaces/{}/spaces/ops", fake.namespace_id))
     );
-    fake.mount_json(
-        "POST",
-        &format!("{space_path}/personal-context/proposals"),
-        201,
-        json!({"outcome": "done", "id": Uuid::now_v7(), "writer": {"name": "Harbor"}}),
-    )
-    .await;
+    Mock::given(method("POST"))
+        .and(path(format!("{space_path}/personal-context/proposals")))
+        .and(wiremock::matchers::header("authorization", "Bearer agent-tok"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"text": "Agent note", "revision": rev1}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(201)
+                .set_body_json(json!({"outcome": "done", "id": Uuid::now_v7(), "writer": {"name": "Harbor"}})),
+        )
+        .expect(1)
+        .mount(&fake.server)
+        .await;
     fake.mount_json(
         "GET",
         &format!("{space_path}/personal-context"),
