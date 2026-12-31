@@ -2550,7 +2550,8 @@ async fn delete_account_with_key(state: &AuthState, token: &str, key: &str) -> R
 async fn delete_account_route_takes_a_fresh_sign_in_and_starts_once() -> Result<()> {
     with_database(async |db| {
         let h = database_account_harness(db, None).await?;
-        let state = h.state.clone();
+        let mut state = h.state.clone();
+        state.settings.fresh_sign_in_for = Duration::ZERO;
         create_password_account(h.store.as_ref(), "alice", "test-password").await?;
         let sess = create_browser_session(&state, "alice").await?;
         let tok = token(&sess)?;
@@ -2771,7 +2772,8 @@ async fn agent_delete_account_refused_person_only() -> Result<()> {
 #[tokio::test]
 async fn confirmed_deletion_refuses_the_cli_link_read() -> Result<()> {
     with_database(async |db| {
-        let (h, state) = cli_deletion_harness(db, true).await?;
+        let (h, mut state) = cli_deletion_harness(db, true).await?;
+        state.settings.fresh_sign_in_for = Duration::ZERO;
         create_password_account(h.store.as_ref(), "bob", "test-password").await?;
         let cli = cli_sign_in(&state, "alice").await?;
         let cli_tok = token(&cli)?;

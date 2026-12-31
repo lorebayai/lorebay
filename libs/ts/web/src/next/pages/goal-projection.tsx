@@ -25,7 +25,7 @@ import type { UpdatesTabProps } from "../../views/spaces/goals/goal-page/updates
 import type { WorkTabProps } from "../../views/spaces/goals/goal-page/work-tab";
 import { TermWords } from "../../views/spaces/requests/waiting-on-you/review-evidence";
 
-const plain = (value: GoalText) =>
+export const plain = (value: GoalText) =>
   value.parts.map((p) => ("quoted" in p ? p.quoted : p.inferred)).join(" ");
 const isFull = (item: GoalRead["waiting"][number]): item is GoalReadWaiting =>
   "request" in item;
@@ -711,7 +711,11 @@ export function projectGoalDetails(
   };
 }
 
-export function projectGoalWorking(t: Translate, goal: GoalRead) {
+export function projectGoalWorking(
+  t: Translate,
+  goal: GoalRead,
+  liveHref?: string,
+) {
   if (!goal.pursuer) return undefined;
   const mark = (
     <AgentMark
@@ -723,11 +727,13 @@ export function projectGoalWorking(t: Translate, goal: GoalRead) {
   if (!goal.doing_now) {
     return {
       label: t("web.goalPages.updates.now"),
+      liveHref,
       value: mark,
     };
   }
   return {
     label: t("web.goalPages.updates.now"),
+    liveHref,
     value: goal.doing_now.headline,
     detail: goal.doing_now.age,
     figure: mark,

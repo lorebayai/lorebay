@@ -40,3 +40,4 @@ knowledge-move-effect =
        *[other] [qaa] { $count } entries link here; their links redirect to the new path.
     }
 knowledge-erase-outcome = [qaa] Outcome
+personal-context-save-disclosure = [qaa] Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in My agents. Each tool's own data terms apply.

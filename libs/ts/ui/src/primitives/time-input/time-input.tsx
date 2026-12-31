@@ -47,22 +47,57 @@ function formatTime(
   return clock === "24" ? hhmm : clockTime(hhmm);
 }
 
-function parseTime(raw: string): number | null | undefined {
-  const text = raw.toLowerCase().replace(/[\s.]/g, "");
+function normalizeTimeText(raw: string) {
+  return raw.normalize("NFKC").toLowerCase().replace(/[\s.]/gu, "");
+}
+
+function stripDayPeriod(
+  text: string,
+  dayPeriods: { am: string; pm: string },
+): { rest: string; period?: "am" | "pm" } {
+  const candidates: readonly (readonly [string, "am" | "pm"])[] = [
+    [normalizeTimeText(dayPeriods.am), "am"],
+    [normalizeTimeText(dayPeriods.pm), "pm"],
+  ];
+  for (const [token, period] of candidates) {
+    if (!token) continue;
+    if (text.startsWith(token)) {
+      return { rest: text.slice(token.length), period };
+    }
+    if (text.endsWith(token)) {
+      return { rest: text.slice(0, -token.length), period };
+    }
+  }
+  return { rest: text };
+}
+
+function parseTime(
+  raw: string,
+  dayPeriods: { am: string; pm: string },
+): number | null | undefined {
+  const text = normalizeTimeText(raw);
   if (!text) return null;
   if (text === "noon") return minutesPerPeriod;
   if (text === "midnight") return 0;
 
-  const match = /^(\d{1,2})(?::?(\d{2}))?(a|am|p|pm)?$/.exec(text);
+  const { rest, period: localePeriod } = stripDayPeriod(text, dayPeriods);
+  const match = /^(\d{1,2})(?::?(\d{2}))?(a|am|p|pm)?$/u.exec(rest);
   if (!match) return undefined;
+
+  const suffixPeriod = match[3]
+    ? match[3][0] === "p"
+      ? "pm"
+      : "am"
+    : undefined;
+  if (localePeriod && suffixPeriod) return undefined;
 
   const hour = Number(match[1]);
   const minute = Number(match[2] ?? 0);
-  const period = match[3];
+  const period = localePeriod ?? suffixPeriod;
   if (minute > 59 || (period ? hour < 1 || hour > 12 : hour > 23)) {
     return undefined;
   }
-  const hours = period ? (hour % 12) + (period[0] === "p" ? 12 : 0) : hour;
+  const hours = period ? (hour % 12) + (period === "pm" ? 12 : 0) : hour;
   return hours * 60 + minute;
 }
 
@@ -76,7 +111,7 @@ function stepTime(value: number | null, up: boolean) {
 
 export function TimeInput({
   appearance,
-  clock = "12",
+  clock: clockProp,
   value,
   defaultValue = null,
   onValueChange,
@@ -88,7 +123,8 @@ export function TimeInput({
   "aria-invalid": ariaInvalid,
   ...props
 }: TimeInputProps) {
-  const { clockTime } = useFormats();
+  const { clockTime, hourCycle, dayPeriods } = useFormats();
+  const clock = clockProp ?? hourCycle;
   const [localValue, setLocalValue] = useState(defaultValue);
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState(false);
@@ -110,7 +146,7 @@ export function TimeInput({
   }
 
   function commit(text: string) {
-    const parsed = parseTime(text);
+    const parsed = parseTime(text, dayPeriods);
     if (parsed === undefined) {
       updateInvalid(true);
       return;
@@ -156,7 +192,8 @@ export function TimeInput({
       return;
     }
 
-    const typed = draft === null ? committed : parseTime(input.value);
+    const typed =
+      draft === null ? committed : parseTime(input.value, dayPeriods);
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
       accept(stepTime(typed ?? committed, event.key === "ArrowUp"));

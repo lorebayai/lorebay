@@ -21,8 +21,9 @@ use super::person_request_apply::{
 use super::request_decide::{HoldAction, settle_held_voids};
 use crate::entity::{
     space_comment as comment, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_knowledge_proposal_revision as revision, space_person_request as request,
-    space_pin as pin, space_request_hold as hold, space_request_relay as relay,
+    space_knowledge_proposal_revision as revision, space_knowledge_proposal_view as proposal_view,
+    space_person_request as request, space_pin as pin, space_request_hold as hold,
+    space_request_relay as relay,
 };
 use crate::events::KNOWLEDGE_PROPOSAL_ERASED;
 use crate::operation::object_refs;
@@ -112,6 +113,11 @@ impl ProposalTextErasure {
         revision::Entity::delete_many()
             .filter(revision::Column::TenantId.eq(self.tenant))
             .filter(revision::Column::ProposalId.eq(self.proposal))
+            .exec(tx)
+            .await?;
+        proposal_view::Entity::delete_many()
+            .filter(proposal_view::Column::TenantId.eq(self.tenant))
+            .filter(proposal_view::Column::ProposalId.eq(self.proposal))
             .exec(tx)
             .await?;
         self.settle_parent(tx, parent).await

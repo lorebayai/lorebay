@@ -483,6 +483,8 @@ async fn insert_password_session(
 ) -> Result<(), DbErr> {
     let signed_in_at = created.signed_in_at.0.fixed_offset();
     let last_used_at = stored_time(used_at)?;
+    let qualifying_at = (created.method == "password").then_some(signed_in_at);
+    let qualifying_method = qualifying_at.map(|_| created.method.clone());
     SessionRepository::builder()
         .connection(transaction)
         .build()
@@ -498,8 +500,10 @@ async fn insert_password_session(
             end_reason: Set(None),
             second_step_passed_at: Set(None),
             outside_session: Set(None),
-            qualifying_signed_in_at: Set((created.method == "password").then_some(signed_in_at)),
-            qualifying_method: Set((created.method == "password").then(|| "password".to_owned())),
+            qualifying_signed_in_at: Set(qualifying_at),
+            qualifying_method: Set(qualifying_method.clone()),
+            proved_at: Set(qualifying_at),
+            proved_method: Set(qualifying_method),
             fresh_challenge_hash: Set(fresh_challenge.as_deref().map(sha256_hex)),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(Some(sha256_hex(created.refresh_token.expose()))),

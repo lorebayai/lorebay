@@ -11,13 +11,13 @@ import {
   type ReactNode,
 } from "react";
 import { Icon } from "../../../icon";
-import type { WidgetGridFeedback } from "../../../patterns/widget-grid";
 import {
   Toast,
   ToastAction,
   ToastRegion,
   ToastTitle,
   createToaster,
+  type ToastRegionProps,
 } from "../../../primitives/toast";
 import type { SetupCardData } from "../../spaces/setup-card";
 import styles from "./get-started.module.css";
@@ -29,12 +29,17 @@ export type GetStartedRestoreState =
   | { kind: "disclosure"; connectHref: string; goalHref: string }
   | { kind: "copied"; data: SetupCardData };
 
+type SetupFeedback = {
+  toaster: NonNullable<ToastRegionProps["toaster"]>;
+  renderToast: NonNullable<ToastRegionProps["children"]>;
+};
+
 export interface GetStartedVisibility {
   hidden: boolean;
   /** Use this when the widget is rendered without a Board. */
   feedback: ReactNode;
   /** Pass to a shared toast region for both sources. */
-  boardFeedback: WidgetGridFeedback;
+  boardFeedback: SetupFeedback;
   restored?: GetStartedRestoreState;
   consumeRestored: (snapshot: GetStartedRestoreState) => void;
   hide: (keyboard: boolean, restore?: GetStartedRestoreState) => void;
@@ -142,9 +147,7 @@ export function useGetStartedVisibility({
     changeHidden(true);
   }
 
-  const renderToast: NonNullable<WidgetGridFeedback["renderToast"]> = (
-    notification,
-  ) =>
+  const renderToast: SetupFeedback["renderToast"] = (notification) =>
     notification.data === getStartedHide ? (
       <Toast className={styles.undoToast} data-board-toast-center="">
         <ToastTitle />

@@ -205,11 +205,14 @@ async fn load_agent_waiting_requests(
 ) -> Result<Vec<WaitingProposal>, AgentListError> {
     let tenant = require_stored_id(tenant_id)?;
     let reader = require_stored_id(reader_person_id)?;
+    let reopened =
+        super::goals::reopened_gates(tx, super::goals::GateScope::Agent(tenant, agent_id), now)
+            .await?;
     let rows = PersonRequestRepository::builder()
         .connection(tx)
         .token_space(token_space)
         .build()
-        .waiting_for_agent((tenant, reader), (agent_id, sponsor_id), now)
+        .waiting_for_agent((tenant, reader), (agent_id, sponsor_id), now, &reopened)
         .await?;
     Ok(rows
         .into_iter()

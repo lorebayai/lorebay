@@ -29,6 +29,9 @@ pub struct Model {
     pub qualifying_signed_in_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub qualifying_method: Option<String>,
+    pub proved_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub proved_method: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub fresh_challenge: Option<String>,
     #[sea_orm(column_type = "Text", nullable, unique)]

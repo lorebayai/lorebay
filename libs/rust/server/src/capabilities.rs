@@ -20,7 +20,7 @@ pub(crate) fn read(parts: &Parts, routes: &[HostRoute], released: &Released) -> 
         .routes(routes)
         .released(released)
         .build();
-    let mut answer = json!({"org_join_prompt":parts.get::<lorebay_core::ServerWords>().is_some_and(|words| words.offers(lorebay_core::ServerWordPlace::AccountJoinPrompt, released)), "search_ranking":false});
+    let mut answer = json!({"org_join_prompt":parts.get::<lorebay_core::ServerWords>().is_some_and(|words| words.offers_message(lorebay_core::PersonWordPlace::AccountJoinPrompt, released)), "search_ranking":false});
     for (name, reader) in READERS {
         answer[name] = reader(&readers)?;
     }

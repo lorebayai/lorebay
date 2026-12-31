@@ -50,7 +50,6 @@ export function NewGoalView(props: NewGoalViewProps) {
 
 function ScopedNewGoal({
   navigation,
-  space,
   today,
   phone,
   initial,
@@ -62,7 +61,6 @@ function ScopedNewGoal({
 }: NewGoalViewProps) {
   return (
     <GoalSetupView
-      space={space}
       today={today}
       phone={phone}
       released={navigation.released}

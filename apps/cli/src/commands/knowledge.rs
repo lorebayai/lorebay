@@ -66,6 +66,7 @@ pub(super) async fn run(command: Command, store: &Store, mode: OutputMode) -> Re
         | Command::Show { .. } => run_read_command(command, store, mode).await,
         Command::Health { .. }
         | Command::NotMe { .. }
+        | Command::Reads { .. }
         | Command::ReviewDate { .. }
         | Command::UpToDate { .. } => run_health_command(command, store, mode).await,
         command => run_entry_command(command, store).await,
@@ -97,6 +98,7 @@ async fn run_health_command(command: Command, store: &Store, mode: OutputMode) -
             mark,
             yes,
         } => not_me::knowledge(store, (space, entry), (version, mark), (yes, mode)).await,
+        Command::Reads { space } => knowledge_health::reads(store, space.as_deref()).await,
         Command::ReviewDate {
             space,
             entry,
@@ -179,6 +181,7 @@ async fn run_entry_command(command: Command, store: &Store) -> Result<Outcome> {
         | Command::List { .. }
         | Command::NotMe { .. }
         | Command::Proposals(_)
+        | Command::Reads { .. }
         | Command::ReviewDate { .. }
         | Command::Rules { .. }
         | Command::Show { .. }

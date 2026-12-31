@@ -108,7 +108,9 @@ pub use outline::{
 };
 mod gates;
 pub(in crate::domain) use gates::{
-    approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
+    GateScope, approval_gate, approval_goal, gate_recipient, lock_gate_approval_tasks,
+    project_reopened_gates, reopened_gates, reopened_gates_for_rows, request_picks,
+    stale_reopened_gate,
 };
 mod chapters;
 mod history;

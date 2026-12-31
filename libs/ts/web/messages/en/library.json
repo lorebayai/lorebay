@@ -198,8 +198,8 @@
   "confirm": {
     "eraseTitle": "Erase for good?",
     "eraseReadOnly": "This entry is read-only.",
-    "eraseProposalDescription": "{brand} erases the proposal’s text, rationale and difference. Its decision record stays.",
-    "eraseConsequences": "{kind, select, version {This version’s text and difference are erased. The newest remaining version stays in force. What agents hold in their own tools and email {brand} already sent can’t be recalled.} proposal {What agents hold in their own tools and email {brand} already sent can’t be recalled.} other {This entry, every version, History, its proposals and the copies {brand} gives people and serves to agents are erased. What agents hold in their own tools and email {brand} already sent can’t be recalled.}}",
+    "eraseProposalDescription": "{brand} erases the proposal’s text, rationale, difference, comments, and pins. Its decision record stays.",
+    "eraseConsequences": "{kind, select, onlyVersion {{email, select, yes {This is the only remaining version, so erasing it erases the whole entry, its History, and proposals. What agents hold in their tools and email {brand} already sent can’t be recalled.} other {This is the only remaining version, so erasing it erases the whole entry, its History, and proposals. What agents hold in their tools can’t be recalled.}}} removedVersion {{email, select, yes {This version and the change that wrote it lose their text, comments and pins. Open changes based on it are withdrawn. What agents hold in their tools and email {brand} already sent can’t be recalled.} other {This version and the change that wrote it lose their text, comments and pins. Open changes based on it are withdrawn. What agents hold in their tools can’t be recalled.}}} version {{email, select, yes {This version and the change that wrote it lose their text, comments and pins. Open changes based on it are withdrawn. The newest version left is in force. What agents hold in their tools and email {brand} already sent can’t be recalled.} other {This version and the change that wrote it lose their text, comments and pins. Open changes based on it are withdrawn. The newest version left is in force. What agents hold in their tools can’t be recalled.}}} proposal {{email, select, yes {What agents hold in their tools and email {brand} already sent can’t be recalled.} other {What agents hold in their tools can’t be recalled.}}} other {{email, select, yes {This entry, its History, proposals, and copies for people and agents are erased. What agents hold in their tools and email {brand} already sent can’t be recalled.} other {This entry, its History, proposals, and copies for people and agents are erased. What agents hold in their tools can’t be recalled.}}}}",
     "typeToConfirm": "Type <value>{name}</value> to confirm",
     "mismatchMessage": "Enter the entry’s name as shown.",
     "eraseVerb": "Erase for good",
@@ -274,6 +274,14 @@
     "decisionFailed": "{brand} couldn’t record this decision.",
     "takeBackFailed": "{brand} couldn’t take this change back.",
     "removeEntry": "Remove entry",
+    "eraseForGood": "Erase for good",
+    "eraseForGoodAction": "Erase for good…",
+    "eraseEntryFailed": "{brand} couldn’t erase this entry. Try again.",
+    "eraseVersionFailed": "{brand} couldn’t erase this version. Try again.",
+    "eraseProposalFailed": "{brand} couldn’t erase this proposal. Try again.",
+    "entryErased": "Entry erased.",
+    "versionErased": "Version erased.",
+    "proposalErased": "Proposal erased.",
     "close": "Close"
   },
   "health": {

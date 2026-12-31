@@ -481,6 +481,11 @@ export function RecordBody({
         </p>
       )}
       {thing.evidence && <p className={css.paragraph}>{thing.evidence}</p>}
+      {thing.kind === "checked" && thing.href && (
+        <p className={css.paragraph}>
+          <Link href={thing.href}>{outlineWords.evidence(t)}</Link>
+        </p>
+      )}
       {thing.usedBy && (
         <PersonLine
           name={thing.usedBy}
