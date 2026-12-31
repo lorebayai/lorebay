@@ -37,18 +37,14 @@ export function openThing(view: LiveView, thing: Thing, open: PanelSelection) {
     view.scene.otherAsks?.find(
       (ask) => ask.id === thing.requestId || ask.about.includes(thing.id),
     );
-  if (ask) {
-    open({ kind: "request", id: ask.id });
-  } else if (thing.kind === "made" && thing.href) {
-    view.navigate(thing.href);
-  } else {
-    open({
-      kind: ["working", "waiting", "stopped"].includes(thing.kind)
-        ? "task"
-        : "record",
-      id: thing.id,
-    });
-  }
+  if (ask) return open({ kind: "request", id: ask.id });
+  if (thing.kind === "made" && thing.href) return view.navigate(thing.href);
+  open({
+    kind: ["working", "waiting", "stopped"].includes(thing.kind)
+      ? "task"
+      : "record",
+    id: thing.id,
+  });
 }
 
 export function EventRows({
@@ -77,6 +73,7 @@ export function EventRows({
                     <PersonAttribution
                       name={event.who}
                       date={event.date}
+                      agent={event.kind === "round" || event.kind === "update"}
                       revision={
                         event.kind === "round" || event.kind === "read-back"
                           ? event.revision

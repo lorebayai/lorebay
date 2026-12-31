@@ -172,7 +172,6 @@ export function projectGoalLive(
       : item.state === "working" || item.state === "waiting"
         ? "live"
         : item.state,
-    who: item.for.name,
     href: route("task", item.key),
   }));
   const chapterRows = chapters
@@ -400,9 +399,9 @@ export function projectGoalLive(
     planTasks,
     milestones:
       plan?.milestones.map(({ key: id, name }) => {
-        const counts = { done: 0, live: 0, planned: 0, failed: 0, canceled: 0 };
-        for (const task of planTasks)
-          if (task.milestone === id) counts[task.state]++;
+        const counts = { done: 0, live: 0, planned: 0, failed: 0 };
+        for (const { milestone, state } of planTasks)
+          if (milestone === id && state !== "canceled") counts[state]++;
         return { id, name, ...counts };
       }) ?? [],
     steps: items

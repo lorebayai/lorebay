@@ -102,24 +102,26 @@ export function PersonAttribution({
   name,
   date,
   revision,
+  agent,
 }: {
   name: string;
   date?: string;
   revision?: number;
+  agent?: boolean;
 }) {
   const t = useTranslations();
-  return (
-    <PersonLine
-      name={name}
-      words={(person) =>
-        t.rich("web.goalOutlines.chapter.attribution", {
-          person: () => person,
-          date: () => <bdi>{date}</bdi>,
-          hasDate: date ? "yes" : "no",
-          revision: revision ?? 0,
-        })
-      }
-    />
+  const actor = useActor(name);
+  const words = (person: ReactNode) =>
+    t.rich("web.goalOutlines.chapter.attribution", {
+      person: () => person,
+      date: () => <bdi>{date}</bdi>,
+      hasDate: date ? "yes" : "no",
+      revision: revision ?? 0,
+    });
+  return agent && !actor.harness && !actor.tint ? (
+    words(<bdi>{name}</bdi>)
+  ) : (
+    <PersonLine name={name} actor={actor} words={words} />
   );
 }
 

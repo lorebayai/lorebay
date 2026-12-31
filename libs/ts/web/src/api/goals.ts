@@ -331,7 +331,6 @@ const goalPlan = z.object({
       milestone: z.string().nullable(),
       done: z.boolean(),
       state: z.enum(taskStates),
-      for: person,
       follows_up: z.object({ task_id: z.string() }).nullable(),
       follows_up_words: z.string().nullable(),
       serves: z.array(z.object({ id: z.string() })),
