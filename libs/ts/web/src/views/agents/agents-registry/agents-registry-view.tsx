@@ -2,14 +2,24 @@
 
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
-import type { Translate } from "@lorebay/ui/messages";
+import { AgentDepartureDialog } from "@lorebay/ui/agent-registry";
+import { AgentRow, AgentStatus } from "@lorebay/ui/at-work-now";
+import { Card } from "@lorebay/ui/card";
 import {
-  AgentDepartureDialog,
-  RegistryAgentFacts,
-  RegistryAgentStatus,
-  RegistryList,
-  RegistryListRow,
-} from "@lorebay/ui/agent-registry";
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
+import { FilterBar, type FilterField } from "@lorebay/ui/filter-bar";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
+import { Ellipsis } from "lucide-react";
 import { BulkAction, BulkActionBar } from "@lorebay/ui/bulk-action-bar";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { Button } from "@lorebay/ui/button";
@@ -18,27 +28,20 @@ import { Delayed } from "@lorebay/ui/delayed";
 import { Link } from "@lorebay/ui/link";
 import { LoadMore } from "@lorebay/ui/load-more";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
-import {
-  PhoneSheet,
-  PhoneSheetAction,
-  PhoneSheetContent,
-} from "@lorebay/ui/phone-sheet";
 import { SearchField } from "@lorebay/ui/search-field";
 import { Skeleton } from "@lorebay/ui/skeleton";
-import { StatusLabel } from "@lorebay/ui/status-label";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Fragment,
   useContext,
-  useEffect,
   useId,
   useRef,
   useState,
   type ReactNode,
-  type RefObject,
 } from "react";
 import { FrameWebBase, PhoneWorkspaceFooter } from "../../../shell/app-frame";
-import { Choice } from "../../../shell/dialog-parts";
+import { useWebSettings } from "../../../shell/web-settings";
+import { peopleHref } from "../../people/members/model";
 import {
   allowedRouteHref,
   followRouteLink,
@@ -56,19 +59,15 @@ import {
 } from "../roster-page";
 import { useBlockedTaskLabel } from "../my-agents/agent-status-task";
 import {
-  agentRegistryStatus,
   matchingRegistryAgents,
-  registryAgeMinutes,
   registryChoices,
-  registryCounts,
   registryDate,
   registryLastSeenInfo,
-  registryStatus,
+  registryStatusTone,
   withRegistryDisconnection,
   type RegistryAgentRecord,
   type RegistryAvailability,
   type RegistryChoices,
-  type RegistryCounts,
   type RegistryDisconnection,
   type RegistryDisconnectPreview,
   type RegistryDisconnectResult,
@@ -82,7 +81,6 @@ import styles from "./agents-registry-view.module.css";
 type RegistryPage = AgentRosterPage & {
   /** Choices span the authorized registry, including those absent from this slice; empty only when the org has no agent. */
   choices: RegistryChoices;
-  counts?: RegistryCounts;
 };
 type RegistryQuery = {
   filters: RegistryFilters;
@@ -96,7 +94,10 @@ type RegistryResult = {
 };
 
 export type AgentsRegistryViewProps = {
-  namespace: { id: string; name: string };
+  namespace: { id: string; slug: string; name: string };
+  activePeopleCount?: number;
+  renderFrame: (body: ReactNode, headerAction: ReactNode) => ReactNode;
+  onOpenAgent?: (id: string) => void;
   viewerId: string;
   phone: boolean;
   /** Reference time for relative labels, in epoch milliseconds. */
@@ -120,10 +121,8 @@ export type AgentsRegistryViewProps = {
     ) => Promise<readonly RegistryDisconnectResult[]>;
   };
   navigation: RouteNavigation;
-  backHref?: string;
-  onBack?: () => void;
   agentRegistryTop?: ReactNode;
-  /** Where "Bring an agent in" goes, to the join steps; without it the empty page offers no button. */
+  /** Where "Add an agent" goes, to the join steps; without it the empty page offers no button. */
   bringInHref?: string;
   agentRegistryRowEnd?: Readonly<Record<string, ReactNode>>;
 } & (
@@ -194,530 +193,133 @@ function Separated({ items }: { items: readonly ReactNode[] }) {
   ));
 }
 
-function RegistrySummary({
-  total,
-  sponsors,
-  vendors = [],
-  statuses = [],
-  disconnected,
-}: RegistryCounts & { total: number }) {
-  const t = useTranslations();
-  const format = useFormats();
-  const states = [
-    ...statuses.map(({ count, status, who }) => {
-      const stateLabel = t("web.agents.registry.statusSummaryLabel", {
-        status,
-        hasWho: who ? "yes" : "no",
-        who: who ?? "",
-      });
-      return t("web.agents.registry.statusSummary", {
-        count: format.number(count),
-        label: stateLabel,
-      });
-    }),
-    ...(disconnected
-      ? [
-          t("web.agents.registry.disconnectedLast30Days", {
-            count: disconnected,
-          }),
-        ]
-      : []),
-  ];
-  return (
-    <div className={styles.summary}>
-      <p>
-        <Separated
-          items={[
-            sponsors
-              ? t("web.agents.registry.agentsRunByPeople", {
-                  agents: total,
-                  sponsors,
-                })
-              : t("web.agents.registry.agentCount", { count: total }),
-            ...vendors.map(({ label, count }) =>
-              t("web.agents.registry.vendorCount", {
-                label,
-                count: format.number(count),
-              }),
-            ),
-          ]}
-        />
-      </p>
-      {states.length > 0 && (
-        <p>
-          <Separated items={states} />
-        </p>
-      )}
-    </div>
-  );
-}
-
-function RegistryFiltersBar({
-  options,
-  filters,
-  onChange,
-  query,
-  searchRef,
-  onQuery,
-  phone,
-  filterButton,
-  activeFilterCount,
-}: {
-  options: RegistryChoices;
-  filters: RegistryFilters;
-  onChange: (filters: RegistryFilters) => void;
-  query: string;
-  searchRef: RefObject<HTMLInputElement | null>;
-  onQuery: (query: string) => void;
-  phone: boolean;
-  filterButton: RefObject<HTMLButtonElement | null>;
-  activeFilterCount: number;
-}) {
-  const t = useTranslations();
-  const [open, setOpen] = useState(false);
-  const menus = [
-    {
-      id: "sponsor",
-      label: t("web.agents.registry.filterSponsor"),
-      any: t("web.agents.registry.filterSponsorAny"),
-      search: t("web.agents.registry.filterSponsorSearch"),
-    },
-    {
-      id: "vendor",
-      label: t("web.agents.registry.filterVendor"),
-      any: t("web.agents.registry.filterVendorAny"),
-      search: undefined,
-    },
-    {
-      id: "space",
-      label: t("web.agents.registry.filterSpace"),
-      any: t("web.agents.registry.filterSpaceAny"),
-      search: t("web.agents.registry.filterSpaceSearch"),
-    },
-    {
-      id: "status",
-      label: t("web.agents.registry.filterStatus"),
-      any: t("web.agents.registry.filterStatusAny"),
-      search: undefined,
-    },
-    {
-      id: "connection",
-      label: t("web.agents.registry.filterConnection"),
-      any: t("web.agents.registry.filterConnectionAny"),
-      search: undefined,
-    },
-  ] as const;
-  function filterFields(inSheet: boolean) {
-    return (
-      <>
-        <SearchField
-          data-section-search=""
-          inputRef={searchRef}
-          className={inSheet ? styles.sheetField : styles.search}
-          label={t("web.agents.registry.searchAgents")}
-          placeholder={t("web.agents.registry.searchAgents")}
-          value={query}
-          onValueChange={onQuery}
-        />
-        {menus.map(({ id, label, any, search }) => {
-          const value = filters[id] ?? "";
-          const listed = [{ value: "", label: any }, ...options[id]];
-          return (
-            <div
-              className={inSheet ? styles.sheetField : styles.filter}
-              key={id}
-            >
-              <Choice
-                named
-                label={label}
-                phone={phone}
-                search={search}
-                value={value}
-                choices={
-                  listed.some((choice) => choice.value === value)
-                    ? listed
-                    : [
-                        ...listed,
-                        {
-                          value,
-                          label: t("web.agents.registry.currentFilter"),
-                        },
-                      ]
-                }
-                onChange={(next) => {
-                  onChange({ ...filters, [id]: next || undefined });
-                }}
-              />
-            </div>
-          );
-        })}
-      </>
-    );
-  }
-  if (phone) {
-    return (
-      <div
-        className={styles.filters}
-        role="group"
-        aria-label={t("web.agents.registry.agentFilters")}
-      >
-        <Button
-          ref={filterButton}
-          className={styles.filterButton}
-          type="button"
-          variant="secondary"
-          size="touch"
-          onClick={() => {
-            setOpen(true);
-          }}
-        >
-          {activeFilterCount > 0
-            ? t("web.agents.registry.filtersWithCount", {
-                count: activeFilterCount,
-              })
-            : t("web.agents.registry.filters")}
-        </Button>
-        <PhoneSheet open={open} onOpenChange={setOpen}>
-          <PhoneSheetContent
-            title={t("web.agents.registry.searchAndFilterAgents")}
-            finalFocus={() => filterButton.current}
-          >
-            <div className={styles.sheetBody}>
-              <div className={styles.sheetFields}>{filterFields(true)}</div>
-              <PhoneSheetAction variant="primary">
-                {t("web.agents.registry.done")}
-              </PhoneSheetAction>
-            </div>
-          </PhoneSheetContent>
-        </PhoneSheet>
-      </div>
-    );
-  }
-  return (
-    <div
-      className={styles.filters}
-      role="group"
-      aria-label={t("web.agents.registry.agentFilters")}
-    >
-      {filterFields(false)}
-    </div>
-  );
-}
-
-const shownSpaces = 3;
-
-function RegistrySpaces({
-  spaces,
-  private_spaces,
-}: Pick<RegistryAgentRecord, "spaces" | "private_spaces">) {
-  const t = useTranslations();
-  const [all, setAll] = useState(false);
-  const rest = spaces.length - shownSpaces;
-  const names = (all ? spaces : spaces.slice(0, shownSpaces)).map(
-    ({ name }) => name,
-  );
-  return (
-    <>
-      <Separated items={names} />
-      {private_spaces > 0 && (
-        <>
-          {names.length > 0 && ", "}
-          <bdi>
-            {t("web.agents.registry.privateSpacesMore", {
-              count: private_spaces,
-            })}
-          </bdi>
-        </>
-      )}
-      {rest > 0 && (
-        <>
-          {" "}
-          <Link
-            render={<button type="button" />}
-            aria-expanded={all}
-            onClick={() => {
-              setAll(!all);
-            }}
-          >
-            {all
-              ? t("web.agents.registry.showLess")
-              : t("web.agents.registry.showMore", {
-                  count: rest,
-                })}
-          </Link>
-        </>
-      )}
-    </>
-  );
-}
-
-function registryStatusWords({
-  agent,
-  disconnectedText,
-  placed,
-  t,
-}: {
-  agent: RegistryAgentRecord;
-  disconnectedText: string | undefined;
-  placed: boolean;
-  t: Translate;
-}) {
-  if (disconnectedText !== undefined) return disconnectedText;
-  if (agent.status === "idle" && !placed)
-    return t("web.agents.registry.idleNoSpace");
-  return t("web.agents.registry.statusLabel", { status: agent.status });
-}
-
-function useRegistryFactsModel({
-  agent,
-  detail,
-  navigation,
-  viewerId,
-  asOf,
-}: {
-  agent: RegistryAgentRecord;
-  detail?: RegistryStatusDetail;
-  navigation: RouteNavigation;
-  viewerId: string;
-  asOf: number;
-}) {
-  const t = useTranslations();
-  const blocked = useBlockedTaskLabel(detail?.blockingTask, navigation);
-  const format = useFormats();
-  const { disconnected, spaces, private_spaces } = agent;
-  const lastSeen = registryLastSeenInfo(agent, asOf);
-  const seen = !lastSeen
-    ? undefined
-    : "yesterday" in lastSeen
-      ? t("web.agents.registry.seen", { yesterday: "yes", time: "" })
-      : t("web.agents.registry.seen", {
-          yesterday: "no",
-          time:
-            "day" in lastSeen
-              ? registryDate(lastSeen.day, format)
-              : format.ago(lastSeen.minutes),
-        });
-  const date = disconnected ? registryDate(disconnected.at, format) : undefined;
-  const { object, state } = agentRegistryStatus(agent.status);
-  const placed = spaces.length > 0 || private_spaces > 0;
-  const since =
-    typeof detail?.since === "string"
-      ? detail.since
-      : typeof detail?.since === "number"
-        ? detail.since === 0
-          ? undefined
-          : format.age(detail.since)
-        : agent.status === "idle"
-          ? (() => {
-              const minutes = registryAgeMinutes(agent.last_task_at, asOf);
-              return minutes === undefined || minutes === 0
-                ? undefined
-                : format.age(minutes);
-            })()
-          : undefined;
-  const disconnectedText = disconnected
-    ? t("web.agents.registry.disconnected", {
-        actor: disconnected.by === viewerId ? "you" : disconnected.actor.kind,
-        name:
-          disconnected.actor.kind === "person"
-            ? `\u2068${disconnected.actor.name}\u2069`
-            : "",
-        brand: t("brand"),
-        hasDate: date ? "yes" : "no",
-        date: date ?? "",
-      })
-    : undefined;
-  const plainStatus =
-    disconnectedText !== undefined ? (
-      disconnectedText
-    ) : agent.status === "idle" && !placed ? (
-      t("web.agents.registry.idleNoSpace")
-    ) : (
-      <StatusLabel
-        object={object}
-        state={state}
-        who={detail?.who}
-        since={since}
-      />
-    );
-  const statusText = registryStatusWords({
-    agent,
-    disconnectedText,
-    placed,
-    t,
-  });
-  return {
-    seen,
-    placed,
-    spaces,
-    private_spaces,
-    blocked,
-    plainStatus,
-    statusText,
-  };
-}
-
-function RegistryAgentSheet({
-  agent,
-  called,
-  detail,
-  navigation,
-  viewerId,
-  asOf,
-  rowId,
-  onClose,
-}: {
-  agent: RegistryAgentRecord;
-  called: string;
-  detail?: RegistryStatusDetail;
-  navigation: RouteNavigation;
-  viewerId: string;
-  asOf: number;
-  rowId: string;
-  onClose: () => void;
-}) {
-  const t = useTranslations();
-  const { seen, placed, spaces, private_spaces, blocked, plainStatus } =
-    useRegistryFactsModel({ agent, detail, navigation, viewerId, asOf });
-  return (
-    <PhoneSheet
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <PhoneSheetContent
-        title={called}
-        finalFocus={() =>
-          document
-            .getElementById(`${rowId}${agent.id}`)
-            ?.querySelector<HTMLElement>("[data-registry-open]") ?? null
-        }
-      >
-        <div className={styles.sheetFacts}>
-          <RegistryAgentFacts
-            agent={{ name: agent.name, harness: harness(agent) }}
-            vendor={agent.vendor.name}
-            sponsor={agent.sponsor.name}
-            status={
-              <RegistryAgentStatus
-                state={registryStatus(agent)}
-                status={blocked ?? plainStatus}
-              />
-            }
-            seen={seen}
-            spaces={
-              placed && (
-                <RegistrySpaces
-                  spaces={spaces}
-                  private_spaces={private_spaces}
-                />
-              )
-            }
-          />
-          <PhoneSheetAction variant="primary">
-            {t("web.agents.registry.done")}
-          </PhoneSheetAction>
-        </div>
-      </PhoneSheetContent>
-    </PhoneSheet>
-  );
-}
+const displayDefaults = {
+  facts: {
+    work: false,
+    tool: false,
+    spaces: false,
+    lastSeen: false,
+    disconnected: false,
+  },
+};
 
 function RegistryRow({
   agent,
   detail,
   navigation,
-  viewerId,
   asOf,
+  phone,
+  facts,
+  called,
   id,
   selected,
   onSelect,
-  onOpenDetails,
+  onOpen,
   end,
-  called,
-  phone,
 }: {
   agent: RegistryAgentRecord;
-  called: string;
   detail?: RegistryStatusDetail;
   navigation: RouteNavigation;
-  viewerId: string;
   asOf: number;
+  phone: boolean;
+  facts: Readonly<Record<string, boolean>>;
+  called: string;
   id: string;
   selected: boolean;
   onSelect?: (checked: boolean) => void;
-  onOpenDetails?: () => void;
+  onOpen?: () => void;
   end?: ReactNode;
-  phone: boolean;
 }) {
   const t = useTranslations();
-  const { seen, placed, spaces, private_spaces, blocked, plainStatus } =
-    useRegistryFactsModel({ agent, detail, navigation, viewerId, asOf });
-  const { disconnected } = agent;
-  const facts = (
-    <RegistryAgentFacts
-      compact={phone && Boolean(onOpenDetails)}
-      agent={{ name: agent.name, harness: harness(agent) }}
-      vendor={agent.vendor.name}
-      sponsor={agent.sponsor.name}
-      status={
-        <RegistryAgentStatus
-          state={registryStatus(agent)}
-          status={
-            phone && onOpenDetails ? plainStatus : (blocked ?? plainStatus)
-          }
-        />
-      }
-      seen={seen}
-      spaces={
-        placed && (
-          <RegistrySpaces spaces={spaces} private_spaces={private_spaces} />
-        )
-      }
-    />
-  );
+  const format = useFormats();
+  const blocked = useBlockedTaskLabel(detail?.blockingTask, navigation);
+  const { disconnected, status, sponsor, spaces, vendor, work } = agent;
+  const tone = registryStatusTone(status);
+  const since =
+    typeof detail?.since === "number"
+      ? detail.since > 0
+        ? format.age(detail.since)
+        : undefined
+      : detail?.since;
+  const label =
+    status === "waiting_on" && detail?.who
+      ? t("web.agents.myAgents.statusWaitingOnPerson", {
+          name: `⁨${detail.who}⁩`,
+        })
+      : status === "quiet" && since
+        ? t("web.agents.myAgents.statusQuietFor", { age: since })
+        : t("web.agents.registry.statusLabel", { status });
+  const lastSeen = facts.lastSeen && registryLastSeenInfo(agent, asOf);
+  const seen =
+    lastSeen &&
+    ("yesterday" in lastSeen
+      ? t("web.agents.registry.yesterday")
+      : "day" in lastSeen
+        ? registryDate(lastSeen.day, format)
+        : format.ago(lastSeen.minutes));
+
   return (
-    <RegistryListRow
-      role="listitem"
-      id={id}
-      tabIndex={-1}
-      selected={selected}
-      selection={
-        onSelect ? (
-          disconnected ? (
-            <span className={styles.selectionSpacer} aria-hidden="true" />
-          ) : (
+    <li id={id} tabIndex={-1} className={styles.row}>
+      <AgentRow
+        variant="roster"
+        quiet
+        phone={phone}
+        agent={{ name: agent.name, harness: harness(agent), tone: agent.tone }}
+        sponsor={sponsor.name}
+        vendor={vendor.name}
+        accessibleLabel={called !== agent.name ? called : undefined}
+        onOpen={onSelect ? undefined : onOpen}
+        selected={selected}
+        status={
+          disconnected
+            ? undefined
+            : { label: <span dir="auto">{label}</span>, tone }
+        }
+        linkedStatus={
+          !disconnected && !phone && !onSelect && blocked ? (
+            <AgentStatus label={blocked} tone={tone} />
+          ) : undefined
+        }
+        trailing={
+          disconnected ? registryDate(disconnected.at, format) : undefined
+        }
+        facts={
+          disconnected
+            ? undefined
+            : [
+                { id: "work", value: facts.work && work },
+                { id: "tool", value: facts.tool && vendor.name },
+                {
+                  id: "spaces",
+                  value:
+                    facts.spaces &&
+                    format.list(
+                      spaces.map(({ name }) => name),
+                      "and",
+                    ),
+                },
+                { id: "lastSeen", value: seen },
+              ].flatMap(({ id, value }) =>
+                value ? [{ id, value: <bdi title={value}>{value}</bdi> }] : [],
+              )
+        }
+        selection={
+          onSelect && (
             <Checkbox
-              className={phone ? styles.touchCheckbox : undefined}
+              className={styles.rowCheckbox}
               aria-label={t("web.agents.registry.selectAgent", {
-                name: `\u2068${called}\u2069`,
+                name: `⁨${called}⁩`,
               })}
               checked={selected}
-              onCheckedChange={(checked) => {
-                onSelect(checked === true);
-              }}
+              onCheckedChange={(checked) => onSelect(checked === true)}
             >
               <CheckboxIndicator />
             </Checkbox>
           )
-        ) : undefined
-      }
-      end={end}
-    >
-      {phone && onOpenDetails ? (
-        <button
-          type="button"
-          data-registry-open=""
-          className={styles.phoneRowButton}
-          onClick={onOpenDetails}
-        >
-          {facts}
-        </button>
-      ) : (
-        facts
-      )}
-    </RegistryListRow>
+        }
+      />
+      {end}
+    </li>
   );
 }
 
@@ -727,21 +329,7 @@ export function AgentsRegistryView(props: AgentsRegistryViewProps) {
   return <RegistryScope key={scope} {...props} />;
 }
 
-function SummaryLoading() {
-  return (
-    <div className={styles.summary} aria-hidden="true">
-      {[1, 2].map((line) => (
-        <div className={styles.loadingLine} key={line}>
-          <Delayed className={styles.loadingBar}>
-            <Skeleton />
-          </Delayed>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function RowsLoading({ selectable }: { selectable: boolean }) {
+function RowsLoading() {
   const t = useTranslations();
   return (
     <div role="status">
@@ -749,25 +337,12 @@ function RowsLoading({ selectable }: { selectable: boolean }) {
         <VisuallyHidden>
           {t("web.agents.registry.loadingAgents")}
         </VisuallyHidden>
-        <RegistryList>
-          {[1, 2, 3].map((row) => (
-            <RegistryListRow
-              key={row}
-              selection={
-                selectable ? (
-                  <Skeleton className={styles.loadingCheckbox} />
-                ) : undefined
-              }
-            >
-              <span className={styles.loadingRow}>
-                <Skeleton className={styles.loadingFace} />
-                <Skeleton className={styles.loadingName} />
-                <Skeleton className={styles.loadingName} />
-                <Skeleton className={styles.loadingName} />
-              </span>
-            </RegistryListRow>
-          ))}
-        </RegistryList>
+        {[1, 2, 3].map((row) => (
+          <div key={row} className={styles.loadingRow}>
+            <Skeleton className={styles.loadingFace} />
+            <Skeleton className={styles.loadingName} />
+          </div>
+        ))}
       </Delayed>
     </div>
   );
@@ -817,6 +392,9 @@ function RegistryScope({
   disconnect,
   navigation,
   agentRegistryTop,
+  activePeopleCount,
+  renderFrame,
+  onOpenAgent,
   bringInHref,
   agentRegistryRowEnd,
 }: AgentsRegistryViewProps) {
@@ -838,7 +416,16 @@ function RegistryScope({
   );
   const trigger = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const filterButton = useRef<HTMLButtonElement>(null);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const [selecting, setSelecting] = useState(initialSelection.length > 0);
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const [display, updateDisplay, resetDisplay] = useDisplayChoice({
+    listKind: "registry",
+    person: viewerId,
+    defaults: displayDefaults,
+  });
+  const searchAfter = useWebSettings().lists.searchAfter;
   const { page } = result;
   const query = suppliedQuery ?? defaultQuery;
   const withReceipt = (agent: RegistryAgentRecord) => {
@@ -884,36 +471,33 @@ function RegistryScope({
   const visible = page
     ? agents
     : matchingRegistryAgents(agents, query, filters);
-  const [detailAgentId, setDetailAgentId] = useState<string>();
-  const detailAgent =
-    phone && detailAgentId
-      ? visible.find(({ id }) => id === detailAgentId)
-      : undefined;
-  if (detailAgentId && !detailAgent) setDetailAgentId(undefined);
-  const lastDetailId = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    const previous = lastDetailId.current;
-    lastDetailId.current = detailAgent?.id;
-    if (
-      previous &&
-      !detailAgent &&
-      !visible.some(({ id }) => id === previous)
-    ) {
-      if (phone) filterButton.current?.focus();
-      else search.current?.focus();
-    }
-  }, [detailAgent, visible, phone]);
-  const counts = page ? page.counts : registryCounts(agents, statusDetails);
   const stale = availability === "stale";
-  const narrowed =
-    query.trim() !== "" || Object.values(filters).some((value) => value);
-  const activeFilterCount =
-    Object.values(filters).filter((value) => Boolean(value)).length +
-    (query.trim() !== "" ? 1 : 0);
-  // Unpaged sample lists treat missing sponsors as empty; paged lists trust the query.
-  const noAgents = page
-    ? shown && !narrowed && agents.length === 0
-    : shown && agents.length === 0 && options.sponsor.length === 0;
+  const narrowed = query.trim() !== "" || Object.values(filters).some(Boolean);
+  const liveRows = visible.filter(({ disconnected }) => !disconnected);
+  const recent = visible
+    .filter(({ disconnected }) => disconnected)
+    .sort(
+      (one, other) =>
+        Date.parse(other.disconnected?.at ?? "") -
+        Date.parse(one.disconnected?.at ?? ""),
+    );
+  const showDisconnected =
+    display.facts.disconnected ||
+    filters.connection === "disconnected" ||
+    liveRows.length === 0;
+  const liveTotal =
+    page?.total ?? agents.filter(({ disconnected }) => !disconnected).length;
+  const showTools = shown && (liveTotal >= searchAfter || narrowed);
+  const noAgents = shown && !narrowed && agents.length === 0;
+  const membersHref = peopleHref(
+    "members",
+    { namespace: namespace.slug },
+    {
+      released: navigation.released,
+      restrictedTo: navigation.restrictedTo,
+      webBase: base,
+    },
+  );
   const past = pastRequests?.filter(
     ({ kind, state }) => kind === "approval" && state === "resolved",
   );
@@ -930,18 +514,17 @@ function RegistryScope({
   function listTarget(id: string | undefined) {
     const row = id && document.getElementById(`${rowId}${id}`);
     const target =
-      (row && row.querySelector<HTMLElement>('[role="checkbox"]')) ||
+      (row && row.querySelector<HTMLElement>("button")) ||
       row ||
       search.current ||
-      filterButton.current ||
+      moreButton.current ||
       null;
     target?.scrollIntoView({ block: "nearest" });
     return target;
   }
 
   function focusFilters() {
-    if (phone) filterButton.current?.focus();
-    else search.current?.focus();
+    search.current?.focus();
   }
 
   function changeQuery(next: string) {
@@ -955,8 +538,9 @@ function RegistryScope({
   }
 
   function clearPicks() {
-    listTarget(picked.at(-1)?.id)?.focus();
+    setSelecting(false);
     setPicked([]);
+    requestAnimationFrame(() => moreButton.current?.focus());
     setDisconnected(0);
   }
 
@@ -1005,6 +589,7 @@ function RegistryScope({
     setPicked((current) => current.filter(({ id }) => !gone.has(id)));
     setDisconnected((count) => count + gone.size);
     if (!left.length) {
+      setSelecting(false);
       setReview(undefined);
       return true;
     }
@@ -1040,13 +625,12 @@ function RegistryScope({
   const selectionBar = disconnect ? (
     <BulkActionBar
       selectedCount={selected.length}
-      labels={{
-        cleared: disconnected
-          ? t("web.agents.registry.agentsDisconnected", {
-              count: disconnected,
-            })
-          : t("web.agents.registry.selectionCleared"),
-      }}
+      completion={
+        disconnected && !selecting
+          ? t("web.agents.registry.agentsDisconnected", { count: disconnected })
+          : undefined
+      }
+      labels={{ cleared: t("web.agents.registry.selectionCleared") }}
       outcome={
         currentReview?.kind === "failed"
           ? {
@@ -1057,9 +641,6 @@ function RegistryScope({
       }
       actions={
         <>
-          <BulkAction variant="ghost" onClick={clearPicks}>
-            {t("web.agents.registry.cancel")}
-          </BulkAction>
           <BulkAction
             ref={trigger}
             disabled={stale}
@@ -1074,204 +655,345 @@ function RegistryScope({
     />
   ) : null;
 
-  return (
+  const filterFields: FilterField[] = [
+    { id: "sponsor", label: t("web.agents.registry.filterSponsor") },
+    { id: "vendor", label: t("web.agents.registry.filterVendor") },
+    { id: "space", label: t("web.agents.registry.filterSpace") },
+    { id: "status", label: t("web.agents.registry.filterStatus") },
+    { id: "connection", label: t("web.agents.registry.filterConnection") },
+  ].flatMap(({ id, label }) => {
+    const key = id as keyof RegistryFilters;
+    const choices = options[key].filter(
+      ({ value, count }) => count !== 0 || filters[key] === value,
+    );
+    return choices.length
+      ? [{ id, label, options: choices, single: true }]
+      : [];
+  });
+  const displayFacts = [
+    ...(!phone
+      ? [
+          { id: "work", label: t("web.agents.registry.factWork") },
+          { id: "tool", label: t("web.agents.myAgents.factTool") },
+          { id: "spaces", label: t("web.agents.myAgents.spaces") },
+          { id: "lastSeen", label: t("web.agents.myAgents.factLastSeen") },
+        ]
+      : []),
+    { id: "disconnected", label: t("web.agents.myAgents.factDisconnected") },
+  ].map((fact) => ({ ...fact, shown: Boolean(display.facts[fact.id]) }));
+
+  function renderRows(records: readonly RegistryAgentRecord[]) {
+    const rows = (
+      <ul className={styles.rows}>
+        {records.map((agent) => {
+          const checked = selected.some(({ id }) => id === agent.id);
+          const called = shared.has(agent.id)
+            ? t("web.agents.registry.sponsorsAgent", {
+                sponsor: `⁨${agent.sponsor.name}⁩`,
+                agent: `⁨${agent.name}⁩`,
+              })
+            : agent.name;
+          return (
+            <RegistryRow
+              key={agent.id}
+              id={`${rowId}${agent.id}`}
+              agent={agent}
+              called={called}
+              detail={statusDetails?.[agent.id]}
+              navigation={navigation}
+              asOf={asOf}
+              phone={phone}
+              facts={display.facts}
+              selected={checked}
+              end={agentRegistryRowEnd?.[agent.id]}
+              onOpen={
+                !selecting && onOpenAgent
+                  ? () => onOpenAgent(agent.id)
+                  : undefined
+              }
+              onSelect={
+                selecting && !agent.disconnected
+                  ? (checked) => {
+                      setDisconnected(0);
+                      setPicked(
+                        checked
+                          ? [...selected, agent]
+                          : selected.filter(({ id }) => id !== agent.id),
+                      );
+                    }
+                  : undefined
+              }
+            />
+          );
+        })}
+      </ul>
+    );
+    return phone ? rows : <Card className={styles.card}>{rows}</Card>;
+  }
+
+  const canSelect = Boolean(disconnect && (liveTotal || selected.length));
+  const headingActions = shown && !noAgents && (
+    <>
+      <DisplayMenu
+        presentation={phone ? "sheet" : "popover"}
+        open={displayOpen}
+        onOpenChange={setDisplayOpen}
+        finalFocus={phone ? () => moreButton.current : undefined}
+        triggerLabel={t("web.agents.myAgents.display")}
+        facts={displayFacts}
+        changed={displayFacts.some(({ shown }) => shown)}
+        onFactChange={(id, shown) => updateDisplay({ facts: { [id]: shown } })}
+        onReset={resetDisplay}
+      />
+      {selecting ? (
+        <Button
+          ref={cancelButton}
+          size={phone ? "touch" : "md"}
+          onClick={clearPicks}
+        >
+          {t("web.agents.registry.cancel")}
+        </Button>
+      ) : (
+        (canSelect || phone) && (
+          <Menu presentation={phone ? "sheet" : "popover"}>
+            <MenuTrigger
+              render={
+                <IconButton
+                  ref={moreButton}
+                  icon={Ellipsis}
+                  label={t("web.agents.myAgents.moreAgentActions")}
+                  size={phone ? "touch" : "md"}
+                />
+              }
+            />
+            <MenuContent>
+              {phone && (
+                <MenuItem onSelect={() => setDisplayOpen(true)}>
+                  {t("web.agents.myAgents.display")}
+                </MenuItem>
+              )}
+              {canSelect && (
+                <MenuItem
+                  onSelect={() => {
+                    setDisconnected(0);
+                    setSelecting(true);
+                    requestAnimationFrame(() => cancelButton.current?.focus());
+                  }}
+                >
+                  {t("web.agents.registry.select")}
+                </MenuItem>
+              )}
+            </MenuContent>
+          </Menu>
+        )
+      )}
+    </>
+  );
+
+  return renderFrame(
     <section
       className={styles.stage}
-      aria-label={t("web.agents.registry.sectionTitle")}
-      data-page-empty={(noAgents && !agentRegistryTop) || undefined}
+      aria-label={t("web.agents.registry.membersLabel")}
     >
       {agentRegistryTop}
       {stale ? <OfflineNotice onRetry={onRetry} /> : <FrameOfflineNotice />}
-      {noAgents ? (
-        <PageListState
-          title={t("web.agents.registry.noAgentsYet")}
-          line={t("web.agents.registry.noAgentsYetLine", {
-            namespace: `\u2068${namespace.name}\u2069`,
-          })}
-          action={
-            bringInHref && !stale
-              ? {
-                  label: t("web.agents.registry.bringAnAgentIn"),
-                  onClick: () => {
-                    navigation.onNavigate?.(bringInHref);
-                  },
-                }
-              : undefined
-          }
-        />
-      ) : (
-        <>
-          {shown || page?.counts ? (
-            <RegistrySummary
-              total={
-                page?.total ??
-                agents.filter((agent) => !agent.disconnected).length
-              }
-              {...counts}
-            />
-          ) : (
-            availability === "loading" && <SummaryLoading />
-          )}
-          <RegistryFiltersBar
-            options={options}
-            filters={filters}
-            query={query}
-            searchRef={search}
-            onQuery={changeQuery}
-            onChange={changeFilters}
-            phone={phone}
-            filterButton={filterButton}
-            activeFilterCount={activeFilterCount}
+      {membersHref && (
+        <SegmentedControl
+          aria-label={t("web.agents.registry.membersLabel")}
+          value="agents"
+          className={styles.switch}
+          onValueChange={(value) => {
+            if (value === "people") {
+              if (navigation.onNavigate) navigation.onNavigate(membersHref);
+              else window.location.assign(membersHref);
+            }
+          }}
+        >
+          <SegmentedControlIndicator />
+          <SegmentedControlItem value="people">
+            {activePeopleCount === undefined
+              ? t("web.agents.registry.people")
+              : t("web.agents.registry.peopleCount", {
+                  count: activePeopleCount,
+                })}
+          </SegmentedControlItem>
+          <SegmentedControlItem value="agents">
+            {t("web.agents.registry.agentsCount", { count: liveTotal })}
+          </SegmentedControlItem>
+        </SegmentedControl>
+      )}
+      {showTools && (
+        <div className={styles.filters}>
+          <SearchField
+            className={styles.search}
+            data-section-search
+            inputRef={search}
+            label={t("web.agents.registry.searchAgents")}
+            placeholder={t("web.agents.registry.searchAgents")}
+            value={query}
+            onValueChange={changeQuery}
           />
-          <div className={styles.list}>
-            {availability === "loading" ? (
-              <RowsLoading selectable={Boolean(disconnect)} />
-            ) : availability === "failed" ? (
-              <PageListState
-                pose="error"
-                title={t("web.agents.registry.loadFailedTitle")}
-                line={t("web.agents.registry.loadFailedLine")}
-                action={{
-                  label: t("web.agents.registry.tryAgain"),
-                  onClick: () => {
-                    focusFilters();
-                    if (onRetry) onRetry();
-                    else window.location.reload();
-                  },
-                }}
-              />
-            ) : visible.length ? (
-              <RegistryList role="list">
-                {visible.map((agent) => (
-                  <RegistryRow
-                    key={agent.id}
-                    id={`${rowId}${agent.id}`}
-                    agent={agent}
-                    called={
-                      shared.has(agent.id)
-                        ? t("web.agents.registry.sponsorsAgent", {
-                            sponsor: `\u2068${agent.sponsor.name}\u2069`,
-                            agent: `\u2068${agent.name}\u2069`,
-                          })
-                        : agent.name
-                    }
-                    detail={statusDetails?.[agent.id]}
-                    navigation={navigation}
-                    viewerId={viewerId}
-                    asOf={asOf}
-                    selected={selected.some(({ id }) => id === agent.id)}
-                    phone={phone}
-                    end={agentRegistryRowEnd?.[agent.id]}
-                    onOpenDetails={
-                      phone
-                        ? () => {
-                            setDetailAgentId(agent.id);
-                          }
-                        : undefined
-                    }
-                    onSelect={
-                      disconnect
-                        ? (checked) => {
-                            setDisconnected(0);
-                            setPicked(
-                              checked
-                                ? [...selected, agent]
-                                : selected.filter(({ id }) => id !== agent.id),
-                            );
-                          }
-                        : undefined
-                    }
-                  />
-                ))}
-              </RegistryList>
-            ) : page && page.continuation.kind !== "end" ? (
-              <p className={styles.empty} role="status">
-                {t("web.agents.registry.noneSoFar")}
-              </p>
-            ) : (
-              <NoListMatches
-                message={t("web.agents.registry.noMatch")}
-                onClear={() => {
-                  focusFilters();
-                  changeQuery("");
-                  changeFilters({});
-                }}
-              />
-            )}
-            {!phone && selectionBar}
-          </div>
-          {page && shown && (
-            <AgentRosterMore
-              key={JSON.stringify([query, filters])}
-              continuation={page.continuation}
-              narrowed={narrowed}
-              empty={visible.length === 0}
-              onNoMatch={focusFilters}
+          {filterFields.length > 0 && (
+            <FilterBar
+              variant={phone ? "staged" : "menu"}
+              triggerLabel={t("web.agents.myAgents.filter")}
+              fields={filterFields}
+              value={Object.fromEntries(
+                Object.entries(filters).map(([key, value]) => [
+                  key,
+                  value ? [value] : [],
+                ]),
+              )}
+              onValueChange={(value) =>
+                changeFilters(
+                  Object.fromEntries(
+                    Object.entries(value).map(([key, values]) => [
+                      key,
+                      values[0],
+                    ]),
+                  ),
+                )
+              }
             />
           )}
-        </>
+        </div>
+      )}
+      <div className={styles.list}>
+        {availability === "loading" ? (
+          <RowsLoading />
+        ) : availability === "failed" ? (
+          <PageListState
+            pose="error"
+            title={t("web.agents.registry.loadFailedTitle")}
+            line={t("web.agents.registry.loadFailedLine")}
+            action={{
+              label: t("web.agents.registry.tryAgain"),
+              onClick: () => {
+                if (onRetry) onRetry();
+                else window.location.reload();
+              },
+            }}
+          />
+        ) : noAgents ? (
+          <PageListState
+            title={t("web.agents.registry.noAgentsYet")}
+            line={t("web.agents.registry.noAgentsYetLine")}
+            action={
+              bringInHref && !stale
+                ? {
+                    label: t("web.agents.myAgents.addAgent"),
+                    onClick: () => navigation.onNavigate?.(bringInHref),
+                  }
+                : undefined
+            }
+          />
+        ) : (
+          <>
+            {liveRows.length > 0 && renderRows(liveRows)}
+            {showDisconnected && recent.length > 0 && (
+              <section className={styles.disconnected}>
+                <h2>{t("web.agents.myAgents.factDisconnected")}</h2>
+                {renderRows(recent)}
+              </section>
+            )}
+            {!visible.length &&
+              (page && page.continuation.kind !== "end" ? (
+                <p className={styles.empty} role="status">
+                  {t("web.agents.registry.noneSoFar")}
+                </p>
+              ) : (
+                <NoListMatches
+                  message={t("web.agents.registry.noMatch")}
+                  onClear={() => {
+                    focusFilters();
+                    changeQuery("");
+                    changeFilters({});
+                  }}
+                />
+              ))}
+          </>
+        )}
+        {!phone && selectionBar}
+      </div>
+      {page && shown && (
+        <AgentRosterMore
+          key={JSON.stringify([query, filters])}
+          continuation={page.continuation}
+          narrowed={narrowed}
+          empty={visible.length === 0}
+          onNoMatch={focusFilters}
+        />
       )}
       {shown &&
-        !noAgents &&
         ((past && past.length > 0) ||
           (pastRequestsContinuation &&
             pastRequestsContinuation.kind !== "end")) && (
-          <section
-            className={styles.history}
-            aria-label={t("web.agents.registry.pastRequestsAndOks")}
-          >
-            <h2>{t("web.agents.registry.pastRequestsAndOks")}</h2>
-            {past && past.length > 0 && (
-              <ul>
-                {past.map(({ id, title, decision, href, spaceId }) => {
-                  const destination = allowedRouteHref(
-                    base,
-                    navigation,
-                    href,
-                    [
-                      "inbox",
-                      "request",
-                      "request_link",
-                      "space_settings",
-                      "step_up_link",
-                    ],
-                    { spaceId },
-                  );
-                  return (
-                    <li key={id}>
-                      <Separated
-                        items={[
-                          destination ? (
-                            <Link
-                              href={destination}
-                              onClick={(event) => {
-                                followRouteLink(
-                                  event,
-                                  destination,
-                                  navigation.onNavigate,
-                                );
-                              }}
-                            >
-                              {title}
-                            </Link>
-                          ) : (
-                            title
-                          ),
-                          decision,
-                        ]}
-                      />
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-            {pastRequestsContinuation && (
-              <PastRequestsMore
-                continuation={pastRequestsContinuation}
-                empty={!past?.length}
-              />
-            )}
-          </section>
+          <Disclosure className={styles.history}>
+            <DisclosureTrigger variant="row">
+              {t("web.agents.registry.pastRequestsAndOks")}
+              {past?.length ? (
+                <span>
+                  {format.number(past.length)}
+                  {pastRequestsContinuation?.kind !== "end" &&
+                  pastRequestsContinuation
+                    ? "+"
+                    : ""}
+                </span>
+              ) : null}
+            </DisclosureTrigger>
+            <DisclosurePanel>
+              {past && past.length > 0 && (
+                <ul>
+                  {past.map(({ id, title, decision, href, spaceId }) => {
+                    const destination = allowedRouteHref(
+                      base,
+                      navigation,
+                      href,
+                      [
+                        "inbox",
+                        "request",
+                        "request_link",
+                        "space_settings",
+                        "step_up_link",
+                      ],
+                      { spaceId },
+                    );
+                    return (
+                      <li key={id}>
+                        <Separated
+                          items={[
+                            destination ? (
+                              <Link
+                                href={destination}
+                                onClick={(event) => {
+                                  followRouteLink(
+                                    event,
+                                    destination,
+                                    navigation.onNavigate,
+                                  );
+                                }}
+                              >
+                                {title}
+                              </Link>
+                            ) : (
+                              title
+                            ),
+                            decision,
+                          ]}
+                        />
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {pastRequestsContinuation && (
+                <PastRequestsMore
+                  continuation={pastRequestsContinuation}
+                  empty={!past?.length}
+                />
+              )}
+            </DisclosurePanel>
+          </Disclosure>
         )}
       {currentReview?.kind === "ready" && (
         <AgentDepartureDialog
@@ -1320,32 +1042,12 @@ function RegistryScope({
           onConfirm={() => confirm(currentReview)}
         />
       )}
-      {phone && detailAgent && (
-        <RegistryAgentSheet
-          agent={detailAgent}
-          called={
-            shared.has(detailAgent.id)
-              ? t("web.agents.registry.sponsorsAgent", {
-                  sponsor: `\u2068${detailAgent.sponsor.name}\u2069`,
-                  agent: `\u2068${detailAgent.name}\u2069`,
-                })
-              : detailAgent.name
-          }
-          detail={statusDetails?.[detailAgent.id]}
-          navigation={navigation}
-          viewerId={viewerId}
-          asOf={asOf}
-          rowId={rowId}
-          onClose={() => {
-            setDetailAgentId(undefined);
-          }}
-        />
-      )}
       {phone && disconnect && (selected.length > 0 || disconnected > 0) && (
         <PhoneWorkspaceFooter>
           <div className={styles.workspaceDock}>{selectionBar}</div>
         </PhoneWorkspaceFooter>
       )}
-    </section>
+    </section>,
+    headingActions,
   );
 }

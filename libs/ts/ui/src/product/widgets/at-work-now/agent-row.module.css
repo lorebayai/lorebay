@@ -487,8 +487,8 @@ button.quietRow {
   text-overflow: ellipsis;
 }
 
-.quietLine {
-  flex: 1 1 0;
+.quietLine,
+.quietSponsor {
   min-inline-size: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
@@ -498,9 +498,19 @@ button.quietRow {
   unicode-bidi: plaintext;
 }
 
+.quietLine {
+  flex: 1 1 0;
+}
+
+.quietSponsor {
+  flex: 0 1 auto;
+}
+
 .quietFacts {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 55%;
   align-items: center;
   gap: var(--space-md);
 }
@@ -516,9 +526,19 @@ button.quietRow {
 }
 
 .quietStatus {
-  flex: none;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 50%;
   color: var(--color-on-surface-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.quietStatus [data-tone] > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .quietStatusWithNote {
