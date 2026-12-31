@@ -256,9 +256,14 @@ impl GoalCache {
             .build()
             .outline_for_goal(goal.id)
             .await?;
-        let request_ids: Vec<_> = raw_requests.iter().map(|r| r.id).collect();
-        let (holds, picks) = project_picks(tx, &request_ids, db_now).await?;
-        let effective_requests = computed_requests(tx, &raw_requests, &holds, &picks).await?;
+        let (holds, picks, effective_requests) = if raw_requests.is_empty() {
+            (Vec::new(), HashMap::new(), Vec::new())
+        } else {
+            let request_ids: Vec<_> = raw_requests.iter().map(|r| r.id).collect();
+            let (holds, picks) = project_picks(tx, &request_ids, db_now).await?;
+            let effective_requests = computed_requests(tx, &raw_requests, &holds, &picks).await?;
+            (holds, picks, effective_requests)
+        };
         let snapshot = task_snapshot::for_goals(
             tx,
             (tenant_id, &[goal.id]),
