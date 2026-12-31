@@ -646,7 +646,8 @@ async fn assert_viewer_change_goal_offers(f: &Fixture, lead: &Caller, priya: &Ca
         matches!(
             preview_err,
             SpaceMemberError::ConfirmViewerPreview(ref preview)
-                if preview.goals.iter().all(|g| g.recipient.id == f.person.person_id())
+                if !preview.goals.is_empty()
+                    && preview.goals.iter().all(|g| g.recipient.id == f.person.person_id())
         ),
         "{preview_err:?}"
     );
