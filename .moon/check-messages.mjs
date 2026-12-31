@@ -54,7 +54,7 @@ const owners = [
     ["requests", "compositions"],
   ],
   [
-    /^product\/shared\/(actor-mark|agent-quote|halo|not-me-action|prompt-copy|provenance-line\/relayed-decision|read-only-hold|sample-rows|step-up-gate|tombstone)/,
+    /^product\/shared\/(actor-mark|halo|not-me-action|prompt-copy|provenance-line\/relayed-decision|read-only-hold|sample-rows|step-up-gate|tombstone)/,
     ["shared", "compositions"],
   ],
   [/^product\/knowledge\/(byline|scan-notice)\//, "knowledgeParts"],

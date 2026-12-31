@@ -330,6 +330,7 @@ export default withAreas(
     "web.connectAi",
     "ui.files",
     "ui.goals",
+    "ui.spaces",
     "web.requestReview",
     "web.requestProjection",
     "web.requestMove",

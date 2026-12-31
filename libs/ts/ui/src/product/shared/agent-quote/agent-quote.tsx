@@ -70,8 +70,8 @@ function InlineDisclosure({
         }
       >
         {expanded
-          ? t("ui.compositions.agentQuote.less")
-          : t("ui.compositions.agentQuote.more")}
+          ? t("ui.shared.agentQuote.less")
+          : t("ui.shared.agentQuote.more")}
       </Link>
     </>
   );
@@ -106,7 +106,7 @@ export function AgentQuote({
           variant === "inline" ? (
             <p className={styles.words}>
               {hasWords
-                ? t.rich("ui.compositions.agentQuote.inlineSays", {
+                ? t.rich("ui.shared.agentQuote.inlineSays", {
                     mark: () => mark,
                     label: (chunks) => (
                       <span className={styles.label}>{chunks}</span>
@@ -122,7 +122,7 @@ export function AgentQuote({
                         <span dir="auto">{full}</span>
                       ),
                   })
-                : t.rich("ui.compositions.agentQuote.inlineNoNote", {
+                : t.rich("ui.shared.agentQuote.inlineNoNote", {
                     mark: () => mark,
                   })}
             </p>
@@ -144,13 +144,13 @@ export function AgentQuote({
                         <span
                           className={cx(styles.toggleText, styles.collapsed)}
                         >
-                          {t("ui.compositions.agentQuote.more")}
+                          {t("ui.shared.agentQuote.more")}
                         </span>
                         <span className={styles.expanded}>{full}</span>{" "}
                         <span
                           className={cx(styles.toggleText, styles.expanded)}
                         >
-                          {t("ui.compositions.agentQuote.less")}
+                          {t("ui.shared.agentQuote.less")}
                         </span>
                       </summary>
                     </details>
@@ -160,7 +160,7 @@ export function AgentQuote({
                 </blockquote>
               ) : (
                 <p className={styles.words}>
-                  {t.rich("ui.compositions.agentQuote.noNote", {
+                  {t.rich("ui.shared.agentQuote.noNote", {
                     name: agent.name,
                     v: (value) => <bdi>{value}</bdi>,
                   })}

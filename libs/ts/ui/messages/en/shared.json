@@ -84,6 +84,13 @@
   "agentMark": {
     "forSponsor": "{self, select, yes {for you} other {for <v>{name}</v>}}"
   },
+  "agentQuote": {
+    "more": "more",
+    "less": "less",
+    "inlineSays": "<mark></mark> <label>says</label> <quote></quote>",
+    "inlineNoNote": "<mark></mark> left no note.",
+    "noNote": "<v>{name}</v> left no note."
+  },
   "dock": {
     "waitingOnYou": "{count} waiting on you",
     "copied": "Copied",

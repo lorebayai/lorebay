@@ -115,13 +115,6 @@
     "decided": "{outcome, select, answered {answered} approved {approved} other {taken back}} by <strong><v>{actor}</v></strong>, {date}",
     "cancel": "Cancel"
   },
-  "agentQuote": {
-    "more": "more",
-    "less": "less",
-    "inlineSays": "<mark></mark> <label>says</label> <quote></quote>",
-    "inlineNoNote": "<mark></mark> left no note.",
-    "noNote": "<v>{name}</v> left no note."
-  },
   "samplePromptAction": {
     "copy": "Copy a prompt for your agent",
     "copyFor": "Copy a prompt for <v>{agent}</v>",
