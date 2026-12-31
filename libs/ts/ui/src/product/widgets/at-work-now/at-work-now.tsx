@@ -250,10 +250,9 @@ function WorkRow({
   const statusWord =
     record.state === "waiting"
       ? waitsOnMe
-        ? t("ui.shared.statusLabel.waitingOnYou")
+        ? t("ui.widgets.atWorkNow.stateWaitingOnYou")
         : waiter
-          ? t("ui.shared.statusLabel.waitingOn", {
-              self: "no",
+          ? t("ui.widgets.atWorkNow.stateWaitingOn", {
               name: isolate(waiter.name),
             })
           : t("ui.widgets.atWorkNow.stateWaiting")
@@ -272,7 +271,7 @@ function WorkRow({
           harness: agent.harness,
           tone: agent.tone,
         }}
-        size="roster"
+        size="work"
       />
       <span className={styles.singleLineBody}>
         <span className={styles.agent}>

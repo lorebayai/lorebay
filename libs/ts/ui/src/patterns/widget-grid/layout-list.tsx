@@ -27,6 +27,7 @@ import {
   PopoverTrigger,
 } from "../../primitives/popover";
 import { Switch, SwitchThumb } from "../../primitives/switch";
+import { observeBlockScrollEdges } from "../../styles/scroll-edges";
 import { PhoneSheet, PhoneSheetContent } from "../phone-sheet";
 import { SortableList, type SortableListEntry } from "../sortable-list";
 import css from "./layout-list.module.css";
@@ -625,7 +626,12 @@ export function LayoutList({
           />
         </div>
         {error && <div className={css.error}>{error}</div>}
-        <div className={css.scroll}>{body}</div>
+        <div
+          className={css.scroll}
+          ref={(node) => (node ? observeBlockScrollEdges(node) : undefined)}
+        >
+          {body}
+        </div>
         {footer}
       </PopoverContent>
     </Popover>

@@ -14,10 +14,16 @@ import {
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
 
-function agentStateLabel(t: Translate, state: HomeAgent["state"]) {
+function agentStateLabel(
+  t: Translate,
+  state: HomeAgent["state"],
+  waitsOnViewer: boolean,
+) {
   switch (state) {
     case "Waiting":
-      return t("ui.shared.statusLabel.waitingOnYou");
+      return waitsOnViewer
+        ? t("ui.widgets.atWorkNow.stateWaitingOnYou")
+        : t("ui.widgets.atWorkNow.stateWaiting");
     case "Quiet":
       return t("ui.widgets.atWorkNow.stateQuiet");
     case "Failed":
@@ -133,6 +139,7 @@ export function HomeAtWork<T extends WidgetRequest>({
             (current) => current.id === item.requestId,
           );
           const state = item.requestId && !request ? "Working" : item.state;
+          const waitsOnViewer = state === "Waiting" && Boolean(request);
           const work =
             state === "Working" || state === "Waiting" || state === "Failed"
               ? item.task
@@ -153,15 +160,14 @@ export function HomeAtWork<T extends WidgetRequest>({
                   tone: widgetTint[item.tint],
                 }}
                 status={{
-                  label: agentStateLabel(t, state),
-                  tone:
-                    state === "Waiting"
-                      ? "waiting"
-                      : state === "Working"
-                        ? "working"
-                        : state === "Failed"
-                          ? "failed"
-                          : "neutral",
+                  label: agentStateLabel(t, state, waitsOnViewer),
+                  tone: waitsOnViewer
+                    ? "waiting"
+                    : state === "Working"
+                      ? "working"
+                      : state === "Failed"
+                        ? "failed"
+                        : "neutral",
                 }}
                 work={
                   compact && !phone

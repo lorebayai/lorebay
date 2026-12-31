@@ -12,7 +12,8 @@
   --agent-tile-edge: var(--space-target-touch);
 }
 
-.face[data-size="feed-phone"] {
+.face[data-size="feed-phone"],
+.face[data-size="work"] {
   --agent-tile-edge: var(--space-control-md);
 }
 
@@ -63,7 +64,7 @@
 }
 
 .face[data-size="feed-phone"] .harness,
-.face[data-size="roster"] .harness {
+.face[data-size="work"] .harness {
   inset-block-end: -2px;
   inset-inline-end: -3px;
   inline-size: var(--space-icon-sm);
@@ -136,7 +137,7 @@
 }
 
 .status[data-variant="home"][data-tone="waiting"] i {
-  background: var(--color-dot-warning);
+  background: var(--color-accent);
 }
 
 .status[data-variant="home"][data-tone="working"] i {

@@ -207,10 +207,7 @@ function Preview({
     case "md":
       return (
         <span className={styles.content}>
-          <Text className={styles.markdownHeading}>
-            <span className={styles.hash}># </span>
-            {preview.head}
-          </Text>
+          <Text className={styles.markdownHeading}>{preview.head}</Text>
           {preview.lines.map((line, index) => (
             <Text key={index} className={styles.paragraph}>
               {line}

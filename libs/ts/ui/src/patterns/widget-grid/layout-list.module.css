@@ -27,11 +27,36 @@
 }
 
 .scroll {
+  --fade-before: 0px;
+  --fade-before-edge: 0px;
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
+
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--space-xs) var(--space-sm);
+}
+
+.scroll:is([data-fade-before], [data-fade-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--fade-before-edge),
+    var(--color-on-surface) var(--fade-before),
+    var(--color-on-surface) calc(100% - var(--fade-after)),
+    transparent calc(100% - var(--fade-after-edge))
+  );
+}
+
+.scroll[data-fade-before] {
+  --fade-before: var(--space-lg);
+  --fade-before-edge: var(--space-2xs);
+}
+
+.scroll[data-fade-after] {
+  --fade-after: var(--space-2xl);
+  --fade-after-edge: var(--space-2xs);
 }
 
 .section {

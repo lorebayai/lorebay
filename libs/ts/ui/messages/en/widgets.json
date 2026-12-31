@@ -66,6 +66,8 @@
     "todayWrites": "Today's writes by hour: {values}",
     "openDetails": "Open {name}’s details",
     "stateWaiting": "Waiting",
+    "stateWaitingOnYou": "Waiting on you",
+    "stateWaitingOn": "Waiting on {name}",
     "stateQuiet": "Quiet",
     "stateFailed": "Failed",
     "stateWorking": "Working",

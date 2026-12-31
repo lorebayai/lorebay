@@ -59,7 +59,7 @@ export function HomeDoneLately({
         <Figure name={t("ui.homeOnlyWidgets.doneLately.outcomesThisWeek")}>
           {isCompactHome ? (
             <div className={css.stackedCounts}>
-              {showResult && (
+              {showResult && counts.resultsAccepted > 0 && (
                 <p className={css.stackedCount}>
                   <strong>{format.number(counts.resultsAccepted)}</strong>
                   <span>
@@ -69,16 +69,18 @@ export function HomeDoneLately({
                   </span>
                 </p>
               )}
-              {showGoal && counts.goalsAchieved !== undefined && (
-                <p className={css.stackedCount}>
-                  <strong>{format.number(counts.goalsAchieved)}</strong>
-                  <span>
-                    {t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
-                      count: counts.goalsAchieved,
-                    })}
-                  </span>
-                </p>
-              )}
+              {showGoal &&
+                counts.goalsAchieved !== undefined &&
+                counts.goalsAchieved > 0 && (
+                  <p className={css.stackedCount}>
+                    <strong>{format.number(counts.goalsAchieved)}</strong>
+                    <span>
+                      {t("ui.homeOnlyWidgets.doneLately.goalsAchieved", {
+                        count: counts.goalsAchieved,
+                      })}
+                    </span>
+                  </p>
+                )}
             </div>
           ) : (
             <div className={css.countPair}>

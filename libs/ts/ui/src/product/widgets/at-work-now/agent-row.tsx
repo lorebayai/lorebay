@@ -31,14 +31,24 @@ export function AgentFace({
 }: {
   agent: AgentIdentity;
   size?:
-    "roster" | "home" | "feed" | "feed-phone" | "compact" | "quiet" | "large";
+    | "roster"
+    | "work"
+    | "home"
+    | "feed"
+    | "feed-phone"
+    | "compact"
+    | "quiet"
+    | "large";
 }) {
   return (
     <span className={styles.face} data-size={size} aria-hidden="true">
       <Tile
         className={styles.tile}
         size={
-          size === "roster" || size === "quiet" || size === "feed-phone"
+          size === "roster" ||
+          size === "work" ||
+          size === "quiet" ||
+          size === "feed-phone"
             ? "md"
             : size === "home" || size === "feed" || size === "large"
               ? "lg"
@@ -147,7 +157,7 @@ export function AgentRow(props: AgentRowProps) {
   const face = (
     <AgentFace
       agent={agent}
-      size={variant === "work-summary" ? "roster" : faceSize}
+      size={variant === "work-summary" ? "work" : faceSize}
     />
   );
 
