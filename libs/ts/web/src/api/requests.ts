@@ -265,6 +265,7 @@ const resolution = z.object({
   outcome_names_take_back: z.boolean().optional(),
   result_decline_detail: z.string().optional(),
   drops_goal: z.boolean().optional(),
+  edited: z.boolean().optional(),
   version: positive,
   bound: z.record(z.string(), z.unknown()),
   relay: requestRelay.nullable(),

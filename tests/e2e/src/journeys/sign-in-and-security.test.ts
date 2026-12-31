@@ -10,11 +10,14 @@ import {
 } from "../flows";
 import { expectLinkNotice } from "../pages/notices";
 import { SecuritySettingsPage } from "../pages/security-settings";
+import { Shell } from "../pages/shell";
 import { SignInPage } from "../pages/sign-in";
 import { loginOf, type Person } from "../target";
 
 async function verifyPasswordChangeEndsOtherBrowser(
-  openContext: () => Promise<BrowserContext>,
+  openContext: (
+    storageState?: Awaited<ReturnType<BrowserContext["storageState"]>>,
+  ) => Promise<BrowserContext>,
   dbWeb: string,
   person: Person,
   dbDiscovery: Discovery,
@@ -83,6 +86,22 @@ async function verifyPasswordChangeEndsOtherBrowser(
   const checkB = await contextB.newPage();
   await new SecuritySettingsPage(checkB, dbWeb).visit();
   await expect(checkB).toHaveURL(/\/sign-in/u);
+
+  // Held live reads keep the open dialog from noticing the sign-out before the save.
+  await contextA.route(/\/web\/(live|counts)/u, () => {});
+  await secA.open();
+  await pageA.getByRole("button", { name: "Change password" }).click();
+  await dialogA.getByLabel("New password").fill(`${nextPassword}-again`);
+  const elsewhere = await openContext(await contextA.storageState());
+  const elsewherePage = await elsewhere.newPage();
+  await new SecuritySettingsPage(elsewherePage, dbWeb).open();
+  await new Shell(elsewherePage, dbWeb).signOut();
+  await dialogA
+    .getByRole("button", { name: "Change password", exact: true })
+    .click();
+  await expect(
+    pageA.getByText("Your sign-in ended. Your password wasn’t saved."),
+  ).toBeVisible();
 }
 
 test("web/account/accounts: Change how I sign in", async ({

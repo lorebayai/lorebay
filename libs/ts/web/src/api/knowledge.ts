@@ -415,7 +415,13 @@ const spaceRequest = z.object({
   decisions: opList,
   created_at: time,
   words: z
-    .looseObject({ note: z.string().optional(), erased_at: time.optional() })
+    .looseObject({
+      note: z.string().optional(),
+      erased_at: time.optional(),
+      proposals: z
+        .array(z.object({ id: z.string(), difference: z.array(z.string()) }))
+        .optional(),
+    })
     .nullish(),
 });
 const spaceRequestDetail = spaceRequest.extend({

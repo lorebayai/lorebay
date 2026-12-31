@@ -21,6 +21,7 @@ async fn start_exports_span_and_metric_to_collector() {
             .await;
     }
     let config = Config::builder()
+        .environment("test")
         .otlp_endpoint(Some(collector.uri().parse::<Url>().unwrap()))
         .export_every(Some("1s".into()))
         .log_filter("info")
@@ -65,6 +66,7 @@ async fn start_exports_request_duration_with_http_buckets_and_instance_id() {
         .mount(&collector)
         .await;
     let config = Config::builder()
+        .environment("test")
         .otlp_endpoint(Some(collector.uri().parse::<Url>().unwrap()))
         .build();
     let telemetry = Telemetry::start(&service(), &config).unwrap();
@@ -140,6 +142,5 @@ fn service() -> ServiceInfo {
     ServiceInfo::builder()
         .name("scenario")
         .version("1.0.0")
-        .environment("test")
         .build()
 }

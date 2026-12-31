@@ -26,7 +26,7 @@ map $uri $lorebay_logged_uri {
     "~^/previews/" unmatched;
 }
 log_format lorebay_redacted '$remote_addr - $remote_user [$time_local] "$request_method $lorebay_logged_uri $server_protocol" '
-                          '$status $body_bytes_sent "$http_user_agent"';
+                          '$status $body_bytes_sent "$http_user_agent" $request_id';
 limit_conn_zone $lorebay_caller zone=lorebay_connections:10m;
 limit_req_zone $lorebay_device zone=lorebay_device:10m rate=10r/m;
 
@@ -56,6 +56,7 @@ server {
         proxy_pass http://@UPSTREAM@;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Request-Id $request_id;
         proxy_set_header Connection "";
         # Chunked uploads otherwise buffer despite proxy_request_buffering off.
         proxy_http_version 1.1;
@@ -72,6 +73,7 @@ server {
         proxy_pass http://@UPSTREAM@;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Request-Id $request_id;
         proxy_set_header Connection "";
         proxy_http_version 1.1;
         proxy_request_buffering on;
@@ -88,6 +90,7 @@ server {
         proxy_pass http://@UPSTREAM@;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Request-Id $request_id;
         proxy_set_header Connection "";
         proxy_http_version 1.1;
         proxy_request_buffering on;
@@ -103,6 +106,7 @@ server {
         proxy_pass http://@UPSTREAM@;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Request-Id $request_id;
         proxy_set_header Connection "";
         proxy_http_version 1.1;
         proxy_request_buffering on;

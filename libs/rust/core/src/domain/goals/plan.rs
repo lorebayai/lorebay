@@ -295,19 +295,27 @@ pub async fn read_plan_revision(
 /// Loads the goal's current plan and any handover read-back prompt for `pursue_goal`.
 pub(in crate::domain) async fn pursuit_plan_and_say(
     reader: (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
     goal: &space_goal::Model,
     (current, previous): (&Pursuit, Option<&Pursuit>),
 ) -> Result<(Option<GoalPlan>, Option<String>), GoalError> {
     let (tx, ..) = reader;
-    let Some(plan) = GoalPlanRepository::builder()
-        .connection(tx)
-        .build()
-        .latest_for_goal(goal.id)
-        .await?
-    else {
+    let owned_plan;
+    let plan = match cache {
+        Some(cache) => cache.latest_plan(),
+        None => {
+            owned_plan = GoalPlanRepository::builder()
+                .connection(tx)
+                .build()
+                .latest_for_goal(goal.id)
+                .await?;
+            owned_plan.as_ref()
+        }
+    };
+    let Some(plan) = plan else {
         return Ok((None, None));
     };
-    let built = build_goal_plan(reader, goal, &plan).await?;
+    let built = build_goal_plan(reader, cache, goal, plan).await?;
     let say = if let Some(prev) = previous.filter(|prev| prev.agent.id != current.agent.id) {
         let has_round = GoalRoundRepository::builder()
             .connection(tx)
@@ -982,7 +990,7 @@ async fn build_recorded_plan_revision(
     base_plan: Option<&space_goal_plan::Model>,
 ) -> Result<RecordedPlanRevision, GoalError> {
     let (tx, ..) = reader;
-    let built = build_goal_plan(reader, goal, plan).await?;
+    let built = build_goal_plan(reader, None, goal, plan).await?;
     let current_items = built.every_item;
     let base_items = load_base_items_vec(tx, base_plan).await?;
     let diff = compute_diff((plan.base, &base_items), &current_items);
@@ -1133,6 +1141,7 @@ struct LoadedPlanParts {
 
 async fn load_plan_parts(
     tx: &DatabaseTransaction,
+    cache: Option<&super::cache::GoalCache>,
     goal_id: Uuid,
     plan: &space_goal_plan::Model,
 ) -> Result<LoadedPlanParts, GoalError> {
@@ -1156,15 +1165,18 @@ async fn load_plan_parts(
         .build()
         .for_plan(plan.id)
         .await?;
-    let check_numbers = GoalCheckRepository::builder()
-        .connection(tx)
-        .build()
-        .for_goal(goal_id)
-        .await?
-        .into_iter()
-        .map(|c| (c.id, c.number))
-        .collect();
-    let rev1_tasks = load_rev1_tasks(tx, goal_id, plan, &items).await?;
+    let check_numbers = match cache {
+        Some(cache) => cache.identities.iter().map(|c| (c.id, c.number)).collect(),
+        None => GoalCheckRepository::builder()
+            .connection(tx)
+            .build()
+            .for_goal(goal_id)
+            .await?
+            .into_iter()
+            .map(|c| (c.id, c.number))
+            .collect(),
+    };
+    let rev1_tasks = load_rev1_tasks(tx, cache, goal_id, plan, &items).await?;
     Ok(LoadedPlanParts {
         milestones,
         milestone_checks,
@@ -1177,6 +1189,7 @@ async fn load_plan_parts(
 
 async fn load_rev1_tasks(
     tx: &DatabaseTransaction,
+    cache: Option<&super::cache::GoalCache>,
     goal_id: Uuid,
     plan: &space_goal_plan::Model,
     items: &[space_goal_plan_item::Model],
@@ -1184,12 +1197,19 @@ async fn load_rev1_tasks(
     if plan.number <= 1 {
         return Ok(items.iter().map(|i| i.task_id).collect());
     }
-    let Some(rev1) = GoalPlanRepository::builder()
-        .connection(tx)
-        .build()
-        .at_number(goal_id, 1)
-        .await?
-    else {
+    let owned_rev1;
+    let rev1 = match cache {
+        Some(cache) => cache.plan_at_number(1),
+        None => {
+            owned_rev1 = GoalPlanRepository::builder()
+                .connection(tx)
+                .build()
+                .at_number(goal_id, 1)
+                .await?;
+            owned_rev1.as_ref()
+        }
+    };
+    let Some(rev1) = rev1 else {
         return Ok(HashSet::new());
     };
     Ok(GoalPlanItemRepository::builder()
@@ -1217,8 +1237,78 @@ struct PlanTaskSources {
     people: HashMap<String, String>,
 }
 
-async fn load_plan_task_sources(
+async fn plan_tasks_map(
     reader: (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
+    task_ids: &[Uuid],
+) -> Result<HashMap<Uuid, space_task::Model>, GoalError> {
+    let Some(cache) = cache else {
+        return readable_tasks(reader, task_ids).await;
+    };
+    let mut map: HashMap<Uuid, space_task::Model> = cache
+        .tasks
+        .iter()
+        .filter(|t| cache.readable_task_ids.contains(&t.id) && task_ids.contains(&t.id))
+        .map(|t| (t.id, t.clone()))
+        .collect();
+    let missing: Vec<_> = unique_uuids(task_ids)
+        .into_iter()
+        .filter(|id| !cache.tasks.iter().any(|t| t.id == *id))
+        .collect();
+    if !missing.is_empty() {
+        map.extend(readable_tasks(reader, &missing).await?);
+    }
+    Ok(map)
+}
+
+async fn load_plan_actor_names(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
+    goal: &space_goal::Model,
+    agent_ids: &[Uuid],
+    items: &[space_goal_plan_item::Model],
+) -> Result<
+    (
+        HashMap<Uuid, super::GoalAgent>,
+        HashMap<Uuid, Uuid>,
+        HashMap<String, String>,
+    ),
+    GoalError,
+> {
+    let tenant = goal.tenant_id.to_string();
+    let unique_agents = unique_uuids(agent_ids);
+    let (agents, agent_sponsors) = match cache {
+        Some(cache) => {
+            cache
+                .named_agents_and_sponsors((tx, state), &tenant, &unique_agents, Some(caller))
+                .await?
+        }
+        None => {
+            named_agents_and_sponsors(
+                (tx, state),
+                &tenant,
+                &[goal.space_id],
+                &unique_agents,
+                Some(caller),
+            )
+            .await?
+        }
+    };
+    let person_ids: Vec<String> = items
+        .iter()
+        .map(|i| i.for_person_id.to_string())
+        .chain(agent_sponsors.values().map(Uuid::to_string))
+        .collect();
+    let people = match cache {
+        Some(cache) => cache.people_names(tx, &tenant, &person_ids).await?,
+        None => people_names(tx, &tenant, &person_ids).await?,
+    };
+    Ok((agents, agent_sponsors, people))
+}
+
+async fn load_plan_task_sources(
+    reader @ (tx, _, _): (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
     goal: &space_goal::Model,
     plan: &space_goal_plan::Model,
     items: &[space_goal_plan_item::Model],
@@ -1228,8 +1318,7 @@ async fn load_plan_task_sources(
         .flat_map(|i| [Some(i.task_id), i.follows_up_id])
         .flatten()
         .collect();
-    let (tx, state, caller) = reader;
-    let tasks = readable_tasks(reader, &task_ids).await?;
+    let tasks = plan_tasks_map(reader, cache, &task_ids).await?;
     let done_ids: Vec<Uuid> = tasks
         .values()
         .filter(|t| t.state == "done" && t.result_version >= 1)
@@ -1256,21 +1345,8 @@ async fn load_plan_task_sources(
                 .or(Some(plan.agent_id))
         })
         .collect();
-    let tenant = goal.tenant_id.to_string();
-    let (agents, agent_sponsors) = named_agents_and_sponsors(
-        (tx, state),
-        &tenant,
-        &[goal.space_id],
-        &unique_uuids(&agent_ids),
-        Some(caller),
-    )
-    .await?;
-    let person_ids: Vec<String> = items
-        .iter()
-        .map(|i| i.for_person_id.to_string())
-        .chain(agent_sponsors.values().map(Uuid::to_string))
-        .collect();
-    let people = people_names(tx, &tenant, &person_ids).await?;
+    let (agents, agent_sponsors, people) =
+        load_plan_actor_names(reader, cache, goal, &agent_ids, items).await?;
     Ok(PlanTaskSources {
         tasks,
         latest_results,
@@ -1283,11 +1359,12 @@ async fn load_plan_task_sources(
 
 async fn build_goal_plan(
     reader: (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
     goal: &space_goal::Model,
     plan: &space_goal_plan::Model,
 ) -> Result<BuiltPlan, GoalError> {
-    let mut parts = load_plan_parts(reader.0, goal.id, plan).await?;
-    let sources = load_plan_task_sources(reader, goal, plan, &parts.items).await?;
+    let mut parts = load_plan_parts(reader.0, cache, goal.id, plan).await?;
+    let sources = load_plan_task_sources(reader, cache, goal, plan, &parts.items).await?;
     let every_item = parts.items.clone();
     // An item the caller can't read is left out, as if it did not exist.
     parts
@@ -1593,15 +1670,23 @@ fn task_ref(task: &space_task::Model, settings: &crate::LibrarySettings) -> Goal
 
 pub(super) async fn outline_plan(
     reader: (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: Option<&super::cache::GoalCache>,
     goal: &space_goal::Model,
 ) -> Result<Option<GoalPlan>, GoalError> {
-    let Some(plan) = GoalPlanRepository::builder()
-        .connection(reader.0)
-        .build()
-        .latest_for_goal(goal.id)
-        .await?
-    else {
+    let owned_plan;
+    let plan = match cache {
+        Some(cache) => cache.latest_plan(),
+        None => {
+            owned_plan = GoalPlanRepository::builder()
+                .connection(reader.0)
+                .build()
+                .latest_for_goal(goal.id)
+                .await?;
+            owned_plan.as_ref()
+        }
+    };
+    let Some(plan) = plan else {
         return Ok(None);
     };
-    Ok(Some(build_goal_plan(reader, goal, &plan).await?.plan))
+    Ok(Some(build_goal_plan(reader, cache, goal, plan).await?.plan))
 }

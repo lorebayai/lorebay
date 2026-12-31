@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { goalText } from "./decision-review";
-import type { Endpoint } from "./endpoint";
+import { goalEdits, goalText, stepUpEditReview } from "./decision-review";
+import { endpoint, type Endpoint } from "./endpoint";
 import { checksPassed } from "./objects";
 import { requestDetail } from "./requests";
 import { taskResult, taskStates, taskSummary } from "./tasks";
@@ -458,3 +458,20 @@ export const setGoal = {
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export type SetGoalAnswer = z.output<typeof setGoal.answer>;
+
+export const goalEditReview = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/edit-review",
+  input: z.object({
+    namespace: z.string().min(1),
+    space: z.string().min(1),
+    goal: z.string().min(1),
+    request: z.string().min(1),
+    version: z.number().int().positive(),
+    ...goalEdits.shape,
+  }),
+  answer: stepUpEditReview,
+  noIdempotencyKey: true,
+  surface: "web_api",
+  caller: "web_session",
+});

@@ -941,6 +941,7 @@ export function KnowledgeProposal({
   suspended: paused,
   revised,
   declineDrafts,
+  handoff,
   around,
   sheet,
   ruleSheet,
@@ -981,6 +982,7 @@ export function KnowledgeProposal({
   /** Set while a newer text waits for `show`; no `at` when the entry changed, not the proposer. */
   revised?: { at?: string | null; show: () => void };
   declineDrafts?: KnowledgeDeclineDrafts;
+  handoff?: ReactNode;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -1266,6 +1268,15 @@ export function KnowledgeProposal({
       }}
     />
   );
+  const takeBackButton = takeBack && (
+    <TakeBack
+      phone={phone}
+      size={phone && !handoff ? "touch" : "md"}
+      quiet={Boolean(handoff)}
+      disabled={suspended}
+      onTakeBack={takeBack}
+    />
+  );
   const evidence = (
     <div className={sheet ? css.sheetBody : css.body}>
       {proposal.decision && !takenBack && (
@@ -1335,10 +1346,15 @@ export function KnowledgeProposal({
         }
         notices={
           sheet?.notice ||
+          proposal.edited ||
           line ||
           (proposal.out_of_date && proposal.written_for !== null) ? (
             <>
-              {sheet?.notice && <Notice tone="info">{sheet.notice}</Notice>}
+              {(sheet?.notice || proposal.edited) && (
+                <Notice tone="info">
+                  {sheet?.notice ?? t("web.requestReview.evidence.heldEdit")}
+                </Notice>
+              )}
               {line ? (
                 <Notice tone={outdated ? "warning" : "info"}>{line}</Notice>
               ) : (
@@ -1578,6 +1594,7 @@ export function KnowledgeProposal({
       ) : (
         (approve || declines || takeBack) && (
           <ActionRow sticky={Boolean(around && around.named !== false)}>
+            {handoff}
             {approve && (
               <ReadFirstButton
                 textKey={readKey}
@@ -1592,14 +1609,7 @@ export function KnowledgeProposal({
                 {t("web.requestReview.evidence.approveChange")}
               </ReadFirstButton>
             )}
-            {takeBack && (
-              <TakeBack
-                phone={phone}
-                size={phone ? "touch" : "md"}
-                disabled={suspended}
-                onTakeBack={takeBack}
-              />
-            )}
+            {!handoff && takeBackButton}
             {declines && (
               <Button
                 ref={declineButton}
@@ -1617,6 +1627,7 @@ export function KnowledgeProposal({
                     })}
               </Button>
             )}
+            {handoff && takeBackButton}
           </ActionRow>
         )
       )}
@@ -2172,6 +2183,7 @@ export function SelectedReview({
   proposalNotMe,
   revised,
   declineDrafts,
+  handoff,
   headShown,
   sheet,
 }: {
@@ -2186,6 +2198,7 @@ export function SelectedReview({
   proposalNotMe?: ProposalNotMeControl;
   revised?: ReturnType<typeof useHeldRequest>["revised"];
   declineDrafts?: KnowledgeDeclineDrafts;
+  handoff?: ReactNode;
   /** The pane above already gives the request's space, asker, question and why. */
   headShown?: boolean;
   /** Bands what is decided on the request's sheet, with its why after the band. */
@@ -2257,6 +2270,7 @@ export function SelectedReview({
           revised={revised?.(proposal)}
           suspended={knowledgeSuspended}
           declineDrafts={declineDrafts}
+          handoff={handoff}
         />
       ));
       return (

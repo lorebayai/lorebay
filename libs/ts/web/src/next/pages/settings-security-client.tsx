@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -157,6 +158,7 @@ export function SettingsSecurityClient({
   const pendingRetry = useRef<{ target: string; key: string } | null>(null);
   const passwordKeyRef = useRef<string | null>(null);
   const resumedKeyRef = useRef<string | null>(null);
+  const passwordUnconfirmedRef = useRef(false);
   const uncertainPasswordRef = useRef<{ password: string; key: string } | null>(
     null,
   );
@@ -264,10 +266,12 @@ export function SettingsSecurityClient({
         idempotencyKey,
         returnPath,
         password,
+        outcomeUnconfirmed: passwordUnconfirmedRef.current,
       }),
     )
       .then((result) => {
         if (result.ok) {
+          passwordUnconfirmedRef.current = false;
           pendingRetry.current = null;
           passwordKeyRef.current = null;
           resumedKeyRef.current = null;
@@ -309,6 +313,7 @@ export function SettingsSecurityClient({
           return;
         }
         if (result.code === "unavailable") {
+          passwordUnconfirmedRef.current = true;
           passwordKeyRef.current = null;
           uncertainPasswordRef.current = { password, key: idempotencyKey };
         } else if (
@@ -339,7 +344,10 @@ export function SettingsSecurityClient({
             : current,
         );
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        // The action redirected to sign-in; its notice says what became of the save.
+        if (isRedirectError(error)) return;
+        passwordUnconfirmedRef.current = true;
         passwordKeyRef.current = null;
         uncertainPasswordRef.current = { password, key: idempotencyKey };
         setDialogError({

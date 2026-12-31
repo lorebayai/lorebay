@@ -15,12 +15,14 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { Notice } from "@lorebay/ui/notice";
 import { OtpInput } from "@lorebay/ui/otp-input";
 import { ProviderMark } from "@lorebay/ui/provider-mark";
 import { QrCode } from "@lorebay/ui/qr-code";
 import { SecretOnceField } from "@lorebay/ui/secret-once-field";
+import { CircleAlert, Clock } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { ActionDialog, EmailAddress } from "../../../../shell/dialog-parts";
 import {
@@ -51,6 +53,8 @@ function AuthenticatorField({
   codeFormat,
   busy,
   phone,
+  describedBy,
+  pinError,
   onEdit,
 }: {
   label: string;
@@ -60,10 +64,15 @@ function AuthenticatorField({
   codeFormat?: "six-digits";
   busy?: boolean;
   phone: boolean;
+  describedBy?: string;
+  pinError?: boolean;
   onEdit: (next: string) => void;
 }) {
   const t = useTranslations();
   const status = verification?.status;
+  const pinned = Boolean(
+    pinError && (status === "wrong" || status === "locked"),
+  );
   if (codeFormat === "six-digits") {
     return (
       <div className={styles.codeField} data-phone={phone || undefined}>
@@ -72,6 +81,7 @@ function AuthenticatorField({
           name="code"
           autoComplete="one-time-code"
           aria-label={label}
+          aria-describedby={pinned ? describedBy : undefined}
           value={value}
           size={phone ? "phone" : "default"}
           status={
@@ -84,6 +94,7 @@ function AuthenticatorField({
                   : "idle"
           }
           message={verification?.message}
+          hideFeedback={pinned}
           readOnly={busy || status === "verifying" || status === "locked"}
           onValueChange={onEdit}
         />
@@ -98,8 +109,10 @@ function AuthenticatorField({
         label={label}
         value={value}
         hint={codeRule}
+        invalid={pinned && status === "wrong" ? true : undefined}
+        aria-describedby={pinned ? describedBy : undefined}
         error={
-          status === "wrong"
+          !pinned && status === "wrong"
             ? (verification?.message ?? t("web.account.security.code.wrong"))
             : undefined
         }
@@ -107,7 +120,7 @@ function AuthenticatorField({
         readOnly={busy || status === "verifying" || status === "locked"}
         onChange={onEdit}
       />
-      {(status === "verifying" || status === "locked") && (
+      {(status === "verifying" || (!pinned && status === "locked")) && (
         <p role="status">
           {verification?.message ??
             t(
@@ -150,6 +163,7 @@ export function AuthenticatorSetupView({
   const t = useTranslations();
   const brand = t("brand");
   const form = useId();
+  const errorId = useId();
   const key = useRef<HTMLElement>(null);
   const [code, setCode] = useState(setup.verification?.value ?? "");
   const early = useEarlyCode(setCode);
@@ -159,6 +173,13 @@ export function AuthenticatorSetupView({
     setup.verification.value?.trim() !== code.trim()
       ? undefined
       : setup.verification;
+  const pinError = !recovery && !controls;
+  const pinnedError =
+    pinError &&
+    feedback &&
+    (feedback.status === "wrong" || feedback.status === "locked")
+      ? feedback
+      : undefined;
   const keyOnly = !setup.qrPayload && !setup.authenticatorHref;
   const ready =
     code.trim().length > 0 &&
@@ -340,6 +361,8 @@ export function AuthenticatorSetupView({
             verification={feedback}
             busy={busy}
             phone={phone}
+            pinError={pinError}
+            describedBy={pinnedError ? errorId : undefined}
             onEdit={setCode}
           />
         </div>
@@ -375,10 +398,33 @@ export function AuthenticatorSetupView({
       className={styles.setupDialog}
       backLabel={t("web.account.security.setup.backLabel")}
       appearance="form"
+      scrollFade
       title={title}
       description={t("web.account.security.setup.description")}
       phone={phone}
       onClose={onClose}
+      beforeFooter={
+        pinnedError && (
+          <p
+            id={errorId}
+            className={styles.pinnedError}
+            role="alert"
+            data-status={pinnedError.status}
+          >
+            <Icon
+              icon={pinnedError.status === "locked" ? Clock : CircleAlert}
+            />
+            <span>
+              {pinnedError.message ??
+                t(
+                  pinnedError.status === "locked"
+                    ? "web.account.security.code.locked"
+                    : "web.account.security.code.wrong",
+                )}
+            </span>
+          </p>
+        )
+      }
       actions={
         <>
           {cancel}

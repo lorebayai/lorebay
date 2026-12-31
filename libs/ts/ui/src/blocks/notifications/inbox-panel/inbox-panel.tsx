@@ -1,3 +1,5 @@
+"use client";
+
 import {
   mergeProps,
   renderElement,
@@ -6,8 +8,13 @@ import {
 import type { ReactNode } from "react";
 import { Delayed } from "../../../primitives/delayed";
 import { PopoverTitle } from "../../../primitives/popover";
+import {
+  scrollFadeClass,
+  useBlockScrollFade,
+} from "../../../primitives/scroll-area";
 import { Skeleton } from "../../../primitives/skeleton";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { cx } from "../../../styles/cx";
 import { partClassName } from "../../../styles/part-class-name";
 import styles from "./inbox-panel.module.css";
 
@@ -35,6 +42,7 @@ export function InboxPanel({
   render,
   ...props
 }: InboxPanelProps) {
+  const bodyRef = useBlockScrollFade();
   const bodies = {
     ready: (
       <ul role="list" className={styles.list}>
@@ -69,7 +77,9 @@ export function InboxPanel({
           <PopoverTitle>{title}</PopoverTitle>
           {actions != null && <div className={styles.actions}>{actions}</div>}
         </header>
-        <div className={styles.body}>{bodies[status]}</div>
+        <div ref={bodyRef} className={cx(styles.body, scrollFadeClass)}>
+          {bodies[status]}
+        </div>
         {footer != null && <footer className={styles.footer}>{footer}</footer>}
       </>
     ),

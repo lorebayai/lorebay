@@ -781,6 +781,7 @@ function TaskPage({
                 <>
                   <CopyButton
                     {...props.returnedPrompt}
+                    persistFailure
                     failureAnnouncement=""
                     variant="secondary"
                     size={view.buttonSize}
@@ -801,6 +802,7 @@ function TaskPage({
                         "web.tasks.taskPage.nextAttemptPromptCopyFallback",
                       )}
                       value={manualReturn}
+                      hideFailurePrefix
                     />
                   )}
                 </>
@@ -1481,6 +1483,7 @@ function TaskPage({
       data-delivered={delivered || undefined}
       data-failed={scene.kind === "failed" || undefined}
       data-reading={(result && !view.historyRequest) || undefined}
+      data-replaying={Boolean(view.historyRequest) || undefined}
       data-single={(resultPage && !phone) || undefined}
       data-page-column={
         view.layout === "page"
@@ -1514,24 +1517,7 @@ function TaskPage({
       {phone && (
         <DetailsDrawer
           view={view}
-          extra={
-            !view.historyRequest && (
-              <>
-                {urgentFacts.length > 0 && (
-                  <Facts
-                    view={{
-                      ...view,
-                      scene: {
-                        ...view.scene,
-                        facts: urgentFacts,
-                      },
-                    }}
-                  />
-                )}
-                {offerFollowup}
-              </>
-            )
-          }
+          extra={!view.historyRequest && offerFollowup}
         />
       )}
     </article>

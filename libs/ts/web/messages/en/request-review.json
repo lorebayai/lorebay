@@ -101,6 +101,7 @@
       "rationale": "<bdi>{agent}</bdi>’s rationale · <q>{text}</q>",
       "field": "{name, select, deadline {Deadline} budget {Budget} outcome {Outcome} constraints {Constraints} checks {Checks} gates {Ask before} owner {Owner} period {Period} cadence {Cadence} other {{raw}}}",
       "afterApproval": "After approval"
-    }
+    },
+    "heldEdit": "This is your edit of the proposal. Approving puts your text in force."
   }
 }

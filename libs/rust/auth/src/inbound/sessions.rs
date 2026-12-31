@@ -25,7 +25,7 @@ use crate::domain::session::{SessionError, session_idle_cutoff};
 use crate::domain::session_end::sign_out_metadata;
 use crate::domain::tenant_deletion::end_person_sign_ins;
 use crate::domain::write::{PreparedWrite, finish_write};
-use crate::entity::account;
+use crate::entity::{account, personal_token};
 use crate::repository::account::AccountRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -229,22 +229,14 @@ impl AccountInbound {
             .filter(|(_, last_used)| *last_used > since)
             .map(|(id, _)| *id)
             .collect::<Vec<_>>();
-        let cli = if let Some(reason) = input.reason.cli_end_reason() {
-            let rows = PersonSignInRepository::builder()
-                .connection(transaction)
-                .build()
-                .lock_by_account_for_no_key_update(account_id, before)
-                .await?;
-            Some((reason, rows))
-        } else {
-            None
-        };
-        let has_live_cli = cli.as_ref().is_some_and(|(_, rows)| {
-            rows.iter().any(|row| {
-                cli_sign_in_is_live(row, now.timestamp_millis(), self.state.settings.cli_idle)
-            })
-        });
-        if input.call.is_some() && live_sessions.is_empty() && !has_live_cli {
+        let cli = self
+            .lock_cli_sessions(transaction, account_id, (now, before), &input.reason)
+            .await?;
+        let has_live_cli = cli.as_ref().is_some_and(|(_, _, live)| *live);
+        let tokens = self
+            .live_personal_tokens(transaction, account_id, (now, before), &input.reason)
+            .await?;
+        if input.call.is_some() && live_sessions.is_empty() && !has_live_cli && tokens.is_empty() {
             return Err(SessionError::OnlyBrowser);
         }
         let sessions = ended.iter().map(|(id, _)| *id).collect::<Vec<_>>();
@@ -255,11 +247,11 @@ impl AccountInbound {
             history.delete_by_sessions(batch).await?;
         }
 
-        let cli = cli.map(|(reason, rows)| (reason, rows.into_iter().map(|row| row.id).collect()));
+        let cli = cli.map(|(reason, ids, _)| (reason, ids));
         let cli_sign_in_ids = end_cli_sessions(transaction, account, now, cli, before).await?;
 
         let token_ids = self
-            .end_personal_tokens(transaction, account_id, (now, before), &input.reason)
+            .end_personal_tokens(transaction, now, &input.reason, tokens)
             .await?;
         let detail = SessionEndDetail {
             token_ids,
@@ -277,43 +269,81 @@ impl AccountInbound {
         Ok(detail)
     }
 
-    async fn end_personal_tokens(
+    async fn lock_cli_sessions(
         &self,
         transaction: &DatabaseTransaction,
         account_id: Uuid,
         (now, before): (DateTime<Utc>, Option<DateTime<FixedOffset>>),
         reason: &SessionsEnd,
+    ) -> Result<Option<(CliSignInEndReason, Vec<Uuid>, bool)>, SessionError> {
+        let Some(cli_reason) = reason.cli_end_reason() else {
+            return Ok(None);
+        };
+        let rows = PersonSignInRepository::builder()
+            .connection(transaction)
+            .build()
+            .lock_by_account_for_no_key_update(account_id, before)
+            .await?;
+        let has_live = rows.iter().any(|row| {
+            cli_sign_in_is_live(row, now.timestamp_millis(), self.state.settings.cli_idle)
+        });
+        let ids = rows.into_iter().map(|row| row.id).collect();
+        Ok(Some((cli_reason, ids, has_live)))
+    }
+
+    async fn live_personal_tokens(
+        &self,
+        transaction: &DatabaseTransaction,
+        account_id: Uuid,
+        (now, before): (DateTime<Utc>, Option<DateTime<FixedOffset>>),
+        reason: &SessionsEnd,
+    ) -> Result<Vec<personal_token::Model>, SessionError> {
+        if reason.cli_end_reason().is_none() {
+            return Ok(Vec::new());
+        }
+        let rows = PersonalTokenRepository::builder()
+            .connection(transaction)
+            .build()
+            .lock_account(account_id)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|row| {
+                row.ended_at.is_none()
+                    && row.expires_at > now.fixed_offset()
+                    && before.is_none_or(|cutoff| row.created_at < cutoff)
+            })
+            .collect())
+    }
+
+    async fn end_personal_tokens(
+        &self,
+        transaction: &DatabaseTransaction,
+        now: DateTime<Utc>,
+        reason: &SessionsEnd,
+        rows: Vec<personal_token::Model>,
     ) -> Result<Vec<Uuid>, SessionError> {
-        Ok(if reason.cli_end_reason().is_some() {
-            let repo = PersonalTokenRepository::builder()
-                .connection(transaction)
-                .build();
-            let rows = repo.lock_account(account_id).await?;
-            let rows: Vec<_> = rows
-                .into_iter()
-                .filter(|row| {
-                    row.ended_at.is_none()
-                        && row.expires_at > now.fixed_offset()
-                        && before.is_none_or(|cutoff| row.created_at < cutoff)
-                })
-                .collect();
-            let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
-            if matches!(reason, SessionsEnd::SetupLinkReset) {
-                personal_token_lifecycle::stop(
-                    self.state.library.events(),
-                    transaction,
-                    rows,
-                    ("server_rule", "your sign-in was reset", "server_rule"),
-                    now.timestamp_millis(),
-                )
-                .await?;
-            } else {
-                repo.end(&ids, now.fixed_offset(), "revoked", None).await?;
-            }
-            ids
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+        if matches!(reason, SessionsEnd::SetupLinkReset) {
+            personal_token_lifecycle::stop(
+                self.state.library.events(),
+                transaction,
+                rows,
+                ("server_rule", "your sign-in was reset", "server_rule"),
+                now.timestamp_millis(),
+            )
+            .await?;
         } else {
-            Vec::new()
-        })
+            PersonalTokenRepository::builder()
+                .connection(transaction)
+                .build()
+                .end(&ids, now.fixed_offset(), "revoked", None)
+                .await?;
+        }
+        Ok(ids)
     }
 
     async fn record_end_event(

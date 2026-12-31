@@ -68,10 +68,15 @@ impl Routers {
             )
         };
         let internal = internal_routes(&state, host_routes);
+        let trusted_proxies: Arc<[_]> = http.0.trusted_proxies.clone().into();
         Self {
             public: private_headers(problems(
                 finish(
-                    observe_requests(answers(public, ListenerKind::Public), ListenerKind::Public),
+                    observe_requests(
+                        answers(public, ListenerKind::Public),
+                        ListenerKind::Public,
+                        trusted_proxies.clone(),
+                    ),
                     ready.clone(),
                 ),
                 &state,
@@ -94,6 +99,7 @@ impl Routers {
                             ListenerKind::Internal,
                         ),
                         ListenerKind::Internal,
+                        trusted_proxies,
                     ),
                     ready,
                 ),
@@ -974,6 +980,7 @@ fn render_routes(state: &AppState, http: (&Config, &HttpSettings)) -> Router {
                 None,
             ),
             ListenerKind::Render,
+            http.0.trusted_proxies.clone().into(),
         ),
         state,
     )

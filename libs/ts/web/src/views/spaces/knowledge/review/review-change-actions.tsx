@@ -93,11 +93,13 @@ const isolate = (value: string) => `\u2068${value}\u2069`;
 export function TakeBack({
   phone,
   size,
+  quiet,
   disabled,
   onTakeBack,
 }: {
   phone: boolean;
   size: "touch" | "lg" | "md" | "sm";
+  quiet?: boolean;
   disabled?: boolean;
   onTakeBack: () => Promise<GoalDecisionResult>;
 }) {
@@ -107,7 +109,11 @@ export function TakeBack({
     <ConfirmDialog
       presentation={phone ? "sheet" : "dialog"}
       trigger={
-        <Button size={size} disabled={disabled}>
+        <Button
+          size={size}
+          variant={quiet ? "ghost" : undefined}
+          disabled={disabled}
+        >
           {t("web.knowledge.reviewActions.takeBack")}
         </Button>
       }
@@ -320,10 +326,13 @@ export function ReviewChangeActions({
     </Dialog>
   );
 
+  // On a phone a held edit's group ends with the quiet Take back, after Decline.
+  const takeBackLast = phone && change.edited;
   const takeBack = change.mayTakeBack && onTakeBack && (
     <TakeBack
       phone={phone}
       size={actionSize}
+      quiet={takeBackLast}
       disabled={held}
       onTakeBack={() => onTakeBack(id)}
     />
@@ -416,8 +425,9 @@ export function ReviewChangeActions({
                 : t("web.knowledge.reviewActions.approve")}
             </ReadFirstButton>
           )}
-          {takeBack}
+          {!takeBackLast && takeBack}
           {declines && decline}
+          {takeBackLast && takeBack}
         </ActionRow>
       )}
       {declineDialog}

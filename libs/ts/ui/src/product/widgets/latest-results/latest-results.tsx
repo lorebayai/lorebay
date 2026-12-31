@@ -218,8 +218,8 @@ function ResultCard({
       <span className={styles.previewWell}>
         <FileThumbnail
           className={styles.preview}
-          fit={compact ? "wide" : undefined}
           preview={fallbackPreview(file)}
+          fit="wide"
         />
       </span>
       <VisuallyHidden>

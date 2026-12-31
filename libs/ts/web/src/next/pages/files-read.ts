@@ -9,10 +9,12 @@ import {
   type FileMatchCount,
   type RankedSpaceFile,
 } from "../../api/files";
+import type { TilePreviewEntry } from "../../api/previews";
 import { isReleased } from "../../capabilities";
 import { call, WebApiError } from "../../server/caller";
 import { getConfig } from "../../server/config";
 import { readReleasedSurfaces } from "../../server/discovery";
+import { loadTilePreviewMap } from "../../server/preview-grants";
 import { MAX_LIST_PAGE } from "../../web-settings";
 import { busyResponse, emptyResponse, readFailure } from "../handlers/response";
 
@@ -33,6 +35,8 @@ export type FilesListPayload = {
   readonly hasFiles: boolean;
   readonly tasks?: readonly FilesTaskOption[];
   readonly selectedTask?: FilesTaskOption;
+  readonly previewsReleased: boolean;
+  readonly tilePreviews: Record<string, TilePreviewEntry>;
   readonly readAt: number;
 };
 
@@ -45,6 +49,8 @@ export type FilesSearchPayload = {
   readonly next_cursor: string | null;
   readonly spaceIsLarge: boolean;
   readonly hasFiles: boolean;
+  readonly previewsReleased: boolean;
+  readonly tilePreviews: Record<string, TilePreviewEntry>;
   readonly readAt: number;
 };
 
@@ -100,6 +106,24 @@ export async function readFiles(input: {
         }),
         probeFileThreshold(input.namespace, input.space, searchAfter),
       ]);
+      const previews = await loadTilePreviewMap({
+        namespaceId: input.namespace,
+        items: answer.items.flatMap((group) =>
+          group.files.flatMap((file) =>
+            !file.link &&
+            file.version_id &&
+            (file.match.version === null || file.match.version === file.version)
+              ? [
+                  {
+                    spaceId: input.space,
+                    fileId: file.id,
+                    versionId: file.version_id,
+                  },
+                ]
+              : [],
+          ),
+        ),
+      });
       return {
         mode: "search",
         namespaceId: input.namespace,
@@ -109,6 +133,8 @@ export async function readFiles(input: {
         next_cursor: answer.next_cursor,
         spaceIsLarge: threshold.spaceIsLarge,
         hasFiles: threshold.hasFiles,
+        previewsReleased: previews.previewsReleased,
+        tilePreviews: previews.entries,
         readAt: Date.now(),
       };
     } catch (error) {
@@ -190,6 +216,21 @@ export async function readFiles(input: {
     }
   }
 
+  const previews = await loadTilePreviewMap({
+    namespaceId: input.namespace,
+    items: answer.items.flatMap((item) =>
+      !item.link && item.version_id
+        ? [
+            {
+              spaceId: input.space,
+              fileId: item.id,
+              versionId: item.version_id,
+            },
+          ]
+        : [],
+    ),
+  });
+
   return {
     mode: "list",
     namespaceId: input.namespace,
@@ -201,6 +242,8 @@ export async function readFiles(input: {
     hasFiles,
     ...(tasks ? { tasks } : {}),
     ...(selectedTask ? { selectedTask } : {}),
+    previewsReleased: previews.previewsReleased,
+    tilePreviews: previews.entries,
     readAt: Date.now(),
   };
 }

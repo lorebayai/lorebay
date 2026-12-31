@@ -45,10 +45,43 @@ Configure structured logs in `telemetry.*` (see
 - `telemetry.log_filter` (default `info`): tracing filter for logs and spans.
 - `telemetry.log_format` (default `json`): `json` or `text`.
 
+JSON log lines emitted inside an active, sampled OpenTelemetry span include
+top-level `trace_id` and `span_id` fields so operators can jump directly to
+`/v1/traces`.
+
+Process lifecycle and panic logs:
+
+- Startup emits one `starting` summary line with `version`, `roles`,
+  `database` (`sqlite` or `postgres`), `blob_store` (`local` or `s3`),
+  `live_bus`, `leases`, `otlp` and `renderer` (adapter kinds and booleans only,
+  never URLs or keys).
+- Shutdown emits a `stopped` line with `drain_ms` (measured from shutdown
+  start) and `deadline_reached` (`true` if connections or jobs hit the shutdown
+  deadline).
+- Unhandled panics emit an `ERROR` `panic` line with `location` and `thread`
+  only, never the panic payload.
+
 HTTP requests, except `/healthz` and `/readyz`, emit a `request finished`
 summary with `http_request_id`, `method`, `http.route`, `status`, `duration_ms`,
 `listener`, `error_code` for problem responses, and `trace_id`/`span_id` when
-the request span has an OpenTelemetry context.
+the request span has a sampled OpenTelemetry context. `request finished` logs
+at `WARN` on `503` or when `duration_ms` exceeds half the request's deadline,
+`ERROR` on other `5xx` statuses except `501`, and `INFO` otherwise; problem
+refusals log at `DEBUG` (`request refused`), and `WebProxy` upstream failures
+log at `ERROR` with `http_request_id`.
+
+Request correlation uses `X-Request-Id`:
+
+- nginx overwrites `X-Request-Id` with `$request_id` on every `proxy_pass`
+  location and records `$request_id` in `lorebay_redacted`.
+- `lorebayd` keeps an inbound `X-Request-Id` only when it parses as a UUID on
+  the Internal listener or from a Public peer in `http.trusted_proxies` (never
+  on Render); otherwise it generates a UUIDv7. Every observed response echoes
+  `X-Request-Id`.
+- `WebProxy` replaces any inbound `X-Request-Id` with the request's ID before
+  forwarding to the BFF, and the BFF forwards it to the Internal API.
+- BFF `500`, `502`, and `503` responses emit one JSON line (`level`, `message`,
+  `http_request_id`, `status`, `code`, `cause` with `name`/`code` only).
 
 Structured telemetry omits secrets, passwords, tokens and raw configs, and
 filters out `rmcp` payload fields (`result`, `request`, `message`,
@@ -67,9 +100,12 @@ Compose suppresses loopback `GET /readyz` from nginx access logs.
 Set `telemetry.otlp_endpoint` to a collector base URL (export is disabled when
 unset). `lorebay-telemetry` sends OTLP/HTTP binary spans to `/v1/traces` and
 metrics to `/v1/metrics` every `telemetry.export_every` (default `10s`,
-`1s`–`3650d`). Resource attributes are `service.name=lorebayd`,
-`service.version`, `deployment.environment.name=production`, and a per-process
-UUIDv7 `service.instance.id` shared by traces and metrics.
+`1s`–`3650d`), and samples root traces with `TraceIdRatioBased` at
+`telemetry.trace_sample_ratio` (default `1.0`, `0`–`1`). Resource attributes are
+`service.name=lorebayd`, `service.version`,
+`deployment.environment.name` (from `telemetry.environment`, default
+`production`), and a per-process UUIDv7 `service.instance.id` shared by traces
+and metrics.
 
 | Metric | Type | Scope / attributes | Meaning |
 | --- | --- | --- | --- |

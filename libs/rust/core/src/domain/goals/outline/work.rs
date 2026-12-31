@@ -4,13 +4,13 @@ use std::collections::{BTreeSet, HashMap};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::super::cache::GoalCache;
 use super::records::push;
 use super::{Chapter, GoalOutlineContent as Content, GoalOutlineHeader, Objects, Read, from_task};
 use crate::domain::agent_names::{agent_names_for_caller, stored_agent_names};
 use crate::domain::agent_waiting::generic_waiting_sentence;
 use crate::domain::goals::requests::word_blocks;
 use crate::domain::goals::{GoalChapterEvent, GoalError, GoalHealthValue};
-use crate::domain::live::readable_live_tasks;
 use crate::domain::people::people_names;
 use crate::domain::person_request_list::{
     PersonRequestListItem, RequestProjectionMode, RequestWords, effective_requests,
@@ -25,12 +25,11 @@ use crate::domain::stored::wire_time;
 use crate::domain::task_list::summaries;
 use crate::domain::task_outline::records::{Target, linked_targets};
 use crate::domain::task_results::{filter_task_files, hydrate_results_for_tasks};
-use crate::domain::task_snapshot;
 use crate::domain::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use crate::domain::task_verified::derive_state;
 use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
-    GoalUpdateResultRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
+    GoalUpdateResultRepository, PersonRequestRepository, TaskResultRepository,
     TaskVerdictRepository,
 };
 use crate::{
@@ -38,33 +37,18 @@ use crate::{
     TaskVerdict, messages,
 };
 
-pub(super) async fn records(
+pub(super) async fn records_with_cache(
     read: &Read<'_>,
     chapters: &[Chapter],
     objects: &mut Objects,
     mut header: Option<&mut GoalOutlineHeader>,
+    cache: &GoalCache,
 ) -> Result<Vec<space_task::Model>, GoalError> {
-    let c = &read.cursor;
-    let tx = c.handle.transaction();
-    let db_now = live_database_now(tx).await?;
-    let timers = &c.state.settings().core.tasks;
-    let snapshot = task_snapshot::for_goals(
-        tx,
-        (read.goal.tenant_id, &[read.goal.id]),
-        db_now,
-        timers.claim_lease,
-    )
-    .await?;
-    let rows = TaskRepository::builder()
-        .connection(tx)
-        .snapshot(Some(snapshot))
-        .build()
-        .under_goal(read.goal.id)
-        .await?;
-    let visible = readable_live_tasks(c.state, tx, Some(c.caller), &rows).await?;
-    let rows = rows
-        .into_iter()
-        .filter(|t| visible.contains(&t.id))
+    let rows = cache
+        .tasks
+        .iter()
+        .filter(|t| cache.readable_task_ids.contains(&t.id))
+        .cloned()
         .collect::<Vec<_>>();
     if let Some(h) = header.as_deref_mut() {
         let visible = rows
@@ -77,9 +61,9 @@ pub(super) async fn records(
         }
     }
     update_results(read, objects, &rows).await?;
-    tasks(read, chapters, objects, &rows, None).await?;
-    results(read, chapters, objects, &rows).await?;
-    requests(read, chapters, objects, header, &rows).await?;
+    tasks_with_cache(read, (chapters, objects), &rows, None, Some(cache)).await?;
+    results_with_cache(read, chapters, objects, &rows, Some(cache)).await?;
+    requests_with_cache(read, (chapters, objects), header, &rows, Some(cache)).await?;
     Ok(rows)
 }
 
@@ -89,6 +73,40 @@ pub(super) async fn tasks(
     objects: &mut Objects,
     rows: &[space_task::Model],
     changed: Option<&BTreeSet<Uuid>>,
+) -> Result<(), GoalError> {
+    tasks_with_cache(read, (chapters, objects), rows, changed, None).await
+}
+
+async fn task_request_audience(
+    read: &Read<'_>,
+    cache: Option<&GoalCache>,
+) -> Result<Option<RequestAudience>, GoalError> {
+    if let Some(cache) = cache {
+        return Ok(cache.can_get_request.then_some(cache.request_audience));
+    }
+    let c = &read.cursor;
+    let tx = c.handle.transaction();
+    if read_operation_allowed(
+        tx,
+        c.state,
+        c.caller,
+        CallTarget::Space(&read.goal.space_id.to_string()),
+        "get_request",
+    )
+    .await?
+    {
+        Ok(Some(c.state.request_audience(tx, c.caller).await?))
+    } else {
+        Ok(None)
+    }
+}
+
+async fn tasks_with_cache(
+    read: &Read<'_>,
+    (chapters, objects): (&[Chapter], &mut Objects),
+    rows: &[space_task::Model],
+    changed: Option<&BTreeSet<Uuid>>,
+    cache: Option<&GoalCache>,
 ) -> Result<(), GoalError> {
     let Some(live) = chapters
         .iter()
@@ -110,7 +128,10 @@ pub(super) async fn tasks(
         .iter()
         .map(|t| (t.random_id, wire_time(t.created_at)))
         .collect::<HashMap<_, _>>();
-    let db_now = live_database_now(c.handle.transaction()).await?;
+    let db_now = match cache {
+        Some(cache) => cache.db_now,
+        None => live_database_now(c.handle.transaction()).await?,
+    };
     let mut summaries = summaries(
         c.handle,
         (c.state, c.caller),
@@ -123,20 +144,7 @@ pub(super) async fn tasks(
     )
     .await
     .map_err(from_task)?;
-    let tx = c.handle.transaction();
-    let audience = if read_operation_allowed(
-        tx,
-        c.state,
-        c.caller,
-        CallTarget::Space(&read.goal.space_id.to_string()),
-        "get_request",
-    )
-    .await?
-    {
-        Some(c.state.request_audience(tx, c.caller).await?)
-    } else {
-        None
-    };
+    let audience = task_request_audience(read, cache).await?;
     c.filter_summary_requests(&mut summaries, audience)
         .await
         .map_err(from_task)?;
@@ -160,7 +168,11 @@ struct Results {
 }
 
 impl Results {
-    async fn load(read: &Read<'_>, tasks: &[space_task::Model]) -> Result<Self, GoalError> {
+    async fn load(
+        read: &Read<'_>,
+        tasks: &[space_task::Model],
+        cache: Option<&GoalCache>,
+    ) -> Result<Self, GoalError> {
         let c = &read.cursor;
         let tx = c.handle.transaction();
         let task_ids = tasks.iter().map(|t| t.id).collect::<Vec<_>>();
@@ -172,11 +184,7 @@ impl Results {
             .into_iter()
             .filter(|r| r.version > 0)
             .collect::<Vec<_>>();
-        let agents = if read.text {
-            stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?
-        } else {
-            agent_names_for_caller(tx, &[read.goal.space_id], c.caller).await?
-        };
+        let agents = load_result_agents(read, cache).await?;
         let numbers = tasks
             .iter()
             .map(|t| (t.id, t.number))
@@ -204,13 +212,12 @@ impl Results {
         .await
         .map_err(from_task)?;
         let verdicts = result_verdicts(read, &rows, &numbers).await?;
-        let tasks = task_refs(tasks);
         Ok(Self {
             rows,
             hydrated,
             verdicts,
             agents,
-            tasks,
+            tasks: task_refs(tasks),
         })
     }
 
@@ -311,48 +318,94 @@ async fn result_verdicts(
     Ok(verdicts)
 }
 
-async fn results(
+async fn results_with_cache(
     read: &Read<'_>,
     chapters: &[Chapter],
     objects: &mut Objects,
     tasks: &[space_task::Model],
+    cache: Option<&GoalCache>,
 ) -> Result<(), GoalError> {
-    Results::load(read, tasks)
+    Results::load(read, tasks, cache)
         .await?
         .append(chapters, objects, read.text);
     Ok(())
 }
 
-async fn requests(
+async fn load_result_agents(
     read: &Read<'_>,
-    chapters: &[Chapter],
-    objects: &mut Objects,
+    cache: Option<&GoalCache>,
+) -> Result<HashMap<Uuid, String>, GoalError> {
+    let c = &read.cursor;
+    let tx = c.handle.transaction();
+    match cache {
+        Some(cache) => Ok(if read.text {
+            cache.agent_names_for("")
+        } else {
+            cache.agent_names_for_reader(Some(c.caller))
+        }),
+        None => Ok(if read.text {
+            stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?
+        } else {
+            agent_names_for_caller(tx, &[read.goal.space_id], c.caller).await?
+        }),
+    }
+}
+
+async fn request_visibility(
+    read: &Read<'_>,
+    cache: Option<&GoalCache>,
+) -> Result<Option<(bool, bool)>, GoalError> {
+    let c = &read.cursor;
+    let tx = c.handle.transaction();
+    let allowed = match cache {
+        Some(cache) => cache.can_get_request,
+        None => {
+            read_operation_allowed(
+                tx,
+                c.state,
+                c.caller,
+                CallTarget::Space(&read.goal.space_id.to_string()),
+                "get_request",
+            )
+            .await?
+        }
+    };
+    if !allowed {
+        return Ok(None);
+    }
+    let shared = match cache {
+        Some(cache) => cache.request_audience == RequestAudience::SharedChannel,
+        None => c.state.request_audience(tx, c.caller).await? == RequestAudience::SharedChannel,
+    };
+    let concealed = shared
+        && match cache {
+            Some(cache) => cache.conceals_request_details,
+            None => conceals_request_details(c.state, tx, c.caller).await?,
+        };
+    Ok(Some((shared, concealed)))
+}
+
+async fn requests_with_cache(
+    read: &Read<'_>,
+    (chapters, objects): (&[Chapter], &mut Objects),
     mut header: Option<&mut GoalOutlineHeader>,
     tasks: &[space_task::Model],
+    cache: Option<&GoalCache>,
 ) -> Result<(), GoalError> {
     let c = &read.cursor;
     let tx = c.handle.transaction();
-    if !read_operation_allowed(
-        tx,
-        c.state,
-        c.caller,
-        CallTarget::Space(&read.goal.space_id.to_string()),
-        "get_request",
-    )
-    .await?
-    {
-        redact_header_requests(header, &BTreeSet::new(), c.state.read_time());
+    let read_time = cache.map_or_else(|| c.state.read_time(), |c| c.read_time);
+    let Some((shared, concealed)) = request_visibility(read, cache).await? else {
+        redact_header_requests(header, &BTreeSet::new(), read_time);
         return Ok(());
-    }
-    let rows = request_rows(read, tasks).await?;
-    let shared = c.state.request_audience(tx, c.caller).await? == RequestAudience::SharedChannel;
-    let concealed = shared && conceals_request_details(c.state, tx, c.caller).await?;
-    let items = request_details(read, &rows).await?;
+    };
+    let rows = request_rows(read, tasks, cache).await?;
+    let items = request_details(read, &rows, cache).await?;
     let readable = items
         .iter()
         .filter_map(|(row, item)| (!shared && item.words.is_some()).then_some(row.id))
         .collect();
-    redact_header_requests(header.as_deref_mut(), &readable, c.state.read_time());
+    redact_header_requests(header.as_deref_mut(), &readable, read_time);
     let namespace = if shared && read.text {
         Some(
             space_namespace(tx, &c.caller.tenant_id)
@@ -362,7 +415,6 @@ async fn requests(
     } else {
         None
     };
-
     let namespace = namespace.as_ref().map(|n| n.slug.as_str());
     let task_refs = task_refs(tasks);
     for (row, details) in items {
@@ -390,33 +442,12 @@ async fn requests(
     Ok(())
 }
 
-async fn request_details(
+async fn allowed_request_links(
     read: &Read<'_>,
-    rows: &[space_person_request::Model],
-) -> Result<Vec<(space_person_request::Model, PersonRequestListItem)>, GoalError> {
+    details: &[PersonRequestListItem],
+) -> Result<(Vec<Vec<Target>>, BTreeSet<Target>), GoalError> {
     let c = &read.cursor;
     let tx = c.handle.transaction();
-    let now = live_database_now(tx).await?;
-    let mut details = project_requests_at(
-        (c.handle, c.state),
-        &c.caller.tenant_id,
-        Some(c.caller),
-        rows,
-        (RequestProjectionMode::Full, now),
-    )
-    .await
-    .map_err(anyhow::Error::from)?;
-    if read.text {
-        let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
-        for item in &mut details {
-            if let RequestAsker::Agent { id, name, .. } = &mut item.asker
-                && let Some(canonical) = Uuid::parse_str(id).ok().and_then(|id| agents.get(&id))
-            {
-                name.clone_from(canonical);
-            }
-        }
-        replace_proposal_person_ids(tx, &c.caller.tenant_id, &mut details).await?;
-    }
     let links = details
         .iter()
         .map(linked_targets)
@@ -440,7 +471,48 @@ async fn request_details(
     } else {
         BTreeSet::new()
     };
-    let rows = effective_requests(tx, rows, now).await?;
+    Ok((links, allowed))
+}
+
+async fn request_details(
+    read: &Read<'_>,
+    rows: &[space_person_request::Model],
+    cache: Option<&GoalCache>,
+) -> Result<Vec<(space_person_request::Model, PersonRequestListItem)>, GoalError> {
+    let c = &read.cursor;
+    let tx = c.handle.transaction();
+    let now = match cache {
+        Some(cache) => cache.db_now,
+        None => live_database_now(tx).await?,
+    };
+    let mut details = project_requests_at(
+        (c.handle, c.state),
+        &c.caller.tenant_id,
+        Some(c.caller),
+        rows,
+        (RequestProjectionMode::Full, now),
+    )
+    .await
+    .map_err(anyhow::Error::from)?;
+    if read.text {
+        let agents = match cache {
+            Some(cache) => cache.agent_names_for(""),
+            None => stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?,
+        };
+        for item in &mut details {
+            if let RequestAsker::Agent { id, name, .. } = &mut item.asker
+                && let Some(canonical) = Uuid::parse_str(id).ok().and_then(|id| agents.get(&id))
+            {
+                name.clone_from(canonical);
+            }
+        }
+        replace_proposal_person_ids(tx, &c.caller.tenant_id, &mut details, cache).await?;
+    }
+    let (links, allowed) = allowed_request_links(read, &details).await?;
+    let rows = match cache {
+        Some(cache) => cache.effective_matching(rows),
+        None => effective_requests(tx, rows, now).await?,
+    };
     Ok(rows
         .into_iter()
         .zip(details)
@@ -457,17 +529,27 @@ async fn request_details(
 async fn request_rows(
     read: &Read<'_>,
     tasks: &[space_task::Model],
+    cache: Option<&GoalCache>,
 ) -> Result<Vec<space_person_request::Model>, GoalError> {
     let c = &read.cursor;
     let tx = c.handle.transaction();
     let tasks = tasks.iter().map(|t| t.id).collect::<BTreeSet<_>>();
-    let rows = PersonRequestRepository::builder()
-        .connection(tx)
-        .build()
-        .outline_for_goal(read.goal.id)
-        .await?
-        .into_iter()
+    let owned_rows;
+    let raw = match cache {
+        Some(cache) => &cache.raw_requests,
+        None => {
+            owned_rows = PersonRequestRepository::builder()
+                .connection(tx)
+                .build()
+                .outline_for_goal(read.goal.id)
+                .await?;
+            &owned_rows
+        }
+    };
+    let rows = raw
+        .iter()
         .filter(|r| r.from_task_id.is_none_or(|id| tasks.contains(&id)))
+        .cloned()
         .collect::<Vec<_>>();
     let targets = rows.iter().map(|r| Target::Request(r.id));
     let visible = c
@@ -749,6 +831,7 @@ async fn replace_proposal_person_ids(
     tx: &sea_orm::DatabaseTransaction,
     tenant_id: &str,
     details: &mut [PersonRequestListItem],
+    cache: Option<&GoalCache>,
 ) -> Result<(), GoalError> {
     let mut ids = details
         .iter()
@@ -768,7 +851,10 @@ async fn replace_proposal_person_ids(
     }
     ids.sort_unstable();
     ids.dedup();
-    let names = people_names(tx, tenant_id, &ids).await?;
+    let names = match cache {
+        Some(cache) => cache.people_names(tx, tenant_id, &ids).await?,
+        None => people_names(tx, tenant_id, &ids).await?,
+    };
     if names.is_empty() {
         return Ok(());
     }

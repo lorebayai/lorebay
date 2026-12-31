@@ -225,7 +225,7 @@ export function HomeLatestResults({
           const body = (
             <>
               {record.preview ? (
-                <span className={css.resultPreview}>
+                <span className={css.resultPreview} aria-hidden="true">
                   <FileThumbnail preview={record.preview} fit="wide" />
                 </span>
               ) : (
