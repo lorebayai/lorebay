@@ -877,7 +877,6 @@ async fn knowledge_erase_proposal_needs_no_entry_argument() {
     let pending =
         create_person_request(&server, &space, "Private draft", "Summary", "Private text").await;
     let key = pending["key"].as_str().unwrap();
-    person_request_json(&server, &["show", key, "--space", &space]).await;
     person_request_json(&server, &["decline", key, "--space", &space]).await;
     let child = &pending["proposals"][0];
     let erased = server
