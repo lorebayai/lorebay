@@ -246,6 +246,8 @@
 
 .waitingQuietLink {
   flex: none;
+  display: inline-flex;
+  align-items: center;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
   font-weight: 500;
@@ -291,8 +293,6 @@
   }
 
   .waitingQuietLink {
-    display: inline-flex;
-    align-items: center;
     min-block-size: var(--space-target-touch);
   }
 }
