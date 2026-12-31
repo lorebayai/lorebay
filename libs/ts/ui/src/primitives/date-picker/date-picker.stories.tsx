@@ -97,3 +97,37 @@ export const RangeForExports: Story = {
     </main>
   ),
 };
+
+export const RequiredDate: Story = {
+  render: () => <DeadlineExample allowClear={false} />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const field = await page.findByRole("textbox");
+    await userEvent.clear(field);
+    await userEvent.keyboard("{Enter}");
+    await expect(field).toHaveValue("Dec 12");
+    await expect(
+      page.queryByRole("button", { name: "No deadline" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const RequiredDateOnPhone: Story = {
+  globals: phoneGlobals,
+  render: () => (
+    <DeadlineExample
+      presentation="sheet"
+      defaultOpen={false}
+      allowClear={false}
+    />
+  ),
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: /Dec 12/u }));
+    const sheet = within(await page.findByRole("dialog", { name: "Deadline" }));
+    await expect(sheet.getByRole("button", { name: "Done" })).toBeEnabled();
+    await expect(
+      sheet.queryByRole("button", { name: "Clear deadline" }),
+    ).not.toBeInTheDocument();
+  },
+};
