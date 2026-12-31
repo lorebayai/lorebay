@@ -23,6 +23,11 @@ pub enum ServerCommand {
         #[command(subcommand)]
         action: AllowlistAction,
     },
+    /// Check this server's outgoing email settings.
+    Email {
+        #[command(subcommand)]
+        action: EmailAction,
+    },
     /// Send a plain-text message to this server's verified accounts.
     Message {
         #[command(subcommand)]
@@ -145,6 +150,17 @@ pub enum AllowlistAction {
     Add { address: String },
     /// Take the address off the list.
     Remove { address: String },
+}
+
+/// Checks for outgoing email.
+#[derive(Clone, Debug, Subcommand)]
+pub enum EmailAction {
+    /// Send one test email through the configured SMTP account.
+    Test {
+        /// Address that receives the test message.
+        #[arg(long)]
+        to: String,
+    },
 }
 
 /// Messages sent directly by the server's operator.

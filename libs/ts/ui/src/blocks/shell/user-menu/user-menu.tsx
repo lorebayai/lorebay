@@ -690,6 +690,7 @@ export function UserMenuMe({
         <SidebarItem
           key={id ?? href}
           href={disabled ? undefined : href}
+          current={id !== undefined && id === settingsIndex.current}
           render={
             summary ? (
               (props) =>
@@ -709,7 +710,7 @@ export function UserMenuMe({
               waiting ? (
                 <span className={styles.waitingTrail}>
                   <span className={styles.waitingDot} aria-hidden="true" />
-                  <span className={styles.waitingText}>{summary}</span>
+                  <span className={styles.waitingText}>{` ${summary}`}</span>
                   <Icon icon={ChevronRight} className={styles.chevron} />
                   <span id={rowSummaryId} hidden>
                     {label} {summary}
@@ -717,7 +718,7 @@ export function UserMenuMe({
                 </span>
               ) : (
                 <>
-                  <span className={styles.indexSummary}>{summary}</span>
+                  <span className={styles.indexSummary}>{` ${summary}`}</span>
                   <Icon icon={ChevronRight} className={styles.summaryChevron} />
                   <span id={rowSummaryId} hidden>
                     {label} {summary}
@@ -843,7 +844,12 @@ export function UserMenuMe({
               {mainRows.map((row, index) => renderIndexItem(row, index + 1))}
             </Sidebar>
             {secondaryRows.length > 0 && (
-              <Disclosure className={styles.allSettings}>
+              <Disclosure
+                className={styles.allSettings}
+                defaultOpen={secondaryRows.some(
+                  ({ id }) => id === settingsIndex.current,
+                )}
+              >
                 <DisclosureTrigger
                   variant="row"
                   className={styles.allSettingsTrigger}

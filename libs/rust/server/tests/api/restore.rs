@@ -5,6 +5,8 @@ use std::time::UNIX_EPOCH;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, Database, DatabaseOptions};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{Server, ServerCommand};
@@ -117,12 +119,7 @@ async fn restore_held_server_only_answers_health_and_leaves_files_alone() {
         .set_times(FileTimes::new().set_modified(UNIX_EPOCH))
         .unwrap();
     for command in ["hold", "status"] {
-        let command = ServerCommand::try_parse_from(["lorebayd", "restore", command]).unwrap();
-        Server::builder(fixture.config.clone())
-            .command(command)
-            .run()
-            .await
-            .unwrap();
+        run_restore_cmd(&fixture, &[command]).await.unwrap();
     }
     let job = host_job("host.restore_witness", ProcessRole::Work, 1, |_| Ok(()));
     let (running, (public, internal, render)) = serve(
@@ -376,14 +373,14 @@ async fn prepare_held_server() -> (Fixture, Database, uuid::Uuid) {
     (fixture, database, hold_id)
 }
 
-async fn run_restore_cmd(fixture: &Fixture, args: &[&str]) -> anyhow::Result<()> {
+fn run_restore_cmd(fixture: &Fixture, args: &[&str]) -> BoxFuture<'static, anyhow::Result<()>> {
     let mut full = vec!["lorebayd", "restore"];
     full.extend_from_slice(args);
     let command = ServerCommand::try_parse_from(full).unwrap();
     Server::builder(fixture.config.clone())
         .command(command)
         .run()
-        .await
+        .boxed()
 }
 
 async fn seed_restore_session(database: &Database) -> uuid::Uuid {

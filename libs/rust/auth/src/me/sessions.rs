@@ -38,6 +38,8 @@ pub(crate) struct SessionDeviceRecord {
     #[schema(required = true)]
     system: Option<String>,
     last_signed_in_at: ApiTime,
+    #[schema(required = true)]
+    last_used_at: Option<ApiTime>,
     current: bool,
     #[schema(required = true)]
     #[schema(value_type = Option<String>)]
@@ -314,6 +316,7 @@ impl SessionDeviceRecord {
             browser: row.browser,
             system: row.system,
             last_signed_in_at: ApiTime(row.last_signed_in_at.to_utc()),
+            last_used_at: session.map(|session| ApiTime(session.last_used_at.to_utc())),
             current: is_current,
             session: session.map(|session| session.id),
             method: session.map(|session| session.method.clone()),

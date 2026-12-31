@@ -50,6 +50,8 @@ import { History, X } from "lucide-react";
 import { routePath, type RouteId } from "../../routes";
 import type { ResolvedKnowledge } from "../../server/knowledge";
 import type { RecordPinState } from "../../server/record-pin-read";
+import type { KnowledgeHealthSummary } from "../../server/knowledge-health";
+import { knowledgeAddress } from "../../views/spaces/knowledge/health/health-model";
 import type {
   KnowledgeReviewData,
   readWayToChange,
@@ -190,6 +192,8 @@ export interface KnowledgeClientProps {
   reader: string;
   review?: KnowledgeReviewData;
   wayToChange?: Awaited<ReturnType<typeof readWayToChange>>;
+  healthSummary?: KnowledgeHealthSummary;
+  startEditing?: boolean;
   reviewMode: boolean;
   focusedRequestKey?: string;
   today: string;
@@ -484,6 +488,8 @@ function KnowledgeWorkspace({
   reader,
   review,
   wayToChange,
+  healthSummary,
+  startEditing,
   reviewMode,
   focusedRequestKey,
   today,
@@ -920,6 +926,35 @@ function KnowledgeWorkspace({
       draft: base,
     });
   }
+
+  const autoEditedRef = useRef(false);
+  const openEditRef = useRef(openEditEditor);
+  useEffect(() => {
+    openEditRef.current = openEditEditor;
+  });
+  useEffect(() => {
+    if (
+      !startEditing ||
+      autoEditedRef.current ||
+      !canEditHere ||
+      resolved.mode !== "entry" ||
+      editor ||
+      resolved.entry.removed ||
+      resolved.entry.proposed
+    )
+      return;
+    autoEditedRef.current = true;
+    openEditRef.current();
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("edit")) {
+      url.searchParams.delete("edit");
+      window.history.replaceState(
+        null,
+        "",
+        url.pathname + url.search + url.hash,
+      );
+    }
+  }, [canEditHere, editor, resolved, startEditing]);
 
   function idempotencyKeyFor(marker: string, part = "key"): string {
     if (attemptRef.current?.marker !== marker) {
@@ -2960,6 +2995,11 @@ function KnowledgeWorkspace({
           );
         }}
         activity={false}
+        healthSummary={healthSummary}
+        onHealth={() => {
+          const href = knowledgeAddress({ ...scene, webBase }, "health");
+          if (href) navigate(href);
+        }}
         empty={isEmpty && !editor}
         onConnectTool={
           agents

@@ -26,6 +26,7 @@ Pass these flags with any `lorebay` command.
 | [`lorebay export`](#lorebay-export) | Save a space or namespace as a ZIP |
 | [`lorebay feed`](#lorebay-feed) | Read the Feed in your namespace or one space |
 | [`lorebay goal`](#lorebay-goal) | List, read and set goals |
+| [`lorebay inbox`](#lorebay-inbox) | Read your Inbox in the namespace the CLI acts in |
 | [`lorebay knowledge`](#lorebay-knowledge) | Read and change a space's Knowledge |
 | [`lorebay login`](#lorebay-login) | Sign in through a browser on this or another computer |
 | [`lorebay logout`](#lorebay-logout) | End your sign-in and remove local credentials |
@@ -1107,6 +1108,30 @@ Usage: `lorebay goal withdraw [OPTIONS] <SUGGESTION>`
 | --- | --- | --- |
 | `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
 | `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+
+## `lorebay inbox`
+
+Read your Inbox in the namespace the CLI acts in
+
+### `lorebay inbox list`
+
+List your updates, newest first
+
+Usage: `lorebay inbox list [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay inbox show`
+
+Read one update and the records it names
+
+Usage: `lorebay inbox show [OPTIONS] <UPDATE>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<UPDATE>` | Yes | Update code, such as up_7kd2 |
 
 ## `lorebay knowledge`
 
@@ -2576,6 +2601,20 @@ Usage: `lorebayd allowlist remove [OPTIONS] <ADDRESS>`
 | Argument or flag | Required | Description |
 | --- | --- | --- |
 | `<ADDRESS>` | Yes |  |
+
+### `lorebayd email`
+
+Check this server's outgoing email settings
+
+#### `lorebayd email test`
+
+Send one test email through the configured SMTP account
+
+Usage: `lorebayd email test [OPTIONS] --to <TO>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--to <TO>` | Yes | Address that receives the test message |
 
 ### `lorebayd message`
 

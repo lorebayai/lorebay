@@ -154,6 +154,7 @@ function entryFromListItem(item: KnowledgeListItem): Entry | undefined {
   return {
     id: item.id,
     key: item.key,
+    shortLink: item.short_link ?? undefined,
     slug,
     canonicalPath: segments.slice(0, -1),
     name: item.name,

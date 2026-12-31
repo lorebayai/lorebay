@@ -15,6 +15,7 @@ use super::rules::{
 use super::{SpaceMemberError, parse_role};
 use crate::domain::key::KeyKind;
 use crate::domain::key::parse_key;
+use crate::domain::request_routing::PassingPlan;
 use crate::domain::space_state::space_hold_at;
 use crate::domain::tenant_space;
 use crate::entity::{member, space_goal, space_person};
@@ -195,7 +196,10 @@ pub(crate) async fn leave_preview(
         names,
         RemovalPreviewPlan {
             membership: AgentMembershipEffect::Remove,
-            request_target: resolved.requests,
+            passing: PassingPlan::Automatic {
+                cause: "member_left",
+                preferred: resolved.requests,
+            },
             goal_default: None,
             goal_targets: &resolved.goals,
             approval: None,
@@ -273,12 +277,12 @@ pub(crate) async fn resolve_leave_recipients(
     Ok(ResolvedRecipients { goals, requests })
 }
 
-struct EligibleRecipient {
-    id: Uuid,
-    username: String,
+pub(super) struct EligibleRecipient {
+    pub(super) id: Uuid,
+    pub(super) username: String,
 }
 
-async fn eligible_recipients(
+pub(super) async fn eligible_recipients(
     transaction: &DatabaseTransaction,
     tenant: &str,
     roster: &[member::Model],
@@ -356,7 +360,7 @@ pub(crate) async fn validate_leave_recipients(
     Ok(())
 }
 
-fn find_recipient(
+pub(super) fn find_recipient(
     eligible: &[EligibleRecipient],
     reference: &str,
     field: &'static str,
@@ -426,7 +430,7 @@ fn find_goal<'a>(
     .ok_or_else(invalid)
 }
 
-fn invalid_recipient(field: &'static str) -> SpaceMemberError {
+pub(super) fn invalid_recipient(field: &'static str) -> SpaceMemberError {
     SpaceMemberError::InvalidInput {
         field,
         code: "invalid",

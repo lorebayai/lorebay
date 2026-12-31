@@ -638,21 +638,12 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
             record.insert("space_id".into(), json!(space.space_id));
             PreviewItem::Record(record)
         }));
-        items.extend(space.agents.iter().map(|agent| {
-            PreviewItem::Record(BTreeMap::from([
-                ("kind".into(), json!("agent")),
-                ("space_id".into(), json!(space.space_id)),
-                ("agent_id".into(), json!(agent.agent_id)),
-                ("agent_name".into(), json!(agent.agent_name)),
-                ("tasks_canceled".into(), json!(agent.tasks_canceled)),
-                (
-                    "planned_tasks_returned".into(),
-                    json!(agent.planned_tasks_returned),
-                ),
-                ("requests_withdrawn".into(), json!(agent.requests_withdrawn)),
-                ("goals_released".into(), json!(agent.goals_released)),
-            ]))
-        }));
+        items.extend(
+            space
+                .agents
+                .iter()
+                .map(|agent| cap_agent_preview(&space.space_id, agent)),
+        );
         items.extend(space.requests.iter().map(|group| PreviewItem::Record(BTreeMap::from([
             ("kind".into(), json!("requests")),
             ("space_id".into(), json!(space.space_id)),
@@ -674,6 +665,25 @@ fn render_space_role_cap_preview(preview: &SpaceRoleCapPreview) -> Vec<PreviewIt
         items.push(refusal.preview_item());
     }
     items
+}
+
+fn cap_agent_preview(space_id: &str, agent: &crate::AgentRemovalPreview) -> PreviewItem {
+    PreviewItem::Record(BTreeMap::from([
+        ("kind".into(), json!("agent")),
+        ("space_id".into(), json!(space_id)),
+        ("agent_id".into(), json!(agent.agent_id)),
+        ("agent_name".into(), json!(agent.agent_name)),
+        ("tasks_canceled".into(), json!(agent.tasks_canceled)),
+        (
+            "planned_tasks_returned".into(),
+            json!(agent.planned_tasks_returned),
+        ),
+        ("requests_withdrawn".into(), json!(agent.requests_withdrawn)),
+        ("goals_released".into(), json!(agent.goals_released)),
+        ("canceled_tasks".into(), json!(agent.canceled_tasks)),
+        ("returned_tasks".into(), json!(agent.returned_tasks)),
+        ("withdrawn_requests".into(), json!(agent.withdrawn_requests)),
+    ]))
 }
 
 fn join_validation(field: &'static str, code: &'static str, detail: impl Into<Message>) -> Problem {

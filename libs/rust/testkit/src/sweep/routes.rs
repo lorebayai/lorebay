@@ -276,6 +276,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "POST",
         "/v1/namespaces/{namespace}/requests/{request}/hand-off",
     ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/reassign",
+    ),
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"),
     (
         "DELETE",
@@ -530,6 +534,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/view",
     ),
     (
         "POST",
@@ -808,6 +816,17 @@ impl Target {
 
     pub(super) async fn space_snapshot(&self, server: &RunningServer) -> Result<Vec<Value>> {
         let mut values = Vec::new();
+        // Read the request detail first because a person read records proposal views.
+        for template in [
+            "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}?include=outline",
+            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
+        ]
+        .into_iter()
+        .chain(COMMENT_COLLECTIONS)
+        {
+            values.push(read(server, &self.path(template)?, &self.owner.browser).await?);
+        }
         for suffix in [
             "",
             "/tasks",
@@ -822,16 +841,6 @@ impl Target {
                 "/v1/namespaces/{{namespace}}/spaces/{{space}}{suffix}"
             ))?;
             values.push(read(server, &path, &self.owner.browser).await?);
-        }
-        for template in [
-            "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}?include=outline",
-            "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/history",
-            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
-        ]
-        .into_iter()
-        .chain(COMMENT_COLLECTIONS)
-        {
-            values.push(read(server, &self.path(template)?, &self.owner.browser).await?);
         }
         Ok(values)
     }
@@ -1184,8 +1193,10 @@ fn namespace_payload(
         request.json(&json!({"version":1}))
     } else if template.ends_with("/not-me") {
         request.json(&json!({"decision":"01900000-0000-7000-8000-000000000001"}))
-    } else if template.ends_with("/hand-off") {
+    } else if template.ends_with("/hand-off") || template.ends_with("/reassign") {
         request.json(&json!({"to":target.person_id,"reason":"Someone else"}))
+    } else if template.ends_with("/view") {
+        request.json(&json!({"hash":"foreign"}))
     } else if template.ends_with("/rule") {
         request.json(&json!({"version":1,"rule":true}))
     } else if template.ends_with("/review") {
