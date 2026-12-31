@@ -9,8 +9,11 @@ and `?view=all` redirects to `/files` keeping query parameters.
 Desktop shows a 5:3 picture grid (four columns, five from 1500 px) or list
 rows via Display. Each tile shows the picture, one-line file name, and
 `To review` (orange dot) or age. The server ranks `To review` files first,
-then newest, then stable ID before paging. Unscanned and declined/canceled
-warnings always stay visible even when Display facts are off.
+then reported links marked `Can’t open` with who and when, then newest, then
+stable ID before paging. Reported-link, unscanned, and declined/canceled
+warnings always stay visible even when Display facts are off. On desktop list
+rows, the `Can’t open` mark sits at the trailing edge and the who/when line sits
+below the title and facts.
 
 Display holds `View` (`Grid` / `List`), `Sort` (`Best match` / `Newest` while
 searching), `Show` (`Task it came from`, `Agent`, `Size`, `Kind`, all off by
@@ -26,9 +29,9 @@ There is no Upload button on the Files page.
 
 When `file_search` is released, the search words live in `?q=`. The page shows
 `Tasks with matches` chips keyed by task ID, then hit groups with file cover,
-title, version, match place, snippet, warnings, and `Searched the first {amount}`
-when indexed text was capped. Opening a hit opens the matched version. Range
-and Previous/Next controls page through hits.
+title, version, match place, snippet, `Can’t open` report details, warnings, and
+`Searched the first {amount}` when indexed text was capped. Opening a hit opens
+the matched version. Range and Previous/Next controls page through hits.
 
 When `file_search` is off, the search field stays hidden unless `?q=` is
 present in the address. An explicit `?q=` shows the failed state while keeping
@@ -61,10 +64,10 @@ button.
 
 Phone rows are flat 56 px lines: 36 px thumbnail, one-line title with ellipsis,
 and compact status marks (short `To review` when alone, or distinct labeled
-icon marks when warnings are present) or the first toggled Display fact when
-there is no status. Warnings never hide behind `To review` or each other, and
-the title stays readable at 320 px and 200% text size. Phone search hit rows are
-single tappable rows with a decorative chevron that expand to show version,
-match place, snippet, searched prefix cap, and `Open file`. Display opens as a
-bottom sheet from an explicit `Display` button offering one optional fact at a
-time.
+icon marks including broken-link `Can’t open` when warnings are present) or the
+first toggled Display fact when there is no status. Warnings never hide behind
+`To review` or each other, and the title stays readable at 320 px and 200% text
+size. Phone search hit rows are single tappable rows with a decorative chevron
+that expand to show version, match place, snippet, `Can’t open` report details,
+searched prefix cap, and `Open file`. Display opens as a bottom sheet from an
+explicit `Display` button offering one optional fact at a time.

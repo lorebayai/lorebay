@@ -568,6 +568,7 @@ notifications-relayed-agent = { $agent } ({ $vendor })
 notifications-relayed-target = { $place } · { $target }
 notifications-relayed-decision =
     { $agent } recorded your { $operation ->
+        [ack_goal] acknowledgment
         [offer_goal] offer
         [accept_goal] acceptance
         [answer_goal] answer
@@ -591,12 +592,14 @@ notifications-relayed-decision =
        *[false] { "" }
     }
 notifications-relayed-words = "{ $words }"
+notifications-recorded-answer = Answered
 notifications-named-take-back = { $text } · taken back by { $name } (Not me)
 notifications-relayed-option-words = "{ $option }": "{ $words }"
 notifications-relayed-place = { $place }
 
 notifications-relay-entry-decision =
     Your { $operation ->
+        [ack_goal] acknowledgment
         [offer_goal] offer
         [accept_goal] acceptance
         [answer_goal] answer

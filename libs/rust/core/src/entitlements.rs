@@ -463,6 +463,9 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::HandOffRequest
         | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordSuggestionPickup
+        | WriteOperation::CorrectSuggestion
+        | WriteOperation::ReadBackSuggestion
+        | WriteOperation::SuggestGoal
         | WriteOperation::SuggestTask
         | WriteOperation::WithdrawSuggestion
         | WriteOperation::AddressSuggestion
@@ -502,6 +505,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::ChangeAppearance
         | WriteOperation::ChangeKnowledgeEntry
+        | WriteOperation::AttachKnowledge
         | WriteOperation::ChangeMember
         | WriteOperation::ChangePerson
         | WriteOperation::ChangePersonGrants
@@ -517,6 +521,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RemoveFile
         | WriteOperation::RestoreFile
         | WriteOperation::CreateAccount
+        | WriteOperation::CreateToken
+        | WriteOperation::RevokeToken
         | WriteOperation::CreateCliSignIn
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::AddComment
@@ -534,6 +540,7 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::ProposeGoal
         | WriteOperation::ProposeGoalChange
         | WriteOperation::ConfirmGoal
+        | WriteOperation::AckGoal
         | WriteOperation::AnswerGoal
         | WriteOperation::AcceptGoal
         | WriteOperation::OfferGoal

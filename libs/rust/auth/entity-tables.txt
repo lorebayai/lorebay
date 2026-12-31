@@ -1,9 +1,9 @@
 account
 account_change
 account_deletion
-account_link
 account_email_change
 account_identity
+account_link
 account_password
 account_person
 account_previous_email
@@ -20,6 +20,7 @@ oauth_code
 operator_act
 operator_act_recipient
 person_sign_in
+personal_token
 refresh_token_history
 session
 setup_link

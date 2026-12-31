@@ -41,6 +41,7 @@ Pass these flags with any `lorebay` command.
 | [`lorebay space`](#lorebay-space) | Manage your spaces |
 | [`lorebay status`](#lorebay-status) | Show the server and whom the CLI acts as |
 | [`lorebay task`](#lorebay-task) | Read and manage a space's tasks |
+| [`lorebay token`](#lorebay-token) | Create, list and revoke your personal tokens |
 
 ## `lorebay account`
 
@@ -534,6 +535,32 @@ Usage: `lorebay goal accept [OPTIONS] <GOAL>`
 | `--request <REQUEST>` | No |  |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal ack`
+
+Acknowledge a block and promise a future answer time
+
+Usage: `lorebay goal ack [OPTIONS] --by <BY> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--request <REQUEST>` | No |  |
+| `--by <BY>` | Yes | Future RFC 3339 answer time |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
+### `lorebay goal address`
+
+Mark a picked-up goal suggestion addressed by a plan revision ID or D-`<n>` round decision
+
+Usage: `lorebay goal address [OPTIONS] --by <BY> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--by <BY>` | Yes | Plan revision ID or D-`<n>` round decision key |
+
 ### `lorebay goal answer`
 
 Answer a blocked goal as its named person
@@ -574,6 +601,7 @@ Usage: `lorebay goal approve [OPTIONS] <GOAL>`
 | `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
 | `--space <SPACE>` | No | Space containing the goal |
 | `--version <VERSION>` | No |  |
+| `--no-wait` | No | Print the step-up link without waiting |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
 ### `lorebay goal ask-sponsor`
@@ -687,6 +715,18 @@ Usage: `lorebay goal confirm [OPTIONS] <GOAL>`
 | `--no-wait` | No | Print the step-up link without waiting |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal correct`
+
+Send a correcting follow-up to an unanswered, read-back goal suggestion
+
+Usage: `lorebay goal correct [OPTIONS] <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--words <WORDS>` | No | Correction words; omit to read standard input |
+
 ### `lorebay goal dead-ends`
 
 Read a part of the goal's dead ends
@@ -712,6 +752,18 @@ Usage: `lorebay goal decline [OPTIONS] --reason <REASON> <GOAL>`
 | `--version <VERSION>` | No |  |
 | `--reason <REASON>` | Yes |  |
 | `--quote <TEXT>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
+### `lorebay goal decline-suggestion`
+
+Decline a picked-up goal suggestion with a reason
+
+Usage: `lorebay goal decline-suggestion [OPTIONS] --reason <REASON> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--reason <REASON>` | Yes | Why the suggestion was not taken up |
 
 ### `lorebay goal done-condition`
 
@@ -883,6 +935,18 @@ Usage: `lorebay goal pursue [OPTIONS] <GOAL>`
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the goal |
 
+### `lorebay goal read-back`
+
+Restate a picked-up suggestion in one line before acting on or answering it
+
+Usage: `lorebay goal read-back [OPTIONS] --as <AS_LINE> <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
+| `--as <AS_LINE>` | Yes | One-line restatement |
+
 ### `lorebay goal release`
 
 Take the pursuing agent off a goal
@@ -995,6 +1059,19 @@ Usage: `lorebay goal standing [OPTIONS] --period <PERIOD> <GOAL>`
 | `--period <PERIOD>` | Yes | Repeating period [possible values: day, week, two_weeks, month] |
 | `--budget <BUDGET>` | No | Per-period budget, such as 400 usd or $400 |
 
+### `lorebay goal suggest`
+
+Relay your person's suggestion to the pursuing agent
+
+Usage: `lorebay goal suggest [OPTIONS] <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--on <KEY[@REV]>` | No | Record key or ID, optionally at its revision; repeat to select several |
+| `--words <WORDS>` | No | Suggestion words; omit to read standard input |
+
 ### `lorebay goal update`
 
 Post a periodic update as the goal's pursuing agent
@@ -1019,6 +1096,17 @@ Conflict: `--done` cannot be combined with `--stopped`.
 | `--done` | No | Report done without achieving the goal |
 | `--stopped <STOPPED>` | No | Stop pursuing, with a one-line reason |
 | `--body-file <PATH\|->` | No | JSON file with plan, verified, remaining, next and results |
+
+### `lorebay goal withdraw`
+
+Withdraw an unpicked-up suggestion sent on a goal
+
+Usage: `lorebay goal withdraw [OPTIONS] <SUGGESTION>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<SUGGESTION>` | Yes | Suggestion key, ID or short link |
+| `--space <SPACE>` | No | Space slug or `<namespace>/<space>`, with a namespace slug or ID |
 
 ## `lorebay knowledge`
 
@@ -1423,7 +1511,7 @@ Usage: `lorebay open [OPTIONS] <LINK>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `<LINK>` | Yes | Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#T-1 |
+| `<LINK>` | Yes | Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#S-4 |
 | `--space <SPACE>` | No | Space of a #key reference, as a slug or namespace/space |
 
 ## `lorebay person`
@@ -1494,6 +1582,19 @@ Usage: `lorebay request accept [OPTIONS] <REQUEST>`
 | `--space <SPACE>` | No | Space containing the request |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay request ack`
+
+Acknowledge a Blocked goal request and promise an answer time
+
+Usage: `lorebay request ack [OPTIONS] --by <BY> <REQUEST>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<REQUEST>` | Yes |  |
+| `--space <SPACE>` | No |  |
+| `--by <BY>` | Yes | Future RFC 3339 answer time |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
 ### `lorebay request answer`
 
 Answer a Question
@@ -1533,7 +1634,7 @@ Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content
 | `--decided-by <decided-by>` | No | Person deciding the preceding check |
 | `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
 | `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
-| `--version <VERSION>` | No | Approval version printed by request show for a Knowledge proposal |
+| `--version <VERSION>` | No | Approval version printed by request show for a proposal |
 | `--hash <HASH>` | No | Proposal hash you read |
 | `--path <PATH>` | No | New entry path |
 | `--name <NAME>` | No | New display name |
@@ -2329,6 +2430,43 @@ Usage: `lorebay task withdraw [OPTIONS] <SUGGESTION>`
 | --- | --- | --- |
 | `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the suggestion |
+
+## `lorebay token`
+
+Create, list and revoke your personal tokens
+
+### `lorebay token create`
+
+Create a named personal token and show its secret once
+
+Usage: `lorebay token create [OPTIONS] <NAME>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<NAME>` | Yes |  |
+| `--space <SPACE>` | No |  |
+| `--can <CAN>` | No | [default: read] [possible values: read, read-write] |
+| `--expires <EXPIRES>` | No | [default: 30d] [possible values: 7d, 30d, 90d, 365d] |
+
+### `lorebay token list`
+
+List your tokens and CLI sign-ins in this namespace
+
+Usage: `lorebay token list [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay token revoke`
+
+Revoke a personal token by ID or name
+
+Usage: `lorebay token revoke [OPTIONS] <TOKEN>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TOKEN>` | Yes |  |
 
 ## Server executable (`lorebayd`)
 

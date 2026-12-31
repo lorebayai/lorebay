@@ -46,7 +46,7 @@ async function openComments(canvasElement: HTMLElement) {
 async function typeDraft(canvasElement: HTMLElement) {
   await userEvent.click(
     await inPage(canvasElement).findByRole("textbox", {
-      name: "Add a comment",
+      name: "Write a comment",
     }),
   );
   await userEvent.paste(draft);
@@ -103,16 +103,16 @@ const steps = {
     typeDraft,
     async (canvasElement) => {
       const page = inPage(canvasElement);
-      await userEvent.click(
-        await page.findByRole("button", { name: "Close comments" }),
-      );
+      const close = page.queryByRole("button", { name: "Close comments" });
+      if (close) await userEvent.click(close);
+      else await userEvent.keyboard("{Escape}");
       await waitFor(() => {
         if (canvasElement.ownerDocument.querySelector("[data-comments-panel]"))
           throw new Error("Comments did not close");
       });
       await openComments(canvasElement);
       const field = await page.findByRole("textbox", {
-        name: "Add a comment",
+        name: "Write a comment",
       });
       if (!(field instanceof HTMLTextAreaElement) || field.value !== draft)
         throw new Error("The draft changed after closing comments");

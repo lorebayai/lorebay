@@ -22,7 +22,7 @@ use serde_json::Value;
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::agents::FeedToolLimits;
+use crate::agents::{FeedToolLimits, HookLimits};
 use crate::capacity::ServerLimits;
 use crate::files::BuiltFiles;
 use crate::history::BuiltHistory;
@@ -217,7 +217,6 @@ impl ServerConfig {
         emails.cut_title = core.texts.cut_title;
         let mut identity = self.check_identity(group, &http, &storage);
         let mcp = self.capacity.mcp().check(&mut group.group("capacity"));
-        let server = self.capacity.check_server(&mut group.group("capacity"));
         let history = self
             .history
             .check(&mut group.group("history"), &mut core, &mut identity);
@@ -244,6 +243,7 @@ impl ServerConfig {
             emails,
             files,
             feed_limits: self.agents.check_feed(&mut group.group("agents")),
+            hook_limits: self.agents.check_hook(&mut group.group("agents")),
             history,
             http,
             identity,
@@ -251,7 +251,7 @@ impl ServerConfig {
             live,
             mcp,
             operator: self.operator.check(&mut group.group("operator")),
-            server,
+            server: self.capacity.check_server(&mut group.group("capacity")),
             storage,
         }
     }
@@ -535,6 +535,7 @@ pub(crate) struct Built {
     emails: EmailSettings,
     files: BuiltFiles,
     feed_limits: FeedToolLimits,
+    hook_limits: HookLimits,
     history: BuiltHistory,
     http: HttpSettings,
     identity: lorebay_auth::Settings,
@@ -562,6 +563,7 @@ impl Built {
         parts.insert(self.emails);
         self.files.insert_into(parts);
         parts.insert(self.feed_limits);
+        parts.insert(self.hook_limits);
         self.history.insert_into(parts);
         parts.insert(self.http.limits);
         parts.insert(self.http);

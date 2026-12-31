@@ -19,6 +19,7 @@ use crate::constants::{
     CREDENTIALS_FILE, CREDENTIALS_LOCK, HOME_FOLDER,
 };
 use crate::http::DiscoveredCommand;
+use crate::personal_token::PersonalToken;
 
 use crate::error::{Failure, Result};
 
@@ -46,6 +47,9 @@ pub(crate) struct SavedState {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[builder(default = BTreeMap::new())]
     pub reviewed_proposals: BTreeMap<Uuid, ReviewedProposal>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[builder(default = BTreeMap::new())]
+    pub reviewed_goal_proposals: BTreeMap<Uuid, i64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
@@ -116,6 +120,7 @@ pub(crate) struct KeptSpace {
 pub(crate) enum Credential {
     Agent(AgentShell),
     Person(CliSignIn),
+    Token(PersonalToken),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -137,6 +142,8 @@ pub(crate) struct SignIn {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Store {
+    #[builder(default = None)]
+    pub token: Option<SignIn>,
     pub directory: PathBuf,
     pub namespace: Option<String>,
     #[builder(default = None)]
@@ -151,6 +158,19 @@ pub(crate) struct Session {
 }
 
 impl Session {
+    pub async fn remember_goal_proposal(&self, request: Uuid, version: i64) -> Result<()> {
+        let _lock = self.store.lock().await?;
+        self.store
+            .with_state(self.sign_in.id, StateAccess::Update, |state| {
+                let Some(state) = state else {
+                    return Ok((false, ()));
+                };
+                let changed =
+                    state.reviewed_goal_proposals.insert(request, version) != Some(version);
+                Ok((changed, ()))
+            })
+    }
+
     pub async fn remember_proposal(&self, request: Uuid, proposal: ReviewedProposal) -> Result<()> {
         let _lock = self.store.lock().await?;
         self.store
@@ -231,6 +251,9 @@ pub(crate) enum WriteTargetKind {
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WriteTarget {
     pub id: Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub request: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub version: Option<i64>,
@@ -387,6 +410,7 @@ impl SignIn {
         match &self.credential {
             Credential::Agent(agent) => command_listed(&agent.discovery.commands, group, verb),
             Credential::Person(person) => person.lists_command(group, verb),
+            Credential::Token(token) => command_listed(&token.discovery.commands, group, verb),
         }
     }
 
@@ -398,6 +422,7 @@ impl SignIn {
     pub fn namespace_id(&self) -> Option<&str> {
         match &self.credential {
             Credential::Person(person) => Some(person.namespace_id.as_str()),
+            Credential::Token(_) => Some(self.namespace.as_str()),
             Credential::Agent(_) => None,
         }
     }
@@ -453,7 +478,10 @@ impl Store {
         Ok(Self::builder().directory(directory).namespace(None).build())
     }
 
-    pub async fn lock(&self) -> Result<File> {
+    pub async fn lock(&self) -> Result<Option<File>> {
+        if self.token.is_some() {
+            return Ok(None);
+        }
         let folder = self.folder();
         if !folder.try_exists()? {
             DirBuilder::new()
@@ -477,7 +505,7 @@ impl Store {
         let deadline = Instant::now() + LOCK_WAIT;
         loop {
             match file.try_lock() {
-                Ok(()) => return Ok(file),
+                Ok(()) => return Ok(Some(file)),
                 Err(TryLockError::Error(error)) => return Err(error.into()),
                 Err(TryLockError::WouldBlock) => {}
             }
@@ -537,6 +565,12 @@ impl Store {
     }
 
     pub fn session(&self) -> Result<Session> {
+        if let Some(token) = &self.token {
+            return Ok(Session::builder()
+                .store(self.clone())
+                .sign_in(token.clone())
+                .build());
+        }
         if let Some(agent) = &self.agent {
             let namespace = self.namespace.clone();
             let namespace = namespace.unwrap_or_else(|| agent.pointer_id.clone());
@@ -558,6 +592,19 @@ impl Store {
         access: StateAccess,
         f: impl FnOnce(Option<&mut SavedState>) -> Result<(bool, R)>,
     ) -> Result<R> {
+        if let Some(SignIn {
+            credential: Credential::Token(token),
+            ..
+        }) = &self.token
+        {
+            let mut state = token.state.lock().map_err(|_| {
+                Failure::local(
+                    CLI_CREDENTIALS,
+                    "Could not read the script's command state.",
+                )
+            })?;
+            return f(Some(&mut state)).map(|(_, value)| value);
+        }
         if let Some(agent) = &self.agent {
             let mut saved = self.read_agents()?;
             let pos = saved

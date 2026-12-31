@@ -9,6 +9,12 @@ pub(super) enum DecisionChannel {
     CliSignIn {
         device: Option<String>,
     },
+    CliToken {
+        name: String,
+    },
+    Form {
+        tool: String,
+    },
     Relay {
         in_chat: bool,
         agent: String,
@@ -24,6 +30,9 @@ impl DecisionChannel {
     /// The channel a decision's columns name; a relayed one is told from its relay instead.
     pub(super) fn stored(channel: Option<&str>, device: Option<&str>, tool: Option<&str>) -> Self {
         match channel {
+            Some("cli_token") => Self::CliToken {
+                name: device.unwrap_or_default().into(),
+            },
             Some("web") => Self::Web,
             Some("step_up") => Self::StepUp {
                 tool: tool.map(str::to_owned),
@@ -43,8 +52,13 @@ impl DecisionChannel {
     }
 
     pub(super) fn relayed(relay: &space_request_relay::Model, agent: &str) -> Self {
+        if relay.channel == "form" {
+            return Self::Form {
+                tool: relay.tool_name.clone(),
+            };
+        }
         Self::Relay {
-            in_chat: relay.via_chat,
+            in_chat: relay.channel == "chat_relay",
             agent: agent.to_owned(),
             vendor: relay.vendor_name.clone(),
         }
@@ -62,6 +76,10 @@ impl DecisionChannel {
                 device = text(device)
             ),
             Self::CliSignIn { device: None } => message!(messages, "request-channel-cli"),
+            Self::CliToken { name } => {
+                message!(messages, "request-channel-cli-token", token = text(name))
+            }
+            Self::Form { tool } => message!(messages, "request-channel-form", tool = text(tool)),
             Self::Relay {
                 in_chat: true,
                 agent,
@@ -91,6 +109,8 @@ impl DecisionChannel {
     pub(super) fn code(&self) -> &'static str {
         match self {
             Self::CliSignIn { .. } => "cli_sign_in",
+            Self::CliToken { .. } => "cli_token",
+            Self::Form { .. } => "form",
             Self::Relay { in_chat: true, .. } => "chat_relay",
             Self::Relay { in_chat: false, .. } => "cli_relay",
             Self::StepUp { .. } => "step_up",

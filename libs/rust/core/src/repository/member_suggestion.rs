@@ -1,8 +1,8 @@
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::Expr;
+use sea_orm::sea_query::{Expr, LockType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -50,6 +50,31 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
             .order_by_asc(Column::Number)
             .all(self.connection)
             .await
+    }
+
+    pub async fn for_goal(
+        &self,
+        tenant: Uuid,
+        space: Uuid,
+        goal: Uuid,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .filter(Column::GoalId.eq(goal))
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn lock_for_update(&self, tenant: Uuid, id: Uuid) -> Result<Option<Model>, DbErr> {
+        let mut query = Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.eq(id));
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            query = query.lock(LockType::Update);
+        }
+        query.one(self.connection).await
     }
 
     pub async fn by_link_token(&self, token: &str) -> Result<Option<Model>, DbErr> {
@@ -147,17 +172,44 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
             .next())
     }
 
-    pub async fn address(
+    pub async fn read_back(
         &self,
         tenant: Uuid,
         id: Uuid,
-        (kind, by_id): (&str, Uuid),
+        line: String,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Option<Model>, DbErr> {
+        Ok(Entity::update_many()
+            .col_expr(Column::ReadBackAt, Expr::value(now))
+            .col_expr(Column::ReadBackLine, Expr::value(line))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::Id.eq(id))
+            .filter(Column::GoalId.is_not_null())
+            .filter(Column::PickedUpAt.is_not_null())
+            .filter(Column::WithdrawnAt.is_null())
+            .filter(Column::ReadBackAt.is_null())
+            .filter(Column::AddressedAt.is_null())
+            .filter(Column::DeclinedAt.is_null())
+            .exec_with_returning(self.connection)
+            .await?
+            .into_iter()
+            .next())
+    }
+
+    pub async fn address(
+        &self,
+        (tenant, id): (Uuid, Uuid),
+        (kind, by_id, by_number): (&str, Option<Uuid>, Option<i64>),
+        answering_agent: Option<Uuid>,
         now: DateTimeWithTimeZone,
     ) -> Result<Option<Model>, DbErr> {
         Ok(Entity::update_many()
             .col_expr(Column::AddressedAt, Expr::value(now))
+            .col_expr(Column::AnsweringAgentId, Expr::value(answering_agent))
             .col_expr(Column::AddressedByKind, Expr::value(kind))
             .col_expr(Column::AddressedById, Expr::value(by_id))
+            .col_expr(Column::AddressedByNumber, Expr::value(by_number))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::Id.eq(id))
@@ -192,6 +244,26 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
             .await?
             .into_iter()
             .next())
+    }
+
+    pub async fn oldest_unread_back_for_pursuit(
+        &self,
+        goal: (Uuid, Uuid, Uuid),
+        pursuit: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(goal.0))
+            .filter(Column::SpaceId.eq(goal.1))
+            .filter(Column::GoalId.eq(goal.2))
+            .filter(Column::RecipientPursuitId.eq(pursuit))
+            .filter(Column::PickedUpAt.is_not_null())
+            .filter(Column::WithdrawnAt.is_null())
+            .filter(Column::ReadBackAt.is_null())
+            .filter(Column::AddressedAt.is_null())
+            .filter(Column::DeclinedAt.is_null())
+            .order_by_asc(Column::Number)
+            .one(self.connection)
+            .await
     }
 
     pub async fn oldest_unanswered_for_task(

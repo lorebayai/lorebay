@@ -86,6 +86,8 @@ const environment = z.object({
     .transform(Number)
     .pipe(z.int().positive())
     .default(15_000),
+  // Outlasts the server's 25s report wait and ends before its default 30s request timeout.
+  WEB__API__UPLOAD_REPORT_TIMEOUT: duration(25_001, 29_999, 27_000),
   WEB__PROXY__TRUSTED_HOPS: z
     .string()
     .regex(/^\d+$/)
@@ -132,6 +134,11 @@ const environment = z.object({
     MAX_LIST_PAGE,
     defaultWebSettings.lists.spacesAtOnce,
   ),
+  WEB__LISTS__PREVIEW_READS_AT_ONCE: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.previewReadsAtOnce,
+  ),
   WEB__LISTS__SEARCH_AFTER: wholeNumber(
     1,
     MAX_LIST_PAGE,
@@ -168,6 +175,11 @@ const environment = z.object({
     300_000,
     defaultWebSettings.live.sessionCheckMs,
   ),
+  WEB__LIVE__PREVIEW_RENEW: duration(
+    1_000,
+    300_000,
+    defaultWebSettings.live.previewRenewMs,
+  ),
   WEB__LIVE__CLOCK: duration(1_000, 3_600_000, defaultWebSettings.live.clockMs),
   WEB__FORMS__SEARCH_DELAY: duration(
     1,
@@ -190,6 +202,11 @@ const environment = z.object({
     5_000,
     defaultWebSettings.forms.decisionPressDelayMs,
   ),
+  WEB__FORMS__UPLOAD_REPORT_RETRY: duration(
+    1_000,
+    600_000,
+    defaultWebSettings.forms.uploadReportRetryMs,
+  ),
   WEB__FORMS__DIFF_CELLS: wholeNumber(
     1,
     10_000_000,
@@ -210,6 +227,7 @@ export interface Config extends WebSettings {
     readonly url: string;
     readonly timeoutMs: number;
     readonly passwordTimeoutMs: number;
+    readonly uploadReportTimeoutMs: number;
   };
   readonly proxy: { readonly trustedHops: number };
   /** How often, and for how long, a page looks for a tool to connect. */
@@ -322,6 +340,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       url: values.WEB__API__URL,
       timeoutMs: values.WEB__API__TIMEOUT,
       passwordTimeoutMs: values.WEB__API__PASSWORD_TIMEOUT_MS,
+      uploadReportTimeoutMs: values.WEB__API__UPLOAD_REPORT_TIMEOUT,
     }),
     proxy: Object.freeze({ trustedHops: values.WEB__PROXY__TRUSTED_HOPS }),
     connect: Object.freeze({
@@ -341,6 +360,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       largeRows: values.WEB__LISTS__LARGE_ROWS,
       auditRows: values.WEB__LISTS__AUDIT_ROWS,
       spacesAtOnce: values.WEB__LISTS__SPACES_AT_ONCE,
+      previewReadsAtOnce: values.WEB__LISTS__PREVIEW_READS_AT_ONCE,
       searchAfter: values.WEB__LISTS__SEARCH_AFTER,
       recentVisits: values.WEB__LISTS__RECENT_VISITS,
     }),
@@ -350,6 +370,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       hintGapMs: values.WEB__LIVE__HINT_GAP,
       recheckMs: values.WEB__LIVE__RECHECK,
       sessionCheckMs: values.WEB__LIVE__SESSION_CHECK,
+      previewRenewMs: values.WEB__LIVE__PREVIEW_RENEW,
       clockMs: values.WEB__LIVE__CLOCK,
     }),
     forms: Object.freeze({
@@ -358,6 +379,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       botCheckWaitMs: values.WEB__FORMS__BOT_CHECK_WAIT,
       seenDelayMs: values.WEB__FORMS__SEEN_DELAY,
       decisionPressDelayMs: values.WEB__FORMS__DECISION_PRESS_DELAY,
+      uploadReportRetryMs: values.WEB__FORMS__UPLOAD_REPORT_RETRY,
       diffCells: values.WEB__FORMS__DIFF_CELLS,
     }),
     actionsKey: values.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY ?? "",

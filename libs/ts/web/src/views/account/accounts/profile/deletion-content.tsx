@@ -14,6 +14,7 @@ import {
   type DeleteAccount,
   type DeletionRefusalOrg,
 } from "./model";
+import styles from "./deletion-content.module.css";
 
 export function deletionAlwaysVisible(
   t: Translate,
@@ -46,30 +47,40 @@ export function deletionAlwaysVisible(
   return (
     <>
       {refusal && (
-        <div>
+        <div className={styles.refusal}>
           <Notice role="alert" tone="danger">
             {refusal}
           </Notice>
           {refusalOrgs && refusalOrgs.length > 0 && (
-            <ul>
+            <ul className={styles.organizations} role="list">
               {refusalOrgs.map((org) => {
+                const route = org.only_member
+                  ? "namespace_settings"
+                  : "members";
+                const params = { namespace: org.slug };
                 const href =
-                  basedRouteHref(webBase, "members", {
-                    namespace: org.slug,
-                  }) ?? routePath("members", { namespace: org.slug });
+                  basedRouteHref(webBase, route, params) ??
+                  routePath(route, params);
                 return (
-                  <li key={org.id}>
+                  <li key={org.id} className={styles.organization}>
                     <Link
                       href={href}
-                      aria-label={t("web.account.profile.delete.membersLabel", {
-                        name: org.name,
-                      })}
                       onClick={(event) => {
                         onFollow(event, href);
                       }}
                     >
-                      {org.name}: {t("web.account.profile.delete.members")}
+                      <bdi>{org.name}</bdi>:{" "}
+                      {t(
+                        org.only_member
+                          ? "web.account.profile.delete.settings"
+                          : "web.account.profile.delete.members",
+                      )}
                     </Link>
+                    {org.only_member && (
+                      <p className={styles.instruction}>
+                        {t("web.account.profile.delete.deleteOrgFirst")}
+                      </p>
+                    )}
                   </li>
                 );
               })}

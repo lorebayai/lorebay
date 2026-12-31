@@ -13,7 +13,7 @@
 }
 .loading[data-page="org-spaces"] {
   inline-size: 100%;
-  max-inline-size: 1460px;
+  max-inline-size: var(--settings-layout-list-width);
   margin-inline: auto;
   padding-block: var(--space-xs) var(--space-2xl);
 }

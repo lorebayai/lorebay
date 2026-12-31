@@ -65,7 +65,8 @@ impl TypeHandler for Recorded {
         if event.schema_version != 1
             || !matches!(
                 event.kind.as_str(),
-                "request.resolved"
+                "request.acknowledged"
+                    | "request.resolved"
                     | "goal.offered"
                     | "task.accepted"
                     | "task.declined"
@@ -104,7 +105,10 @@ impl TypeHandler for Recorded {
             fields.insert(ENTRY_ID.into(), json!(record.id));
             fields.insert(MARK_ID.into(), event.metadata.get("decision")?.clone());
         } else {
-            let request = if event.kind == "request.resolved" {
+            let request = if matches!(
+                event.kind.as_str(),
+                "request.acknowledged" | "request.resolved"
+            ) {
                 Some(json!(record.id))
             } else {
                 event.metadata.get("request").cloned()
@@ -222,6 +226,12 @@ pub(crate) fn tool_beside<'a>(
 }
 
 fn recorded_words(decision: &DecisionFacts, limit: usize) -> MessageValue {
+    if decision.words.is_none() {
+        return decision.option_label.as_ref().map_or_else(
+            || MessageValue::Message(message!(messages, "notifications-recorded-answer")),
+            |option| MessageValue::Text(option.clone()),
+        );
+    }
     let quote = decision.words.as_deref().unwrap_or_default();
     let words = MessageValue::Text(super::email_quote(quote, limit).unwrap_or_default());
     let message = match decision

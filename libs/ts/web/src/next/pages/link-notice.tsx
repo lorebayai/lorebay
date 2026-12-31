@@ -400,6 +400,7 @@ const shortLinkLetters: Partial<
 
 const joinOfferLinks = new Set<keyof typeof shortLinks>([
   "request_link",
+  "goal_link",
   "task_link",
   "knowledge_link",
   "file_link",
@@ -814,11 +815,17 @@ export default async function LinkNoticePage() {
         if (ruleStepUp?.kind === "redirect") redirect(ruleStepUp.href);
         if (
           ruleStepUp &&
-          (ruleStepUp.kind === "goal" || ruleStepUp.changes.length > 0)
+          (ruleStepUp.kind === "goal" ||
+            ruleStepUp.kind === "goal-change" ||
+            ruleStepUp.kind === "goal-proposal" ||
+            ruleStepUp.changes.length > 0)
         ) {
           const isOpenStepUp =
             ruleStepUp.status === "pending" &&
             (ruleStepUp.kind === "goal" ||
+              ((ruleStepUp.kind === "goal-change" ||
+                ruleStepUp.kind === "goal-proposal") &&
+                !ruleStepUp.readOnly) ||
               ruleStepUp.changes.some((item) => item.kind === "open"));
           const normalHref =
             resumed && !isOpenStepUp

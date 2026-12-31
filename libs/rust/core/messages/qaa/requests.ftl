@@ -1,4 +1,9 @@
 # The refusals lorebay-core words for requests.
+request-channel-form = [qaa] in a form in { $tool }
+
+core-feed-approval-decided = [qaa] { $verdict } “{ $prompt }”
+core-feed-approval-decided-words = [qaa] { $verdict } “{ $prompt }” · { $words }
+core-feed-approval-decided-plain-words = [qaa] { $verdict } a request · { $words }
 
 work-end-space-archived = [qaa] { $space } was archived
 work-end-target-gone = [qaa] The member is no longer in this space.
@@ -39,6 +44,7 @@ request-already-withdrawn-reason-period = [qaa] Nothing was recorded. { $request
 work-end-task-ended = [qaa] { $task } ended
 request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }
 
+request-channel-cli-token = CLI, token { $token }
 core-validation-failed-kind-blocked-goal = [qaa] { $request } asks for an answer on a blocked goal. Use lorebay request answer.
 
 request-stale-goal-ended = { $goal } was { $state }
@@ -77,6 +83,7 @@ request-decision-noun = [qaa] { $operation ->
     [accept_goal] acceptance
     [offer_goal] offer
     [accept_task] acceptance
+    [ack_goal] acknowledgment
     [answer_goal] answer
     [answer_request] answer
     [approve_goal] approval
@@ -91,3 +98,4 @@ request-decision-noun = [qaa] { $operation ->
    *[decline] decline
 }
 # What a decision that carries no words of its own came to, quoted inside another sentence.
+request-relayed-acknowledgment = [qaa] Acknowledged

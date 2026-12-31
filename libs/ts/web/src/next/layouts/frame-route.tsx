@@ -171,6 +171,7 @@ const shellHints: ReadonlySet<HintKind> = new Set([
 
 const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
   feed: ["feed"],
+  home: ["files"],
   inbox: ["requests", "tasks", "goals", "knowledge", "files"],
   namespace: ["spaces", "knowledge", "requests", "members", "agents"],
   members: ["members", "agents"],
@@ -196,9 +197,6 @@ type CountsScope = {
   pending: Set<string>;
   full: boolean;
 };
-
-// No Goals list page is on the web, so search leads to none.
-const unbuiltRoutes: ReadonlySet<string> = new Set(["goals"]);
 
 function canOpen(
   audience: Audience,
@@ -1189,7 +1187,6 @@ export default function FrameRoute({
     const found = pageRoute(route, pages);
     return (
       !!found &&
-      !unbuiltRoutes.has(route) &&
       !(personalOff && route === "namespace") &&
       routeIsVisible(navigation, route) &&
       (typeof found.audience !== "object" ||

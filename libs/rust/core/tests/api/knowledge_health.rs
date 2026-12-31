@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use chrono::{Duration, Utc};
 use lorebay_core::{
-    Caller, DisplayNameChange, KnowledgeChanges, KnowledgeEntry, KnowledgeError, KnowledgeFlagCode,
-    KnowledgeHealth, KnowledgeHealthFilters, KnowledgeMarkBatchResult, KnowledgeMarkOutcome,
-    KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, NewKnowledgeEntry,
-    SpaceRole, VersionedKnowledgeTarget, add_pin, change_knowledge_entry, create_knowledge_entry,
-    delete_knowledge_entry, mark_knowledge_up_to_date, move_knowledge_entry, read_knowledge_entry,
+    Caller, DisplayNameChange, FoundLink, KnowledgeChanges, KnowledgeEntry, KnowledgeError,
+    KnowledgeFlagCode, KnowledgeHealth, KnowledgeHealthFilters, KnowledgeMarkBatchResult,
+    KnowledgeMarkOutcome, KnowledgeMarkTarget, KnowledgeTarget, KnowledgeWriteOutcome,
+    LibraryState, LinkKind, LinkReadError, NewKnowledgeEntry, SpaceRole, VersionedKnowledgeTarget,
+    add_pin, change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry,
+    mark_knowledge_up_to_date, move_knowledge_entry, read_browser_link, read_knowledge_entry,
     read_knowledge_entry_by_id, read_knowledge_health, read_knowledge_mark_run,
-    read_knowledge_reads, record_knowledge_reads, set_knowledge_review_date,
+    read_knowledge_reads, record_knowledge_reads, resolve_short_link, set_knowledge_review_date,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -1111,6 +1112,13 @@ async fn removed_entry_refusals_report_removed_to_readable_person() {
 async fn assert_removed_entry_refusals(fixture: &Fixture) {
     fixture.space().await;
     let entry = seed_entry(&fixture.state, &fixture.person, "Removed guide", "Body").await;
+    let token = entry
+        .short_link
+        .as_ref()
+        .unwrap()
+        .rsplit('/')
+        .next()
+        .unwrap();
     let (id, key) = (&entry.id, &entry.key);
     let v1 =
         VersionedKnowledgeTarget::new(KnowledgeTarget::new(None, Some(id.clone())).unwrap(), 1)
@@ -1157,6 +1165,41 @@ async fn assert_removed_entry_refusals(fixture: &Fixture) {
         pin_removed(&denied, &fixture.person, key).await,
         "not_found.generic"
     );
+    assert_removed_entry_links(fixture, &entry, &denied, token).await;
+}
+
+async fn assert_removed_entry_links(
+    fixture: &Fixture,
+    entry: &KnowledgeEntry,
+    denied: &LibraryState,
+    token: &str,
+) {
+    let found = FoundLink::Knowledge {
+        tenant_id: fixture.person.tenant_id.clone(),
+        space_id: entry.space.as_ref().unwrap().id.clone(),
+        id: entry.id.clone(),
+    };
+    for (state, caller, readable) in [
+        (&fixture.state, &fixture.person, true),
+        (&fixture.state, &fixture.agent, false),
+        (denied, &fixture.person, false),
+    ] {
+        for result in [
+            resolve_short_link(state, caller, "k", token, None).await,
+            read_browser_link(state, caller, (&found, token), LinkKind::Knowledge, None).await,
+        ] {
+            if readable {
+                let linked = result.unwrap();
+                assert_eq!(linked["kind"], "knowledge");
+                assert_eq!(linked["id"], entry.id);
+                let notice = linked["notice"].as_str().unwrap();
+                assert!(notice.starts_with("Removed by "), "{notice}");
+                assert!(notice.contains("alice"), "{notice}");
+            } else {
+                assert!(matches!(result, Err(LinkReadError::NotFound)), "{result:?}");
+            }
+        }
+    }
 }
 
 async fn pin_removed(state: &LibraryState, caller: &Caller, key: &str) -> String {

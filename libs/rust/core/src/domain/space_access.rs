@@ -1,3 +1,4 @@
+use crate::token_policy::space_refusal;
 use std::collections::HashMap;
 use std::slice::from_ref;
 
@@ -551,6 +552,7 @@ async fn agent_space_choice(
 ) -> Result<AgentSpace, SpaceAccessError> {
     let agent = caller.agent()?;
     let spaces = MemberRepository::builder()
+        .token_space(caller.token_space())
         .connection(transaction)
         .build()
         .agent_spaces(&caller.tenant_id, caller.person_id(), agent)
@@ -610,6 +612,7 @@ async fn target_space_for_agent(
         && let Some(space_id) = stored_id(&visible.id)
     {
         let member = MemberRepository::builder()
+            .token_space(caller.token_space())
             .connection(transaction)
             .build()
             .by_agent(space_id, agent)
@@ -777,9 +780,14 @@ pub(super) async fn check_space_membership(
     if lock_agent {
         share_agent_membership(handle, caller, space.id).await?;
     }
-    let role = role_in_space(handle, caller, &space.id.to_string())
-        .await?
-        .ok_or(SpaceAccessError::NotFound)?;
+    let role = role_in_space(handle, caller, &space.id.to_string()).await?;
+    if role.is_none()
+        && let Some(error) =
+            token_outside_space(handle.transaction(), caller, Some(space.id)).await?
+    {
+        return Err(error.into());
+    }
+    let role = role.ok_or(SpaceAccessError::NotFound)?;
     if !allowed_roles.contains(&role) {
         if role == SpaceRole::Viewer
             && let Some(refusal) =
@@ -800,7 +808,10 @@ pub(super) async fn local_viewer_refusal(
     let Some(agent) = caller.agent_id() else {
         return Ok(None);
     };
-    let members = MemberRepository::builder().connection(transaction).build();
+    let members = MemberRepository::builder()
+        .token_space(caller.token_space())
+        .connection(transaction)
+        .build();
     let Some(sponsor) = members
         .by_space_and_account(&space.id.to_string(), caller.person_id())
         .await?
@@ -827,6 +838,7 @@ pub(super) async fn share_agent_membership(
         && let Some(agent) = caller.agent_id()
     {
         MemberRepository::builder()
+            .token_space(caller.token_space())
             .connection(handle.transaction())
             .build()
             .share_agent(space, agent)
@@ -835,12 +847,39 @@ pub(super) async fn share_agent_membership(
     Ok(())
 }
 
+pub(super) async fn token_outside_space(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: Option<Uuid>,
+) -> Result<Option<CallerError>, SpaceAccessError> {
+    let Some(token) = caller.token.as_ref().filter(|token| token.space.is_some()) else {
+        return Ok(None);
+    };
+    if space == token.space {
+        return Ok(None);
+    }
+    if let Some(id) = space
+        && read_role(tx, caller.person_id(), &id.to_string())
+            .await?
+            .is_none()
+    {
+        return Ok(None);
+    }
+    Ok(Some(CallerError::Refused(space_refusal(tx, token).await?)))
+}
+
 pub(crate) async fn role_in_space(
     handle: OperationHandle<'_>,
     caller: &Caller,
     space_id: &str,
 ) -> Result<Option<SpaceRole>, SpaceAccessError> {
     let transaction = handle.transaction();
+    if caller
+        .token_space()
+        .is_some_and(|id| Some(id) != stored_id(space_id))
+    {
+        return Ok(None);
+    }
     if !caller.is_agent() {
         return read_role(transaction, caller.person_id(), space_id).await;
     }
@@ -849,6 +888,7 @@ pub(crate) async fn role_in_space(
         return Ok(None);
     };
     let Some(member) = MemberRepository::builder()
+        .token_space(caller.token_space())
         .connection(transaction)
         .build()
         .by_agent(space, agent)
@@ -895,7 +935,10 @@ async fn membership_roles(
     caller: &Caller,
     spaces: &[Uuid],
 ) -> Result<HashMap<Uuid, SpaceRole>, SpaceAccessError> {
-    let repo = MemberRepository::builder().connection(transaction).build();
+    let repo = MemberRepository::builder()
+        .token_space(caller.token_space())
+        .connection(transaction)
+        .build();
     let sponsors = repo
         .by_spaces_and_account(spaces, caller.person_id())
         .await?;

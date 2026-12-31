@@ -1,4 +1,5 @@
 # The mail lorebay-notifications words.
+notifications-recorded-answer = [qaa] Answered
 
 # The IDs tests read in the fixture language.
 notifications-kind-security = [qaa] Security
@@ -20,6 +21,7 @@ notifications-confirm-link-join = [qaa] Join { $org }
 
 notifications-relayed-decision = [qaa]
     { $agent } recorded your { $operation ->
+        [ack_goal] acknowledgment
         [offer_goal] offer
         [accept_goal] acceptance
         [answer_goal] answer
@@ -45,6 +47,7 @@ notifications-relayed-decision = [qaa]
 
 notifications-relay-entry-decision = [qaa]
     Your { $operation ->
+        [ack_goal] acknowledgment
         [offer_goal] offer
         [accept_goal] acceptance
         [answer_goal] answer

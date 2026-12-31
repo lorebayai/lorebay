@@ -273,6 +273,9 @@ impl Entitlements for AllowAll {
             | WriteOperation::HandOffRequest
             | WriteOperation::RecordKeyOutcome
             | WriteOperation::RecordSuggestionPickup
+            | WriteOperation::CorrectSuggestion
+            | WriteOperation::ReadBackSuggestion
+            | WriteOperation::SuggestGoal
             | WriteOperation::SuggestTask
             | WriteOperation::WithdrawSuggestion
             | WriteOperation::AddressSuggestion
@@ -313,6 +316,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ApprovePersonalContextProposal
             | WriteOperation::ChangeAppearance
             | WriteOperation::ChangeKnowledgeEntry
+            | WriteOperation::AttachKnowledge
             | WriteOperation::ChangeMember
             | WriteOperation::ChangePerson
             | WriteOperation::ChangePersonGrants
@@ -326,6 +330,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::ClaimTask
             | WriteOperation::CompleteAgentFile
             | WriteOperation::CreateAccount
+            | WriteOperation::CreateToken
+            | WriteOperation::RevokeToken
             | WriteOperation::CreateCliSignIn
             | WriteOperation::DeleteCliSignIn
             | WriteOperation::AddComment
@@ -343,6 +349,7 @@ impl Entitlements for AllowAll {
             | WriteOperation::ProposeGoal
             | WriteOperation::ProposeGoalChange
             | WriteOperation::ConfirmGoal
+            | WriteOperation::AckGoal
             | WriteOperation::AnswerGoal
             | WriteOperation::AcceptGoal
             | WriteOperation::OfferGoal
