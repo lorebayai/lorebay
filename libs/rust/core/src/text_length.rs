@@ -1,4 +1,26 @@
+use icu_segmenter::GraphemeClusterSegmenter;
 use typed_builder::TypedBuilder;
+
+/// Returns the longest grapheme-aligned prefix within a Unicode scalar limit.
+pub fn grapheme_prefix(text: &str, limit: usize) -> &str {
+    if text.len() <= limit {
+        return text;
+    }
+    let end = grapheme_ends(text)
+        .scan((0, limit), |(start, remaining), end| {
+            let length = text[*start..end].chars().count();
+            *remaining = remaining.checked_sub(length)?;
+            *start = end;
+            Some(end)
+        })
+        .last()
+        .unwrap_or(0);
+    &text[..end]
+}
+
+pub(crate) fn grapheme_ends(text: &str) -> impl Iterator<Item = usize> + '_ {
+    GraphemeClusterSegmenter::new().segment_str(text).skip(1)
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

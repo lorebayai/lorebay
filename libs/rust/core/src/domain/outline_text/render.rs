@@ -8,7 +8,7 @@ use uuid::Uuid;
 use super::marked::Marked;
 use crate::domain::person_request_list::{ProposalWords, QuestionWords, RequestWords};
 use crate::domain::stored::stored_id;
-use crate::{PersonRequest, PersonRequestStatus};
+use crate::{PersonRequest, PersonRequestStatus, grapheme_prefix};
 
 pub(in crate::domain) const BOUNDED_NAME_CHARS: usize = 100;
 pub(in crate::domain) const BOUNDED_TITLE_CHARS: usize = 200;
@@ -243,10 +243,7 @@ pub(in crate::domain) fn truncate_chars(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_owned();
     }
-    format!(
-        "{}…",
-        text.chars().take(max.saturating_sub(1)).collect::<String>()
-    )
+    format!("{}…", grapheme_prefix(text, max.saturating_sub(1)))
 }
 
 fn push_waiting_question_lines(
