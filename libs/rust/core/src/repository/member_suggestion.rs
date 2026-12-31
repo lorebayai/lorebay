@@ -244,8 +244,7 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
 
     pub async fn decline(
         &self,
-        tenant: Uuid,
-        id: Uuid,
+        (tenant, id): (Uuid, Uuid),
         reason: String,
         answering_agent: Option<Uuid>,
         now: DateTimeWithTimeZone,
