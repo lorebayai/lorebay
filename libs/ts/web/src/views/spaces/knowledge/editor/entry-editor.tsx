@@ -90,6 +90,39 @@ function clipToScalars(text: string, limit: number) {
   return clipped;
 }
 
+function preserveEdgesWithinLimit(prev: string, next: string, limit: number) {
+  const nextScalars = Array.from(next);
+  if (nextScalars.length <= limit) return next;
+  const prevScalars = Array.from(prev);
+  let prefix = 0;
+  while (
+    prefix < prevScalars.length &&
+    prefix < nextScalars.length &&
+    prevScalars[prefix] === nextScalars[prefix]
+  ) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < prevScalars.length - prefix &&
+    suffix < nextScalars.length - prefix &&
+    prevScalars[prevScalars.length - 1 - suffix] ===
+      nextScalars[nextScalars.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  const remaining = limit - prefix - suffix;
+  if (remaining <= 0) return prev;
+  const inserted = nextScalars
+    .slice(prefix, nextScalars.length - suffix)
+    .join("");
+  return (
+    nextScalars.slice(0, prefix).join("") +
+    clipToScalars(inserted, remaining) +
+    nextScalars.slice(nextScalars.length - suffix).join("")
+  );
+}
+
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
 }
@@ -434,6 +467,8 @@ export function EntryEditor({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const newFolderInput = useRef<HTMLInputElement>(null);
   const focusNewFolder = useRef(false);
+  const composingSummary = useRef(false);
+  const beforeSummaryComposition = useRef("");
   const folderInBody = !header || !phone || creating;
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
@@ -841,14 +876,20 @@ export function EntryEditor({
               : undefined;
         if (!field) return;
         const cleaned = cleanPaste(event.clipboardData.getData("text/plain"));
-        if (!cleaned.removed) return;
-        event.preventDefault();
-        setSecrets((count) => count + cleaned.removed);
         const text =
           field === "name"
             ? normalizeTitle(cleaned.value)
             : cleaned.value.replace(/\r\n?/g, "\n");
         const { selectionStart, selectionEnd, maxLength, value } = target;
+        const exceedsSummary =
+          field === "summary" &&
+          scalarLength(value.slice(0, selectionStart)) +
+            scalarLength(text) +
+            scalarLength(value.slice(selectionEnd)) >
+            summaryMaxLength;
+        if (!cleaned.removed && !exceedsSummary) return;
+        event.preventDefault();
+        if (cleaned.removed) setSecrets((count) => count + cleaned.removed);
         let insertion: string;
         if (field === "summary") {
           const remaining =
@@ -946,6 +987,17 @@ export function EntryEditor({
           update({ ...draft, name: name.value, summary: summary.value });
           return;
         }
+        if (scalarLength(draft.summary) > summaryMaxLength) {
+          update({
+            ...draft,
+            summary: preserveEdgesWithinLimit(
+              beforeSummaryComposition.current,
+              draft.summary,
+              summaryMaxLength,
+            ),
+          });
+          return;
+        }
         onConfirm(draft);
       }}
     >
@@ -962,8 +1014,32 @@ export function EntryEditor({
             required
             value={draft.summary}
             placeholder={t("web.library.editor.summaryPlaceholder")}
+            onCompositionStart={() => {
+              composingSummary.current = true;
+              beforeSummaryComposition.current = draft.summary;
+            }}
+            onCompositionEnd={(event) => {
+              composingSummary.current = false;
+              const next = preserveEdgesWithinLimit(
+                beforeSummaryComposition.current,
+                event.currentTarget.value,
+                summaryMaxLength,
+              );
+              if (next !== draft.summary) update({ ...draft, summary: next });
+            }}
             onChange={(event) => {
-              const next = clipToScalars(event.target.value, summaryMaxLength);
+              const raw = event.target.value;
+              const composing =
+                composingSummary.current ||
+                ("isComposing" in event.nativeEvent &&
+                  event.nativeEvent.isComposing);
+              const next = composing
+                ? raw
+                : preserveEdgesWithinLimit(
+                    draft.summary,
+                    raw,
+                    summaryMaxLength,
+                  );
               update({ ...draft, summary: next });
             }}
           />

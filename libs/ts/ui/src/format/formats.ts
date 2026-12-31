@@ -135,6 +135,7 @@ function readEntryMeta(locale: string): LocaleEntryMeta {
       : "24";
 
   const orderKey = new Intl.DateTimeFormat(locale, {
+    calendar: "gregory",
     year: "numeric",
     month: "numeric",
     day: "numeric",
@@ -164,6 +165,7 @@ function readEntryMeta(locale: string): LocaleEntryMeta {
 
   const monthFormat = (month: "long" | "short") => {
     const formatter = new Intl.DateTimeFormat(locale, {
+      calendar: "gregory",
       month,
       timeZone: "UTC",
     });
@@ -173,6 +175,7 @@ function readEntryMeta(locale: string): LocaleEntryMeta {
   };
   const weekdayFormat = (weekday: "long" | "short") => {
     const formatter = new Intl.DateTimeFormat(locale, {
+      calendar: "gregory",
       weekday,
       timeZone: "UTC",
     });

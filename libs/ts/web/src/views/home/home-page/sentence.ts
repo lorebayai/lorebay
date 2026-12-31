@@ -1,5 +1,3 @@
-import type { Translate } from "@lorebay/ui/messages";
-
 type Reading<T> =
   { state: "ready"; value: T } | { state: "loading" | "stale" | "failed" };
 
@@ -61,10 +59,15 @@ function shortName(name: string) {
   return `${(boundary > 0 ? prefix.slice(0, boundary) : graphemes.slice(0, limit).join("")).trimEnd()}…`;
 }
 
-export function homeSentence(
-  t: Translate,
-  { name, loading, noSpace, firstVisit, attention, goals, links }: HomeReading,
-): HomeSentence {
+export function homeSentence({
+  name,
+  loading,
+  noSpace,
+  firstVisit,
+  attention,
+  goals,
+  links,
+}: HomeReading): HomeSentence {
   if (noSpace) return { greeting: { kind: "noSpace" }, clauses: [] };
   let greeting: HomeSentence["greeting"] = { kind: "hello", name };
   const clauses: SentenceClause[] = [];

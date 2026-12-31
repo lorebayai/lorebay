@@ -10,7 +10,15 @@ import {
 import type { Translate } from "../../../messages";
 import { foldLetters, formats, type Formats } from "../../format";
 
-const weekdayPrefixes = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const englishWeekdays = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+];
 const englishMonths = [
   "january",
   "february",
@@ -160,10 +168,8 @@ function weekdayNumber(token: string, meta: Formats) {
   if (!clean) return -1;
   const localized = matchWeekdayIn(clean, meta.weekdayNames);
   if (localized >= 0) return localized;
-  if (clean.length < 3) return -1;
-  return weekdayPrefixes.findIndex(
-    (prefix) => clean.startsWith(prefix) || prefix === clean,
-  );
+  if (meta.locale.startsWith("en") || clean.length < 3) return -1;
+  return englishWeekdays.findIndex((day) => day.startsWith(clean));
 }
 
 function absoluteParts(text: string, meta: Formats) {
@@ -171,7 +177,10 @@ function absoluteParts(text: string, meta: Formats) {
   if (iso)
     return { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) };
 
-  const cjkFull = /^(\d{4})年(\d{1,2})月(\d{1,2})日?$/u.exec(text);
+  const cjkFull =
+    /^(\d{4})年(\d{1,2})月(\d{1,2})日?(?:\s*(?:周|星期)[一二三四五六日天])?$/u.exec(
+      text,
+    );
   if (cjkFull) {
     return {
       year: Number(cjkFull[1]),
@@ -180,7 +189,10 @@ function absoluteParts(text: string, meta: Formats) {
     };
   }
 
-  const cjkShort = /^(\d{1,2})月(\d{1,2})日?$/u.exec(text);
+  const cjkShort =
+    /^(\d{1,2})月(\d{1,2})日?(?:\s*(?:周|星期)[一二三四五六日天])?$/u.exec(
+      text,
+    );
   if (cjkShort) {
     return {
       year: undefined,
@@ -224,7 +236,7 @@ function absoluteParts(text: string, meta: Formats) {
       ? text.slice(space + 1)
       : text;
 
-  const monthFirst = /^([\p{L}\p{N}.]+) (\d{1,2})\.?(?: (\d{4}))?$/u.exec(
+  const monthFirst = /^([\p{L}\p{M}\p{N}.]+) (\d{1,2})\.?(?: (\d{4}))?$/u.exec(
     withoutWeekday,
   );
   if (monthFirst?.[1]) {
@@ -238,7 +250,7 @@ function absoluteParts(text: string, meta: Formats) {
     }
   }
 
-  const dayFirst = /^(\d{1,2})\.? ([\p{L}\p{N}.]+)(?: (\d{4}))?$/u.exec(
+  const dayFirst = /^(\d{1,2})\.? ([\p{L}\p{M}\p{N}.]+)(?: (\d{4}))?$/u.exec(
     withoutWeekday,
   );
   if (dayFirst?.[2]) {
