@@ -236,8 +236,6 @@ export const templateItems: readonly {
       widget("waiting", "M"),
       widget("goals", "M"),
       widget("agents", "M"),
-      widget("changes", "S"),
-      widget("week", "S"),
       widget("results", "S"),
     ],
   },

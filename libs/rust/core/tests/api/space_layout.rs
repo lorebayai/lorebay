@@ -13,13 +13,11 @@ use super::helpers::{
 use super::isolation::other_tenant;
 
 const AT: (&str, &str) = ("team", SPACE);
-const BALANCED: [(&str, &str); 6] = [
+const BALANCED: [(&str, &str); 4] = [
     ("goals", "m"),
-    ("deadlines", "s"),
     ("waiting_on_people", "m"),
-    ("since_you_looked", "s"),
     ("at_work_now", "m"),
-    ("feed", "s"),
+    ("latest_results", "s"),
 ];
 
 async fn databases(run: impl AsyncFn(&Fixture)) {

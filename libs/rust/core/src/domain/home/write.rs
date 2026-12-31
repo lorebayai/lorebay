@@ -16,7 +16,7 @@ use uuid::Uuid;
 use super::read::{home_answer, pin_rows, widget_rows};
 use super::save::{new_widget, save};
 use super::target::Targets;
-use super::templates::{BALANCED, FOLLOW_ALONG, HomeTemplate, template};
+use super::templates::{BALANCED, FOLLOW_ALONG, HomeTemplate, TemplateWidget, template};
 use super::{Home, HomeError, HomeFilters, HomePinKind, invalid, kinds, require_home};
 use crate::domain::display_caller::{
     guard_display_scopes, hint_display_account, lock_display_caller,
@@ -147,14 +147,20 @@ pub async fn create_home_layout(
         let row = actor.home(tx).await?;
         return Ok((false, actor.unchanged(write, row.as_ref()).await?));
     }
-    let mut widgets = template_widgets(&actor, id, first);
+    let mut chosen = first.widgets.to_vec();
     if lead {
-        widgets.sort_by_key(|row| row.kind.as_ref() != "since_you_looked");
-        for (place, widget) in (0..).zip(&mut widgets) {
-            widget.place = Set(place);
-        }
+        let changes = chosen
+            .iter()
+            .find(|item| item.kind == "since_you_looked")
+            .copied()
+            .unwrap_or(TemplateWidget {
+                kind: "since_you_looked",
+                size: "s",
+            });
+        chosen.retain(|item| !matches!(item.kind, "since_you_looked" | "waiting_on_you"));
+        chosen.insert(0, changes);
     }
-    insert_widgets(tx, widgets).await?;
+    insert_widgets(tx, template_widgets(&actor, id, &chosen)).await?;
     let row = actor.home(tx).await?;
     Ok((true, actor.saved(write, row.as_ref(), Vec::new()).await?))
 }
@@ -531,9 +537,13 @@ async fn first_visit(
     Ok((chosen, lead))
 }
 
-fn template_widgets(actor: &Actor, home: Uuid, chosen: &HomeTemplate) -> Vec<widget::ActiveModel> {
+fn template_widgets(
+    actor: &Actor,
+    home: Uuid,
+    chosen: &[TemplateWidget],
+) -> Vec<widget::ActiveModel> {
     (0..)
-        .zip(chosen.widgets)
+        .zip(chosen)
         .map(|(place, item)| widget::ActiveModel {
             id: Set(primary_key()),
             tenant_id: Set(actor.tenant),
@@ -591,7 +601,7 @@ async fn apply(
     chosen: &HomeTemplate,
 ) -> Result<Home, HomeError> {
     delete_widgets(write.transaction(), &row).await?;
-    let widgets = template_widgets(actor, row.id, chosen);
+    let widgets = template_widgets(actor, row.id, chosen.widgets);
     insert_widgets(write.transaction(), widgets).await?;
     let row = bump(write, row, Some(chosen.key)).await?;
     actor.saved(write, Some(&row), Vec::new()).await

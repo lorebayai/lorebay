@@ -313,11 +313,11 @@ export function startLayout(state: string) {
       ),
     ];
   } else if (state === "resize") {
-    items = items.map((item) =>
+    items = [...items, widget("week", "S")].map((item) =>
       item.kind === "week" ? { ...item, space: "crew", scope: ["crew"] } : item,
     );
   } else if (state === "limited") {
-    items = items.map((item) =>
+    items = [...items, widget("changes", "S")].map((item) =>
       item.kind === "goals"
         ? { ...item, scope: ["ops"] }
         : item.kind === "changes"
@@ -362,7 +362,7 @@ export function sampleHomeData(state: keyof typeof states) {
     state === "knowledge-batches" || state === "knowledge-batches-resolved";
   const layout = startLayout(state);
   if (state === "changes-by-goal") {
-    layout.items = layout.items.flatMap((item) =>
+    layout.items = [...layout.items, widget("changes", "S")].flatMap((item) =>
       item.kind === "changes"
         ? [
             item,

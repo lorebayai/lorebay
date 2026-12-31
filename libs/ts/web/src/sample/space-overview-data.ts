@@ -110,11 +110,9 @@ export const templates = [
     job: "For a space with any purpose",
     items: [
       widget("goals", "M"),
-      widget("deadlines", "S"),
       widget("waiting", "M"),
-      widget("changes", "S"),
       widget("agents", "M"),
-      widget("feed", "S"),
+      widget("results", "S"),
     ],
   },
   {
