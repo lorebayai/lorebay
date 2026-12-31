@@ -1,7 +1,7 @@
 {
   "number": 2,
   "name": "Claim another party's planned task",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner claims and finishes the work",
     "other_person": "Codex home acting for the other person plans the work"

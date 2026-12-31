@@ -1,7 +1,7 @@
 {
   "number": 21,
   "name": "Ask for a new join code and leave the no to the person",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },

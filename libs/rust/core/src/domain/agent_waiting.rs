@@ -344,7 +344,7 @@ pub(super) fn generic_request_notice(address: &str, status: PersonRequestStatus)
     format!("{prefix} · open in Lorebay: {address}")
 }
 
-pub(super) fn generic_suggestion_notice(address: &str, waiting: bool) -> String {
+pub(in crate::domain) fn generic_suggestion_notice(address: &str, waiting: bool) -> String {
     let prefix = if waiting {
         "A suggestion is waiting"
     } else {

@@ -24,7 +24,7 @@ use super::request_relays::{RelayAct, RelayTarget, relay_gate};
 use super::short_links::{LinkKind, reserve_link_token, short_link};
 use super::space_access::{READ_ROLES, SpaceAccessError, SpaceRole, check_space};
 use super::spaces::space_address;
-use super::stored::{require_stored_id, stored_id, stored_time};
+use super::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use super::suggestion_anchors::{
     anchor_records, anchor_records_for_goal, anchor_records_for_goals, anchor_records_for_tasks,
     checkpoint_label, decision_label, selected_anchors, visible_anchors,
@@ -264,6 +264,45 @@ impl SuggestionError {
                 at = Value::Text(retry_at.0.to_rfc3339())
             ),
             Self::Unsupported => message!(messages, "core-suggestions-unsupported"),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct OutlineSuggestion {
+    pub id: Uuid,
+    pub sent_at: i64,
+    pub picked_up_at: Option<i64>,
+    pub recipient_agent_id: Option<Uuid>,
+    pub waiting: bool,
+    pub item: RequestRead<Suggestion>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SuggestionOwnerRef<'a> {
+    Goal(&'a space_goal::Model),
+    Task(&'a space_task::Model),
+}
+
+impl SuggestionOwnerRef<'_> {
+    fn space_id(self) -> Uuid {
+        match self {
+            Self::Task(task) => task.space_id,
+            Self::Goal(goal) => goal.space_id,
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::Task(task) => format_key(KeyKind::Task, task.number),
+            Self::Goal(goal) => format_key(KeyKind::Goal, goal.number),
+        }
+    }
+
+    fn segment(self) -> &'static str {
+        match self {
+            Self::Task(_) => "tasks",
+            Self::Goal(_) => "goals",
         }
     }
 }
@@ -674,18 +713,15 @@ enum SuggestionOwner {
 }
 
 impl SuggestionOwner {
-    fn space_id(&self) -> Uuid {
+    fn as_ref(&self) -> SuggestionOwnerRef<'_> {
         match self {
-            Self::Task(task) => task.space_id,
-            Self::Goal(goal) => goal.space_id,
+            Self::Goal(goal) => SuggestionOwnerRef::Goal(goal),
+            Self::Task(task) => SuggestionOwnerRef::Task(task),
         }
     }
 
     fn key(&self) -> String {
-        match self {
-            Self::Task(task) => format_key(KeyKind::Task, task.number),
-            Self::Goal(goal) => format_key(KeyKind::Goal, goal.number),
-        }
+        self.as_ref().key()
     }
 }
 
@@ -1476,35 +1512,16 @@ async fn present_suggestion(
     row: suggestion::Model,
 ) -> Result<RequestRead<Suggestion>, SuggestionError> {
     if is_shared_channel(state, tx, caller).await? {
-        let open_target = match owner {
-            SuggestionOwner::Task(task) => matches!(task.state.as_str(), "working" | "waiting"),
-            SuggestionOwner::Goal(goal) => {
-                goal.state == "active"
-                    && match row.recipient_pursuit_id {
-                        Some(id) => GoalPursuitRepository::builder()
-                            .connection(tx)
-                            .build()
-                            .by_ids(&[id])
-                            .await?
-                            .into_iter()
-                            .next()
-                            .is_some_and(|pursuit| pursuit.ended_at.is_none()),
-                        None => false,
-                    }
-            }
+        let pursuits = match owner {
+            SuggestionOwner::Goal(_) => load_suggestion_pursuits(tx, from_ref(&row)).await?,
+            SuggestionOwner::Task(_) => HashMap::new(),
         };
-        let waiting = open_target
-            && row.withdrawn_at.is_none()
-            && row.addressed_at.is_none()
-            && row.declined_at.is_none();
-        let segment = match owner {
-            SuggestionOwner::Task(_) => "tasks",
-            SuggestionOwner::Goal(_) => "goals",
-        };
+        let waiting = is_waiting_suggestion(owner.as_ref(), &row, &pursuits);
+        let owner_ref = owner.as_ref();
         let address = shared_suggestion_address(
             (state, tx),
             caller,
-            (owner.space_id(), segment, &owner.key()),
+            (owner_ref.space_id(), owner_ref.segment(), &owner_ref.key()),
         )
         .await?;
         return Ok(RequestRead::Waiting {
@@ -1716,6 +1733,93 @@ async fn save_anchors(
         .await
 }
 
+pub(super) async fn outline_suggestions(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    owner: SuggestionOwnerRef<'_>,
+    rows: Vec<suggestion::Model>,
+) -> Result<Vec<OutlineSuggestion>, TaskError> {
+    if !state.settings().released.contains(SUGGESTIONS_SURFACE) || rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let pursuits = match owner {
+        SuggestionOwnerRef::Goal(_) => load_suggestion_pursuits(tx, &rows).await?,
+        SuggestionOwnerRef::Task(_) => HashMap::new(),
+    };
+    let meta: Vec<OutlineSuggestionMeta> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.id,
+                wire_time(row.sent_at),
+                row.picked_up_at.map(wire_time),
+                row.recipient_agent_id,
+                is_waiting_suggestion(owner, row, &pursuits),
+            )
+        })
+        .collect();
+    if is_shared_channel(state, tx, caller).await? {
+        return shared_outline_suggestions((state, tx), caller, owner, meta).await;
+    }
+    let hydrated = match owner {
+        SuggestionOwnerRef::Task(task) => {
+            hydrate_suggestions(state, tx, (from_ref(&task), &[]), rows).await?
+        }
+        SuggestionOwnerRef::Goal(goal) => {
+            hydrate_suggestions(state, tx, (&[], from_ref(&goal)), rows).await?
+        }
+    };
+    let mut by_id: HashMap<Uuid, Suggestion> = hydrated
+        .into_iter()
+        .filter_map(|item| stored_id(&item.id).map(|id| (id, item)))
+        .collect();
+    Ok(meta
+        .into_iter()
+        .filter_map(|(id, sent_at, picked_up_at, recipient_agent_id, waiting)| {
+            by_id.remove(&id).map(|item| OutlineSuggestion {
+                id,
+                sent_at,
+                picked_up_at,
+                recipient_agent_id,
+                waiting,
+                item: RequestRead::Full(item),
+            })
+        })
+        .collect())
+}
+
+type OutlineSuggestionMeta = (Uuid, i64, Option<i64>, Option<Uuid>, bool);
+
+async fn shared_outline_suggestions(
+    (state, tx): (&LibraryState, &DatabaseTransaction),
+    caller: &Caller,
+    owner: SuggestionOwnerRef<'_>,
+    meta: Vec<OutlineSuggestionMeta>,
+) -> Result<Vec<OutlineSuggestion>, TaskError> {
+    let address = shared_suggestion_address(
+        (state, tx),
+        caller,
+        (owner.space_id(), owner.segment(), &owner.key()),
+    )
+    .await?;
+    Ok(meta
+        .into_iter()
+        .map(
+            |(id, sent_at, picked_up_at, recipient_agent_id, waiting)| OutlineSuggestion {
+                id,
+                sent_at,
+                picked_up_at,
+                recipient_agent_id,
+                waiting,
+                item: RequestRead::Waiting {
+                    say: generic_suggestion_notice(&address, waiting),
+                    address: address.clone(),
+                },
+            },
+        )
+        .collect())
+}
+
 pub(super) async fn suggestions_for_task(
     state: &LibraryState,
     tx: &impl ConnectionTrait,
@@ -1771,24 +1875,7 @@ async fn shared_goal_suggestion_reads(
     (goal, space_slug): (&space_goal::Model, &str),
     rows: Vec<suggestion::Model>,
 ) -> Result<Vec<RequestRead<Suggestion>>, GoalError> {
-    let pursuit_ids: Vec<Uuid> = rows
-        .iter()
-        .filter_map(|row| row.recipient_pursuit_id)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let pursuits: HashMap<Uuid, space_goal_pursuit::Model> = if pursuit_ids.is_empty() {
-        HashMap::new()
-    } else {
-        GoalPursuitRepository::builder()
-            .connection(tx)
-            .build()
-            .by_ids(&pursuit_ids)
-            .await?
-            .into_iter()
-            .map(|p| (p.id, p))
-            .collect()
-    };
+    let pursuits = load_suggestion_pursuits(tx, &rows).await?;
     let address = suggestion_address_for_slug(
         (state, tx),
         caller,
@@ -1799,21 +1886,33 @@ async fn shared_goal_suggestion_reads(
     Ok(rows
         .into_iter()
         .map(|row| {
-            let open_pursuit = goal.state == "active"
-                && row
-                    .recipient_pursuit_id
-                    .and_then(|id| pursuits.get(&id))
-                    .is_some_and(|p| p.ended_at.is_none());
-            let waiting = open_pursuit
-                && row.withdrawn_at.is_none()
-                && row.addressed_at.is_none()
-                && row.declined_at.is_none();
+            let waiting = is_waiting_suggestion(SuggestionOwnerRef::Goal(goal), &row, &pursuits);
             RequestRead::Waiting {
                 say: generic_suggestion_notice(&address, waiting),
                 address: address.clone(),
             }
         })
         .collect())
+}
+
+fn is_waiting_suggestion(
+    owner: SuggestionOwnerRef<'_>,
+    row: &suggestion::Model,
+    pursuits: &HashMap<Uuid, space_goal_pursuit::Model>,
+) -> bool {
+    if row.withdrawn_at.is_some() || row.addressed_at.is_some() || row.declined_at.is_some() {
+        return false;
+    }
+    match owner {
+        SuggestionOwnerRef::Task(task) => matches!(task.state.as_str(), "working" | "waiting"),
+        SuggestionOwnerRef::Goal(goal) => {
+            goal.state == "active"
+                && row
+                    .recipient_pursuit_id
+                    .and_then(|id| pursuits.get(&id))
+                    .is_some_and(|pursuit| pursuit.ended_at.is_none())
+        }
+    }
 }
 
 pub(super) async fn hydrate_suggestions(
@@ -1963,12 +2062,6 @@ fn suggestion_owner_ref<'a>(
     } else {
         None
     }
-}
-
-#[derive(Clone, Copy)]
-enum SuggestionOwnerRef<'a> {
-    Goal(&'a space_goal::Model),
-    Task(&'a space_task::Model),
 }
 
 async fn load_suggestion_pursuits(

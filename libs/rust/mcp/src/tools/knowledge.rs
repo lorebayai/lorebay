@@ -734,6 +734,7 @@ async fn decided(
                 request,
                 removed: Vec::new(),
                 erasure_entry_id: None,
+                yielded: None,
             }
         }
     };

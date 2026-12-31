@@ -618,6 +618,12 @@ impl From<SpaceMemberError> for ApiProblem {
                 ))]);
                 problem.into()
             }
+            SpaceMemberError::GoalOfferNotAllowed(detail) => {
+                lorebay_core::GoalError::OfferNotAllowed(detail).into()
+            }
+            SpaceMemberError::GoalStateInvalid(detail) => {
+                lorebay_core::GoalError::StateInvalid(detail).into()
+            }
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, detail),
             SpaceMemberError::NotFound => Self::not_found(),
             SpaceMemberError::RemovedByLead { .. } => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),

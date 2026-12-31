@@ -4,16 +4,19 @@ The File view screen's text wireframes, one state per heading. [Files screens](.
 
 ## File view
 
-One bar sits above the file: the path back ("Files"), the title, comments and
-versions counts, the overflow menu (previous/next file, pin, versions, details,
-copy link, and management actions), "Download", and a filled "Review" button
-only when the file waits on the reader. From 1000px wide the facts and "What it
-backs" sit in a 304px side column with "Versions" closed beneath them; narrower
-widths and phones close both "Versions" and "Details" under the preview. A
-closed "Versions" row shows "To review" when a version is waiting on review.
-Stored images render in flow at full width up to the viewport height, and text
-files sit in an 800px centered sheet at 16px on the tray. Arrow Up and Arrow
-Down still step between sibling files.
+One bar sits above the full-width tray. It has the path back ("Files"), the
+28px title, comments and version counts, the menu, "Download", and a filled
+"Review" when the file waits on the reader. Versions and Details open on
+request in a 400px overlay on desktop and a full screen on phone. Versions
+show a date, face or agent mark, and "Now" on the latest live copy. On a
+phone, choose an older version to reach "Use this version again" in its menu.
+Details carry
+the selected version's number, provenance, verdict, scan and work state,
+and the original description when corrected. Embedded files use disclosures
+within their existing panel.
+
+Stored images render as large as fit. Text files sit in an 800px centered
+sheet at 16px. Arrow Up and Arrow Down step between sibling files.
 
 An older version's banner names the newer version and links to it. The link
 is a 44px target on a phone.
@@ -26,6 +29,10 @@ Stories in Storybook
 - Older file version on a phone
 - Read-only space
 - Pin a physical file version
+- One version
+- Long file name
+- Versions panel
+- Details panel
 
 ## Hidden text in a file
 
@@ -55,7 +62,10 @@ The sheet shows the file kind, its size when known, the filename and a sunken
 no-preview message. Storage and secret-check facts appear in rows when
 recorded. See details holds the file's versions and context. Download fills
 the sheet's width. On a phone, the bar holds the filename and the dock keeps
-the main action above the tabs, with See details opening its own page.
+"Share or save" above the tabs when the browser supports sharing the file,
+with "Download" available otherwise. When review waits, "Review" uses the
+dock and the file transfer action moves to More. See details opens its own
+page.
 
 ## A file Lorebay doesn't scan
 
@@ -68,7 +78,14 @@ Stories in Storybook
 
 ## Compare two versions
 
-Choose two versions to compare their text or images. The version list retains each copy’s provenance.
+The 280px Versions column stands beside the comparison on desktop.
+"Compare with" reveals the pair selectors. When the comparison ends at an
+older copy, its row is marked "To version". The selectors are already visible
+on narrow screens. Markdown shows whole paragraphs with struck-through
+removals and bold, underlined additions. Source is available when the
+versions can be rendered as Markdown. Matching pictures use a before/after
+slider and pictures of different sizes are side by side. Readers can use an
+older copy again with "Use this version again".
 
 Stories in Storybook
 
@@ -79,9 +96,9 @@ Stories in Storybook
 ## Phone, a file
 
 A single phone header shows the back arrow, the serif title, and the overflow
-menu (comments first, then pin, navigation, and actions). The bottom dock
-holds "Review" when waiting on the reader, else "Download". When "Review" is
-the bottom button and a preview exists, "Download" is in the overflow menu.
+menu with Comments first. The bottom dock holds "Review" when waiting on the
+reader, otherwise "Share or save" if supported for the file or "Download".
+When "Review" fills the dock, the file action is in the menu.
 
 Stories in Storybook
 

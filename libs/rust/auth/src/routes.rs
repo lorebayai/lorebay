@@ -285,7 +285,7 @@ mod email_changes;
 mod openapi;
 pub(crate) mod people;
 mod person_sign_in;
-mod personal_tokens;
+pub(crate) mod personal_tokens;
 mod recovery_links;
 mod server_accounts;
 pub(crate) mod sessions;

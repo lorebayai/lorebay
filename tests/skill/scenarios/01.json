@@ -1,7 +1,7 @@
 {
   "number": 1,
   "name": "Plan a child by chat and pick it up",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
