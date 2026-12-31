@@ -54,6 +54,7 @@ import {
 import { flushSync } from "react-dom";
 import { useWebSettings } from "../../../../shell/web-settings";
 import {
+  attachmentKey,
   cleanPaste,
   customFolderPathSegments,
   draftChanges,
@@ -685,7 +686,7 @@ export function EntryEditor({
   const files: (Omit<EntryAttachment, "control"> & {
     remove: Partial<Draft>;
   })[] = savedFiles.map((file) => ({
-    id: file.href,
+    id: attachmentKey(file),
     name: file.name,
     by: file.by,
     date: file.date,
@@ -737,6 +738,7 @@ export function EntryEditor({
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
+              setOptionsOpen(false);
               update({ ...draft, attachmentFile: file });
             }}
           />

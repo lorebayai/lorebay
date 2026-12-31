@@ -70,6 +70,7 @@ import {
   type KnowledgeFolderOption,
 } from "../library/model";
 import {
+  attachmentKey,
   draftChanges,
   hasDraftChanges,
   ruleImpact,
@@ -1686,12 +1687,15 @@ export function EntryConfirmation({
       )}
       {base.attachments
         ?.filter(
-          ({ href }) => !target.attachments?.some((kept) => kept.href === href),
+          (file) =>
+            !target.attachments?.some(
+              (kept) => attachmentKey(kept) === attachmentKey(file),
+            ),
         )
-        .map(({ name, href }) => (
-          <p key={href}>
+        .map((file) => (
+          <p key={attachmentKey(file)}>
             {t.rich("web.library.confirm.removes", {
-              name,
+              name: file.name,
               file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
             })}
           </p>

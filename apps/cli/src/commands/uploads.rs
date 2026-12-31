@@ -12,7 +12,7 @@ use crate::args::OutputMode;
 use crate::constants::CLI_USAGE;
 use crate::error::{Failure, Result};
 
-/// Maximum inline upload size (1 MiB). TODO(#706): add CLI multipart upload for larger files.
+/// Maximum inline upload size (1 MiB). TODO(#2982): upload larger files in parts.
 pub(super) const INLINE_LIMIT: u64 = 1_048_576;
 
 #[derive(Clone, Debug, TypedBuilder)]

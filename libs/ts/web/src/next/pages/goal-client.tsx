@@ -106,6 +106,7 @@ export function GoalClient({
   }
   const checks = projectGoalChecks(t, goal, clock.locale, clock.timeZone, {
     namespace: scene.namespace,
+    webBase,
     canCheck: canWrite,
     reader,
   });

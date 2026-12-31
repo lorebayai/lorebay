@@ -16,6 +16,7 @@ import type { ReactNode } from "react";
 import type { GoalText } from "../../api/decision-review";
 import type { GoalRead, GoalReadCheck, GoalReadWaiting } from "../../api/goals";
 import { routePath } from "../../routes";
+import { basedRouteHref } from "../../shell/route-navigation";
 import type { DetailsTabProps } from "../../views/spaces/goals/goal-page/details-tab";
 import type {
   GoalCheck,
@@ -298,22 +299,25 @@ function checkState(
 
 type FindingEvidence = GoalReadCheck["findings"][number]["evidence"];
 
+type FileSpace = { namespace: string; space: string; webBase: string };
+
 /** A finding's file while it can be opened, at its short link or its page. */
-function findingFile(
-  evidence: FindingEvidence | undefined,
-  space: { namespace: string; space: string },
-) {
+function findingFile(evidence: FindingEvidence | undefined, space: FileSpace) {
   const file = evidence?.file;
   if (!file || file.removed) return undefined;
-  return {
-    href: file.short_link ?? routePath("file", { ...space, path: file.id }),
-    label: file.name,
-  };
+  const href =
+    file.short_link ??
+    basedRouteHref(space.webBase, "file", {
+      namespace: space.namespace,
+      space: space.space,
+      path: file.id,
+    });
+  return href ? { href, label: file.name } : undefined;
 }
 
 function historyNode(
   f: GoalReadCheck["findings"][number],
-  space: { namespace: string; space: string },
+  space: FileSpace,
 ): ReactNode {
   const ev = f.evidence;
   const file = findingFile(ev, space);
@@ -344,10 +348,19 @@ export function projectGoalChecks(
   goal: GoalRead,
   locale: string,
   timeZone: string,
-  access: { namespace: string; canCheck?: boolean; reader?: string },
+  access: {
+    namespace: string;
+    webBase: string;
+    canCheck?: boolean;
+    reader?: string;
+  },
 ): GoalCheck[] {
   const fmt = formats(locale, timeZone);
-  const space = { namespace: access.namespace, space: goal.space.slug };
+  const space = {
+    namespace: access.namespace,
+    space: goal.space.slug,
+    webBase: access.webBase,
+  };
   return goal.checks.map((check) => {
     const setter = check.findings.find((f) => f.id === check.state_finding);
     const others = check.findings.filter((f) => f !== setter);

@@ -157,11 +157,20 @@ export type EntryParts = {
   attachments?: Entry["attachments"];
 };
 
+// Pages and actions build a file's address from slugs or from ids, so only its id names it.
+export function attachmentKey({
+  id,
+  href,
+}: NonNullable<Entry["attachments"]>[number]) {
+  return id ?? href;
+}
+
 /** The newer version's files, without those the draft removed. */
 function keptFiles(draft: Draft, base: Draft, latest: Entry["attachments"]) {
-  const removed = new Set(base.attachments?.map(({ href }) => href));
-  for (const { href } of draft.attachments ?? []) removed.delete(href);
-  return latest?.filter(({ href }) => !removed.has(href));
+  const removed = new Set(base.attachments?.map(attachmentKey));
+  for (const file of draft.attachments ?? [])
+    removed.delete(attachmentKey(file));
+  return latest?.filter((file) => !removed.has(attachmentKey(file)));
 }
 
 /** A draft changed while its save was on the way, moved onto the files that save left. */
@@ -170,8 +179,9 @@ export function ontoSavedFiles(
   sent: Draft,
   saved: Entry["attachments"],
 ): Draft {
+  const kept = new Set(draft.attachments?.map(attachmentKey));
   const removed = sent.attachments?.some(
-    ({ href }) => !draft.attachments?.some((kept) => kept.href === href),
+    (file) => !kept.has(attachmentKey(file)),
   );
   return {
     ...draft,

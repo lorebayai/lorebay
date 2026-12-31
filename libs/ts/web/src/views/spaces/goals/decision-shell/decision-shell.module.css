@@ -181,7 +181,7 @@
   overflow: visible;
   padding: 0;
 }
-.dialog[data-phone][data-presentation="dialog"] {
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) {
   --edge-top: max(var(--space-md), env(safe-area-inset-top));
   --edge-end: max(var(--space-md), env(safe-area-inset-right));
 
@@ -195,20 +195,20 @@
   translate: none;
   border-radius: 0;
 }
-.dialog[data-phone][data-presentation="dialog"] .header,
-.dialog[data-phone][data-presentation="dialog"] .body,
-.dialog[data-phone][data-presentation="dialog"] .footer {
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .header,
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .body,
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .footer {
   padding-inline-start: max(var(--space-md), env(safe-area-inset-left));
   padding-inline-end: var(--edge-end);
 }
-.dialog[data-phone][data-presentation="dialog"] .header {
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .header {
   padding-block: calc(var(--edge-top) + var(--space-lg) - var(--space-md))
     var(--space-sm);
   padding-inline-end: calc(
     var(--edge-end) + var(--space-3xl) - var(--space-md)
   );
 }
-.dialog[data-phone][data-presentation="dialog"] .footer {
+.dialog[data-phone][data-presentation="dialog"]:not([data-answer]) .footer {
   padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
 }
 .dialog[data-phone] .close {
@@ -216,10 +216,20 @@
   inset-inline-end: var(--edge-end);
 }
 /* A dialog keeps its presentation while open, so it can turn phone-sized. */
+.dialog[data-answer][data-phone][data-presentation="dialog"] {
+  inline-size: 100%;
+  max-inline-size: none;
+  border-inline: 0;
+  border-block-end: 0;
+  inset: auto 0 0;
+  margin: 0;
+  translate: none;
+  border-radius: var(--phone-sheet-rounded) var(--phone-sheet-rounded) 0 0;
+}
 .dialog[data-answer]:not([data-phone])[data-presentation="dialog"] {
   inline-size: min(var(--confirm-dialog-width), calc(100vw - var(--space-2xl)));
 }
-.dialog[data-answer][data-presentation="sheet"] {
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) {
   display: flex;
   flex-direction: column;
   max-block-size: calc(
@@ -230,23 +240,23 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.dialog[data-answer][data-presentation="sheet"] .header,
-.dialog[data-answer][data-presentation="sheet"] .body,
-.dialog[data-answer][data-presentation="sheet"] .footer {
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .header,
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .body,
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .footer {
   padding-inline: max(var(--space-md), env(safe-area-inset-left))
     max(var(--space-md), env(safe-area-inset-right));
 }
-.dialog[data-answer][data-presentation="sheet"] .close {
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .close {
   display: none;
 }
-.dialog[data-answer][data-presentation="sheet"] .header {
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .header {
   padding-block: var(--space-md) var(--space-sm);
 }
-.dialog[data-answer][data-presentation="sheet"] .body {
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .body {
   flex: 0 1 auto;
   min-block-size: 0;
 }
-.dialog[data-answer][data-presentation="sheet"] .footer {
+.dialog[data-answer]:is([data-presentation="sheet"], [data-phone]) .footer {
   padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }
 .fields {
