@@ -71,6 +71,7 @@
 .identity + .items,
 .indent {
   padding-inline-start: var(--summary-indent, 0px);
+  color: var(--color-on-surface);
 }
 
 .agentRow {
