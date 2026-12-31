@@ -1418,12 +1418,16 @@ function OverviewStory({
           linkSession.homeLayout?.items.some(
             ({ id }) => id === `${spaceId}-${homeKind}`,
           ),
-        addToHome: homeKind
-          ? () => {
-              addSpaceWidgetToHome(linkSession, homeKind, spaceId);
-              setReceipt(title + " added to my Home");
-            }
-          : undefined,
+        addToHome:
+          homeKind &&
+          !linkSession.homeLayout?.items.some(
+            ({ id }) => id === `${spaceId}-${homeKind}`,
+          )
+            ? () => {
+                addSpaceWidgetToHome(linkSession, homeKind, spaceId);
+                setReceipt(title + " added to my Home");
+              }
+            : undefined,
       };
       return [kind, item];
     }),

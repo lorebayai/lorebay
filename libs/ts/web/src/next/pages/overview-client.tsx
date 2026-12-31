@@ -130,6 +130,7 @@ export type OverviewClientProps = {
   /** The reader's person in this namespace. */
   viewer: { id: string; name: string };
   layout: SpaceLayoutAnswer;
+  initialAddedToHome?: readonly string[];
   headline?: string;
   /** The reader's calendar day, as YYYY-MM-DD. */
   today: string;
@@ -328,7 +329,7 @@ export function OverviewClient(props: OverviewClientProps) {
   const [panel, setPanel] = useState<Panel>();
   const [receipt, setReceipt] = useState<string>();
   const [addedToHome, setAddedToHome] = useState<ReadonlySet<string>>(
-    () => new Set(),
+    () => new Set(props.initialAddedToHome),
   );
   const [addingToHome, setAddingToHome] = useState<ReadonlySet<string>>(
     () => new Set(),
