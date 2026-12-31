@@ -92,14 +92,18 @@ pub async fn read_goal_changes_in(
     };
     let filters = FeedFilters::default();
     let mut spaces = access.spaces(&filters, OPERATION, None).await?;
-    if let Some(mutes) = ActiveMutes::load(tx, caller, tenant, true)
+    let mutes = ActiveMutes::load(tx, caller, tenant, true)
         .await?
-        .map(Arc::new)
-    {
+        .map(Arc::new);
+    if let Some(mutes) = mutes.as_ref() {
         for space in &mut spaces {
             space.mutes = Some(mutes.clone());
         }
     }
+    let muted_agents: Vec<Uuid> = mutes
+        .as_ref()
+        .map(|mutes| mutes.agents.iter().copied().collect())
+        .unwrap_or_default();
     let mut by_space = Vec::new();
     // Request visibility depends on each space's request policy, as in the Feed.
     for space in spaces {
@@ -114,7 +118,7 @@ pub async fn read_goal_changes_in(
         .iter()
         .map(|(space, rows)| (space.identity.id, changes(rows, &allowed, &allowed_goals)))
         .collect::<HashMap<_, _>>();
-    let mut goals = goal_rows(&access, &changes, (limit, window.end)).await?;
+    let mut goals = goal_rows(&access, &changes, (limit, window.end), &muted_agents).await?;
     let mut result = Vec::new();
     for (space, _) in by_space {
         let changes = &changes[&space.identity.id];
@@ -282,6 +286,7 @@ async fn goal_rows(
     access: &FeedAccess<'_>,
     changes: &HashMap<Uuid, Changes>,
     (limit, end): (usize, DateTime<Utc>),
+    muted_agents: &[Uuid],
 ) -> anyhow::Result<HashMap<Uuid, Vec<GoalDigestRow>>> {
     let ids = changes
         .values()
@@ -308,7 +313,7 @@ async fn goal_rows(
         *count <= limit
     });
     let ids = goals.iter().map(|goal| goal.id).collect::<Vec<_>>();
-    let mut updates = latest_updates(access, &goals, &ids, end).await?;
+    let mut updates = latest_updates(access, &goals, &ids, end, muted_agents).await?;
     let totals = GoalSpendReportRepository::builder()
         .connection(access.tx)
         .build()
@@ -344,11 +349,12 @@ async fn latest_updates(
     goals: &[space_goal::Model],
     ids: &[Uuid],
     end: DateTime<Utc>,
+    muted_agents: &[Uuid],
 ) -> anyhow::Result<HashMap<Uuid, GoalDigestUpdate>> {
     let updates = GoalUpdateRepository::builder()
         .connection(access.tx)
         .build()
-        .latest_before(ids, end)
+        .latest_before(ids, end, muted_agents)
         .await?;
     let spaces = goals
         .iter()

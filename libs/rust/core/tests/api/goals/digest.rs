@@ -16,7 +16,7 @@ use lorebay_jobs::{
 };
 use lorebay_types::{Clock, Parts, SystemClock};
 
-use super::pursuit::{at, pursue};
+use super::pursuit::{at, pursue, release};
 use super::tasks::start;
 use super::{databases, input, member};
 use crate::catch_up::Hints;
@@ -251,6 +251,11 @@ struct SeededMutedDigest {
 
 async fn seed_muted_digest(f: &Fixture) -> SeededMutedDigest {
     f.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now() - Duration::from_secs(60)));
+    let state = f.state_with(Gates {
+        clock: Some(clock.clone()),
+        ..Gates::default()
+    });
     let muted_agent = f.agent_named(&f.person, "muted-agent").await;
     let active_agent = f.agent_named(&f.person, "active-agent").await;
     let muted_goal = super::set(f, &f.person, SPACE, input()).await.unwrap();
@@ -261,11 +266,23 @@ async fn seed_muted_digest(f: &Fixture) -> SeededMutedDigest {
             title: Some(title.into()),
             ..GoalChanges::default()
         };
-        f.state
+        state
             .run_write(async |w| change_goal(w, &f.person, SPACE, &goal.key, changes).await)
             .await
             .unwrap();
     }
+    pursue(&state, &active_agent, &active_goal.key)
+        .await
+        .unwrap();
+    update_headline(&state, &active_agent, &active_goal.key, "Unmuted update").await;
+    clock.advance(10);
+    release(&state, &f.person, &active_goal.key, "hand off")
+        .await
+        .unwrap();
+    pursue(&state, &muted_agent, &active_goal.key)
+        .await
+        .unwrap();
+    update_headline(&state, &muted_agent, &active_goal.key, "Muted agent update").await;
     let _ = finish_digest_task(f, &muted_agent, "Muted agent task", &active_goal.key).await;
     let active_task =
         finish_digest_task(f, &active_agent, "Active agent task", &muted_goal.key).await;
@@ -291,6 +308,18 @@ async fn seed_muted_digest(f: &Fixture) -> SeededMutedDigest {
         request_id,
         window,
     }
+}
+
+async fn update_headline(state: &LibraryState, caller: &Caller, goal: &str, headline: &str) {
+    let update = NewGoalUpdate {
+        headline: Some(headline.into()),
+        health: Some(GoalHealthValue::OnTrack),
+        ..NewGoalUpdate::default()
+    };
+    state
+        .run_write(async |w| lorebay_core::add_goal_update(w, caller, at(goal), update).await)
+        .await
+        .unwrap();
 }
 
 async fn seed_answered_request(
@@ -368,6 +397,9 @@ async fn assert_muted_digest_and_notices(f: &Fixture, s: &SeededMutedDigest) {
     assert_eq!(spaces[0].goals.len(), 1);
     assert_eq!(spaces[0].goals[0].key, s.active_goal.key);
     assert_eq!(spaces[0].done, 0);
+    let update = spaces[0].goals[0].update.as_ref().unwrap();
+    assert_eq!(update.headline, "Unmuted update");
+    assert_eq!(update.author, "active-agent");
     assert_muted_notification_reads(f, s).await;
 }
 
