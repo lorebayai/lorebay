@@ -116,17 +116,18 @@ export const PluginSuggested: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = within(await page.findByRole("dialog"));
-    await expect(
-      dialog.getByRole("heading", {
-        level: 3,
-        name: "Juno joined Crew launch",
-      }),
-    ).toBeVisible();
-    const copy = await dialog.findByRole("button", {
-      name: "Copy plugin request",
+    await waitFor(async () => {
+      await expect(
+        dialog.getByRole("heading", {
+          level: 3,
+          name: "Juno joined Crew launch",
+        }),
+      ).toBeVisible();
+      await expect(
+        dialog.getByRole("button", { name: "Copy plugin request" }),
+      ).toBeVisible();
+      await expect(dialog.getByRole("button", { name: "Done" })).toBeVisible();
     });
-    await expect(copy).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Done" })).toBeVisible();
   },
 };
 
