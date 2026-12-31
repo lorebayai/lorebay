@@ -90,7 +90,8 @@ test("core/spaces/knowledge: Publish and find Chinese Knowledge in a new space",
   const response = writer.waitForResponse((response) => {
     const url = new URL(response.url());
     return (
-      url.pathname === "/web/search" && url.searchParams.get("q") === longQuery
+      url.pathname === at(web, "web/search").pathname &&
+      url.searchParams.get("q") === longQuery
     );
   });
   await search.getByRole("combobox").fill(longQuery);
