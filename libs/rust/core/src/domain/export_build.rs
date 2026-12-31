@@ -2227,6 +2227,9 @@ fn task_markdown(entry: &ExportTask, space_files: &SpaceFiles) -> Result<String>
 }
 
 fn write_stepped_in(md: &mut String, stepped_in: &crate::SteppedIn) -> Result<()> {
+    if stepped_in.suggestions.is_empty() && stepped_in.answers.is_empty() {
+        return Ok(());
+    }
     writeln!(md, "{}\n", msg!("export-task-stepped-in"))?;
     for item in &stepped_in.suggestions {
         let crate::RequestRead::Full(item) = item else {

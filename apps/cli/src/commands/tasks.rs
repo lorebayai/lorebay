@@ -1086,6 +1086,9 @@ fn push_stepped_in(body: &Value, fields: &mut Vec<Field>) {
                 .map(stepped_in_answer_line),
         )
         .collect::<Vec<_>>();
+    if lines.is_empty() {
+        return;
+    }
     fields.push(Field::Multiline(
         "Where people stepped in",
         lines.join("\n"),
