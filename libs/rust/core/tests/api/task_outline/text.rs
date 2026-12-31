@@ -7,9 +7,9 @@ use lorebay_core::{
     AddressSuggestionInput, AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask,
     LibraryState, NewCheckpoint, NewKnowledgeEntry, PageArgument, PersonRequestContent,
     PersonRequestSource, PersonRequestTarget, PersonTimeZones, REQUEST_CREATED, REQUEST_RESOLVED,
-    REQUEST_WITHDRAWN, RequestAnswer, SUGGESTIONS_SURFACE, SuggestTaskInput, SuggestionAnchorInput,
-    SuggestionTarget, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TaskChanges, TaskError,
-    TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskResultDraft,
+    REQUEST_WITHDRAWN, RequestAnswer, SUGGESTION_SENT, SUGGESTIONS_SURFACE, SuggestTaskInput,
+    SuggestionAnchorInput, SuggestionTarget, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TaskChanges,
+    TaskError, TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskResultDraft,
     TaskResultInput, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
     add_checkpoint, address_suggestion, answer_request, approve_person_request, ask_question,
     change_task, deliver_ordinary_arrivals, read_person_request_by_proposal_id,
@@ -731,6 +731,7 @@ async fn assert_parted_suggestions(fixture: &Fixture) {
         bodies.push(body);
     }
 
+    wait_kind(fixture, 4, SUGGESTION_SENT.name).await;
     let parts = read_parts_as(&state, &fixture.agent, &task, (None, None)).await;
     assert!(parts.len() >= 2);
     for body in &bodies {
@@ -748,6 +749,7 @@ async fn assert_parted_suggestions(fixture: &Fixture) {
         Vec::new(),
     )
     .await;
+    wait_kind(fixture, 5, SUGGESTION_SENT.name).await;
 
     let err = read_task_outline_text(
         &state,
