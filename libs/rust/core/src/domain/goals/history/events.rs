@@ -978,7 +978,8 @@ fn cached_history_requests(
         .raw_requests
         .iter()
         .filter(|r| {
-            matches!(r.kind.as_str(), "blocked_goal" | "ownership")
+            r.goal_id == Some(cache.goal_id)
+                && matches!(r.kind.as_str(), "blocked_goal" | "ownership")
                 && through.is_none_or(|at| r.created_at <= at)
         })
         .cloned()

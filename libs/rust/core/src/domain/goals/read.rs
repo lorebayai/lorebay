@@ -1774,7 +1774,7 @@ async fn changes_waiting(
     };
     let count = requests
         .iter()
-        .filter(|r| r.kind == "goal_change" && r.status == "pending")
+        .filter(|r| r.goal_id == Some(goal) && r.kind == "goal_change" && r.status == "pending")
         .count();
     Ok((count > 0).then(|| {
         lorebay_messages::message!(

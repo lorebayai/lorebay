@@ -41,6 +41,7 @@ use crate::{
 
 /// Goal-wide rows loaded once per call and shared across goal rendering, plan, bearings, and outline.
 pub(in crate::domain::goals) struct GoalCache {
+    pub goal_id: Uuid,
     pub db_now: DateTime<Utc>,
     pub read_time: DateTime<Utc>,
     pub terms: Vec<space_goal_terms::Model>,
@@ -113,6 +114,7 @@ impl GoalCache {
         let (agent_vendor_marks, queried_vendor_agents, people) =
             Self::load_actor_names(context, goal, (&tables, &work), read_time).await?;
         let mut cache = Self {
+            goal_id: goal.id,
             db_now,
             read_time,
             terms: tables.terms,
@@ -583,7 +585,9 @@ impl GoalCache {
         self.raw_requests
             .iter()
             .filter(|r| {
-                r.kind == "achievement" && matches!(r.status.as_str(), "pending" | "resolved")
+                r.goal_id == Some(self.goal_id)
+                    && r.kind == "achievement"
+                    && matches!(r.status.as_str(), "pending" | "resolved")
             })
             .max_by_key(|r| (r.created_at, r.id))
     }
@@ -599,7 +603,8 @@ impl GoalCache {
             .raw_requests
             .iter()
             .filter(|r| {
-                r.kind == "approval"
+                r.goal_id == Some(self.goal_id)
+                    && r.kind == "approval"
                     && r.gate.is_some()
                     && (r.status == "pending" || held_not_me.contains(&r.id))
             })
@@ -619,7 +624,8 @@ impl GoalCache {
             .raw_requests
             .iter()
             .filter(|r| {
-                r.kind == "approval"
+                r.goal_id == Some(self.goal_id)
+                    && r.kind == "approval"
                     && r.gate.is_some()
                     && r.status == "resolved"
                     && r.resolution_decision.as_deref() == Some("approve_request")
@@ -634,7 +640,10 @@ impl GoalCache {
         let mut rows: Vec<_> = self
             .raw_requests
             .iter()
-            .filter(|r| matches!(r.kind.as_str(), "goal_proposal" | "goal_change"))
+            .filter(|r| {
+                r.goal_id == Some(self.goal_id)
+                    && matches!(r.kind.as_str(), "goal_proposal" | "goal_change")
+            })
             .cloned()
             .collect();
         rows.sort_by_key(|a| Reverse((a.created_at, a.id)));
