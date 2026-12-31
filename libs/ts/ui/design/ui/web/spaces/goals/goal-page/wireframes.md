@@ -52,7 +52,7 @@ Stories in Storybook
 
 ## A goal's page, checks of every kind
 
-What's left shows target, judgment and pass/fail checks. A Target row
+The inline checks list shows target, judgment and pass/fail checks. A Target row
 opens with the reading that sets the state, the newer readings and their
 figure. A judgment row names its decider and gives other findings as
 evidence. A token finding says “release-bot (Sam's token) says it passes”
