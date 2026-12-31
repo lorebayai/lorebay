@@ -2937,13 +2937,21 @@ function KnowledgeRecordStory({
             spaceName={spaceName}
             waiting={waiting}
             changeLink={
-              viewer || contributor || addressedProposal?.group === "agents"
-                ? undefined
-                : {
-                    label: "Review",
+              state === "rule-sent" ||
+              (!viewer && !contributor && addressedProposal?.group === "agents")
+                ? {
+                    label: "See your change",
                     href: "#change",
+                    variant: "quiet" as const,
                     open: openReview,
                   }
+                : viewer || contributor
+                  ? undefined
+                  : {
+                      label: "Review",
+                      href: "#change",
+                      open: openReview,
+                    }
             }
             onHealth={() => {
               setInfo({

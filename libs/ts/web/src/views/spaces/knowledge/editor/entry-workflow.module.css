@@ -323,7 +323,7 @@
   display: none;
 }
 
-.historySideTitle {
+.historyPaper .historySideTitle {
   margin: 0;
   font: var(--type-label-md);
 }

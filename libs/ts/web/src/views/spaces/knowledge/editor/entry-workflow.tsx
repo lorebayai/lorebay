@@ -45,6 +45,7 @@ import { Notice, type NoticeProps } from "@lorebay/ui/notice";
 import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Switch, SwitchThumb } from "@lorebay/ui/switch";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   Agent,
   Dock,
@@ -430,6 +431,9 @@ export function EntryHistory({
             >
               {phone ? renderRowAvatar(item) : <Icon icon={Clock} size="sm" />}
               <span className={css.versionDate}>{item.date}</span>
+              <VisuallyHidden>
+                {t("web.library.history.versionShort", { version: item.n })}
+              </VisuallyHidden>
               {status && <span className={css.versionStatus}>{status}</span>}
               {!phone && (
                 <span className={css.versionActor}>
@@ -575,7 +579,9 @@ export function EntryHistory({
                 <MenuContent>
                   <MenuItem
                     onSelect={() => {
-                      const href = window.location.href;
+                      const url = new URL(window.location.href);
+                      url.searchParams.set("r", String(chosen.n));
+                      const href = url.href;
                       void copyText(href).then(
                         () => {
                           setManualCopy(undefined);
@@ -769,8 +775,7 @@ export function EntryHistory({
                   <p>
                     {t("web.library.history.versionShort", {
                       version: chosen.n,
-                    })}{" "}
-                    · {versionRowWords(t, chosen)} · <span>{chosen.date}</span>
+                    })}
                   </p>
                   {chosenDraft && chosen.kind !== "removed" && prior?.draft && (
                     <label className={css.compareToggleInline}>

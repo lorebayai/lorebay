@@ -240,7 +240,7 @@ export class KnowledgePage {
   async restoreFromHistory(entryName: string, version: number): Promise<void> {
     await this.openHistory(entryName);
     await this.page
-      .getByRole("button", { name: new RegExp(`^v${String(version)}\\b`) })
+      .getByRole("button", { name: new RegExp(`\\bv${String(version)}\\b`) })
       .click();
     await this.page
       .getByRole("button", { name: /^(Use this version again|Restore)$/ })
