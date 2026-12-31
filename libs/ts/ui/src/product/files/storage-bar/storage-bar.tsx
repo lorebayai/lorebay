@@ -29,7 +29,7 @@ export interface StorageBarProps {
 }
 
 export function storageLimitConsequence(t: Translate) {
-  return t("ui.files.storage.limitConsequence");
+  return t("ui.compositions.storage.limitConsequence");
 }
 
 const partOrder = ["current", "versions", "evidence", "other"];
@@ -59,16 +59,18 @@ export function StorageBar({
   const end =
     limitGb === undefined
       ? undefined
-      : t("ui.files.storageBar.end", { limit: formatStorage(locale, limitGb) });
+      : t("ui.compositions.storageBar.end", {
+          limit: formatStorage(locale, limitGb),
+        });
   const context =
     limitGb !== undefined && usedGb > limitGb
-      ? t("ui.files.storageBar.overLimit", {
+      ? t("ui.compositions.storageBar.overLimit", {
           amount: formatStorage(locale, usedGb - limitGb),
         })
       : undefined;
   const reading = empty
-    ? t("ui.files.storageBar.empty")
-    : t("ui.files.storageBar.stored", { usage });
+    ? t("ui.compositions.storageBar.empty")
+    : t("ui.compositions.storageBar.stored", { usage });
   const segments: MeterSegment[] | undefined = parts
     ?.toSorted((a, b) => partOrder.indexOf(a.id) - partOrder.indexOf(b.id))
     .map(({ gb, label }) => ({
@@ -80,7 +82,7 @@ export function StorageBar({
     <span className={styles.reading} data-empty={empty || undefined}>
       {empty
         ? reading
-        : t.rich("ui.files.storageBar.storedRich", {
+        : t.rich("ui.compositions.storageBar.storedRich", {
             usage,
             strong: (chunks) => <strong>{chunks}</strong>,
           })}
@@ -93,7 +95,7 @@ export function StorageBar({
     <div className={cx(styles.root, className)}>
       {measured ? (
         <MeterGauge
-          name={name ?? t("ui.files.storageBar.name")}
+          name={name ?? t("ui.compositions.storageBar.name")}
           value={usedGb}
           max={limitGb ?? (empty ? 1 : usedGb)}
           formatValue={format}
@@ -109,9 +111,9 @@ export function StorageBar({
           segments={segments}
           segmentLabels={partNames}
           keepLabelCase={parts?.some(({ id }) => !partOrder.includes(id))}
-          usedLabel={t("ui.files.storageBar.usedLabel")}
-          restLabel={t("ui.files.storageBar.restLabel")}
-          overLabel={t("ui.files.storageBar.overLabel")}
+          usedLabel={t("ui.compositions.storageBar.usedLabel")}
+          restLabel={t("ui.compositions.storageBar.restLabel")}
+          overLabel={t("ui.compositions.storageBar.overLabel")}
           draft={empty}
           stale={stale}
         />
@@ -123,7 +125,7 @@ export function StorageBar({
       )}
       {updated && (
         <p className={styles.age}>
-          {t("ui.files.storageBar.updated", { updated })}
+          {t("ui.compositions.storageBar.updated", { updated })}
         </p>
       )}
     </div>

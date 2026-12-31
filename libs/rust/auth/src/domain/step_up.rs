@@ -2,6 +2,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use axum::http::Method;
+use chrono::{DateTime, Utc};
 use lorebay_core::{
     CallerError, CreateStepUpInput, FreshAction, FreshAsk, FreshNeed, PersonRequestError,
     SpaceAccessError, StepUp, StepUpTarget, TenantError, check_step_up_target,
@@ -16,7 +17,7 @@ use lorebay_http::{
 use lorebay_messages::{Message, message};
 use lorebay_problem::ErrorCode;
 use lorebay_types::{LimiterKey, Secret, unix_millis};
-use sea_orm::DbErr;
+use sea_orm::{DatabaseTransaction, DbErr};
 use serde_json::json;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -26,12 +27,14 @@ use super::access::AccessError;
 use super::account_change::read_personal_slug;
 use super::account_deletion::refuse_inactive_account;
 use super::caller::VerifiedCaller;
-use super::person_sign_in::{PasswordAge, PasswordAttemptError, check_password_attempt};
-use super::session::{SessionError, require_same_password, retry_at};
+use super::person_sign_in::{
+    PasswordAge, PasswordAttemptError, check_password_attempt, holds_passwords,
+};
+use super::session::{SessionError, require_same_password, retry_at, session_is_live};
 use super::stored::{millis, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::caller::SignedInAccount;
-use crate::fresh_sign_in::{FreshCaller, FreshParts, Freshness, freshness};
+use crate::fresh_sign_in::{FreshCaller, Freshness, freshness};
 use crate::inbound::InboundError;
 use crate::problem::{
     AuthProblem, account_deleted, account_stopped, field_problem, idempotency_problem,
@@ -227,6 +230,7 @@ fn request_problem(error: PersonRequestError) -> AuthProblem {
 struct CheckedPassword {
     id: Uuid,
     age: Option<PasswordAge>,
+    verified_at: DateTime<Utc>,
 }
 
 #[derive(Clone, Copy)]
@@ -234,6 +238,7 @@ enum Proof<'a> {
     FreshSignIn(&'a KeyedWrite),
     LinkSignIn,
     Password(CheckedPassword),
+    Session,
 }
 
 enum StepUpResult {
@@ -269,7 +274,11 @@ pub(crate) async fn create_step_up(
         None => None,
     };
     let proof = match password_check.as_ref() {
-        Some((_, id, age)) => Proof::Password(CheckedPassword { id: *id, age: *age }),
+        Some((_, id, age)) => Proof::Password(CheckedPassword {
+            id: *id,
+            age: *age,
+            verified_at: DateTime::from(state.clock.now()),
+        }),
         None => passwordless_proof(state, account.account_id, keyed.as_ref()).await?,
     };
     let transaction = state.database.begin_write().await?;
@@ -407,12 +416,7 @@ async fn write_step_up_in(
                     .goal_id(input.goal.as_ref().map(|_| request_id))
                     .target(step_up_target(input)?)
                     .build(),
-                async |tx| match proof {
-                    Proof::FreshSignIn(keyed) => {
-                        require_new_sign_in(state, tx, &account, keyed, &input.decision).await
-                    }
-                    Proof::LinkSignIn | Proof::Password(_) => Ok(()),
-                },
+                async |tx| check_proof(state, tx, &account, proof, &input.decision).await,
             )
             .await
         })
@@ -440,34 +444,70 @@ async fn hold_proof(
     account_id: Uuid,
     proof: Proof<'_>,
 ) -> Result<(), StepUpError> {
-    match proof {
-        Proof::FreshSignIn(_) => {
-            AccountRepository::builder()
-                .connection(transaction)
-                .build()
-                .lock_key_share(account_id)
-                .await?;
-        }
-        Proof::LinkSignIn => {}
-        Proof::Password(checked) => {
-            require_same_password(state, transaction, checked.id, checked.age).await?;
-        }
+    if let Proof::Password(checked) = proof
+        && holds_passwords(state)
+    {
+        return require_same_password(state, transaction, checked.id, checked.age)
+            .await
+            .map_err(StepUpError::from);
     }
+    AccountRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_key_share(account_id)
+        .await?;
     Ok(())
 }
 
-async fn require_new_sign_in(
+async fn check_proof(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account: &SignedInAccount,
+    proof: Proof<'_>,
+    decision: &str,
+) -> Result<(), StepUpError> {
+    let caller = FreshCaller::from(account);
+    match proof {
+        Proof::FreshSignIn(keyed) => {
+            require_fresh_sign_in(state, transaction, &caller, keyed, decision).await
+        }
+        Proof::Session => {
+            if caller
+                .browser_session_is_fresh(state.fresh_parts(), transaction, true)
+                .await?
+            {
+                Ok(())
+            } else {
+                Err(StepUpError::MissingPassword)
+            }
+        }
+        Proof::LinkSignIn | Proof::Password(_) => {
+            let Some(row) = caller.browser_session(transaction, true).await? else {
+                return Err(StepUpError::Caller(CallerError::SessionEnded));
+            };
+            let now = DateTime::<Utc>::from(state.clock.now());
+            if !session_is_live(&row, now.timestamp_millis(), state.settings.browser_idle)? {
+                return Err(StepUpError::Caller(CallerError::SessionEnded));
+            }
+            if let Proof::Password(checked) = proof {
+                SessionRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .record_password_proof(row.id, checked.verified_at.fixed_offset())
+                    .await?;
+            }
+            Ok(())
+        }
+    }
+}
+
+async fn require_fresh_sign_in(
     state: &AuthState,
     transaction: &sea_orm::DatabaseTransaction,
-    account: &SignedInAccount,
+    caller: &FreshCaller,
     keyed: &KeyedWrite,
     decision: &str,
 ) -> Result<(), StepUpError> {
-    // One sign-in serves one decision, whatever `sign_in.fresh_for` allows elsewhere.
-    let parts = FreshParts {
-        window: Duration::ZERO,
-        ..state.fresh_parts()
-    };
     let ask = FreshAsk {
         need: FreshNeed::Write(keyed),
         action: FreshAction {
@@ -480,8 +520,7 @@ async fn require_new_sign_in(
             target: "",
         },
     };
-    let caller = FreshCaller::from(account);
-    match freshness(parts, transaction, &caller, ask, true).await? {
+    match freshness(state.fresh_parts(), transaction, caller, ask, true).await? {
         Freshness::Fresh => Ok(()),
         Freshness::Stale(error) => Err(StepUpError::Caller(error)),
     }
@@ -590,7 +629,11 @@ async fn passwordless_proof<'a>(
         .await
         .map_err(anyhow::Error::from)?;
     if ways.password.is_some() {
-        return Ok(Proof::LinkSignIn);
+        return Ok(if state.settings.fresh_sign_in_for.is_zero() {
+            Proof::LinkSignIn
+        } else {
+            Proof::Session
+        });
     }
     keyed.map(Proof::FreshSignIn).ok_or(StepUpError::MissingKey)
 }

@@ -93,11 +93,11 @@ export function RequestRow({
 }: RequestRowProps) {
   const t = useTranslations();
   const labels: RequestRowLabels = {
-    open: t("ui.requests.requestRow.open"),
-    notMe: t("ui.requests.requestRow.notMe"),
-    blocking: t("ui.requests.requestRow.blocking"),
-    more: t("ui.requests.requestRow.more"),
-    moreLabel: t("ui.requests.requestRow.moreLabel"),
+    open: t("ui.compositions.requestRow.open"),
+    notMe: t("ui.compositions.requestRow.notMe"),
+    blocking: t("ui.compositions.requestRow.blocking"),
+    more: t("ui.compositions.requestRow.more"),
+    moreLabel: t("ui.compositions.requestRow.moreLabel"),
     ...labelOverrides,
   };
   const {
@@ -176,7 +176,7 @@ export function RequestRow({
   );
   const interim = meanwhile && (
     <p className={styles.meta} dir="auto">
-      {t.rich("ui.requests.requestRow.meanwhile", {
+      {t.rich("ui.compositions.requestRow.meanwhile", {
         text: () => isolateValues(meanwhile),
         v: (value) => <bdi>{value}</bdi>,
       })}
@@ -264,7 +264,7 @@ export function RequestRow({
           </p>
           {preview != null && (
             <p className={styles.meta}>
-              {t("ui.requests.requestRow.readInFull")}
+              {t("ui.compositions.requestRow.readInFull")}
             </p>
           )}
         </div>

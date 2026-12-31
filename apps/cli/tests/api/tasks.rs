@@ -1271,6 +1271,49 @@ async fn task_suggestion_withdraw_address_and_decline_print_receipts() {
         .await;
     assert!(arrivals["items"].is_array(), "{arrivals}");
     assert_cli_decline_and_address(&server, &agent, &agent_id, &space, &task).await;
+    assert_cli_stepped_in(&server, &agent, &agent_id, &space).await;
+}
+
+async fn assert_cli_stepped_in(server: &Server, agent: &Value, agent_id: &str, space: &str) {
+    let env = super::agent_shell::agent_shell(
+        server,
+        Some(agent),
+        (Some(agent_id), Some(space)),
+        "suggest-result",
+    )
+    .await;
+    let finished = super::agent_shell::run_shell(
+        server,
+        &env,
+        &[
+            "task",
+            "finish",
+            "T-1",
+            "--state",
+            "done",
+            "--headline",
+            "Metrics checked",
+        ],
+    )
+    .await;
+    assert_success(&finished);
+    let shown = server.run(&["task", "show", "T-1", "--space", space]).await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    let section = text
+        .split("Where people stepped in")
+        .nth(1)
+        .unwrap_or_default()
+        .split("Suggestions")
+        .next()
+        .unwrap_or_default();
+    assert!(
+        section.contains("S-3")
+            && section.contains("Check metrics")
+            && section.contains("addressed"),
+        "{text}"
+    );
+    assert!(!section.contains("Skip canary"), "{text}");
 }
 
 async fn run_shell_text(server: &Server, env: &[(String, String)], args: &[&str]) -> String {

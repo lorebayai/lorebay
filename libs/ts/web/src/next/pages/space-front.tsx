@@ -61,16 +61,18 @@ async function readAskedRequest(
   page: Awaited<ReturnType<typeof readSpacePage>>,
 ): Promise<{
   ref: string;
+  readAt: number;
   model?: FocusedRequestModel;
   failure?: { detail?: string };
 }> {
   const request = requestRef(written);
   const scope = { namespace, space: page.space.slug };
+  const readAt = Date.now();
   const read = await guardedRead(address, () =>
     call(getPersonRequest, { ...scope, request }),
   );
   if (read.kind === "failed")
-    return { ref: request, failure: { detail: read.detail } };
+    return { ref: request, readAt, failure: { detail: read.detail } };
   const req = read.value;
   if (req.space?.id !== page.space.id) notFound();
   const key = req.key ?? req.id;
@@ -89,14 +91,14 @@ async function readAskedRequest(
   const model = projectFocusedRequest(await getTranslations(), req, {
     webBase: host.bases.web,
     locale: await getLocale(),
-    now: Date.now(),
+    now: readAt,
     timeZone: await readFrameTimeZone(),
     namespace: page.namespace.slug,
     namespaceId: page.namespace.id,
     reader: page.namespace.person_id,
   });
   // The drawer stands on the space's own page, so a link to it is no use.
-  return { ref: key, model: { ...model, space: undefined } };
+  return { ref: key, readAt, model: { ...model, space: undefined } };
 }
 
 /** A space's bare address: its Overview where released, with any asked request beside it; else a redirect or the link notice. */
@@ -169,6 +171,10 @@ async function SpaceFrontPage({
           key={record.id}
           {...overview}
           requestOpen={Boolean(asked)}
+          // A drawer can refresh after a decision even on a host without live hints.
+          requestReadAt={
+            isReleased("live", navigation.released) ? undefined : asked?.readAt
+          }
         />
         {asked?.model ? (
           <Opening
@@ -184,7 +190,14 @@ async function SpaceFrontPage({
           />
         )}
         {asked && (
-          <Messages areas={["web.focusedRequest"]}>
+          <Messages
+            areas={[
+              "ui.diffView",
+              "web.knowledge",
+              "web.focusedRequest",
+              "web.requestReview",
+            ]}
+          >
             <FocusedRequestClient
               key={viewStateKey(page.namespace.id, page.space.id, asked.ref)}
               variant="drawer"
@@ -230,13 +243,10 @@ export default withAreas(
     "ui.agentWidgets",
     "ui.charts",
     "web.connectAi",
-    "ui.diffView",
     "ui.files",
     "ui.homeWidgets",
     "ui.goals",
-    "web.knowledge",
     "web.requestPages",
-    "web.requestReview",
     "requests",
     "spaceOverview",
     "spaces",

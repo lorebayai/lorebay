@@ -5,20 +5,23 @@ use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AddressSuggestionInput, AskQuestion, Caller, CallerResolver, CancelTaskInput,
-    CorrectSuggestionInput, CreatedTask, DecisionInput, DeclineSuggestionInput, FileAt,
-    FileVersionDeletion, GoalChanges, LibraryState, NewGoalCheck, NewPlanItem, NewPlanMilestone,
-    NewPlanRevision, NewRound, NewRoundReadBack, PursuitTarget, ReadBackSuggestionInput,
-    RelaySignIn, RelayVendor, RequestAudience, ReturnTaskInput, SUGGESTIONS_SURFACE, SpaceRole,
-    SuggestTaskInput, Suggestion, SuggestionAnchorInput, SuggestionTarget, TaskCancelCode,
-    TaskCancelReason, TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput,
-    TaskReason, TaskResultDraft, TaskResultInput, TaskSettings, VerifiedAgentOutcome,
-    VerifiedItemInput, add_person, add_round, add_space_member, address_suggestion, ask_question,
-    cancel_task, change_goal, claim_task, correct_suggestion, decline_suggestion,
-    delete_file_version, deliver_ordinary_arrivals, finish_task, get_goal, list_arrivals,
-    pursue_goal, read_back_suggestion, read_suggestion, read_task_by_id, read_task_outline,
-    release_goal, resolve_short_link, return_task, revise_plan, set_goal, suggest_goal,
-    suggest_task, take_over_task, withdraw_suggestion,
+    CorrectSuggestionInput, CreatedTask, DecisionInput, DeclineSuggestionInput,
+    EraseKnowledgeInput, FileAt, FileVersionDeletion, GoalChanges, KnowledgeTarget, LibraryState,
+    NewGoalCheck, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
+    NewRoundReadBack, PersonRequestContent, PersonRequestSource, PursuitTarget,
+    ReadBackSuggestionInput, RelaySignIn, RelayVendor, RequestAudience, ReturnTaskInput,
+    SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput, Suggestion, SuggestionAnchorInput,
+    SuggestionTarget, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
+    TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskSettings, VerifiedAgentOutcome, VerifiedItemInput, add_person, add_round, add_space_member,
+    address_suggestion, ask_question, cancel_task, change_goal, claim_task, correct_suggestion,
+    decline_suggestion, delete_file_version, deliver_ordinary_arrivals, erase_knowledge,
+    finish_task, get_goal, list_arrivals, pursue_goal, read_back_suggestion, read_suggestion,
+    read_task_by_id, read_task_outline, release_goal, resolve_short_link, return_task, revise_plan,
+    set_goal, submit_person_requests, suggest_goal, suggest_task, take_over_task,
+    withdraw_suggestion,
 };
+use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -38,6 +41,7 @@ async fn databases(run: impl AsyncFn(&Fixture)) {
 fn released(f: &Fixture) -> LibraryState {
     f.state_with(Gates {
         surfaces: vec![SUGGESTIONS_SURFACE],
+        personal_context_erasure: Some(f.personal_context_erasure.clone()),
         ..Gates::default()
     })
 }
@@ -90,7 +94,7 @@ fn input(words: impl Into<String>) -> SuggestTaskInput {
     clippy::unwrap_used,
     reason = "a refused suggestion fails scenario setup"
 )]
-async fn send(
+pub(super) async fn send(
     state: &LibraryState,
     caller: &Caller,
     task: &CreatedTask,
@@ -1006,8 +1010,242 @@ async fn address_and_decline_suggestion_enforce_receipt_order_and_update_checkpo
         deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
         assert_decline_and_recipient_checks(f, &state, &task, &cp.checkpoint.id, &s1).await;
         assert_address_by_decision_and_next_clear(f, &state, &task, &s2).await;
+        let answer = finish_with_person_answer(f, &state, &task, &f.agent).await;
+        let read = read_task_by_id(&state, &f.person, task.task_id.expose(), None)
+            .await
+            .unwrap();
+        let value = serde_json::to_value(read.task).unwrap();
+        assert_eq!(value["stepped_in"]["suggestions"][0]["id"], s2.id);
+        assert_eq!(
+            value["stepped_in"]["suggestions"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(value["stepped_in"]["answers"][0]["id"], answer);
+        assert_eq!(value["stepped_in"]["answers"].as_array().unwrap().len(), 1);
+        assert_eq!(value["stepped_in"]["answers"][0]["decided_by"], "alice");
+        assert!(
+            value["stepped_in"]["answers"][0]["decided_at"]
+                .as_str()
+                .and_then(ApiTime::parse_utc)
+                .is_some()
+        );
+        assert!(
+            value["stepped_in"]["answers"][0]["resolution"]["outcome"]
+                .as_str()
+                .unwrap()
+                .contains("Use the private route")
+        );
+        assert_stepped_in_policy_and_erasure(f, &state, &task, &answer).await;
     })
     .await;
+}
+
+async fn assert_stepped_in_policy_and_erasure(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    answer: &str,
+) {
+    assert_stepped_in_policy(f, task, answer).await;
+    assert_stepped_in_erasure(f, state).await;
+    assert_stepped_in_expired_hold(f, state).await;
+}
+
+async fn seed_held_task_question(f: &Fixture, state: &LibraryState, task: &CreatedTask) -> String {
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..f.person.clone()
+    };
+    let question: AskQuestion = serde_json::from_value(serde_json::json!({
+        "to": web.person_id(),
+        "question": "Which region?",
+        "task_id": task.task_id.expose(),
+        "wait": false,
+        "options": [{"label": "Europe"}, {"label": "Asia"}],
+    }))
+    .unwrap();
+    let asked = state
+        .run_write(async |write| ask_question(write, &f.agent, SPACE, question).await)
+        .await
+        .unwrap()
+        .request;
+    let words = serde_json::to_value(asked.details.words.as_ref().unwrap()).unwrap();
+    let option_id = words["options"][0]["id"].as_str().unwrap();
+    let answer: lorebay_core::RequestAnswer = serde_json::from_value(serde_json::json!({
+        "option": option_id,
+        "hold": true,
+    }))
+    .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::answer_request(write, &web, SPACE, &asked.details.id, answer).await
+        })
+        .await
+        .unwrap();
+    asked.details.id
+}
+
+async fn assert_stepped_in_expired_hold(f: &Fixture, state: &LibraryState) {
+    let held_task = new_task(state, &f.agent, "Task with expired held answer").await;
+    let request_id = seed_held_task_question(f, state, &held_task).await;
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Finished before hold settled".into()))
+            .build(),
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            finish_task(
+                write,
+                &f.agent,
+                target(&held_task),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Done)
+                    .result(Some(result))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    super::person_requests::backdate(f, &request_id)
+        .await
+        .unwrap();
+    let read = read_task_by_id(state, &f.person, held_task.task_id.expose(), None)
+        .await
+        .unwrap();
+    let answers = read.task.stepped_in.unwrap().answers;
+    assert_eq!(
+        answers.len(),
+        1,
+        "expired held answer should appear in stepped_in"
+    );
+    let item = answers[0].expect_full();
+    assert_eq!(item.id, request_id);
+    assert_eq!(item.status, lorebay_core::PersonRequestStatus::Resolved);
+    assert_eq!(item.decided_by.as_deref(), Some("alice"));
+    assert_eq!(item.resolution.as_ref().unwrap().outcome, "Europe");
+}
+
+async fn assert_stepped_in_policy(f: &Fixture, task: &CreatedTask, answer: &str) {
+    let restricted = f.state_with(Gates {
+        surfaces: vec![SUGGESTIONS_SURFACE],
+        caller_policy: Some(Arc::new(super::declined_duplicates::RefuseReadTarget {
+            operation: "get_request",
+            target: answer.to_owned(),
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    let policy_read = read_task_by_id(&restricted, &f.person, task.task_id.expose(), None)
+        .await
+        .unwrap();
+    assert!(
+        policy_read.task.stepped_in.unwrap().answers.is_empty(),
+        "get_request policy refusal should hide answer from stepped_in"
+    );
+}
+
+async fn seed_approved_task_knowledge(
+    f: &Fixture,
+    state: &LibraryState,
+    erased_task: &CreatedTask,
+) -> (String, String, String) {
+    let proposed = state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &f.agent,
+                PersonRequestSource::Task(target(erased_task)),
+                vec![PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "Erased task guide".into(),
+                        None,
+                        "Summary".into(),
+                        "Body".into(),
+                    )
+                    .unwrap(),
+                    rationale: Some("Improve the guide".into()),
+                }],
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .remove(0)
+        .person_request;
+    let proposal = &proposed.details.proposals[0];
+    let approved =
+        super::person_requests::approve(state, &f.person, &proposal.id, proposal.hash.clone())
+            .await
+            .unwrap();
+    let entry_key = approved.details.proposals[0].target.key.clone().unwrap();
+    (
+        proposed.details.id,
+        entry_key,
+        proposal.proposed_title.clone(),
+    )
+}
+
+async fn assert_stepped_in_erasure(f: &Fixture, state: &LibraryState) {
+    let erased_task = new_task(state, &f.agent, "Task with erased knowledge proposal").await;
+    let (request_id, entry_key, title) = seed_approved_task_knowledge(f, state, &erased_task).await;
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Finished before erasure".into()))
+            .build(),
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            finish_task(
+                write,
+                &f.agent,
+                target(&erased_task),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Done)
+                    .result(Some(result))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let before_erase = read_task_by_id(state, &f.person, erased_task.task_id.expose(), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        before_erase.task.stepped_in.unwrap().answers[0]
+            .expect_full()
+            .id,
+        request_id
+    );
+    state
+        .run_write(async |write| {
+            erase_knowledge(
+                write,
+                &f.person,
+                SPACE,
+                EraseKnowledgeInput {
+                    version: None,
+                    target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
+                    proposal: None,
+                    confirm: true,
+                    name: Some(title),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let after_erase = read_task_by_id(state, &f.person, erased_task.task_id.expose(), None)
+        .await
+        .unwrap();
+    assert!(
+        after_erase.task.stepped_in.unwrap().answers.is_empty(),
+        "erased knowledge proposal request should be omitted from stepped_in"
+    );
 }
 
 async fn assert_decline_and_recipient_checks(
@@ -1247,6 +1485,7 @@ async fn concealed_suggestion_stays_unacknowledged_until_personal_session_picks_
             &sent,
         )
         .await;
+        assert_shared_result_concealed(f, &state, &task, (&shared_agent, &personal_agent)).await;
     })
     .await;
 }
@@ -2347,4 +2586,138 @@ async fn run_takeover_answer_race(
     assert_eq!(err.code(), "suggestion.not_recipient");
     let stored = f.read(task).await.suggestions[0].expect_full().clone();
     assert_eq!(stored.receipts.last().unwrap().kind, "picked_up");
+}
+
+async fn ask_result_question(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    agent: &Caller,
+) -> String {
+    state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                agent,
+                SPACE,
+                AskQuestion::builder()
+                    .to(f.person.person_id.clone())
+                    .question("Which private route?")
+                    .task_id(Some(task.task_id.clone()))
+                    .wait(false)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .details
+        .id
+}
+
+pub(super) async fn finish_with_person_answer(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    agent: &Caller,
+) -> String {
+    let answer = ask_result_question(f, state, task, agent).await;
+    state
+        .run_write(async |write| {
+            lorebay_core::answer_request(
+                write,
+                &f.person,
+                SPACE,
+                &answer,
+                lorebay_core::RequestAnswer::builder()
+                    .text(Some("Use the private route".into()))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let withdrawn = ask_result_question(f, state, task, agent).await;
+    state
+        .run_write(async |write| {
+            lorebay_core::withdraw_person_request(
+                write,
+                agent,
+                lorebay_core::PersonRequestTarget::Id(&withdrawn),
+                None,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Finished with people's input".into()))
+            .build(),
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            finish_task(
+                write,
+                agent,
+                target(task),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Done)
+                    .result(Some(result))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    answer
+}
+
+async fn assert_shared_result_concealed(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    agents: (&Caller, &Caller),
+) {
+    let (shared, personal) = agents;
+    let sent = send(state, &f.person, task, "Private addressed hint").await;
+    deliver_ordinary_arrivals(state, personal).await.unwrap();
+    let cp = append(state, personal, task, "Applied the hint").await;
+    state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                personal,
+                suggestion_target(&sent.id),
+                AddressSuggestionInput::builder()
+                    .by(cp.checkpoint.id)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    finish_with_person_answer(f, state, task, personal).await;
+    let read = read_task_by_id(state, shared, task.task_id.expose(), None)
+        .await
+        .unwrap();
+    let value = serde_json::to_value(read.task).unwrap();
+    assert!(
+        value["stepped_in"]["suggestions"][0]["say"]
+            .as_str()
+            .unwrap()
+            .starts_with("A suggestion has ended")
+    );
+    assert!(value["stepped_in"]["answers"][0]["say"].is_string());
+    let shown = value["stepped_in"].to_string();
+    for private in [
+        "Private addressed hint",
+        "Use the private route",
+        "Which private route?",
+        "alice",
+    ] {
+        assert!(!shown.contains(private), "{shown}");
+    }
 }

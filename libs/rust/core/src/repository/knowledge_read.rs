@@ -2,7 +2,9 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
-use sea_orm::{ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QuerySelect};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -32,6 +34,33 @@ pub(crate) struct ReadKey {
 }
 
 impl<C: ConnectionTrait> KnowledgeReadRepository<'_, C> {
+    pub async fn agent_daily_reads_in_space(
+        &self,
+        tenant_id: Uuid,
+        space_id: Uuid,
+        cutoff_day: NaiveDate,
+    ) -> Result<Vec<(Uuid, NaiveDate, u64)>, DbErr> {
+        let rows = read::Entity::find()
+            .select_only()
+            .column(read::Column::KnowledgeId)
+            .column(read::Column::Day)
+            .column_as(Expr::col(read::Column::KnowledgeId).count(), "reads")
+            .filter(read::Column::TenantId.eq(tenant_id))
+            .filter(read::Column::SpaceId.eq(space_id))
+            .filter(read::Column::ByAgent.eq(true))
+            .filter(read::Column::Day.gte(cutoff_day))
+            .group_by(read::Column::KnowledgeId)
+            .group_by(read::Column::Day)
+            .order_by_asc(read::Column::Day)
+            .into_tuple::<(Uuid, NaiveDate, i64)>()
+            .all(self.connection)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, day, reads)| (id, day, u64::try_from(reads).unwrap_or(0)))
+            .collect())
+    }
+
     /// Returns the subset of `entry_ids` that already have a read row for `key`.
     pub async fn existing_today(
         &self,

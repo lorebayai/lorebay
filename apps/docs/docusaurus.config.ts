@@ -1,0 +1,178 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import type * as Preset from "@docusaurus/preset-classic";
+import type { Config } from "@docusaurus/types";
+import { firstSentence } from "./src/page-text";
+import prismTheme from "./src/prism-theme";
+import appliesToPlugin from "./src/remark/applies-to";
+import outsideLinksPlugin from "./src/remark/outside-links";
+
+const repoDir = path.resolve(__dirname, "../..");
+const docsDir = path.resolve(repoDir, "docs");
+const cargoToml = readFileSync(path.resolve(repoDir, "Cargo.toml"), "utf8");
+const releaseMatch =
+  /^\[workspace\.package\][\s\S]*?^version\s*=\s*"([^"]+)"/m.exec(cargoToml);
+const release = releaseMatch?.[1];
+if (!release) {
+  throw new Error("Could not read workspace.package.version from Cargo.toml");
+}
+
+const config: Config = {
+  title: "Lorebay",
+  tagline: "User manual for Lorebay",
+  favicon: "brand/lorebay-mark.svg",
+  url: "https://docs.lorebay.ai",
+  baseUrl: "/",
+  trailingSlash: false,
+  onBrokenLinks: "throw",
+  onBrokenAnchors: "throw",
+  customFields: {
+    release,
+  },
+  i18n: {
+    defaultLocale: "en",
+    locales: ["en"],
+  },
+  markdown: {
+    format: "md",
+    hooks: {
+      onBrokenMarkdownLinks: "throw",
+      onBrokenMarkdownImages: "throw",
+    },
+    parseFrontMatter: async (params) => {
+      const result = await params.defaultParseFrontMatter(params);
+      if (typeof result.frontMatter.description !== "string") {
+        const description = firstSentence(result.content);
+        if (description) {
+          result.frontMatter.description = description;
+        }
+      }
+      return result;
+    },
+  },
+  plugins: [
+    () => ({
+      name: "docusaurus-esm-generated",
+      configureWebpack() {
+        return {
+          module: {
+            rules: [
+              {
+                // Docusaurus emits `require.resolveWeak` in `.docusaurus/registry.js`, which Webpack ignores under `"type": "module"`.
+                test: /[\\/]\.docusaurus[\\/].*\.js$/,
+                type: "javascript/auto",
+              },
+            ],
+          },
+        };
+      },
+    }),
+  ],
+  presets: [
+    [
+      "classic",
+      {
+        docs: {
+          path: "../../docs",
+          routeBasePath: "/",
+          sidebarPath: "./sidebars.ts",
+          exclude: [
+            "README.md",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "extending.md",
+            "contributing.md",
+          ],
+          editUrl: ({ docPath }) =>
+            `https://github.com/lorebayai/lorebay/edit/main/docs/${docPath}`,
+          beforeDefaultRemarkPlugins: [
+            [
+              outsideLinksPlugin,
+              {
+                docsDir,
+                repoDir,
+                githubBaseUrl: "https://github.com/lorebayai/lorebay/blob/main",
+              },
+            ],
+            appliesToPlugin,
+          ],
+        },
+        blog: false,
+        theme: {
+          customCss: "./src/css/custom.css",
+        },
+      } satisfies Preset.Options,
+    ],
+  ],
+  themes: [
+    [
+      "@easyops-cn/docusaurus-search-local",
+      {
+        indexDocs: true,
+        indexBlog: false,
+        docsRouteBasePath: "/",
+        docsDir: "../../docs",
+        hashed: true,
+      },
+    ],
+  ],
+  themeConfig: {
+    docs: {
+      sidebar: {
+        autoCollapseCategories: true,
+      },
+    },
+    colorMode: {
+      respectPrefersColorScheme: true,
+    },
+    navbar: {
+      logo: {
+        alt: "Lorebay",
+        src: "brand/lorebay-lockup-light.svg",
+        srcDark: "brand/lorebay-lockup-dark.svg",
+      },
+      items: [
+        {
+          type: "docSidebar",
+          sidebarId: "start",
+          position: "left",
+          label: "Get started",
+        },
+        {
+          type: "docSidebar",
+          sidebarId: "use",
+          position: "left",
+          label: "Use Lorebay",
+        },
+        {
+          type: "docSidebar",
+          sidebarId: "connect",
+          position: "left",
+          label: "Connect your AI",
+        },
+        {
+          type: "docSidebar",
+          sidebarId: "server",
+          position: "left",
+          label: "Run your own server",
+        },
+        {
+          type: "docSidebar",
+          sidebarId: "reference",
+          position: "left",
+          label: "Reference",
+        },
+        {
+          type: "search",
+          position: "right",
+        },
+      ],
+    },
+    prism: {
+      theme: prismTheme,
+      darkTheme: prismTheme,
+    },
+  } satisfies Preset.ThemeConfig,
+};
+
+export default config;

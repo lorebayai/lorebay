@@ -108,7 +108,9 @@ pub use outline::{
 };
 mod gates;
 pub(in crate::domain) use gates::{
-    approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
+    GateScope, approval_gate, approval_goal, gate_recipient, lock_gate_approval_tasks,
+    project_reopened_gates, reopened_gates, reopened_gates_for_rows, request_picks,
+    stale_reopened_gate,
 };
 mod chapters;
 mod history;
@@ -818,6 +820,8 @@ pub struct PursuedGoal {
     /// The goal record as it stands now.
     #[serde(flatten)]
     pub goal: Goal,
+    /// The goal's outline as it stands now, as `get_goal_outline` gives it.
+    pub outline: GoalOutlineText,
     /// The goal's current plan, or null while none exists.
     #[schema(required = true)]
     pub plan: Option<GoalPlan>,

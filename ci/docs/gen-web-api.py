@@ -38,7 +38,7 @@ SPECIAL_HEADERS = {
     ("POST", "/v1/server/accounts/{account}/setup-links"): "Required `Idempotency-Key`",
     ("DELETE", "/v1/me/account"): "`Idempotency-Key` required when confirming deletion",
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"): "`Idempotency-Key` required when a fresh sign-in is required",
-    ("POST", "/v1/namespaces/{namespace}/step-ups"): "`Idempotency-Key` required without password confirmation",
+    ("POST", "/v1/namespaces/{namespace}/step-ups"): "Accepts recent browser proof under `sign_in.fresh_for` (default `1h`). `Idempotency-Key` required for accounts without a password.",
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"): "Forbids `Idempotency-Item`",
     ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"): "Forbids `Idempotency-Item`",
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals"): "Forbids `Idempotency-Item`",
@@ -140,6 +140,8 @@ def notes_for(method: str, path: str, operation: dict, prereqs: list[str], in_de
             if isinstance(param, dict) and param.get("in") == "header" and param.get("name") == "Idempotency-Key" and param.get("required"):
                 parts.append("Required `Idempotency-Key`")
                 break
+    if operation.get("operationId") in ("get_task", "get_namespace_task"):
+        parts.append("`stepped_in` beside `result`: addressed suggestions and person-decided answers; shared-channel sign-ins receive generic notices")
     return "; ".join(parts)
 
 

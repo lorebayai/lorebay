@@ -139,7 +139,7 @@ const entries = new Map<
     "pinned",
     ["Pinned", Pin, "Vendor payments, Refund policy, Refunds batch 3"],
   ],
-  ["get-started", ["Get started", ListChecks, "Paste the join prompt"]],
+  ["get-started", ["First steps", ListChecks, "Paste the join prompt"]],
   [
     "connected-tools",
     ["Connected tools", Plug, "4 connected tools · 2 agents"],

@@ -467,13 +467,17 @@ async fn waiting_error(
                     TaskAccessError::Space(SpaceAccessError::Caller(error))
                 })
         })?;
+    let db_now = super::request_decide::live_database_now(connection).await?;
+    let reopened = super::goals::reopened_gates(
+        connection,
+        super::goals::GateScope::Tasks(&[task.id]),
+        db_now,
+    )
+    .await?;
     let rows = PersonRequestRepository::builder()
         .connection(connection)
         .build()
-        .effective_holding(
-            &[task.id],
-            super::request_decide::live_database_now(connection).await?,
-        )
+        .effective_holding(&[task.id], db_now, &reopened)
         .await?;
     if concealed {
         let ids = rows

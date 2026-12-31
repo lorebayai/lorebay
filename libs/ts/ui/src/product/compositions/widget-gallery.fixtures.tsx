@@ -505,7 +505,7 @@ export function useGalleryWidgets(context: BoardContext) {
           seeAll={{ href: home ? "/home/pins" : `${opsRoot}/pins` }}
         />
       )),
-      "get-started": definition("Get started", ListChecks, (_, frameProps) => (
+      "get-started": definition("First steps", ListChecks, (_, frameProps) => (
         <GetStartedCopyExample
           {...getStarted}
           {...frameProps}

@@ -18,9 +18,10 @@ use lorebay_http::{
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemMembers};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use crate::messages;
+use crate::spaces::ArchivePreviewRecord;
 
 pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
     code: "access.role_not_allowed",
@@ -526,23 +527,13 @@ impl From<SpaceError> for ApiProblem {
             SpaceError::ArchiveConfirm(preview) => {
                 let mut problem = validation_failed(Vec::new());
                 problem.detail = detail;
-                let record = BTreeMap::from([
-                    (
-                        "agents_disconnected".into(),
-                        preview.agents_disconnected.into(),
-                    ),
-                    ("tasks_canceled".into(), preview.tasks_canceled.into()),
-                    (
-                        "planned_tasks_returned".into(),
-                        preview.planned_tasks_returned.into(),
-                    ),
-                    (
-                        "requests_withdrawn".into(),
-                        preview.requests_withdrawn.into(),
-                    ),
-                    ("goals_frozen".into(), preview.goals_frozen.into()),
-                ]);
-                problem.preview = Some(vec![PreviewItem::Record(record)]);
+                let record = ArchivePreviewRecord::from(preview);
+                let map = match serde_json::to_value(record) {
+                    Ok(Value::Object(map)) => map.into_iter().collect(),
+                    Ok(_) => BTreeMap::new(),
+                    Err(error) => return Self::internal(&error),
+                };
+                problem.preview = Some(vec![PreviewItem::Record(map)]);
                 problem.into()
             }
             SpaceError::DeleteConfirm(preview) => delete_space_preview(preview, detail),

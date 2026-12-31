@@ -24,6 +24,7 @@ import { Button } from "@lorebay/ui/button";
 import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Link } from "@lorebay/ui/link";
+import { requestKindLabel } from "@lorebay/ui/request-chip";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import {
   viewStateKey,
@@ -101,24 +102,47 @@ export function PersonAttribution({
   name,
   date,
   revision,
+  agent,
 }: {
   name: string;
   date?: string;
   revision?: number;
+  agent?: boolean;
+}) {
+  const t = useTranslations();
+  const actor = useActor(name);
+  const words = (person: ReactNode) =>
+    t.rich("web.goalOutlines.chapter.attribution", {
+      person: () => person,
+      date: () => <bdi>{date}</bdi>,
+      hasDate: date ? "yes" : "no",
+      revision: revision ?? 0,
+    });
+  return agent && !actor.harness && !actor.tint ? (
+    words(<bdi>{name}</bdi>)
+  ) : (
+    <PersonLine name={name} actor={actor} words={words} />
+  );
+}
+
+export function OpenRequestLink({
+  href,
+  view,
+}: {
+  href: string;
+  view: LiveView;
 }) {
   const t = useTranslations();
   return (
-    <PersonLine
-      name={name}
-      words={(person) =>
-        t.rich("web.goalOutlines.chapter.attribution", {
-          person: () => person,
-          date: () => <bdi>{date}</bdi>,
-          hasDate: date ? "yes" : "no",
-          revision: revision ?? 0,
-        })
-      }
-    />
+    <Button
+      size={view.phone ? "touch" : "page-action"}
+      render={<a href={href} />}
+      onClick={(event) => {
+        followRouteLink(event, href, view.navigate);
+      }}
+    >
+      {outlineWords.openRequest(t)}
+    </Button>
   );
 }
 
@@ -447,7 +471,7 @@ export function RequestPanel({
   const formats = useFormats();
   const [notYet, setNotYet] = useState(false);
   const [restore, setRestore] = useState<QuestionPick>();
-  const { request } = ask;
+  const { request, requestHref } = ask;
   // The panel shows the next request where the decided one stood.
   const tooSoon = usePressHold(request.id);
   const question = request.kind === "Question";
@@ -527,6 +551,24 @@ export function RequestPanel({
   );
   const attempted = useRef<string | undefined>(undefined);
   const [refusal, setRefusal] = useState<string>();
+  if (requestHref) {
+    return frame(
+      ask.title,
+      requestKindLabel(t, request.kind),
+      ask.waitsOn && (
+        <PersonLine
+          name={ask.waitsOn}
+          words={(person) =>
+            t.rich("web.goalOutlines.request.waitingFor", {
+              person: () => person,
+              age: isolateText(ask.age),
+            })
+          }
+        />
+      ),
+      <OpenRequestLink href={requestHref} view={view} />,
+    );
+  }
   const confirmPayment =
     request.kind === "Approval" && Boolean(request.askBefore);
   const title = confirmation

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { CircleAlert } from "lucide-react";
 import { useId, useState } from "react";
-import { fireEvent, within } from "storybook/test";
+import { expect, fireEvent, within } from "storybook/test";
 import { Icon } from "../../icon";
 import { Field, FieldLabel } from "../field";
 import { VisuallyHidden } from "../visually-hidden";
@@ -90,4 +90,19 @@ export const LongLabel: Story = {
       label="Summary email for Rowanfield onboarding and partner requests"
     />
   ),
+};
+
+export const Chinese: Story = {
+  ...Typed,
+  globals: { locale: "zh-CN" },
+  args: { defaultValue: null },
+  play: async ({ canvasElement }) => {
+    const field = within(canvasElement).getByRole("textbox");
+    await fireEvent.input(field, { target: { value: "０９：３０" } });
+    await fireEvent.keyDown(field, { key: "Enter" });
+    await expect(field).toHaveValue("09:30");
+    await fireEvent.input(field, { target: { value: "下午3:15" } });
+    await fireEvent.keyDown(field, { key: "Enter" });
+    await expect(field).toHaveValue("15:15");
+  },
 };

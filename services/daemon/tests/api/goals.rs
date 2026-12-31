@@ -488,13 +488,21 @@ async fn goal_outline_text_matches_mcp_and_defers_arguments() {
         .json()
         .await
         .unwrap();
-    call(
+    let pursued = call(
         &server,
         &agent,
         "pursue_goal",
         json!({"goal_id":goal["id"]}),
     )
     .await;
+    let initial_outline = call(
+        &server,
+        &agent,
+        "get_goal_outline",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    assert_eq!(pursued["outline"], initial_outline);
     call(
         &server,
         &agent,

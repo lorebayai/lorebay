@@ -23,9 +23,8 @@ import { PeoplePanel } from "../../requests/waiting-on-people/waiting-on-people-
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
-import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
 import { useFormats } from "@lorebay/ui/format";
-import { healthWords, requestAddress, Rows } from "@lorebay/ui/widget-content";
+import { healthWords, requestAddress } from "@lorebay/ui/widget-content";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
 import {
@@ -43,13 +42,13 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { PageHeader } from "@lorebay/ui/page-header";
+import { FrameOfflineRetry } from "../../../../shell/offline-retry";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { SetupCard, type SetupCardProps } from "@lorebay/ui/setup-card";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import {
   CardGrid,
   CardGridItem,
@@ -71,7 +70,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Ellipsis, LayoutGrid, Tag, XCircle } from "lucide-react";
+import { Ellipsis, LayoutGrid, XCircle } from "lucide-react";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
 import css from "./space-overview-view.module.css";
 
@@ -119,7 +118,12 @@ export type SpaceOverviewViewProps = {
   setup?: Omit<
     SetupCardProps,
     "size" | "goalHref" | "connectHref" | "setupCardLine"
-  > & { goalHref?: string };
+  > & {
+    goalHref?: string;
+    onHide?: () => void;
+    hiding?: boolean;
+    menuRef?: (node: HTMLButtonElement | null) => void;
+  };
   spaceBanner?: ReactNode;
   setupCardLine?: ReactNode;
   setupInvite?: { href: string; showInPeopleCount: boolean };
@@ -128,12 +132,6 @@ export type SpaceOverviewViewProps = {
     { href: string; onOpen?: never } | { href?: never; onOpen: () => void }
   );
   onDismissSetup?: () => void;
-  sample?: {
-    title: string;
-    owner: { name: string; initial: string };
-    health: string;
-    checks: readonly CheckPipState[];
-  };
   suggestion?: ReactNode;
   waiting?: {
     request: Request;
@@ -280,12 +278,14 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const lead = props.spaceRole
     ? props.spaceRole === "owner" || props.spaceRole === "admin"
     : navigation.spaces?.some(({ id, lead }) => id === spaceId && lead);
-  const canWrite =
-    !props.notice &&
+  const offlineRetry = useContext(FrameOfflineRetry);
+  const offline = props.notice !== undefined || offlineRetry !== null;
+  const hasWriteAccess =
     !props.readOnly &&
     (props.spaceRole
       ? props.spaceRole !== "viewer"
       : navigation.permissions?.has("write_content"));
+  const canWrite = !offline && hasWriteAccess;
   const scope = {
     navigation,
     spaceId,
@@ -438,11 +438,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       spaceId,
       params,
     }) ?? goals?.create;
-  const goalAction = !goalHref && goals?.onCreate && (
-    <Link render={<button type="button" />} onClick={goals.onCreate}>
-      {t("web.spaceOverview.overview.setGoal")}
-    </Link>
-  );
   const connectHref = visibleRoute("my_agents");
   const setupInvite = props.setupInvite;
   const inviteHref =
@@ -465,56 +460,13 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {t("web.spaceOverview.overview.inviteTeam")}
     </Link>
   );
-  const setup = canWrite && props.setup && (
-    <div className={css.setup} ref={keepFocus} data-setup-card="">
-      <SetupCard
-        {...props.setup}
-        size={props.phone ? "S" : "L"}
-        goalHref={goalHref ?? ""}
-        connectHref={connectHref ?? ""}
-        setupCardLine={props.setupCardLine}
-      />
-      {goalAction}
-      {!setupInvite?.showInPeopleCount && invite}
-    </div>
-  );
-  const canEditPhone = Boolean(props.phone && canWrite && layout.onEdit);
+  const setupAvailable = hasWriteAccess && props.setup;
   const canDismissSetup = Boolean(
-    setup &&
+    setupAvailable &&
     lead &&
     isReleased("suggestions", navigation.released) &&
     props.onDismissSetup,
   );
-  const setupMenu =
-    !editing && (canDismissSetup || canEditPhone) ? (
-      // The menu leaves with the card, once the server has answered.
-      <span className={css.menuFocus} ref={keepFocus}>
-        <Menu presentation={props.phone ? "sheet" : undefined}>
-          <MenuTrigger
-            render={
-              <IconButton
-                ref={props.phone ? editTriggerRef : undefined}
-                icon={Ellipsis}
-                label={t("web.spaceOverview.overview.spaceMenu")}
-                size="touch"
-              />
-            }
-          />
-          <MenuContent aria-label={t("web.spaceOverview.overview.spaceMenu")}>
-            {canEditPhone && layout.onEdit && (
-              <MenuItem onSelect={layout.onEdit}>
-                {t("web.spaceOverview.overview.editLayout")}
-              </MenuItem>
-            )}
-            {canDismissSetup && props.onDismissSetup && (
-              <MenuItem onSelect={props.onDismissSetup}>
-                {t("web.spaceOverview.overview.dismissForEveryone")}
-              </MenuItem>
-            )}
-          </MenuContent>
-        </Menu>
-      </span>
-    ) : null;
   const line = props.waitingLine;
   const lineHref = line?.href;
   const heading = (
@@ -556,11 +508,63 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     return withAgents.filter((item) => {
       const widget = widgets[item.kind];
       if (!widget) return false;
-      if (widget.loading || widget.retry) return true;
+      if (widget.retry) return true;
+      if (widget.loading) return !setupAvailable || editing;
       if (item.kind === "agents" && hasFailed) return true;
       return !widget.empty;
     });
   })();
+  const solo = Boolean(
+    setupAvailable &&
+    !editing &&
+    !waiting &&
+    !line &&
+    !hasFailed &&
+    displayedItems.length === 0,
+  );
+  const canEditMenu = (props.phone || solo) && canWrite && layout.onEdit;
+  const canHideSetup = Boolean(setupAvailable && props.setup?.onHide);
+  const setupMenu =
+    !editing && (canDismissSetup || canEditMenu || canHideSetup) ? (
+      // The menu leaves with the card, once the server has answered.
+      <span className={css.menuFocus} ref={keepFocus}>
+        <Menu presentation={props.phone ? "sheet" : undefined}>
+          <MenuTrigger
+            render={
+              <IconButton
+                ref={(node) => {
+                  if (props.phone || solo) editTriggerRef.current = node;
+                  props.setup?.menuRef?.(node);
+                }}
+                icon={Ellipsis}
+                label={t("web.spaceOverview.overview.spaceMenu")}
+                size="touch"
+              />
+            }
+          />
+          <MenuContent aria-label={t("web.spaceOverview.overview.spaceMenu")}>
+            {canEditMenu && layout.onEdit && (
+              <MenuItem onSelect={layout.onEdit}>
+                {t("web.spaceOverview.overview.editLayout")}
+              </MenuItem>
+            )}
+            {canHideSetup && (
+              <MenuItem
+                disabled={offline || props.setup?.hiding}
+                onSelect={props.setup?.onHide}
+              >
+                {t("web.spaceOverview.overview.hideSetup")}
+              </MenuItem>
+            )}
+            {canDismissSetup && props.onDismissSetup && (
+              <MenuItem disabled={offline} onSelect={props.onDismissSetup}>
+                {t("web.spaceOverview.overview.dismissForEveryone")}
+              </MenuItem>
+            )}
+          </MenuContent>
+        </Menu>
+      </span>
+    ) : null;
   const editorData = props.layout.editor;
   const editButton =
     canWrite && !editing && layout.onEdit && !props.phone ? (
@@ -715,7 +719,11 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     </Dialog>
   );
   const canvas = (
-    <div className={css.page} data-phone={props.phone || undefined}>
+    <div
+      className={css.page}
+      data-phone={props.phone || undefined}
+      data-solo={solo || undefined}
+    >
       {phoneCompact ? (
         <>
           <VisuallyHidden render={<h1>{props.title}</h1>} />
@@ -732,24 +740,28 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         </>
       ) : (
         <div className={css.intro}>
-          <div className={css.identity}>
-            {heading}
-            <div className={css.edit}>
-              {invite && setupInvite.showInPeopleCount ? (
-                <div className={css.setupInvite}>
-                  {props.counts}
-                  {invite}
-                </div>
-              ) : (
-                props.counts
-              )}
-              {!props.phone && (layoutEditorNode ?? editButton)}
-              {setupMenu}
+          {solo ? (
+            setupMenu && <div className={css.setupMenu}>{setupMenu}</div>
+          ) : (
+            <div className={css.identity}>
+              {heading}
+              <div className={css.edit}>
+                {invite && setupInvite.showInPeopleCount ? (
+                  <div className={css.setupInvite}>
+                    {props.counts}
+                    {invite}
+                  </div>
+                ) : (
+                  props.counts
+                )}
+                {!props.phone && (layoutEditorNode ?? editButton)}
+                {setupMenu}
+              </div>
             </div>
-          </div>
+          )}
           {props.spaceBanner}
           {!props.notice && <FrameOfflineNotice />}
-          {props.headline && <p>{props.headline}</p>}
+          {!solo && props.headline && <p>{props.headline}</p>}
         </div>
       )}
       <SpaceNotice notice={props.notice} />
@@ -873,41 +885,35 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           )}
         </>
       )}
-      {!editing && setup}
-      {props.sample && (
-        <WidgetFrame
-          title={t("web.spaceOverview.overview.sampleTitle")}
-          icon={Tag}
+      {!editing && setupAvailable && (
+        <div
+          className={css.setup}
+          data-solo={solo || undefined}
+          ref={keepFocus}
+          data-setup-card=""
         >
-          <Rows
-            rows={[
-              {
-                id: "sample-goal",
-                title: props.sample.title,
-                note: t("web.spaceOverview.overview.sampleGoalNote", {
-                  health: props.sample.health,
-                }),
-                icon: (
-                  <Avatar
-                    size="md"
-                    role="img"
-                    aria-label={props.sample.owner.name}
-                  >
-                    <AvatarFallback>
-                      {props.sample.owner.initial}
-                    </AvatarFallback>
-                  </Avatar>
-                ),
-                mark: (
-                  <CheckPipsTrack
-                    variant="compact"
-                    states={props.sample.checks}
-                  />
-                ),
-              },
-            ]}
+          <SetupCard
+            {...setupAvailable}
+            solo={solo}
+            headingLevel={solo && !phoneCompact ? 1 : 2}
+            title={solo && !props.phone ? props.title : undefined}
+            description={
+              solo
+                ? props.phone
+                  ? t("web.spaceOverview.overview.setupPhoneHint")
+                  : t("web.spaceOverview.overview.emptySpaceSentence")
+                : undefined
+            }
+            size={props.phone ? "S" : "L"}
+            offline={offline}
+            goalHref={goalHref}
+            onSetGoal={goalHref ? undefined : goals?.onCreate}
+            connectHref={connectHref}
+            setupCardLine={props.setupCardLine}
           />
-        </WidgetFrame>
+          {(!setupInvite?.showInPeopleCount || (solo && !phoneCompact)) &&
+            invite}
+        </div>
       )}
       {props.receipt && <p role="status">{props.receipt}</p>}
       {props.phone && !editing ? (
@@ -915,7 +921,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           const phoneItems = draftItems.filter((item) => {
             const widget = widgets[item.kind];
             if (!widget) return false;
-            return widget.loading || widget.retry || !widget.empty;
+            return (
+              widget.retry || (widget.loading ? !setupAvailable : !widget.empty)
+            );
           });
           const hasWaiting = Boolean(waiting || line);
           const hasAgentsRow = phoneItems.some(
@@ -1169,7 +1177,13 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     </Dock>
   );
   return (
-    <div className={css.page} ref={next} tabIndex={-1} data-overview-root="">
+    <div
+      className={css.page}
+      ref={next}
+      tabIndex={-1}
+      data-overview-root=""
+      data-solo={(solo && !record) || undefined}
+    >
       <SidePanel
         open={!!record}
         list={canvas}

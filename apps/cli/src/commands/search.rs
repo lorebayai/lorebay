@@ -28,7 +28,7 @@ pub(super) async fn run(store: &Store, words: &[String], space: Option<&str>) ->
             let space = Space::resolve(store, space, SEARCH_GROUP).await?;
             (space.session, Some(space.slug))
         }
-        None => (resolve_sign_in(store, SEARCH_GROUP)?, None),
+        None => (resolve_sign_in(store, SEARCH_GROUP).await?, None),
     };
     if !session.sign_in.lists(SEARCH_BY_KEY_SURFACE)
         && !session.sign_in.lists(SEARCH_BY_NAME_SURFACE)
@@ -46,7 +46,7 @@ pub(super) async fn run(store: &Store, words: &[String], space: Option<&str>) ->
         api_path(&["namespaces", namespace, SEARCH_GROUP])?,
         query.finish()
     );
-    let body = Http::new()?
+    let body = Http::for_session(&session)?
         .authorized(&session, Method::GET, &path, None)
         .await?;
     let groups = body["groups"].as_array().ok_or_else(invalid_response)?;

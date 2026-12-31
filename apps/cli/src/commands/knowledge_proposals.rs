@@ -41,7 +41,7 @@ pub(super) async fn named(
         KNOWLEDGE_GROUP,
     )
     .await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,

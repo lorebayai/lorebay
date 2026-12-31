@@ -1346,6 +1346,11 @@ pub(crate) enum KnowledgeCommand {
     },
     /// List open Knowledge proposals with full review details.
     Proposals(ProposalListOptions),
+    /// Show agents' reads per day of each entry over the reads window.
+    Reads {
+        #[arg(long, help = "Space to inspect")]
+        space: Option<String>,
+    },
     /// Remove an entry directly or open a removal proposal as a Contributor.
     Remove {
         #[arg(long, help = "Space containing the entry")]
@@ -2265,7 +2270,7 @@ pub(crate) enum TaskCommand {
         #[arg(long, value_name = "ID", help = "Checkpoint or result decision ID")]
         by: String,
     },
-    /// Ask the sponsor of a working or failed task's agent a question.
+    /// Ask the sponsor of a task's agent a question.
     AskSponsor {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,

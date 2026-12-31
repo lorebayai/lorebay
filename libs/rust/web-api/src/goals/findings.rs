@@ -313,7 +313,7 @@ async fn complete_finding_start<S: WebApiState>(
     .await?;
     match complete_upload(state.library(), caller, prepared).await? {
         CompletedUpload::Finding(finding) => Ok(finding_created_response(*finding)),
-        CompletedUpload::Task(_) | CompletedUpload::Knowledge(_) => {
+        CompletedUpload::Task(_) | CompletedUpload::Knowledge(_) | CompletedUpload::Staged(_) => {
             Err(anyhow::anyhow!("Expected a check finding from attachment").into())
         }
     }

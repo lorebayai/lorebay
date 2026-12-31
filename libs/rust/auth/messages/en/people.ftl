@@ -102,7 +102,10 @@ control-approval-role = { $role ->
    *[member] member
     }
 control-approval-label-access = Access
-control-approval-label-agent = Agent { $name }
+control-approval-label-agent = Agent { $name }{ $has_vendor ->
+    [true] { " " }({ $vendor })
+   *[false] { "" }
+}
 control-approval-agent-effects = { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.
 control-approval-label-private-spaces = Private spaces
 control-approval-private-effects = { $spaces } spaces: { $goals } goals released, { $tasks } tasks canceled, { $planned } planned tasks returned, { $requests } requests withdrawn.

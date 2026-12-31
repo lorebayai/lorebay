@@ -1093,3 +1093,33 @@ export const EntryWriteEndedEdit: Story = {
     await expect(await scope.findByText(draft)).toBeVisible();
   },
 };
+
+function ManualCopyLinkStory({ phone }: { phone: boolean }) {
+  const { record } = useCommentsStory("file", "long", 2, 2);
+  const url = new URL(
+    routePath("knowledge_link", { token: "9wx5hs3b" }),
+    sampleBases.web,
+  );
+  url.searchParams.set("comment", "1");
+  return (
+    <CommentsPanel
+      record={{
+        ...record,
+        manualCopyLink: { url: url.href, attempt: 1 },
+      }}
+      layout="file"
+      phone={phone}
+    />
+  );
+}
+
+export const FileManualCopyLink: Story = {
+  name: "File manual copy link",
+  render: () => <ManualCopyLinkStory phone={false} />,
+};
+
+export const FileManualCopyLinkPhone: Story = {
+  name: "File manual copy link phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <ManualCopyLinkStory phone />,
+};

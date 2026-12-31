@@ -26,7 +26,7 @@ pub(super) async fn run(
     yes: bool,
     mode: OutputMode,
 ) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in(store, PERSON_GROUP)?;
+    let session = addressing::resolve_sign_in(store, PERSON_GROUP).await?;
     let given = person
         .as_deref()
         .and_then(|text| Uuid::parse_str(text).ok());
@@ -76,12 +76,18 @@ async fn resolve_id(
         return Ok(id.to_string());
     }
     let selector = person.unwrap_or_default();
-    let matches = people_called(&Http::new()?, session, &selector, PeopleScope::Current).await?;
+    let matches = people_called(
+        &Http::for_session(session)?,
+        session,
+        &selector,
+        PeopleScope::Current,
+    )
+    .await?;
     only_one(&matches, &selector, mode)
 }
 
 async fn ask_as_agent(session: &Session, id: &str) -> Result<Outcome> {
-    let body = Http::new()?
+    let body = Http::for_session(session)?
         .authorized(
             session,
             Method::DELETE,
@@ -98,7 +104,7 @@ async fn ask(
     id: &str,
     (yes, mode): (bool, OutputMode),
 ) -> Result<(Labels, Value)> {
-    let http = Http::new()?;
+    let http = Http::for_session(session)?;
     let path = person_path(session, id)?;
     let mut reviewed = preview(&http, session, &path).await?;
     loop {
@@ -152,7 +158,7 @@ struct Labels {
 }
 
 async fn labels(session: &Session, id: &str) -> Result<Labels> {
-    let http = Http::new()?;
+    let http = Http::for_session(session)?;
     let namespace = read(&http, session, &[]).await?;
     let actor = required_text(&namespace, "person_id")?;
     Ok(Labels {
@@ -172,7 +178,7 @@ async fn confirmed(
     }: &Labels,
     (preview, note): (Value, &str),
 ) -> Result<Outcome> {
-    let http = Http::new()?;
+    let http = Http::for_session(session)?;
     let path = person_path(session, id)?;
     let confirm = json!({"confirm": true});
     let call = (Method::DELETE, path.as_str());
@@ -376,11 +382,19 @@ fn describe(item: &Value) -> Option<String> {
         None => output::safe(item.as_str()?),
         Some("agent") => {
             let agent = output::safe(item["agent_name"].as_str().unwrap_or_default());
+            let vendor = item["vendor"]["name"]
+                .as_str()
+                .map(output::safe)
+                .filter(|name| !name.is_empty());
+            let label = match vendor {
+                Some(vendor) => format!("{agent} ({vendor})"),
+                None => agent,
+            };
             let work = work(item, ["loses it", "lose it"]);
             if work.is_empty() {
-                format!("{agent} disconnected")
+                format!("{label} disconnected")
             } else {
-                format!("{agent} disconnected: {work}")
+                format!("{label} disconnected: {work}")
             }
         }
         Some("private_tasks") => {

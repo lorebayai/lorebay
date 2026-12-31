@@ -466,6 +466,21 @@ struct SignInResolver {
     surface: Surface,
 }
 
+impl SignInResolver {
+    fn fresh_parts(&self) -> Option<FreshParts<'_>> {
+        let (settings, hash_key, catalogs) = self.fresh_settings.as_ref()?;
+        Some(FreshParts {
+            hash_key,
+            window: settings.fresh_sign_in_for,
+            cli_code_window: settings.cli_code_sign_in_within,
+            limits: &self.limits,
+            clock: self.clock.as_ref(),
+            catalogs,
+            cut_label: self.cut_label,
+        })
+    }
+}
+
 impl Debug for SignInResolver {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter
@@ -557,8 +572,7 @@ impl CallerResolver for SignInResolver {
             if caller.token.is_some() {
                 return Err(refused().into());
             }
-            let (settings, hash_key, catalogs) =
-                self.fresh_settings.as_ref().ok_or_else(refused)?;
+            let parts = self.fresh_parts().ok_or_else(refused)?;
             let account_id = caller
                 .account_id
                 .as_deref()
@@ -582,15 +596,6 @@ impl CallerResolver for SignInResolver {
                 }
                 (false, Some(id)) => FreshSignIn::Browser(id),
             };
-            let parts = FreshParts {
-                hash_key,
-                window: settings.fresh_sign_in_for,
-                cli_code_window: settings.cli_code_sign_in_within,
-                limits: &self.limits,
-                clock: self.clock.as_ref(),
-                catalogs,
-                cut_label: self.cut_label,
-            };
             let caller = FreshCaller {
                 account_id,
                 sign_in,
@@ -607,6 +612,34 @@ impl CallerResolver for SignInResolver {
                 Freshness::Fresh => Ok(()),
                 Freshness::Stale(error) => Err(error.into()),
             }
+        })
+    }
+
+    fn session_is_fresh_in_transaction<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<bool>> {
+        Box::pin(async move {
+            if caller.is_agent()
+                || caller.token.is_some()
+                || caller.channel != Some(ActorChannel::Web)
+            {
+                return Ok(false);
+            }
+            let (Some(parts), Some(account_id), Some(session_id)) = (
+                self.fresh_parts(),
+                caller.account_id.as_deref().and_then(stored_id),
+                caller.person_sign_in_id.as_deref().and_then(stored_id),
+            ) else {
+                return Ok(false);
+            };
+            FreshCaller {
+                account_id,
+                sign_in: FreshSignIn::Browser(session_id),
+            }
+            .browser_session_is_fresh(parts, transaction, false)
+            .await
         })
     }
 
@@ -1056,7 +1089,7 @@ fn map_transaction_caller(
     }
 }
 
-async fn load_agent_vendor_marks(
+pub(crate) async fn load_agent_vendor_marks(
     transaction: &DatabaseTransaction,
     tenant_id: Uuid,
     agent_ids: &[Uuid],

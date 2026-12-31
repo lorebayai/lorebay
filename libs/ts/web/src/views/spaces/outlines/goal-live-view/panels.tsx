@@ -7,6 +7,7 @@ import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { Button } from "@lorebay/ui/button";
+import { allowedRouteHref } from "../../../../shell/route-navigation";
 import { RecordPanel, TaskBody } from "@lorebay/ui/goal-live-road";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useActorDirectory } from "./actors";
@@ -22,7 +23,12 @@ import {
 } from "./record-panel";
 import { checkOf, findThing } from "./records";
 import { requestAction } from "./request-bar";
-import { PersonAttribution, PersonLine, RequestPanel } from "./request-panel";
+import {
+  OpenRequestLink,
+  PersonAttribution,
+  PersonLine,
+  RequestPanel,
+} from "./request-panel";
 import { TaskLinks } from "./task-panel";
 import { WaitingRequestRow, Work } from "./work-panel";
 import {
@@ -265,10 +271,13 @@ export function Opened({
         />,
         backToLive,
       );
-    const who = chapter.by ?? scene.agent;
     return frame(
       chapter.name,
-      <PersonAttribution name={who} date={chapter.dates} />,
+      chapter.by ? (
+        <PersonAttribution name={chapter.by} date={chapter.dates} agent />
+      ) : (
+        chapter.dates
+      ),
       <ChapterRecords chapter={chapter} view={view} open={open} />,
     );
   }
@@ -303,6 +312,7 @@ export function Opened({
     <PersonAttribution
       name={thing.who}
       date={thing.date}
+      agent={thing.byAgent}
       revision={
         target.kind === "task" && (thing.revision ?? 0) > 1
           ? thing.revision
@@ -310,15 +320,26 @@ export function Opened({
       }
     />
   ) : undefined;
-  if (target.kind === "record")
+  if (target.kind === "record") {
+    const requestHref = allowedRouteHref(
+      view.webBase,
+      view.navigation,
+      thing.href,
+      "request",
+      { spaceId: scene.spaceId },
+    );
     return frame(
       thing.title,
       context,
       <RecordBody thing={thing} view={view} open={open} />,
+      requestHref && <OpenRequestLink href={requestHref} view={view} />,
     );
+  }
 
   const ask = view.askFor(thing.id);
-  const other = scene.otherAsks?.find(({ about }) => about.includes(thing.id));
+  const other = scene.otherAsks?.find(
+    ({ id, about }) => id === thing.requestId || about.includes(thing.id),
+  );
   return frame(
     thing.title,
     context,

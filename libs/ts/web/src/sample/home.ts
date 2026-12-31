@@ -38,7 +38,7 @@ export const states = {
   default: "Balanced",
   empty: "Nothing waits",
   first: "First visit",
-  "first-setup": "First visit · Get started",
+  "first-setup": "First visit · First steps",
   viewer: "Viewer · Follow along",
   "viewer-first": "Viewer’s first visit",
   lead: "Lead goals",
@@ -302,12 +302,6 @@ export function startLayout(state: string) {
         (item) => !["changes", "goals", "waiting"].includes(item.kind),
       ),
     ];
-  } else if (state === "first-setup") {
-    items = [
-      widget("start", "L"),
-      widget("changes", "M"),
-      widget("results", "S"),
-    ];
   } else if (state === "connect-ai-space") {
     // The card takes this widget's place.
     items = [widget("start", "M"), ...items];
@@ -482,10 +476,21 @@ export function sampleHomeData(state: keyof typeof states) {
     changes: recentChanges,
     changesByGoal: state === "changes-by-goal" ? crewChangesByGoal : undefined,
     knowledgeBatches,
-    widgets: knowledgeBatches ? sameSpaceKnowledgeWidgets : homeWidgets,
+    widgets:
+      state === "first-setup"
+        ? {
+            ...homeWidgets,
+            allGoals: [],
+            latestResults: [],
+            accepted: [],
+            done: { ...homeWidgets.done, goals: [], weeks: [] },
+          }
+        : knowledgeBatches
+          ? sameSpaceKnowledgeWidgets
+          : homeWidgets,
     agents:
       // No tool is connected, so none of theirs works.
-      state === "connect-ai-space"
+      state === "connect-ai-space" || state === "first-setup"
         ? []
         : state === "worst-case"
           ? stressAgents

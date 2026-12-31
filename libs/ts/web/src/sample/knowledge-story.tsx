@@ -672,6 +672,19 @@ function KnowledgeScenario({
             proposals={queue}
             decisions={decisions}
             approveAll={state === "review-withdrawn" ? false : undefined}
+            renderChangeAction={
+              state === "review-withdrawn"
+                ? () => (
+                    <Button
+                      variant="secondary"
+                      size={phone ? "touch" : "md"}
+                      onClick={() => {}}
+                    >
+                      Erase for good…
+                    </Button>
+                  )
+                : undefined
+            }
             initial={target}
             otherWaits={review.others.map(({ hours }) => hours)}
             phone={phone}
@@ -745,6 +758,11 @@ function KnowledgeScenario({
             canReview={fixture.canReview}
             canEdit={fixture.canEdit}
             canFix={fixture.canFix}
+            entryActions={
+              state === "removed"
+                ? [{ id: "/erase", label: "Erase for good" }]
+                : undefined
+            }
             empty={fixture.isEmpty}
             onConnectTool={
               state === "empty-connect"

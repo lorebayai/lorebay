@@ -96,7 +96,7 @@ type DisconnectPick = {
 
 type StoryProps = {
   mode: string;
-  /** The card a person in no space gets in place of the setup card. */
+  /** The card a person without a connected tool sees. */
   connect?: ReactNode;
   /** The org a person in no space has a space to join in. */
   openSpaces?: string;
@@ -114,6 +114,7 @@ type StoryProps = {
   refusals?: Readonly<Record<string, string>>;
   myAgentsBand?: ReactNode;
   myAgentsSetupLine?: ReactNode;
+  setupCardLine?: ReactNode;
   agentRefusalEnd?: Readonly<Record<string, ReactNode>>;
   widgets?: Pick<
     MyAgentsViewProps,
@@ -451,6 +452,7 @@ export function PeopleAgentsStory({
   refusals,
   myAgentsBand,
   myAgentsSetupLine,
+  setupCardLine,
   agentRefusalEnd,
   widgets,
   paged,
@@ -977,7 +979,7 @@ export function PeopleAgentsStory({
               ? personalSpaceNamespace.href
               : emptyPersonalHref,
           }),
-    counts: ownsOrganization ? frame.counts : sampleCounts(0),
+    counts: ownsOrganization && !connect ? frame.counts : sampleCounts(0),
     searchGroups: ownsOrganization ? frame.searchGroups : [],
     spaceId: routedFrame?.spaceId,
     section: routedFrame?.section,
@@ -1324,6 +1326,7 @@ export function PeopleAgentsStory({
       }}
       myAgentsBand={myAgentsBand}
       myAgentsSetupLine={myAgentsSetupLine}
+      setupCardLine={setupCardLine}
       agentRefusalEnd={agentRefusalEnd}
       readRetryPrompt={
         mode === "failed-and-blocked"
