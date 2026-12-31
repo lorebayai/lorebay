@@ -116,7 +116,8 @@ export const PluginSuggested: Story = {
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     const dialog = within(await page.findByRole("dialog"));
-    await expect(dialog.getByText("Juno joined Crew launch")).toBeVisible();
+    const title = await dialog.findByText("Juno joined Crew launch");
+    await waitFor(() => expect(title).toBeVisible());
     const copy = await dialog.findByRole("button", { name: "Copy message" });
     await expect(copy).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Done" })).toBeVisible();
