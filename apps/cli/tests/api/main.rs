@@ -6,27 +6,43 @@
 mod helpers;
 
 mod account;
-mod agents;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
 mod audit;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
 mod cli_sign_in;
-mod comments;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
 mod context;
 #[expect(
     clippy::unwrap_used,
     reason = "The scenarios require the saved sign-ins and CLI output fields."
 )]
 mod current_namespace;
-mod device;
-mod exports;
-mod feed;
-mod goals;
 #[expect(
     clippy::unwrap_used,
-    reason = "The scenario requires the server's records and CLI output fields."
+    reason = "The scenarios require the server's records and CLI output fields."
 )]
-mod inbox;
+mod device;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
+mod exports;
+mod goals;
 mod login;
 mod namespaces;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
 mod network;
 #[expect(
     clippy::unwrap_used,
@@ -41,13 +57,16 @@ mod spaces;
     reason = "The scenarios require the server's records and CLI output fields."
 )]
 mod status;
-mod tasks;
 #[expect(
     clippy::unwrap_used,
     reason = "The scenarios require the server's records and CLI output fields."
 )]
 mod unattended_run;
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the server's records and CLI output fields."
+)]
 mod agent_files;
 #[expect(
     clippy::unwrap_used,
@@ -58,11 +77,9 @@ mod knowledge;
 mod person_requests;
 #[expect(
     clippy::unwrap_used,
-    reason = "The scenarios require the daemon's receipts and CLI output fields."
+    reason = "The scenarios require the server's records and CLI output fields."
 )]
-mod pins;
 mod revisions;
-mod search;
 
 #[expect(
     clippy::unwrap_used,

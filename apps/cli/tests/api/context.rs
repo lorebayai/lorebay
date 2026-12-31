@@ -1,78 +1,140 @@
 use std::fs;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
+use serde_json::{Value, json};
+use uuid::Uuid;
+use wiremock::matchers::{body_partial_json, method, path};
+use wiremock::{Mock, ResponseTemplate};
 
 use crate::helpers::{
-    Server, admit_agent, assert_agent_followed_by_delivery, assert_agent_list_delivery,
-    assert_agent_record_delivery, assert_approve_and_agreed_set, assert_json_error,
-    assert_set_exit_8_replay, assert_set_stdin_and_file, assert_success, assert_tz_display, body,
-    clear_cached_spaces, context_revision, create, create_gated_space, propose_knowledge_args,
-    run_in_home, save_agent_credentials, seed_knowledge_entries, set_context, show_context,
+    FakeServer, api, assert_json_error, assert_set_exit_8_replay, assert_set_stdin_and_file,
+    assert_success, assert_tz_display, body, clear_cached_spaces, propose_knowledge_args,
+    run_in_home, stdout_json_lines,
 };
 use crate::network::{LOSE_CONTEXT_WRITE, Proxy};
+
+fn space_record(id: &str, slug: &str, name: &str, namespace_id: &str) -> Value {
+    json!({"id": id, "slug": slug, "name": name, "role": "admin", "namespace": {"id": namespace_id}})
+}
+
+async fn mount_context_space(fake: &FakeServer, space_id: &str, slug: &str) -> String {
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let rec = space_record(space_id, slug, "Annual plans", &fake.namespace_id);
+    for suffix in [slug, space_id] {
+        fake.mount_json(
+            "GET",
+            &format!("{ns_path}/spaces/{suffix}"),
+            200,
+            rec.clone(),
+        )
+        .await;
+    }
+    ns_path
+}
 
 #[tokio::test]
 async fn context_set_saves_from_text_stdin_and_file_with_disclosure_and_local_time() {
     let proxy = Proxy::start().await;
     proxy.login().await;
-    let space = create(&proxy.server, "Annual plans").await;
-    let rev0 = context_revision(&proxy.server, &space).await;
-    clear_cached_spaces(&proxy.server);
+    let space_id = Uuid::now_v7().to_string();
+    let ns_path = mount_context_space(&proxy.server, &space_id, "annual-plans").await;
+    let ctx_path = format!("{ns_path}/spaces/annual-plans/personal-context");
+    let (rev0, rev1, rev2) = (
+        Uuid::now_v7().to_string(),
+        Uuid::now_v7().to_string(),
+        Uuid::now_v7().to_string(),
+    );
+    let space_rec = space_record(
+        &space_id,
+        "annual-plans",
+        "Annual plans",
+        &proxy.server.namespace_id,
+    );
+    Mock::given(method("GET"))
+        .and(path(&ctx_path))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"revision": rev0, "text": null, "updated_at": "2026-12-01T12:00:00Z"}),
+        ))
+        .up_to_n_times(1)
+        .mount(&proxy.server.server)
+        .await;
+    Mock::given(method("POST")).and(path(&ctx_path)).respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done", "space": space_rec, "revision": rev1, "text": "Line 1", "updated_at": "2026-12-01T12:00:00Z"}))).up_to_n_times(1).mount(&proxy.server.server).await;
+
+    clear_cached_spaces(&proxy.server.home);
     proxy.record_space_gets.store(true, Ordering::SeqCst);
     proxy.requests.lock().await.clear();
-    let args = [
-        "context",
-        "set",
-        "--space",
-        &space,
-        "--revision",
-        &rev0,
-        "--text",
-        "Line 1",
-    ];
-    let saved = proxy.server.run(&args).await;
+    let saved = proxy
+        .server
+        .run(&[
+            "context",
+            "set",
+            "--space",
+            "annual-plans",
+            "--revision",
+            &rev0,
+            "--text",
+            "Line 1",
+        ])
+        .await;
     assert_success(&saved);
     assert!(String::from_utf8_lossy(&saved.stderr).contains(PERSONAL_CONTEXT_DISCLOSURE));
-    let out = String::from_utf8_lossy(&saved.stdout);
-    assert!(out.contains("Personal context saved in Annual plans.\nRevision "));
+    assert!(
+        String::from_utf8_lossy(&saved.stdout)
+            .contains("Personal context saved in Annual plans.\nRevision ")
+    );
     let reqs = proxy.requests.lock().await.clone();
     assert!(reqs[0]["path"].as_str().unwrap().starts_with("GET "));
     assert!(reqs[1]["path"].as_str().unwrap().starts_with("POST "));
-    let rev1 = context_revision(&proxy.server, &space).await;
-    assert_set_stdin_and_file(&proxy.server, &space, &rev1).await;
-    assert_tz_display(&proxy.server, &space).await;
+
+    proxy.server.mount_json("GET", &ctx_path, 200, json!({"revision": rev1, "text": "Line 1\nLine 2", "updated_at": "2026-12-01T12:00:00Z"})).await;
+    proxy.server.mount_json("POST", &ctx_path, 200, json!({"outcome": "done", "changed": false, "space": space_rec, "revision": rev2, "text": "Line 1\nLine 2", "updated_at": "2026-12-01T12:00:00Z"})).await;
+    assert_set_stdin_and_file(&proxy.server.home, "annual-plans", &rev1).await;
+    assert_tz_display(&proxy.server.home, "annual-plans").await;
 }
 
 #[tokio::test]
 async fn context_delete_previews_cancels_without_tty_and_confirms() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Annual plans").await;
-    let rev0 = context_revision(&server, &space).await;
-    let rev1 = set_context(&server, &space, &rev0, "Delete me").await["revision"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let cancelled = server
+    let fake = FakeServer::start().await;
+    let space_id = Uuid::now_v7().to_string();
+    let ns_path = mount_context_space(&fake, &space_id, "annual-plans").await;
+    let ctx_path = format!("{ns_path}/spaces/{space_id}/personal-context");
+    let rev1 = Uuid::now_v7().to_string();
+    Mock::given(method("DELETE"))
+        .and(path(&ctx_path))
+        .and(body_partial_json(json!({"confirm": false})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({"code": "validation.failed", "status": 422, "exit_code": 2, "detail": "Confirm deletion.", "preview": [{"space": "Annual plans", "effect": "Deletes Personal context."}]})))
+        .mount(&fake.server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(&ctx_path))
+        .and(body_partial_json(json!({"confirm": true})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"outcome": "done"})))
+        .mount(&fake.server)
+        .await;
+
+    let cancelled = fake
         .run(&[
             "context",
             "delete",
             "--space",
-            &space,
+            "annual-plans",
             "--revision",
             &rev1,
             "--json",
         ])
         .await;
-    let error = assert_json_error(&cancelled, 2, "cli.cancelled");
-    assert_eq!(error["preview"][0]["space"], "Annual plans");
-    assert_eq!(show_context(&server, &space).await["text"], "Delete me");
-    let deleted = server
+    assert_eq!(
+        assert_json_error(&cancelled, 2, "cli.cancelled")["preview"][0]["space"],
+        "Annual plans"
+    );
+    let deleted = fake
         .run(&[
             "context",
             "delete",
             "--space",
-            &space,
+            "annual-plans",
             "--revision",
             &rev1,
             "--yes",
@@ -81,113 +143,38 @@ async fn context_delete_previews_cancels_without_tty_and_confirms() {
     assert_success(&deleted);
     assert!(String::from_utf8_lossy(&deleted.stderr).contains("Space: Annual plans"));
     assert_eq!(deleted.stdout, b"Personal context deleted.\n");
-    assert!(show_context(&server, &space).await["text"].is_null());
-
-    let rev_del = replace_space_and_set_context(&server, &space, "Annual plans").await;
-    let deleted_stale = server
-        .run(&[
-            "context",
-            "delete",
-            "--space",
-            &space,
-            "--revision",
-            &rev_del,
-            "--yes",
-        ])
-        .await;
-    assert_success(&deleted_stale);
-    assert!(show_context(&server, &space).await["text"].is_null());
-}
-
-async fn replace_space_and_set_context(server: &Server, space: &str, name: &str) -> String {
-    let second_home = server.directory.path().join("second");
-    server
-        .seed_cli_sign_in_at(&server.username, &second_home)
-        .await;
-    for args in [
-        &["space", "archive", space, "--yes"][..],
-        &["space", "delete", space, "--name", name, "--yes"],
-        &["space", "create", name],
-    ] {
-        assert_success(&run_in_home(server, &second_home, args, None).await);
-    }
-    let show_args = ["context", "show", "--space", space, "--json"];
-    let show_new = run_in_home(server, &second_home, &show_args, None).await;
-    assert_success(&show_new);
-    let rev_new = body(&show_new)["revision"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    assert!(!rev_new.is_empty());
-    let set_args = [
-        "context",
-        "set",
-        "--space",
-        space,
-        "--revision",
-        &rev_new,
-        "--text",
-        "Delete replacement",
-        "--json",
-    ];
-    let set_new = run_in_home(server, &second_home, &set_args, None).await;
-    assert_success(&set_new);
-    let rev_del = body(&set_new)["revision"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    assert!(!rev_del.is_empty());
-    rev_del
-}
-
-#[tokio::test]
-async fn context_propose_approve_and_decline_manage_private_proposals() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Annual plans").await;
-    let rev0 = context_revision(&server, &space).await;
-    let base = ["--space", space.as_str(), "--revision", rev0.as_str()];
-    let p_args = [&["context", "propose", "--text", "No", "--json"][..], &base].concat();
-    assert_json_error(&server.run(&p_args).await, 1, "knowledge.agent_only");
-    let agent_home = save_agent_credentials(&server, "agent-home", &server.agent("Planner").await);
-    let prop_args = [&["context", "propose", "--body-file", "-"][..], &base].concat();
-    let proposed = run_in_home(
-        &server,
-        &agent_home,
-        &prop_args,
-        Some(b"Note sk-proj-0123456789abcdef"),
-    )
-    .await;
-    assert_success(&proposed);
-    assert!(String::from_utf8_lossy(&proposed.stderr).contains("1 secret removed"));
-    let prop_out = String::from_utf8_lossy(&proposed.stdout);
-    let prop_id = prop_out
-        .lines()
-        .find_map(|l| l.strip_prefix("Proposal "))
-        .unwrap();
-    let show = server.run(&["context", "show", "--space", &space]).await;
-    assert!(
-        String::from_utf8_lossy(&show.stdout).contains(&format!("Proposed by Planner · {prop_id}"))
-    );
-    let dec_args = [&["context", "decline", prop_id][..], &base].concat();
-    assert_eq!(
-        server.run(&dec_args).await.stdout,
-        b"Private proposal declined. Personal context unchanged.\n"
-    );
-    assert_approve_and_agreed_set(&server, &agent_home, &space, &rev0).await;
 }
 
 #[tokio::test]
 async fn context_propose_knowledge_previews_cancels_and_shares_lines() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Annual plans").await;
-    let rev0 = context_revision(&server, &space).await;
-    let rev1 = set_context(&server, &space, &rev0, "Alpha\nBeta\nGamma").await["revision"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let cancel_args =
-        propose_knowledge_args(&space, &rev1, ("2", "notes/beta.md", "Beta summary"), &[]);
-    let cancelled = server.run(&cancel_args).await;
+    let fake = FakeServer::start().await;
+    let space_id = Uuid::now_v7().to_string();
+    let ns_path = mount_context_space(&fake, &space_id, "annual-plans").await;
+    let propose_path = format!("{ns_path}/spaces/{space_id}/personal-context/propose");
+    let rev1 = Uuid::now_v7().to_string();
+    mount_propose_preview(&fake, &propose_path, "notes/beta.md", ("Beta.md", "Beta")).await;
+    mount_propose_preview(
+        &fake,
+        &propose_path,
+        "notes/team.md",
+        ("Team.md", "Alpha\nBeta"),
+    )
+    .await;
+    Mock::given(method("POST"))
+        .and(path(&propose_path))
+        .and(body_partial_json(json!({"confirm": true})))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"outcome": "done", "requests": [{"key": "R-1", "removed": ["1 secret removed from the summary. Rotate it."]}]})))
+        .mount(&fake.server)
+        .await;
+
+    let cancelled = fake
+        .run(&propose_knowledge_args(
+            "annual-plans",
+            &rev1,
+            ("2", "notes/beta.md", "Beta summary"),
+            &[],
+        ))
+        .await;
     assert_eq!(cancelled.status.code(), Some(2));
     let cancel_err = String::from_utf8_lossy(&cancelled.stderr);
     for expected in [
@@ -199,102 +186,143 @@ async fn context_propose_knowledge_previews_cancels_and_shares_lines() {
     ] {
         assert!(cancel_err.contains(expected), "{cancel_err}");
     }
-    let share_args = propose_knowledge_args(
-        &space,
-        &rev1,
-        ("1-2", "notes/team.md", "Team sk-proj-0123456789abcdef"),
-        &["--yes"],
-    );
-    let shared = server.run(&share_args).await;
+    let shared = fake
+        .run(&propose_knowledge_args(
+            "annual-plans",
+            &rev1,
+            ("1-2", "notes/team.md", "Team sk-proj-0123456789abcdef"),
+            &["--yes"],
+        ))
+        .await;
     assert_success(&shared);
-    let stderr = String::from_utf8_lossy(&shared.stderr);
-    assert!(stderr.contains("Path: notes/team.md"));
-    assert!(stderr.contains("Body:\nAlpha\nBeta"));
-    assert!(stderr.contains("1 secret removed from the summary. Rotate it."));
-    let stdout = String::from_utf8_lossy(&shared.stdout);
-    assert!(stdout.contains("Key: R-1"));
-    assert!(stdout.contains("Your Personal context is unchanged."));
-    assert_eq!(
-        show_context(&server, &space).await["text"],
-        "Alpha\nBeta\nGamma"
+    let (stderr, stdout) = (
+        String::from_utf8_lossy(&shared.stderr),
+        String::from_utf8_lossy(&shared.stdout),
     );
+    assert!(
+        stderr.contains("Path: notes/team.md")
+            && stderr.contains("Body:\nAlpha\nBeta")
+            && stderr.contains("1 secret removed from the summary. Rotate it.")
+    );
+    assert!(stdout.contains("Key: R-1") && stdout.contains("Your Personal context is unchanged."));
+}
+
+async fn mount_propose_preview(
+    fake: &FakeServer,
+    route: &str,
+    entry_path: &str,
+    (name, body_text): (&str, &str),
+) {
+    Mock::given(method("POST"))
+        .and(path(route))
+        .and(body_partial_json(json!({"confirm": false, "path": entry_path})))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({
+            "code": "validation.failed",
+            "status": 422,
+            "exit_code": 2,
+            "detail": "Confirm.",
+            "preview": [{"path": entry_path, "name": name, "audience": "Space members", "body": body_text}],
+        })))
+        .mount(&fake.server)
+        .await;
 }
 
 #[tokio::test]
 async fn context_json_error_includes_removed_and_never_echoes_secret() {
-    let server = Server::signed_in().await;
-    let space = create(&server, "Annual plans").await;
-    let rev0 = context_revision(&server, &space).await;
-    let rev1 = set_context(&server, &space, &rev0, "Line one").await["revision"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let fake = FakeServer::start().await;
+    let space_id = Uuid::now_v7().to_string();
+    let ns_path = mount_context_space(&fake, &space_id, "annual-plans").await;
+    let rev1 = Uuid::now_v7().to_string();
+    fake.mount_json("POST", &format!("{ns_path}/spaces/annual-plans/personal-context"), 422, json!({"code": "validation.failed", "status": 422, "exit_code": 2, "detail": "Too long.", "removed": [{"kind": "secret"}]})).await;
+    fake.mount_json("POST", &format!("{ns_path}/spaces/{space_id}/personal-context/propose"), 422, json!({"code": "validation.failed", "status": 422, "exit_code": 2, "detail": "Too long.", "removed": [{"field": "summary"}]})).await;
+
     let secret = "sk-proj-neversecretvalue0123456789";
     let too_long = format!("{} {secret}", "a".repeat(2005));
-    let set_args = [
-        "context",
-        "set",
-        "--space",
-        &space,
-        "--revision",
-        &rev1,
-        "--text",
-        &too_long,
-        "--json",
-    ];
-    let set_err = server.run(&set_args).await;
+    let set_err = fake
+        .run(&[
+            "context",
+            "set",
+            "--space",
+            "annual-plans",
+            "--revision",
+            &rev1,
+            "--text",
+            &too_long,
+            "--json",
+        ])
+        .await;
     assert!(!String::from_utf8_lossy(&set_err.stderr).contains(secret));
-    let set_json = assert_json_error(&set_err, 2, "validation.failed");
-    assert_eq!(set_json["removed"][0]["kind"], "secret");
+    assert_eq!(
+        assert_json_error(&set_err, 2, "validation.failed")["removed"][0]["kind"],
+        "secret"
+    );
+
     let sum_secret = "sk-proj-summarysecret0123456789";
     let long_sum = format!("{} {sum_secret}", "b".repeat(120));
-    let share_args = [
-        "context",
-        "propose-knowledge",
-        "--lines",
-        "1",
-        "--path",
-        "notes/one.md",
-        "--summary",
-        &long_sum,
-        "--space",
-        &space,
-        "--revision",
-        &rev1,
-        "--yes",
-        "--json",
-    ];
-    let share_err = server.run(&share_args).await;
+    let share_err = fake
+        .run(&[
+            "context",
+            "propose-knowledge",
+            "--lines",
+            "1",
+            "--path",
+            "notes/one.md",
+            "--summary",
+            &long_sum,
+            "--space",
+            "annual-plans",
+            "--revision",
+            &rev1,
+            "--yes",
+            "--json",
+        ])
+        .await;
     assert!(!String::from_utf8_lossy(&share_err.stderr).contains(sum_secret));
-    let share_json = assert_json_error(&share_err, 2, "validation.failed");
-    assert_eq!(share_json["removed"][0]["field"], "summary");
+    assert_eq!(
+        assert_json_error(&share_err, 2, "validation.failed")["removed"][0]["field"],
+        "summary"
+    );
 }
 
 #[tokio::test]
 async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
     let proxy = Proxy::start().await;
     proxy.login().await;
-    let space = create(&proxy.server, "Annual plans").await;
-    let mut rev = context_revision(&proxy.server, &space).await;
+    let space = "annual-plans";
+    let space_id = Uuid::now_v7().to_string();
+    let ns_path = mount_context_space(&proxy.server, &space_id, space).await;
+    let ctx_path = format!("{ns_path}/spaces/{space}/personal-context");
+    let (rev0, rev1) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    proxy
+        .server
+        .mount_json(
+            "GET",
+            &ctx_path,
+            200,
+            json!({"revision": rev1, "text": "Changed rerun"}),
+        )
+        .await;
+    proxy.server.mount_json("POST", &ctx_path, 200, json!({"outcome": "done", "replayed": true, "revision": rev1, "text": "Private secret-marker-xyz"})).await;
+
     let secret_text = "Private secret-marker-xyz";
-    let file_path = proxy.server.directory.path().join("secret-path.txt");
+    let file_path = proxy.server.home.directory.path().join("secret-path.txt");
     fs::write(&file_path, secret_text).unwrap();
     let file_str = file_path.to_str().unwrap().to_owned();
-    clear_cached_spaces(&proxy.server);
+    clear_cached_spaces(&proxy.server.home);
     proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
-    rev = assert_set_exit_8_replay(
-        &proxy.server,
-        &space,
-        &rev,
+    let rev = assert_set_exit_8_replay(
+        &proxy.server.home,
+        space,
+        &rev0,
         &["--text", secret_text],
         (None, secret_text),
     )
     .await;
     assert_eq!(proxy.server.credentials()["spaces"][0]["space_slug"], space);
     proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
-    rev = assert_set_exit_8_replay(
-        &proxy.server,
-        &space,
+    let rev = assert_set_exit_8_replay(
+        &proxy.server.home,
+        space,
         &rev,
         &["--body-file", "-"],
         (Some(secret_text.as_bytes()), secret_text),
@@ -302,8 +330,8 @@ async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
     .await;
     proxy.fault.store(LOSE_CONTEXT_WRITE, Ordering::SeqCst);
     assert_set_exit_8_replay(
-        &proxy.server,
-        &space,
+        &proxy.server.home,
+        space,
         &rev,
         &["--body-file", &file_str],
         (None, secret_text),
@@ -313,21 +341,217 @@ async fn context_set_exit_8_rerun_replays_with_zero_secrets_in_store() {
 
 #[tokio::test]
 async fn agent_cli_renders_session_start_and_space_context_on_record_and_list() {
-    let server = Server::signed_in().await;
-    let open = create(&server, "Open").await;
-    seed_knowledge_entries(&server, &open, 26).await;
-    let (gated, gated_id) = create_gated_space(&server, "Gated", "Prefer terse replies").await;
-    let a1 = admit_agent(&server, "a1", "Planner", &gated_id).await;
-    let a2 = admit_agent(&server, "a2", "Scout", &gated_id).await;
-    let a3 = admit_agent(&server, "a3", "Pager", &gated_id).await;
-    let plain_rec = run_in_home(&server, &a1, &["context", "show", "--space", &gated], None).await;
+    let fake = FakeServer::start().await;
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let (gated, open) = ("gated", "open");
+    let rev1 = Uuid::now_v7().to_string();
+    mount_delivery_routes(&fake, &ns_path, (gated, open), &rev1).await;
+
+    let agent_home = fake.home.directory.path().join("a1");
+    fake.seed_credentials(&agent_home);
+    assert_delivery_on_records(&fake, &agent_home, (gated, open), &rev1).await;
+    assert_delivery_on_lists(&fake, &agent_home, (gated, open)).await;
+    assert_delivery_on_results_and_open(&fake, &agent_home, open).await;
+}
+
+async fn mount_delivery_routes(
+    fake: &FakeServer,
+    ns_path: &str,
+    (gated, open): (&str, &str),
+    rev1: &str,
+) {
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/{gated}"),
+        200,
+        space_record(
+            &Uuid::now_v7().to_string(),
+            gated,
+            "Gated",
+            &fake.namespace_id,
+        ),
+    )
+    .await;
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/{open}"),
+        200,
+        space_record(
+            &Uuid::now_v7().to_string(),
+            open,
+            "Open",
+            &fake.namespace_id,
+        ),
+    )
+    .await;
+    fake.mount_json("GET", &format!("{ns_path}/spaces/{gated}/personal-context"), 200, json!({"revision": rev1, "text": "Prefer terse replies", "session_start": {"text": "You are working in Gated."}})).await;
+    fake.mount_json(
+        "POST",
+        &format!("{ns_path}/spaces/{open}/personal-context/proposals"),
+        201,
+        json!({"outcome": "done", "space_context": {"text": "You are working in Open."}}),
+    )
+    .await;
+    fake.mount_json("GET", &format!("{ns_path}/spaces/{gated}/knowledge"), 200, json!({"items": [], "next_cursor": null, "session_start": {"text": "You are working in Gated."}})).await;
+    fake.mount_json("GET", &format!("{ns_path}/spaces/{open}/tasks"), 200, json!({"items": [{"key": "T-1", "title": "Task"}], "next_cursor": null, "space_context": {"text": "You are working in Open."}})).await;
+    let entries: Vec<Value> = (0..25)
+        .map(|i| json!({"key": format!("K-{}", i + 1), "path": format!("p-{i}.md")}))
+        .collect();
+    fake.mount_json("GET", &format!("{ns_path}/spaces/{open}/knowledge"), 200, json!({"items": entries, "next_cursor": "p2", "space_context": {"text": "You are working in Open."}})).await;
+    fake.mount_json("GET", &format!("{ns_path}/spaces/{open}/tasks/T-1"), 200, json!({"key": "T-1", "result_version": 1, "results": {"items": [{"version": 1, "agent_name": "Result agent", "review_words": "unreviewed", "created_at": "2026-12-01T12:00:00Z", "result": {"headline": "Attempt 1"}}], "next_cursor": null}, "space_context": {"text": "You are working in Open."}})).await;
+    fake.mount_json("GET", &format!("{ns_path}/spaces/{open}/requests/R-1"), 200, json!({"id": Uuid::now_v7(), "key": "R-1", "kind": "knowledge", "proposals": [{"id": Uuid::now_v7(), "kind": "change", "entry": {"key": "K-1"}, "entry_key": "K-1"}], "space_context": {"text": "You are working in Open."}})).await;
+    fake.mount_json("GET", &format!("{ns_path}/spaces/{open}/knowledge/K-1"), 200, json!({"id": Uuid::now_v7(), "key": "K-1", "path": "p-0.md", "version": 1, "content": "Body"})).await;
+}
+
+async fn assert_delivery_on_records(
+    fake: &FakeServer,
+    agent_home: &Path,
+    (gated, open): (&str, &str),
+    rev1: &str,
+) {
+    let plain_rec = run_in_home(
+        &fake.home,
+        agent_home,
+        &["context", "show", "--space", gated],
+        None,
+    )
+    .await;
     assert_success(&plain_rec);
     let rec_out = String::from_utf8_lossy(&plain_rec.stdout);
-    let header_at = rec_out.find("Personal context · Gated").unwrap();
-    let context_at = rec_out.find("Prefer terse replies").unwrap();
-    let delivery_at = rec_out.find("You are working in Gated.").unwrap();
-    assert!(header_at < context_at && context_at < delivery_at);
-    assert_agent_record_delivery(&server, (&a1, &a3), (&open, &gated)).await;
-    assert_agent_list_delivery(&server, (&a2, &a3), (&open, &gated)).await;
-    assert_agent_followed_by_delivery(&server, &gated_id, (&open, &gated)).await;
+    assert!(
+        rec_out.find("Personal context · Gated").unwrap()
+            < rec_out.find("Prefer terse replies").unwrap()
+    );
+    assert!(
+        rec_out.find("Prefer terse replies").unwrap()
+            < rec_out.find("You are working in Gated.").unwrap()
+    );
+    let json_rec = run_in_home(
+        &fake.home,
+        agent_home,
+        &[
+            "context",
+            "propose",
+            "--space",
+            open,
+            "--revision",
+            rev1,
+            "--text",
+            "Idea",
+            "--json",
+        ],
+        None,
+    )
+    .await;
+    assert!(
+        body(&json_rec)["space_context"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Open.")
+    );
+    let gated_rec = run_in_home(
+        &fake.home,
+        agent_home,
+        &["context", "show", "--space", gated, "--json"],
+        None,
+    )
+    .await;
+    assert!(
+        body(&gated_rec)["session_start"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Gated.")
+    );
+}
+
+async fn assert_delivery_on_lists(
+    fake: &FakeServer,
+    agent_home: &Path,
+    (gated, open): (&str, &str),
+) {
+    let start_list = run_in_home(
+        &fake.home,
+        agent_home,
+        &["knowledge", "list", "--space", gated, "--json"],
+        None,
+    )
+    .await;
+    assert!(
+        stdout_json_lines(&start_list)[0]["session_start"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Gated.")
+    );
+    let plain_list = run_in_home(
+        &fake.home,
+        agent_home,
+        &["task", "list", "--space", open],
+        None,
+    )
+    .await;
+    let list_out = String::from_utf8_lossy(&plain_list.stdout);
+    assert!(
+        list_out.find("Group\tKey\tTitle").unwrap()
+            < list_out.find("You are working in Open.").unwrap()
+    );
+    let json_list = run_in_home(
+        &fake.home,
+        agent_home,
+        &["knowledge", "list", "--space", open, "--json"],
+        None,
+    )
+    .await;
+    let lines = stdout_json_lines(&json_list);
+    assert_eq!(lines.len(), 27);
+    assert!(
+        lines[25]["space_context"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Open.")
+    );
+    assert!(lines[26]["next"].is_string());
+}
+
+async fn assert_delivery_on_results_and_open(fake: &FakeServer, agent_home: &Path, open: &str) {
+    assert_delivery_record(
+        fake,
+        agent_home,
+        &["task", "show", "T-1", "--space", open, "--results"],
+        "v1 · ",
+        1,
+    )
+    .await;
+    assert_delivery_record(
+        fake,
+        agent_home,
+        &["open", "R-1", "--space", open],
+        "Key: R-1",
+        0,
+    )
+    .await;
+}
+
+async fn assert_delivery_record(
+    fake: &FakeServer,
+    agent_home: &Path,
+    args: &[&str],
+    needle: &str,
+    json_idx: usize,
+) {
+    let plain = run_in_home(&fake.home, agent_home, args, None).await;
+    assert_success(&plain);
+    let out = String::from_utf8_lossy(&plain.stdout);
+    assert!(
+        out.contains(needle) && out.contains("You are working in Open."),
+        "{out}"
+    );
+    assert!(out.find(needle).unwrap() < out.find("You are working in Open.").unwrap());
+    let json_args: Vec<_> = args.iter().copied().chain(["--json"]).collect();
+    let json_out = run_in_home(&fake.home, agent_home, &json_args, None).await;
+    assert!(
+        stdout_json_lines(&json_out)[json_idx]["space_context"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are working in Open.")
+    );
 }

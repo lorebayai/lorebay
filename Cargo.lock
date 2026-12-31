@@ -3567,7 +3567,6 @@ dependencies = [
  "lorebay-types",
  "reqwest",
  "rustix",
- "sea-orm",
  "serde",
  "serde_json",
  "sha2",
@@ -3579,6 +3578,7 @@ dependencies = [
  "uuid",
  "webbrowser",
  "whoami",
+ "wiremock",
 ]
 
 [[package]]
