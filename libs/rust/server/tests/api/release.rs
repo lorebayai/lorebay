@@ -80,6 +80,7 @@ pub(super) const CORE_SURFACES: &[&str] = &[
     "space_settings",
     "step_up",
     "suggestions",
+    "tokens",
     "trim",
     "unsubscribe",
     "uploads",

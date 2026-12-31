@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
+use crate::accounts::personal_tokens;
+
 use std::slice::from_ref;
 
 use chrono::{DateTime, Datelike, TimeDelta, Timelike, Utc};
@@ -22,7 +24,7 @@ use zip::ZipArchive;
 use super::agents::agent_files::helpers::{complete, registration};
 use super::comments::add;
 use super::helpers::{
-    DEVICE_A, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, assert_problem, authorize_for,
+    DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
     create_password_session_ok, create_space, decode_claims, done_result, list_page, login,
     namespace_path, namespace_space_path, password_session, request,
 };
@@ -862,7 +864,7 @@ async fn sign_in_for_export(server: &Server, problem: &Value) -> Value {
 }
 
 async fn ready_export(server: &Server, owner: &Value, path: &str) -> Value {
-    timeout(TEST_TIMEOUT, async {
+    timeout(Duration::from_secs(60), async {
         loop {
             let export = record(
                 server,
@@ -1455,6 +1457,100 @@ async fn pause_export_revocation(db: &impl ConnectionTrait, id: Uuid) {
          BEGIN SELECT RAISE(ABORT, 'paused export revocation'); END"
     };
     db.execute_unprepared(trigger).await.unwrap();
+}
+
+#[tokio::test]
+async fn personal_token_cannot_save_an_export_and_its_space_limits_export_reads() {
+    let (server, owner, agent) = setup_exports().await;
+    let (_, _, file) = seed_export(&server, &owner, &agent, b"Export sample").await;
+    create_space(&server, &owner, "Ops").await;
+    let browser = create_password_session_ok(&server, DEVICE_A).await;
+    let exports = namespace_path("/exports");
+    let response = send_keyed(
+        &server,
+        &browser,
+        (Method::POST, &exports, &Uuid::now_v7().to_string()),
+        json!({"space":"team"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let started = done_result(response.json().await.unwrap());
+    let path = format!("{exports}/{}", started["id"].as_str().unwrap());
+    ready_export(&server, &owner, &path).await;
+    let unrestricted = personal_tokens::token(
+        &server,
+        &browser,
+        json!({"name":"release-bot","can":"read-write"}),
+    )
+    .await;
+    let token = json!({"access_token":unrestricted["secret"]});
+    let read = list_page(&server, &token, &path, &[]).await;
+    assert_eq!(read["id"], started["id"]);
+    let response = request(
+        &server,
+        &token,
+        Method::GET,
+        &format!("{path}/content"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(response, StatusCode::FORBIDDEN, "token.control").await;
+    let scoped =
+        personal_tokens::token(&server, &browser, json!({"name":"ops-bot","space":"ops"})).await;
+    let token = json!({"access_token":scoped["secret"]});
+    let response = request(&server, &token, Method::GET, &path, Value::Null).await;
+    assert_problem(response, StatusCode::FORBIDDEN, "token.space_only").await;
+    assert_scoped_token_lists(&server, (&owner, &agent), &token, &file).await;
+    server.stop().await;
+}
+
+async fn assert_scoped_token_lists(
+    server: &Server,
+    (person, agent): (&Value, &Value),
+    token: &Value,
+    file: &Value,
+) {
+    let waiter =
+        call(server, agent, "list_spaces", json!({})).await["items"][0]["caller_person_id"].clone();
+    let asked = call(
+        server,
+        agent,
+        "ask_question",
+        json!({"space_id":server.space_id(),"to":waiter,"question":"Which road?"}),
+    )
+    .await;
+    let waiting = namespace_path("/requests");
+    let own = list_page(server, person, &waiting, &[]).await;
+    assert!(
+        own.to_string().contains(asked["id"].as_str().unwrap()),
+        "{own}"
+    );
+    let scoped = list_page(server, token, &waiting, &[]).await;
+    assert_eq!(scoped["head"]["total"], 0, "{scoped}");
+    assert!(
+        !scoped.to_string().contains(asked["id"].as_str().unwrap()),
+        "{scoped}"
+    );
+    let response = request(
+        server,
+        token,
+        Method::GET,
+        &format!("{waiting}?space=team"),
+        Value::Null,
+    )
+    .await;
+    assert_problem(response, StatusCode::FORBIDDEN, "token.space_only").await;
+    let latest = namespace_path("/files?view=results");
+    let own = list_page(server, person, &latest, &[]).await;
+    assert!(
+        own.to_string().contains(file["id"].as_str().unwrap()),
+        "{own}"
+    );
+    let scoped = list_page(server, token, &latest, &[]).await;
+    assert!(
+        !scoped.to_string().contains(file["id"].as_str().unwrap()),
+        "{scoped}"
+    );
 }
 
 #[tokio::test]

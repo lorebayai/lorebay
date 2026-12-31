@@ -814,6 +814,9 @@ pub struct PursuedGoal {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalFindingSource {
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub token: Option<PersonRef>,
     /// The person who supplied or recorded these words or figures.
     pub by: PersonRef,
     /// The agent's vendor mark.

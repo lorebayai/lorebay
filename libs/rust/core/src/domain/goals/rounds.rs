@@ -610,6 +610,7 @@ async fn record_findings(
             .map_err(|err| round_finding_error(idx, err))?;
         prepared.push(FindingInput {
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_version_id: evidence_version(
                 write,
                 caller,

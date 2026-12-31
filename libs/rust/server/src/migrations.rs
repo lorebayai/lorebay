@@ -72,6 +72,7 @@ pub const OSS_TABLES: &[&str] = &[
     "operator_act_recipient",
     "parked_event",
     "person_sign_in",
+    "personal_token",
     "preview_grant",
     "purge_rows",
     "rate_limit",

@@ -9,6 +9,9 @@ pub(super) enum DecisionChannel {
     CliSignIn {
         device: Option<String>,
     },
+    CliToken {
+        name: String,
+    },
     Form {
         tool: String,
     },
@@ -27,6 +30,9 @@ impl DecisionChannel {
     /// The channel a decision's columns name; a relayed one is told from its relay instead.
     pub(super) fn stored(channel: Option<&str>, device: Option<&str>, tool: Option<&str>) -> Self {
         match channel {
+            Some("cli_token") => Self::CliToken {
+                name: device.unwrap_or_default().into(),
+            },
             Some("web") => Self::Web,
             Some("step_up") => Self::StepUp {
                 tool: tool.map(str::to_owned),
@@ -70,6 +76,9 @@ impl DecisionChannel {
                 device = text(device)
             ),
             Self::CliSignIn { device: None } => message!(messages, "request-channel-cli"),
+            Self::CliToken { name } => {
+                message!(messages, "request-channel-cli-token", token = text(name))
+            }
             Self::Form { tool } => message!(messages, "request-channel-form", tool = text(tool)),
             Self::Relay {
                 in_chat: true,
@@ -100,6 +109,7 @@ impl DecisionChannel {
     pub(super) fn code(&self) -> &'static str {
         match self {
             Self::CliSignIn { .. } => "cli_sign_in",
+            Self::CliToken { .. } => "cli_token",
             Self::Form { .. } => "form",
             Self::Relay { in_chat: true, .. } => "chat_relay",
             Self::Relay { in_chat: false, .. } => "cli_relay",

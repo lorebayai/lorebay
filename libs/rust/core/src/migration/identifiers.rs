@@ -1129,6 +1129,9 @@ pub(super) enum SpaceGoalFinding {
     EvidenceFileId,
     EvidenceLink,
     EvidenceNote,
+    EvidenceTokenId,
+    EvidenceTokenName,
+    EvidenceTokenPersonId,
     EvidenceVersionId,
     FailingSince,
     Failures,
@@ -1145,6 +1148,8 @@ pub(super) enum SpaceGoalFinding {
     StateFindingId,
     Table,
     TenantId,
+    TokenId,
+    TokenName,
     Verdict,
     WordingVersion,
 }

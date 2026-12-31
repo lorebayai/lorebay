@@ -17,6 +17,13 @@ pub struct Model {
     pub person_id: Uuid,
     pub agent_id: Option<Uuid>,
     pub evidence_agent_id: Option<Uuid>,
+    pub token_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub token_name: Option<String>,
+    pub evidence_token_id: Option<Uuid>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub evidence_token_name: Option<String>,
+    pub evidence_token_person_id: Option<Uuid>,
     pub evidence_version_id: Option<Uuid>,
     pub independent: bool,
     pub sets_state: bool,
