@@ -969,6 +969,7 @@ function KnowledgeLibrary(
         !(phone && props.entryEditor) && <FrameOfflineNotice />
       )}
       {pendingReview &&
+        !props.review &&
         !searching &&
         !props.entryEditor &&
         !entry &&
@@ -983,6 +984,7 @@ function KnowledgeLibrary(
           />
         )}
       {own &&
+        !props.review &&
         canWrite &&
         !listBlocked &&
         !searching &&

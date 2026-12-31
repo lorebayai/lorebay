@@ -460,6 +460,10 @@
   padding-block-start: env(safe-area-inset-top);
 }
 
+.review[data-phone] .coverActions {
+  margin-inline-end: calc(-1 * var(--space-sm));
+}
+
 .review[data-phone] .paneBody {
   flex: 1;
   min-block-size: 0;
