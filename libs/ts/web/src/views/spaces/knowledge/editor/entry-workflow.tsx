@@ -1678,6 +1678,18 @@ export function EntryConfirmation({
           })}
         </p>
       )}
+      {base.attachments
+        ?.filter(
+          ({ href }) => !target.attachments?.some((kept) => kept.href === href),
+        )
+        .map(({ name, href }) => (
+          <p key={href}>
+            {t.rich("web.library.confirm.removes", {
+              name,
+              file: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </p>
+        ))}
       {contributor && (
         <EntryFold title={t("web.library.confirm.previewAsApproved")}>
           <MarkdownView

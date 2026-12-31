@@ -999,6 +999,7 @@ function KnowledgeWorkspace({
       summary: resolved.entry.summary,
       body: resolved.entry.body,
       rule: Boolean(resolved.entry.rule),
+      attachments: resolved.entry.attachments,
     };
     setDialog(undefined);
     setEditor({
@@ -3693,7 +3694,11 @@ function KnowledgeWorkspace({
                           recordId: "new",
                           version: 1,
                           base,
-                          draft: { ...current.draft, rule: false },
+                          draft: {
+                            ...current.draft,
+                            rule: false,
+                            attachments: undefined,
+                          },
                           replacedRemoved: {
                             id: current.recordId,
                             path: current.base.path,

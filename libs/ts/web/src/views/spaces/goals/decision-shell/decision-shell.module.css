@@ -97,6 +97,15 @@
 .focused .previewToggle {
   padding-inline: 0;
 }
+
+.dialog:not([data-phone]) .fileAction {
+  margin-inline: calc(-1 * (var(--button-padding) + var(--space-border)));
+}
+
+.dialog[data-phone] .fileAction,
+.focused .fileAction {
+  padding-inline: 0;
+}
 .actions {
   display: flex;
   flex-wrap: wrap;

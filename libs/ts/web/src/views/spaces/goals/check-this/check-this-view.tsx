@@ -117,6 +117,7 @@ function ScopedCheckThis({
   const formats = useFormats();
   const id = useId();
   const fileInput = useRef<HTMLInputElement>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
   const [note, setNote] = useState(initialNote);
   const [reading, setReading] = useState("");
   const [file, setFile] = useState<File>();
@@ -361,7 +362,9 @@ function ScopedCheckThis({
               />
               <div>
                 <Button
+                  ref={attachButton}
                   variant="ghost"
+                  className={css.fileAction}
                   type="button"
                   size={phone ? "touch" : "lg"}
                   leadingIcon={Paperclip}
@@ -380,10 +383,12 @@ function ScopedCheckThis({
                   <bdi dir="ltr">{file.name}</bdi>
                   <Button
                     variant="ghost"
+                    className={css.fileAction}
                     type="button"
                     size={phone ? "touch" : "lg"}
                     disabled={readOnly || busy}
                     onClick={() => {
+                      attachButton.current?.focus();
                       setFile(undefined);
                       setDismissedError(error);
                     }}

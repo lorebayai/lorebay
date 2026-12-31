@@ -763,7 +763,6 @@ function Attached({
           </li>
         ) : (
           <li key={file.id} dir="auto">
-            <span className={css.key}>{file.key}</span>{" "}
             <FileLink {...context} file={file} />
           </li>
         ),

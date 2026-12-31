@@ -43,6 +43,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { useWebSettings } from "../../../../shell/web-settings";
 import {
   cleanPaste,
@@ -718,13 +719,20 @@ export function EntryEditor({
       size={size}
       className={css.flushGhost}
       variant="ghost"
-      onClick={() => {
-        update({ ...draft, ...remove });
+      onClick={(event) => {
+        const extras = event.currentTarget.parentElement;
+        flushSync(() => {
+          update({ ...draft, ...remove });
+        });
+        // The pressed button is gone; keep the keyboard among the file controls.
+        extras
+          ?.querySelector<HTMLElement>(":scope > button:last-of-type")
+          ?.focus();
       }}
     >
       {t.rich("web.library.editor.removeAttachment", {
         name,
-        file: (chunks) => <bdi>{chunks}</bdi>,
+        file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
       })}
     </Button>
   );
