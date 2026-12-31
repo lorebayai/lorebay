@@ -331,7 +331,7 @@ export function StepUpConfirmationForm({
   const [passwordMissing, setPasswordMissing] = useState(false);
   return (
     <form
-      className={className}
+      className={[css.confirmationForm, className].filter(Boolean).join(" ")}
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
