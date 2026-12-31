@@ -6,10 +6,10 @@ use axum::http::{Method, StatusCode};
 use chrono::{DateTime, Utc};
 use lorebay_core::{
     ActorChannel, Caller, CallerError, Person, PersonAddOffer, PersonAddVia, PersonDetails,
-    PersonError, Preview, SetupLinkSpace, SetupLinkSpaceOffer, TenantError, TenantKind, Write,
-    WriteAsk, WriteOperation, WriteOutcome, WriteSubject, add_setup_link_spaces_in,
-    held_setup_link_spaces, lock_tenant_for_person_change, open_space_ids, person_by_id,
-    resolve_tenant,
+    PersonError, Preview, SetupLinkSpace, SetupLinkSpaceOffer, SetupLinkSpacesAdded, SpaceRole,
+    TenantError, TenantKind, Write, WriteAsk, WriteOperation, WriteOutcome, WriteSubject,
+    add_setup_link_and_further_spaces_in, add_setup_link_spaces_in, held_setup_link_spaces,
+    lock_tenant_for_person_change, open_space_ids, person_by_id, resolve_tenant,
 };
 use lorebay_database::begin_read;
 use lorebay_http::{
@@ -50,9 +50,22 @@ pub(crate) struct Acceptance {
     pub(crate) code: Option<Secret<String>>,
     pub(crate) revision: i32,
     pub(crate) key: Option<IdempotencyKey>,
-    /// The Open spaces the person chose.
-    #[builder(default = BTreeSet::new())]
-    pub(crate) spaces: BTreeSet<Uuid>,
+    pub(crate) spaces: AcceptanceSpaces,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum AcceptanceSpaces {
+    Chosen(BTreeSet<Uuid>),
+    Further {
+        ids: Vec<Uuid>,
+        ceiling: Option<SpaceRole>,
+    },
+}
+
+impl From<BTreeSet<Uuid>> for AcceptanceSpaces {
+    fn from(ids: BTreeSet<Uuid>) -> Self {
+        Self::Chosen(ids)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +83,9 @@ pub struct SetupLinkAccepted {
     /// The link's spaces the person is now in, in the link's order, then the other chosen ones.
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
+    /// Whether an offered space could not be given at Host acceptance.
+    #[builder(default = false)]
+    pub space_unavailable: bool,
 }
 
 impl SetupLinkJoined {
@@ -336,8 +352,11 @@ fn keyed_acceptance(
         .tenant_id(Some(context.tenant_id))
         .object_ids(vec![context.tenant_id, acceptance.link])
         .build();
+    let AcceptanceSpaces::Chosen(chosen) = &acceptance.spaces else {
+        return Err(anyhow!("setup-link idempotency requires person-chosen spaces").into());
+    };
     // The code is a secret, so only the chosen spaces are digested.
-    let digest = RequestDigest::of(&call, &acceptance.spaces).map_err(anyhow::Error::from)?;
+    let digest = RequestDigest::of(&call, chosen).map_err(anyhow::Error::from)?;
     Ok(KeyedWrite::builder()
         .caller(IdempotencyCaller::Account(context.account_id))
         .key(key)
@@ -407,37 +426,88 @@ async fn apply_acceptance(
     .await?;
     let now = DateTime::<Utc>::from(state.clock.now());
     check_offer(&link, acceptance.revision, confirm.as_ref(), now)?;
-    let chosen = chosen_offers(write.transaction(), context.tenant_id, &acceptance.spaces).await?;
+    let chosen = match &acceptance.spaces {
+        AcceptanceSpaces::Chosen(ids) => {
+            chosen_offers(write.transaction(), context.tenant_id, ids).await?
+        }
+        AcceptanceSpaces::Further { .. } => Vec::new(),
+    };
     let (joined, role) = join_person(write, context, account, &link).await?;
-    let mut offered = offers(&link)?;
-    offered.extend(chosen);
-    let added = add_setup_link_spaces_in(write, &offered)
-        .await
-        .map_err(space_error)?;
+    let result =
+        add_acceptance_spaces(write, offers(&link)?, chosen, &acceptance.spaces, &joined).await?;
     use_offer(write.transaction(), link, confirm, now).await?;
-    if let Some(callback) = &state.identity.setup_link_used {
-        let used = SetupLinkUsed::builder()
-            .tenant_id(context.tenant_id)
-            .link(acceptance.link)
-            .account_id(context.account_id)
-            .joined(&joined)
-            .spaces(added.as_slice())
-            .build();
-        callback.setup_link_used(write.transaction(), &used).await?;
-    }
+    notify_used(write.transaction(), state, context, &joined, &result.added).await?;
     let person = require_stored_id(&joined.person().id)?;
-    let spaces = answered_spaces(write.transaction(), context, acceptance, person).await?;
+    let spaces = answered_spaces(
+        write.transaction(),
+        context,
+        acceptance,
+        person,
+        &result.added,
+    )
+    .await?;
     let is_added = matches!(&joined, SetupLinkJoined::Added(_));
     let accepted = SetupLinkAccepted::builder()
         .joined(joined)
         .org(tenant.name)
         .role(role)
         .spaces(spaces)
+        .space_unavailable(result.space_unavailable)
         .build();
     if !is_added {
         write.finish_without_record();
     }
     Ok(accepted)
+}
+
+async fn add_acceptance_spaces(
+    write: &mut Write<'_>,
+    mut offered: Vec<SetupLinkSpaceOffer>,
+    chosen: Vec<SetupLinkSpaceOffer>,
+    selection: &AcceptanceSpaces,
+    joined: &SetupLinkJoined,
+) -> Result<SetupLinkSpacesAdded, SetupLinkError> {
+    match selection {
+        AcceptanceSpaces::Chosen(_) => {
+            offered.extend(chosen);
+            let added = add_setup_link_spaces_in(write, &offered)
+                .await
+                .map_err(space_error)?;
+            Ok(SetupLinkSpacesAdded::builder().added(added).build())
+        }
+        AcceptanceSpaces::Further { ids, ceiling } => {
+            let further = match joined {
+                SetupLinkJoined::Added(_) => ids.as_slice(),
+                SetupLinkJoined::AlreadyIn(_) => &[],
+            };
+            add_setup_link_and_further_spaces_in(write, &offered, further, *ceiling)
+                .await
+                .map_err(space_error)
+        }
+    }
+}
+
+async fn notify_used(
+    transaction: &DatabaseTransaction,
+    state: &AuthState,
+    context: &AcceptanceContext,
+    joined: &SetupLinkJoined,
+    added: &[Uuid],
+) -> Result<(), SetupLinkError> {
+    if let Some(callback) = &state.identity.setup_link_used {
+        let PersonAddVia::SetupLink { id, .. } = context.origin else {
+            return Err(anyhow!("invalid setup-link acceptance origin").into());
+        };
+        let used = SetupLinkUsed::builder()
+            .tenant_id(context.tenant_id)
+            .link(id)
+            .account_id(context.account_id)
+            .joined(joined)
+            .spaces(added)
+            .build();
+        callback.setup_link_used(transaction, &used).await?;
+    }
+    Ok(())
 }
 
 /// The offers of the chosen spaces, each of which must be one of the tenant's Open spaces.
@@ -465,14 +535,17 @@ async fn answered_spaces(
     context: &AcceptanceContext,
     acceptance: &Acceptance,
     person: Uuid,
+    added: &[Uuid],
 ) -> Result<Vec<SetupLinkSpace>, SetupLinkError> {
     let tenant = context.tenant_id;
     let mut spaces = accepted_spaces_in(transaction, tenant, acceptance.link, person).await?;
-    let rest = acceptance
-        .spaces
-        .iter()
-        .copied()
-        .filter(|chosen| spaces.iter().all(|space| space.id != *chosen));
+    let ids = match &acceptance.spaces {
+        AcceptanceSpaces::Chosen(ids) => ids.iter().copied().collect(),
+        AcceptanceSpaces::Further { .. } => added.to_vec(),
+    };
+    let rest = ids
+        .into_iter()
+        .filter(|id| spaces.iter().all(|space| space.id != *id));
     let chosen = held_setup_link_spaces(transaction, tenant, &open_offers(rest), person)
         .await
         .map_err(anyhow::Error::from)?;
@@ -786,7 +859,7 @@ async fn authorize_replay(
         Ok(StatusCode::OK) => SetupLinkJoined::AlreadyIn(person),
         _ => return Err(anyhow!("invalid setup-link replay status").into()),
     };
-    let spaces = answered_spaces(transaction, context, acceptance, *person_id).await?;
+    let spaces = answered_spaces(transaction, context, acceptance, *person_id, &[]).await?;
     Ok(SetupLinkAccepted::builder()
         .joined(joined)
         .org(tenant.name)
