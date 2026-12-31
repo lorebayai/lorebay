@@ -143,6 +143,14 @@ export const LongCopyPhone: Story = {
   ...story("link-long", true),
   name: "Long saved copy and title on a phone",
 };
+export const LongCopyReported: Story = {
+  ...story("link-long-reported"),
+  name: "Long saved copy with access reports",
+};
+export const LongCopyReportedPhone: Story = {
+  ...story("link-long-reported", true),
+  name: "Long saved copy with access reports on a phone",
+};
 export const DetailsOpen: Story = {
   ...story("link-card"),
   name: "See details open",

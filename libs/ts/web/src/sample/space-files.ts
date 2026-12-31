@@ -106,7 +106,9 @@ export function linkRecord(reported: boolean): LinkCardRecord {
 
 export function stagedLinkRecord(state: string): LinkCardRecord {
   const link = linkRecord(
-    state === "link-reported" || state === "link-reported-reader",
+    state === "link-reported" ||
+      state === "link-reported-reader" ||
+      state === "link-long-reported",
   );
   switch (state) {
     case "link-empty":
@@ -135,6 +137,7 @@ export function stagedLinkRecord(state: string): LinkCardRecord {
         copyDate: undefined,
       };
     case "link-long":
+    case "link-long-reported":
       return {
         ...link,
         title:
@@ -174,7 +177,9 @@ export function fileFixtures(state: string): FileViewRecord[] {
   ).tested;
   const attach = state === "attached" || state === "remove-attachment";
   const picture = state === "not-scanned" || state === "compare-picture";
-  const unsupported = state === "no-preview";
+  const sparsePreview = state === "no-preview-minimum";
+  const fullPreview = state === "no-preview-full";
+  const unsupported = state === "no-preview" || sparsePreview || fullPreview;
   const hidden = state === "hidden";
   const declined = state === "declined";
   const longWords =
@@ -331,28 +336,43 @@ export function fileFixtures(state: string): FileViewRecord[] {
     ];
   }
   if (unsupported) {
+    const copy: FileCopy = {
+      number: 1,
+      basis: 1,
+      date: "Nov 24",
+      size: sparsePreview
+        ? ""
+        : `${String(new TextEncoder().encode(previewSource).byteLength)} B`,
+      author: harbor,
+      source: previewSource,
+    };
     return [
       {
         id: previewFile.id,
         title: taskPreview.title,
-        filename: previewFile.name,
+        filename: fullPreview
+          ? "crew-launch-preview-for-the-customer-success-and-implementation-teams.key"
+          : previewFile.name,
         kind: "Presentation",
         detail: "KEY",
         href: sampleFileAddress(previewFile),
-        task: taskPreview,
-        goal,
-        versions: [
-          {
-            number: 1,
-            basis: 1,
-            date: "Nov 24",
-            size: `${String(new TextEncoder().encode(previewSource).byteLength)} B`,
-            author: harbor,
-            source: previewSource,
-          },
-        ],
-        scanReason:
-          "Lorebay doesn’t extract text from this file, so it can’t check it for secrets.",
+        task: sparsePreview ? undefined : taskPreview,
+        goal: sparsePreview ? undefined : goal,
+        role: fullPreview ? "Supporting" : undefined,
+        description: fullPreview
+          ? "The slides cover what changes for the customer success team at launch, who handles the first handoff, and where to find the rollout calendar."
+          : undefined,
+        versions: fullPreview
+          ? [4, 3, 2, 1].map((number) => ({
+              ...copy,
+              number,
+              basis: number,
+              date: `Nov ${String(20 + number)}`,
+            }))
+          : [copy],
+        scanReason: sparsePreview
+          ? undefined
+          : "Lorebay doesn’t extract text from this file, so it can’t check it for secrets.",
       },
       ...documents,
     ];
