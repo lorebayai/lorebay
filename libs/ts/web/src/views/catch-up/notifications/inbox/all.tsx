@@ -506,9 +506,18 @@ export function ActivityRow({
         : time.label
       : undefined,
   ].filter(Boolean) as string[];
+  const extraNote =
+    !item.title && item.note && (item.kind === "Space" || item.kind === "Org")
+      ? item.note.split(" · ")
+      : [];
   const phoneContext = held
     ? [t("web.catchUp.inbox.openToUndo")]
-    : [...phoneExtra, ...(takenBack && rowState ? [rowState] : [])];
+    : [
+        ...extraNote,
+        ...phoneExtra,
+        ...(takenBack && rowState ? [rowState] : []),
+      ];
+  const wraps = held || extraNote.length > 0;
   const undoName = heading.trim();
   // Approving a goal and approving its drop read alike once the title is all a phone row holds.
   const phoneOutcome =
@@ -530,7 +539,12 @@ export function ActivityRow({
         <DotValues values={context} leads />
       ) : (
         <>
-          {taskActivity || <Sentence item={item} />}
+          {taskActivity || (
+            <>
+              <Sentence item={item} />
+              {extraNote.length > 0 && ` · ${extraNote.join(" · ")}`}
+            </>
+          )}
           {otherSpace && ` · ${otherSpace}`}
         </>
       )}
@@ -572,7 +586,7 @@ export function ActivityRow({
           <span className={css.activityContext} aria-hidden="true">
             <span
               className={css.activitySpace}
-              data-wraps={held ? true : undefined}
+              data-wraps={wraps ? true : undefined}
             >
               <DotValues values={phoneContext} leads />
             </span>
@@ -584,7 +598,7 @@ export function ActivityRow({
             {context.length > 0 && (
               <span
                 className={css.activitySpace}
-                data-wraps={held ? true : undefined}
+                data-wraps={wraps ? true : undefined}
               >
                 <DotValues values={context} leads />
               </span>
@@ -917,6 +931,12 @@ export function ActivityDetail({
             t("web.catchUp.inbox.deliveredResult", {
               actor: `\u2068${item.actor}\u2069`,
             })
+          ) : item.text &&
+            !item.text.includes("\n") &&
+            item.note &&
+            !item.title &&
+            (item.kind === "Space" || item.kind === "Org") ? (
+            `${item.text}\n${item.note}`
           ) : (
             <Sentence item={item} />
           )}

@@ -15,8 +15,8 @@ use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::types::{
     ANSWER_NOT_SENT_KEY, DECISIONS_ANSWERED_TYPE_KEY, DECISIONS_RECORDED_TYPE_KEY,
-    SPACES_GOALS_RECEIVED, SPACES_REMOVED, SPACES_REQUESTS_RECEIVED, WAITING_KEY,
-    is_owner_succession, is_question, is_waiting_question,
+    SPACES_FORMER_OWNER_RETURNED, SPACES_GOALS_RECEIVED, SPACES_REMOVED, SPACES_REQUESTS_RECEIVED,
+    WAITING_KEY, is_owner_succession, is_question, is_waiting_question,
 };
 use crate::zone::read_time_zones;
 use crate::{
@@ -375,7 +375,10 @@ fn own_action_of(event: &Event, notice: &NotificationType, security: bool) -> Op
         Some("person_left" | "person_removed")
     );
     let still_told = security
-        || matches!(notice.key.as_str(), WAITING_KEY | ANSWER_NOT_SENT_KEY)
+        || matches!(
+            notice.key.as_str(),
+            WAITING_KEY | ANSWER_NOT_SENT_KEY | SPACES_FORMER_OWNER_RETURNED
+        )
         || is_owner_succession(event)
         || org_departure_transfer;
     event

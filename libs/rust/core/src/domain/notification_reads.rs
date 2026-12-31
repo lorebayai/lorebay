@@ -438,6 +438,7 @@ type ScopedMap = HashMap<Uuid, IdPair>;
 type Tombstones = HashSet<(ScopeKind, Uuid, ErasureCause)>;
 
 struct BatchState {
+    active_owner_spaces: HashSet<Uuid>,
     admitted: HashSet<Uuid>,
     events: HashMap<Uuid, EventIds>,
     files: ScopedMap,
@@ -464,6 +465,7 @@ struct EventIds {
 }
 
 struct NameScope<'a> {
+    active_owner_spaces: &'a HashSet<Uuid>,
     admitted: &'a HashSet<Uuid>,
     events: &'a HashMap<Uuid, EventIds>,
     removed_records: &'a HashSet<Uuid>,
@@ -501,11 +503,12 @@ impl BatchState {
         let lt = fetch!(c, st, &tenant_ids, Id, [Id, DeletedAt], OptTimeRow);
         let live_t: HashMap<_, _> = lt.into_iter().map(|(id, d)| (id, d.is_none())).collect();
         let ok = tid.is_some_and(|t| live_t.get(&t) == Some(&true) && !erased(&ts, Tenant, t));
-        let (reader_live, live_spaces, admitted) = match (ok, tid, pid) {
+        let (reader_live, live_spaces, admitted, active_owner_spaces) = match (ok, tid, pid) {
             (true, Some(tid), Some(pid)) => load_reader_access(c, tid, pid, &space_ids).await?,
-            _ => (false, HashSet::new(), HashSet::new()),
+            _ => (false, HashSet::new(), HashSet::new(), HashSet::new()),
         };
         let scope = NameScope {
+            active_owner_spaces: &active_owner_spaces,
             admitted: &admitted,
             events: &events,
             removed_records: &objs.removed_records,
@@ -522,6 +525,7 @@ impl BatchState {
             .collect();
         let proposal_words = load_proposal_words(c, &sources).await?;
         Ok(Self {
+            active_owner_spaces,
             admitted,
             events,
             files: objs.files,
@@ -585,6 +589,12 @@ impl BatchState {
             };
             return c.space_id.is_none_or(live_s) && c.refs.iter().all(ref_s);
         }
+        if c.type_key == "spaces.former_owner_returned" {
+            return c
+                .space_id
+                .is_some_and(|id| self.active_owner_spaces.contains(&id) && self.space_ok(id))
+                && c.refs.iter().all(|(k, id)| self.ref_ok(tenant, k, *id));
+        }
         c.space_id.is_none_or(|id| self.space_ok(id))
             && c.refs.iter().all(|(k, id)| self.ref_ok(tenant, k, *id))
     }
@@ -632,6 +642,7 @@ impl BatchState {
         c: &NotificationReadCandidate,
     ) -> NotificationReadDecision {
         let scope = NameScope {
+            active_owner_spaces: &self.active_owner_spaces,
             admitted: &self.admitted,
             events: &self.events,
             removed_records: &self.removed_records,
@@ -691,6 +702,19 @@ impl NameScope<'_> {
             for space_id in removed_space_ids(c, self.events) {
                 if !self.admitted.contains(&space_id) {
                     ids.remove(&space_id);
+                }
+            }
+        }
+        if c.type_key == "spaces.former_owner_returned"
+            && c.space_id
+                .is_none_or(|space_id| !self.active_owner_spaces.contains(&space_id))
+        {
+            if let Some(space_id) = c.space_id {
+                ids.remove(&space_id);
+            }
+            for (kind, id) in &c.refs {
+                if kind == "space" {
+                    ids.remove(id);
                 }
             }
         }
@@ -1530,24 +1554,52 @@ async fn load_reader_access(
     tid: Uuid,
     pid: Uuid,
     sids: &[Uuid],
-) -> Result<(bool, HashSet<Uuid>, HashSet<Uuid>), DbErr> {
+) -> Result<(bool, HashSet<Uuid>, HashSet<Uuid>, HashSet<Uuid>), DbErr> {
     let pf = Condition::all()
         .add(sperson::Column::TenantId.eq(tid))
         .add(sperson::Column::Id.eq(pid))
         .add(sperson::Column::RemovedAt.is_null())
         .add(sperson::Column::Left.eq(false));
     if sperson::Entity::find().filter(pf).one(c).await?.is_none() {
-        return Ok((false, HashSet::new(), HashSet::new()));
+        return Ok((false, HashSet::new(), HashSet::new(), HashSet::new()));
     }
     let sf = sp::Column::TenantId.eq(tid);
-    let live = HashSet::from_iter(fetch!(c, sp, sids, Id, [Id], Uuid, sf));
+    let space_rows = fetch!(
+        c,
+        sp,
+        sids,
+        Id,
+        [Id, State, Visibility],
+        (Uuid, String, Option<String>),
+        sf
+    );
+    let live = space_rows.iter().map(|(id, _, _)| *id).collect();
+    let active_private: HashSet<Uuid> = space_rows
+        .into_iter()
+        .filter_map(|(id, state, visibility)| {
+            (state == "active" && visibility.as_deref() == Some("private")).then_some(id)
+        })
+        .collect();
     let mf = Condition::all()
         .add(member::Column::AccountId.eq(pid))
         .add(member::Column::AgentId.is_null())
         .add(member::Column::State.eq(MEMBER_ACTIVE_STATE))
         .add(member::Column::RemovedAt.is_null());
-    let admitted = HashSet::from_iter(fetch!(c, member, sids, SpaceId, [SpaceId], Uuid, mf));
-    Ok((true, live, admitted))
+    let member_rows = fetch!(
+        c,
+        member,
+        sids,
+        SpaceId,
+        [SpaceId, Role],
+        (Uuid, String),
+        mf
+    );
+    let admitted = member_rows.iter().map(|(id, _)| *id).collect();
+    let active_owner_spaces = member_rows
+        .into_iter()
+        .filter_map(|(id, role)| (role == "owner" && active_private.contains(&id)).then_some(id))
+        .collect();
+    Ok((true, live, admitted, active_owner_spaces))
 }
 
 fn json_uuid(v: &Value, k: &str) -> Option<Uuid> {
