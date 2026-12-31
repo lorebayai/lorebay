@@ -827,12 +827,17 @@ export function FilesListView(props: FilesListViewProps) {
           <ErrorState
             role="alert"
             kind="error"
+            size="list"
             headingLevel={hideHeading ? 1 : 2}
             title={t("web.files.filesPage.errorTitle")}
             description={t("web.files.filesPage.errorLine")}
             action={
               props.empty.onAction && (
-                <Button onClick={props.empty.onAction}>
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={props.empty.onAction}
+                >
                   {props.empty.actionLabel}
                 </Button>
               )

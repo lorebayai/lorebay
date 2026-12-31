@@ -24,6 +24,8 @@ type KindErrorStateProps = Omit<PartProps<"div">, "title"> & {
   description: ReactNode;
   action?: ReactNode;
   placement?: "page" | "inline";
+  /** Compact seal for empty app lists. */
+  size?: "list";
   headingLevel?: HeadingLevel;
 };
 
@@ -78,6 +80,7 @@ function KindErrorState({
   kind,
   placement = "page",
   headingLevel = placement === "page" ? 1 : 3,
+  size,
   ...props
 }: KindErrorStateProps) {
   return (
@@ -85,10 +88,14 @@ function KindErrorState({
       {...props}
       placement={placement}
       headingLevel={headingLevel}
-      titleSize={placement === "page" ? "lg" : undefined}
+      titleSize={placement === "page" && size !== "list" ? "lg" : undefined}
       picture={
         placement === "page" ? (
-          <Seal pose={kind} size="moment" className={styles.picture} />
+          <Seal
+            pose={kind}
+            size={size === "list" ? "empty" : "moment"}
+            className={styles.picture}
+          />
         ) : (
           <Spot name="error" size="lg" />
         )

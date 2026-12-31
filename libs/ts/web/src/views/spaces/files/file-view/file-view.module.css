@@ -13,7 +13,6 @@
   min-inline-size: 0;
 }
 .root[data-wide] .inner {
-  max-inline-size: var(--space-content-max);
   margin-inline: auto;
 }
 .topBar {
@@ -33,9 +32,9 @@
   min-inline-size: 0;
   margin: 0;
   color: var(--color-on-surface);
-  font: var(--type-headline-lg);
-  letter-spacing: var(--type-headline-lg-tracking);
-  font-variation-settings: var(--type-headline-lg-variation);
+  font: var(--type-page-title);
+  letter-spacing: var(--type-page-title-tracking);
+  font-variation-settings: var(--type-page-title-variation);
   overflow-wrap: anywhere;
 }
 .barActions {
@@ -140,22 +139,37 @@
   inline-size: auto;
   max-inline-size: 100%;
   block-size: auto;
-  max-block-size: min(72vh, 840px);
+  max-block-size: var(--image-compare-height);
   margin-inline: auto;
   object-fit: contain;
   border-radius: var(--radius-sm);
 }
 .tray {
   background: var(--color-surface-tray);
-  border-radius: 0;
+  min-inline-size: 0;
   padding: var(--space-lg);
 }
-.root:not([data-wide], [data-panel], [data-phone]) .tray {
+.root:not([data-panel], [data-phone]) .layout:not([data-compare]) .tray {
   margin-left: calc(-1 * var(--shell-inset-left));
   margin-right: calc(-1 * var(--shell-inset-right));
 }
-.root[data-wide] .tray {
+.layout[data-compare] .tray {
   border-radius: var(--radius-md);
+}
+.root[data-media]:not([data-panel]) .inner,
+.root[data-media]:not([data-panel]) .previewColumn {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.root[data-media]:not([data-panel]) .layout {
+  flex: 1;
+  align-items: stretch;
+}
+.tray[data-media] {
+  display: grid;
+  flex: 1;
+  align-content: center;
 }
 .folds {
   display: grid;
@@ -227,24 +241,37 @@
   gap: var(--space-md);
   align-items: start;
 }
-.root[data-wide] .layout {
-  grid-template-columns: minmax(0, 1fr) 304px;
-  gap: var(--space-3xl);
+.root[data-wide] .layout[data-compare] {
+  grid-template-columns: var(--file-compare-versions-width) minmax(0, 1fr);
 }
 .previewColumn,
-.rail,
-.mobileRail {
+.compareVersions {
   min-inline-size: 0;
 }
-.rail {
+.compareVersions {
   display: grid;
   gap: var(--space-sm);
-  border-inline-start: var(--space-border) solid var(--color-outline-subtle);
-  padding-inline-start: var(--space-lg);
+  --row-status-width: auto;
 }
-.rail > section h2 {
-  margin: 0 0 var(--space-xs);
+.compareVersions h2 {
+  margin: 0;
   font: var(--type-headline-sm);
+}
+.filePanel {
+  --side-panel-width: var(--side-panel-member-width);
+}
+.versionControls {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.versionDetails {
+  display: grid;
+  gap: var(--space-2xs);
+  margin-block-end: var(--space-sm);
+}
+.versionDetails p {
+  margin: 0;
 }
 .versions {
   --row-status-width: 0px;
@@ -297,11 +324,6 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.pictureLegend {
-  margin-inline-start: auto;
-  font: var(--type-body-sm);
-  color: var(--color-on-surface-muted);
-}
 .preview,
 .paper {
   min-inline-size: 0;
@@ -317,15 +339,6 @@
 }
 .compareTools {
   margin-block-end: var(--space-sm);
-}
-.picturePair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-sm);
-}
-.picturePair > figure {
-  margin: 0;
-  min-inline-size: 0;
 }
 .sourceText pre {
   max-inline-size: 800px;
@@ -345,9 +358,6 @@
 }
 .sourceText pre[dir="auto"] {
   unicode-bidi: plaintext;
-}
-.picturePair figcaption {
-  margin-block-end: var(--space-xs);
 }
 .artwork {
   background: var(--color-inverse-surface);
@@ -470,18 +480,17 @@
   }
 }
 
-.root[data-phone] .picturePair {
-  grid-template-columns: minmax(0, 1fr);
-}
 .root[data-phone] .tray {
   margin-left: calc(-1 * var(--shell-inset-left));
   margin-right: calc(-1 * var(--shell-inset-right));
   border-radius: 0;
   padding: var(--space-md);
 }
-.root[data-phone] .sourceText pre,
-.root[data-phone] .paper {
+.root[data-phone] .sourceText pre {
   padding: var(--space-md);
+}
+.root[data-phone] .paper {
+  padding: 0;
 }
 
 .factLink {
@@ -644,7 +653,11 @@
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
+  max-inline-size: 800px;
+  margin-inline: auto;
   padding: var(--space-md);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
 }
 .comparison p {
   margin: 0;
