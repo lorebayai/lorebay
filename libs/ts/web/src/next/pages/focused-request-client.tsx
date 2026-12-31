@@ -265,7 +265,7 @@ export function FocusedRequestClient({
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold?.until !== undefined ||
-    heldNotes.lost.size > 0;
+    heldNotes.active.size > 0;
   useEffect(
     () => (keepingWork ? holdMove() : undefined),
     [keepingWork, holdMove],
