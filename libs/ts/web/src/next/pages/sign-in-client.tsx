@@ -49,6 +49,10 @@ function signInRefusal(
       return { kind: "unfinished" };
     case "session.ended":
       return { kind: "ended" };
+    case "password.not_saved":
+      return { kind: "ended", passwordSave: "refused" };
+    case "password.save_unconfirmed":
+      return { kind: "ended", passwordSave: "unconfirmed" };
     default:
       return callback && !code ? { kind: "unfinished" } : undefined;
   }
@@ -165,7 +169,9 @@ export function SignInClient({
             fresh={fresh}
             step={step}
             backHref={backHref}
-            ended={notice === "session.ended"}
+            ended={
+              notice === "session.ended" || notice?.startsWith("password.")
+            }
             initialDraft={{ login }}
             busy={busy}
             challenge={challenge}

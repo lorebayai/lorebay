@@ -13,7 +13,12 @@ import { hasAppearanceSettings, isReleased } from "../capabilities";
 import { isRouteId, pageRoute, type PageRouteEntry } from "../routes";
 import { modeRedirect } from "../routes/page-navigation";
 import type { ConfirmationKind } from "./auth";
-import { requestAddress, returnAddress, signInEndedHeader } from "./address";
+import {
+  accountDeletedHeader,
+  requestAddress,
+  returnAddress,
+  signInEndedHeader,
+} from "./address";
 import { call, WebApiError } from "./caller";
 import { configuredLocales } from "./configured-locales";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
@@ -73,7 +78,9 @@ export async function getReadingViewer(): Promise<Viewer | null> {
 }
 
 /** Whether the server refuses the cookie's sign-in because its account is deleted. */
-export const isDeletedSignIn = () => refusesCookieAs("caller.account_deleted");
+export const isDeletedSignIn = async () =>
+  (await headers()).has(accountDeletedHeader) ||
+  (await refusesCookieAs("caller.account_deleted"));
 
 const isEndedSignIn = async () =>
   (await headers()).has(signInEndedHeader) ||
