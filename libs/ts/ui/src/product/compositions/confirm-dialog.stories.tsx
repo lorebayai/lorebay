@@ -200,7 +200,10 @@ const largeTakeovers = [
 const quill = sample(
   world.agents.find(({ sponsorId }) => sponsorId === priya.id),
 );
-const crew = sample(world.spaces.find(({ name }) => name === "Crew launch"));
+const takeoverGoals = [
+  sample(world.goals.find(({ id }) => id === "gid-crew-launch")),
+  sample(world.goals.find(({ id }) => id === "gid-crew-pricing-target")),
+];
 const rtlSubject = sample(rightToLeft.people[0]);
 const rtlRecipient = sample(rightToLeft.people[1]);
 
@@ -337,7 +340,7 @@ function Removal({
           heading: `${firstName(jordan.name)} takes over`,
           face: <Face name={jordan.name} />,
           items: [
-            { id: crew.id, text: crew.name },
+            ...takeoverGoals.map(({ id, name }) => ({ id, text: name })),
             { id: "requests", text: "1 open request" },
           ],
         },
