@@ -515,6 +515,16 @@
 
 /* At large text one line cuts step names before they differ. */
 @container live-outline (inline-size < 18rem) {
+  .nowTitle {
+    font: var(--phone-title-narrow-typography);
+    font-variation-settings: var(--type-headline-md-variation);
+  }
+
+  .nowTrailing {
+    grid-column: 2;
+    justify-self: start;
+  }
+
   .doneTrigger {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
