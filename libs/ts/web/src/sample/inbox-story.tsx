@@ -336,7 +336,10 @@ const cutOffNotes: Partial<
     kind: "pending",
     key: "web.requests.heldAnswer.askOffline",
   },
-  "undo-late": { kind: "refused", key: "web.requests.heldAnswer.notReceived" },
+  "decision-not-received": {
+    kind: "refused",
+    key: "web.requests.heldAnswer.notReceived",
+  },
   "decision-refused": {
     kind: "refused",
     key: "web.requests.heldAnswer.refusedFallback",
@@ -350,12 +353,7 @@ const cutOffNotes: Partial<
 function initialOutcomes(
   state: InboxStoryState,
 ): Readonly<Record<string, Outcome>> {
-  if (
-    state === "held" ||
-    state === "offline" ||
-    state === "undo-offline" ||
-    state === "undo-late"
-  )
+  if (state === "held" || state === "offline" || state === "undo-offline")
     return { "R-31": pick };
   if (state === "resolved-elsewhere") return { "R-31": elsewhere };
   if (state === "lost")
@@ -514,7 +512,6 @@ export function InboxStory({
       return {
         "R-31": { until: Date.now() + holdTime, pickedOptionId: "opt-1" },
       };
-    if (state === "undo-late") return { "R-31": { until: 0 } };
     return {};
   });
   const outcomes = linkedQueue?.outcomes ?? storyOutcomes;

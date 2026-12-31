@@ -510,7 +510,7 @@ export function RequestDetail({
         <OutcomeLine
           words={currentReceipt.words}
           detail={currentReceipt.detail}
-          action={actionsSuspended ? undefined : currentReceipt.action}
+          action={answerMayHaveArrived ? undefined : currentReceipt.action}
         />
         {nextButton}
       </div>
@@ -518,7 +518,7 @@ export function RequestDetail({
       <OutcomeLine
         words={currentReceipt.words}
         detail={currentReceipt.detail}
-        action={actionsSuspended ? undefined : currentReceipt.action}
+        action={answerMayHaveArrived ? undefined : currentReceipt.action}
       />
     )
   ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
@@ -534,7 +534,7 @@ export function RequestDetail({
             variant="ghost"
             size="touch"
             className={css.phoneUndo}
-            disabled={actionsSuspended}
+            disabled={answerMayHaveArrived}
             onClick={onUndo}
           >
             {t("web.requests.inlineDecision.undo")}
@@ -558,7 +558,7 @@ export function RequestDetail({
           variant="ghost"
           size="sm"
           className={css.answeredUndo}
-          disabled={actionsSuspended}
+          disabled={answerMayHaveArrived}
           onClick={onUndo}
         >
           {t("web.requests.inlineDecision.undo")}
@@ -584,7 +584,7 @@ export function RequestDetail({
           })
         }
         action={
-          !actionsSuspended && onUndo
+          !answerMayHaveArrived && onUndo
             ? {
                 label: t("web.requests.inlineDecision.undo"),
                 run: onUndo,

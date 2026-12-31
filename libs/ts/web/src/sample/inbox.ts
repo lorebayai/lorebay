@@ -1527,7 +1527,7 @@ type BaseInboxState =
   | "two-questions"
   | "held"
   | "undo-offline"
-  | "undo-late"
+  | "decision-not-received"
   | "answer-unknown"
   | "decision-refused"
   | "lost"

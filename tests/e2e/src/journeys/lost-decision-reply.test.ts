@@ -3,14 +3,15 @@ import { expect } from "@playwright/test";
 import { test } from "../fixtures";
 import { setupHeldAnswerInbox } from "./held-answer-setup";
 
-test("web/catch-up/inbox: a lost decision reply asks by key and shows the receipt", async ({
+test("web/requests: a lost decision reply asks by key and shows the receipt", async ({
   target,
   discovery,
   page,
   signIn,
   connect,
 }) => {
-  const title = "Should Scout tag the release?";
+  if (!test.needs("surface.focused_view") || !test.needs("surface.space_pages"))
+    return;
   const ctx = await setupHeldAnswerInbox({
     target,
     discovery,
@@ -18,68 +19,51 @@ test("web/catch-up/inbox: a lost decision reply asks by key and shows the receip
     signIn,
     connect,
     needsInbox: () => test.needs("surface.inbox"),
-    questions: [title],
+    questions: ["Should Scout tag the release?"],
   });
   if (!ctx) return;
-  const { org, tab, inbox, pane } = ctx;
-  await inbox.open(org.slug, "waiting");
-  await inbox.select(title);
-  const ask = Promise.withResolvers<undefined>();
+  const { org, tab, space, web, asked } = ctx;
+  const request = asked[0];
+  if (!request) throw new Error("The request was not created");
+  await tab.goto(
+    new URL(`/${org.slug}/${space.slug}/requests/${request.key}`, web).href,
+  );
+
   const release = Promise.withResolvers<undefined>();
-  let deliveryAction: string | undefined;
   let key: string | undefined;
   let sends = 0;
+  let outcomeChecks = 0;
   await tab.route("**/*", async (route) => {
     const request = route.request();
-    const action = request.headers()["next-action"];
-    const body = request.postData();
-    if (
-      action &&
-      body?.includes('"operation":"answer_request"') &&
-      !deliveryAction
-    ) {
-      const prepared = await route.fetch();
-      const flight = await prepared.text();
-      // The closure's bound arguments are opaque to the browser.
-      const reference = /"execute":"\$h([0-9a-f]+)"/u.exec(flight)?.[1];
-      deliveryAction = reference
-        ? flight
-            .split("\n")
-            .find((line) => line.startsWith(`${reference}:`))
-            ?.match(/"id":"([^"]+)"/u)?.[1]
-        : undefined;
-      key = /,"([0-9a-f-]+)"\]$/u.exec(body)?.[1];
-      await route.fulfill({ response: prepared });
-      return;
-    }
-    if (action && action === deliveryAction) {
+    const body = request.headers()["next-action"] && request.postData();
+    if (body && body.includes('"option":')) {
       sends++;
       if (sends === 1) {
+        key = /"idempotencyKey":"([^"]+)"/u.exec(body)?.[1];
         await route.fetch();
         await route.abort("connectionreset");
         return;
       }
     }
-    if (key && action && body?.includes(`"key":"${key}"`)) {
-      ask.resolve(undefined);
+    if (key && body && body.includes(`"key":"${key}"`)) {
+      outcomeChecks++;
       await release.promise;
     }
     await route.fallback();
   });
-  const pick = pane.getByRole("button", { name: /Ship it/u });
-  await pick.click();
+  await tab.getByRole("button", { name: /Ship it/u }).click();
   try {
     await expect(
-      pane.getByText(/Checking whether your decision reached/u),
+      tab.getByText(/Checking whether your decision reached/u),
     ).toBeVisible();
-    await expect(pane.getByRole("button", { name: /Hold it/u })).toBeDisabled();
+    await expect(tab.getByRole("button", { name: /Hold it/u })).toBeDisabled();
   } finally {
     release.resolve(undefined);
   }
-  await ask.promise;
   await expect(
-    pane.getByRole("button", { name: "Undo", exact: true }),
+    tab.getByRole("button", { name: "Undo", exact: true }),
   ).toBeVisible();
-  await expect(pane.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(tab.getByRole("button", { name: "Try again" })).toHaveCount(0);
   expect(sends).toBe(1);
+  expect(outcomeChecks).toBe(1);
 });

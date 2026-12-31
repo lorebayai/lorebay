@@ -122,13 +122,13 @@ export const UndoOfflinePhone = {
   name: "Held pick · Undo offline · phone",
 };
 
-export const UndoLate = {
-  ...scenario("undo-late"),
+export const DecisionNotReceived = {
+  ...scenario("decision-not-received"),
   name: "Decision did not arrive",
 };
 
-export const UndoLatePhone = {
-  ...scenario("undo-late", true),
+export const DecisionNotReceivedPhone = {
+  ...scenario("decision-not-received", true),
   name: "Decision did not arrive · phone",
 };
 
