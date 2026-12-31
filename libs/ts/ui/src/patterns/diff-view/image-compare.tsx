@@ -1,5 +1,3 @@
-"use client";
-
 import { ChevronsLeftRight } from "lucide-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslations } from "#translator";
