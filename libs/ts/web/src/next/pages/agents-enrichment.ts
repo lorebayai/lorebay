@@ -16,8 +16,10 @@ import { readTask, readTaskById, type TaskDetail } from "../../api/tasks";
 import { call } from "../../server/caller";
 import {
   emptyAgentPageFacts,
+  registryApiInput,
   taskTitleKey,
   type AgentPageFacts,
+  type RegistryQuery,
 } from "./agents-data";
 import { isSupportedFocusedRequest } from "./request-projection";
 
@@ -169,7 +171,7 @@ export async function runBounded<T, R>(
 }
 
 export async function readAgentTasks(
-  namespaceSlug: string,
+  namespace: string,
   items: readonly ListedAgent[],
 ): Promise<{
   taskTitles: Record<string, string>;
@@ -181,7 +183,7 @@ export async function readAgentTasks(
   const taskDetails = new Map<string, TaskDetail>();
   const uniqueTasks = new Map<
     string,
-    { cacheKey: string; spaceSlug: string; key: string }
+    { cacheKey: string; spaceId: string; key: string }
   >();
   for (const item of items) {
     if (!item.current_task) continue;
@@ -192,7 +194,7 @@ export async function readAgentTasks(
     if (!uniqueTasks.has(cacheKey)) {
       uniqueTasks.set(cacheKey, {
         cacheKey,
-        spaceSlug: item.current_task.space.slug,
+        spaceId: item.current_task.space.id,
         key: item.current_task.key,
       });
     }
@@ -203,8 +205,8 @@ export async function readAgentTasks(
     async (entry) => {
       try {
         const detail = await call(readTask, {
-          namespace: namespaceSlug,
-          space: entry.spaceSlug,
+          namespace: namespace,
+          space: entry.spaceId,
           task: entry.key,
         });
         return { entry, detail };
@@ -445,27 +447,40 @@ async function readFailedTasks(
   return Object.fromEntries(details.filter((detail) => detail !== undefined));
 }
 
-/** Counts agents disconnected in the last 30 days, reusing the unfiltered first page when complete. */
-export async function countDisconnectedAgents(
-  namespaceSlug: string,
+export async function readRegistryFacts(
+  namespace: string,
   page: AgentListPage,
-  narrowed: boolean,
-): Promise<number> {
-  if (!narrowed && page.next_cursor === null) {
-    return page.items.filter((item) => item.disconnected !== null).length;
-  }
-  let count = 0;
+): Promise<AgentPageFacts> {
+  const { taskTitles } = await readAgentTasks(namespace, page.items);
+  return { ...emptyAgentPageFacts(), taskTitles };
+}
+
+/** Disconnected agents sort after live agents, so a live page can hide the entire group. */
+export async function withRegistryDisconnections(
+  namespace: string,
+  page: AgentListPage,
+  query: RegistryQuery,
+): Promise<AgentListPage> {
+  if (!page.next_cursor || query.connection) return page;
+  const items = page.items.filter(({ disconnected }) => !disconnected);
   let cursor: string | undefined;
   do {
-    const slice = await call(listAgents, {
-      namespace: namespaceSlug,
-      all: true,
-      connection: ["disconnected"],
-      limit: 100,
-      ...(cursor ? { cursor } : {}),
-    });
-    count += slice.items.length;
+    const slice = await call(
+      listAgents,
+      registryApiInput(
+        namespace,
+        { ...query, connection: "disconnected" },
+        cursor,
+      ),
+    );
+    items.push(...slice.items);
     cursor = slice.next_cursor ?? undefined;
   } while (cursor !== undefined);
-  return count;
+  return {
+    ...page,
+    items,
+    next_cursor: page.items.some(({ disconnected }) => disconnected)
+      ? null
+      : page.next_cursor,
+  };
 }

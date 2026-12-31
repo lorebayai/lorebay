@@ -174,6 +174,18 @@ fn held_event(
     (held, Scope::Account { account_id })
 }
 
+fn preview_changed(tenant: Uuid, space: Uuid, task: RecordRef, now: DateTime<Utc>) -> Event {
+    let mut file = event("file_version.preview_changed", Some(tenant), now);
+    file.refs = Refs::builder()
+        .record(Some(
+            RecordRef::builder().kind("file").id(Uuid::now_v7()).build(),
+        ))
+        .outermost(Some(task))
+        .space_id(Some(space))
+        .build();
+    file
+}
+
 fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 7], ScopeKinds) {
     let space_id = Uuid::now_v7();
     let goal_id = Uuid::now_v7();
@@ -186,8 +198,7 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 7], ScopeKinds
         .record(Some(task.clone()))
         .space_id(Some(space_id))
         .build();
-    let mut file = event("file.created", Some(tenant_id), now);
-    file.refs = Refs::builder().record(Some(task.clone())).build();
+    let file = preview_changed(tenant_id, space_id, task.clone(), now);
     let mut member = event("member.created", Some(tenant_id), now);
     member.refs = Refs::builder()
         .record(Some(task))
@@ -212,7 +223,7 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 7], ScopeKinds
                 tenant_id,
                 space_id,
             },
-            ["comments".into(), "members".into()].into(),
+            ["comments".into(), "files".into(), "members".into()].into(),
         ),
         (
             Scope::LiveView {

@@ -310,6 +310,20 @@ pub(crate) struct FeedList {
 }
 
 #[derive(Clone, Debug, Subcommand)]
+pub(crate) enum InboxCommand {
+    /// List your updates, newest first.
+    List {
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Read one update and the records it names.
+    Show {
+        #[arg(help = "Update code, such as up_7kd2")]
+        update: String,
+    },
+}
+
+#[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
     /// Accept an ownership offer waiting on you.
     Accept {
@@ -498,6 +512,15 @@ pub(crate) enum GoalCommand {
         to: String,
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Read a goal's outline as text, or one chapter or round in full.
+    Outline {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        round: Option<u64>,
+        #[command(flatten)]
+        options: OutlineOptions,
     },
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
@@ -918,6 +941,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: GoalCommand,
     },
+    /// Read your Inbox in the namespace the CLI acts in.
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCommand,
+    },
     /// Read and change a space's Knowledge.
     Knowledge {
         #[command(subcommand)]
@@ -956,7 +984,7 @@ pub(crate) enum Command {
     /// Print what a short link, an address or a text reference names.
     Open {
         #[arg(
-            help = "Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#T-1"
+            help = "Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#S-4"
         )]
         link: String,
         #[arg(long, help = "Space of a #key reference, as a slug or namespace/space")]
@@ -1553,10 +1581,7 @@ pub(crate) enum PersonRequestCommand {
     Approve {
         #[command(flatten)]
         edit: GoalEditOptions,
-        #[arg(
-            long,
-            help = "Approval version printed by request show for a Knowledge proposal"
-        )]
+        #[arg(long, help = "Approval version printed by request show for a proposal")]
         version: Option<String>,
         #[arg(long, conflicts_with = "version", help = "Proposal hash you read")]
         hash: Option<String>,

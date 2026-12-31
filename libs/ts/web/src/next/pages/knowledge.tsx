@@ -22,6 +22,7 @@ import {
   parseVersionQuery,
   resolveKnowledgeAddress,
 } from "../../server/knowledge";
+import { readKnowledgeHealthSummary } from "../../server/knowledge-health";
 import {
   readKnowledgeReviewData,
   readWayToChange,
@@ -52,6 +53,7 @@ type Search = {
   r?: string | string[];
   view?: string | string[];
   request?: string | string[];
+  edit?: string | string[];
 };
 
 function singleQuery(value: string | string[] | undefined): string | undefined {
@@ -140,10 +142,22 @@ async function readKnowledgePage(params: Params, search: Search) {
     readDiscovery(),
   ]);
   const requestedVersion = parseVersionQuery(search.r);
-  const reviewView = singleQuery(search.view) === "review";
+  const viewQuery = singleQuery(search.view);
+  const reviewView = viewQuery === "review";
+  const singleHealthSegment =
+    params.path?.length === 1 && params.path[0]?.toLowerCase() === "health";
+  const healthQueryRedirect =
+    (!params.path || params.path.length === 0) && viewQuery === "health";
+  if (singleHealthSegment || healthQueryRedirect) {
+    return {
+      kind: "health-redirect" as const,
+      ...page,
+    };
+  }
   // A request opens here only in the focused view.
   const opensRequest = isReleased("focused_view", page.navigation.released);
   const requestKey = opensRequest ? singleQuery(search.request) : undefined;
+  const startEditing = singleQuery(search.edit) === "1";
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
@@ -260,6 +274,14 @@ async function readKnowledgePage(params: Params, search: Search) {
   const needsTool =
     emptyForWriter && (await lacksWritingAgent(scope.namespace, page.space.id));
 
+  const healthSummary =
+    !reviewView && resolved?.mode === "landing"
+      ? await readKnowledgeHealthSummary({
+          namespaceId: page.namespace.id,
+          spaceId: page.space.id,
+        })
+      : undefined;
+
   return {
     kind: "open",
     ...page,
@@ -268,6 +290,8 @@ async function readKnowledgePage(params: Params, search: Search) {
     review,
     pin: await pinPromise,
     wayToChange,
+    healthSummary,
+    startEditing,
     reviewMode: reviewView && resolved?.mode === "landing",
     focusedRequestKey: review?.focusedKey ?? requestKey,
     viewer: {
@@ -306,6 +330,22 @@ async function KnowledgePage({
     return <SpacePageFailure address={address} detail={result.detail} />;
   }
   if (result.value.kind === "notice") return <LinkNoticePage />;
+  if (result.value.kind === "health-redirect") {
+    const target = webAddress(
+      host.bases,
+      routePath(
+        "knowledge",
+        {
+          namespace: result.value.namespace.slug,
+          space: result.value.space.slug,
+          path: "health",
+        },
+        readPageRoutes(),
+      ),
+    );
+    noteMovedSpace(target, resolvedParams.space, result.value.space);
+    redirectWithPageQuery(host.bases.web, target.href, address, ["view"]);
+  }
   if (result.value.kind === "redirect") {
     const path = [
       ...result.value.redirect.path,
@@ -336,6 +376,8 @@ async function KnowledgePage({
     review,
     pin,
     wayToChange,
+    healthSummary,
+    startEditing,
     reviewMode,
     focusedRequestKey,
     viewer,
@@ -426,6 +468,8 @@ async function KnowledgePage({
           reader={reader}
           review={review}
           wayToChange={wayToChange}
+          healthSummary={healthSummary}
+          startEditing={startEditing}
           reviewMode={reviewMode}
           focusedRequestKey={focusedRequestKey}
           today={today}

@@ -111,8 +111,6 @@ export type {
   RegistryAgentRecord,
   RegistryAvailability,
   RegistryChoices,
-  RegistryCount,
-  RegistryCounts,
   RegistryDisconnectPreview,
   RegistryDisconnectResult,
   RegistryDisconnection,

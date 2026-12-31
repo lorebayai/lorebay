@@ -45,6 +45,7 @@ use crate::domain::pins::target::Resolver;
 use crate::domain::request_arrivals::NewArrival;
 use crate::domain::space_access::{AuthorizedSpace, READ_ROLES, check_space};
 use crate::domain::stored::{require_stored_id, stored_id};
+use crate::domain::suggestions::next_unread_back_suggestion;
 use crate::entity::{
     space_agent_file, space_agent_file_version, space_goal, space_goal_check, space_goal_finding,
     space_goal_pursuit, space_goal_term_check, space_goal_verifier,
@@ -882,10 +883,13 @@ pub(super) async fn recorded(
     space: &AuthorizedSpace,
     finding: space_goal_finding::Model,
 ) -> Result<RecordedFinding, GoalError> {
-    recorded_many((tx, state), caller, row, space, vec![finding])
+    let next = next_unread_back_suggestion(state, tx, caller, &row).await?;
+    let mut recorded = recorded_many((tx, state), caller, row, space, vec![finding])
         .await?
         .pop()
-        .ok_or(GoalError::NotFound)
+        .ok_or(GoalError::NotFound)?;
+    recorded.next = next;
+    Ok(recorded)
 }
 
 /// Renders a batch of stored findings on one goal, loading shared check and name state once.
@@ -942,6 +946,7 @@ pub(super) async fn recorded_many(
                 .ok_or(GoalError::NotFound)?;
             let reason = claim_reason(&claims, &row, &finding, (&board, &names), number)?;
             Ok(RecordedFinding {
+                next: None,
                 namespace_id: finding.evidence_file_id.map(|_| row.tenant_id),
                 space_id: finding.evidence_file_id.map(|_| row.space_id),
                 finding: board.finding(&finding, &names)?,

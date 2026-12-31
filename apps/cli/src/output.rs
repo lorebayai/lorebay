@@ -24,6 +24,7 @@ pub(crate) trait Render: Debug {
 #[derive(Clone, Debug)]
 pub(crate) enum AfterOutput {
     EndSignIns(Ending),
+    RememberGoalProposal(Box<GoalProposalReviewDelivery>),
     RememberProposal(Box<ProposalReviewDelivery>),
 }
 
@@ -35,10 +36,24 @@ pub(crate) struct ProposalReviewDelivery {
     proposal: ReviewedProposal,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct GoalProposalReviewDelivery {
+    session: Session,
+    request: Uuid,
+    version: i64,
+}
+
 impl AfterOutput {
     pub async fn run(self) -> Result<()> {
         match self {
             Self::EndSignIns(ending) => ending.run().await,
+            Self::RememberGoalProposal(delivery) => {
+                delivery
+                    .session
+                    .remember_goal_proposal(delivery.request, delivery.version)
+                    .await
+            }
             Self::RememberProposal(delivery) => {
                 delivery
                     .session

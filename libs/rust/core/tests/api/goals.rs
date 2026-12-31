@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 mod attached_files;
 mod bearings;
@@ -13,6 +14,7 @@ mod health;
 mod history;
 mod offers;
 mod outline;
+mod outline_text;
 mod plans;
 mod proposed_changes;
 mod proposing;
@@ -27,18 +29,18 @@ mod verifying;
 
 use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, InboxRecordFact,
-    InboxRecordRef, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate, NewGoalTarget,
-    NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision, PageOptions,
-    RemovalConfirmation, SpaceRole, add_space_member, get_goal, inbox_scope, list_goals,
-    list_namespace_goals, read_inbox_record, read_notifications_in, remove_person,
-    remove_space_member, set_goal,
+    InboxRecordRef, LinkKind, LinkReadError, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate,
+    NewGoalTarget, NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision,
+    PageOptions, RemovalConfirmation, SpaceRole, add_space_member, find_link, get_goal,
+    inbox_scope, list_goals, list_namespace_goals, read_browser_link, read_inbox_record,
+    read_notifications_in, remove_person, remove_space_member, resolve_short_link, set_goal,
 };
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Fixture, SPACE, TestCallerResolver, new_space, org_member, page, uid, wait_for_events,
-    with_postgres, with_sqlite,
+    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, new_space, org_member, page, uid,
+    wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 
@@ -608,4 +610,62 @@ async fn depart_owner(f: &Fixture, owner: &Caller, (name, lead): (&str, &Caller)
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn goal_short_link_offers_join_in_open_space() {
+    databases(async |f| {
+        f.space().await;
+        let goal = set(f, &f.person, SPACE, input()).await.unwrap();
+        let token = goal.short_link.rsplit_once('/').unwrap().1;
+        let (bob, _) = org_member(
+            &f.state,
+            &TestCallerResolver::default(),
+            &f.person,
+            "bob",
+            &[],
+        )
+        .await;
+        let found = f
+            .state
+            .run_server_read(async |handle| {
+                find_link(handle.transaction(), token)
+                    .await
+                    .map_err(anyhow::Error::new)
+            })
+            .await
+            .unwrap()
+            .unwrap();
+
+        let offer = read_browser_link(&f.state, &bob, (&found, token), LinkKind::Goal, None)
+            .await
+            .unwrap();
+        assert_eq!(offer["kind"], "space");
+        assert_eq!(offer["join_offer"], true);
+        assert!(matches!(
+            resolve_short_link(&f.state, &bob, "g", token, None).await,
+            Err(LinkReadError::NotFound)
+        ));
+        let refused = f.state_with(Gates {
+            caller_policy: Some(Arc::new(RefuseRead {
+                operation: "get_goal",
+                space_id: None,
+            })),
+            ..Gates::default()
+        });
+        assert!(matches!(
+            read_browser_link(&refused, &bob, (&found, token), LinkKind::Goal, None).await,
+            Err(LinkReadError::NotFound)
+        ));
+
+        add_space_member(&f.state, &f.person, SPACE, "bob", SpaceRole::Contributor)
+            .await
+            .unwrap();
+        let opened = read_browser_link(&f.state, &bob, (&found, token), LinkKind::Goal, None)
+            .await
+            .unwrap();
+        assert_eq!(opened["kind"], "goal");
+        assert_eq!(opened["id"], goal.id.to_string());
+    })
+    .await;
 }

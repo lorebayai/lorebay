@@ -110,7 +110,7 @@ test("web/shell/navigation: Reach my account, Help and shortcuts and Sign out fr
         `/${org.slug}/settings/agents`,
         "agent_registry",
         "manage_agents",
-        "Agents",
+        "Members",
       ],
     ] as const;
     // A personal address is completed with the namespace this browser drew last.

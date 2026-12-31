@@ -73,7 +73,7 @@ pub(crate) fn qualifying_sign_in(session: &session::Model) -> Option<QualifyingS
         .map(|at| QualifyingSignIn { at: at.to_utc() })
 }
 
-/// Requires `Database`, `DatabaseConnection`, `Arc<Identity>`, `Arc<dyn Clock>`, `AgentSignInTimers` and `Released` in `Parts`.
+/// Requires `Database`, `DatabaseConnection`, `Arc<Identity>`, `Arc<dyn Clock>`, `AgentSignInTimers`, `Released` and `Arc<dyn CallerPolicy>` in `Parts`.
 pub fn token_verifier(parts: &Parts) -> Result<Arc<dyn TokenVerifier>> {
     Ok(Arc::new(
         ServerTokenVerifier::builder()

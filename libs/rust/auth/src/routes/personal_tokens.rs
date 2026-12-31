@@ -5,7 +5,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, FixedOffset, Utc};
-use lorebay_core::{CallerError, resolve_caller_namespace};
+use lorebay_core::{
+    ActorChannel, Allowance, Caller, CallerError, TokenRequestState, resolve_caller_namespace,
+    token_requests_in,
+};
 use lorebay_http::{
     ApiTime, IdempotencyKey, Page, PageQuery, ProblemResponse, WriteOutcome, WriteResult,
     feature_unsupported, invalid_cursor,
@@ -77,7 +80,10 @@ pub(crate) enum TokenListItem {
 
 impl From<Model> for PersonalTokenRecord {
     fn from(row: Model) -> Self {
-        let reason = row.reason_name.map(|name| format!("stopped: {name}"));
+        let reason = row
+            .reason_name
+            .filter(|_| row.end_state.as_deref() == Some("stopped"))
+            .map(|name| format!("stopped: {name}"));
         Self {
             id: row.id.to_string(),
             name: row.name,
@@ -92,7 +98,7 @@ impl From<Model> for PersonalTokenRecord {
     }
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens",operation_id="create_token",params(("namespace"=String,Path)),request_body=NewToken,responses((status=201,body=CreateTokenResponse),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=409,body=ProblemDocument),(status=422,body=ProblemDocument),(status=501,body=ProblemDocument)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens",operation_id="create_token",params(("namespace"=String,Path)),request_body=NewToken,responses((status=201,body=CreateTokenResponse),(status=202,body=CreateTokenResponse),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=409,body=ProblemDocument),(status=422,body=ProblemDocument),(status=501,body=ProblemDocument)))]
 pub(crate) async fn create(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -108,13 +114,33 @@ pub(crate) async fn create(
     let created = personal_tokens::create(&state, &caller, input, key)
         .await
         .map_err(problem)?;
+    let token = token_records(&state, &caller.library_caller(), vec![created.row])
+        .await
+        .map_err(|e| internal_problem(e.as_ref(), "created token"))?
+        .pop()
+        .ok_or_else(|| {
+            internal_problem(
+                anyhow::anyhow!("Missing created token").as_ref(),
+                "created token",
+            )
+        })?;
+    let waiting = token.state == "waiting";
     let response = CreateTokenResponse {
-        outcome: WriteOutcome::Done,
-        token: created.row.into(),
+        outcome: if waiting {
+            WriteOutcome::Waiting
+        } else {
+            WriteOutcome::Done
+        },
+        token,
         secret: created.secret,
         server: state.bases.api.to_string(),
     };
-    Ok((StatusCode::CREATED, no_store_headers(), Json(response)).into_response())
+    let status = if waiting {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::CREATED
+    };
+    Ok((status, no_store_headers(), Json(response)).into_response())
 }
 
 #[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens/{token}/revoke",operation_id="revoke_token",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=WriteResult<PersonalTokenRecord>),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=404,body=ProblemDocument),(status=501,body=ProblemDocument)))]
@@ -167,7 +193,13 @@ pub(crate) async fn list(
             .released
             .contains(Surface("tokens"))
     {
-        (items, next) = token_items(state, person, &tenant.id, (after, query.limit())).await?;
+        (items, next) = token_items(
+            state,
+            (person, &caller.library_caller()),
+            &tenant.id,
+            (after, query.limit()),
+        )
+        .await?;
     }
     if next.is_none() {
         let left = query.limit().saturating_sub(items.len() as u16);
@@ -256,6 +288,16 @@ fn problem(error: PersonalTokenError) -> AuthProblem {
             .detail(message!(messages, "personal-token-name-taken"))
             .build()
             .into(),
+        PersonalTokenError::ExpiryTooLong => Problem::builder()
+            .code(ErrorCode {
+                code: "token.expiry_too_long",
+                status: 422,
+                title: "Token life too long",
+                exit_code: 2,
+            })
+            .detail(message!(messages, "personal-token-expiry-too-long"))
+            .build()
+            .into(),
         PersonalTokenError::ViewerReadOnly => Problem::builder()
             .code(ErrorCode {
                 code: "token.viewer_read_only",
@@ -274,7 +316,7 @@ type After = Option<(DateTime<FixedOffset>, Uuid)>;
 
 async fn token_items(
     state: &AuthState,
-    person: &PersonCaller,
+    (person, caller): (&PersonCaller, &Caller),
     tenant: &str,
     (after, limit): (After, u16),
 ) -> Result<(Vec<TokenListItem>, Option<KeysetPosition>), ProblemResponse> {
@@ -297,11 +339,102 @@ async fn token_items(
     } else {
         None
     };
-    let items = rows.into_iter().map(|row| {
+    let records = token_records(state, caller, rows.clone())
+        .await
+        .map_err(|e| internal_problem(e.as_ref(), "token states"))?;
+    let items = rows.into_iter().zip(records).map(|(row, token)| {
         let current = matches!(&person.sign_in, PersonSignIn::Token(token) if token.id == row.id.to_string());
-        TokenListItem::Token(PersonalTokenListItem { kind: TokenListKind::Token, current, token: row.into() })
+        TokenListItem::Token(PersonalTokenListItem { kind: TokenListKind::Token, current, token })
     }).collect();
     Ok((items, next))
+}
+
+async fn token_records(
+    state: &AuthState,
+    caller: &Caller,
+    rows: Vec<Model>,
+) -> anyhow::Result<Vec<PersonalTokenRecord>> {
+    state
+        .library
+        .run_server_read(async |handle| {
+            let tx = handle.transaction();
+            let ids: Vec<_> = rows.iter().filter_map(|row| row.request_id).collect();
+            let requests = token_requests_in(tx, &caller.tenant_id, &ids).await?;
+            let callers: Vec<_> = rows
+                .iter()
+                .map(|row| {
+                    Ok(Caller {
+                        token: Some(personal_tokens::identity(row)?),
+                        person_sign_in_id: None,
+                        sign_in_device: None,
+                        channel: Some(ActorChannel::WebApi),
+                        ..caller.clone()
+                    })
+                })
+                .collect::<Result<_, sea_orm::DbErr>>()?;
+            let calls: Vec<_> = callers
+                .iter()
+                .map(personal_tokens::verification_call)
+                .collect();
+            let allowances = state
+                .library
+                .caller_policy()
+                .allow_batch(tx, &calls)
+                .await?;
+            anyhow::ensure!(
+                allowances.len() == rows.len(),
+                "Unexpected token policy batch size"
+            );
+            rows.into_iter()
+                .zip(allowances)
+                .map(|(row, allowance)| {
+                    let request = row.request_id.and_then(|id| requests.get(&id));
+                    present_token(row, allowance, request)
+                })
+                .collect()
+        })
+        .await
+}
+
+fn present_token(
+    row: Model,
+    allowance: Allowance,
+    request: Option<&TokenRequestState>,
+) -> anyhow::Result<PersonalTokenRecord> {
+    let request_id = row.request_id;
+    let host_reason = row.reason_name.clone();
+    let mut record = PersonalTokenRecord::from(row);
+    if record.state != "active" {
+        return Ok(record);
+    }
+    if request_id.is_some() {
+        match request {
+            Some(TokenRequestState::Waiting(whom)) => {
+                record.state = "waiting".into();
+                record.reason = Some(
+                    message!(
+                        messages,
+                        "personal-token-waiting",
+                        whom = MessageValue::Text(whom.clone())
+                    )
+                    .english(),
+                );
+                return Ok(record);
+            }
+            Some(TokenRequestState::Stopped) => {
+                record.state = "stopped".into();
+                record.reason = host_reason.map(|reason| format!("stopped: {reason}"));
+                return Ok(record);
+            }
+            Some(TokenRequestState::Approved) => {}
+            None => anyhow::bail!("Missing token approval"),
+        }
+    }
+    if let Allowance::TokenHeld(reason) = allowance {
+        record.state = "held".into();
+        record.reason = Some(reason.english());
+    }
+    Ok(record)
 }
 
 async fn cli_items(
