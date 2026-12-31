@@ -55,6 +55,8 @@ export type DatePickerProps = Pick<
   /** Today's calendar day. Defaults to the browser's local day. */
   today?: ISODate;
   mode?: "deadline" | "review";
+  allowClear?: boolean;
+  footerExtra?: (close: () => void) => ReactNode;
   renderTrigger?: ComponentProps<typeof DatePickerTrigger>["render"];
   triggerChildren?: (value: ISODate | null, today: ISODate) => ReactNode;
   triggerLabel?: (value: ISODate | null, today: ISODate) => string;
@@ -83,6 +85,8 @@ export function DatePicker({
   onValueChange,
   today = todayDate(),
   mode = "deadline",
+  allowClear = true,
+  footerExtra,
   renderTrigger,
   triggerChildren,
   triggerLabel,
@@ -180,14 +184,14 @@ export function DatePicker({
   }
 
   function apply(date: ISODate | null, event?: Event) {
-    if (disabled) return;
+    if (disabled || (date === null && !allowClear)) return;
     if (value === undefined) setUncontrolled(date);
     if (date !== applied) onValueChange?.(date);
     controller.close({ event });
   }
 
   function choose(date: ISODate | null, event?: Event) {
-    if (disabled) return;
+    if (disabled || (date === null && !allowClear)) return;
     setText(null);
     setError("");
     if (content.current?.dataset.presentation === "sheet") {
@@ -199,6 +203,9 @@ export function DatePicker({
     }
   }
 
+  const extra = footerExtra?.(() => {
+    controller.close();
+  });
   const word = applied
     ? deadlineWord(t, locale, applied, today, allowPast && applied < today)
     : "";
@@ -318,7 +325,7 @@ export function DatePicker({
                         )
                       : (emptyText ?? t("ui.primitives.datePicker.noDeadline"))}
                   </strong>
-                  {draft !== null && (
+                  {allowClear && draft !== null && (
                     <IconButton
                       icon={X}
                       label={
@@ -394,6 +401,10 @@ export function DatePicker({
                         today,
                         mode,
                       );
+                      if (result.status === "empty" && !allowClear) {
+                        setText(null);
+                        return;
+                      }
                       if (
                         result.status === "valid" ||
                         result.status === "empty"
@@ -437,9 +448,13 @@ export function DatePicker({
                 <MonthNavigation />
                 <Month month={month} preview={preview} />
               </div>
+              {state.presentation === "sheet" && extra && (
+                <div className={styles.sheetExtra}>{extra}</div>
+              )}
               {state.presentation === "sheet" ? (
                 <Button
                   ref={done}
+                  disabled={!allowClear && draft === null}
                   className={styles.done}
                   variant="primary"
                   size="touch"
@@ -450,18 +465,23 @@ export function DatePicker({
                   {t("ui.primitives.datePicker.done")}
                 </Button>
               ) : (
-                <div className={styles.deadlineFooter}>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    leadingIcon={CalendarX}
-                    onClick={(event) => {
-                      choose(null, event.nativeEvent);
-                    }}
-                  >
-                    {emptyText ?? t("ui.primitives.datePicker.noDeadline")}
-                  </Button>
-                </div>
+                (allowClear || extra) && (
+                  <div className={styles.deadlineFooter}>
+                    {allowClear && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        leadingIcon={CalendarX}
+                        onClick={(event) => {
+                          choose(null, event.nativeEvent);
+                        }}
+                      >
+                        {emptyText ?? t("ui.primitives.datePicker.noDeadline")}
+                      </Button>
+                    )}
+                    {extra}
+                  </div>
+                )
               )}
             </div>
           </div>
