@@ -13,7 +13,8 @@ use lorebay_core::{
     TaskResultInput, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
     add_checkpoint, address_suggestion, answer_request, approve_person_request, ask_question,
     change_task, deliver_ordinary_arrivals, read_person_request_by_proposal_id,
-    read_task_outline_text, submit_person_request, suggest_task, withdraw_person_request,
+    read_task_outline_text, record_agent_call, submit_person_request, suggest_task,
+    withdraw_person_request,
 };
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
@@ -598,6 +599,7 @@ async fn send_suggestion(
 }
 
 async fn seed_task_outline_suggestions(fixture: &Fixture, state: &LibraryState) -> CreatedTask {
+    record_agent_call(state, &fixture.agent).await.unwrap();
     let task = new_task(state, &fixture.agent, "Task with suggestions").await;
     let anchor = SuggestionAnchorInput::builder()
         .record(task.key.clone())

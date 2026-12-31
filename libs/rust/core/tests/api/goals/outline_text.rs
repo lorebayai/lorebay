@@ -10,7 +10,7 @@ use lorebay_core::{
     TaskResultDraft, TaskResultInput, VerifiedAgentOutcome, VerifiedItemInput, VerifyTaskInput,
     answer_goal, answer_request, ask_question, block_goal, change_goal, decline_suggestion,
     deliver_ordinary_arrivals, finish_task, get_goal_bearings, propose_goal_change,
-    read_goal_outline_text as outline, set_goal, suggest_goal, verify_task,
+    read_goal_outline_text as outline, record_agent_call, set_goal, suggest_goal, verify_task,
 };
 use serde_json::json;
 
@@ -792,6 +792,7 @@ async fn waiting_suggestions_appear_whole_and_none_wait_note_follows_requests() 
             ..Gates::default()
         });
         start(f, &t, vec![pass_fail("Ready")]).await;
+        record_agent_call(&t.state, &t.quill).await.unwrap();
         assert_waiting_goal_suggestion(&t).await;
         assert_parted_goal_requests_without_suggestions(&t).await;
     })
