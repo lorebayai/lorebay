@@ -2517,16 +2517,18 @@ function FileRecordView({
               value: (
                 <span className={sheetCss.byline}>
                   <Author actor={copy.author} />
-                  {task?.sponsor && !file.attached
-                    ? t.rich("web.files.stagedSheet.storedFor", {
-                        sponsor: personLabel(t, {
-                          name: task.sponsor,
-                          former: task.sponsorFormer,
-                        }),
-                        date: copy.date,
-                        v: (chunks) => <bdi>{chunks}</bdi>,
-                      })
-                    : copy.date}
+                  <span>
+                    {task?.sponsor && !file.attached
+                      ? t.rich("web.files.stagedSheet.storedFor", {
+                          sponsor: personLabel(t, {
+                            name: task.sponsor,
+                            former: task.sponsorFormer,
+                          }),
+                          date: copy.date,
+                          v: (chunks) => <bdi>{chunks}</bdi>,
+                        })
+                      : copy.date}
+                  </span>
                 </span>
               ),
             },
