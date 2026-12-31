@@ -1482,6 +1482,7 @@ function TaskPage({
       data-delivered={delivered || undefined}
       data-failed={scene.kind === "failed" || undefined}
       data-reading={(result && !view.historyRequest) || undefined}
+      data-replaying={Boolean(view.historyRequest) || undefined}
       data-single={(resultPage && !phone) || undefined}
       data-page-column={
         view.layout === "page"
