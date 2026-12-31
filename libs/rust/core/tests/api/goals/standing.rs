@@ -460,6 +460,9 @@ async fn standing_outline_since_keeps_period_end_across_due_and_grace() {
             .await
             .unwrap();
         finding(&state, &f.person, pass()).await;
+        wait_for_events(&f.database, 1, |e| e.kind == "finding.added")
+            .await
+            .unwrap();
         let before_due = read_outline(&state, &f.person, None).await;
         clock.advance(DAY);
         let after_due = read_outline(&state, &f.person, None).await;
@@ -484,6 +487,9 @@ async fn standing_outline_since_keeps_tick_settled_period_end_and_resets_with_sp
         let (state, clock) = setup(f).await;
         pursue(&state, &f.agent, "G-1").await.unwrap();
         send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        wait_for_events(&f.database, 1, |e| e.kind == "goal_update.added")
             .await
             .unwrap();
         clock.advance(FIRST_DUE);
@@ -553,6 +559,9 @@ async fn converted_standing_outline_since_keeps_period_end_and_omits_finite_chap
         convert(&state, &f.person).await.unwrap();
 
         send_round(&state, &f.agent, "G-1", round_input("Standing chapter"))
+            .await
+            .unwrap();
+        wait_for_events(&f.database, 2, |e| e.kind == "round.added")
             .await
             .unwrap();
         let before_due = read_outline(&state, &f.person, None).await;
