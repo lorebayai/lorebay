@@ -3,15 +3,15 @@ import { Link2Off } from "lucide-react";
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
+import {
+  FileThumbnail,
+  type FileThumbnailPreview,
+} from "@lorebay/ui/file-thumbnail";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { type CSSProperties } from "react";
 
-import {
-  FileThumbnail,
-  type FileThumbnailPreview,
-} from "../../files/file-thumbnail";
 import {
   Empty,
   Pages,
@@ -42,6 +42,7 @@ export type ResultCard = {
   spaceId: string;
   href: string;
   cover: CoverKind;
+  preview?: FileThumbnailPreview;
   state: "to-review" | "accepted" | "returned" | "declined" | "delivered";
   ageMinutes: number;
   reviewer?: boolean;
@@ -51,7 +52,6 @@ export type ResultCard = {
   file: string;
   version?: string;
   cantOpenNotice?: string;
-  preview?: FileThumbnailPreview;
 };
 
 const isolate = (text: string) => `\u2068${text}\u2069`;
@@ -225,50 +225,56 @@ export function HomeLatestResults({
           const body = (
             <>
               {record.preview ? (
-                <span
-                  className={css.resultCover}
-                  data-has-preview=""
-                  aria-hidden="true"
-                >
+                <span className={css.resultPreview} aria-hidden="true">
                   <FileThumbnail preview={record.preview} fit="wide" />
                 </span>
               ) : (
                 <ResultCover kind={record.cover} />
               )}
               <strong className={css.resultTitle}>{record.title}</strong>
-              <ResultByline
-                name={record.agent}
-                bareName={record.agentBareName}
-                agentId={record.agentId}
-                harness={record.harness}
-                contributors={contributors}
-              />
-              <span className={css.resultStateRow}>
-                <span className={css.resultState} data-review={state}>
-                  {stateLabel(state)}
-                </span>
-                {record.cantOpenNotice && (
-                  <StatusLabel
-                    className={css.resultCantOpenMark}
-                    object="file"
-                    state="cant-open"
-                    title={phone ? record.cantOpenNotice : undefined}
+              {(fullList || phone) && (
+                <>
+                  <ResultByline
+                    name={record.agent}
+                    bareName={record.agentBareName}
+                    agentId={record.agentId}
+                    harness={record.harness}
+                    contributors={contributors}
                   />
-                )}
-                {!fullList && !phone && record.cantOpenNotice && (
-                  <span
-                    className={[
-                      css.resultCantOpenNotice,
-                      css.resultCantOpenWrap,
-                    ]
-                      .filter(Boolean)
-                      .join(" ")}
-                  >
-                    <Icon icon={Link2Off} />
-                    <span>{record.cantOpenNotice}</span>
+                  <span className={css.resultStateRow}>
+                    <span className={css.resultState} data-review={state}>
+                      {stateLabel(state)}
+                    </span>
+                    {record.cantOpenNotice && (
+                      <StatusLabel
+                        className={css.resultCantOpenMark}
+                        object="file"
+                        state="cant-open"
+                        title={phone ? record.cantOpenNotice : undefined}
+                      />
+                    )}
+                  </span>
+                </>
+              )}
+              {!fullList &&
+                !phone &&
+                (state === "to-review" || state === "returned") && (
+                  <span className={css.resultStateRow}>
+                    <span className={css.resultState} data-review={state}>
+                      {stateLabel(state)}
+                    </span>
                   </span>
                 )}
-              </span>
+              {!fullList && !phone && record.cantOpenNotice && (
+                <span
+                  className={[css.resultCantOpenNotice, css.resultCantOpenWrap]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  <Icon icon={Link2Off} />
+                  <span>{record.cantOpenNotice}</span>
+                </span>
+              )}
               {fullList && (
                 <span className={css.resultDetails}>
                   <span>

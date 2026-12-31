@@ -180,6 +180,8 @@ export function SetupSteps(
     offline,
   } = props;
   const optional = step === "optional";
+  const directSoloConnect = Boolean(props.solo && !connected);
+  const isOptionalFold = optional && !directSoloConnect;
   const joining = step === "join" || (optional && Boolean(connected));
   const [wasJoining, setWasJoining] = useState(joining);
   const [open, setOpen] = useState<"connect" | "join" | undefined>(
@@ -194,11 +196,7 @@ export function SetupSteps(
   const goalLabel = t("ui.spaces.setup.setGoal");
   const phone = size === "S";
   const quickTools =
-    props.solo &&
-    phone &&
-    step === "connect" &&
-    props.tools &&
-    props.onSelectTool;
+    directSoloConnect && phone && props.tools && props.onSelectTool;
   const copied = activity === "copied";
   const waiting = copied || activity === "waiting";
   const pasteWhere = data.space
@@ -223,7 +221,7 @@ export function SetupSteps(
           <span className={styles.goalLabel}>
             {goalLabel}
             <span className={styles.note}>
-              {!phone && !optional && t("ui.spaces.setup.optional")}
+              {!phone && !isOptionalFold && t("ui.spaces.setup.optional")}
               <Icon icon={ChevronRight} />
             </span>
           </span>
@@ -347,7 +345,7 @@ export function SetupSteps(
       data-size={size}
       data-quick-tools={Boolean(quickTools) || undefined}
     >
-      {optional ? (
+      {isOptionalFold ? (
         <Disclosure defaultOpen={defaultBringYourOwnOpen}>
           <DisclosureTrigger variant="row" className={styles.option}>
             {t("ui.spaces.setup.bringYourOwn")}

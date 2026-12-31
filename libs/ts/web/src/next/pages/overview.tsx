@@ -2,6 +2,7 @@ import { writesClosed } from "../../api/space-settings";
 import { host } from "@host";
 import { getLocale, getTranslations } from "next-intl/server";
 
+import { getHomeLayout } from "../../api/home";
 import { getSpaceLayout, type SpaceLayoutAnswer } from "../../api/layouts";
 import { requestAddress } from "../../server/address";
 import { call } from "../../server/caller";
@@ -24,17 +25,26 @@ export async function readOverview(
   { namespace, space, navigation }: Awaited<ReturnType<typeof readSpacePage>>,
   userId: string,
 ): Promise<OverviewClientProps> {
-  const [layout, { frame }, timeZone, discovery, locale, t] = await Promise.all(
-    [
+  const closed = writesClosed(space);
+  const [layout, { frame }, timeZone, discovery, locale, t, home] =
+    await Promise.all([
       call(getSpaceLayout, { namespace: namespace.id, space: space.id }),
       readFrameProjection(),
       readFrameTimeZone(),
       readDiscovery(),
       getLocale(),
       getTranslations(),
-    ],
-  );
-  const closed = writesClosed(space);
+      !closed && navigation.released.has("home")
+        ? call(getHomeLayout, { namespace: namespace.id }).catch(
+            () => undefined,
+          )
+        : Promise.resolve(undefined),
+    ]);
+  const initialAddedToHome = home?.layout
+    ? home.layout.widgets
+        .filter((widget) => widget.from_space === space.id)
+        .map((widget) => widget.kind)
+    : undefined;
   const asOf = Date.now();
   const due = !closed && cardDue(layout);
   const context = slotContext(discovery, namespace, space, locale);
@@ -68,6 +78,7 @@ export async function readOverview(
       name: frame.viewer.name,
     },
     layout,
+    initialAddedToHome,
     readOnly: Boolean(closed),
     headline:
       closed === "held"

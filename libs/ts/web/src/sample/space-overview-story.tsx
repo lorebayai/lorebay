@@ -38,14 +38,12 @@ import {
 import { entriesIn } from "../views/spaces/knowledge/library/model";
 import { spaceActivityAddress } from "../shell/app-frame";
 import { SampleAppFrame } from "./frame-search";
-import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { type DeadlineRecord } from "@lorebay/ui/deadlines";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { type StateChipTone } from "@lorebay/ui/state-chip";
 import {
-  agent,
   noKnowledgeHealthFlags,
   person,
   storyAgentSpendInput,
@@ -54,7 +52,6 @@ import {
   storyKnowledgeHealthTwoEntries,
   world,
 } from "@lorebay/ui/story-data";
-import { Tile } from "@lorebay/ui/tile";
 
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import { Coins, Tag, Wrench } from "lucide-react";
@@ -145,6 +142,8 @@ import { partnerJoinPrompt, useSpaceMenu } from "./space-menu";
 const freshStates = [
   "new-space",
   "phone-new-space",
+  "empty-space-viewer",
+  "empty-space-offline",
   "setup-personal",
   "setup-join",
   "setup-agent-joined",
@@ -192,40 +191,6 @@ const galleryQuestions: Record<string, string> = {
   Shortcuts: "Where do I go next?",
 };
 const goalKeys = ["G-1", "G-4", "G-5"];
-
-function Faces({
-  names,
-  square,
-}: {
-  names: readonly string[];
-  square?: boolean;
-}) {
-  if (!names.length) return null;
-  return (
-    <span className={css.actor} role="img" aria-label={names.join(", ")}>
-      {names.map((name, index) =>
-        square ? (
-          <Tile
-            key={String(index) + name}
-            size="xs"
-            letter={Array.from(name)[0] ?? ""}
-            tone={
-              agent(name)?.tint === 2
-                ? "tint-2"
-                : agent(name)?.tint === 3
-                  ? "tint-3"
-                  : "tint-1"
-            }
-          />
-        ) : (
-          <Avatar key={String(index) + name} size="sm" aria-hidden="true">
-            <AvatarFallback>{name[0]}</AvatarFallback>
-          </Avatar>
-        ),
-      )}
-    </span>
-  );
-}
 const crewDeadlines: readonly DeadlineRecord[] = [
   {
     id: "R-34",
@@ -464,10 +429,10 @@ function OverviewStory({
   const [receipt, setReceipt] = useState("");
   const [shortcuts, setShortcuts] = useState(true);
   const [phoneFooter, setPhoneFooter] = useState<HTMLDivElement | null>(null);
+  const offline =
+    (state === "offline" || state === "empty-space-offline") && !recovered;
   const readOnly =
-    spaceContext?.archived ||
-    state.startsWith("read-only") ||
-    (state === "offline" && !recovered);
+    spaceContext?.archived || state.startsWith("read-only") || offline;
   const mayAct =
     !readOnly &&
     !state.endsWith("viewer") &&
@@ -662,7 +627,6 @@ function OverviewStory({
   const setupVisible = setupEligible && !complete && !setupHidden;
   const setupRole = inheritedReader?.access.role ?? "Owner";
   const people = worldSpace ? localPeople : fresh ? partnerPeople : crewPeople;
-  const peopleFaces = people.slice(0, 3).map(({ name }) => name);
   const agentMembers = worldSpace
     ? localAgents.filter(({ join }) => !join)
     : fresh
@@ -739,6 +703,7 @@ function OverviewStory({
       who: authority.assigned,
       age: record.age,
       minutes: record.minutes,
+      request: record,
     }));
   const waitCount = pending.length;
   const verbCounts = countPeopleRequestVerbs(
@@ -1176,6 +1141,7 @@ function OverviewStory({
           checks: goal.pips.map((state) => ({
             state: state === "claimed" ? "says" : state,
           })),
+          due: "due" in goal ? goal.due : undefined,
           reason: goal.detail.replace(/\b(Nov|Dec) (?=\d)/gu, "$1\u00a0"),
         })),
       create: mayAct
@@ -1411,12 +1377,21 @@ function OverviewStory({
                 setFailed(false);
               }
             : undefined,
-        addToHome: homeKind
-          ? () => {
-              addSpaceWidgetToHome(linkSession, homeKind, spaceId);
-              setReceipt(title + " added to my Home");
-            }
-          : undefined,
+        addedToHome:
+          homeKind !== undefined &&
+          linkSession.homeLayout?.items.some(
+            ({ id }) => id === `${spaceId}-${homeKind}`,
+          ),
+        addToHome:
+          homeKind &&
+          !linkSession.homeLayout?.items.some(
+            ({ id }) => id === `${spaceId}-${homeKind}`,
+          )
+            ? () => {
+                addSpaceWidgetToHome(linkSession, homeKind, spaceId);
+                setReceipt(title + " added to my Home");
+              }
+            : undefined,
       };
       return [kind, item];
     }),
@@ -1503,28 +1478,14 @@ function OverviewStory({
     },
     counts: state !== "loading" && (
       <span ref={countsFocus} tabIndex={-1} className={css.actor}>
-        <Faces names={peopleFaces} />
-        <Link href={`${href}/members`}>
-          {people.length} {people.length === 1 ? "person" : "people"}
-        </Link>{" "}
-        ·{" "}
-        <Faces
-          names={agentMembers.slice(0, 3).map(({ name }) => name)}
-          square
-        />
-        {agentMembers.length} {agentMembers.length === 1 ? "agent" : "agents"}
+        <Link className={css.countsLink} href={`${href}/members`}>
+          {people.length} {people.length === 1 ? "person" : "people"},{" "}
+          {agentMembers.length} {agentMembers.length === 1 ? "agent" : "agents"}
+        </Link>
       </span>
     ),
-    headline: spaceContext?.archived
-      ? "This space is archived."
-      : !fresh &&
-          !worldSpace &&
-          state !== "loading" &&
-          reviewRequest &&
-          !savedSpaceRequest(linkSession, reviewRequest)
-        ? "The launch FAQ is ready to review."
-        : undefined,
-    notice: sampleSpaceNotice(state, {
+    headline: spaceContext?.archived ? "This space is archived." : undefined,
+    notice: sampleSpaceNotice(offline ? "offline" : state, {
       retry: () => {
         setRecovered(true);
       },
@@ -1594,9 +1555,9 @@ function OverviewStory({
         }
       : undefined,
     waitingLine:
-      requestStates.includes(state) && !answer
+      hasRequest && !answer && ownRequests.length > 0
         ? {
-            count: 1,
+            count: ownRequests.length,
             onOpen: () => {
               openRecord("waiting");
             },
@@ -1627,7 +1588,16 @@ function OverviewStory({
     failedTasks:
       state === "answerable"
         ? { count: 2, href: href + "/tasks?state=failed" }
-        : undefined,
+        : !fresh && !offline && state !== "loading"
+          ? (() => {
+              const failedCount = work.records.filter(
+                ({ state: workState }) => workState === "failed",
+              ).length;
+              return failedCount > 0
+                ? { count: failedCount, href: href + "/tasks?state=failed" }
+                : undefined;
+            })()
+          : undefined,
     waiting:
       hasRequest &&
       request &&
@@ -1646,7 +1616,8 @@ function OverviewStory({
                     optionLabel: held.outcome.answer,
                   },
                 }
-              : state === "answerable"
+              : state === "answerable" ||
+                  (request.kind === "Question" && request.options?.length)
                 ? { ...request, answerVersion: request.answerVersion ?? 1 }
                 : request,
             actor: (() => {
@@ -1683,7 +1654,7 @@ function OverviewStory({
                 onClose={() => {
                   openRecord("");
                 }}
-                offline={state === "offline" && !recovered}
+                offline={offline}
                 onRetry={() => {
                   setRecovered(true);
                 }}

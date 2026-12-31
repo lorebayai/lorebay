@@ -28,6 +28,72 @@ type Deadline = {
   health?: string;
 };
 
+type WeekSelection = Pick<
+  WidgetContentProps,
+  | "size"
+  | "phone"
+  | "scope"
+  | "waiting"
+  | "goals"
+  | "filters"
+  | "followAlong"
+  | "fullList"
+> & { data: { today: string; asOf: number; allGoals: readonly HomeGoal[] } };
+
+function thisWeekEntries({
+  size,
+  phone,
+  scope,
+  waiting,
+  goals = [],
+  data,
+  filters,
+  followAlong,
+  fullList,
+}: WeekSelection) {
+  const asOfDay = Date.parse(data.today);
+  const subjectGoals = followAlong
+    ? [
+        ...goals,
+        ...data.allGoals.filter(
+          (goal) => !goals.some(({ key }) => key === goal.key),
+        ),
+      ]
+    : goals;
+  const end = asOfDay + 7 * day;
+  const includeOverdue = fullList || (!phone && size === "L");
+  const goalEntries =
+    filters?.kind && filters.kind !== "goal"
+      ? []
+      : subjectGoals.flatMap((goal) => {
+          const at = Date.parse(goal.due ?? "");
+          return inScope(scope, goal.space) &&
+            !["achieved", "dropped"].includes(goal.state) &&
+            Number.isFinite(at) &&
+            at < end &&
+            (includeOverdue || at >= asOfDay)
+            ? [{ goal, at }]
+            : [];
+        });
+  const requestEntries =
+    filters?.kind && filters.kind !== "request"
+      ? []
+      : (waiting ?? []).flatMap((request) => {
+          const at = data.asOf + (request.due ?? NaN) * minute;
+          return inScope(scope, request.target.spaceId) &&
+            at >= data.asOf &&
+            at < end
+            ? [{ request, at }]
+            : [];
+        });
+  return { asOfDay, goalEntries, requestEntries };
+}
+
+export function hasThisWeekDeadlines(input: WeekSelection) {
+  const { goalEntries, requestEntries } = thisWeekEntries(input);
+  return goalEntries.length > 0 || requestEntries.length > 0;
+}
+
 export function HomeThisWeek({
   size,
   phone,
@@ -57,75 +123,43 @@ export function HomeThisWeek({
   const format = useFormats();
   const utcFormat = formats(format.locale, "UTC");
   const weekday = (at: number) => utcFormat.dateTime(at, { weekday: "short" });
-  const asOfDay = Date.parse(data.today);
-  const subjectGoals = followAlong
-    ? [
-        ...goals,
-        ...data.allGoals.filter(
-          (goal) => !goals.some(({ key }) => key === goal.key),
-        ),
-      ]
-    : goals;
+  const { asOfDay, goalEntries, requestEntries } = thisWeekEntries({
+    size,
+    phone,
+    scope,
+    waiting: preview ? data.galleryRequests : waiting,
+    goals,
+    data,
+    filters,
+    followAlong,
+    fullList,
+  });
   const dates: Deadline[] = [
-    ...subjectGoals.flatMap((goal): Deadline[] => {
-      if (
-        !goal.due ||
-        !inScope(scope, goal.space) ||
-        ["achieved", "dropped"].includes(goal.state)
-      )
-        return [];
-      const at = Date.parse(goal.due);
-      if (
-        !Number.isFinite(at) ||
-        at >= asOfDay + 7 * day ||
-        (at < asOfDay && size !== "L" && !fullList)
-      )
-        return [];
-      return [
-        {
-          id: goal.key,
-          kind: "goal",
-          title: goal.name,
-          space: goal.space,
-          label: t("ui.homeOnlyWidgets.thisWeek.goalLabel"),
-          detail: words[goal.state] ?? goal.state,
-          href: `${spacePath(spaces, goal.space)}/goals/${goal.key}`,
-          at,
-          health: goal.state,
-        },
-      ];
-    }),
-    ...(preview ? data.galleryRequests : (waiting ?? [])).flatMap(
-      (request): Deadline[] => {
-        const at = data.asOf + (request.due ?? NaN) * minute;
-        if (
-          !Number.isFinite(at) ||
-          at < data.asOf ||
-          at >= asOfDay + 7 * day ||
-          !inScope(scope, request.target.spaceId)
-        )
-          return [];
-        return [
-          {
-            id: request.id,
-            kind: "request",
-            title: request.target.title,
-            space: request.target.spaceId,
-            label: due[request.kind],
-            detail: request.question,
-            href: requestAddress(request),
-            at,
-          },
-        ];
-      },
-    ),
-  ]
-    .filter((item) => !filters?.kind || item.kind === filters.kind)
-    .sort(
-      (a, b) =>
-        (order === "space" ? format.compare(a.space, b.space) : 0) ||
-        a.at - b.at,
-    );
+    ...goalEntries.map(({ goal, at }) => ({
+      id: goal.key,
+      kind: "goal" as const,
+      title: goal.name,
+      space: goal.space,
+      label: t("ui.homeOnlyWidgets.thisWeek.goalLabel"),
+      detail: words[goal.state] ?? goal.state,
+      href: `${spacePath(spaces, goal.space)}/goals/${goal.key}`,
+      at,
+      health: goal.state,
+    })),
+    ...requestEntries.map(({ request, at }) => ({
+      id: request.id,
+      kind: "request" as const,
+      title: request.target.title,
+      space: request.target.spaceId,
+      label: due[request.kind],
+      detail: request.question,
+      href: requestAddress(request),
+      at,
+    })),
+  ].sort(
+    (a, b) =>
+      (order === "space" ? format.compare(a.space, b.space) : 0) || a.at - b.at,
+  );
   const upcoming = dates.filter(({ at }) => at >= asOfDay);
   if (!dates.length || (phone && !fullList && !upcoming.length))
     return (

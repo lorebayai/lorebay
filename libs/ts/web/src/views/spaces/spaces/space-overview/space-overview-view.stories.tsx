@@ -217,6 +217,24 @@ export const ReadOnlyPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const EmptySpaceViewer: Story = {
+  args: { state: "empty-space-viewer" },
+};
+
+export const EmptySpaceViewerPhone: Story = {
+  args: { state: "empty-space-viewer", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const EmptySpaceOffline: Story = {
+  args: { state: "empty-space-offline" },
+};
+
+export const EmptySpaceOfflinePhone: Story = {
+  args: { state: "empty-space-offline", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
 export const Viewer: Story = {
   name: "Viewer Overview",
   args: { state: "viewer" },

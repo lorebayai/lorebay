@@ -49,7 +49,8 @@ import { type HomeSource, changeKinds } from "../../widgets";
 import { agentRow, emptyAgentPageFacts, taskTitleKey } from "./agents-data";
 import { readAgentTasks } from "./agents-enrichment";
 import { readFeed } from "./feed-data";
-import { resultState } from "./files-data";
+import { resultState, spaceFileDownloadHref } from "./files-data";
+import { previewsAsImage } from "../../views/spaces/tasks/task-page/files-model";
 import { requestView } from "./inbox-projection";
 import { listUpdateActivity } from "../../views/catch-up/notifications/inbox/activity";
 
@@ -536,6 +537,22 @@ function resultCard(
     spaceId: result.space.id,
     href: new URL(path.slice(1), context.webBase.replace(/\/?$/u, "/")).href,
     cover: covers[file.kind] ?? "page",
+    preview:
+      file.kind === "image" && previewsAsImage(file.name)
+        ? {
+            kind: "image",
+            src: spaceFileDownloadHref(
+              context.webBase,
+              {
+                namespace: context.namespaceId,
+                spaceSlug: result.space.slug,
+                spaceId: result.space.id,
+              },
+              file.id,
+              file.version,
+            ),
+          }
+        : undefined,
     state: resultState(result),
     ageMinutes: minutes,
     age: formats(context.locale).age(minutes),

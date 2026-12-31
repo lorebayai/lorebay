@@ -14,10 +14,16 @@ import {
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
 
-function agentStateLabel(t: Translate, state: HomeAgent["state"]) {
+function agentStateLabel(
+  t: Translate,
+  state: HomeAgent["state"],
+  waitsOnViewer: boolean,
+) {
   switch (state) {
     case "Waiting":
-      return t("ui.widgets.atWorkNow.stateWaiting");
+      return waitsOnViewer
+        ? t("ui.widgets.atWorkNow.stateWaitingOnYou")
+        : t("ui.widgets.atWorkNow.stateWaiting");
     case "Quiet":
       return t("ui.widgets.atWorkNow.stateQuiet");
     case "Failed":
@@ -66,6 +72,7 @@ export function HomeAtWork<T extends WidgetRequest>({
   limit = 3,
   compact = false,
   detail = false,
+  hideFailedTally = false,
   onBring,
   shownRequest,
 }: {
@@ -78,6 +85,7 @@ export function HomeAtWork<T extends WidgetRequest>({
   limit?: number;
   compact?: boolean;
   detail?: boolean;
+  hideFailedTally?: boolean;
   onBring?: () => void;
   shownRequest?: string;
 }) {
@@ -109,9 +117,14 @@ export function HomeAtWork<T extends WidgetRequest>({
   ].filter(Boolean);
   return (
     <>
-      {((phone || compact) && tallies.length > 0) || failed > limit ? (
-        <p className={css.agentTally}>
-          {(phone || compact) && tallies.length > 0
+      {(phone && tallies.length > 0) ||
+      (!hideFailedTally && ((failed > 0 && compact) || failed > limit)) ? (
+        <p
+          className={
+            !phone && failed > 0 ? css.agentTallyFailed : css.agentTally
+          }
+        >
+          {phone && tallies.length > 0
             ? tallies.join(" · ")
             : t("ui.widgets.atWorkNow.tallyFailed", { count: failed })}
         </p>
@@ -126,8 +139,11 @@ export function HomeAtWork<T extends WidgetRequest>({
             (current) => current.id === item.requestId,
           );
           const state = item.requestId && !request ? "Working" : item.state;
+          const waitsOnViewer = state === "Waiting" && Boolean(request);
           const work =
-            state === "Working" || state === "Failed" ? item.task : undefined;
+            state === "Working" || state === "Waiting" || state === "Failed"
+              ? item.task
+              : undefined;
           const taskName = work?.title;
           const update = work
             ? work.update
@@ -137,47 +153,52 @@ export function HomeAtWork<T extends WidgetRequest>({
           return (
             <li key={item.id}>
               <AgentRow
-                variant="home"
+                variant={compact && !phone ? "work-summary" : "home"}
                 agent={{
                   name: item.name,
                   harness: item.harness,
                   tone: widgetTint[item.tint],
                 }}
                 status={{
-                  label: agentStateLabel(t, state),
-                  tone:
-                    state === "Waiting"
-                      ? "waiting"
-                      : state === "Working"
-                        ? "working"
+                  label: agentStateLabel(t, state, waitsOnViewer),
+                  tone: waitsOnViewer
+                    ? "waiting"
+                    : state === "Working"
+                      ? "working"
+                      : state === "Failed"
+                        ? "failed"
                         : "neutral",
                 }}
                 work={
-                  (taskName || update || work) && (
-                    <span className={css.agentWork}>
-                      {update && (
-                        <span className={css.agentQuote} dir="auto">
-                          {t.rich("ui.widgets.atWorkNow.quoted", {
-                            text: update,
-                            v: (chunks) => <bdi>{chunks}</bdi>,
-                          })}
+                  compact && !phone
+                    ? taskName || update
+                      ? (taskName ?? update)
+                      : undefined
+                    : (taskName || update || work) && (
+                        <span className={css.agentWork}>
+                          {!compact && update && (
+                            <span className={css.agentQuote} dir="auto">
+                              {t.rich("ui.widgets.atWorkNow.quoted", {
+                                text: update,
+                                v: (chunks) => <bdi>{chunks}</bdi>,
+                              })}
+                            </span>
+                          )}
+                          {taskName && (
+                            <span className={css.agentTask}>{taskName}</span>
+                          )}
+                          {!compact && work && work.total > 0 && (
+                            <TaskSteps current={work.step} total={work.total} />
+                          )}
+                          {detail && (
+                            <span className={css.agentTask}>
+                              {spaces.find(({ id }) => id === item.space)
+                                ?.name ?? item.space}
+                              {item.spendLabel && ` · ${item.spendLabel}`}
+                            </span>
+                          )}
                         </span>
-                      )}
-                      {taskName && (
-                        <span className={css.agentTask}>{taskName}</span>
-                      )}
-                      {work && work.total > 0 && (
-                        <TaskSteps current={work.step} total={work.total} />
-                      )}
-                      {detail && (
-                        <span className={css.agentTask}>
-                          {spaces.find(({ id }) => id === item.space)?.name ??
-                            item.space}
-                          {item.spendLabel && ` · ${item.spendLabel}`}
-                        </span>
-                      )}
-                    </span>
-                  )
+                      )
                 }
                 onOpen={
                   onOpen &&

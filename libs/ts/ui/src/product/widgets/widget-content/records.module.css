@@ -138,7 +138,7 @@ button.changeRow:hover .changedSpace strong {
 }
 
 .dotWord[data-state="risk"] i {
-  background: var(--color-dot-warning);
+  background: var(--color-outline-strong);
 }
 
 .checkFigure {
@@ -635,4 +635,153 @@ button.changeRow:hover .changedSpace strong {
   .requestCount {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.goalList[data-feature-first] > li:first-child .goalRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.goalList[data-feature-first] > li:first-child .checkFigure {
+  flex-direction: column;
+  align-items: stretch;
+  inline-size: 100%;
+  gap: var(--space-xs);
+}
+
+.goalTop {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.goalTopLead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-xs);
+  row-gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.goalTopLead > strong {
+  font: var(--type-headline-sm);
+  font-weight: 650;
+  overflow-wrap: break-word;
+}
+
+.goalDue {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.checkCountLine {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.checkCountNumber {
+  font: var(--type-number-xl);
+  font-family: var(--font-fraunces);
+  font-variant-numeric: tabular-nums;
+}
+
+.checkUnit {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.goalFailedLine {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+.goalFailedLine i {
+  flex: none;
+  align-self: center;
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-dot-danger);
+}
+
+.goalSecondaryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.goalSecondaryLead {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  column-gap: var(--space-xs);
+  row-gap: var(--space-3xs);
+  flex-wrap: wrap;
+  min-inline-size: 0;
+}
+
+.goalSecondaryLead > strong {
+  min-inline-size: 0;
+  overflow: hidden;
+  font: var(--type-body-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goalList[data-variant="check-progress"] .goalSecondaryRow .checkFigure {
+  flex: none;
+  flex-direction: row;
+  gap: var(--space-xs);
+}
+
+.goalList:not([data-feature-first]) .goalRow:has(.checkBarRow) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.checkBarRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.checkFractionSmall {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.agentTallyFailed {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-danger);
+  font: var(--type-label-sm);
+}
+
+.agentTallyFailed::before {
+  content: "";
+  flex: none;
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-dot-danger);
 }
