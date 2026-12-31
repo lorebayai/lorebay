@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     SECOND_USERNAME, Server, assert_removal, assert_removed, assert_space_member, assert_success,
-    assert_task_error, assert_usage, body, create, list_items, output_args, team, terminal,
-    terminal_answer,
+    assert_task_error, assert_usage, body, create, list_items, output_args, run_confirmed,
+    run_confirmed_with_preview, team, terminal, terminal_answer,
 };
 
 #[tokio::test]
@@ -204,8 +204,9 @@ async fn member_change_changes_role_in_member_list() {
             assert_eq!(items[1]["person"]["username"], SECOND_USERNAME);
             assert_eq!(items[1]["role"], role);
         }
-        let viewer = server
-            .run(&output_args(
+        let viewer = run_confirmed(
+            &server,
+            &output_args(
                 mode,
                 &[
                     "member",
@@ -215,30 +216,66 @@ async fn member_change_changes_role_in_member_list() {
                     &space,
                     "--role",
                     "viewer",
-                    "--yes",
                 ],
-            ))
-            .await;
+            ),
+        )
+        .await;
         assert_success(&viewer);
         let roster = server
             .run(&["member", "list", "--space", &space, "--json"])
             .await;
         assert_success(&roster);
         assert_eq!(list_items(&roster)[1]["role"], "viewer");
-        let removed = server
-            .run(&output_args(
-                mode,
-                &[
+        let (preview, removed) = if mode == "json" {
+            let preview = server
+                .run(&[
                     "member",
                     "remove",
                     SECOND_USERNAME,
                     "--space",
                     &space,
                     "--yes",
-                ],
-            ))
-            .await;
-        assert_removal(&removed, mode);
+                    "--json",
+                ])
+                .await;
+            assert_eq!(preview.status.code(), Some(2));
+            let problem: Value = serde_json::from_slice(&preview.stderr).unwrap();
+            assert_eq!(problem["code"], "cli.cancelled");
+            let confirmation = problem["confirmation"].as_str().unwrap().to_owned();
+            let roster = server
+                .run(&["member", "list", "--space", &space, "--json"])
+                .await;
+            assert_success(&roster);
+            assert!(
+                list_items(&roster)
+                    .iter()
+                    .any(|row| row["person"]["username"] == SECOND_USERNAME)
+            );
+            let removed = server
+                .run(&[
+                    "member",
+                    "remove",
+                    SECOND_USERNAME,
+                    "--space",
+                    &space,
+                    "--yes",
+                    "--confirmation",
+                    &confirmation,
+                    "--json",
+                ])
+                .await;
+            (preview, removed)
+        } else {
+            run_confirmed_with_preview(
+                &server,
+                &output_args(
+                    mode,
+                    &["member", "remove", SECOND_USERNAME, "--space", &space],
+                ),
+            )
+            .await
+        };
+        assert_removal(&preview, &removed, mode);
         assert_removed(&server, &space).await;
     }
 }
@@ -359,17 +396,18 @@ async fn assert_outsider_context(server: &Server, slug: &str) {
             .await,
     );
     assert_success(
-        &server
-            .run(&[
+        &run_confirmed(
+            server,
+            &[
                 "member",
                 "remove",
                 SECOND_USERNAME,
                 "--space",
                 slug,
-                "--yes",
                 "--json",
-            ])
-            .await,
+            ],
+        )
+        .await,
     );
     let warm = server.run_as(SECOND_USERNAME, &context).await;
     assert_task_error(&warm, "json", "not_found.generic");
@@ -638,18 +676,19 @@ async fn assert_member_add_roles_reach_server(server: &Server, space: &str) {
                 .iter()
                 .any(|row| row["person"]["username"] == SECOND_USERNAME && row["role"] == role)
         );
-        let removed = server
-            .run(&[
+        let (preview, removed) = run_confirmed_with_preview(
+            server,
+            &[
                 "member",
                 "remove",
-                "--yes",
                 SECOND_USERNAME,
                 "--space",
                 space,
                 "--json",
-            ])
-            .await;
-        assert_removal(&removed, "json");
+            ],
+        )
+        .await;
+        assert_removal(&preview, &removed, "json");
         assert_removed(server, space).await;
     }
 }
@@ -663,7 +702,7 @@ async fn space_delete_returns_deleted_when_typed_name_matches() {
     let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
     assert_eq!(problem["code"], "space.not_archived");
 
-    assert_success(&server.run(&["space", "archive", &space, "--yes"]).await);
+    assert_success(&run_confirmed(&server, &["space", "archive", &space]).await);
     let refused = server
         .run(&["space", "delete", &space, "--yes", "--json"])
         .await;
@@ -777,7 +816,7 @@ async fn member_remove_returns_not_found_when_previewed_space_is_replaced() {
         format!("Remove {SECOND_USERNAME} from general? [y/N]\n")
     );
 
-    assert_success(&server.run(&["space", "archive", "general", "--yes"]).await);
+    assert_success(&run_confirmed(&server, &["space", "archive", "general"]).await);
     assert_success(
         &server
             .run(&["space", "delete", "general", "--name", "General", "--yes"])

@@ -1,12 +1,13 @@
 use super::helpers::{Gates, RefuseRead};
+use crate::helpers;
 use lorebay_core::read_space;
 use lorebay_core::{
     ActorChannel, AgentIdentity, Caller, KnowledgeTarget, NewKnowledgeEntry, NewSpace,
-    PersonRequestContent, PersonRequestRejection, PersonRequestSource, RemovalConfirmation,
-    SearchError, SearchKind, SearchQuery, SearchResults, SpaceAccessError, SpaceVisibility,
-    TaskChanges, VersionedKnowledgeTarget, archive_space, change_task, create_knowledge_entry,
-    create_space, delete_knowledge_entry, delete_space, delete_task, read_person_request,
-    reject_person_request, remove_space_member, search_records, submit_person_requests,
+    PersonRequestContent, PersonRequestRejection, PersonRequestSource, SearchError, SearchKind,
+    SearchQuery, SearchResults, SpaceAccessError, SpaceVisibility, TaskChanges,
+    VersionedKnowledgeTarget, change_task, create_knowledge_entry, create_space,
+    delete_knowledge_entry, delete_space, delete_task, read_person_request, reject_person_request,
+    search_records, submit_person_requests,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -188,15 +189,9 @@ async fn assert_removed_person(fixture: &Fixture) {
         found(fixture, &removed, "refunds", None).await,
         ["Task Refunds @team"]
     );
-    remove_space_member(
-        &fixture.state,
-        &fixture.person,
-        SPACE,
-        "bob",
-        RemovalConfirmation::Confirmed,
-    )
-    .await
-    .unwrap();
+    helpers::remove_space_member_confirmed(&fixture.state, &fixture.person, SPACE, "bob")
+        .await
+        .unwrap();
     for typed in ["refunds", "T-1", "team"] {
         assert!(
             found(fixture, &removed, typed, None).await.is_empty(),
@@ -210,7 +205,9 @@ async fn assert_deleted_space(fixture: &Fixture) {
     let (state, owner) = (&fixture.state, &fixture.person);
     add_space(fixture, owner, "Ops", SpaceVisibility::Open).await;
     task_in(fixture, "ops", "Vendor refunds").await;
-    archive_space(state, owner, "ops", true).await.unwrap();
+    helpers::archive_space_confirmed(state, owner, "ops")
+        .await
+        .unwrap();
     let archived = search(fixture, owner, "vendor", None).await;
     assert!(archived.groups[0].items[0].space_archived);
     delete_space(state, owner, "ops", true, Some("Ops"))

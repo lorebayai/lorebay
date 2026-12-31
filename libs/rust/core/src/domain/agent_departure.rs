@@ -616,6 +616,15 @@ pub async fn end_agent_work(
     tenant: &str,
     input: &AgentDepartureInput,
 ) -> Result<AgentDeparture, AgentMembershipError> {
+    let rows = lock_agent_departure(write, tenant, input).await?;
+    apply_agent_departure(write, tenant, input, rows).await
+}
+
+pub(crate) async fn lock_agent_departure(
+    write: &mut Write<'_>,
+    tenant: &str,
+    input: &AgentDepartureInput,
+) -> Result<DepartureRows, AgentMembershipError> {
     if let StoredReason::Words(words) = &input.reason {
         crate::check_length(words, write.state().settings().core.texts.reason)
             .map_err(TaskTextError::TooLong)
@@ -651,6 +660,15 @@ pub async fn end_agent_work(
     )
     .await?;
     rows.open_work_spaces(write).await?;
+    Ok(rows)
+}
+
+pub(crate) async fn apply_agent_departure(
+    write: &mut Write<'_>,
+    tenant: &str,
+    input: &AgentDepartureInput,
+    rows: DepartureRows,
+) -> Result<AgentDeparture, AgentMembershipError> {
     let mut departure = apply_departure(write, tenant, input, rows).await?;
     if disconnects(input) {
         let agent = require_stored_id(&input.agent_id)?;
@@ -1645,7 +1663,7 @@ async fn remove_agent_in(
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct DepartureRows {
+pub(crate) struct DepartureRows {
     cascaded: BTreeMap<Uuid, StoredReason>,
     members: Vec<member::Model>,
     tasks: Vec<space_task::Model>,
@@ -1828,6 +1846,7 @@ impl SpaceDeparture {
             planned_tasks_returned: counts.planned_assignments,
             requests_withdrawn: requests,
             goals_frozen,
+            confirmation: String::new(),
         })
     }
 
@@ -1993,8 +2012,8 @@ impl DepartureRows {
         transition
     }
 
-    async fn effective_counts(
-        mut self,
+    pub(crate) async fn effective_counts(
+        &self,
         transaction: &DatabaseTransaction,
         now: DateTime<Utc>,
     ) -> Result<AgentDeparture, AgentMembershipError> {
@@ -2009,11 +2028,14 @@ impl DepartureRows {
             .into_iter()
             .map(|(id, _)| id)
             .collect::<BTreeSet<_>>();
-        self.requests.retain(|row| pending.contains(&row.id));
-        Ok(self.counts())
+        Ok(self.counts_for_requests(Some(&pending)))
     }
 
     fn counts(&self) -> AgentDeparture {
+        self.counts_for_requests(None)
+    }
+
+    fn counts_for_requests(&self, pending: Option<&BTreeSet<Uuid>>) -> AgentDeparture {
         let sponsors = self
             .members
             .iter()
@@ -2047,6 +2069,7 @@ impl DepartureRows {
             withdrawn_request_keys: self
                 .requests
                 .iter()
+                .filter(|row| pending.is_none_or(|ids| ids.contains(&row.id)))
                 .filter_map(|row| {
                     row.space_id.zip(row.number).map(|(space, number)| {
                         departure_key(row.id, space, KeyKind::Request, number)

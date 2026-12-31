@@ -1375,23 +1375,37 @@ async fn assert_space_write_keys(proxy: &Proxy) {
     for arguments in commands {
         let before = proxy.requests.lock().await.len();
         let removal = arguments[0..2] == ["member", "remove"];
+        let mut confirm_arguments = arguments.clone();
+        let confirmation;
         if removal {
+            let preview = proxy.server.run(&output_args("json", &arguments)).await;
+            assert_eq!(preview.status.code(), Some(2));
+            let problem: Value = serde_json::from_slice(&preview.stderr).unwrap();
+            confirmation = problem["confirmation"].as_str().unwrap().to_owned();
+            confirm_arguments.extend(["--confirmation", confirmation.as_str()]);
             proxy.fault.store(LOSE_MEMBER_REMOVE, Ordering::SeqCst);
-            let lost = proxy.server.run(&output_args("json", &arguments)).await;
+            let lost = proxy
+                .server
+                .run(&output_args("json", &confirm_arguments))
+                .await;
             assert_eq!(lost.status.code(), Some(8));
             assert_eq!(pending_writes(proxy).len(), 1);
         }
-        assert_success(&proxy.server.run(&output_args("json", &arguments)).await);
+        assert_success(
+            &proxy
+                .server
+                .run(&output_args("json", &confirm_arguments))
+                .await,
+        );
         let requests = proxy.requests.lock().await;
-        assert_eq!(requests.len(), before + if removal { 4 } else { 1 });
+        assert_eq!(requests.len(), before + if removal { 3 } else { 1 });
         let confirmed = before + usize::from(removal);
         if removal {
             assert_eq!(requests[before]["key"], "");
             assert_eq!(requests[before]["status"], 422);
-            assert_eq!(requests[before + 2]["status"], 404);
-            assert_eq!(requests[confirmed]["key"], requests[before + 3]["key"]);
-            assert_eq!(requests[before + 3]["status"], 200);
-            for (offset, confirm) in [(0, false), (1, true), (2, false), (3, true)] {
+            assert_eq!(requests[confirmed]["key"], requests[before + 2]["key"]);
+            assert_eq!(requests[before + 2]["status"], 200);
+            for (offset, confirm) in [(0, false), (1, true), (2, true)] {
                 let body: Value =
                     serde_json::from_str(requests[before + offset]["body"].as_str().unwrap())
                         .unwrap();

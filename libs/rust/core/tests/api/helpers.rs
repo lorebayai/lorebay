@@ -22,24 +22,26 @@ use lorebay_core::{
     CommentCall, CommentTarget, CreatedTask, DatabaseTransactions,
     DecidePersonalContextProposalInput, DeclinePersonalContextProposalResult,
     DeletePersonalContextInput, DeletePersonalContextResult, Entitlements, FileAt, FileStreams,
-    GetPersonalContextResult, LibraryInterfaces, LibrarySettings, LibraryState, NewAgentFile,
-    NewAgentFileStore, NewCheckpoint, NewComment, NewSpace, NewTenant, OperationWriteRecord,
-    PageOptions, PersonDetails, PersonError, PersonalContextAccess, PersonalContextAgentWriter,
-    PersonalContextError, PersonalContextJournal, ProposePersonalContextInput,
-    ProposePersonalContextResult, Refusal, RefusalKind, RemovalConfirmation,
-    SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError, SpaceMemberError,
-    SpaceReference, SpaceRole, SponsoredAgent, StorePart, StoreReport, TaskFilters, TaskInclude,
-    TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError, TenantKind, Write,
-    WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment, add_person,
-    add_space_member, approve_personal_context_proposal, comment_purge_functions, create_space,
-    create_task, create_tenant, decline_personal_context_proposal, delete_personal_context,
-    get_personal_context, list_comments, personal_context_purge_function, pin_purge_functions,
-    prepare_comment_call, propose_personal_context, put_agent_file_part, read_space, read_task,
-    record_deletion_purge_functions, remove_person, remove_space_member_in, report_agent_file,
-    set_personal_context, space_of_target, start_agent_file_store, view_choice_purge_functions,
+    GetPersonalContextResult, LeaveRecipients, LibraryInterfaces, LibrarySettings, LibraryState,
+    NewAgentFile, NewAgentFileStore, NewCheckpoint, NewComment, NewSpace, NewTenant,
+    OperationWriteRecord, PageOptions, PersonDetails, PersonError, PersonalContextAccess,
+    PersonalContextAgentWriter, PersonalContextError, PersonalContextJournal,
+    ProposePersonalContextInput, ProposePersonalContextResult, Refusal, RefusalKind,
+    RemovalConfirmation, SetPersonalContextInput, SetPersonalContextResult, Space, SpaceError,
+    SpaceMemberError, SpaceReference, SpaceRole, SponsoredAgent, StorePart, StoreReport,
+    TaskFilters, TaskInclude, TaskRead, TaskTarget, TaskTitle, Tenant, TenantDetails, TenantError,
+    TenantKind, Write, WriteOperation, WriteRecord, WriteScope, add_checkpoint, add_comment,
+    add_person, add_space_member, approve_personal_context_proposal, comment_purge_functions,
+    create_space, create_task, create_tenant, decline_personal_context_proposal,
+    delete_personal_context, get_personal_context, list_comments, personal_context_purge_function,
+    pin_purge_functions, prepare_comment_call, propose_personal_context, put_agent_file_part,
+    read_space, read_task, record_deletion_purge_functions, remove_person, remove_space_member,
+    remove_space_member_in, report_agent_file, set_personal_context, space_of_target,
+    start_agent_file_store, view_choice_purge_functions,
 };
 use lorebay_core::{
-    RequestNotificationRead, SpaceMember, change_space_member_role_in, request_notifications_in,
+    RequestNotificationRead, SpaceMember, archive_space, change_space_member_role_in, leave_space,
+    request_notifications_in,
 };
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, begin_read};
 use lorebay_http::RateLimitStore;
@@ -927,6 +929,19 @@ impl<'a> Pc<'a> {
     pub async fn rm(&self, by: &Caller, who: (&str, Option<Uuid>), c: RemovalConfirmation) -> SmR {
         let (s, sp) = (self.0, self.1);
         pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, c)).map(|_| ())
+    }
+    pub async fn rm_confirmed(&self, by: &Caller, who: (&str, Option<Uuid>)) -> SmR {
+        let (s, sp) = (self.0, self.1);
+        let confirmation = match pc_rw!(s, |w| {
+            remove_space_member_in(w, by, sp, who, RemovalConfirmation::Preview)
+        }) {
+            Err(SpaceMemberError::ConfirmPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(other) => return Err(other),
+            Ok(()) => return Ok(()),
+        };
+        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, confirmation)).map(|_| ())
     }
 }
 
@@ -1914,11 +1929,105 @@ pub async fn change_space_member_role(
     username: &str,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
+    let confirmation = if role == SpaceRole::Viewer {
+        match state
+            .run_retrying_write(async |write| {
+                change_space_member_role_in(
+                    write,
+                    caller,
+                    slug,
+                    (username, None),
+                    (role, RemovalConfirmation::Preview),
+                )
+                .await
+            })
+            .await
+        {
+            Ok(member) => return Ok(member),
+            Err(SpaceMemberError::ConfirmViewerPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        RemovalConfirmation::Preview
+    };
     state
         .run_retrying_write(async |write| {
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
+            change_space_member_role_in(
+                write,
+                caller,
+                slug,
+                (username, None),
+                (role, confirmation.clone()),
+            )
+            .await
         })
         .await
+}
+
+pub async fn remove_space_member_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    username: &str,
+) -> Result<(), SpaceMemberError> {
+    let Err(SpaceMemberError::ConfirmPreview(preview)) =
+        remove_space_member(state, caller, space, username, RemovalConfirmation::Preview).await
+    else {
+        return Ok(());
+    };
+    remove_space_member(
+        state,
+        caller,
+        space,
+        username,
+        RemovalConfirmation::Confirmed(preview.confirmation),
+    )
+    .await
+}
+
+pub async fn leave_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    recipients: &LeaveRecipients,
+) -> Result<(), SpaceMemberError> {
+    let Err(SpaceMemberError::ConfirmLeavePreview(preview)) = leave_space(
+        state,
+        caller,
+        space,
+        recipients,
+        RemovalConfirmation::Preview,
+    )
+    .await
+    else {
+        return Ok(());
+    };
+    leave_space(
+        state,
+        caller,
+        space,
+        recipients,
+        RemovalConfirmation::Confirmed(preview.confirmation),
+    )
+    .await
+}
+
+pub async fn archive_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<Space, SpaceError> {
+    let confirmation = match archive_space(state, caller, space, RemovalConfirmation::Preview).await
+    {
+        Ok(already) => return Ok(already),
+        Err(SpaceError::ArchiveConfirm(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    archive_space(state, caller, space, confirmation).await
 }
 
 pub async fn delete_file_version(

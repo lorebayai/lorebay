@@ -7,7 +7,7 @@ use uuid::Uuid;
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
     PASSWORD, SECOND_USERNAME, Server, assert_json_error, assert_success, body, create,
-    knowledge_context, list_items, next_command, space_path, task_context,
+    knowledge_context, list_items, next_command, run_confirmed, space_path, task_context,
 };
 
 #[tokio::test]
@@ -944,7 +944,7 @@ async fn goal_proposal_can_be_approved_after_space_restore() {
     ];
     let proposal = run_shell(&server, &env, &args).await;
     assert_success(&proposal);
-    assert_success(&server.run(&["space", "archive", &space, "--yes"]).await);
+    assert_success(&run_confirmed(&server, &["space", "archive", &space]).await);
     assert_success(&server.run(&["space", "restore", &space]).await);
     assert_json_error(
         &goal_command(&server, &space, "approve", &["--json"]).await,

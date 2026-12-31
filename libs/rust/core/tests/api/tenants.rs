@@ -21,19 +21,18 @@ use lorebay_core::{
     CallerError, CallerPolicy, CallerResolver, ConnectStep, CreatedTask, JoinPromptRequest,
     LibraryState, NewSpace, NewTenant, OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person,
     PersonAddOffer, PersonAddVia, PersonDetails, PersonError, Preview, Refusal, RefusalKind,
-    RemovalConfirmation, Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
-    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError,
-    SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError,
-    TenantInputError, TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteOperation,
-    WriteScope, WriteSubject, active_space_count_in, add_person, add_person_from_setup_link,
-    add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_space,
-    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
-    create_space_as_owner, create_tenant, default_entitlements, delete_tenant,
-    get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
-    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
-    read_namespace, read_role, read_space, release_tenant_slug, remove_person, remove_space_member,
-    resolve_space, restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
-    tenants_without_creator,
+    Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders, SpaceChanges, SpaceError,
+    SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError, SpaceRole,
+    SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError,
+    TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteOperation, WriteScope, WriteSubject,
+    active_space_count_in, add_person, add_person_from_setup_link, add_setup_link_spaces_in,
+    add_space_member, change_person, change_space, change_space_hold, change_space_role_cap,
+    change_tenant, count_private_spaces, create_space_as_owner, create_tenant,
+    default_entitlements, delete_tenant, get_space_join_prompt_for_tool, list_directory_people,
+    list_namespace_tasks, list_people, list_spaces, lock_tenant_for_rename, people_in_tenant,
+    person_by_id, preview_add_member, read_namespace, read_role, read_space, release_tenant_slug,
+    remove_person, resolve_space, restore_space, tenant_slug_availability, tenants_by_id,
+    tenants_by_slug, tenants_without_creator,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -2006,9 +2005,7 @@ async fn archive_space_ends_work_and_restores() {
 }
 
 async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::{
-        TaskState, archive_space, get_space_join_prompt, read_space, restore_space,
-    };
+    use lorebay_core::{TaskState, archive_space, get_space_join_prompt, read_space};
 
     fixture.space().await;
     let owner = &fixture.person;
@@ -2017,10 +2014,15 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     let requests = archive_requests(fixture).await?;
     let state = &requests.state;
     let original = get_space_join_prompt(state, owner, SPACE).await?;
-    let error = archive_space(state, owner, SPACE, false)
-        .await
-        .err()
-        .context("expected refusal")?;
+    let error = archive_space(
+        state,
+        owner,
+        SPACE,
+        lorebay_core::RemovalConfirmation::Preview,
+    )
+    .await
+    .err()
+    .context("expected refusal")?;
     let SpaceError::ArchiveConfirm(preview) = error else {
         anyhow::bail!("expected an archive preview, got {error}");
     };
@@ -2034,7 +2036,14 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
         "preview must leave the held choice unapplied"
     );
     assert_eq!(fixture.read(&working).await.task.state, TaskState::Working);
-    let archived = archive_space(state, owner, SPACE, true).await?;
+    let fresh = confirm_archive_after_growth(fixture, state, owner, preview).await?;
+    let archived = archive_space(
+        state,
+        owner,
+        SPACE,
+        lorebay_core::RemovalConfirmation::Confirmed(fresh.confirmation),
+    )
+    .await?;
     assert_eq!(archived.state, "archived");
     assert_eq!(archived.counts.agents, 0);
     assert_eq!(
@@ -2052,16 +2061,52 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     assert_archive_moments(fixture, &requests.withdrawn, &events)?;
     check_archived_listing(fixture).await?;
     check_archive_codes(fixture, &original.join_code).await?;
+    assert_restore_after_archive(fixture, &requests, &original.join_code).await
+}
+
+async fn assert_restore_after_archive(
+    fixture: &Fixture,
+    requests: &super::person_requests::ArchiveRequests,
+    original_join_code: &str,
+) -> anyhow::Result<()> {
+    use lorebay_core::{get_space_join_prompt, read_space, restore_space};
+    let (state, owner) = (&requests.state, &fixture.person);
     let restored = restore_space(state, owner, SPACE).await?;
     assert_eq!(restored.state, "active");
     assert!(restored.archived_by.is_none() && restored.archived_at.is_none());
     assert_eq!(restored.counts.agents, 0);
     requests.check(fixture).await?;
     let fresh = get_space_join_prompt(state, owner, SPACE).await?;
-    assert_ne!(fresh.join_code, original.join_code);
+    assert_ne!(fresh.join_code, original_join_code);
     fixture.join_agent(&fixture.agent, SPACE).await;
     assert_eq!(read_space(state, owner, SPACE).await?.counts.agents, 1);
     Ok(())
+}
+
+async fn confirm_archive_after_growth(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    owner: &Caller,
+    preview: lorebay_core::ArchivePreview,
+) -> anyhow::Result<lorebay_core::ArchivePreview> {
+    use lorebay_core::{RemovalConfirmation, TaskState, archive_space, read_space};
+    let extra = fixture.task("Work started after preview").await;
+    let changed = archive_space(
+        state,
+        owner,
+        SPACE,
+        RemovalConfirmation::Confirmed(preview.confirmation),
+    )
+    .await
+    .err()
+    .context("expected preview_changed refusal")?;
+    let SpaceError::PreviewChanged(fresh) = changed else {
+        anyhow::bail!("expected preview_changed refusal, got {changed}");
+    };
+    assert_eq!(fresh.tasks_canceled, preview.tasks_canceled + 1);
+    assert_eq!(read_space(state, owner, SPACE).await?.state, "active");
+    assert_eq!(fixture.read(&extra).await.task.state, TaskState::Working);
+    Ok(*fresh)
 }
 
 fn assert_archive_moments(
@@ -2108,10 +2153,10 @@ fn assert_archive_moments(
 }
 
 async fn check_archived_listing(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::{SpaceView, archive_space, list_spaces_in};
+    use lorebay_core::{SpaceView, list_spaces_in};
     let (state, caller) = (&fixture.state, &fixture.person);
     let second = create_space_as_owner(state, caller, NewSpace::new("Other".into(), None)?).await?;
-    archive_space(state, caller, &second.id, true).await?;
+    super::helpers::archive_space_confirmed(state, caller, &second.id).await?;
     let options = PageOptions::new(Some(1), None, PageSizes::default())?;
     assert!(
         list_spaces(state, caller, options.clone(), None)
@@ -2195,7 +2240,7 @@ async fn check_private_allowance(fixture: &Fixture) -> anyhow::Result<()> {
     });
     let duplicate = access_change(Some(SpaceVisibility::Private), None, None)?;
     change_access(&custom, owner, &used.id, duplicate.clone()).await?;
-    archive_space(state, owner, &used.id, true).await?;
+    super::helpers::archive_space_confirmed(state, owner, &used.id).await?;
     change_access(
         &custom,
         owner,
@@ -2389,7 +2434,6 @@ async fn archive_space_cannot_switch_targets_or_restore_without_allowance() {
 }
 
 async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
-    use lorebay_core::archive_space;
     fixture.space().await;
     let (state, owner) = (&fixture.state, &fixture.person);
     let first = read_space(state, owner, SPACE).await?;
@@ -2413,7 +2457,7 @@ async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
         ..Gates::default()
     });
     assert_eq!(
-        archive_space(&custom, owner, SPACE, true)
+        super::helpers::archive_space_confirmed(&custom, owner, SPACE)
             .await
             .err()
             .context("expected refusal")?
@@ -2428,21 +2472,21 @@ async fn check_archive_allowance(fixture: &Fixture) -> anyhow::Result<()> {
 }
 
 async fn check_restore_allowance(fixture: &Fixture, custom: &LibraryState) -> anyhow::Result<()> {
-    use lorebay_core::{archive_space, restore_space};
+    use lorebay_core::restore_space;
     let (state, owner) = (&fixture.state, &fixture.person);
     let admin = org_member(state, &Default::default(), owner, "operator", &[SPACE])
         .await
         .0;
     change_space_member_role(state, owner, SPACE, "operator", SpaceRole::Admin).await?;
     assert_eq!(
-        archive_space(state, &admin, SPACE, true)
+        super::helpers::archive_space_confirmed(state, &admin, SPACE)
             .await
             .err()
             .context("expected refusal")?
             .code(),
         "access.role_not_allowed"
     );
-    archive_space(state, owner, SPACE, true).await?;
+    super::helpers::archive_space_confirmed(state, owner, SPACE).await?;
     assert_eq!(
         restore_space(state, &admin, SPACE)
             .await
@@ -2647,15 +2691,14 @@ async fn check_person_join_state(
         change_space_hold(state, &owner.tenant_id, scope, None).await?;
     }
     add_space_member(state, owner, id, name, SpaceRole::Contributor).await?;
-    lorebay_core::leave_space(
+    super::helpers::leave_space_confirmed(
         state,
         &outsider,
         id,
         &lorebay_core::LeaveRecipients::default(),
-        RemovalConfirmation::Confirmed,
     )
     .await?;
-    archive_space(state, owner, &space.id, true).await?;
+    super::helpers::archive_space_confirmed(state, owner, &space.id).await?;
     for (caller, name) in [(member, "Joinable"), (&outsider, "The space")] {
         let error = person_join(state, caller, &space.slug)
             .await
@@ -2698,7 +2741,7 @@ async fn check_active_space_limit(fixture: &Fixture) -> anyhow::Result<()> {
     let archived =
         create_space_as_owner(state, owner, NewSpace::new("Saved room".into(), None)?).await?;
     for id in [&archived.id, &room.id] {
-        archive_space(state, owner, id, true).await?;
+        super::helpers::archive_space_confirmed(state, owner, id).await?;
     }
     check_space_counts(fixture, 1).await?;
     seed_finite_space_limit(fixture, 2).await?;
@@ -2770,7 +2813,7 @@ async fn check_restore_previews(
         NewSpace::new("Other room".into(), None)?,
     )
     .await?;
-    archive_space(&fixture.state, &foreign, &foreign_space.id, true).await?;
+    super::helpers::archive_space_confirmed(&fixture.state, &foreign, &foreign_space.id).await?;
     let owner = &fixture.person;
     let tx = fixture.database.begin().await?;
     let predicted = |space_id| WriteAsk {
@@ -2913,9 +2956,8 @@ async fn check_member_reactivation(
     assert!(!repeat.added);
     recorder.check(&[]);
     assert_eq!(persisted_event_count(&fixture.database).await?, prior);
-    let confirmation = RemovalConfirmation::Confirmed;
     let base = &fixture.state;
-    remove_space_member(base, owner, space, person, confirmation).await?;
+    super::helpers::remove_space_member_confirmed(base, owner, space, person).await?;
     let prior = persisted_event_count(&fixture.database).await?;
     recorder.refuse.store(true, Ordering::SeqCst);
     let outcome = add_space_member(state, owner, space, person, SpaceRole::Viewer).await;

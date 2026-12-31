@@ -39,10 +39,10 @@ use lorebay_core::{
     CliSignInEndReason, DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason,
     LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
     PERSONAL_SPACES_SURFACE, Person, PersonalContextAccess, PersonalContextJournal, RecordRef,
-    Refs, RequestKinds, SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug,
-    WriteOperation, WriteRecord, WriteScope, change_space_member_role_in, create_tenant,
-    delete_tenant, people_in_tenant, personal_context_purge_function, resolve_tenant,
-    tenants_by_id,
+    Refs, RemovalConfirmation, RequestKinds, SHORT_LINKS_SURFACE, Space, SpaceError, Tenant,
+    TenantDetails, TenantKind, TenantSlug, WriteOperation, WriteRecord, WriteScope, archive_space,
+    change_space_member_role_in, create_tenant, delete_tenant, leave_space, people_in_tenant,
+    personal_context_purge_function, remove_space_member, resolve_tenant, tenants_by_id,
 };
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -2883,11 +2883,105 @@ pub(super) async fn change_space_member_role(
     username: &str,
     role: SpaceRole,
 ) -> Result<SpaceMember, SpaceMemberError> {
+    let confirmation = if role == SpaceRole::Viewer {
+        match state
+            .run_retrying_write(async |write| {
+                change_space_member_role_in(
+                    write,
+                    caller,
+                    slug,
+                    (username, None),
+                    (role, RemovalConfirmation::Preview),
+                )
+                .await
+            })
+            .await
+        {
+            Ok(member) => return Ok(member),
+            Err(SpaceMemberError::ConfirmViewerPreview(preview)) => {
+                RemovalConfirmation::Confirmed(preview.confirmation)
+            }
+            Err(error) => return Err(error),
+        }
+    } else {
+        RemovalConfirmation::Preview
+    };
     state
         .run_retrying_write(async |write| {
-            change_space_member_role_in(write, caller, slug, (username, None), (role, true)).await
+            change_space_member_role_in(
+                write,
+                caller,
+                slug,
+                (username, None),
+                (role, confirmation.clone()),
+            )
+            .await
         })
         .await
+}
+
+pub(super) async fn remove_space_member_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    username: &str,
+) -> Result<(), SpaceMemberError> {
+    let Err(SpaceMemberError::ConfirmPreview(preview)) =
+        remove_space_member(state, caller, space, username, RemovalConfirmation::Preview).await
+    else {
+        return Ok(());
+    };
+    remove_space_member(
+        state,
+        caller,
+        space,
+        username,
+        RemovalConfirmation::Confirmed(preview.confirmation),
+    )
+    .await
+}
+
+pub(super) async fn leave_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<(), SpaceMemberError> {
+    let recipients = Default::default();
+    let Err(SpaceMemberError::ConfirmLeavePreview(preview)) = leave_space(
+        state,
+        caller,
+        space,
+        &recipients,
+        RemovalConfirmation::Preview,
+    )
+    .await
+    else {
+        return Ok(());
+    };
+    leave_space(
+        state,
+        caller,
+        space,
+        &recipients,
+        RemovalConfirmation::Confirmed(preview.confirmation),
+    )
+    .await
+}
+
+pub(super) async fn archive_space_confirmed(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+) -> Result<Space, SpaceError> {
+    let confirmation = match archive_space(state, caller, space, RemovalConfirmation::Preview).await
+    {
+        Ok(already) => return Ok(already),
+        Err(SpaceError::ArchiveConfirm(preview)) => {
+            RemovalConfirmation::Confirmed(preview.confirmation)
+        }
+        Err(error) => return Err(error),
+    };
+    archive_space(state, caller, space, confirmation).await
 }
 
 async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {

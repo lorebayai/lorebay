@@ -1,4 +1,5 @@
 use anyhow::Context;
+use lorebay_core::restore_space;
 use lorebay_core::{
     Caller, CreatedTask, NewSpace, OrgRole, PageOptions, PeopleListOptions, PersonDetails,
     Position, SpaceChanges, SpaceMemberFilters, SpaceMemberKind, SpaceRole, SpaceRoleCapError,
@@ -6,13 +7,13 @@ use lorebay_core::{
     add_space_member, change_agent_member_role, change_space, change_space_role_cap, create_space,
     create_task, list_directory_people, list_space_members, read_events, read_space,
 };
-use lorebay_core::{archive_space, restore_space};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::super::events::{WAIT, eventually};
 use super::super::isolation::other_tenant;
 use super::{Fixture, SPACE, page, with_postgres, with_sqlite};
+use crate::helpers;
 
 #[tokio::test]
 async fn change_space_role_cap_lowers_authorization_and_lifting_restores_it() {
@@ -529,7 +530,7 @@ async fn assert_capped_archived_owner(fixture: &Fixture) -> anyhow::Result<()> {
     space_with_admin(fixture).await?;
     let state = &fixture.state;
     let owner = &fixture.person;
-    archive_space(state, owner, SPACE, true).await?;
+    helpers::archive_space_confirmed(state, owner, SPACE).await?;
     set_cap(fixture, Some(SpaceRole::Viewer), true).await?;
     assert_eq!(
         read_space(state, owner, SPACE).await?.role,

@@ -15,8 +15,8 @@ use tokio::time::timeout;
 
 use crate::helpers::{
     AGENT_FILE_BYTES, SECOND_USERNAME, Server, WAIT, assert_json_error, assert_success,
-    assert_usage, body, create, create_task, file_key, list_items, output_args, space_path,
-    task_with_agent_files, terminal, upload_task_agent_file,
+    assert_usage, body, create, create_task, file_key, list_items, output_args, run_confirmed,
+    space_path, task_with_agent_files, terminal, upload_task_agent_file,
 };
 use crate::network::{FILE_DELETE_WITHOUT_PREVIEW, LOSE_FILE_TRIM, Proxy, REFUSE_ENCODED_SLASH};
 
@@ -1170,7 +1170,7 @@ async fn file_delete_returns_not_found_when_previewed_space_is_replaced() {
     assert!(preview.contains("for good"), "{preview}");
     assert_eq!(prompt, "Delete F-1 v1? [y/N]\n");
 
-    assert_success(&server.run(&["space", "archive", "general", "--yes"]).await);
+    assert_success(&run_confirmed(&server, &["space", "archive", "general"]).await);
     let delete = ["space", "delete", "general", "--name", "General", "--yes"];
     assert_success(&server.run(&delete).await);
     let replacement = create(&server, "General").await;

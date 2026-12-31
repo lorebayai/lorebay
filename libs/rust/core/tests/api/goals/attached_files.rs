@@ -1,3 +1,4 @@
+use crate::helpers;
 use futures_util::{StreamExt, stream};
 use lorebay_core::{
     AgentFileError, AgentFileName, AttachFindingInput, AttachedFindingFile, Caller,
@@ -430,7 +431,7 @@ async fn check_file_remove_refuses_archived_space() {
                 1,
             )
             .await;
-            lorebay_core::archive_space(&t.state, &f.person, SPACE, true)
+            helpers::archive_space_confirmed(&t.state, &f.person, SPACE)
                 .await
                 .unwrap();
             let at = FileAt {

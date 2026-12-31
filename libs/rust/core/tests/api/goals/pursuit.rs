@@ -1,19 +1,19 @@
-use lorebay_core::{SpaceRoleCapInput, TenantKind, archive_space, change_space_role_cap};
+use lorebay_core::{SpaceRoleCapInput, TenantKind, change_space_role_cap};
 use sea_orm::sea_query::{Alias, LockType, Query};
 use std::fmt::Debug;
 use std::sync::Arc;
 
 use lorebay_core::{
     AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalChanges, GoalDrop, LibraryState,
-    PursuedGoal, PursuitTarget, RemovalConfirmation, WriteOperation, change_agent_member_role,
-    change_goal, drop_goal, end_agent_work, list_arrivals, pursue_goal, release_goal, remove_agent,
-    remove_person_as, reopen_goal,
+    PursuedGoal, PursuitTarget, WriteOperation, change_agent_member_role, change_goal, drop_goal,
+    end_agent_work, list_arrivals, pursue_goal, release_goal, remove_agent, remove_person_as,
+    reopen_goal,
 };
 use sea_orm::TransactionTrait;
 
 use super::health::{clock, tick};
 use super::*;
-use crate::helpers::{Gates, change_space_member_role, next_pid};
+use crate::helpers::{self, Gates, change_space_member_role, next_pid};
 use crate::task_claims::StepClock;
 
 const PERSON_PURSUES: &str = "Only agents pursue goals. Ask your agent to work on G-1.";
@@ -447,7 +447,7 @@ async fn end_access(f: &Fixture, (sponsor, agent): (&Caller, &Caller), (name, mo
         }
         "sponsor_capped" => cap(f, sponsor, SpaceRole::Viewer).await,
         "sponsor_left" => {
-            remove_space_member(state, person, SPACE, name, RemovalConfirmation::Confirmed)
+            helpers::remove_space_member_confirmed(state, person, SPACE, name)
                 .await
                 .unwrap();
         }
@@ -458,7 +458,9 @@ async fn end_access(f: &Fixture, (sponsor, agent): (&Caller, &Caller), (name, mo
                 .unwrap();
         }
         _ => {
-            archive_space(state, person, SPACE, true).await.unwrap();
+            helpers::archive_space_confirmed(state, person, SPACE)
+                .await
+                .unwrap();
         }
     }
 }

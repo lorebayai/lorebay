@@ -1,3 +1,4 @@
+use crate::helpers;
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use http::{Extensions, HeaderMap};
@@ -804,7 +805,7 @@ async fn restore_revised_proposal(
     revise(&r.state, &r.quill, key, json!({"title":"Partner launch"}))
         .await
         .unwrap();
-    lorebay_core::archive_space(&r.state, &f.person, SPACE, true)
+    helpers::archive_space_confirmed(&r.state, &f.person, SPACE)
         .await
         .unwrap();
     lorebay_core::restore_space(&r.state, &f.person, SPACE)

@@ -30,9 +30,9 @@ use lorebay_core::{
     Caller, Goal, GoalCheckKind, GoalDirection, GoalError, GoalQuery, GoalState, InboxRecordFact,
     InboxRecordRef, LinkKind, LinkReadError, NewGoal, NewGoalBudget, NewGoalCheck, NewGoalGate,
     NewGoalTarget, NotificationObjectKind, NotificationReadCandidate, NotificationReadDecision,
-    PageOptions, RemovalConfirmation, SpaceRole, add_space_member, find_link, get_goal,
-    inbox_scope, list_goals, list_namespace_goals, read_browser_link, read_inbox_record,
-    read_notifications_in, remove_person, remove_space_member, resolve_short_link, set_goal,
+    PageOptions, SpaceRole, add_space_member, find_link, get_goal, inbox_scope, list_goals,
+    list_namespace_goals, read_browser_link, read_inbox_record, read_notifications_in,
+    remove_person, resolve_short_link, set_goal,
 };
 use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
@@ -605,7 +605,7 @@ async fn depart_owner(f: &Fixture, owner: &Caller, (name, lead): (&str, &Caller)
             .unwrap();
     } else {
         let actor = if cause == "member_left" { owner } else { lead };
-        remove_space_member(&f.state, actor, SPACE, name, RemovalConfirmation::Confirmed)
+        super::helpers::remove_space_member_confirmed(&f.state, actor, SPACE, name)
             .await
             .unwrap();
     }

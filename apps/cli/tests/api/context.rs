@@ -3,6 +3,8 @@ use std::sync::atomic::Ordering;
 
 use lorebay_types::PERSONAL_CONTEXT_DISCLOSURE;
 
+use serde_json::Value;
+
 use crate::helpers::{
     Server, admit_agent, assert_agent_followed_by_delivery, assert_agent_list_delivery,
     assert_agent_record_delivery, assert_approve_and_agreed_set, assert_json_error,
@@ -99,13 +101,31 @@ async fn context_delete_previews_cancels_without_tty_and_confirms() {
     assert!(show_context(&server, &space).await["text"].is_null());
 }
 
+#[expect(clippy::unwrap_used, reason = "scenario parses CLI JSON problem")]
 async fn replace_space_and_set_context(server: &Server, space: &str, name: &str) -> String {
     let second_home = server.directory.path().join("second");
     server
         .seed_cli_sign_in_at(&server.username, &second_home)
         .await;
+    let preview = run_in_home(
+        server,
+        &second_home,
+        &["space", "archive", space, "--yes", "--json"],
+        None,
+    )
+    .await;
+    assert_eq!(preview.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&preview.stderr).unwrap();
+    let confirmation = problem["confirmation"].as_str().unwrap();
     for args in [
-        &["space", "archive", space, "--yes"][..],
+        &[
+            "space",
+            "archive",
+            space,
+            "--yes",
+            "--confirmation",
+            confirmation,
+        ][..],
         &["space", "delete", space, "--name", name, "--yes"],
         &["space", "create", name],
     ] {

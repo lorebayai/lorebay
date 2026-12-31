@@ -1506,6 +1506,12 @@ pub(crate) enum MemberCommand {
         role: Role,
         #[arg(long, help = "Confirm making a person a Viewer without prompting")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview when making a member a Viewer"
+        )]
+        confirmation: Option<String>,
     },
     /// List one page of people and their agents.
     List {
@@ -1522,6 +1528,12 @@ pub(crate) enum MemberCommand {
         username: String,
         #[arg(long, help = "Confirm removal without prompting")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
 }
 
@@ -1910,6 +1922,12 @@ pub(crate) enum SpaceCommand {
         space: String,
         #[arg(long, help = "Confirm the archive without a prompt")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
     /// Change a space's name, About line or settings.
     #[command(group(ArgGroup::new("space_changes").required(true).multiple(true).args(["name","about","agent_ok","agent_role","visibility","joining_role","adders"])))]
@@ -1992,6 +2010,12 @@ pub(crate) enum SpaceCommand {
         requests: Option<String>,
         #[arg(long, help = "Confirm after printing the preview")]
         yes: bool,
+        #[arg(
+            long,
+            value_name = "VALUE",
+            help = "Confirm with the value shown in the preview"
+        )]
+        confirmation: Option<String>,
     },
     /// List one page of spaces you can find.
     List {

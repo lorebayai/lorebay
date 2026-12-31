@@ -3,6 +3,7 @@ import { expect, test } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  confirmCli,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -341,7 +342,7 @@ test("web/spaces/knowledge: Check Personal context as a Viewer and a Contributor
   await test.step("the space is archived over saved text and a waiting suggestion", async () => {
     const revision = await saveText(contributor.cli, space.slug, keptText);
     await propose(revision, `${keptText}\nAdd a date to each one.`);
-    cliRecord(await owner.cli.run("space", "archive", space.slug, "--yes"));
+    await confirmCli(owner, "space", "archive", space.slug);
   });
 
   await test.step(

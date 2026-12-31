@@ -4,6 +4,7 @@ import {
   cliItems,
   cliRecord,
   cliRefusal,
+  confirmCli,
   createEntry,
   joinSpace,
   needsWithRefusals,
@@ -87,15 +88,13 @@ test("core/spaces/spaces: Refuse writes for a viewer and reads after removal", a
   });
 
   await test.step("the same read is refused after the owner removes the viewer", async () => {
-    cliRecord(
-      await owner.cli.run(
-        "member",
-        "remove",
-        person.username,
-        "--yes",
-        "--space",
-        space.slug,
-      ),
+    await confirmCli(
+      owner,
+      "member",
+      "remove",
+      person.username,
+      "--space",
+      space.slug,
     );
     cliRefusal(await read());
   });

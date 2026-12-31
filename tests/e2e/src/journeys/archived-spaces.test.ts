@@ -5,6 +5,7 @@ import { expect, test, type Session } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
+  confirmCli,
   joinSpace,
   needsWithRefusals,
   personAt,
@@ -18,7 +19,7 @@ import { expectLinkNotice } from "../pages/notices";
 import { TaskPage } from "../pages/tasks";
 
 async function archiveSpace(owner: Session, spaceId: string) {
-  cliRecord(await owner.cli.run("space", "archive", spaceId, "--yes"));
+  await confirmCli(owner, "space", "archive", spaceId);
 }
 
 async function finishTask(agent: Agent, spaceId: string) {

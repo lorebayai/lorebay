@@ -60,7 +60,7 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
-    /// False previews making a member a Viewer. True confirms it. Omission applies a change to an agent member. An agent caller leaves it out.
+    /// False previews making a member a Viewer. True with `confirmation` confirms it. Omission applies a change to an agent member. An agent caller leaves it out.
     #[builder(default = None)]
     #[serde(
         default,
@@ -69,6 +69,15 @@ pub(crate) struct RoleRequest {
     )]
     #[schema(nullable = false)]
     confirm: Option<bool>,
+    /// The `confirmation` value returned by the Viewer preview.
+    #[builder(default = None)]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    confirmation: Option<String>,
     /// The sponsor's username or person ID when the member is an agent.
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -476,7 +485,7 @@ async fn add_attempt(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.last_owner; goal.owner_required; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner; goal.owner_required; request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed, with the effects in `preview` when making a person a Viewer requires confirmation or when making an agent a Viewer with `confirm: false`; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -509,25 +518,43 @@ pub(crate) async fn change<S: WebApiState>(
             sponsor,
             resolved: None,
         };
-        let place = (path.space.as_str(), target);
-        let member = change_agent(state.library(), &caller, place, key, &request).await?;
+        let member = change_agent(
+            state.library(),
+            &caller,
+            (&path.space, target),
+            key,
+            &request,
+        )
+        .await?;
         return Ok(member_response(member));
     }
+    change_person(&state, &caller, &path, key, &request).await
+}
+
+async fn change_person<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    path: &MemberPath,
+    key: Option<IdempotencyKey>,
+    request: &RoleRequest,
+) -> Result<Response, ApiProblem> {
     let role = parse_role(&request.role)?;
-    let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
+    let (space, person, ids) = resolve_member_write(state, caller, path, key).await?;
     let person_target = (person.as_str(), ids.get(1).copied());
     let call = ("PATCH", MEMBER_ROUTE, ids.clone());
-    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let confirmation =
+        RemovalConfirmation::from_wire(request.confirm, request.confirmation.clone());
+    let keyed = keyed_write(caller, key, call, Some(request))?;
     let call = WriteCall {
-        caller: &caller,
+        caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::ChangeMember,
         target: CallTarget::Space(&space),
     };
     let member = match write_once(state.library(), call, async |write| {
-        let change = (role, request.confirm.unwrap_or_default());
+        let change = (role, confirmation.clone());
         let member =
-            change_space_member_role_in(write, &caller, &space, person_target, change).await?;
+            change_space_member_role_in(write, caller, &space, person_target, change).await?;
         Ok::<_, ApiProblem>((
             member,
             RecordedOutcome {
@@ -543,7 +570,7 @@ pub(crate) async fn change<S: WebApiState>(
         Written::Repeated(outcome) => {
             read_space_member(
                 state.library(),
-                &caller,
+                caller,
                 &outcome.result_ids[0].to_string(),
                 &outcome.result_ids[1].to_string(),
             )
@@ -640,17 +667,8 @@ async fn change_agent(
 ) -> Result<SpaceMember, ApiProblem> {
     let role = parse_role(&request.role)?;
     let operation = WriteOperation::ChangeMember;
-    let (space, ids) = if key.is_some() {
-        let space = resolve_write_space(library, caller, space, operation).await?;
-        let (sponsor, agent) =
-            resolve_space_agent_member(library, caller, &space, target.agent, target.sponsor)
-                .await?;
-        target.resolved = Some((sponsor, agent));
-        let space_id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
-        (space, vec![space_id, sponsor, agent])
-    } else {
-        (space.to_owned(), Vec::new())
-    };
+    let (space, ids) =
+        resolve_agent_change_target(library, caller, space, &mut target, key.is_some()).await?;
     let keyed = keyed_write(
         caller,
         key,
@@ -663,11 +681,16 @@ async fn change_agent(
         operation,
         target: CallTarget::Space(&space),
     };
+    let confirmation = agent_role_confirmation(request);
     let written = write_once(library, call, async |write| {
-        let confirm = request.confirm.unwrap_or(true);
-        let member =
-            change_agent_member_role_confirmed_in(write, caller, &space, target, (role, confirm))
-                .await?;
+        let member = change_agent_member_role_confirmed_in(
+            write,
+            caller,
+            &space,
+            target,
+            (role, confirmation.clone()),
+        )
+        .await?;
         Ok::<_, ApiProblem>((
             member,
             RecordedOutcome {
@@ -678,6 +701,43 @@ async fn change_agent(
         ))
     })
     .await?;
+    agent_change_outcome(library, caller, written).await
+}
+
+async fn resolve_agent_change_target(
+    library: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    target: &mut AgentMemberTarget<'_>,
+    keyed: bool,
+) -> Result<(String, Vec<Uuid>), ApiProblem> {
+    if !keyed {
+        return Ok((space.to_owned(), Vec::new()));
+    }
+    let space = resolve_write_space(library, caller, space, WriteOperation::ChangeMember).await?;
+    let (sponsor, agent) =
+        resolve_space_agent_member(library, caller, &space, target.agent, target.sponsor).await?;
+    target.resolved = Some((sponsor, agent));
+    let space_id = Uuid::parse_str(&space).map_err(anyhow::Error::from)?;
+    Ok((space, vec![space_id, sponsor, agent]))
+}
+
+fn agent_role_confirmation(request: &RoleRequest) -> RemovalConfirmation {
+    match request.confirm {
+        None => RemovalConfirmation::Approved,
+        Some(true) => request
+            .confirmation
+            .clone()
+            .map_or(RemovalConfirmation::Preview, RemovalConfirmation::Confirmed),
+        Some(false) => RemovalConfirmation::Preview,
+    }
+}
+
+async fn agent_change_outcome(
+    library: &LibraryState,
+    caller: &Caller,
+    written: Written<SpaceMember>,
+) -> Result<SpaceMember, ApiProblem> {
     match written {
         Written::First(member) => Ok(member),
         Written::Repeated(outcome) => {
@@ -702,7 +762,7 @@ async fn change_agent(
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveMemberRequest {
-    /// True confirms the removal. An agent leaves it out.
+    /// True with `confirmation` confirms the removal. An agent leaves it out.
     #[serde(
         default,
         deserialize_with = "present",
@@ -710,6 +770,15 @@ pub(crate) struct RemoveMemberRequest {
     )]
     #[schema(nullable = false)]
     pub confirm: Option<bool>,
+    /// The `confirmation` value returned by the removal preview.
+    #[builder(default = None)]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub confirmation: Option<String>,
 }
 
 #[utoipa::path(
@@ -731,7 +800,7 @@ pub(crate) struct RemoveMemberRequest {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.last_owner; goal.owner_required; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner; goal.owner_required; request.preview_changed; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -766,6 +835,8 @@ pub(crate) async fn remove<S: WebApiState>(
             .map_err(anyhow::Error::from)?,
     );
     let call = ("DELETE", MEMBER_ROUTE, ids);
+    let confirmation =
+        RemovalConfirmation::from_wire(request.confirm, request.confirmation.clone());
     let keyed = keyed_write(&caller, key, call, Some(&request))?;
     let call = WriteCall {
         caller: &caller,
@@ -774,18 +845,7 @@ pub(crate) async fn remove<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     write_once(state.library(), call, async |write| {
-        remove_space_member_in(
-            write,
-            &caller,
-            &space,
-            person_target,
-            if request.confirm.unwrap_or_default() {
-                RemovalConfirmation::Confirmed
-            } else {
-                RemovalConfirmation::Preview
-            },
-        )
-        .await?;
+        remove_space_member_in(write, &caller, &space, person_target, confirmation.clone()).await?;
         Ok::<_, ApiProblem>((
             (),
             RecordedOutcome {
@@ -813,7 +873,7 @@ pub(crate) struct LeaveSpaceRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub requests: Option<String>,
-    /// True confirms leaving the space. Without it, a person gets a preview of what changes.
+    /// True with `confirmation` confirms leaving the space. Without it, a person gets a preview of what changes.
     /// An agent leaves it out to raise an Approval; sending either boolean fails with 422 and no preview.
     #[builder(default = None)]
     #[serde(
@@ -823,6 +883,15 @@ pub(crate) struct LeaveSpaceRequest {
     )]
     #[schema(nullable = false)]
     pub confirm: Option<bool>,
+    /// The `confirmation` value returned by the leave preview.
+    #[builder(default = None)]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub confirmation: Option<String>,
 }
 
 #[utoipa::path(
@@ -843,7 +912,7 @@ pub(crate) struct LeaveSpaceRequest {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.last_owner; goal.owner_required; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner; goal.owner_required; request.preview_changed; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed (with leave preview for people only; no preview for agent calls); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -883,15 +952,12 @@ pub(crate) async fn leave<S: WebApiState>(
     } else {
         (path.space, Vec::new())
     };
+    let confirmation =
+        RemovalConfirmation::from_wire(request.confirm, request.confirmation.clone());
     let keyed = keyed_write(&caller, key, ("POST", LEAVE_ROUTE, ids), Some(&request))?;
     let recipients = LeaveRecipients {
         goals: request.goals.unwrap_or_default(),
         requests: request.requests,
-    };
-    let confirmation = if request.confirm.unwrap_or_default() {
-        RemovalConfirmation::Confirmed
-    } else {
-        RemovalConfirmation::Preview
     };
     let call = WriteCall {
         caller: &caller,
@@ -900,7 +966,7 @@ pub(crate) async fn leave<S: WebApiState>(
         target: CallTarget::Space(&space),
     };
     write_once(library, call, async |write| {
-        leave_space_in(write, &caller, &space, &recipients, confirmation).await?;
+        leave_space_in(write, &caller, &space, &recipients, confirmation.clone()).await?;
         Ok::<_, ApiProblem>((
             (),
             RecordedOutcome {

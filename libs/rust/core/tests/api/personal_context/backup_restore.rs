@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use std::{env, fs};
 
 use chrono::{DateTime, FixedOffset};
-use lorebay_core::{Caller, LibraryState, RemovalConfirmation, get_personal_context};
+use lorebay_core::{Caller, LibraryState, get_personal_context};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions};
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings};
 use lorebay_storage::Settings as StorageSettings;
@@ -207,10 +207,10 @@ async fn scenario_reisolate_and_purge(fix: &Fixture) {
     let c_rev = seed(Pc(s, SPACE), &carol, "Carol S1").await;
 
     let (rt, st) = snaps.take(&fix.database).await;
-    let (cf, who) = (RemovalConfirmation::Confirmed, ("carol", Some(uid(&cid))));
+    let who = ("carol", Some(uid(&cid)));
     live.del(p, &ok.revision).await.unwrap();
     rm_person(s, &p.tenant_id, &bid).await.unwrap();
-    live.rm(p, who, cf).await.unwrap();
+    live.rm_confirmed(p, who).await.unwrap();
 
     assert!(snaps.replay(&rt).await >= 3);
     for (who, sp) in [(p, SPACE), (&ben, SPACE), (&ben, &s2), (&carol, SPACE)] {

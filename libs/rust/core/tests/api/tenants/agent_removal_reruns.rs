@@ -1,3 +1,4 @@
+use crate::helpers;
 use crate::helpers::{Gates, RefuseRead};
 use lorebay_core::{readable_agent_departure, remove_agent};
 use std::sync::Arc;
@@ -5,9 +6,8 @@ use std::time::SystemTime;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    AgentMembershipError, Caller, OrgRole, RemovalConfirmation, RemoveAgentInput, Space,
-    SpaceChanges, archive_space, change_space, leave_space, read_space, remove_agent_for_sponsor,
-    remove_agent_for_sponsor_keyed,
+    AgentMembershipError, Caller, OrgRole, RemoveAgentInput, Space, SpaceChanges, change_space,
+    read_space, remove_agent_for_sponsor, remove_agent_for_sponsor_keyed,
 };
 use lorebay_http::{
     DEFAULT_WRITE_REPLAY, IdempotencyCaller, IdempotencyKey, KeyedWrite, RequestDigest, RouteCall,
@@ -25,7 +25,7 @@ async fn sponsored_removal_omits_archived_space_name_after_admin_leaves() {
 async fn assert_archived_refusal(fixture: &Fixture) -> Result<()> {
     let (state, owner) = (&fixture.state, &fixture.person);
     let (former, space) = renamed_space_after_admin_left(fixture).await?;
-    archive_space(state, owner, &space.id, true).await?;
+    helpers::archive_space_confirmed(state, owner, &space.id).await?;
 
     let input = RemoveAgentInput::builder()
         .agent(fixture.agent.agent()?)
@@ -116,14 +116,7 @@ async fn renamed_space_after_admin_left(fixture: &Fixture) -> Result<(Caller, Sp
     let (mut former, _) = org_member(state, &Default::default(), owner, "dana", &[SPACE]).await;
     former.org_role = Some(OrgRole::Admin);
     let space = read_space(state, owner, SPACE).await?;
-    leave_space(
-        state,
-        &former,
-        &space.id,
-        &Default::default(),
-        RemovalConfirmation::Confirmed,
-    )
-    .await?;
+    helpers::leave_space_confirmed(state, &former, &space.id, &Default::default()).await?;
     let changes = SpaceChanges::new(
         Some("Renamed after departure".into()),
         None,

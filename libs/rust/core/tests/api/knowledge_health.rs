@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
@@ -943,7 +944,7 @@ async fn assert_archived_space_no_read(fixture: &Fixture) {
     let space_id = uuid::Uuid::parse_str(entry.space.as_ref().unwrap().id.as_str()).unwrap();
     let entry_id = uuid::Uuid::parse_str(&entry.id).unwrap();
     backdate_entry_created_at(fixture, &entry.id, 95).await;
-    lorebay_core::archive_space(&fixture.state, &fixture.person, SPACE, true)
+    helpers::archive_space_confirmed(&fixture.state, &fixture.person, SPACE)
         .await
         .unwrap();
     record_knowledge_reads(&fixture.state, &fixture.person, space_id, &[entry_id]).await;

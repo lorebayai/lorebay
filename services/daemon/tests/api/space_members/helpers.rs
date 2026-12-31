@@ -46,18 +46,32 @@ pub async fn mutation(
     username: &str,
     role: &str,
 ) -> Response {
-    let (path, body) = if method == Method::POST {
-        (members_path(), json!({"person":username,"role":role}))
-    } else {
-        (
-            format!("{}/{username}", members_path()),
-            if method == Method::DELETE {
-                json!({"confirm":true})
-            } else {
-                json!({"role":role,"confirm":true})
-            },
+    if method == Method::POST {
+        return request(
+            server,
+            tokens,
+            method,
+            &members_path(),
+            json!({"person":username,"role":role}),
         )
+        .await;
+    }
+    let path = format!("{}/{username}", members_path());
+    let mut body = if method == Method::DELETE {
+        json!({"confirm":false})
+    } else {
+        json!({"role":role,"confirm":false})
     };
+    let preview = request(server, tokens, method.clone(), &path, body.clone()).await;
+    if preview.status() != StatusCode::UNPROCESSABLE_ENTITY {
+        return preview;
+    }
+    let parsed: Value = preview.json().await.unwrap();
+    let confirmation = parsed["confirmation"]
+        .as_str()
+        .expect("confirmation token on preview");
+    body["confirm"] = json!(true);
+    body["confirmation"] = json!(confirmation);
     request(server, tokens, method, &path, body).await
 }
 

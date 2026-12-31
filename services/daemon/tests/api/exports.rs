@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 
 use crate::accounts::personal_tokens;
+use crate::helpers::archive_space_confirmed;
 
 use std::slice::from_ref;
 
@@ -106,15 +107,7 @@ async fn create_export_saves_space_zip_for_owner() {
 }
 
 async fn archive_export_space(server: &Server, owner: &Value) {
-    let path = format!("{}/archive", namespace_space_path(SPACE));
-    let space = record(
-        server,
-        owner,
-        (Method::POST, &path),
-        json!({"confirm":true}),
-        StatusCode::OK,
-    )
-    .await;
+    let space = archive_space_confirmed(server, owner, SPACE).await;
     assert_eq!(space["state"], "archived");
 }
 

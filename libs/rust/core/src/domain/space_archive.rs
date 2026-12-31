@@ -10,6 +10,9 @@ use uuid::Uuid;
 
 use super::agent_departure::SpaceDeparture;
 use super::change_reading::{ChangeReading, ReadingLine};
+use super::confirmation::{
+    ArchiveFacts, Confirmation, ConfirmationFacts, ConfirmationOperation, ConfirmationTarget,
+};
 use super::control_operations::{
     ControlOperation, ControlRequest, NoArguments, ResolveAsk, ResolvedAsk, Verdict,
     lock_request_and_space, parse, row_space,
@@ -25,8 +28,8 @@ use crate::messages;
 use crate::operation::{OperationAccess, object_refs};
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
-    CallTarget, Caller, LibraryState, PersonRequestEntry, TenantKind, TextSanitizer, Write,
-    WriteOperation, lock_tenant_for_space_state,
+    CallTarget, Caller, LibraryState, PersonRequestEntry, RemovalConfirmation, TenantKind,
+    TextSanitizer, Write, WriteOperation, lock_tenant_for_space_state,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -37,6 +40,8 @@ pub struct ArchivePreview {
     pub planned_tasks_returned: u64,
     pub requests_withdrawn: u64,
     pub goals_frozen: u64,
+    #[builder(default = String::new())]
+    pub confirmation: String,
 }
 
 /// Previews an archive or ends the space's agents, work, and open requests in one write.
@@ -44,10 +49,12 @@ pub async fn archive_space(
     state: &LibraryState,
     caller: &Caller,
     target: &str,
-    confirm: bool,
+    confirmation: RemovalConfirmation,
 ) -> Result<Space, SpaceError> {
     state
-        .run_retrying_write(async |write| archive_space_in(write, caller, target, confirm).await)
+        .run_retrying_write(async |write| {
+            archive_space_in(write, caller, target, confirmation.clone()).await
+        })
         .await
 }
 
@@ -55,7 +62,7 @@ pub async fn archive_space_in(
     write: &mut Write<'_>,
     caller: &Caller,
     target: &str,
-    confirm: bool,
+    confirmation: RemovalConfirmation,
 ) -> Result<Space, SpaceError> {
     let authorized = lock_space_state(write, caller, target, WriteOperation::ArchiveSpace).await?;
     let id = authorized.space.id;
@@ -63,18 +70,45 @@ pub async fn archive_space_in(
         write.finish_without_record();
         return read_result(write, caller, authorized).await;
     }
-    let plan = SpaceDeparture::read(
-        write.transaction(),
-        id,
-        write.state().settings().core.texts.reason,
-    )
-    .await
-    .map_err(anyhow::Error::from)?;
-    if !confirm {
-        return Err(SpaceError::ArchiveConfirm(plan.preview(write, id).await?));
-    }
-    let authorized = archive_locked(write, caller, authorized, plan).await?;
+    let reason_limit = write.state().settings().core.texts.reason;
+    let mut plan = SpaceDeparture::read(write.transaction(), id, reason_limit)
+        .await
+        .map_err(anyhow::Error::from)?;
+    let authorized = match confirmation {
+        RemovalConfirmation::Preview => {
+            let preview = archive_preview(write, &plan, id).await?;
+            return Err(SpaceError::ArchiveConfirm(preview));
+        }
+        RemovalConfirmation::Confirmed(token) => {
+            plan.lock(write.transaction(), reason_limit).await?;
+            let preview = archive_preview(write, &plan, id).await?;
+            let expected = archive_confirmation(id, &preview);
+            if !Confirmation::verify(&token, &expected) {
+                return Err(SpaceError::PreviewChanged(Box::new(preview)));
+            }
+            archive_locked_with_plan(write, caller, authorized, plan).await?
+        }
+        RemovalConfirmation::Approved => archive_locked(write, caller, authorized, plan).await?,
+    };
     read_result(write, caller, authorized).await
+}
+
+async fn archive_preview(
+    write: &Write<'_>,
+    plan: &SpaceDeparture,
+    space: Uuid,
+) -> anyhow::Result<ArchivePreview> {
+    let mut preview = plan.preview(write, space).await?;
+    preview.confirmation = archive_confirmation(space, &preview).encode()?;
+    Ok(preview)
+}
+
+fn archive_confirmation(space: Uuid, preview: &ArchivePreview) -> Confirmation {
+    Confirmation {
+        operation: ConfirmationOperation::ArchiveSpace,
+        target: ConfirmationTarget::Space(space),
+        facts: ConfirmationFacts::Archive(ArchiveFacts::from(preview)),
+    }
 }
 
 /// Restores writes with a fresh join code while preserving ended work and memberships.
@@ -390,18 +424,27 @@ async fn approve_archive(
 async fn archive_locked(
     write: &mut Write<'_>,
     caller: &Caller,
-    mut authorized: AuthorizedSpace,
+    authorized: AuthorizedSpace,
     mut plan: SpaceDeparture,
 ) -> Result<AuthorizedSpace, SpaceError> {
-    let id = authorized.space.id;
-    let now = write.now_millis()?;
-    let at = DateTime::from_timestamp_millis(now)
-        .ok_or_else(|| anyhow::anyhow!("Invalid archive time"))?;
     plan.lock(
         write.transaction(),
         write.state().settings().core.texts.reason,
     )
     .await?;
+    archive_locked_with_plan(write, caller, authorized, plan).await
+}
+
+async fn archive_locked_with_plan(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    mut authorized: AuthorizedSpace,
+    plan: SpaceDeparture,
+) -> Result<AuthorizedSpace, SpaceError> {
+    let id = authorized.space.id;
+    let now = write.now_millis()?;
+    let at = DateTime::from_timestamp_millis(now)
+        .ok_or_else(|| anyhow::anyhow!("Invalid archive time"))?;
     let effects = plan.end(write, caller, at, &authorized.space.name).await?;
     let mut model = authorized.space.into_active_model();
     model.state = Set("archived".into());

@@ -274,6 +274,10 @@ pub(crate) struct WriteTarget {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub preview: Option<Vec<String>>,
+    /// The preview confirmation value, which a resend must carry unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub confirmation: Option<String>,
     #[serde(default, skip_serializing_if = "is_default_target_kind")]
     #[builder(default = WriteTargetKind::Default)]
     pub kind: WriteTargetKind,

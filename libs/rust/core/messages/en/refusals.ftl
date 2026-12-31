@@ -123,6 +123,7 @@ core-validation-failed-member-leave-confirm = Confirm leaving this space.
 core-validation-failed-member-removal-confirm = Confirm this member removal.
 core-validation-failed-member-viewer-confirm = Confirm making this person a Viewer.
 core-validation-failed-member-join-confirm = Confirm joining as an Owner.
+core-preview-changed = What this change does changed; read the new preview, then confirm.
 space-last-owner = Make someone else Owner first.
     .title = Last owner
 core-space-not-found-member = Space member not found

@@ -9,10 +9,9 @@ use lorebay_auth::{
     create_setup_link, live_setup_link_ids_in, read_setup_link_in, setup_link_offers_in,
 };
 use lorebay_core::{
-    ActorChannel, Caller, LeaveRecipients, NewSpace, OperationWriteRecord, OrgRole,
-    RemovalConfirmation, SetupLinkSpace, SetupLinkSpaceOffer, SpaceChanges, SpaceRole,
-    SpaceVisibility, add_space_member, archive_space, change_space, create_space_as_owner,
-    join_space_in, leave_space,
+    ActorChannel, Caller, NewSpace, OperationWriteRecord, OrgRole, SetupLinkSpace,
+    SetupLinkSpaceOffer, SpaceChanges, SpaceRole, SpaceVisibility, add_space_member, change_space,
+    create_space_as_owner, join_space_in,
 };
 use lorebay_database::begin_read;
 use serde_json::{Value, json};
@@ -39,7 +38,8 @@ async fn setup_link_adds_its_spaces() -> Result<()> {
             viewer_ceiling(launch),
         ];
         let link = team.give(&offers).await?;
-        archive_space(&team.state.library, &team.alice, "retired", true).await?;
+        super::helpers::archive_space_confirmed(&team.state.library, &team.alice, "retired")
+            .await?;
         let accepted = team.accept("dana", &link).await?;
         assert_eq!(
             held(&accepted.spaces),
@@ -408,14 +408,7 @@ async fn setup_link_gives_lowered_role_until_a_lead_offers_after_lowering() -> R
         let library = &team.state.library;
         for slug in ["design", "launch"] {
             change_space_member_role(library, &team.alice, slug, "bob", SpaceRole::Viewer).await?;
-            leave_space(
-                library,
-                &bob,
-                slug,
-                &LeaveRecipients::default(),
-                RemovalConfirmation::Confirmed,
-            )
-            .await?;
+            super::helpers::leave_space_confirmed(library, &bob, slug).await?;
         }
         let alice = team.person("alice").await?;
         let older = offer(design, SpaceRole::Contributor, Some(alice));
@@ -430,14 +423,7 @@ async fn setup_link_gives_lowered_role_until_a_lead_offers_after_lowering() -> R
                 ("launch", SpaceRole::Contributor)
             ]
         );
-        leave_space(
-            library,
-            &bob,
-            "launch",
-            &LeaveRecipients::default(),
-            RemovalConfirmation::Confirmed,
-        )
-        .await?;
+        super::helpers::leave_space_confirmed(library, &bob, "launch").await?;
         let joined = library
             .run_retrying_write(async |write| join_space_in(write, &bob, "launch").await)
             .await?;

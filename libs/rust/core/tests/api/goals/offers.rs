@@ -1,3 +1,4 @@
+use crate::helpers;
 use std::sync::Arc;
 
 use uuid::Uuid;
@@ -209,15 +210,9 @@ async fn not_me_acceptance_returns_to_longest_owner_when_previous_owner_left() {
             .await
             .unwrap();
         let decision = super::proposing::relayed_decision(&r, "R-2").await;
-        remove_space_member(
-            &r.state,
-            &f.person,
-            SPACE,
-            f.person.person_id(),
-            RemovalConfirmation::Confirmed,
-        )
-        .await
-        .unwrap();
+        helpers::remove_space_member_confirmed(&r.state, &f.person, SPACE, f.person.person_id())
+            .await
+            .unwrap();
         confirm_not_me(&r, "R-2", decision).await;
         let goal = get_goal(&r.state, &r.sam, SPACE, "G-1", None)
             .await
@@ -612,15 +607,9 @@ async fn not_me_acceptance_keeps_successor_who_already_owns_goal() {
             .await
             .unwrap();
         let decision = super::proposing::relayed_decision(&r, "R-2").await;
-        remove_space_member(
-            &r.state,
-            &f.person,
-            SPACE,
-            f.person.person_id(),
-            RemovalConfirmation::Confirmed,
-        )
-        .await
-        .unwrap();
+        helpers::remove_space_member_confirmed(&r.state, &f.person, SPACE, f.person.person_id())
+            .await
+            .unwrap();
         let preview = confirm_not_me(&r, "R-2", decision).await;
         assert!(
             !preview

@@ -90,3 +90,30 @@ pub fn full_failed_finish() -> Value {
 pub fn escaped_notes(body: &Value) -> String {
     body.to_string().replace('😀', "\\ud83d\\ude00")
 }
+
+pub async fn archive_space_confirmed(server: &Server, tokens: &Value, space: &str) -> Value {
+    let path = format!("{}/archive", namespace_space_path(space));
+    let preview = request(
+        server,
+        tokens,
+        reqwest::Method::POST,
+        &path,
+        json!({"confirm":false}),
+    )
+    .await;
+    assert_eq!(preview.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let confirmation = preview.json::<Value>().await.unwrap()["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let response = request(
+        server,
+        tokens,
+        reqwest::Method::POST,
+        &path,
+        json!({"confirm":true,"confirmation":confirmation}),
+    )
+    .await;
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    response.json().await.unwrap()
+}
