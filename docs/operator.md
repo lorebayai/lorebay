@@ -127,7 +127,7 @@ deletion is refused at the start and in the deleting write. Security email and
 
 The command prints the server-form preview counts and any Host preview lines,
 records a waiting act, and mails everyone in the org (including stopped
-accounts) and any additional Host objectors, saying how long is left to export
+accounts), saying how long is left to export
 (`sign_in.advanced.operator_wait`). Refused deliveries print
 `unmailed=<address>`; members without a verified address, or Host objectors
 outside the org, print `unmailed=<account_id>`. Running the start again prints
