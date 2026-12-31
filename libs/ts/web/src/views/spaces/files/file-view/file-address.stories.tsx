@@ -134,7 +134,7 @@ export const ReadOnlyAction: Story = {
       canvas.getByRole("button", { name: "More file actions" }),
     );
     await expect(
-      canvas.queryByText(/^Restore v|^Delete v/),
+      canvas.queryByText(/^Use this version again|^Delete v/),
     ).not.toBeInTheDocument();
   },
 };
@@ -190,6 +190,24 @@ async function openDisclosure(
 ) {
   const trigger = scope.queryByRole("button", { name, expanded: false });
   if (trigger) await userEvent.click(trigger);
+}
+
+async function openDetails(
+  article: HTMLElement,
+  userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
+) {
+  const file = within(article);
+  const fold = file.queryByRole("button", { name: "Details", expanded: false });
+  if (fold) {
+    await userEvent.click(fold);
+    return file;
+  }
+  const page = within(article.ownerDocument.body);
+  await userEvent.click(
+    file.getByRole("button", { name: "More file actions" }),
+  );
+  await userEvent.click(await page.findByText("Details", { exact: true }));
+  return within(await page.findByRole("dialog", { name: "Details" }));
 }
 
 export const FileOnlyRoute: Story = {
@@ -318,10 +336,21 @@ function CatalogueAddress({
   );
 }
 
-function shownVersion(file: {
-  getByRole: (role: string, options: { name: string }) => HTMLElement;
-}) {
-  const versions = file.getByRole("region", { name: "Versions" });
+async function shownVersion(
+  article: HTMLElement,
+  userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
+) {
+  const file = within(article);
+  const button = file.queryByRole("button", { name: /^Versions [0-9]+$/u });
+  if (button && !button.hasAttribute("aria-expanded"))
+    await userEvent.click(button);
+  else await openDisclosure(file, /^Versions\b/u, userEvent);
+  const inline = file.queryByRole("region", { name: "Versions" });
+  const versions =
+    inline ??
+    (await within(article.ownerDocument.body).findByRole("region", {
+      name: "Versions",
+    }));
   return within(versions).getByRole("button", { current: true });
 }
 
@@ -329,16 +358,15 @@ export const CatalogueFileOnly: Story = {
   name: "The Crew FAQ remains readable with only File admitted",
   render: () => <CatalogueAddress />,
   async play({ canvas, userEvent }) {
-    const file = within(
-      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    const file = await canvas.findByRole("article", { name: "Crew FAQ" });
+    await expect(await shownVersion(file, userEvent)).toHaveTextContent(
+      "File v2 ·",
     );
-    await openDisclosure(file, /^Versions\b/u, userEvent);
-    await expect(shownVersion(file)).toHaveTextContent("File v2 ·");
     await expect(
-      file.queryByRole("link", { name: "Crew FAQ and emails" }),
+      within(file).queryByRole("link", { name: "Crew FAQ and emails" }),
     ).not.toBeInTheDocument();
     await expect(
-      file.queryByRole("link", { name: "Crew launch" }),
+      within(file).queryByRole("link", { name: "Crew launch" }),
     ).not.toBeInTheDocument();
     await expect(
       canvas.queryByRole("heading", { name: /^Files$/u }),
@@ -350,11 +378,9 @@ export const CatalogueTaskRetires: Story = {
   name: "The Crew FAQ keeps its file while its Task link retires",
   render: () => <CatalogueAddress withTask />,
   async play({ canvas, userEvent }) {
-    const file = within(
-      await canvas.findByRole("article", { name: "Crew FAQ" }),
-    );
-    await openDisclosure(file, /^Details\b/u, userEvent);
-    const task = file.getByRole("link", { name: "Crew FAQ and emails" });
+    const article = await canvas.findByRole("article", { name: "Crew FAQ" });
+    const details = await openDetails(article, userEvent);
+    const task = details.getByRole("link", { name: "Crew FAQ and emails" });
     await expect(task).toHaveAttribute(
       "href",
       overlappingBase +
@@ -384,13 +410,12 @@ export const CatalogueTaskRetires: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Withhold the task" }),
     );
-    const current = within(
-      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    const current = await canvas.findByRole("article", { name: "Crew FAQ" });
+    await expect(await shownVersion(current, userEvent)).toHaveTextContent(
+      "File v2 ·",
     );
-    await openDisclosure(current, /^Versions\b/u, userEvent);
-    await expect(shownVersion(current)).toHaveTextContent("File v2 ·");
     await expect(
-      current.queryByRole("link", { name: "Crew FAQ and emails" }),
+      within(current).queryByRole("link", { name: "Crew FAQ and emails" }),
     ).not.toBeInTheDocument();
   },
 };
@@ -400,11 +425,10 @@ export const CataloguePhysicalVersions: Story = {
   render: () => <CatalogueAddress versions />,
   async play({ canvas, userEvent }) {
     await userEvent.click(canvas.getByRole("button", { name: /^Version 1$/u }));
-    const historical = within(
-      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    const historical = await canvas.findByRole("article", { name: "Crew FAQ" });
+    await expect(await shownVersion(historical, userEvent)).toHaveTextContent(
+      "File v1 ·",
     );
-    await openDisclosure(historical, /^Versions\b/u, userEvent);
-    await expect(shownVersion(historical)).toHaveTextContent("File v1 ·");
     const returns = canvas.getByLabelText("Catalogue origin returns");
     await userEvent.click(
       canvas.getByRole("button", { name: "Close the panel" }),
