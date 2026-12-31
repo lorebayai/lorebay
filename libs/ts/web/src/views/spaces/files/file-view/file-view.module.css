@@ -250,6 +250,7 @@
 }
 .compareVersions {
   display: grid;
+  align-content: start;
   gap: var(--space-sm);
   --row-status-width: auto;
 }
