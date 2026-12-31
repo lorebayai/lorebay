@@ -103,6 +103,7 @@ use crate::{
     tasks::list,
     tasks::list_namespace,
     tasks::suggest,
+    tasks::get_suggestion,
     tasks::withdraw_suggestion,
     tasks::address_suggestion,
     tasks::decline_suggestion,

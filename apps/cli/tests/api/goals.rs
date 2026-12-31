@@ -1956,7 +1956,40 @@ async fn goal_suggestions_withdraw_read_back_correct_address_and_decline_work_fr
         .map(|item| item["key"].as_str().unwrap())
         .collect();
     assert_eq!(keys, ["S-2", "S-3", "S-4"]);
+    assert_cli_goal_suggestion_open_and_next(&server, &env, &body(&s1)).await;
     assert_cli_goal_suggestion_responses(&server, &space, &env).await;
+}
+
+async fn assert_cli_goal_suggestion_open_and_next(
+    server: &Server,
+    env: &[(String, String)],
+    sent: &Value,
+) {
+    let opened = server
+        .run(&["open", sent["short_link"].as_str().unwrap_or_default()])
+        .await;
+    assert_success(&opened);
+    let text = String::from_utf8_lossy(&opened.stdout);
+    assert!(
+        text.starts_with("S-1")
+            && text
+                .split_once("Withdraw me")
+                .is_some_and(|(_, rest)| rest.contains("Launch the partner program")),
+        "{text}"
+    );
+    assert!(text.contains("@1"), "{text}");
+    let round = run_shell(
+        server,
+        env,
+        &["goal", "round", "G-1", "--headline", "Review suggestions"],
+    )
+    .await;
+    assert_success(&round);
+    let text = String::from_utf8_lossy(&round.stdout);
+    assert!(
+        text.contains("Next: S-2 from ") && text.contains("is picked up and not yet read back."),
+        "{text}"
+    );
 }
 
 async fn setup_cli_goal_suggestions() -> (Server, String, String, Vec<(String, String)>, Value) {

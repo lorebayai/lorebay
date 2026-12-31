@@ -1675,6 +1675,40 @@ pub(super) async fn run_suggestion_action(
     ))
 }
 
+pub(super) fn suggestion_detail(suggestion: &Value) -> String {
+    if let Some(say) = suggestion["say"].as_str() {
+        return say.to_owned();
+    }
+    let mut lines = vec![
+        suggestion_heading(suggestion),
+        display_field(suggestion, "words"),
+    ];
+    for anchor in suggestion["on"].as_array().into_iter().flatten() {
+        let key = anchor["key"]
+            .as_str()
+            .or_else(|| anchor["record"].as_str())
+            .unwrap_or_default();
+        lines.push(format!(
+            "On {key}@{}: {}",
+            display_value(&anchor["revision"]),
+            display_field(anchor, "words")
+        ));
+    }
+    for receipt in suggestion["receipts"].as_array().into_iter().flatten() {
+        let mut line = format!(
+            "{} {}{}",
+            display_field(receipt, "kind"),
+            display_time(&receipt["at"]),
+            suggestion_receipt_detail(Some(receipt))
+        );
+        if let Some(words) = receipt["line"].as_str() {
+            line.push_str(&format!(" · restated: {words}"));
+        }
+        lines.push(line);
+    }
+    lines.join("\n")
+}
+
 pub(super) fn suggestion_line(suggestion: &Value) -> String {
     if let Some(say) = suggestion["say"].as_str() {
         return say.to_owned();
@@ -1686,28 +1720,7 @@ pub(super) fn suggestion_line(suggestion: &Value) -> String {
         .and_then(|receipt| receipt["kind"].as_str())
         .unwrap_or("sent");
     let at = receipt.map_or_else(String::new, |receipt| display_time(&receipt["at"]));
-    let detail = receipt
-        .and_then(|receipt| {
-            receipt["by"]["label"]
-                .as_str()
-                .map(|label| format!(" ({label})"))
-                .or_else(|| {
-                    receipt["reason"]
-                        .as_str()
-                        .map(|reason| format!(" ({reason})"))
-                })
-        })
-        .unwrap_or_default();
-    let note = receipt
-        .and_then(|receipt| receipt["note"].as_str())
-        .map_or_else(String::new, |note| format!(" · {note}"));
-    let detail = format!("{detail}{note}");
-    let relay = suggestion["relayed_by"]["name"]
-        .as_str()
-        .map_or_else(String::new, |name| format!(" (relayed by {name})"));
-    let corrects = suggestion["corrects"]
-        .as_str()
-        .map_or_else(String::new, |key| format!(" · corrects {key}"));
+    let detail = suggestion_receipt_detail(receipt);
     let waiting = suggestion["waiting"]
         .as_str()
         .map_or_else(String::new, |words| format!(" · {words}"));
@@ -1721,9 +1734,36 @@ pub(super) fn suggestion_line(suggestion: &Value) -> String {
         })
         .map_or_else(String::new, |line| format!("\nrestated: {line}"));
     format!(
-        "{} · {}{relay}{corrects} · {kind} {at}{detail}{waiting}\n{}{read_back}",
-        display_field(suggestion, "key"),
-        display_field(&suggestion["author"], "name"),
+        "{} · {kind} {at}{detail}{waiting}\n{}{read_back}",
+        suggestion_heading(suggestion),
         display_field(suggestion, "words")
     )
+}
+
+fn suggestion_heading(suggestion: &Value) -> String {
+    let relay = suggestion["relayed_by"]["name"]
+        .as_str()
+        .map_or_else(String::new, |name| format!(" (relayed by {name})"));
+    let corrects = suggestion["corrects"]
+        .as_str()
+        .map_or_else(String::new, |key| format!(" · corrects {key}"));
+    format!(
+        "{} · {}{relay}{corrects}",
+        display_field(suggestion, "key"),
+        display_field(&suggestion["author"], "name")
+    )
+}
+
+fn suggestion_receipt_detail(receipt: Option<&Value>) -> String {
+    let detail = receipt
+        .and_then(|receipt| {
+            receipt["by"]["label"]
+                .as_str()
+                .or_else(|| receipt["reason"].as_str())
+        })
+        .map_or_else(String::new, |words| format!(" ({words})"));
+    let note = receipt
+        .and_then(|receipt| receipt["note"].as_str())
+        .map_or_else(String::new, |note| format!(" · {note}"));
+    format!("{detail}{note}")
 }
