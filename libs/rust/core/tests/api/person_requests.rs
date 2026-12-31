@@ -1065,7 +1065,7 @@ pub(super) mod relays;
     clippy::unwrap_used,
     reason = "integration assertions require successful public outcomes"
 )]
-mod verdict_relays;
+pub(crate) mod verdict_relays;
 
 mod keywords;
 
