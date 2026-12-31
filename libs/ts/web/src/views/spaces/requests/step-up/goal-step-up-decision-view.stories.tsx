@@ -414,12 +414,35 @@ export const EditProofMismatchRefusal: Story = {
   },
 };
 
+const compactEditSource = (() => {
+  const source = sampleGoalChangeStepUp.editSource;
+  if (!source) return undefined;
+  const target = source.checks.find((c) => c.kind === "target");
+  const judgment = source.checks.find((c) => c.kind === "judgment");
+  const checks = [target, judgment].filter((c): c is NonNullable<typeof c> =>
+    Boolean(c),
+  );
+  return {
+    ...source,
+    checks: checks.length > 0 ? checks : source.checks.slice(0, 2),
+    gates: source.gates.slice(0, 1),
+  };
+})();
+
+const compactEditDraft = compactEditSource
+  ? { ...createGoalEditDraft(compactEditSource), deadline: "2026-12-20" }
+  : undefined;
+
 export const EditingChecksAndGatesOpen: Story = {
   name: "Editing checks and gates open",
   args: {
-    model: sampleGoalChangeStepUp,
+    model: {
+      ...sampleGoalChangeStepUp,
+      editSource: compactEditSource,
+      baseEditSource: compactEditSource,
+    },
     initialEditing: {
-      draft: dirtyEditDraft,
+      draft: compactEditDraft,
       openSections: { checks: true, gates: true },
     },
   },

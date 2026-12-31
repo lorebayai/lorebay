@@ -263,10 +263,14 @@ function GoalStepUpDecisionInner({
       : undefined;
   const activeReviewed = reviewed ?? initialReviewed;
 
+  const draftError = draft ? validateGoalEditDraft(draft) : null;
   const currentEdits = draft && diffBase ? buildGoalEdits(diffBase, draft) : {};
   const currentSignature = goalEditsSignature(currentEdits);
   const reviewedEdit =
-    editing && activeReviewed && activeReviewed.signature === currentSignature
+    editing &&
+    !draftError &&
+    activeReviewed &&
+    activeReviewed.signature === currentSignature
       ? activeReviewed.review
       : undefined;
 
