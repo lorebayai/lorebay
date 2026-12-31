@@ -1903,29 +1903,33 @@ export function FocusedReview({
       </>,
       viewer ? (
         viewerFoot
-      ) : pending.length > 0 && approveAll ? (
+      ) : pending.length > 0 ? (
         <div className={css.phoneStack}>
-          <ReadFirstButton
-            textKey={firstUnread ? changeKeys[firstUnread.id] : undefined}
-            needsRest={Boolean(firstUnread)}
-            variant="primary"
-            size="touch"
-            disabled={held || (!firstUnread && !batchReady)}
-            onShowRest={() => {
-              if (firstUnread) revealChange(firstUnread.id);
-            }}
-            onClick={submitBatch}
-          >
-            {approvalLabel}
-          </ReadFirstButton>
-          {!batchReady && !firstUnread && (
-            <p className={css.outcome}>
-              {t("web.knowledgeReview.focusedReview.viewEveryChange")}
-            </p>
+          {approveAll && (
+            <>
+              <ReadFirstButton
+                textKey={firstUnread ? changeKeys[firstUnread.id] : undefined}
+                needsRest={Boolean(firstUnread)}
+                variant="primary"
+                size="touch"
+                disabled={held || (!firstUnread && !batchReady)}
+                onShowRest={() => {
+                  if (firstUnread) revealChange(firstUnread.id);
+                }}
+                onClick={submitBatch}
+              >
+                {approvalLabel}
+              </ReadFirstButton>
+              {!batchReady && !firstUnread && (
+                <p className={css.outcome}>
+                  {t("web.knowledgeReview.focusedReview.viewEveryChange")}
+                </p>
+              )}
+            </>
           )}
           <Button
             size="touch"
-            variant="secondary"
+            variant={approveAll ? "secondary" : "primary"}
             onClick={() => {
               const first = pending[0];
               if (first) revealChange(first.id);
