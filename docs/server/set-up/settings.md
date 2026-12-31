@@ -4,8 +4,8 @@
 
 Edit your server settings file (`lorebayd.json`) or set the matching
 `LOREBAY__` environment variable (nested keys use `__`), then restart
-`lorebayd` and check its startup log for the active values.
+`lorebayd`. It refuses to start and names every unknown key or invalid value.
 
-For every server, renderer and web key, its default, its allowed range and
-the full loading order, see
+For every key, its default, its allowed range, the loading order and the
+variables the renderer and the web process read, see
 [All settings](../../reference/server-owners/configuration.md).
