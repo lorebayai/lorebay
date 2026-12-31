@@ -1410,7 +1410,9 @@ function InboxContent(projection: InboxViewProps) {
         };
         target =
           neighbor(key) ??
-          (remembered ? neighbor(key === "j" ? "k" : "j") : undefined);
+          (remembered
+            ? (neighbor(key === "j" ? "k" : "j") ?? rowNavigation[0])
+            : undefined);
         if (!target) return true;
       }
     }
