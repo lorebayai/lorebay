@@ -1,7 +1,6 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { useFormats } from "@lorebay/ui/format";
 import { isReleased } from "../../../../capabilities";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { PageListState } from "../../../../shell/state-view";
@@ -15,17 +14,21 @@ import {
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { knowledgeAddress } from "../health/health-model";
 import { Button } from "@lorebay/ui/button";
-import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
-import { HarnessLogo } from "@lorebay/ui/harness-logo";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import { QueueRow } from "@lorebay/ui/queue-row";
+import { AgentMark } from "@lorebay/ui/agent-mark";
+import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@lorebay/ui/segmented-control";
-import { ArrowLeft } from "lucide-react";
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import { Icon } from "@lorebay/ui/icon";
+import { Spine } from "@lorebay/ui/spine";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { ArrowLeft, FileText } from "lucide-react";
 import {
   useContext,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -33,12 +36,10 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { AgeLine } from "@lorebay/ui/age-line";
 import type { RecordComments } from "../../comments/comments-panel";
 import { FocusedReview } from "./focused-review";
 import type { TakeBackChange } from "./review-change-actions";
 import {
-  leftToDecide,
   proposalDecisions,
   proposalRevision,
   reviewChangeKey,
@@ -52,15 +53,16 @@ import {
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import css from "./review-view.module.css";
 
-const groupIds = ["you", "also", "agents"] as const;
+interface Selection {
+  proposal: string;
+  change?: string;
+}
 
 export interface ReviewViewProps extends SceneNavigation {
   proposals: readonly ReviewProposal[];
   decisions: Decisions;
   otherWaits: readonly number[];
   phone: boolean;
-  byFolder?: boolean;
-  onByFolderChange?: (byFolder: boolean) => void;
   initial?: string;
   opening: ReviewOpening;
   hiddenRules: number;
@@ -75,7 +77,6 @@ export interface ReviewViewProps extends SceneNavigation {
   onTakeBack?: TakeBackChange;
   onNotMe?: StartReviewNotMe;
   completedAction?: ReactNode;
-  spaceBanner?: ReactNode;
   /** Rendered while `proposal` is the one on screen. */
   signal?: (proposal: ReviewProposal) => ReactNode;
   paneRef?: Ref<HTMLElement>;
@@ -159,12 +160,10 @@ function KnowledgeReview({
   baseHref,
   navigation,
   capture,
-  onByFolderChange,
   proposals,
   decisions,
   otherWaits,
   phone,
-  byFolder,
   initial,
   opening,
   hiddenRules,
@@ -175,7 +174,6 @@ function KnowledgeReview({
   onTakeBack,
   onNotMe,
   completedAction,
-  spaceBanner,
   signal,
   paneRef,
   commentsFor,
@@ -194,9 +192,6 @@ function KnowledgeReview({
     ) => void;
   };
 }) {
-  const [localGrouping, setGrouping] = useState("batch");
-  const grouping =
-    byFolder === undefined ? localGrouping : byFolder ? "folder" : "batch";
   const canWrite = navigation.permissions?.has("write_content") === true;
   function settle(proposal: ReviewProposal, results: Decisions) {
     if (!canWrite) return;
@@ -251,7 +246,9 @@ function KnowledgeReview({
           onRemoveText: undefined,
         };
   }
-  const [selected, setSelected] = useState<string | undefined | null>(initial);
+  const [selected, setSelected] = useState<Selection | undefined | null>(
+    initial === undefined ? undefined : { proposal: initial },
+  );
   const [declineDraft, setDeclineDraft] = useState<{
     proposal: ReviewProposal;
     wasReadOnly: boolean;
@@ -262,7 +259,20 @@ function KnowledgeReview({
     const proposal = proposals.find(({ id }) => id === initial);
     return proposal && proposalRevision(proposal);
   });
-  const [viewed, setViewed] = useState<Record<string, readonly string[]>>({});
+  const [seen, setSeen] = useState<ReadonlySet<string>>(() => {
+    const proposal = proposals.find(({ id }) => id === initial);
+    return new Set(
+      proposal?.changes
+        .filter(({ id }) => opening.viewed.includes(id))
+        .map((change) => reviewChangeKey(proposal.id, change)),
+    );
+  });
+  const [awaiting, setAwaiting] = useState<{
+    decided: { proposal: string; change: string };
+    next: Selection;
+  }>();
+  const [advanced, setAdvanced] = useState(0);
+  const [batchSlot, setBatchSlot] = useState<HTMLElement | null>(null);
   const page = useRef<HTMLElement>(null);
   const restoreRow = useRef<string>(undefined);
   const [focusPane, setFocusPane] = useState(false);
@@ -273,8 +283,30 @@ function KnowledgeReview({
     if (refusal && document.activeElement === document.body)
       pageHeading.current?.focus();
   }, [refusal, proposals]);
+  // Focus leaves the decision buttons, so a second Enter cannot decide the next change.
+  useLayoutEffect(() => {
+    if (advanced)
+      page.current
+        ?.querySelector<HTMLElement>("[data-review-heading]")
+        ?.focus();
+  }, [advanced]);
+  if (awaiting) {
+    const decided = proposals.find(
+      ({ id }) => id === awaiting.decided.proposal,
+    );
+    if (
+      decided &&
+      proposalDecisions(decided, decisions)[awaiting.decided.change]
+    ) {
+      setAwaiting(undefined);
+      setSelected(awaiting.next);
+      setFocusPane(true);
+      setAdvanced(advanced + 1);
+    }
+  }
   const t = useTranslations();
-  const format = useFormats();
+  const toReviewId = useId();
+  const fromYouId = useId();
   const queue = proposals
     .map((proposal) => {
       const standing = proposalDecisions(proposal, decisions);
@@ -286,28 +318,48 @@ function KnowledgeReview({
           !change.withdrawn &&
           !standing[change.id],
       );
-      return { proposal, left, count: left.length };
+      return { proposal, left };
     })
     .filter(
-      ({ proposal, count }) =>
-        count &&
+      ({ proposal, left }) =>
+        left.length &&
         !proposal.erasure &&
         proposal.condition !== "decided" &&
         proposal.condition !== "viewer",
     );
+  const rows = queue.flatMap(({ proposal, left }) =>
+    left.map((change) => ({
+      proposal,
+      change,
+      key: reviewChangeKey(proposal.id, change),
+    })),
+  );
+  const you = rows.filter(({ proposal }) => proposal.group === "you");
+  const own = rows.filter(({ proposal }) => proposal.group === "agents");
+  const also = rows.filter(({ proposal }) => proposal.group === "also");
+  const first = you[0] ?? own[0] ?? also[0];
   const active =
     selected !== undefined
       ? selected
-      : !phone
-        ? queue.find(({ proposal }) => proposal.group === "you")?.proposal.id
+      : !phone && first
+        ? { proposal: first.proposal.id, change: first.change.id }
         : undefined;
-  const liveProposal = proposals.find(({ id }) => id === active);
+  const liveProposal = proposals.find(({ id }) => id === active?.proposal);
   const keptProposal =
     declineDraft?.wasReadOnly &&
-    (selected === undefined || selected === declineDraft.proposal.id)
+    (selected === undefined || selected?.proposal === declineDraft.proposal.id)
       ? declineDraft.proposal
       : undefined;
   const current = liveProposal ?? keptProposal;
+  const activeChange = current
+    ? (active?.change ??
+      queue.find(({ proposal }) => proposal.id === current.id)?.left[0]?.id ??
+      current.changes[0]?.id)
+    : undefined;
+  const activeKey = rows.find(
+    ({ proposal, change }) =>
+      proposal.id === current?.id && change.id === activeChange,
+  )?.key;
   const paneReadOnly = writesClosed || !liveProposal;
   const outcome =
     current &&
@@ -315,32 +367,8 @@ function KnowledgeReview({
   const currentComments =
     current && !current.erasure ? comments(current) : undefined;
   const revision = current && proposalRevision(current);
-  const waits = [
-    ...otherWaits,
-    ...queue.flatMap(({ proposal, left }) =>
-      left.filter(({ stale }) => !stale).map(() => proposal.hours),
-    ),
-  ];
-  const groupControl = queue.length > 0 && (
-    <SegmentedControl
-      aria-label={t("web.knowledgeReview.reviewView.groupChanges")}
-      value={grouping}
-      onValueChange={(value) => {
-        if (value !== "batch" && value !== "folder") return;
-        setGrouping(value);
-        onByFolderChange?.(value === "folder");
-      }}
-    >
-      <SegmentedControlItem className={css.groupOption} value="batch">
-        {t("web.knowledgeReview.reviewView.byBatch")}
-      </SegmentedControlItem>
-      <SegmentedControlItem className={css.groupOption} value="folder">
-        {t("web.knowledgeReview.reviewView.byFolder")}
-      </SegmentedControlItem>
-    </SegmentedControl>
-  );
   const empty = !queue.length && !current;
-  const hasWaiting = queue.some(({ proposal }) => proposal.group === "you");
+  const erasedOnly = Boolean(current?.erasedAt && !current.changes.length);
 
   function rowButtons() {
     return Array.from(
@@ -358,42 +386,71 @@ function KnowledgeReview({
     return undefined;
   }
 
-  function choose(id: string, keyboard: boolean) {
-    if (id !== current?.id) setDeclineDraft(undefined);
+  function leaveChange() {
     setRefusal(undefined);
-    restoreRow.current = id;
+    setAwaiting(undefined);
+  }
+
+  function choose(row: (typeof rows)[number], keyboard: boolean) {
+    const samePane = row.proposal.id === current?.id;
+    if (!samePane) setDeclineDraft(undefined);
+    leaveChange();
+    restoreRow.current = row.key;
     setFocusPane(keyboard);
-    setSelected(id);
-    if (keyboard && id === current?.id) {
+    setSelected({ proposal: row.proposal.id, change: row.change.id });
+    if (keyboard && samePane)
       requestAnimationFrame(() =>
         page.current
           ?.querySelector<HTMLElement>("[data-review-heading]")
           ?.focus(),
       );
-    }
+  }
+
+  function advanceAfter(proposalId: string, changeIds: readonly string[]) {
+    const decided = (row: (typeof rows)[number]) =>
+      row.proposal.id === proposalId && changeIds.includes(row.change.id);
+    // Rows behind the closed line stay out of the way unless one is open.
+    const order = also.some(decided)
+      ? [...you, ...own, ...also]
+      : [...you, ...own];
+    const at = order.findIndex(decided);
+    const next =
+      order.slice(at + 1).find((row) => !decided(row)) ??
+      order.find((row) => !decided(row));
+    const last = changeIds.at(-1);
+    setAwaiting(
+      next && last
+        ? {
+            decided: { proposal: proposalId, change: last },
+            next: { proposal: next.proposal.id, change: next.change.id },
+          }
+        : undefined,
+    );
   }
 
   function handleQueueKeys(event: KeyboardEvent<HTMLUListElement>) {
-    const rows = rowButtons();
-    const index = rows.findIndex((row) => row === event.target);
+    const buttons = rowButtons();
+    const index = buttons.findIndex((row) => row === event.target);
     if (index < 0) return;
     let next: HTMLButtonElement | undefined;
     switch (event.key) {
       case "ArrowDown":
-        next = rows[index + 1];
+        next = buttons[index + 1];
         break;
       case "ArrowUp":
-        next = rows[index - 1];
+        next = buttons[index - 1];
         break;
       case "Home":
-        next = rows[0];
+        next = buttons[0];
         break;
       case "End":
-        next = rows.at(-1);
+        next = buttons.at(-1);
         break;
       case "ArrowRight": {
-        const id = rows[index]?.dataset.queueRow;
-        if (id) choose(id, true);
+        const row = rows.find(
+          ({ key }) => key === buttons[index]?.dataset.queueRow,
+        );
+        if (row) choose(row, true);
         break;
       }
       default:
@@ -405,10 +462,11 @@ function KnowledgeReview({
 
   function backFromReview() {
     setDeclineDraft(undefined);
+    leaveChange();
     setSelected(null);
     requestAnimationFrame(() => {
       const row = rowButtons().find(
-        (item) => item.dataset.queueRow === (restoreRow.current ?? active),
+        (item) => item.dataset.queueRow === (restoreRow.current ?? activeKey),
       );
       (
         row ??
@@ -418,53 +476,174 @@ function KnowledgeReview({
     });
   }
 
-  const renderRows = (rows: typeof queue) => (
-    <ul className={css.rows} onKeyDown={handleQueueKeys}>
-      {rows.map(({ proposal, left }) => (
-        <QueueRow
-          key={proposal.id}
-          render={<li />}
-          id={proposal.id}
-          actor={{
-            name: proposal.agent,
-            initial: Array.from(proposal.bareAgentName ?? proposal.agent)[0],
-            type: proposal.person ? "person" : "agent",
-          }}
-          kind="Review"
-          words={
-            proposal.changes.length === 1 &&
-            proposal.changes[0]?.kind === "rule"
-              ? proposal.title
-              : leftToDecide(t, proposal, left, format.number(1))
-          }
-          when={proposal.age}
-          variant="compact"
-          pressed={proposal.id === active}
-          choose={(keyboard) => {
-            choose(proposal.id, keyboard);
-          }}
-          detail={
-            proposal.person ? (
-              proposal.person.name
-            ) : (
-              <>
-                <bdi>{proposal.agent}</bdi>{" "}
-                {proposal.harness && (
-                  <>
-                    <HarnessLogo
-                      className={css.harness}
-                      harness={proposal.harness}
-                      namedBy={proposal.bareAgentName ?? proposal.agent}
-                      presentation="nested"
-                    />{" "}
-                  </>
-                )}
-              </>
-            )
-          }
-        />
-      ))}
-    </ul>
+  const section = (items: typeof rows) => (
+    <>
+      <ul className={css.rows} onKeyDown={handleQueueKeys}>
+        {items.map((row) => (
+          <li key={row.key}>
+            <button
+              type="button"
+              className={css.row}
+              data-queue-row={row.key}
+              aria-current={row.key === activeKey ? "true" : undefined}
+              onClick={(event) => {
+                choose(row, event.detail === 0);
+              }}
+            >
+              <Icon
+                icon={FileText}
+                className={row.change.kind === "new" ? css.newPage : undefined}
+              />
+              <span className={css.rowTitle} dir="auto">
+                {row.change.title}
+              </span>
+              {row.proposal.person ? (
+                <Avatar size="sm">
+                  <AvatarFallback>
+                    {row.proposal.person.initials}
+                  </AvatarFallback>
+                </Avatar>
+              ) : (
+                <AgentMark
+                  name={row.proposal.agent}
+                  bareName={row.proposal.bareAgentName}
+                  harness={row.proposal.harness}
+                  badge="corner"
+                  hideName
+                  nested
+                />
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {items.some(({ proposal }) => proposal.id === current?.id) && (
+        <div className={css.batch} ref={setBatchSlot} />
+      )}
+    </>
+  );
+  const alsoCount = also.length + otherWaits.length;
+  const bare = empty && !alsoCount && !hiddenRules;
+  const list = (
+    <div className={css.queue}>
+      {you.length > 0 && (
+        <section aria-labelledby={toReviewId}>
+          <div className={css.queueHead}>
+            <h3 id={toReviewId}>{t("web.knowledgeReview.queue.toReview")}</h3>
+            <span>
+              {t("web.knowledgeReview.queue.seen", {
+                seen: you.filter(({ key }) => seen.has(key)).length,
+                total: you.length,
+              })}
+            </span>
+          </div>
+          {section(you)}
+        </section>
+      )}
+      {own.length > 0 && (
+        <section aria-labelledby={fromYouId}>
+          <h3 className={css.fromYou} id={fromYouId}>
+            {t("web.knowledgeReview.queue.fromYou")}
+          </h3>
+          {section(own)}
+        </section>
+      )}
+      {also.length > 0 ? (
+        <Disclosure defaultOpen={first?.proposal.group === "also"}>
+          <DisclosureTrigger variant="detail">
+            {t("web.knowledgeReview.queue.waitingOnOthers", {
+              count: alsoCount,
+            })}
+          </DisclosureTrigger>
+          <DisclosurePanel>{section(also)}</DisclosurePanel>
+        </Disclosure>
+      ) : (
+        alsoCount > 0 && (
+          <p className={css.note}>
+            {t("web.knowledgeReview.queue.waitingOnOthers", {
+              count: alsoCount,
+            })}
+          </p>
+        )
+      )}
+      {!!hiddenRules && (
+        <p className={css.note}>
+          {t("web.knowledgeReview.reviewView.hiddenRules", {
+            count: hiddenRules,
+          })}
+        </p>
+      )}
+    </div>
+  );
+  const pane = current && revision && (
+    <FocusedReview
+      key={viewStateKey(current.id, Boolean(current.erasure))}
+      proposal={
+        (!canWrite || paneReadOnly) &&
+        !current.erasure &&
+        current.condition !== "decided"
+          ? { ...current, condition: "viewer" }
+          : current
+      }
+      activeChangeId={activeChange}
+      queued={rows.some(({ proposal }) => proposal.id === current.id)}
+      onSelectChange={(change) => {
+        leaveChange();
+        setSelected({ proposal: current.id, change });
+      }}
+      batchSlot={batchSlot}
+      writesClosed={paneReadOnly}
+      onDeclineDraftChange={(written) => {
+        setDeclineDraft((previous) => {
+          if (written)
+            return previous?.proposal.id === current.id
+              ? previous
+              : { proposal: current, wasReadOnly: paneReadOnly };
+          return previous?.proposal.id === current.id ? undefined : previous;
+        });
+      }}
+      decisions={decisions}
+      completedAction={completedAction}
+      paneRef={paneRef}
+      comments={currentComments}
+      phone={phone}
+      opening={{
+        ...(revision === openingRevision ? opening : {}),
+        viewed: current.changes
+          .filter((change) => seen.has(reviewChangeKey(current.id, change)))
+          .map(({ id }) => id),
+      }}
+      context={reviewContext(current)}
+      onViewedChange={(ids) => {
+        const keys = current.changes
+          .filter(({ id }) => ids.includes(id))
+          .map((change) => reviewChangeKey(current.id, change));
+        setSeen((previous) =>
+          keys.every((key) => previous.has(key))
+            ? previous
+            : new Set([...previous, ...keys]),
+        );
+      }}
+      editOnApprove={editOnApprove}
+      approveAll={approveAll}
+      onEntry={onEntry}
+      onBack={backFromReview}
+      focusOnOpen={focusPane}
+      onDecision={(id, decision) => {
+        setSelected({ proposal: current.id, change: id });
+        advanceAfter(current.id, [id]);
+        settle(current, { [id]: decision });
+      }}
+      onTakeBack={onTakeBack && takeBack}
+      onNotMe={onNotMe}
+      // The phone's pane covers the page's line.
+      outcome={phone ? (refusal ?? outcome) : undefined}
+      onApproveAll={(results) => {
+        setSelected({ proposal: current.id, change: activeChange });
+        advanceAfter(current.id, Object.keys(results));
+        settle(current, results);
+      }}
+    />
   );
   return (
     <article
@@ -475,157 +654,60 @@ function KnowledgeReview({
       data-page-column="library"
       data-phone={phone || undefined}
     >
-      {phone && (
+      {phone && !bare && (
         <Button
           className={css.back}
           variant="ghost"
-          size="touch"
           leadingIcon={ArrowLeft}
           onClick={onBack}
         >
           {t("web.knowledgeReview.reviewView.backToKnowledge")}
         </Button>
       )}
-      <header className={css.title}>
-        <h1 ref={pageHeading} tabIndex={-1}>
+      {phone && !bare ? (
+        <h2 className={css.title} ref={pageHeading} tabIndex={-1}>
           {t("web.knowledgeReview.reviewView.title")}
-        </h1>
-        <AgeLine hours={waits} phone={phone} />
-      </header>
-      {spaceBanner}
-      <FrameOfflineNotice />
+        </h2>
+      ) : (
+        <VisuallyHidden render={<h2 ref={pageHeading} tabIndex={-1} />}>
+          {t("web.knowledgeReview.reviewView.title")}
+        </VisuallyHidden>
+      )}
       <OutcomeLine outcome={refusal ?? outcome} />
       {current && signal?.(current)}
-      <div
-        className={css.split}
-        data-single={!current || undefined}
-        data-empty={empty || undefined}
-      >
-        <div className={css.queue}>
-          {empty && (
-            <PageListState
-              title={t("web.knowledgeReview.reviewView.emptyTitle")}
-              line={t("web.knowledgeReview.reviewView.emptyLine")}
-              action={
-                phone
-                  ? undefined
-                  : {
-                      label: t(
-                        "web.knowledgeReview.reviewView.backToKnowledge",
-                      ),
-                      onClick: onBack,
-                    }
-              }
+      {empty ? (
+        <>
+          <PageListState
+            title={t("web.knowledgeReview.reviewView.emptyTitle")}
+            line={t("web.knowledgeReview.reviewView.emptyLine")}
+            action={
+              phone && !bare
+                ? undefined
+                : {
+                    label: t("web.knowledgeReview.reviewView.backToKnowledge"),
+                    onClick: onBack,
+                  }
+            }
+          />
+          {!bare && list}
+        </>
+      ) : (
+        <div className={css.sheet}>
+          {!phone && (
+            <Spine
+              folder={{
+                id: "knowledge",
+                name: t("web.knowledge.name"),
+                hue: "rules",
+              }}
+              depth={0}
+              onOpen={onBack}
             />
           )}
-          {groupIds.map((groupId) => {
-            const items = queue.filter(
-              ({ proposal }) => proposal.group === groupId,
-            );
-            if (!items.length) return null;
-            const folders = [
-              ...new Set(items.map(({ proposal }) => proposal.folder)),
-            ];
-            return (
-              <section className={css.group} key={groupId}>
-                <header className={css.groupHeader}>
-                  <h2>
-                    {t("web.knowledgeReview.reviewView.group", { id: groupId })}
-                  </h2>
-                  {(groupId === "you" ||
-                    (!hasWaiting && groupId === queue[0]?.proposal.group)) &&
-                    groupControl}
-                </header>
-                {grouping === "folder"
-                  ? folders.map((folder) => {
-                      const rows = items.filter(
-                        ({ proposal }) => proposal.folder === folder,
-                      );
-                      const first = rows[0];
-                      if (!first) return null;
-                      return (
-                        <div key={folder}>
-                          <h3>{context(first.proposal).folderName}</h3>
-                          {renderRows(rows)}
-                        </div>
-                      );
-                    })
-                  : renderRows(items)}
-              </section>
-            );
-          })}
-          {!!otherWaits.length && (
-            <p>
-              {t("web.knowledgeReview.reviewView.otherWaits", {
-                count: otherWaits.length,
-              })}
-            </p>
-          )}
-          {!!hiddenRules && (
-            <p>
-              {t("web.knowledgeReview.reviewView.hiddenRules", {
-                count: hiddenRules,
-              })}
-            </p>
-          )}
+          {!erasedOnly && list}
+          {pane && <div className={css.pane}>{pane}</div>}
         </div>
-        {current && revision && (
-          <FocusedReview
-            key={viewStateKey(current.id, Boolean(current.erasure))}
-            proposal={
-              (!canWrite || paneReadOnly) &&
-              !current.erasure &&
-              current.condition !== "decided"
-                ? { ...current, condition: "viewer" }
-                : current
-            }
-            writesClosed={paneReadOnly}
-            onDeclineDraftChange={(written) => {
-              setDeclineDraft((previous) => {
-                if (written)
-                  return previous?.proposal.id === current.id
-                    ? previous
-                    : { proposal: current, wasReadOnly: paneReadOnly };
-                return previous?.proposal.id === current.id
-                  ? undefined
-                  : previous;
-              });
-            }}
-            decisions={decisions}
-            completedAction={completedAction}
-            paneRef={paneRef}
-            comments={currentComments}
-            phone={phone}
-            opening={{
-              ...(revision === openingRevision ? opening : { viewed: [] }),
-              viewed:
-                viewed[revision] ??
-                (revision === openingRevision ? opening.viewed : []),
-            }}
-            context={reviewContext(current)}
-            onViewedChange={(ids) => {
-              setViewed((previous) => ({ ...previous, [revision]: ids }));
-            }}
-            editOnApprove={editOnApprove}
-            approveAll={approveAll}
-            onEntry={onEntry}
-            onBack={backFromReview}
-            focusOnOpen={focusPane}
-            onDecision={(id, decision) => {
-              if (selected === undefined) setSelected(current.id);
-              settle(current, { [id]: decision });
-            }}
-            onTakeBack={onTakeBack && takeBack}
-            onNotMe={onNotMe}
-            // The phone's pane covers the page's line.
-            outcome={phone ? (refusal ?? outcome) : undefined}
-            onApproveAll={(results) => {
-              if (selected === undefined) setSelected(current.id);
-              settle(current, results);
-            }}
-          />
-        )}
-      </div>
+      )}
     </article>
   );
 }

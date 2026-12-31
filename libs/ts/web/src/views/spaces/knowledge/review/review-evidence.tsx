@@ -1,25 +1,30 @@
 "use client";
 
-import { useFormats } from "@lorebay/ui/format";
 import { DiffView } from "@lorebay/ui/diff-view";
-import { FactMeter, type Fact } from "@lorebay/ui/fact-list";
-import { LtrValue } from "@lorebay/ui/ltr-value";
-import { TextEnd } from "@lorebay/ui/read-first";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import { useFormats } from "@lorebay/ui/format";
 import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
+import { TextEnd } from "@lorebay/ui/read-first";
+import { ArrowRight, FileText, History, TriangleAlert } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useTranslations } from "#translator";
-import { keepTogether } from "../../space-words";
 import {
   entriesIn,
   entryAddress,
+  folderHue,
+  knowledgeBacklinks,
   knowledgeFolderOptions,
 } from "../library/model";
 import {
-  folderLabel,
   decisionFor,
+  folderLabel,
   isRuleChange,
   previewApprovals,
   reviewAfter,
@@ -31,147 +36,122 @@ import {
   type ReviewChange as Change,
   type ReviewProposal as Proposal,
 } from "./review-model";
-import {
-  ChangeToDecide,
-  ruleRowLabels,
-  type ChangeFacts,
-} from "./change-to-decide";
 import type { ruleImpact } from "./rule-confirmation";
+import { coverColors } from "@lorebay/ui/cover";
 import css from "./focused-review.module.css";
-
-export type DiffLayout = "inline" | "side-by-side";
 
 const isolate = (value: string) => `\u2068${value}\u2069`;
 
-function ResultPreview({
-  proposal,
-  decisions,
-  drafts,
-  selected,
-  context,
-  links,
-}: {
-  context: ReviewContext;
-  proposal: Proposal;
-  decisions: Decisions;
-  drafts: ReviewDrafts;
-  selected: Change;
-  links: Readonly<Record<string, MarkdownEntryLink>>;
-}) {
-  const t = useTranslations();
-  const format = useFormats();
-  const approved = previewApprovals(proposal, decisions, drafts, selected.id);
-  // The selected change's base already holds what was approved before it.
-  const root = context.preview({ ...proposal, changes: [selected] }, approved);
-  const entries = entriesIn(root);
-  const location = entryAddress(root, selected.entryId);
-  const folder =
-    (location &&
-      (folderLabel(context.folders, location.path) ??
-        folderLabel(
-          knowledgeFolderOptions(root, format.compare),
-          location.path,
-        ))) ??
-    context.folderName;
-  const entry = entries.find((item) => item.id === selected.entryId);
-  const removed =
-    entry?.removed ||
-    (selected.kind === "remove" &&
-      !selected.stale &&
-      decisionFor(selected, approved)?.kind === "approved");
-  return (
-    <div className={css.preview}>
-      <header className={css.head}>
-        <h3>{t("web.knowledgeReview.reviewEvidence.previewAsApproved")}</h3>
-        <p className={css.meta}>
-          {t.rich("web.knowledgeReview.reviewEvidence.folderLabel", {
-            folder,
-            value: (name) => <bdi>{name}</bdi>,
-          })}
-        </p>
-      </header>
-      <section className={css.previewEntry}>
-        <h4>{entry?.name ?? proposal.title}</h4>
-        {removed ? (
-          <p>
-            {t.rich("web.knowledgeReview.reviewEvidence.removedFrom", {
-              folder,
-              value: (name) => <bdi>{name}</bdi>,
-            })}
-          </p>
-        ) : entry && !entry.proposed ? (
-          <>
-            {entry.summary && <p className={css.meta}>{entry.summary}</p>}
-            <MarkdownView
-              markdown={entry.body}
-              entries={links}
-              headingLevel={4}
-              variant="review"
-            />
-          </>
-        ) : (
-          <p>
-            {t.rich("web.knowledgeReview.reviewEvidence.noNewEntry", {
-              folder,
-              value: (name) => <bdi>{name}</bdi>,
-            })}
-          </p>
-        )}
-      </section>
-    </div>
-  );
+/** A change longer than this is shown whole, so the band can't stand for the rest of it. */
+const wholeTextWords = 200;
+
+function changedWords(before: string, after: string) {
+  const words = (value: string) => value.split(/\s+/u).filter(Boolean);
+  const left = new Map<string, number>();
+  for (const word of words(before)) left.set(word, (left.get(word) ?? 0) + 1);
+  let added = 0;
+  for (const word of words(after)) {
+    const count = left.get(word);
+    if (count) left.set(word, count - 1);
+    else added += 1;
+  }
+  return [...left.values()].reduce((sum, count) => sum + count, added);
 }
 
-export function ChangeEvidence({
-  proposal,
-  change,
-  layout,
-  decisions,
-  drafts,
-  links,
-  onViewed,
-  textKey,
-  context,
-  kindLine,
-  impact,
-  pending = false,
-  why,
-  tools,
-  detailsOpen,
-  titleLevel = 3,
-  markRule,
-}: {
+interface EvidenceProps {
   context: ReviewContext;
   proposal: Proposal;
   change: Change;
-  layout: DiffLayout;
   decisions: Decisions;
   drafts: ReviewDrafts;
   links: Readonly<Record<string, MarkdownEntryLink>>;
+}
+
+function ChangeText({
+  context,
+  change,
+  decisions,
+  drafts,
+  links,
+}: Omit<EvidenceProps, "proposal">) {
+  const after =
+    change.kind === "remove"
+      ? ""
+      : reviewAfter(change, decisions[change.id] ?? drafts[change.id], context);
+  const rule = isRuleChange(change, context);
+  const summary = summaryRevision(change);
+  if (change.kind === "new") {
+    return (
+      <>
+        {change.summary && (
+          <p className={css.bandSummary} dir="auto">
+            {change.summary}
+          </p>
+        )}
+        <MarkdownView
+          markdown={after}
+          entries={links}
+          headingLevel={3}
+          topDepth="first"
+          variant="review"
+        />
+      </>
+    );
+  }
+  const unchanged = change.textUnchanged || change.before === after;
+  if (unchanged && !summary) {
+    return rule ? (
+      <MarkdownView
+        markdown={change.before}
+        entries={links}
+        headingLevel={3}
+        variant="review"
+      />
+    ) : null;
+  }
+  const whole = rule || changedWords(change.before, after) > wholeTextWords;
+  return (
+    <DiffView
+      path=""
+      title=""
+      changes={[
+        {
+          byline: null,
+          body: {
+            before: change.before,
+            after: unchanged ? change.before : after,
+          },
+          ...(summary && { summary }),
+        },
+      ]}
+      entries={links}
+      surface="embedded"
+      context={whole ? "full" : "changedOnly"}
+      header="legend"
+      headingLevel={2}
+      layout="inline"
+      inlineSummary
+    />
+  );
+}
+
+/** The changed text, which reports itself seen once its start and end were both in view. */
+export function ChangeEvidence({
+  proposal,
+  onViewed,
+  textKey,
+  ...rest
+}: EvidenceProps & {
   onViewed: (id: string, revision: string) => void;
   textKey?: string;
-  /** What the change does and where, drawn at the top of the sheet band. */
-  kindLine?: ReactNode;
-  /** Computed Rules limit impact, shown as a row when present on a pending Rule change. */
-  impact?: ReturnType<typeof ruleImpact>;
-  pending?: boolean;
-  why?: string;
-  /** Controls that stand right above the text. */
-  tools?: ReactNode;
-  detailsOpen?: boolean;
-  /** Level of the heading that titles this change; the change's Markdown headings rank below it. */
-  titleLevel?: 2 | 3;
-  /** Set where no line above names an edit to a Rule. */
-  markRule?: boolean;
 }) {
   const t = useTranslations();
+  const { change, context } = rest;
   const start = useRef<HTMLSpanElement>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const end = useRef<HTMLSpanElement>(null);
   const { id } = change;
   const subject = proposal.changes.find((item) => item.id === id);
   const revision = subject && reviewChangeKey(proposal.id, subject);
-  const edits = decisions[id] ?? drafts[id];
-  const after = reviewAfter(change, edits, context);
 
   useLayoutEffect(() => {
     if (
@@ -205,7 +185,7 @@ export function ChangeEvidence({
       active = false;
       observer.disconnect();
     };
-  }, [change.stale, id, layout, onViewed, revision]);
+  }, [change.stale, id, onViewed, revision]);
 
   if (change.erasure) {
     return (
@@ -215,163 +195,344 @@ export function ChangeEvidence({
     );
   }
 
+  const text = <ChangeText {...rest} />;
   const rule = isRuleChange(change, context);
-  const isNew = change.kind === "new";
-  const isNewRule = isNew && rule;
-  const stopsOrRemoves = change.rule === false || change.kind === "remove";
-  const edited =
-    edits?.destinationPath &&
-    folderLabel(context.folders, edits.destinationPath);
-  const folder = edited ?? change.destinationFolder;
-  const leaf = change.address?.split("/").at(-1);
-  const facts: ChangeFacts = {
-    goesIn: isNew ? folder : undefined,
-    movesTo:
-      change.kind === "move" || change.destinationPath ? folder : undefined,
-    address:
-      leaf && edits?.destinationPath
-        ? [...edits.destinationPath, leaf].join("/")
-        : change.address,
-    title: change.nameBefore ? (edits?.name ?? change.name) : undefined,
-    summary: isNew ? undefined : summaryRevision(change),
-    rule:
-      (change.rule ?? change.kind === "rule") && !change.ruleBefore
-        ? isNewRule && kindLine
-          ? undefined
-          : "becomes"
-        : change.ruleBefore && stopsOrRemoves
-          ? "stops"
-          : markRule && change.ruleBefore
-            ? "changes"
-            : undefined,
-    effects: change.effects,
-    removes: change.kind === "remove",
-  };
-  const labels = ruleRowLabels(t);
-  const showFutureRuleRows =
-    rule && pending && !change.stale && !change.withdrawn;
-  const rows: Fact[] = showFutureRuleRows
-    ? [
-        ...(!stopsOrRemoves
-          ? [
-              {
-                id: "who-reads",
-                label: labels.whoReads,
-                value: labels.everyAgent,
-              },
-            ]
-          : []),
-        ...(impact
-          ? [
-              {
-                id: "rules-limit",
-                label: labels.rulesLimit,
-                value: (
-                  <span className={css.ruleLimitValue}>
-                    <LtrValue>
-                      {labels.limitChange(
-                        impact.beforeLabel,
-                        impact.afterLabel,
-                      )}
-                    </LtrValue>
-                  </span>
-                ),
-                figure: <FactMeter share={Math.min(1, impact.share)} />,
-              },
-            ]
-          : []),
-      ]
-    : [];
-  const underRows =
-    showFutureRuleRows && impact?.restriction ? (
-      <p className={css.outcome} role="status">
-        {impact.restriction}
-      </p>
-    ) : undefined;
+  const unchanged =
+    change.kind !== "new" &&
+    change.kind !== "remove" &&
+    !rule &&
+    !summaryRevision(change) &&
+    (change.textUnchanged || change.before === change.after);
 
   return (
     <div className={css.evidence}>
       <span ref={start} className={css.sentinel} aria-hidden="true" />
-      <ChangeToDecide
-        kindLine={kindLine}
-        ruleText={rule}
-        summary={isNew ? change.summary : undefined}
-        why={why}
-        facts={facts}
-        sheet={{ rows, underRows }}
-        detailsOpen={detailsOpen}
-        end={
-          <>
-            {/* In flow after the text, so it is seen only once the text's end was. */}
-            <div ref={end} className={css.textEnd} aria-hidden="true" />
-            {textKey && <TextEnd textKey={textKey} />}
-          </>
-        }
-        details={
-          <>
-            {(change.key || change.path) && (
-              <p className={css.effect}>
-                {keepTogether(
-                  [change.key, change.path].filter(Boolean).join(" · "),
-                )}
-              </p>
-            )}
-            {change.writtenFor && (
-              <p className={css.effect} dir="auto">
-                {t("web.knowledge.writtenFor", { version: change.writtenFor })}
-              </p>
-            )}
-            {!!change.similar?.length && (
-              <p className={css.effect}>
-                {t("web.knowledgeReview.reviewEvidence.similarEntries", {
-                  entries: change.similar.map(isolate).join(" · "),
-                })}
-              </p>
-            )}
-            <p className={css.effect} dir="auto">
-              {edited
-                ? t("web.knowledge.movesTo", { folder: isolate(edited) })
-                : change.placement}
-            </p>
-            <ResultPreview
-              context={context}
-              proposal={proposal}
-              selected={change}
-              decisions={decisions}
-              drafts={drafts}
-              links={links}
-            />
-          </>
-        }
-      >
-        {tools}
-        {isNew ? (
+      <div>
+        {!unchanged && <div className={css.band}>{text}</div>}
+        {/* In flow after the text, so it is seen only once the text's end was. */}
+        <span ref={end} className={css.textEnd} aria-hidden="true" />
+        {textKey && <TextEnd textKey={textKey} />}
+      </div>
+    </div>
+  );
+}
+
+function Effect({
+  icon,
+  tone,
+  children,
+}: {
+  icon: ReactNode;
+  tone?: "warning";
+  children: ReactNode;
+}) {
+  return (
+    <li className={css.effect} data-tone={tone}>
+      {icon}
+      <span>{children}</span>
+    </li>
+  );
+}
+
+/** What approving does, one line each; a phone keeps only what it breaks. */
+export function ChangeEffects({
+  context,
+  proposal,
+  change,
+  decisions,
+  drafts,
+  impact,
+  pending,
+  warningsOnly,
+}: Omit<EvidenceProps, "links"> & {
+  impact?: ReturnType<typeof ruleImpact>;
+  pending: boolean;
+  warningsOnly?: boolean;
+}) {
+  const t = useTranslations();
+  const format = useFormats();
+  if (change.erasure || change.stale) return null;
+  const edits = decisions[change.id] ?? drafts[change.id];
+  const rule = isRuleChange(change, context);
+  const stopsRule = change.rule === false || change.kind === "remove";
+  const arrow = <ArrowRight aria-hidden="true" />;
+  const warning = <TriangleAlert aria-hidden="true" />;
+  const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
+
+  const entry = context.entries.find(({ id }) => id === change.entryId);
+  const linking =
+    change.kind === "remove" && entry
+      ? knowledgeBacklinks(entry, context.entries, format.compare).length
+      : 0;
+  const named = (change.breaks ?? []).map(({ entry: name, links }) => (
+    <Effect key={`breaks-${name}`} icon={warning} tone="warning">
+      {t.rich("web.knowledgeReview.change.breaks", {
+        links,
+        name,
+        entry: bdi,
+      })}
+    </Effect>
+  ));
+  const breaks = [
+    linking > 0 && (
+      <Effect key="linked" icon={warning} tone="warning">
+        {t("web.knowledgeReview.change.linksBreak", { count: linking })}
+      </Effect>
+    ),
+    pending && impact?.restriction && (
+      <Effect key="restriction" icon={warning} tone="warning">
+        {impact.restriction}
+      </Effect>
+    ),
+  ].filter(Boolean);
+
+  const edited =
+    edits?.destinationPath &&
+    folderLabel(context.folders, edits.destinationPath);
+  const moved =
+    change.kind === "move" || change.destinationPath || edited
+      ? (edited ?? change.destinationFolder)
+      : undefined;
+  const root = moved
+    ? context.preview({ ...proposal, changes: [change] }, {})
+    : undefined;
+  const location = root ? entryAddress(root, change.entryId) : undefined;
+  const from =
+    root &&
+    location &&
+    (folderLabel(context.folders, location.path) ??
+      folderLabel(knowledgeFolderOptions(root, format.compare), location.path));
+  const renamed = change.nameBefore ? (edits?.name ?? change.name) : undefined;
+  const folderHueOf =
+    change.kind === "new" && change.destinationFolder
+      ? folderHue(
+          (edits?.destinationPath ?? change.destinationPath)?.[0] ??
+            change.folderPath?.[0] ??
+            change.destinationFolder,
+        )
+      : undefined;
+
+  const rest = warningsOnly
+    ? []
+    : [
+        pending && rule && !change.withdrawn && (
+          <Effect key="rule" icon={arrow}>
+            {stopsRule
+              ? t("web.knowledgeReview.change.ruleStops")
+              : impact
+                ? t("web.knowledgeReview.change.ruleSpace", {
+                    share: impact.share,
+                  })
+                : t("web.knowledgeReview.change.rule")}
+          </Effect>
+        ),
+        change.kind !== "new" && moved && (
+          <Effect key="moves" icon={arrow}>
+            {t.rich("web.knowledgeReview.change.moves", {
+              known: from && from !== moved ? "yes" : "no",
+              from: from ?? "",
+              to: moved,
+              source: bdi,
+              target: bdi,
+            })}
+          </Effect>
+        ),
+        renamed && (
+          <Effect key="renames" icon={arrow}>
+            {t.rich("web.knowledgeReview.change.renames", {
+              from: change.nameBefore ?? "",
+              to: renamed,
+              source: bdi,
+              target: bdi,
+            })}
+          </Effect>
+        ),
+        ...change.effects.map((effect) => (
+          <Effect key={effect} icon={arrow}>
+            <span dir="auto">{effect}</span>
+          </Effect>
+        )),
+        !!change.similar?.length && (
+          <Effect key="similar" icon={<FileText aria-hidden="true" />}>
+            {t("web.knowledgeReview.reviewEvidence.similarEntries", {
+              entries: change.similar.map(isolate).join(" · "),
+            })}
+          </Effect>
+        ),
+        change.kind === "remove" && (
+          <Effect key="restore" icon={<History aria-hidden="true" />}>
+            {t("web.knowledgeReview.change.restore")}
+          </Effect>
+        ),
+        folderHueOf && (
+          <Effect
+            key="goes-in"
+            icon={
+              <i
+                className={[css.swatch, coverColors(folderHueOf)].join(" ")}
+                aria-hidden="true"
+              />
+            }
+          >
+            {t.rich("web.knowledgeReview.change.goesIn", {
+              folder: edited ?? change.destinationFolder ?? "",
+              value: bdi,
+            })}
+          </Effect>
+        ),
+      ].filter(Boolean);
+
+  return breaks.length + rest.length + named.length ? (
+    <ul className={css.effects}>
+      {breaks}
+      {rest}
+      {named}
+    </ul>
+  ) : null;
+}
+
+/** The entry as approving would leave it. */
+function ResultPreview({
+  context,
+  proposal,
+  change,
+  decisions,
+  drafts,
+  links,
+}: EvidenceProps) {
+  const t = useTranslations();
+  const format = useFormats();
+  const approved = previewApprovals(proposal, decisions, drafts, change.id);
+  // The selected change's base already holds what was approved before it.
+  const root = context.preview({ ...proposal, changes: [change] }, approved);
+  const location = entryAddress(root, change.entryId);
+  const folder =
+    (location &&
+      (folderLabel(context.folders, location.path) ??
+        folderLabel(
+          knowledgeFolderOptions(root, format.compare),
+          location.path,
+        ))) ??
+    context.folderName;
+  const entry = entriesIn(root).find((item) => item.id === change.entryId);
+  const removed =
+    entry?.removed ||
+    (change.kind === "remove" &&
+      !change.stale &&
+      decisionFor(change, approved)?.kind === "approved");
+  const value = (name: ReactNode) => <bdi>{name}</bdi>;
+  return (
+    <section className={css.preview}>
+      <h3 dir="auto">{entry?.name ?? proposal.title}</h3>
+      <p className={css.meta}>
+        {t.rich("web.knowledgeReview.reviewEvidence.folderLabel", {
+          folder,
+          value,
+        })}
+      </p>
+      {removed ? (
+        <p>
+          {t.rich("web.knowledgeReview.reviewEvidence.removedFrom", {
+            folder,
+            value,
+          })}
+        </p>
+      ) : entry && !entry.proposed ? (
+        <>
+          {entry.summary && <p className={css.meta}>{entry.summary}</p>}
           <MarkdownView
-            markdown={after}
+            markdown={entry.body}
             entries={links}
-            headingLevel={titleLevel === 2 ? 3 : 4}
+            headingLevel={4}
             topDepth="first"
             variant="review"
           />
-        ) : (
-          !change.textUnchanged &&
-          (rule || change.before !== after) && (
-            <DiffView
-              path=""
-              title=""
-              changes={[
-                { byline: null, body: { before: change.before, after } },
-              ]}
-              entries={links}
-              surface="embedded"
-              context={rule ? "full" : "folded"}
-              header="legend"
-              headingLevel={titleLevel}
-              layout={layout}
-            />
-          )
+        </>
+      ) : (
+        <p>
+          {t.rich("web.knowledgeReview.reviewEvidence.noNewEntry", {
+            folder,
+            value,
+          })}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function WholeEntry({
+  label,
+  defaultOpen,
+  why,
+  ...rest
+}: EvidenceProps & {
+  label: string;
+  defaultOpen?: boolean;
+  why?: ReactNode;
+}) {
+  const t = useTranslations();
+  const { change } = rest;
+  const entry = change.kind !== "new" && change.kind !== "remove";
+  if (!entry && !why) return null;
+  return (
+    <Disclosure className={css.wholeEntry} defaultOpen={defaultOpen}>
+      <DisclosureTrigger variant="detail">{label}</DisclosureTrigger>
+      <DisclosurePanel className={css.wholeEntryPanel}>
+        {why}
+        {change.writtenFor && (
+          <p className={css.meta} dir="auto">
+            {t("web.knowledge.writtenFor", { version: change.writtenFor })}
+          </p>
         )}
-      </ChangeToDecide>
-    </div>
+        {entry && <ResultPreview {...rest} />}
+      </DisclosurePanel>
+    </Disclosure>
+  );
+}
+
+/** Takes the text's place once the entry has moved on: nothing here can be approved. */
+export function StaleChange({
+  person,
+  agent,
+  ...rest
+}: EvidenceProps & { person: boolean; agent: string }) {
+  const t = useTranslations();
+  const { change } = rest;
+  return (
+    <>
+      <div className={css.stale}>
+        <h3>
+          {t("web.knowledgeReview.change.staleTitle", {
+            removed: change.staleReason === "removed" ? "yes" : "no",
+          })}
+        </h3>
+        <p>
+          {t.rich("web.knowledgeReview.change.staleLine", {
+            mine: person ? "person" : "other",
+            name: agent,
+            value: (name) => <bdi>{name}</bdi>,
+          })}
+        </p>
+      </div>
+      <Disclosure className={css.wholeEntry}>
+        <DisclosureTrigger variant="detail">
+          {t.rich("web.knowledgeReview.change.whatWritten", {
+            mine: person ? "person" : "other",
+            name: agent,
+            value: (name) => <bdi>{name}</bdi>,
+          })}
+        </DisclosureTrigger>
+        <DisclosurePanel className={css.wholeEntryPanel}>
+          {change.writtenFor && (
+            <p className={css.meta} dir="auto">
+              {t("web.knowledge.writtenFor", { version: change.writtenFor })}
+            </p>
+          )}
+          <div className={css.band}>
+            <ChangeText {...rest} />
+          </div>
+        </DisclosurePanel>
+      </Disclosure>
+    </>
   );
 }

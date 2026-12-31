@@ -79,6 +79,10 @@ export function commentCount(record: RecordComments) {
   );
 }
 
+export function commentsName(t: Translate) {
+  return t("web.comments.launcher.bare");
+}
+
 export function commentLauncher(
   t: Translate,
   record: RecordComments,

@@ -6,6 +6,14 @@ import { Button } from "@lorebay/ui/button";
 import { isTextRead, ReadFirstButton } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import { useState, type Ref } from "react";
@@ -22,7 +30,6 @@ import { editDraft, ReviewEdit, type EditDraft } from "./review-edit";
 import {
   decisionStatusCode,
   folderLabel,
-  redoLine,
   type Decision,
   type Decisions,
   type ReviewChange,
@@ -35,6 +42,30 @@ import css from "./focused-review.module.css";
 import { WithdrawnOutcome } from "./review-withdrawn";
 
 export type FormMode = "edit" | "decline";
+
+export function canEditChange(
+  change: ReviewChange,
+  {
+    editOnApprove,
+    ownParty,
+    rule,
+    folders,
+  }: {
+    editOnApprove: boolean;
+    ownParty: boolean;
+    rule: boolean;
+    folders: ReviewContext["folders"];
+  },
+) {
+  return (
+    editOnApprove &&
+    !ownParty &&
+    !change.unapprovable &&
+    !(rule && change.stepUp) &&
+    change.kind !== "remove" &&
+    (change.kind !== "move" || folders.length > 0)
+  );
+}
 
 export interface FormDraft {
   edit?: EditDraft;
@@ -110,7 +141,6 @@ export function ReviewChangeActions({
   change,
   decisions,
   phone,
-  single,
   ownParty,
   mine,
   decidedElsewhere,
@@ -123,7 +153,6 @@ export function ReviewChangeActions({
   folders,
   ruleDrafts,
   ruleIds,
-  editTrigger,
   declineTrigger,
   isViewed,
   onOpenForm,
@@ -131,9 +160,7 @@ export function ReviewChangeActions({
   onCancelForm,
   onConfirm,
   onDecision,
-  onMarkViewed,
   editOnApprove = true,
-  approveAll,
   onTakeBack,
   textKey,
   onShowRest,
@@ -142,7 +169,6 @@ export function ReviewChangeActions({
   change: ReviewChange;
   decisions: Decisions;
   phone: boolean;
-  single: boolean;
   ownParty: boolean;
   mine?: ReviewProposal["mine"];
   decidedElsewhere: boolean;
@@ -155,7 +181,6 @@ export function ReviewChangeActions({
   folders: ReviewContext["folders"];
   ruleDrafts: ReviewDrafts;
   ruleIds: ReadonlySet<string>;
-  editTrigger: Ref<HTMLButtonElement>;
   declineTrigger: Ref<HTMLButtonElement>;
   isViewed: (id: string) => boolean;
   onOpenForm: (form: FormMode) => void;
@@ -163,9 +188,7 @@ export function ReviewChangeActions({
   onCancelForm: () => void;
   onConfirm: (change: ReviewChange, edits?: ReviewEdits) => void;
   onDecision: (change: ReviewChange, decision: Decision) => void;
-  onMarkViewed: (id: string) => void;
   editOnApprove?: boolean;
-  approveAll: boolean;
   textKey?: string;
   onShowRest?: () => void;
   /** Takes back a change the reader wrote, before anyone decides it. */
@@ -174,7 +197,7 @@ export function ReviewChangeActions({
   held?: boolean;
 }) {
   const t = useTranslations();
-  const { id, kind, stale, withdrawn } = change;
+  const { id, stale, withdrawn } = change;
   const decision = decisions[id];
   const actionSize = phone ? "touch" : "lg";
   const tooSoon = usePressHold(id);
@@ -233,53 +256,63 @@ export function ReviewChangeActions({
   const rule = ruleIds.has(id);
   const viewed = isViewed(id);
   const mustView = revised && !viewed;
-  const canEdit =
-    editOnApprove &&
-    !ownParty &&
-    !change.unapprovable &&
-    !(rule && change.stepUp) &&
-    kind !== "remove" &&
-    (kind !== "move" || folders.length > 0);
+  const canEdit = canEditChange(change, {
+    editOnApprove,
+    ownParty,
+    rule,
+    folders,
+  });
 
-  if (form === "decline") {
-    return (
-      <div className={css.declineForm}>
-        <ReasonForm
-          key={id}
-          readOnly={readOnlyDecline || held}
-          form={{
-            label: t("web.knowledge.reviewActions.whyDecline"),
-            variant: "optional",
-            options: declineKnowledge(t),
-            placeholder: t("web.knowledge.reviewActions.writeReason"),
-            duplicatePlaceholder: t(
-              "web.knowledge.reviewActions.duplicatePlaceholder",
-            ),
-            hint: t("web.knowledge.reviewActions.declineHint", {
-              agent: isolate(agent),
-            }),
-            submit: t("web.knowledge.reviewActions.declineSubmit"),
-          }}
-          phone={phone}
-          stacked={phone}
-          actionSize={actionSize}
-          actionClassName={css.formAction}
-          submitVariant={ownParty ? "secondary" : "primary"}
-          draft={{
-            value: draft.decline ?? emptyReason,
-            focus: draft.focus && !readOnlyDecline,
-            onValueChange: (decline) => {
-              onDraftChange({ ...draft, decline });
-            },
-          }}
-          send={(reason, declineValue) => {
-            onDecision(change, { kind: "declined", reason, declineValue });
-          }}
-          cancel={onCancelForm}
-        />
-      </div>
-    );
-  }
+  const declineDialog = form === "decline" && (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onCancelForm();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent className={css.declineDialog}>
+        <DialogHeader>
+          <DialogTitle>
+            {t("web.knowledgeReview.change.declineTitle")}
+          </DialogTitle>
+        </DialogHeader>
+        <DialogBody>
+          <ReasonForm
+            key={id}
+            dialog
+            readOnly={readOnlyDecline || held}
+            form={{
+              label: t("web.knowledge.reviewActions.whyDecline"),
+              variant: "optional",
+              options: declineKnowledge(t),
+              placeholder: t("web.knowledge.reviewActions.writeReason"),
+              duplicatePlaceholder: t(
+                "web.knowledge.reviewActions.duplicatePlaceholder",
+              ),
+              hint: t("web.knowledge.reviewActions.declineHint", {
+                agent: isolate(agent),
+              }),
+              submit: t("web.knowledge.reviewActions.declineSubmit"),
+            }}
+            phone={phone}
+            submitVariant={ownParty ? "secondary" : "primary"}
+            draft={{
+              value: draft.decline ?? emptyReason,
+              focus: draft.focus && !readOnlyDecline,
+              onValueChange: (decline) => {
+                onDraftChange({ ...draft, decline });
+              },
+            }}
+            send={(reason, declineValue) => {
+              onDecision(change, { kind: "declined", reason, declineValue });
+            }}
+            cancel={onCancelForm}
+          />
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
+  );
 
   const takeBack = change.mayTakeBack && onTakeBack && (
     <TakeBack
@@ -306,26 +339,19 @@ export function ReviewChangeActions({
   );
 
   if (stale) {
-    if (change.staleReason === "removed")
-      return (
-        <p className={css.outcome}>
-          {t("web.knowledge.reviewActions.entryRemoved")}
-        </p>
-      );
+    if (change.staleReason === "removed") return declineDialog || null;
     // An out-of-date change of the reader's own by hand is taken back, not declined.
     const declinable = declines && mine !== "person";
     return (
-      <div className={css.outcomes}>
-        <p className={css.outcome}>
-          {redoLine(t, mine, agent, declinable, Boolean(takeBack))}
-        </p>
+      <>
         {(takeBack || declinable) && (
           <ActionRow>
             {takeBack}
             {declinable && decline}
           </ActionRow>
         )}
-      </div>
+        {declineDialog}
+      </>
     );
   }
 
@@ -355,12 +381,9 @@ export function ReviewChangeActions({
   const showUnapprovable = !(ownParty && mine) && change.unapprovable;
   const showApprove =
     !ownParty && !change.unapprovable && !change.noApproveDecision;
-  const showMarkViewed =
-    approveAll && !phone && !ownParty && !single && !viewed;
-  const hasButtons =
-    showApprove || canEdit || Boolean(takeBack) || declines || showMarkViewed;
+  const hasButtons = showApprove || Boolean(takeBack) || declines;
 
-  if (!showUnapprovable && !hasButtons) return null;
+  if (!showUnapprovable && !hasButtons) return declineDialog || null;
 
   return (
     <div className={css.outcomes}>
@@ -372,7 +395,7 @@ export function ReviewChangeActions({
               textKey={textKey}
               onShowRest={onShowRest}
               size={actionSize}
-              variant={single || phone ? "primary" : "secondary"}
+              variant="primary"
               data-dialog-submit=""
               disabled={mustView || held}
               onClick={(event) => {
@@ -386,33 +409,11 @@ export function ReviewChangeActions({
                 : t("web.knowledge.reviewActions.approve")}
             </ReadFirstButton>
           )}
-          {canEdit && (
-            <Button
-              ref={editTrigger}
-              size={actionSize}
-              disabled={mustView || held}
-              onClick={() => {
-                onOpenForm("edit");
-              }}
-            >
-              {t("web.knowledge.reviewActions.edit")}
-            </Button>
-          )}
           {takeBack}
           {declines && decline}
-          {showMarkViewed && (
-            <Button
-              size={actionSize}
-              variant="ghost"
-              onClick={() => {
-                onMarkViewed(id);
-              }}
-            >
-              {t("web.knowledge.reviewActions.markViewed")}
-            </Button>
-          )}
         </ActionRow>
       )}
+      {declineDialog}
     </div>
   );
 }

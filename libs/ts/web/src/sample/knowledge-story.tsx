@@ -621,6 +621,37 @@ function KnowledgeScenario({
     navigate(href);
   }
 
+  const reviewSlot = surface === "review" && (
+    <ReviewView
+      {...scopedNavigation}
+      proposals={queue}
+      decisions={decisions}
+      approveAll={state === "review-withdrawn" ? false : undefined}
+      initial={target}
+      otherWaits={review.others.map(({ hours }) => hours)}
+      phone={phone}
+      opening={target === review.initial ? review.opening : { viewed: [] }}
+      hiddenRules={review.hiddenRules}
+      context={reviewContext}
+      onTakeBack={() => Promise.resolve(undefined)}
+      onEntry={openEntry}
+      onBack={() => {
+        setSurface("browse");
+      }}
+      onSettle={(_, result) => {
+        setDecisions((previous) => ({ ...previous, ...result }));
+      }}
+      commentsFor={
+        commentScenario
+          ? (proposal) =>
+              proposal.id === commentRecord?.id
+                ? proposalComments.record
+                : undefined
+          : undefined
+      }
+    />
+  );
+
   return (
     <div onClick={followStoryLink}>
       <SampleAppFrame
@@ -667,39 +698,7 @@ function KnowledgeScenario({
         scrollPhoneWorkspace={phone}
         phonePage="full"
       >
-        {surface === "review" ? (
-          <ReviewView
-            {...scopedNavigation}
-            proposals={queue}
-            decisions={decisions}
-            approveAll={state === "review-withdrawn" ? false : undefined}
-            initial={target}
-            otherWaits={review.others.map(({ hours }) => hours)}
-            phone={phone}
-            byFolder={state === "review-folder"}
-            opening={
-              target === review.initial ? review.opening : { viewed: [] }
-            }
-            hiddenRules={review.hiddenRules}
-            context={reviewContext}
-            onTakeBack={() => Promise.resolve(undefined)}
-            onEntry={openEntry}
-            onBack={() => {
-              setSurface("browse");
-            }}
-            onSettle={(_, result) => {
-              setDecisions((previous) => ({ ...previous, ...result }));
-            }}
-            commentsFor={
-              commentScenario
-                ? (proposal) =>
-                    proposal.id === commentRecord?.id
-                      ? proposalComments.record
-                      : undefined
-                : undefined
-            }
-          />
-        ) : surface === "health" ? (
+        {surface === "health" ? (
           <HealthView
             root={root}
             phone={phone}
@@ -717,6 +716,7 @@ function KnowledgeScenario({
         ) : (
           <KnowledgeView
             {...scopedNavigation}
+            review={reviewSlot || undefined}
             root={root}
             location={location}
             query={query}

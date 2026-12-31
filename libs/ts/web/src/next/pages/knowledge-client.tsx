@@ -2698,8 +2698,8 @@ function KnowledgeWorkspace({
     />
   );
 
-  if (reviewMode && review) {
-    const reviewView = (
+  const reviewSlot = reviewMode && review && (
+    <>
       <ReviewView
         {...scene}
         navigation={reviewNavigation}
@@ -2723,7 +2723,6 @@ function KnowledgeWorkspace({
         editOnApprove={false}
         approveAll={false}
         context={buildReviewContext}
-        spaceBanner={spaceBanner}
         onEntry={(id) => {
           const href = entryUrlById.get(id);
           if (href) navigate(href);
@@ -2735,21 +2734,8 @@ function KnowledgeWorkspace({
         onTakeBack={canWrite ? takeBack : undefined}
         onNotMe={canWrite ? reviewNotMe : undefined}
       />
-    );
-    return (
-      <>
-        {review.focusedRequestId && (
-          <RecentVisit
-            kind="request"
-            id={review.focusedRequestId}
-            spaceId={scene.spaceId}
-          />
-        )}
-        {reviewView}
-        {notMeDialog}
-      </>
-    );
-  }
+    </>
+  );
 
   const focusedWaiting =
     review?.focusedKey && review.waitingOnViewer[review.focusedKey];
@@ -2891,6 +2877,7 @@ function KnowledgeWorkspace({
         search={search}
         phone={phone}
         canReview={canWrite && Boolean(review)}
+        review={reviewSlot || undefined}
         waiting={resolved.mode === "entry" ? undefined : review?.waiting}
         waitingActor={waitingChanges?.actor}
         own={canWrite ? review?.own : undefined}
