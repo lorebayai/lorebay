@@ -10,9 +10,10 @@ use lorebay_server::{HostRoute, Listener, Server, ServerError};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::auth_boundary::{mounted_body, mounted_request};
 use crate::helpers::{
     Fixture, ListenerAddresses, browser_session, join_space_agent, json_call, mcp_tool_call,
-    mounted_body, mounted_request, oauth_agent_connection, users_file_builder, write_users_file,
+    oauth_agent_connection, users_file_builder, write_users_file,
 };
 use crate::listeners::{configure, request_headers, serve};
 
