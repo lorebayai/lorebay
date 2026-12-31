@@ -21,6 +21,7 @@ import {
   MenuGroup,
   MenuGroupLabel,
   MenuItem,
+  MenuItemIndicator,
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
@@ -62,7 +63,11 @@ export function WidgetOptions({
   const t = useTranslations();
   const hasSpaces = Boolean(spaces?.length && onScopeChange);
   if (!orders.length && !filters.length && !hasSpaces) return null;
-  const scopeValue = selectedSpaceIds?.length === 1 ? selectedSpaceIds[0] : "";
+  const scopeValue = !selectedSpaceIds?.length
+    ? ""
+    : selectedSpaceIds.length === 1
+      ? selectedSpaceIds[0]
+      : "__multiple__";
   return (
     <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
@@ -74,7 +79,7 @@ export function WidgetOptions({
           />
         }
       />
-      <MenuContent>
+      <MenuContent variant="view">
         {orders.length > 0 && (
           <MenuGroup>
             <MenuGroupLabel>{t("web.home.widgets.order")}</MenuGroupLabel>
@@ -87,6 +92,7 @@ export function WidgetOptions({
               {orders.map(({ value, label }) => (
                 <MenuRadioItem key={value} value={value}>
                   {label}
+                  <MenuItemIndicator keepMounted />
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
@@ -107,10 +113,12 @@ export function WidgetOptions({
             >
               <MenuRadioItem value="">
                 {t("web.home.widgets.all")}
+                <MenuItemIndicator keepMounted />
               </MenuRadioItem>
               {options.map(({ value, label }) => (
                 <MenuRadioItem key={value} value={value}>
                   {label}
+                  <MenuItemIndicator keepMounted />
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
@@ -119,21 +127,23 @@ export function WidgetOptions({
         {hasSpaces && spaces && onScopeChange && (
           <MenuGroup>
             {(orders.length > 0 || filters.length > 0) && <MenuSeparator />}
-            <MenuGroupLabel>
-              {t("ui.widgetPatterns.widgetGallery.spaces")}
-            </MenuGroupLabel>
+            <MenuGroupLabel>{t("web.home.widgets.spaces")}</MenuGroupLabel>
             <MenuRadioGroup
               value={scopeValue}
               onValueChange={(nextSpace) => {
-                onScopeChange(nextSpace ? [nextSpace] : []);
+                onScopeChange(
+                  nextSpace && nextSpace !== "__multiple__" ? [nextSpace] : [],
+                );
               }}
             >
               <MenuRadioItem value="">
-                {t("ui.widgetPatterns.widgetGrid.allSpaces")}
+                {t("web.home.widgets.allSpaces")}
+                <MenuItemIndicator keepMounted />
               </MenuRadioItem>
               {spaces.map((space) => (
                 <MenuRadioItem key={space.id} value={space.id}>
                   {space.name}
+                  <MenuItemIndicator keepMounted />
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
@@ -664,26 +674,41 @@ export function WaitingContents({
             </div>
           ) : canPick && primaryOption ? (
             <div className={css.decisionAnswers}>
-              {phone && primaryOption.recommended && (
-                <p className={css.recommendsHint}>
-                  <Tile
-                    aria-hidden="true"
-                    className={css.recommendsTile}
-                    size="sm"
-                    letter={
-                      Array.from(
-                        first.who ?? first.askerLabel ?? first.asker,
-                      )[0] ?? ""
-                    }
-                    tone={widgetTint[actor?.tint ?? 1]}
-                  />
-                  <span>
-                    {t("web.home.widgets.recommends", {
-                      name: first.who ?? first.askerLabel ?? first.asker,
-                    })}
-                  </span>
-                </p>
-              )}
+              {phone &&
+                primaryOption.recommended &&
+                (() => {
+                  const recommender =
+                    first.who ?? first.askerLabel ?? first.asker;
+                  const recommenderHarness = first.who
+                    ? undefined
+                    : first.askerHarness;
+                  return (
+                    <p className={css.recommendsHint}>
+                      <span className={css.recommendsFace} aria-hidden="true">
+                        <Tile
+                          className={css.recommendsTile}
+                          size="sm"
+                          letter={personInitials(recommender, 1)}
+                          tone={widgetTint[actor?.tint ?? 1]}
+                        />
+                        {recommenderHarness && (
+                          <span className={css.recommendsBadge}>
+                            <HarnessLogo
+                              harness={recommenderHarness}
+                              namedBy={recommender}
+                              presentation="nested"
+                            />
+                          </span>
+                        )}
+                      </span>
+                      <span>
+                        {t("web.home.widgets.recommends", {
+                          name: recommender,
+                        })}
+                      </span>
+                    </p>
+                  );
+                })()}
               <Button
                 type="button"
                 variant={quiet ? "secondary" : "primary"}
@@ -698,31 +723,47 @@ export function WaitingContents({
                   pickOption(primaryOption);
                 }}
               >
-                {!phone && primaryOption.recommended ? (
-                  <span className={css.primaryRecommendRow}>
-                    <span>{primaryOption.label}</span>
-                    <span className={css.recommendsChip}>
-                      <Tile
-                        aria-hidden="true"
-                        className={css.recommendsTile}
-                        size="sm"
-                        letter={
-                          Array.from(
-                            first.who ?? first.askerLabel ?? first.asker,
-                          )[0] ?? ""
-                        }
-                        tone={widgetTint[actor?.tint ?? 1]}
-                      />
-                      <span>
-                        {t("web.home.widgets.recommends", {
-                          name: first.who ?? first.askerLabel ?? first.asker,
-                        })}
-                      </span>
-                    </span>
-                  </span>
-                ) : (
-                  primaryOption.label
-                )}
+                {!phone && primaryOption.recommended
+                  ? (() => {
+                      const recommender =
+                        first.who ?? first.askerLabel ?? first.asker;
+                      const recommenderHarness = first.who
+                        ? undefined
+                        : first.askerHarness;
+                      return (
+                        <span className={css.primaryRecommendRow}>
+                          <span>{primaryOption.label}</span>
+                          <span className={css.recommendsChip}>
+                            <span
+                              className={css.recommendsFace}
+                              aria-hidden="true"
+                            >
+                              <Tile
+                                className={css.recommendsTile}
+                                size="sm"
+                                letter={personInitials(recommender, 1)}
+                                tone={widgetTint[actor?.tint ?? 1]}
+                              />
+                              {recommenderHarness && (
+                                <span className={css.recommendsBadge}>
+                                  <HarnessLogo
+                                    harness={recommenderHarness}
+                                    namedBy={recommender}
+                                    presentation="nested"
+                                  />
+                                </span>
+                              )}
+                            </span>
+                            <span>
+                              {t("web.home.widgets.recommends", {
+                                name: recommender,
+                              })}
+                            </span>
+                          </span>
+                        </span>
+                      );
+                    })()
+                  : primaryOption.label}
               </Button>
               {requestInboxHref &&
                 (phone ? (

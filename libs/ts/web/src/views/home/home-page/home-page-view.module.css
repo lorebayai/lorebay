@@ -820,10 +820,35 @@ button.requestLine:hover {
   opacity: 0.92;
 }
 
+.recommendsFace {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+
 .recommendsTile.recommendsTile {
-  --tile-edge: 18px;
+  --tile-edge: 20px;
   --tile-type: 600 0.625rem/1 var(--font-instrument-sans);
-  --tile-radius: var(--radius-xs);
+  --tile-radius: var(--radius-sm);
+}
+
+.recommendsBadge {
+  position: absolute;
+  inset-block-end: -2px;
+  inset-inline-end: -3px;
+  display: grid;
+  place-items: center;
+  inline-size: 11px;
+  block-size: 11px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+}
+
+.recommendsBadge > * {
+  inline-size: 8px;
+  block-size: 8px;
 }
 
 .heldAnswer {

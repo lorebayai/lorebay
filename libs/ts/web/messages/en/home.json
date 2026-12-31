@@ -293,6 +293,8 @@
     "hideSetup": "Hide",
     "order": "Order",
     "all": "All",
+    "spaces": "Spaces",
+    "allSpaces": "All spaces",
     "seeAllPins": "{title}, see all pins",
     "clearFilter": "Clear {space} filter",
     "asks": "<actor>actor</actor> asks",
