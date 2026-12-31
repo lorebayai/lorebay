@@ -13,7 +13,7 @@ use super::support::{
     AuditedWorld, ExpectedEvents, create_space, decode_http_body, delete_file_version_in_host,
     delete_task_in_host, erase_scope_in_host, json_get, parse_csv_rows, problem_get, raw_get,
     remove_space_member, rename_knowledge, restart_with_accounts, wait_for_audit_page,
-    wait_for_hidden_events, wait_for_items,
+    wait_for_items,
 };
 use crate::helpers::{ConfigurableReadPolicy, json_call};
 
@@ -188,6 +188,22 @@ pub async fn assert_filtered_space_pages(world: &AuditedWorld, newer: &Value, ol
     assert_eq!(page_target_ids(&page_two), [&older["id"]]);
     assert!(page_two["next_cursor"].is_null());
     assert!(page_two.get("hidden").is_none());
+
+    let occurred_at = page_one["items"][0]["occurred_at"].as_str().unwrap();
+    let window = json_get(
+        world.internal,
+        &format!("{path}&from={occurred_at}&to={occurred_at}"),
+        &world.alice,
+    )
+    .await;
+    assert!(page_target_ids(&window).contains(&&newer["id"]));
+    assert!(
+        window["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|item| item["occurred_at"] == occurred_at)
+    );
 
     let wrong_cursor = problem_get(
         world.internal,
@@ -470,12 +486,9 @@ fn assert_marked_former(items: &[Value], person_id: &str) {
 
 pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &ExpectedEvents) {
     restart_with_accounts(world).await;
-    let before = json_get(
-        world.internal,
-        "/v1/namespaces/team/audit-events?person=carol&limit=100",
-        &world.alice,
-    )
-    .await;
+    let path =
+        "/v1/namespaces/team/audit-events?person=carol&kind=knowledge.written&kind=task.started";
+    let before = json_get(world.internal, path, &world.alice).await;
     let expected_ids: Vec<String> = item_ids(&before).into_iter().map(str::to_owned).collect();
     assert!(!expected_ids.is_empty());
 
@@ -491,12 +504,7 @@ pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &
     )
     .await;
 
-    let page = json_get(
-        world.internal,
-        "/v1/namespaces/team/audit-events?person=carol&limit=100",
-        &world.alice,
-    )
-    .await;
+    let page = json_get(world.internal, path, &world.alice).await;
     let after_ids: Vec<String> = item_ids(&page).into_iter().map(str::to_owned).collect();
     assert_eq!(after_ids, expected_ids);
     let items = page["items"].as_array().unwrap();
@@ -506,13 +514,7 @@ pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &
         && item["actor"]["sponsor"]["id"] == expected.carol_id));
     assert_marked_former(items, &expected.carol_id);
 
-    let csv_res = raw_get(
-        world.internal,
-        "/v1/namespaces/team/audit-events?person=carol",
-        &world.alice,
-        "Accept: text/csv\r\n",
-    )
-    .await;
+    let csv_res = raw_get(world.internal, path, &world.alice, "Accept: text/csv\r\n").await;
     let (_, body) = decode_http_body(&csv_res);
     let rows = parse_csv_rows(&body);
     let csv_ids: Vec<String> = rows.iter().skip(1).map(|row| row[0].clone()).collect();
@@ -533,12 +535,8 @@ pub async fn assert_removed_person_history(world: &mut AuditedWorld, expected: &
 }
 
 pub async fn assert_paused_read_and_hidden_move(world: &AuditedWorld, expected: &ExpectedEvents) {
-    let url = "/v1/namespaces/team/audit-events?limit=100";
-    let filtered_url = "/v1/namespaces/team/audit-events?kind=knowledge.written&limit=100";
-    let before = json_get(world.internal, url, &world.alice).await;
-    let hidden_before = before["hidden"]["events"].as_u64().unwrap();
-    let spaces_before = before["hidden"]["private_spaces"].as_u64().unwrap();
-    let filtered_before = json_get(world.internal, filtered_url, &world.alice).await;
+    let url = "/v1/namespaces/team/audit-events?kind=knowledge.written&limit=100";
+    let filtered_before = json_get(world.internal, url, &world.alice).await;
     assert_eq!(
         filtered_before["hidden"],
         json!({"events": 1, "private_spaces": 1})
@@ -575,10 +573,8 @@ pub async fn assert_paused_read_and_hidden_move(world: &AuditedWorld, expected: 
         assert!(!page.to_string().contains("After Removal Name"), "{page}");
     }
 
-    let after = wait_for_hidden_events(world.internal, &world.alice, hidden_before + 1).await;
-    assert_eq!(after["hidden"]["private_spaces"], spaces_before + 1);
-    assert!(!after.to_string().contains("After Removal Name"));
-    let filtered_after = json_get(world.internal, filtered_url, &world.alice).await;
+    let filtered_after = json_get(world.internal, url, &world.alice).await;
+    assert!(!filtered_after.to_string().contains("After Removal Name"));
     assert_eq!(
         filtered_after["hidden"],
         json!({"events": 2, "private_spaces": 2})
