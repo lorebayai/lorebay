@@ -35,6 +35,7 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import {
   MarkdownView,
   type MarkdownEntryLink,
@@ -320,10 +321,21 @@ export function EntryHistory({
   const [copiedLink, setCopiedLink] = useState<"copied" | "failed" | null>(
     null,
   );
+  const [manualCopy, setManualCopy] = useState<string>();
   const [seenSelected, setSeenSelected] = useState(selected);
-  if (selected !== seenSelected) {
+  const [seenInitialStep, setSeenInitialStep] = useState(initialStep);
+  if (selected !== seenSelected || initialStep !== seenInitialStep) {
+    const initialChanged = initialStep !== seenInitialStep;
+    const selectedChanged = selected !== seenSelected;
     setSeenSelected(selected);
-    if (initialStep === "detail") setPhoneStep("detail");
+    setSeenInitialStep(initialStep);
+    if (initialChanged) setPhoneStep(initialStep);
+    else if (selectedChanged && initialStep === "detail")
+      setPhoneStep("detail");
+    if (selectedChanged) {
+      setCopiedLink(null);
+      setManualCopy(undefined);
+    }
   }
   const columnRef = useRef<HTMLElement>(null);
   const paperRef = useRef<HTMLElement>(null);
@@ -431,7 +443,7 @@ export function EntryHistory({
   );
   const showDiffVsNow = canCompareNow && compareNow && !comparePrevious;
   const showDiffVsPrior = Boolean(
-    chosenDraft && prior?.draft && comparePrevious && !isNow,
+    chosenDraft && prior?.draft && comparePrevious,
   );
   const diffBefore = showDiffVsNow
     ? chosenDraft
@@ -559,11 +571,14 @@ export function EntryHistory({
                 <MenuContent>
                   <MenuItem
                     onSelect={() => {
-                      void copyText(window.location.href).then(
+                      const href = window.location.href;
+                      void copyText(href).then(
                         () => {
+                          setManualCopy(undefined);
                           setCopiedLink("copied");
                         },
                         () => {
+                          setManualCopy(href);
                           setCopiedLink("failed");
                         },
                       );
@@ -602,14 +617,22 @@ export function EntryHistory({
               </div>
             </div>
             {copiedLink && (
-              <Notice
-                tone={copiedLink === "copied" ? "success" : "warning"}
-                role="status"
-              >
-                {copiedLink === "copied"
-                  ? t("web.library.view.linkCopied")
-                  : t("web.library.view.copyLinkManually")}
-              </Notice>
+              <>
+                <Notice
+                  tone={copiedLink === "copied" ? "success" : "warning"}
+                  role="status"
+                >
+                  {copiedLink === "copied"
+                    ? t("web.library.view.linkCopied")
+                    : t("web.library.view.copyLinkManually")}
+                </Notice>
+                {manualCopy && (
+                  <ManualCopy
+                    value={manualCopy}
+                    label={t("web.library.view.linkLabel")}
+                  />
+                )}
+              </>
             )}
             {entry.removed && (
               <p className={css.byline}>
@@ -676,7 +699,7 @@ export function EntryHistory({
                     <span>{t("web.library.history.showDiffNow")}</span>
                   </label>
                 )}
-                {chosenDraft && prior?.draft && !isNow && (
+                {chosenDraft && prior?.draft && (
                   <label className={css.compareToggleInline}>
                     <Switch
                       checked={comparePrevious}

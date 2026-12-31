@@ -1704,7 +1704,7 @@ export function FocusedReview({
               : proposal.title}
         </Heading>
       )}
-      {phone && pending.length === 0 && (
+      {(phone || stale.length === 0) && pending.length === 0 && (
         <p>{single ? entryTitle : proposal.title}</p>
       )}
       {secondLine(!single || Boolean(commentsPanel))}
