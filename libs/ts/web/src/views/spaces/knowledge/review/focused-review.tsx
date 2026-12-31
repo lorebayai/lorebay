@@ -901,8 +901,9 @@ export function FocusedReview({
     );
   }
 
+  const decisionLocked = held || decisionsSuspended;
   const actions = {
-    held,
+    held: decisionLocked,
     decisions,
     phone,
     single,
@@ -1483,7 +1484,7 @@ export function FocusedReview({
               size={actionSize}
               variant="primary"
               data-dialog-submit=""
-              disabled={held}
+              disabled={decisionLocked}
               onClick={() => {
                 if (!isTextRead(changeKeys[first.id])) return;
                 if (rule) openStepUp(first);
@@ -1514,7 +1515,7 @@ export function FocusedReview({
           )}
           <Button
             size={actionSize}
-            disabled={held}
+            disabled={decisionLocked}
             onClick={() => {
               finish(first, { kind: "declined" });
             }}
@@ -1558,7 +1559,9 @@ export function FocusedReview({
         <Button
           size={actionSize}
           variant="primary"
-          disabled={!impact || Boolean(impact.restriction)}
+          disabled={
+            decisionsSuspended || !impact || Boolean(impact.restriction)
+          }
           data-agent-confirm={`${operation}-rule`}
           render={<a href={handoff} />}
           onClick={(event) => {
@@ -1573,7 +1576,7 @@ export function FocusedReview({
           textKey={confirmKey}
           size={actionSize}
           variant="primary"
-          disabled={held || !impact || Boolean(impact.restriction)}
+          disabled={decisionLocked || !impact || Boolean(impact.restriction)}
           data-agent-confirm={`${operation}-rule`}
           onClick={() => {
             if (!impact || impact.restriction || !isTextRead(confirmKey))
@@ -1908,7 +1911,7 @@ export function FocusedReview({
                     needsRest={Boolean(firstUnread)}
                     variant="primary"
                     size="touch"
-                    disabled={held || (!firstUnread && !batchReady)}
+                    disabled={decisionLocked || (!firstUnread && !batchReady)}
                     onShowRest={() => {
                       if (firstUnread) revealChange(firstUnread.id);
                     }}
@@ -2060,7 +2063,7 @@ export function FocusedReview({
           }}
           nextChange={nextChange}
           onReviewReady={() => focusReady.current?.focus()}
-          approveRemaining={held ? undefined : submitBatch}
+          approveRemaining={decisionLocked ? undefined : submitBatch}
           actionSize="lg"
           canApprove={!hasPendingRule}
           canReviewMore={hasPendingRule}

@@ -283,6 +283,7 @@ export function TaskQuestionControls({
               tint: view.embedded ? actor?.tint : undefined,
             }}
             variant="stacked"
+            disabled={busy}
             shortcuts={singleKeys}
             className={css.options}
             data-phone={view.phone || undefined}
