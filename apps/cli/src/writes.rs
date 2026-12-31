@@ -29,6 +29,7 @@ impl WriteKey {
         sign_in: &SignIn,
         input_digest: Option<&str>,
     ) -> Result<Self> {
+        sign_in.ensure_limits(store).await?;
         let _lock = store.lock().await?;
         Self::pending_key(store, sign_in, input_digest)
     }
@@ -42,6 +43,7 @@ impl WriteKey {
         sign_in: &SignIn,
         input_digest: Option<&str>,
     ) -> Result<Self> {
+        sign_in.ensure_limits(store).await?;
         let _lock = store.lock().await?;
         let mut write = Self::pending_key(store, sign_in, input_digest)?;
         if store.token.is_some() {
@@ -165,6 +167,7 @@ impl WriteKey {
         sign_in: &SignIn,
         index: PrivateWriteIndex,
     ) -> Result<Self> {
+        sign_in.ensure_limits(store).await?;
         let _lock = store.lock().await?;
         store.with_state(sign_in.id, StateAccess::CreateForAgent, |state| {
             let state = state.ok_or_else(Failure::login_required)?;

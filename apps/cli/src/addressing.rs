@@ -56,7 +56,6 @@ impl Space {
             .sign_in(SignIn::from(sign_in))
             .build();
         require_web_api(&session, group)?;
-        session.refresh_limits().await?;
         session.sign_in.kept_space = Some(kept.id.clone());
         let space = Self::builder().session(session).slug(kept.slug).id(kept.id);
         Ok(Some(space.build()))
@@ -220,12 +219,11 @@ pub(crate) async fn resolve_namespace_sign_in(
     }
     let mut session = match store.select(&store.read()?, Some(namespace))? {
         Selection::Picked(sign_in) => {
-            let mut session = Session::builder()
+            let session = Session::builder()
                 .store(store.clone())
                 .sign_in(SignIn::from(*sign_in))
                 .build();
             require_web_api(&session, group)?;
-            session.refresh_limits().await?;
             session
         }
         Selection::Ask(sign_ins) => {
@@ -255,11 +253,10 @@ pub(crate) async fn read_with_each(
             continue;
         }
         listed = true;
-        let mut session = Session::builder()
+        let session = Session::builder()
             .store(store.pinned(&sign_in))
             .sign_in(sign_in)
             .build();
-        session.refresh_limits().await?;
         let path = path(&session.sign_in)?;
         match Http::for_session(&session)?
             .authorized(&session, Method::GET, &path, None)
@@ -297,14 +294,13 @@ async fn check_and_refresh_sign_in(
     group: &str,
     surface: Option<&str>,
 ) -> Result<Session> {
-    let mut session = store.session()?;
+    let session = store.session()?;
     require_web_api(&session, group)?;
     if let Some(surface) = surface
         && !session.sign_in.lists(surface)
     {
         return Err(unsupported(&[group.to_owned()]));
     }
-    session.refresh_limits().await?;
     Ok(session)
 }
 

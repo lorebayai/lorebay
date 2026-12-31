@@ -4,11 +4,13 @@ use std::fs::{self, DirBuilder, File, OpenOptions, Permissions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lorebay_types::{Secret, now_millis as types_now_millis, sha256_hex};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
+use tokio::sync::Mutex as RefreshMutex;
 use tokio::time::{Instant, sleep};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -130,6 +132,12 @@ pub(crate) enum Credential {
     Token(PersonalToken),
 }
 
+#[derive(Debug)]
+pub(crate) struct PersonLimitsCache {
+    refresh_lock: RefreshMutex<()>,
+    state: Mutex<PersonLimitsState>,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SignIn {
@@ -144,6 +152,8 @@ pub(crate) struct SignIn {
     /// The kept space's ID when the command acts in it, so a retry key stays with that space.
     #[builder(default = None)]
     pub kept_space: Option<String>,
+    #[builder(default = None)]
+    limits_cache: Option<Arc<PersonLimitsCache>>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -193,33 +203,6 @@ impl Session {
                 }
                 Ok((changed, ()))
             })
-    }
-
-    pub async fn refresh_limits(&mut self) -> Result<()> {
-        let Credential::Person(person) = &mut self.sign_in.credential else {
-            return Ok(());
-        };
-        let refresh_every = person.limits().refresh_every;
-        let current = now();
-        let stale = person.limits_fetched_at.is_none_or(|fetched_at| {
-            Duration::from_secs(current.saturating_sub(fetched_at)) >= refresh_every
-        });
-        if !stale {
-            return Ok(());
-        }
-        let Ok(http) = Http::default_for(self.store.env) else {
-            return Ok(());
-        };
-        let Ok(discovery) = http.discover(&person.bases.api).await else {
-            return Ok(());
-        };
-        let fetched_at = now();
-        self.store
-            .patch_limits(person.id, discovery.limits.clone(), fetched_at)
-            .await?;
-        person.limits = discovery.limits;
-        person.limits_fetched_at = Some(fetched_at);
-        Ok(())
     }
 }
 
@@ -483,11 +466,62 @@ fn command_listed(commands: &[DiscoveredCommand], group: &str, verb: &str) -> bo
 
 impl SignIn {
     pub fn limits(&self) -> ResolvedLimits {
+        if let Some(cache) = &self.limits_cache {
+            return cache.lock_state().resolved;
+        }
         match &self.credential {
             Credential::Agent(agent) => agent.limits(),
             Credential::Person(person) => person.limits(),
             Credential::Token(token) => token.discovery.resolved_limits(),
         }
+    }
+
+    pub fn discovery_limits(&self) -> Option<Option<DiscoveryLimits>> {
+        self.limits_cache
+            .as_ref()
+            .map(|cache| cache.lock_state().discovery.clone())
+    }
+
+    pub async fn ensure_limits(&self, store: &Store) -> Result<()> {
+        let (Credential::Person(person), Some(cache)) = (&self.credential, &self.limits_cache)
+        else {
+            return Ok(());
+        };
+        if cache.lock_state().checked {
+            return Ok(());
+        }
+        let _guard = cache.refresh_lock.lock().await;
+        {
+            let mut state = cache.lock_state();
+            if state.checked {
+                return Ok(());
+            }
+            let refresh_every = state.resolved.refresh_every;
+            let stale = state.fetched_at.is_none_or(|fetched_at| {
+                Duration::from_secs(now().saturating_sub(fetched_at)) >= refresh_every
+            });
+            if !stale {
+                state.checked = true;
+                return Ok(());
+            }
+        }
+        let Ok(http) = Http::default_for(store.env) else {
+            cache.lock_state().checked = true;
+            return Ok(());
+        };
+        if let Ok(discovery) = http.discover(&person.bases.api).await {
+            let fetched_at = now();
+            store
+                .patch_limits(person.id, discovery.limits.clone(), fetched_at)
+                .await?;
+            let resolved = discovery.resolved_limits();
+            let mut state = cache.lock_state();
+            state.discovery = discovery.limits;
+            state.resolved = resolved;
+            state.fetched_at = Some(fetched_at);
+        }
+        cache.lock_state().checked = true;
+        Ok(())
     }
 
     pub fn lists_command(&self, group: &str, verb: &str) -> bool {
@@ -514,6 +548,7 @@ impl SignIn {
 
 impl From<CliSignIn> for SignIn {
     fn from(sign_in: CliSignIn) -> Self {
+        let limits_cache = Some(Arc::new(PersonLimitsCache::new(&sign_in)));
         Self {
             id: sign_in.id,
             namespace: sign_in.namespace_id.clone(),
@@ -522,6 +557,7 @@ impl From<CliSignIn> for SignIn {
             bases: sign_in.bases.clone(),
             credential: Credential::Person(sign_in),
             kept_space: None,
+            limits_cache,
         }
     }
 }
@@ -1026,4 +1062,33 @@ const LOCK_POLL: Duration = Duration::from_millis(25);
 
 fn is_default_target_kind(kind: &WriteTargetKind) -> bool {
     matches!(kind, WriteTargetKind::Default)
+}
+
+#[derive(Debug)]
+struct PersonLimitsState {
+    checked: bool,
+    discovery: Option<DiscoveryLimits>,
+    resolved: ResolvedLimits,
+    fetched_at: Option<u64>,
+}
+
+impl PersonLimitsCache {
+    fn new(person: &CliSignIn) -> Self {
+        Self {
+            refresh_lock: RefreshMutex::new(()),
+            state: Mutex::new(PersonLimitsState {
+                checked: false,
+                discovery: person.limits.clone(),
+                resolved: person.limits(),
+                fetched_at: person.limits_fetched_at,
+            }),
+        }
+    }
+
+    fn lock_state(&self) -> MutexGuard<'_, PersonLimitsState> {
+        match self.state.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
 }

@@ -405,8 +405,11 @@ impl Http {
         session: &Session,
         request: ApiRequest<'_>,
     ) -> Result<(StatusCode, Value)> {
+        let http = self
+            .with_ensured_limits(&session.store, &session.sign_in)
+            .await?;
         let mut retry = None;
-        let response = self
+        let response = http
             .request(
                 &session.store,
                 session.sign_in.clone(),
@@ -433,9 +436,12 @@ impl Http {
         path: &str,
         accept: Option<&str>,
     ) -> Result<Response> {
+        let http = self
+            .with_ensured_limits(&session.store, &session.sign_in)
+            .await?;
         // Large downloads can outlast the request deadline while still making progress.
-        let idle = self.request_timeout.saturating_add(REQUEST_TIMEOUT_BUFFER);
-        let client = Self::build_client(Client::builder().read_timeout(idle), self.env)?;
+        let idle = http.request_timeout.saturating_add(REQUEST_TIMEOUT_BUFFER);
+        let client = Self::build_client(Client::builder().read_timeout(idle), http.env)?;
         let request = ApiRequest::builder()
             .method(Method::GET)
             .path(path)
@@ -444,8 +450,17 @@ impl Http {
             .write(None)
             .accept(accept)
             .build();
-        self.request(&session.store, session.sign_in.clone(), &request, &mut None)
+        http.request(&session.store, session.sign_in.clone(), &request, &mut None)
             .await
+    }
+
+    async fn with_ensured_limits(&self, store: &Store, sign_in: &SignIn) -> Result<Self> {
+        sign_in.ensure_limits(store).await?;
+        let request_timeout = sign_in.limits().request_timeout;
+        if request_timeout == self.request_timeout {
+            return Ok(self.clone());
+        }
+        Self::with_timeout(self.env, request_timeout)
     }
 
     async fn request(
@@ -455,6 +470,7 @@ impl Http {
         request: &ApiRequest<'_>,
         retry: &mut Option<WriteRetry>,
     ) -> Result<Response> {
+        let refreshed_limits = sign_in.discovery_limits();
         match sign_in.credential {
             Credential::Agent(agent) => {
                 self.request_agent(&agent, &sign_in.bases, request, retry)
@@ -470,6 +486,9 @@ impl Http {
                 self.call(&auth, request, retry).await
             }
             Credential::Person(mut person) => {
+                if let Some(limits) = refreshed_limits {
+                    person.limits = limits;
+                }
                 self.request_person(store, &mut person, request, retry)
                     .await
             }
@@ -753,6 +772,7 @@ pub(crate) async fn logout(store: &Store) -> Result<Option<SignedOut>> {
         return Ok(None);
     };
     let wrapped = SignIn::from(sign_in.clone());
+    wrapped.ensure_limits(store).await?;
     let device_name_max_chars = wrapped.limits().device_name_max_chars;
     let result = async {
         let write = WriteKey::begin(store, &wrapped, None).await?;

@@ -2452,3 +2452,59 @@ fn clear_limits_fetched_at(server: &Server) {
     }
     server.save_credentials(&saved);
 }
+
+#[tokio::test]
+async fn unsupported_surface_and_local_usage_do_not_refresh_stale_limits() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let mut saved = proxy.server.credentials();
+    let web = saved["bases"]["web"]
+        .as_str()
+        .unwrap()
+        .trim_end_matches('/')
+        .to_owned();
+    let short_link = format!("{web}/f/abcd");
+    saved["surfaces"] = json!(["web_api"]);
+    saved["commands"] = json!([]);
+    if let Some(map) = saved.as_object_mut() {
+        map.remove("limits_fetched_at");
+    }
+    proxy.server.save_credentials(&saved);
+    let before = proxy.calls.load(Ordering::SeqCst);
+    for command in [
+        vec!["feed", "list", "--space", "team", "--json"],
+        vec!["search", "needle", "--space", "team", "--json"],
+        vec!["pin", "list", "--space", "team", "--json"],
+        vec!["pin", "add", &short_link, "--json"],
+        vec!["file", "search", "needle", "--space", "team", "--json"],
+        vec!["server", "setup-link", "alice", "--json"],
+    ] {
+        let out = proxy.server.run(&command).await;
+        assert_json_error(&out, 7, "server.feature_unsupported");
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before, "{command:?}");
+    }
+
+    saved["surfaces"] = json!(["web_api", "feed", "goals"]);
+    saved["limits_fetched_at"] = json!(0);
+    proxy.server.save_credentials(&saved);
+    for command in [
+        vec!["feed", "list", "--since", "not-a-date", "--json"],
+        vec![
+            "goal",
+            "set",
+            "--space",
+            "team",
+            "--outcome",
+            "Test",
+            "--check",
+            "Ready",
+            "--gate",
+            "Missing person",
+            "--json",
+        ],
+    ] {
+        let out = proxy.server.run(&command).await;
+        assert_json_error(&out, 2, "cli.usage");
+        assert_eq!(proxy.calls.load(Ordering::SeqCst), before, "{command:?}");
+    }
+}

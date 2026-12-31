@@ -1883,6 +1883,7 @@ async fn set_goal_input(
     let mut gates = gates(matches)?;
     bind_people(&space, &mut people, &mut gates, "person").await?;
     let generated_title = options.title.is_none();
+    space.session.sign_in.ensure_limits(store).await?;
     let title_limit = space.session.sign_in.limits().title_max_chars;
     let title = options
         .title

@@ -349,14 +349,13 @@ async fn resolve_short(
             }
             read_with_each(store, sign_ins, (group, surfaces), path).await?
         } else {
-            let mut session = store.session()?;
+            let session = store.session()?;
             if !surfaces
                 .iter()
                 .all(|surface| session.sign_in.lists(surface))
             {
                 return Err(unsupported(&[group.to_owned()]));
             }
-            session.refresh_limits().await?;
             let path = path(&session.sign_in)?;
             let http = Http::for_session(&session)?;
             let link = http.authorized(&session, Method::GET, &path, None).await?;
