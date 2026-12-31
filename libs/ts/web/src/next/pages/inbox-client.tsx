@@ -740,6 +740,7 @@ export function InboxClient({
     ClosedQuestion & { id: string }
   >();
   const answeredHere = useRef(new Set<string>());
+  const refusedRows = useRef(new Set<string>());
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: ClientText;
@@ -983,6 +984,12 @@ export function InboxClient({
   }
   const pinClosedCard = useEffectEvent(pinClosed);
 
+  // A page reread updates the readable spaces; only once, or a deleted record rereads without end.
+  const rereadRefused = useEffectEvent((id: string) => {
+    if (refusedRows.current.has(id)) return;
+    refusedRows.current.add(id);
+    refreshPage();
+  });
   // A closed request's record can't be read, so it closes and the list says why.
   const closeRequest = useEffectEvent((id: string) => {
     evictRecord(id);
@@ -1108,6 +1115,7 @@ export function InboxClient({
               return;
             }
           }
+          if (missing && "row" in selected) rereadRefused(selected.row.id);
           setFocusError({
             source: selected,
             detail: {
