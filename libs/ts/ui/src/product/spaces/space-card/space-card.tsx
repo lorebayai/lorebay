@@ -396,8 +396,7 @@ export function SpaceCard({
                 tone={access.request.agent.tone}
                 letter={
                   access.request.agent.letter ??
-                  personInitials(access.request.agent.name, 1) ??
-                  ""
+                  personInitials(access.request.agent.name, 1)
                 }
               />
               <span>

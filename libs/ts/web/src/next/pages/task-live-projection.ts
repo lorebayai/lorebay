@@ -16,7 +16,6 @@ import type {
   TaskLiveRecord,
   TaskLiveScene,
 } from "../../views/spaces/outlines/task-live-view/model";
-import { initials } from "../../views/people/members/model";
 import {
   age,
   projectTested,

@@ -318,7 +318,7 @@ export function StepUpConfirmationForm({
   onConfirm,
   children,
 }: {
-  className: string;
+  className?: string;
   password?: {
     value: string;
     label?: string;

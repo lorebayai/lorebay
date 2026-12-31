@@ -92,7 +92,9 @@ export function ReasonField({
   const { composition, limitChange } = useScalarLimit(
     value.text,
     maxLength,
-    (text) => change({ ...value, text }),
+    (text) => {
+      change({ ...value, text });
+    },
   );
 
   return (

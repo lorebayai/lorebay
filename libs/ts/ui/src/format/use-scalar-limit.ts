@@ -29,7 +29,7 @@ export function useScalarLimit(
         if (next !== value) commit(next);
       },
     },
-    limitChange(next: string) {
+    limitChange: (next: string) => {
       return limit === undefined || beforeComposition.current !== null
         ? next
         : preserveEdgesWithinLimit(value, next, limit);

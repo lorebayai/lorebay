@@ -370,9 +370,7 @@ function Suggest({
                       view={view}
                       topic="suggestion"
                       label={t("web.tasks.taskPage.askSponsorAboutAgent", {
-                        sponsor:
-                          personFirstName(view.scene.sponsor) ??
-                          view.scene.sponsor,
+                        sponsor: personFirstName(view.scene.sponsor),
                         agent,
                       })}
                     />

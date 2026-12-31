@@ -114,12 +114,10 @@ export const PasswordStep: Story = {
   async play({ canvas, userEvent }) {
     await userEvent.click(canvas.getByRole("button", { name: "Confirm" }));
     const field = canvas.getByLabelText("Password", { exact: true });
-    await expect(canvas.getByText("Enter your password.")).toBeVisible();
+    await expect(field).toHaveAccessibleDescription("Enter your password.");
     await expect(field).toHaveFocus();
     await userEvent.type(field, "春天的研究笔记");
-    await expect(
-      canvas.queryByText("Enter your password."),
-    ).not.toBeInTheDocument();
+    await expect(field).not.toHaveAccessibleDescription("Enter your password.");
   },
 };
 export const PasswordStepPhone: Story = {
