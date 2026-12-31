@@ -7,6 +7,7 @@ use super::{
     Chapter, GoalOutlineChapter, GoalOutlineContent as Content, Objects, Read, Records, from_task,
 };
 use crate::domain::goals::GoalError;
+use crate::domain::goals::periods::StandingClock;
 use crate::domain::person_request_list::project_picks;
 use crate::domain::request_decide::live_database_now;
 use crate::domain::task_outline::changes::{
@@ -14,7 +15,7 @@ use crate::domain::task_outline::changes::{
     request_count_reader, request_id, reset,
 };
 use crate::domain::task_outline::cursor::{Revision, Walk};
-use crate::entity::space_task;
+use crate::entity::{space_goal_period, space_task};
 use crate::events::{Event, TASK_PLANNED};
 use crate::repository::{
     PersonRequestRepository, RESULT_BATCH, TaskBlockerRepository, TaskRepository,
@@ -133,7 +134,7 @@ impl Changes {
                         .map(|key| key.2),
                 );
             }
-            chapter_boundaries(event, chapters, objects, &mut self.boundaries);
+            chapter_boundaries(event, chapters, records, objects, &mut self.boundaries);
             select_events(event, objects, records, &mut self.events)?;
             return Ok(());
         }
@@ -367,7 +368,7 @@ fn goal_event(event: &Event, ids: &mut BTreeSet<Uuid>) -> Result<(), GoalError> 
         | "goal.achieved"
         | "goal.dropped"
         | "goal.reopened" => {}
-        "goal.update_missed" => {}
+        "goal.update_missed" | "goal.period_ended" => {}
         "goal.not_yet"
         | "goal.offered"
         | "goal.offer_declined"
@@ -390,6 +391,7 @@ fn metadata_id(event: &Event, name: &str) -> Option<Uuid> {
 fn chapter_boundaries(
     event: &Event,
     chapters: &[Chapter],
+    records: &Records,
     objects: &Objects,
     boundaries: &mut BTreeSet<i64>,
 ) {
@@ -416,7 +418,11 @@ fn chapter_boundaries(
                 boundaries.extend(
                     chapters
                         .iter()
-                        .filter(|c| c.periods.iter().any(|p| p.number == number))
+                        .filter(|c| {
+                            c.periods.iter().any(|p| {
+                                period_matches(p, number, event, records.standing.as_ref())
+                            })
+                        })
                         .map(|c| c.number),
                 );
             }
@@ -439,6 +445,23 @@ fn chapter_boundaries(
         }
         _ => {}
     }
+}
+
+fn period_matches(
+    period: &space_goal_period::Model,
+    number: i64,
+    event: &Event,
+    standing: Option<&StandingClock>,
+) -> bool {
+    if let Some(clock) = standing
+        && clock
+            .rows
+            .first()
+            .is_some_and(|first| event.occurred_at >= first.starts_at)
+    {
+        return period.number >= clock.first_number && clock.number(period) == number;
+    }
+    period.number == number
 }
 
 fn closing_update_chapter(id: Uuid, chapters: &[Chapter], objects: &Objects) -> Option<i64> {
@@ -493,6 +516,20 @@ fn select_events(
             &["pursuit_ended"],
             [metadata_id(event, "pursuit_id").ok_or_else(|| from_task(reset()))?].into(),
         ),
+        "goal.period_ended" => {
+            let number = event
+                .metadata
+                .get("period")
+                .and_then(serde_json::Value::as_i64)
+                .ok_or_else(|| from_task(reset()))?;
+            let id = records
+                .standing
+                .as_ref()
+                .and_then(|clock| clock.rows.iter().find(|p| clock.number(p) == number))
+                .map(|p| p.id)
+                .ok_or_else(|| from_task(reset()))?;
+            (&["period_ended"], [id].into())
+        }
         "goal.achieved" => (&["achieved"], BTreeSet::new()),
         "goal.dropped" => (&["dropped"], BTreeSet::new()),
         _ => return Ok(()),
