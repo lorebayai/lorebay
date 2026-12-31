@@ -270,7 +270,7 @@ pub(super) async fn confirmed_write(
         PreviewStep::Done(body) => return Ok(body),
         PreviewStep::NeedsConfirm(preview, confirmation) => (preview, confirmation),
     };
-    if prompt.yes {
+    if prompt.yes || !io::stdin().is_terminal() {
         if !matches!(prompt.view.mode, OutputMode::Json) {
             (prompt.view.render)(&preview, prompt.view.mode, prompt.view.agent_verb)?;
         }
