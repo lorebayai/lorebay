@@ -387,7 +387,7 @@ function CheckThis({
     </form>
   );
   return phoneEditor ? (
-    <div ref={editor} className={css.checkEditor}>
+    <div ref={editor} className={css.checkEditor} data-check-editor="">
       {preview ? (
         <EvidencePreview text={preview}>{children}</EvidencePreview>
       ) : (

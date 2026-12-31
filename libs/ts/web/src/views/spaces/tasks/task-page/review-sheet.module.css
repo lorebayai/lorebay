@@ -67,6 +67,10 @@
   gap: var(--space-md);
 }
 
+.panel[data-phone] .scroll:has([data-check-editor]) {
+  overflow: visible;
+}
+
 .choices {
   display: contents;
 }
