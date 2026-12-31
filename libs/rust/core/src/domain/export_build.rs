@@ -2220,7 +2220,67 @@ fn task_markdown(entry: &ExportTask, space_files: &SpaceFiles) -> Result<String>
     for result in results {
         write_task_result(&mut md, result, &space_files.paths)?;
     }
+    if let Some(stepped_in) = &task.stepped_in {
+        write_stepped_in(&mut md, stepped_in)?;
+    }
     Ok(md)
+}
+
+fn write_stepped_in(md: &mut String, stepped_in: &crate::SteppedIn) -> Result<()> {
+    writeln!(md, "{}\n", msg!("export-task-stepped-in"))?;
+    for item in &stepped_in.suggestions {
+        let crate::RequestRead::Full(item) = item else {
+            continue;
+        };
+        let by = item
+            .receipts
+            .iter()
+            .find(|r| r.kind == "addressed")
+            .and_then(|r| r.by.as_ref())
+            .map(|by| by.label.as_str())
+            .unwrap_or_default();
+        writeln!(
+            md,
+            "{}",
+            msg!(
+                "export-task-stepped-in-suggestion",
+                key = item.key.clone(),
+                author = item.author.name.clone(),
+                words = item.words.clone(),
+                by = by
+            )
+        )?;
+        if let Some(agent) = &item.relayed_by {
+            writeln!(
+                md,
+                "{}",
+                msg!("export-task-stepped-in-relay", name = agent.name.clone())
+            )?;
+        }
+    }
+    for item in &stepped_in.answers {
+        let crate::RequestRead::Full(item) = item else {
+            continue;
+        };
+        let outcome = item
+            .resolution
+            .as_ref()
+            .map(|r| r.outcome.as_str())
+            .unwrap_or_default();
+        writeln!(
+            md,
+            "{}",
+            msg!(
+                "export-task-stepped-in-answer",
+                key = item.key.clone().unwrap_or_else(|| item.id.clone()),
+                status = item.status.as_str(),
+                by = item.decided_by.clone().unwrap_or_default(),
+                outcome = outcome
+            )
+        )?;
+    }
+    writeln!(md)?;
+    Ok(())
 }
 
 fn shown_export_person(person: &ExportPerson) -> String {

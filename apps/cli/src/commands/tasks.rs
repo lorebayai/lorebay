@@ -1048,6 +1048,7 @@ fn task_output(body: Value, take_back: Option<Field>) -> Outcome {
         push_standard_field(&body, &mut fields, label, field);
     }
     push_result_fields(&body, &mut fields);
+    push_stepped_in(&body, &mut fields);
     let suggestions = body["suggestions"]
         .as_array()
         .into_iter()
@@ -1065,6 +1066,46 @@ fn task_output(body: Value, take_back: Option<Field>) -> Outcome {
     }
     fields.push(Field::Multiline("Files", task_files(&body["files"])));
     Outcome::new(body, Fields::builder().values(fields).build())
+}
+
+fn push_stepped_in(body: &Value, fields: &mut Vec<Field>) {
+    let stepped_in = &body["stepped_in"];
+    if stepped_in.is_null() {
+        return;
+    }
+    let lines = stepped_in["suggestions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(suggestion_line)
+        .chain(
+            stepped_in["answers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(stepped_in_answer_line),
+        )
+        .collect::<Vec<_>>();
+    fields.push(Field::Multiline(
+        "Where people stepped in",
+        lines.join("\n"),
+    ));
+}
+
+fn stepped_in_answer_line(answer: &Value) -> String {
+    if let Some(say) = answer["say"].as_str() {
+        return say.to_owned();
+    }
+    let outcome = answer["resolution"]["outcome"]
+        .as_str()
+        .map_or_else(String::new, |words| format!(": {words}"));
+    format!(
+        "{} {} by {}{outcome} · {}",
+        display_value(&answer["key"]),
+        display_value(&answer["status"]),
+        display_value(&answer["decided_by"]),
+        display_time(&answer["decided_at"])
+    )
 }
 
 fn push_short_link(body: &Value, fields: &mut Vec<Field>) {

@@ -153,6 +153,7 @@ async fn project_tasks(
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
     let lease = state.settings().core.tasks.claim_lease;
     let tenant = rows.first().map(|row| row.tenant_id).unwrap_or_default();
+    let mut stepped_in = export_stepped_in(handle, state, &rows, db_now).await?;
     let mut links = load_task_links((state, None), tx, (tenant, &ids), (db_now, lease)).await?;
     let entries = rows
         .into_iter()
@@ -163,10 +164,68 @@ async fn project_tasks(
             let mut entry =
                 results.project(row, history, last_call, (&context, &people_map, &agents))?;
             linked.apply(&mut entry.task);
+            if entry.task.result.is_some() {
+                entry.task.stepped_in = stepped_in.remove(&entry.db_id);
+            }
             Ok(entry)
         })
         .collect::<Result<_>>()?;
     Ok((entries, Some(next)))
+}
+
+async fn export_stepped_in(
+    handle: OperationHandle<'_>,
+    state: &LibraryState,
+    tasks: &[task::Model],
+    now: DateTime<Utc>,
+) -> Result<HashMap<Uuid, super::SteppedIn>> {
+    let Some(first) = tasks.first() else {
+        return Ok(HashMap::new());
+    };
+    let ids: Vec<_> = tasks.iter().map(|task| task.id).collect();
+    let mut answers =
+        super::task_stepped_in::task_answers((handle, state), (first.tenant_id, &ids), None, now)
+            .await?;
+    let mut suggestions: HashMap<Uuid, Vec<_>> = HashMap::new();
+    if state
+        .settings()
+        .released
+        .contains(crate::SUGGESTIONS_SURFACE)
+    {
+        let rows = crate::repository::MemberSuggestionRepository::builder()
+            .connection(handle.transaction())
+            .build()
+            .addressed_for_tasks(first.tenant_id, first.space_id, &ids)
+            .await?;
+        let refs: Vec<_> = tasks.iter().collect();
+        for item in
+            super::suggestions::hydrate_suggestions(state, handle.transaction(), (&refs, &[]), rows)
+                .await?
+        {
+            if let Some(task) = item.task_id.as_ref().and_then(|id| {
+                tasks
+                    .iter()
+                    .find(|task| super::encode_task_id(task.random_id) == *id)
+            }) {
+                suggestions
+                    .entry(task.id)
+                    .or_default()
+                    .push(RequestRead::Full(item));
+            }
+        }
+    }
+    Ok(ids
+        .into_iter()
+        .map(|id| {
+            (
+                id,
+                super::SteppedIn {
+                    suggestions: suggestions.remove(&id).unwrap_or_default(),
+                    answers: answers.remove(&id).unwrap_or_default(),
+                },
+            )
+        })
+        .collect())
 }
 
 fn split_people(

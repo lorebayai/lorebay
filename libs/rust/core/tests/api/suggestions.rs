@@ -19,6 +19,7 @@ use lorebay_core::{
     release_goal, resolve_short_link, return_task, revise_plan, set_goal, suggest_goal,
     suggest_task, take_over_task, withdraw_suggestion,
 };
+use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -90,7 +91,7 @@ fn input(words: impl Into<String>) -> SuggestTaskInput {
     clippy::unwrap_used,
     reason = "a refused suggestion fails scenario setup"
 )]
-async fn send(
+pub(super) async fn send(
     state: &LibraryState,
     caller: &Caller,
     task: &CreatedTask,
@@ -1006,6 +1007,31 @@ async fn address_and_decline_suggestion_enforce_receipt_order_and_update_checkpo
         deliver_ordinary_arrivals(&state, &f.agent).await.unwrap();
         assert_decline_and_recipient_checks(f, &state, &task, &cp.checkpoint.id, &s1).await;
         assert_address_by_decision_and_next_clear(f, &state, &task, &s2).await;
+        let answer = finish_with_person_answer(f, &state, &task, &f.agent).await;
+        let read = read_task_by_id(&state, &f.person, task.task_id.expose(), None)
+            .await
+            .unwrap();
+        let value = serde_json::to_value(read.task).unwrap();
+        assert_eq!(value["stepped_in"]["suggestions"][0]["id"], s2.id);
+        assert_eq!(
+            value["stepped_in"]["suggestions"].as_array().unwrap().len(),
+            1
+        );
+        assert_eq!(value["stepped_in"]["answers"][0]["id"], answer);
+        assert_eq!(value["stepped_in"]["answers"].as_array().unwrap().len(), 1);
+        assert_eq!(value["stepped_in"]["answers"][0]["decided_by"], "alice");
+        assert!(
+            value["stepped_in"]["answers"][0]["decided_at"]
+                .as_str()
+                .and_then(ApiTime::parse_utc)
+                .is_some()
+        );
+        assert!(
+            value["stepped_in"]["answers"][0]["resolution"]["outcome"]
+                .as_str()
+                .unwrap()
+                .contains("Use the private route")
+        );
     })
     .await;
 }
@@ -1247,6 +1273,7 @@ async fn concealed_suggestion_stays_unacknowledged_until_personal_session_picks_
             &sent,
         )
         .await;
+        assert_shared_result_concealed(f, &state, &task, (&shared_agent, &personal_agent)).await;
     })
     .await;
 }
@@ -2347,4 +2374,138 @@ async fn run_takeover_answer_race(
     assert_eq!(err.code(), "suggestion.not_recipient");
     let stored = f.read(task).await.suggestions[0].expect_full().clone();
     assert_eq!(stored.receipts.last().unwrap().kind, "picked_up");
+}
+
+async fn ask_result_question(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    agent: &Caller,
+) -> String {
+    state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                agent,
+                SPACE,
+                AskQuestion::builder()
+                    .to(f.person.person_id.clone())
+                    .question("Which private route?")
+                    .task_id(Some(task.task_id.clone()))
+                    .wait(false)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .details
+        .id
+}
+
+pub(super) async fn finish_with_person_answer(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    agent: &Caller,
+) -> String {
+    let answer = ask_result_question(f, state, task, agent).await;
+    state
+        .run_write(async |write| {
+            lorebay_core::answer_request(
+                write,
+                &f.person,
+                SPACE,
+                &answer,
+                lorebay_core::RequestAnswer::builder()
+                    .text(Some("Use the private route".into()))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let withdrawn = ask_result_question(f, state, task, agent).await;
+    state
+        .run_write(async |write| {
+            lorebay_core::withdraw_person_request(
+                write,
+                agent,
+                lorebay_core::PersonRequestTarget::Id(&withdrawn),
+                None,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let result = TaskResultInput::try_new(
+        TaskResultDraft::builder()
+            .headline(Some("Finished with people's input".into()))
+            .build(),
+    )
+    .unwrap();
+    state
+        .run_write(async |write| {
+            finish_task(
+                write,
+                agent,
+                target(task),
+                TaskFinishInput::builder()
+                    .ending(TaskEnding::Done)
+                    .result(Some(result))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    answer
+}
+
+async fn assert_shared_result_concealed(
+    f: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    agents: (&Caller, &Caller),
+) {
+    let (shared, personal) = agents;
+    let sent = send(state, &f.person, task, "Private addressed hint").await;
+    deliver_ordinary_arrivals(state, personal).await.unwrap();
+    let cp = append(state, personal, task, "Applied the hint").await;
+    state
+        .run_write(async |write| {
+            address_suggestion(
+                write,
+                personal,
+                suggestion_target(&sent.id),
+                AddressSuggestionInput::builder()
+                    .by(cp.checkpoint.id)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    finish_with_person_answer(f, state, task, personal).await;
+    let read = read_task_by_id(state, shared, task.task_id.expose(), None)
+        .await
+        .unwrap();
+    let value = serde_json::to_value(read.task).unwrap();
+    assert!(
+        value["stepped_in"]["suggestions"][0]["say"]
+            .as_str()
+            .unwrap()
+            .starts_with("A suggestion has ended")
+    );
+    assert!(value["stepped_in"]["answers"][0]["say"].is_string());
+    let shown = value["stepped_in"].to_string();
+    for private in [
+        "Private addressed hint",
+        "Use the private route",
+        "Which private route?",
+        "alice",
+    ] {
+        assert!(!shown.contains(private), "{shown}");
+    }
 }

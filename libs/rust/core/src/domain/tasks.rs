@@ -416,6 +416,8 @@ pub struct Task {
     pub planner: Option<String>,
     pub planner_agent_id: Option<String>,
     pub result: Option<TaskResult>,
+    #[builder(default = None)]
+    pub stepped_in: Option<super::SteppedIn>,
     pub result_version: i64,
     pub failure: Option<TaskFailure>,
     pub cancel_reason: Option<TaskCancellation>,
@@ -2775,7 +2777,7 @@ async fn read_full_task(
         (now, timers.stalled_after),
     )
     .await?;
-    let suggestions = super::suggestions::suggestions_for_task(state, tx, caller, &task).await?;
+    let suggestions = super::suggestions::suggestions_for_task(state, tx, &task).await?;
     let (task_id, planner_id) = (task.id, task.planner_person_id);
     let filing = (task.space_id, task_id, task.goal_id);
     let (mut task, claim) = named_task(
@@ -2805,7 +2807,7 @@ async fn read_full_task(
     read.offering = task_offering(caller, &read, goal_rows.first(), (claim, now));
     complete_read(
         (state, caller, marks),
-        tx,
+        (handle, task_id, db_now),
         &mut read,
         (holding, (&names, &former)),
     )
@@ -2945,10 +2947,19 @@ type PeopleWithFormer<'a> = (&'a HashMap<String, String>, &'a HashSet<String>);
 
 async fn complete_read(
     (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
-    tx: &DatabaseTransaction,
+    (handle, task_id, db_now): (OperationHandle<'_>, Uuid, chrono::DateTime<chrono::Utc>),
     read: &mut TaskRead,
     (holding, people): (Vec<space_person_request::Model>, PeopleWithFormer<'_>),
 ) -> Result<(), TaskError> {
+    let tx = handle.transaction();
+    super::task_stepped_in::load_stepped_in(
+        (handle, state),
+        caller,
+        (task_id, &mut read.task),
+        &read.suggestions,
+        db_now,
+    )
+    .await?;
     read.waiting_requests = waiting_request_records(holding, people, state.settings())?;
     if let Some(words) = task_request_words((state, tx), caller).await? {
         let slug = &read.space.slug;
@@ -2959,6 +2970,13 @@ async fn complete_read(
         {
             conceal_task_request(request, &words, slug);
         }
+        if let Some(stepped_in) = &mut read.task.stepped_in {
+            for answer in &mut stepped_in.answers {
+                if let RequestRead::Full(full) = answer {
+                    *answer = waiting_notice((&full.id, Some(slug)), &words, full.status);
+                }
+            }
+        }
         read.offer = read.offer.take().and_then(|offer| match offer {
             RequestRead::Full(offer) if !offer.taken => Some(waiting_notice(
                 (&offer.request_id, Some(slug)),
@@ -2968,6 +2986,19 @@ async fn complete_read(
             _ => None,
         });
     }
+    conceal_task_suggestions((state, caller), tx, read).await?;
+    if marks == ToolMarks::Fill {
+        let slots = read_slots(read);
+        add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+    }
+    Ok(())
+}
+
+async fn conceal_task_suggestions(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    read: &mut TaskRead,
+) -> Result<(), TaskError> {
     if !read.suggestions.is_empty()
         && super::suggestions::is_shared_channel(state, tx, caller).await?
     {
@@ -2979,6 +3010,14 @@ async fn complete_read(
             &read.task.key,
         )
         .await?;
+        if let Some(stepped_in) = &mut read.task.stepped_in {
+            for suggestion in &mut stepped_in.suggestions {
+                *suggestion = RequestRead::Waiting {
+                    say: super::agent_waiting::generic_suggestion_notice(&address, false),
+                    address: address.clone(),
+                };
+            }
+        }
         let task_open = matches!(read.task.state, TaskState::Working | TaskState::Waiting);
         for suggestion in &mut read.suggestions {
             let waiting = task_open
@@ -2994,10 +3033,6 @@ async fn complete_read(
                 address: address.clone(),
             };
         }
-    }
-    if marks == ToolMarks::Fill {
-        let slots = read_slots(read);
-        add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
     }
     Ok(())
 }

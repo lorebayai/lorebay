@@ -21,6 +21,11 @@ work-end-claim-lapsed = [qaa] { $agent } recorded nothing for { $count } { $unit
 work-end-stopped = [qaa] stopped by { $name }
 work-end-task-canceled = [qaa] not needed: { $task } was canceled
 work-end-wont-do = [qaa] { $agent } won't do this
-task-sponsor-state-invalid = [qaa] This task is no longer working or failed.
+task-sponsor-state-invalid = [qaa] This task is no longer working or failed, and you have no unpicked suggestion on it.
 
 core-feed-former-member = [qaa] { $name } · former member
+
+export-task-stepped-in = [qaa] ## Where people stepped in
+export-task-stepped-in-suggestion = [qaa] - { $key } from { $author }: { $words } (addressed by { $by })
+export-task-stepped-in-relay = [qaa]   - Relayed by { $name }
+export-task-stepped-in-answer = [qaa] - { $key } { $status } by { $by }: { $outcome }

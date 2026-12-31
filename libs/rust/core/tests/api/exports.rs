@@ -1197,6 +1197,7 @@ async fn space_export_names_who_asked_and_answered_a_question() {
         )));
         check_working_task_export(store, &state, &owner).await;
         check_former_member_export(store, &state, &owner).await;
+        assert_export_stepped_in(store, &owner).await;
     })
     .await;
 }
@@ -3809,4 +3810,103 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
         assert_erased_goal_omitted(&mut zip, &manifest, &erased_goal_req_id);
     })
     .await;
+}
+
+async fn seed_export_stepped_in(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+) -> (CreatedTask, String, String) {
+    let f = &store.fixture;
+    lorebay_core::record_agent_call(state, &f.agent)
+        .await
+        .unwrap();
+    let task = super::helpers::new_task(state, &f.agent, "People guided the result").await;
+    let sent = super::suggestions::send(state, owner, &task, "Use smaller batches").await;
+    let declined = super::suggestions::send(state, owner, &task, "Discard this advice").await;
+    deliver_ordinary_arrivals(state, &f.agent).await.unwrap();
+    let cp = super::helpers::append(state, &f.agent, &task, "Used the advice").await;
+    state
+        .run_write(async |write| {
+            lorebay_core::address_suggestion(
+                write,
+                &f.agent,
+                lorebay_core::SuggestionTarget {
+                    path_space: Some(SPACE),
+                    suggestion_id: &sent.id,
+                },
+                lorebay_core::AddressSuggestionInput::builder()
+                    .by(cp.checkpoint.id)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| {
+            lorebay_core::decline_suggestion(
+                write,
+                &f.agent,
+                lorebay_core::SuggestionTarget {
+                    path_space: Some(SPACE),
+                    suggestion_id: &declined.id,
+                },
+                lorebay_core::DeclineSuggestionInput::builder()
+                    .reason("Keep the data")
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let answer = super::suggestions::finish_with_person_answer(f, state, &task, &f.agent).await;
+    (task, sent.id, answer)
+}
+
+async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
+    let state = fresh_state(
+        store,
+        Gates {
+            surfaces: vec![lorebay_core::SUGGESTIONS_SURFACE],
+            ..Gates::default()
+        },
+    );
+    let (task, sent_id, answer) = seed_export_stepped_in(store, &state, owner).await;
+    let export = build_export(store, &state, owner, ExportScope::Space(SPACE)).await;
+    let content = read_export_content(&state, &store.streams, owner, &export.id.to_string(), None)
+        .await
+        .unwrap();
+    let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+    let data = zip_json(&mut zip, &format!("tasks/{}.json", task.key));
+    assert_eq!(data["task"]["stepped_in"]["suggestions"][0]["id"], sent_id);
+    assert_eq!(
+        data["task"]["stepped_in"]["suggestions"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(data["task"]["stepped_in"]["answers"][0]["id"], answer);
+    assert_eq!(
+        data["task"]["stepped_in"]["answers"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut md = String::new();
+    zip.by_name(&format!("tasks/{}.md", task.key))
+        .unwrap()
+        .read_to_string(&mut md)
+        .unwrap();
+    let section = md.split("## Where people stepped in").nth(1).unwrap();
+    assert!(
+        section.contains("Use smaller batches")
+            && section.contains("alice")
+            && section.contains("checkpoint"),
+        "{md}"
+    );
+    assert!(section.contains("Use the private route"), "{md}");
+    assert!(!section.contains("Discard this advice"), "{md}");
 }

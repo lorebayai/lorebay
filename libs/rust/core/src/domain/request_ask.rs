@@ -284,7 +284,7 @@ pub async fn ask_question(
     .await
 }
 
-/// Opens a non-blocking question for the sponsor of a working or failed task.
+/// Opens a non-blocking question for a task's agent sponsor, including a Waiting task for an unpicked suggestion's author.
 pub async fn ask_task_sponsor(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1499,7 +1499,9 @@ async fn task_sponsor(
     task: &space_task::Model,
     expected: Option<(Uuid, Uuid)>,
 ) -> Result<Uuid, PersonRequestError> {
-    if !matches!(task.state.as_str(), "working" | "failed") {
+    if !matches!(task.state.as_str(), "working" | "failed")
+        && !unpicked_suggestion_author(write, caller, task).await?
+    {
         return Err(TaskAccessError::StateRefused(message!(
             messages,
             "task-sponsor-state-invalid"
@@ -1515,6 +1517,32 @@ async fn task_sponsor(
         );
     }
     sponsor_recipient(write, caller, task.space_id, task.person_id).await
+}
+
+async fn unpicked_suggestion_author(
+    write: &Write<'_>,
+    caller: &Caller,
+    task: &space_task::Model,
+) -> Result<bool, PersonRequestError> {
+    if task.state != "waiting"
+        || !write
+            .state()
+            .settings()
+            .released
+            .contains(crate::SUGGESTIONS_SURFACE)
+    {
+        return Ok(false);
+    }
+    let rows = crate::repository::MemberSuggestionRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .for_task(task.tenant_id, task.space_id, task.id)
+        .await?;
+    Ok(rows.iter().any(|row| {
+        row.author_person_id.to_string() == caller.person_id
+            && row.picked_up_at.is_none()
+            && row.withdrawn_at.is_none()
+    }))
 }
 
 async fn sponsor_recipient(

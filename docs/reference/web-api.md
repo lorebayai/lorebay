@@ -221,7 +221,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/tasks` | `list_tasks` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks` | `create_task` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/outcomes` | `list_task_outcomes` | Bearer | Public | 200, 400, 401, 403, 404, 422, 500, 501, 503 | — |
-| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}` | `get_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}` | `get_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | `stepped_in` beside `result`: addressed suggestions and person-decided answers; shared-channel sign-ins receive generic notices |
 | `PATCH` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}` | `change_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/accept` | `accept_task` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/ask-sponsor` | `ask_sponsor` | Bearer | Public | 201, 400, 401, 403, 404, 409, 413, 415, 422, 500, 503 | — |
@@ -241,7 +241,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/upload` | `upload_file` | Bearer | Public | 201, 400, 401, 402, 403, 404, 408, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}/verified/{item}/verify` | `verify_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/tasks` | `list_namespace_tasks` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
-| `GET` | `/v1/namespaces/{namespace}/tasks/{task}` | `get_namespace_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
+| `GET` | `/v1/namespaces/{namespace}/tasks/{task}` | `get_namespace_task` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | `stepped_in` beside `result`: addressed suggestions and person-decided answers; shared-channel sign-ins receive generic notices |
 
 ## Files and previews
 

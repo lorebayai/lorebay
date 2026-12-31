@@ -2127,7 +2127,7 @@ Usage: `lorebay task address [OPTIONS] --by <ID> <SUGGESTION>`
 
 ### `lorebay task ask-sponsor`
 
-Ask the sponsor of a working or failed task's agent a question
+Ask the sponsor of a task's agent a question
 
 Usage: `lorebay task ask-sponsor [OPTIONS] --words <WORDS> <TASK>`
 

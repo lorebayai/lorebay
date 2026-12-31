@@ -140,6 +140,8 @@ def notes_for(method: str, path: str, operation: dict, prereqs: list[str], in_de
             if isinstance(param, dict) and param.get("in") == "header" and param.get("name") == "Idempotency-Key" and param.get("required"):
                 parts.append("Required `Idempotency-Key`")
                 break
+    if operation.get("operationId") in ("get_task", "get_namespace_task"):
+        parts.append("`stepped_in` beside `result`: addressed suggestions and person-decided answers; shared-channel sign-ins receive generic notices")
     return "; ".join(parts)
 
 
