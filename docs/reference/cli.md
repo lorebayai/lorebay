@@ -534,6 +534,20 @@ Usage: `lorebay goal accept [OPTIONS] <GOAL>`
 | `--request <REQUEST>` | No |  |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay goal ack`
+
+Acknowledge a block and promise a future answer time
+
+Usage: `lorebay goal ack [OPTIONS] --by <BY> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--request <REQUEST>` | No |  |
+| `--by <BY>` | Yes | Future RFC 3339 answer time |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
 ### `lorebay goal address`
 
 Mark a picked-up goal suggestion addressed by a plan revision ID or D-`<n>` round decision
@@ -1555,6 +1569,19 @@ Usage: `lorebay request accept [OPTIONS] <REQUEST>`
 | --- | --- | --- |
 | `<REQUEST>` | Yes |  |
 | `--space <SPACE>` | No | Space containing the request |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
+### `lorebay request ack`
+
+Acknowledge a Blocked goal request and promise an answer time
+
+Usage: `lorebay request ack [OPTIONS] --by <BY> <REQUEST>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<REQUEST>` | Yes |  |
+| `--space <SPACE>` | No |  |
+| `--by <BY>` | Yes | Future RFC 3339 answer time |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
 ### `lorebay request answer`
