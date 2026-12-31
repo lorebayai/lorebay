@@ -722,12 +722,16 @@ export const FirstSpaceForANewAccount: Story = {
     await userEvent.click(
       within(confirmation).getByRole("button", { name: "Keep the space" }),
     );
-    const guidanceHref =
-      routePath("knowledge", { namespace, space }) + "?view=rules";
-    const guidance = (
-      await canvas.findAllByRole("link", { name: "Knowledge" })
-    ).find((candidate) => candidate.getAttribute("href") === guidanceHref);
-    await expect(guidance).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Settings" }),
+    );
+    const settingsMain = within(canvas.getByRole("main"));
+    await expect(
+      await settingsMain.findByRole("link", { name: "Knowledge" }),
+    ).toHaveAttribute(
+      "href",
+      routePath("knowledge", { namespace, space }) + "?view=rules",
+    );
   },
 };
 
