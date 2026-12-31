@@ -1258,7 +1258,8 @@ export function InboxClient({
       if (
         prevItem &&
         "row" in prevItem &&
-        prevItem.row.kind === "question" &&
+        (prevItem.row.kind === "question" ||
+          prevItem.row.kind === "proposal") &&
         prevItem.row.state === "open"
       ) {
         const prevId = prevItem.row.id;
@@ -1350,7 +1351,7 @@ export function InboxClient({
     (focusedRelayed?.item.not_me?.operation === "not_me_request"
       ? focusedRelayed.item.not_me.request.id
       : undefined);
-  const canReadSpace = (space: { id: string; slug: string } | null) =>
+  const canReadSpace = (space: { id: string } | null) =>
     space === null ||
     (permissions.has("read_content") &&
       (!spacesComplete || frame.spaces.some(({ id }) => id === space.id)));
@@ -2286,7 +2287,10 @@ export function InboxClient({
       if (result.kind !== "write") return;
       if (
         intent.operation === "answer_request" ||
-        intent.operation === "decline_request"
+        intent.operation === "decline_request" ||
+        intent.operation === "approve_knowledge" ||
+        intent.operation === "decline_knowledge" ||
+        intent.operation === "dismiss_knowledge"
       ) {
         answeredHere.current.add(subject.id);
         setClosedCard((before) =>
@@ -3369,6 +3373,7 @@ export function InboxClient({
       readError={readError && showText(t, readError)}
       receipt={shownReceipt}
       closed={closedCard}
+      canReadSpace={canReadSpace}
       onCloseClosed={(id) => {
         setClosedCard((before) => (before?.id === id ? undefined : before));
         select((before) => (before?.position.id === id ? undefined : before));

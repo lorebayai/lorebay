@@ -7,11 +7,15 @@ export async function readToEnd(view: {
   ) => Promise<HTMLElement>;
 }) {
   const label = await view.findByText("End of the text", { exact: true });
-  requiredFixture(
+  const marker = requiredFixture(
     label.closest('[role="note"]'),
     "End of the text",
-  ).scrollIntoView({
-    block: "center",
-    behavior: "instant",
-  });
+  );
+  marker.scrollIntoView({ block: "center", behavior: "instant" });
+  const giveUp = performance.now() + 2000;
+  while (
+    marker.getAttribute("data-read-state") !== "read" &&
+    performance.now() < giveUp
+  )
+    await new Promise((frame) => requestAnimationFrame(frame));
 }

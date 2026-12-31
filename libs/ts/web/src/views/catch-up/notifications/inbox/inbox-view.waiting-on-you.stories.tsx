@@ -7,6 +7,7 @@ import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
+import { readToEnd } from "../../../../sample/story-read-first";
 import { everySurface } from "../../../../sample/frame";
 import { claimedChecks } from "../../../../sample/goal-words";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
@@ -807,8 +808,9 @@ export const FoldedRequestAnswer: Story = {
 export const ConfirmResearchGoal: Story = {
   ...scenario("goal-achieved", false, "Confirm the Research goal from Inbox"),
   play: async ({ canvas, userEvent }) => {
+    await readToEnd(canvas);
     await userEvent.click(
-      await canvas.findByRole("button", { name: /Confirm/i }),
+      await canvas.findByRole("button", { name: "Confirm" }),
     );
     await expect(
       await canvas.findByText(
