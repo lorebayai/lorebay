@@ -7,7 +7,36 @@
   min-inline-size: 0;
 }
 
-.stream,
+.stream {
+  --fade-before: 0px;
+  --fade-before-edge: 0px;
+  --fade-after: 0px;
+  --fade-after-edge: 0px;
+
+  display: grid;
+  gap: var(--comment-thread-padding);
+}
+
+.stream:is([data-fade-before], [data-fade-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--fade-before-edge),
+    var(--color-on-surface) var(--fade-before),
+    var(--color-on-surface) calc(100% - var(--fade-after)),
+    transparent calc(100% - var(--fade-after-edge))
+  );
+}
+
+.stream[data-fade-before] {
+  --fade-before: var(--space-lg);
+  --fade-before-edge: var(--space-2xs);
+}
+
+.stream[data-fade-after] {
+  --fade-after: var(--space-xl);
+  --fade-after-edge: var(--space-xs);
+}
+
 .list,
 .replies {
   display: grid;
@@ -27,13 +56,27 @@
 
 .comment {
   display: grid;
-  grid-template-columns: var(--avatar-sm-size) minmax(0, 1fr);
+  grid-template-columns: var(--avatar-size) minmax(0, 1fr);
   gap: 10px;
+  border-radius: var(--radius-md);
+  padding: var(--space-2xs);
+  margin-inline: calc(-1 * var(--space-2xs));
+  transition: background-color var(--duration-button-hover)
+    var(--easing-button-hover);
+}
+
+.comment[data-selectable] {
+  cursor: pointer;
+}
+
+.comment[data-selected] {
+  --avatar-background-color: var(--color-surface-raised);
+
+  background: var(--color-primary-subtle);
 }
 
 .comment:focus-visible,
 .stream:focus-visible,
-.actions button:focus-visible,
 .earlier:focus-visible,
 .disclosureTrigger:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
@@ -128,16 +171,6 @@
   font: var(--type-body-sm);
 }
 
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--space-2xs);
-  margin-block-start: var(--space-3xs);
-  margin-inline-start: -6px;
-}
-
-.actions button,
 .earlier,
 .disclosureTrigger {
   border: 0;
@@ -147,23 +180,14 @@
   touch-action: manipulation;
 }
 
-.actions button,
 .disclosureTrigger {
   transition:
     transform var(--duration-button-press) var(--easing-out),
     background-color var(--duration-button-hover) var(--easing-button-hover);
 }
 
-.actions button:active,
 .disclosureTrigger:active {
   transform: scale(var(--scale-button-press));
-}
-
-.actions button {
-  min-block-size: var(--space-control-sm);
-  border-radius: var(--radius-sm);
-  padding: 0 6px;
-  font: var(--type-label-sm);
 }
 
 .earlierRow {
@@ -382,7 +406,10 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .actions button:hover,
+  .comment[data-selectable]:not([data-selected]):hover {
+    background: var(--color-surface-hover);
+  }
+
   .disclosureTrigger:hover {
     background: var(--color-surface-hover);
     color: var(--color-on-surface);
@@ -395,14 +422,9 @@
 }
 
 @media (pointer: coarse) {
-  .actions button,
   .earlier,
   .disclosureTrigger {
     min-block-size: var(--space-target-touch);
-  }
-
-  .actions button {
-    padding-inline: var(--space-xs);
   }
 }
 
@@ -412,13 +434,12 @@
     animation-duration: var(--duration-fast);
   }
 
-  .actions button,
+  .comment,
   .disclosureTrigger,
   .chevron[data-size] {
     transition: none;
   }
 
-  .actions button:active,
   .disclosureTrigger:active {
     transform: none;
   }
@@ -430,13 +451,12 @@
     animation-duration: var(--duration-fast);
   }
 
-  .actions button,
+  .comment,
   .disclosureTrigger,
   .chevron[data-size] {
     transition: none;
   }
 
-  .actions button:active,
   .disclosureTrigger:active {
     transform: none;
   }
@@ -491,15 +511,30 @@
 
 .meta {
   display: flex;
-  align-items: start;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-2xs);
 }
 
-.more {
+.more.more {
+  position: relative;
   flex: none;
+  inline-size: var(--space-control-sm);
+  block-size: var(--space-control-sm);
   margin-block: calc(-1 * var(--space-2xs));
   margin-inline-end: calc(-1 * var(--space-2xs));
+}
+
+@media (pointer: coarse) {
+  .more.more::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+  }
 }
 
 .ownerActions.ownerActions {
@@ -519,15 +554,6 @@
   font: var(--type-mono-md);
   font-weight: 500;
   overflow-wrap: anywhere;
-}
-
-.thread[data-variant="phone"] .actions {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.thread[data-variant="phone"] .actions button {
-  min-block-size: var(--space-2xl);
 }
 
 .thread[data-variant="phone"][data-record-thread]:has(

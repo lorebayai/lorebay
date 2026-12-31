@@ -44,6 +44,9 @@ impl TryFrom<&VerifiedCaller> for FreshCaller {
         let caller = caller.person()?;
         let account_id = stored_id(&caller.account_id).ok_or_else(AuthProblem::unauthorized)?;
         let sign_in = match &caller.sign_in {
+            PersonSignIn::Token(token) => {
+                return Err(lorebay_core::CallerError::Refused(token.control()).into());
+            }
             PersonSignIn::Cli(id) => {
                 FreshSignIn::Cli(stored_id(id).ok_or_else(AuthProblem::unauthorized)?)
             }

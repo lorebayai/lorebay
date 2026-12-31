@@ -18,17 +18,16 @@ Delete confirmation
 
 Comments gives the count of a Knowledge proposal's comments and replies. It
 stands below the change being decided, or under the rationale for a batch on
-desktop. On desktop it opens the entry's Comments form in the Review pane in
-place of the reading, and Close comments returns to the reading and to
-Comments. On a phone it opens a bottom
-sheet whose thread scrolls above the review actions. The review actions
-stay pinned at the foot, Approve the one filled button, so Post comment
-is secondary. A Viewer reads the thread, and the foot says Viewers can
-read this proposal. A failed send keeps the draft, as does closing and
-reopening the form. Opening a change, the end of a batch or a Rule's
-step-up confirmation closes Comments and shows it. An Edit or Decline
-form sits in the foot beside the thread and keeps what was typed as
-Comments opens and closes.
+desktop. On desktop, entry, file and proposal comments open in a 400 px
+overlay panel over the page without shifting the reading or review layout;
+its opaque raised surface covers proposal buttons beneath the composer. Close
+comments (`×`) returns to the trigger. On a phone it opens a bottom sheet with
+a handle, showing the last two threads plus `See N older`, 44 px `⋯` menus,
+and the review actions pinned at the foot (`Approve` is the one filled button,
+so `Post comment` is secondary). A Viewer reads the thread, and the foot says
+Viewers can read this proposal. A failed send keeps the draft, as does closing
+and reopening the panel. Opening a change, the end of a batch or a Rule's
+step-up confirmation closes Comments and shows it.
 
 Stories in Storybook
 

@@ -1,5 +1,7 @@
 # The refusals lorebay-core words for goals.
 
+goal-token-source = { $token } ({ $person }'s token)
+
 core-access-role-not-allowed-goal-answer = Only { $owner } can answer it.
 core-access-role-not-allowed-goal-confirm = { $goal } isn't confirmed. Only { $owner } can confirm it.
 core-access-role-not-allowed-goal-edit-owner = { $goal } is not changed. Only { $owner } can edit { $goal }.
@@ -86,7 +88,10 @@ goal-check-changed-finding = { $kind ->
    *[other] { $check } changed since you read it. At version { $version } it reads: '{ $wording }'. Read it, then record a pass or a fail again.
 }
 goal-check-changed-preview = { $goal }'s checks changed since you read them. Read them, then confirm again.
-goal-confirm-claimed-many = Only { $count } agents report { $keys } { $pass ->
+goal-confirm-claimed-many = Only { $count } { $kind ->
+    [sources] sources
+   *[agents] agents
+} report { $keys } { $pass ->
     [one] passes
    *[other] pass
 }

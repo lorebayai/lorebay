@@ -56,12 +56,17 @@ pub struct Config {
     /// Whether apps can connect with a client metadata document, which the server reads over HTTPS.
     #[builder(default = true)]
     pub client_metadata_documents: bool,
+    /// Personal token name length in bytes, 1 to 64; 64 by default.
+    #[builder(default = None)]
+    pub token_name_length: Option<i64>,
 }
 
 /// Auth's checked numbers, each unset one at its default.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub struct Settings {
+    /// Maximum personal token name length in bytes.
+    pub token_name_length: usize,
     pub accounts_batch: u64,
     pub previous_email_clean_up_batch: u64,
     pub device_code_tries: usize,
@@ -210,7 +215,14 @@ impl Config {
             group.refuse("hash_key", "64 lowercase hexadecimal characters");
         }
         self.check_issuers(group);
-        Settings::default()
+        let mut settings = Settings::default();
+        group.counts([(
+            "token_name_length",
+            self.token_name_length,
+            &mut settings.token_name_length,
+            TOKEN_NAME_LENGTH_RANGE,
+        )]);
+        settings
     }
 
     fn check_issuers(&self, group: &mut Group<'_>) {
@@ -241,6 +253,7 @@ impl Config {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            token_name_length: 64,
             accounts_batch: 100,
             previous_email_clean_up_batch: DEFAULT_PREVIOUS_EMAIL_CLEAN_UP_BATCH,
             device_code_tries: 5,
@@ -358,6 +371,8 @@ impl Default for Config {
 }
 
 const DEFAULT_IPV6_GROUP: u8 = 64;
+// The database's personal_token_name_check caps stored names at 64 characters.
+const TOKEN_NAME_LENGTH_RANGE: RangeInclusive<usize> = 1..=64;
 const DEFAULT_ACCOUNT_CHANGES_AT_ONCE: usize = 8;
 const ACCOUNT_CHANGES_AT_ONCE_RANGE: RangeInclusive<usize> = 1..=64;
 const MIN_CHANGE_CLAIM: Duration = Duration::from_secs(30);

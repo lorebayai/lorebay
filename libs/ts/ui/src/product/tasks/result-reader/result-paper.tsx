@@ -135,7 +135,7 @@ function TableFrame({
       ref={frame}
       className={css.tableScroll}
       tabIndex={0}
-      role="region"
+      role="group"
       aria-label={label ?? t("ui.tasks.resultPaper.tableScroll")}
     >
       {children}

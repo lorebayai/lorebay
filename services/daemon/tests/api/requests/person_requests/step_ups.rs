@@ -1,3 +1,4 @@
+use crate::accounts::personal_tokens;
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
@@ -26,6 +27,7 @@ enum RuleMode {
     Off,
     SingleAction,
     StepUp,
+    TokenStepUp,
 }
 
 struct RuleTeam {
@@ -43,6 +45,7 @@ impl RuleTeam {
                 RuleMode::Off => config["release"]["step_up"] = json!(false),
                 RuleMode::SingleAction => config["sign_in"]["fresh_for"] = json!("0s"),
                 RuleMode::StepUp => {}
+                RuleMode::TokenStepUp => config["sign_in"]["fresh_for"] = json!("15m"),
             },
         )
         .await;
@@ -1493,6 +1496,76 @@ async fn goal_change_wait_keeps_its_key_for_the_stepped_up_approval() {
     team.server.stop().await;
 }
 
+#[tokio::test]
+async fn token_claimant_keeps_bobs_name_when_sam_steps_up_and_confirms() {
+    let team = RuleTeam::start(RuleMode::TokenStepUp).await;
+    let created = bobs_personal_token(&team).await;
+    let token = json!({"access_token":created["secret"]});
+    let path = format!("{}/goals", namespace_space_path("team"));
+    let goal = body(request(&team.server, &team.sam, Method::POST, &path,
+        json!({"title":"Release","outcome":"Release works","due":"2099-12-31","checks":[{"wording":"It works"}]})).await, StatusCode::CREATED).await;
+    let goal_path = format!("{path}/{}", goal["id"].as_str().unwrap());
+    body(request(&team.server, &token, Method::POST, &format!("{goal_path}/checks/C-1/findings"),
+        json!({"verdict":"pass","evidence":"https://ci.example.com/runs/1","wording_version":1})).await, StatusCode::CREATED).await;
+    let goal = list_page(&team.server, &team.sam, &goal_path, &[]).await;
+    let req = read(
+        &team.server,
+        &team.sam,
+        goal["waiting"][0]["request"]["id"].as_str().unwrap(),
+    )
+    .await;
+    let response = request(
+        &team.server,
+        &team.sam,
+        Method::POST,
+        &confirm_goal_path(&req),
+        json!({"request":req["id"]}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::ACCEPTED);
+    let waiting: Value = response.json().await.unwrap();
+    assert!(
+        waiting.to_string().contains(
+            "Only release-bot (bob's token) says C-1 passes, so confirming G-1 steps up."
+        ),
+        "{waiting}"
+    );
+    assert!(req.to_string().contains("release-bot (bob's token)"));
+    assert_ne!(
+        list_page(&team.server, &team.sam, &goal_path, &[]).await["state"],
+        "achieved"
+    );
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    confirm_claimed_goal(&team, &web, &req).await;
+    let goal = list_page(&team.server, &team.sam, &goal_path, &[]).await;
+    assert_eq!(goal["state"], "achieved");
+    let check = &goal["checks"][0];
+    assert!(
+        check
+            .to_string()
+            .contains("release-bot (bob's token)'s evidence"),
+        "{check}"
+    );
+    let owner_finding = check["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["independent"] == true && f["source"]["token"].is_null())
+        .unwrap();
+    assert_eq!(owner_finding["evidence"]["by"]["id"], created["id"]);
+    team.server.stop().await;
+}
+
+async fn bobs_personal_token(team: &RuleTeam) -> Value {
+    let browser = create_password_session_for(&team.server, "bob", DEVICE_A).await;
+    personal_tokens::token(
+        &team.server,
+        &browser,
+        json!({"name":"release-bot","can":"read-write"}),
+    )
+    .await
+}
+
 async fn refuse_goal_step_up_shapes(server: &Server, web: &Value, step: &Value) {
     for (field, value) in [
         ("hash", json!("abc")),
@@ -1515,4 +1588,59 @@ async fn refuse_goal_step_up_shapes(server: &Server, web: &Value, step: &Value) 
         "goal.version_changed",
     )
     .await;
+}
+
+fn confirm_goal_path(req: &Value) -> String {
+    format!(
+        "{}/goals/{}/confirm",
+        namespace_space_path("team"),
+        req["target"]["id"].as_str().unwrap()
+    )
+}
+
+async fn confirm_claimed_goal(team: &RuleTeam, web: &Value, req: &Value) {
+    let path = confirm_goal_path(req);
+    let response = web_post_with(
+        &team.server,
+        web,
+        &path,
+        ("127.0.0.1", None, None),
+        json!({"request":req["id"]}),
+    )
+    .await;
+    let preview = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    body(
+        post_step_up(
+            &team.server,
+            web,
+            "127.0.0.1",
+            None,
+            goal_step_up_body(req, Some(TEST_PASSWORD)),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let input = json!({"request":req["id"],"revision":preview["preview"][0]["revision"],"passes":["C-1"],"confirm":true});
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let answer = body(
+            web_post_with(
+                &team.server,
+                web,
+                &path,
+                ("127.0.0.1", Some(&key), None),
+                input.clone(),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(answer["state"], "achieved");
+    }
 }

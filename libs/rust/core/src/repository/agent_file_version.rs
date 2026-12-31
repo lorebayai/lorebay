@@ -972,6 +972,28 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn scrub_erased_many(
+        &self,
+        (tenant, ids): (Uuid, &[Uuid]),
+        (at, tombstone_code): (DateTime<FixedOffset>, &str),
+        removed_by: Option<Uuid>,
+    ) -> Result<(), DbErr> {
+        let ids = unique_uuids(ids);
+        FileTextRepository(self.connection)
+            .delete(tenant, &ids)
+            .await?;
+        let row = erased_values(Default::default(), at, tombstone_code.into(), removed_by);
+        for ids in ids.chunks(RESULT_BATCH) {
+            Entity::update_many()
+                .set(row.clone())
+                .filter(Column::TenantId.eq(tenant))
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn scrub_deleted(
         &self,
         (tenant, ids): (Uuid, &[Uuid]),
@@ -1170,6 +1192,7 @@ fn erased_values(
     row.tombstone_code = sea_orm::Set(Some(tombstone_code));
     row.removed_by = sea_orm::Set(removed_by);
     row.attach_call = sea_orm::Set(None);
+    row.chosen_name = sea_orm::Set(None);
     row.agent_id = sea_orm::Set(None);
     row.person_id = sea_orm::Set(None);
     row.person_sign_in_id = sea_orm::Set(None);
