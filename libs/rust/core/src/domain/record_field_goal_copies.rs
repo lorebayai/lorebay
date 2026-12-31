@@ -1,0 +1,1012 @@
+use anyhow::Result;
+use sea_orm::sea_query::Expr;
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect, Set,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::goals::{
+    AchievementValues, Draft, draft_at, drop_line, is_standing_setter, named_lines,
+};
+use super::operator_record::OperatorRecord;
+use super::record_field_catalogue::{DraftTarget, FieldRows, FieldTable, JsonTarget};
+use super::record_field_copies::rewrite_record_names;
+use super::record_field_goal_catalogue::rewrite_json_target;
+use crate::entity::{
+    agent_arrival, event, indexed_change, space_goal as goal, space_goal_finding as finding,
+    space_goal_period as period, space_goal_proposal_version as proposal_version,
+    space_goal_pursuit as pursuit, space_person_request as request,
+};
+use crate::repository::{
+    GoalCheckRepository, GoalProposalVersionRepository, GoalTermsRepository, SearchNameRepository,
+    folded_request_text,
+};
+
+pub(super) async fn collect_goal_extra_rows(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    field: &str,
+) -> Result<Vec<FieldRows>> {
+    let parts: Vec<_> = field.split('.').collect();
+    match (record.kind.as_str(), parts.as_slice()) {
+        ("goal", ["drop_reason"]) => collect_drop_reason_versions(tx, record).await,
+        (
+            "goal",
+            [
+                "checks",
+                n,
+                "findings",
+                m,
+                f @ ("evidence_note" | "evidence_link"),
+            ],
+        ) => collect_finding_evidence_requests(tx, record, n, m, f).await,
+        _ => Ok(Vec::new()),
+    }
+}
+
+async fn collect_drop_reason_versions(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+) -> Result<Vec<FieldRows>> {
+    let Some(goal_row) = goal::Entity::find_by_id(record.db_id)
+        .filter(goal::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(old_reason) = goal_row.drop_reason.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let change_reqs: Vec<Uuid> = request::Entity::find()
+        .select_only()
+        .column(request::Column::Id)
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::GoalId.eq(record.db_id))
+        .filter(request::Column::Kind.eq("goal_change"))
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if change_reqs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let versions = GoalProposalVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .for_requests(record.tenant_id, &change_reqs)
+        .await?;
+    let keys: Vec<_> = versions
+        .into_iter()
+        .filter(|v| v.drop_reason.as_deref() == Some(old_reason))
+        .map(|v| super::record_field_catalogue::RowKey::ProposalVersion {
+            request_id: v.request_id,
+            version: v.version,
+        })
+        .collect();
+    if keys.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
+        FieldRows::builder()
+            .table(FieldTable::GoalProposalVersion)
+            .column(super::record_field_catalogue::FieldColumn::DropReason)
+            .keys(keys)
+            .build(),
+    ])
+}
+
+async fn collect_finding_evidence_requests(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    check_num: &str,
+    finding_num: &str,
+    field: &str,
+) -> Result<Vec<FieldRows>> {
+    let check_n: i64 = check_num.parse()?;
+    let finding_n: i64 = finding_num.parse()?;
+    let Some(check) = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(record.db_id)
+        .await?
+        .into_iter()
+        .find(|c| c.number == check_n)
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(finding_row) = finding::Entity::find()
+        .filter(finding::Column::TenantId.eq(record.tenant_id))
+        .filter(finding::Column::CheckId.eq(check.id))
+        .filter(finding::Column::Number.eq(finding_n))
+        .one(tx)
+        .await?
+    else {
+        return Ok(Vec::new());
+    };
+    let old = if field == "evidence_link" {
+        finding_row.evidence_link.as_deref()
+    } else {
+        finding_row.evidence_note.as_deref()
+    };
+    let Some(old_text) = old.filter(|s| !s.is_empty()) else {
+        return Ok(Vec::new());
+    };
+    let line_index = if field == "evidence_link" {
+        0
+    } else {
+        usize::from(finding_row.evidence_link.is_some())
+    };
+    let check_key = format!("C-{check_n}");
+    let matched = matching_achievement_requests(
+        tx,
+        record,
+        &check_key,
+        line_index,
+        &old_text.split_whitespace().collect::<Vec<_>>().join(" "),
+    )
+    .await?;
+    if matched.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![
+        FieldRows::builder()
+            .table(FieldTable::Request)
+            .column(super::record_field_catalogue::FieldColumn::Values)
+            .ids(matched)
+            .target(Some(JsonTarget::AchievementEvidence {
+                check_key,
+                line_index,
+            }))
+            .build(),
+    ])
+}
+
+async fn matching_achievement_requests(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    check_key: &str,
+    line_index: usize,
+    normalized_old: &str,
+) -> Result<Vec<Uuid>> {
+    let requests = request::Entity::find()
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::GoalId.eq(record.db_id))
+        .filter(request::Column::Kind.eq("achievement"))
+        .all(tx)
+        .await?;
+    Ok(requests
+        .into_iter()
+        .filter(|req| {
+            AchievementValues::read(req)
+                .ok()
+                .and_then(|values| {
+                    values
+                        .checks
+                        .into_iter()
+                        .find(|c| c.key == check_key)
+                        .and_then(|c| c.evidence.get(line_index).cloned())
+                })
+                .is_some_and(|line| evidence_line_matches(&line, normalized_old))
+        })
+        .map(|req| req.id)
+        .collect())
+}
+
+fn evidence_line_matches(line: &str, normalized_old: &str) -> bool {
+    let head = line
+        .split_once(" · attached by ")
+        .map_or(line, |(head, _)| head);
+    head == normalized_old
+}
+
+pub(super) fn rewrite_achievement_evidence(
+    value: Value,
+    check_key: &str,
+    line_index: usize,
+    text: &str,
+) -> Result<Option<Value>> {
+    if let Ok(mut values) = serde_json::from_value::<AchievementValues>(value.clone()) {
+        let Some(item) = values.checks.iter_mut().find(|c| c.key == check_key) else {
+            return Ok(None);
+        };
+        if !rewrite_evidence_line(&mut item.evidence, line_index, text) {
+            return Ok(None);
+        }
+        return Ok(Some(serde_json::to_value(values)?));
+    }
+    let mut checks: Vec<crate::AchievementCheck> = serde_json::from_value(value)?;
+    let Some(item) = checks.iter_mut().find(|c| c.key == check_key) else {
+        return Ok(None);
+    };
+    if !rewrite_evidence_line(&mut item.evidence, line_index, text) {
+        return Ok(None);
+    }
+    Ok(Some(serde_json::to_value(checks)?))
+}
+
+fn rewrite_evidence_line(evidence: &mut [String], line_index: usize, text: &str) -> bool {
+    let Some(line) = evidence.get_mut(line_index) else {
+        return false;
+    };
+    *line = match line.split_once(" · attached by ") {
+        Some((_, suffix)) => format!("{text} · attached by {suffix}"),
+        None => text.to_owned(),
+    };
+    true
+}
+
+pub(super) async fn apply_goal_family_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    field: &str,
+    rows: &[FieldRows],
+    text: &str,
+) -> Result<()> {
+    let parts: Vec<_> = field.split('.').collect();
+    match (record.kind.as_str(), parts.as_slice()) {
+        ("goal", _) => apply_goal_record_copies(tx, record, &parts, rows, text).await,
+        ("round", ["headline"]) => {
+            rewrite_event_headline(
+                tx,
+                record.tenant_id,
+                "round.added",
+                ("round_id", record.db_id),
+                text,
+            )
+            .await?;
+            Ok(())
+        }
+        ("update", ["headline"]) => apply_update_headline_copies(tx, record, text).await,
+        ("request", ["versions", _, rest @ ..]) => {
+            apply_proposal_version_copies(tx, record, rest, rows, text).await
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn apply_goal_record_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    parts: &[&str],
+    rows: &[FieldRows],
+    text: &str,
+) -> Result<()> {
+    match parts {
+        ["title"] => apply_goal_title_copies(tx, record, text).await,
+        ["not_yet_reason"] => apply_goal_not_yet_copies(tx, record, text).await,
+        ["drop_reason"] => apply_goal_drop_reason_copies(tx, record, rows, text).await,
+        ["outcome"] | ["constraints"] | ["budget", "words"] | ["gates", _, "wording"] => {
+            apply_goal_terms_field_copies(tx, record, rows, text).await
+        }
+        [
+            "checks",
+            n,
+            f @ ("wording" | "evidence_needed" | "target_name"),
+        ] => apply_goal_check_copies(tx, record, parse_i64(n)?, f, text).await,
+        [
+            "checks",
+            n,
+            "findings",
+            m,
+            f @ ("evidence_note" | "evidence_link"),
+        ] => {
+            apply_goal_finding_confirmation_copy(
+                tx,
+                record,
+                (parse_i64(n)?, parse_i64(m)?),
+                *f == "evidence_link",
+                text,
+            )
+            .await
+        }
+        _ => Ok(()),
+    }
+}
+
+async fn apply_update_headline_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    text: &str,
+) -> Result<()> {
+    let event_ids = rewrite_event_headline(
+        tx,
+        record.tenant_id,
+        "goal_update.added",
+        ("update_id", record.db_id),
+        text,
+    )
+    .await?;
+    rewrite_indexed_change_headline(tx, record.tenant_id, record.outermost_id, &event_ids, text)
+        .await?;
+    Ok(())
+}
+
+fn parse_i64(raw: &str) -> Result<i64> {
+    Ok(raw.parse()?)
+}
+
+async fn apply_goal_title_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    text: &str,
+) -> Result<()> {
+    let all_terms = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goals(record.tenant_id, &[record.db_id])
+        .await?;
+    for term in all_terms {
+        let mut active = term.into_active_model();
+        active.title = Set(text.to_owned());
+        active.update(tx).await?;
+    }
+    if let Some(goal_row) = goal::Entity::find_by_id(record.db_id)
+        .filter(goal::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+    {
+        SearchNameRepository(tx).rename(&goal_row).await?;
+        rewrite_record_names(tx, record.tenant_id, record.db_id, text).await?;
+    }
+    let requests = request::Entity::find()
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::GoalId.eq(record.db_id))
+        .filter(request::Column::Kind.is_in(["ownership", "goal_proposal", "goal_change"]))
+        .all(tx)
+        .await?;
+    let req_ids: Vec<Uuid> = requests.iter().map(|r| r.id).collect();
+    rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &DraftTarget::Title, text)
+        .await?;
+    for mut req in requests {
+        match req.kind.as_str() {
+            "ownership" => {
+                req.prompt = Some(text.to_owned());
+            }
+            "goal_proposal" => {
+                req.prompt = Some(format!("Proposed goal: {text}"));
+                rewrite_proposal_lines_prefix(&mut req, "Title: ", text);
+            }
+            "goal_change" => {
+                req.prompt = Some(format!("Proposed change: {text}"));
+                rebuild_goal_change_values(tx, &mut req).await?;
+            }
+            _ => continue,
+        }
+        save_request_with_folded(tx, req).await?;
+    }
+    Ok(())
+}
+
+async fn apply_goal_not_yet_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    text: &str,
+) -> Result<()> {
+    let pursuit_ids: Vec<Uuid> = pursuit::Entity::find()
+        .select_only()
+        .column(pursuit::Column::Id)
+        .filter(pursuit::Column::TenantId.eq(record.tenant_id))
+        .filter(pursuit::Column::GoalId.eq(record.db_id))
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if pursuit_ids.is_empty() {
+        return Ok(());
+    }
+    agent_arrival::Entity::update_many()
+        .col_expr(agent_arrival::Column::NotYetReason, Expr::value(text))
+        .filter(agent_arrival::Column::TenantId.eq(record.tenant_id))
+        .filter(agent_arrival::Column::Kind.eq("goal_not_yet"))
+        .filter(agent_arrival::Column::SourceId.is_in(pursuit_ids))
+        .filter(agent_arrival::Column::NotYetReason.is_not_null())
+        .exec(tx)
+        .await?;
+    Ok(())
+}
+
+async fn apply_goal_drop_reason_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    rows: &[FieldRows],
+    text: &str,
+) -> Result<()> {
+    period::Entity::update_many()
+        .col_expr(period::Column::FinishReason, Expr::value(text))
+        .filter(period::Column::TenantId.eq(record.tenant_id))
+        .filter(period::Column::GoalId.eq(record.db_id))
+        .filter(period::Column::FinishReason.is_not_null())
+        .exec(tx)
+        .await?;
+    let mut matched_req_ids = Vec::new();
+    for field_rows in rows {
+        if matches!(field_rows.table, FieldTable::GoalProposalVersion) {
+            for key in &field_rows.keys {
+                if let super::record_field_catalogue::RowKey::ProposalVersion {
+                    request_id, ..
+                } = key
+                {
+                    matched_req_ids.push(*request_id);
+                }
+            }
+        }
+    }
+    matched_req_ids.sort_unstable();
+    matched_req_ids.dedup();
+    if matched_req_ids.is_empty() {
+        return Ok(());
+    }
+    let requests = request::Entity::find()
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::Id.is_in(matched_req_ids))
+        .all(tx)
+        .await?;
+    for mut req in requests {
+        if let Some(val) = req.values.as_mut()
+            && let Some(obj) = val.as_object_mut()
+            && obj.get("drop_reason").is_some_and(Value::is_string)
+        {
+            obj.insert("drop_reason".into(), json!(text));
+        }
+        rebuild_goal_change_values(tx, &mut req).await?;
+        save_request_with_folded(tx, req).await?;
+    }
+    Ok(())
+}
+
+async fn apply_goal_terms_field_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    rows: &[FieldRows],
+    text: &str,
+) -> Result<()> {
+    let Some(first) = rows.first() else {
+        return Ok(());
+    };
+    let draft_target = match (&first.column, &first.target) {
+        (super::record_field_catalogue::FieldColumn::Outcome, _) => DraftTarget::Outcome,
+        (super::record_field_catalogue::FieldColumn::Constraints, _) => DraftTarget::Constraints,
+        (super::record_field_catalogue::FieldColumn::BudgetWords, _) => DraftTarget::BudgetWords,
+        (
+            super::record_field_catalogue::FieldColumn::Gates,
+            Some(JsonTarget::GateById(gate_id)),
+        ) => DraftTarget::GateById(gate_id.clone()),
+        _ => return Ok(()),
+    };
+    let gate_index = match &draft_target {
+        DraftTarget::GateById(gate_id) => current_gate_index(tx, record, gate_id).await?,
+        _ => None,
+    };
+    let requests = request::Entity::find()
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::GoalId.eq(record.db_id))
+        .filter(request::Column::Kind.is_in(["goal_proposal", "goal_change"]))
+        .all(tx)
+        .await?;
+    let req_ids: Vec<Uuid> = requests.iter().map(|r| r.id).collect();
+    rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &draft_target, text)
+        .await?;
+    for mut req in requests {
+        match req.kind.as_str() {
+            "goal_proposal" => match &draft_target {
+                DraftTarget::Outcome => rewrite_proposal_lines_prefix(&mut req, "Outcome: ", text),
+                DraftTarget::Constraints => {
+                    rewrite_proposal_lines_prefix(&mut req, "Constraints: ", text)
+                }
+                DraftTarget::BudgetWords => {
+                    rewrite_proposal_lines_prefix(&mut req, "Budget words: ", text)
+                }
+                DraftTarget::GateById(_) => {
+                    if let Some(idx) = gate_index {
+                        rewrite_proposal_gate_line(&mut req, idx, text);
+                    }
+                }
+                _ => {}
+            },
+            "goal_change" => rebuild_goal_change_values(tx, &mut req).await?,
+            _ => continue,
+        }
+        save_request_with_folded(tx, req).await?;
+    }
+    Ok(())
+}
+
+async fn current_gate_index(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    gate_id: &str,
+) -> Result<Option<usize>> {
+    let Some(goal_row) = goal::Entity::find_by_id(record.db_id)
+        .filter(goal::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let Some(terms_row) = GoalTermsRepository::builder()
+        .connection(tx)
+        .build()
+        .at_version(goal_row.id, goal_row.terms_version)
+        .await?
+    else {
+        return Ok(None);
+    };
+    Ok(terms_row
+        .gates
+        .as_array()
+        .and_then(|gates| gates.iter().position(|g| g["id"].as_str() == Some(gate_id))))
+}
+
+async fn apply_goal_check_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    check_num: i64,
+    field: &str,
+    text: &str,
+) -> Result<()> {
+    let Some(check_row) = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(record.db_id)
+        .await?
+        .into_iter()
+        .find(|c| c.number == check_num)
+    else {
+        return Ok(());
+    };
+    let draft_target = match field {
+        "wording" => DraftTarget::CheckWording(check_row.id),
+        "evidence_needed" => DraftTarget::CheckEvidenceNeeded(check_row.id),
+        _ => DraftTarget::CheckTargetName(check_row.id),
+    };
+    let check_key = format!("C-{check_num}");
+    if field == "wording" {
+        rewrite_achievement_wordings(tx, record, &check_key, text).await?;
+    }
+    let requests = request::Entity::find()
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::GoalId.eq(record.db_id))
+        .filter(request::Column::Kind.is_in(["goal_proposal", "goal_change"]))
+        .all(tx)
+        .await?;
+    let req_ids: Vec<Uuid> = requests.iter().map(|r| r.id).collect();
+    rewrite_proposal_drafts_for_requests(tx, record.tenant_id, &req_ids, &draft_target, text)
+        .await?;
+    for mut req in requests {
+        if req.kind == "goal_proposal" {
+            match field {
+                "wording" => {
+                    rewrite_proposal_lines_prefix(&mut req, &format!("{check_key}: "), text)
+                }
+                "evidence_needed" => {
+                    rewrite_proposal_lines_prefix(
+                        &mut req,
+                        &format!("{check_key} evidence: "),
+                        text,
+                    );
+                }
+                _ => rewrite_proposal_check_target_line(&mut req, &check_key, text),
+            }
+        } else {
+            rebuild_goal_change_values(tx, &mut req).await?;
+        }
+        save_request_with_folded(tx, req).await?;
+    }
+    Ok(())
+}
+
+async fn rewrite_achievement_wordings(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    check_key: &str,
+    text: &str,
+) -> Result<()> {
+    let replacement = super::record_field_goal_catalogue::goal_text_replacement(text);
+    let replacement_text: super::goals::GoalText = serde_json::from_value(replacement)?;
+    if let Some(goal_row) = goal::Entity::find_by_id(record.db_id)
+        .filter(goal::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+        && let Some(raw_checks) = goal_row.confirmation_checks.clone()
+        && let Ok(mut checks) = serde_json::from_value::<Vec<crate::AchievementCheck>>(raw_checks)
+    {
+        let mut changed = false;
+        for item in &mut checks {
+            if item.key == check_key {
+                item.wording = replacement_text.clone();
+                changed = true;
+            }
+        }
+        if changed {
+            let mut active = goal_row.into_active_model();
+            active.confirmation_checks = Set(Some(serde_json::to_value(checks)?));
+            active.update(tx).await?;
+        }
+    }
+    let requests = request::Entity::find()
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .filter(request::Column::GoalId.eq(record.db_id))
+        .filter(request::Column::Kind.eq("achievement"))
+        .all(tx)
+        .await?;
+    for mut req in requests {
+        if let Ok(mut values) = AchievementValues::read(&req) {
+            let mut changed = false;
+            for item in &mut values.checks {
+                if item.key == check_key {
+                    item.wording = replacement_text.clone();
+                    changed = true;
+                }
+            }
+            if changed {
+                req.values = Some(serde_json::to_value(values)?);
+                save_request_with_folded(tx, req).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn apply_goal_finding_confirmation_copy(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    (check_num, finding_num): (i64, i64),
+    is_link: bool,
+    text: &str,
+) -> Result<()> {
+    let Some(goal_row) = goal::Entity::find_by_id(record.db_id)
+        .filter(goal::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    let Some(check_row) = GoalCheckRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(goal_row.id)
+        .await?
+        .into_iter()
+        .find(|c| c.number == check_num)
+    else {
+        return Ok(());
+    };
+    let Some(finding_row) = finding::Entity::find()
+        .filter(finding::Column::TenantId.eq(record.tenant_id))
+        .filter(finding::Column::CheckId.eq(check_row.id))
+        .filter(finding::Column::Number.eq(finding_num))
+        .one(tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    if !is_standing_setter(tx, &goal_row, &finding_row).await? {
+        return Ok(());
+    }
+    let Some(raw_checks) = goal_row.confirmation_checks.clone() else {
+        return Ok(());
+    };
+    let line_index = if is_link {
+        0
+    } else {
+        usize::from(finding_row.evidence_link.is_some())
+    };
+    let check_key = format!("C-{check_num}");
+    let Some(next) = rewrite_achievement_evidence(raw_checks, &check_key, line_index, text)? else {
+        return Ok(());
+    };
+    let mut active = goal_row.into_active_model();
+    active.confirmation_checks = Set(Some(next));
+    active.update(tx).await?;
+    Ok(())
+}
+
+async fn apply_proposal_version_copies(
+    tx: &DatabaseTransaction,
+    record: &OperatorRecord,
+    rest: &[&str],
+    rows: &[FieldRows],
+    text: &str,
+) -> Result<()> {
+    let Some(mut req) = request::Entity::find_by_id(record.db_id)
+        .filter(request::Column::TenantId.eq(record.tenant_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    match (req.kind.as_str(), rest) {
+        ("goal_change", ["rationale"]) => {
+            if let Some(val) = req.values.as_mut()
+                && let Some(obj) = val.as_object_mut()
+                && obj.get("rationale").is_some_and(Value::is_string)
+            {
+                obj.insert("rationale".into(), json!(text));
+            }
+            save_request_with_folded(tx, req).await?;
+        }
+        ("goal_change", ["drop_reason"]) => {
+            if let Some(val) = req.values.as_mut()
+                && let Some(obj) = val.as_object_mut()
+                && obj.get("drop_reason").is_some_and(Value::is_string)
+            {
+                obj.insert("drop_reason".into(), json!(text));
+            }
+            rebuild_goal_change_values(tx, &mut req).await?;
+            save_request_with_folded(tx, req).await?;
+        }
+        ("goal_change", ["draft", ..]) => {
+            rebuild_goal_change_values(tx, &mut req).await?;
+            save_request_with_folded(tx, req).await?;
+        }
+        ("goal_proposal", ["draft", goal_field @ ..]) => {
+            update_goal_proposal_lines_for_draft(tx, &mut req, goal_field, rows, text).await?;
+            save_request_with_folded(tx, req).await?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn update_goal_proposal_lines_for_draft(
+    tx: &DatabaseTransaction,
+    req: &mut request::Model,
+    goal_field: &[&str],
+    rows: &[FieldRows],
+    text: &str,
+) -> Result<()> {
+    match goal_field {
+        ["title"] => rewrite_proposal_lines_prefix(req, "Title: ", text),
+        ["outcome"] => rewrite_proposal_lines_prefix(req, "Outcome: ", text),
+        ["constraints"] => rewrite_proposal_lines_prefix(req, "Constraints: ", text),
+        ["budget", "words"] => rewrite_proposal_lines_prefix(req, "Budget words: ", text),
+        ["gates", _, "wording"] => {
+            let Some(JsonTarget::ProposalDraft(DraftTarget::GateById(gate_id))) =
+                rows.first().and_then(|r| r.target.as_ref())
+            else {
+                return Ok(());
+            };
+            let latest = proposal_version::Entity::find()
+                .filter(proposal_version::Column::TenantId.eq(req.tenant_id))
+                .filter(proposal_version::Column::RequestId.eq(req.id))
+                .order_by_desc(proposal_version::Column::Version)
+                .one(tx)
+                .await?;
+            if let Some(latest) = latest
+                && let Some(raw) = latest.draft
+                && let Ok(draft) = serde_json::from_value::<Draft>(raw)
+                && let Some(idx) = draft.terms.gates.as_array().and_then(|g| {
+                    g.iter()
+                        .position(|item| item["id"].as_str() == Some(gate_id))
+                })
+            {
+                rewrite_proposal_gate_line(req, idx, text);
+            }
+        }
+        ["checks", n, f] => {
+            let key = format!("C-{n}");
+            match *f {
+                "wording" => rewrite_proposal_lines_prefix(req, &format!("{key}: "), text),
+                "evidence_needed" => {
+                    rewrite_proposal_lines_prefix(req, &format!("{key} evidence: "), text);
+                }
+                "target_name" => rewrite_proposal_check_target_line(req, &key, text),
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+async fn rewrite_proposal_drafts_for_requests(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    request_ids: &[Uuid],
+    target: &DraftTarget,
+    text: &str,
+) -> Result<()> {
+    if request_ids.is_empty() {
+        return Ok(());
+    }
+    let versions = GoalProposalVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .for_requests(tenant, request_ids)
+        .await?;
+    for version in versions {
+        let Some(raw) = version.draft.clone() else {
+            continue;
+        };
+        let Some(next) =
+            rewrite_json_target(raw, &JsonTarget::ProposalDraft(target.clone()), text)?
+        else {
+            continue;
+        };
+        let mut active = version.into_active_model();
+        active.draft = Set(Some(next));
+        active.update(tx).await?;
+    }
+    Ok(())
+}
+
+fn rewrite_proposal_lines_prefix(req: &mut request::Model, prefix: &str, text: &str) {
+    let Some(lines) = req
+        .values
+        .as_mut()
+        .and_then(|v| v.get_mut("lines"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for line in lines {
+        if let Some(s) = line.as_str()
+            && s.starts_with(prefix)
+        {
+            *line = json!(format!("{prefix}{text}"));
+        }
+    }
+}
+
+fn rewrite_proposal_gate_line(req: &mut request::Model, gate_index: usize, text: &str) {
+    let Some(lines) = req
+        .values
+        .as_mut()
+        .and_then(|v| v.get_mut("lines"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    let mut seen = 0usize;
+    for line in lines {
+        if let Some(s) = line.as_str()
+            && s.starts_with("Ask ")
+            && let Some((head, _)) = s.split_once(": ")
+        {
+            if seen == gate_index {
+                *line = json!(format!("{head}: {text}"));
+                break;
+            }
+            seen += 1;
+        }
+    }
+}
+
+fn rewrite_proposal_check_target_line(req: &mut request::Model, check_key: &str, text: &str) {
+    let prefix = format!("{check_key} target: ");
+    let Some(lines) = req
+        .values
+        .as_mut()
+        .and_then(|v| v.get_mut("lines"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    for line in lines {
+        if let Some(s) = line.as_str()
+            && let Some(rest) = s.strip_prefix(&prefix)
+            && let Some((_, tail)) = rest.split_once(": ")
+        {
+            *line = json!(format!("{prefix}{text}: {tail}"));
+        }
+    }
+}
+
+async fn rebuild_goal_change_values(
+    tx: &DatabaseTransaction,
+    req: &mut request::Model,
+) -> Result<()> {
+    let Some(goal_id) = req.goal_id else {
+        return Ok(());
+    };
+    let Some(goal_row) = goal::Entity::find_by_id(goal_id)
+        .filter(goal::Column::TenantId.eq(req.tenant_id))
+        .one(tx)
+        .await?
+    else {
+        return Ok(());
+    };
+    let latest = proposal_version::Entity::find()
+        .filter(proposal_version::Column::TenantId.eq(req.tenant_id))
+        .filter(proposal_version::Column::RequestId.eq(req.id))
+        .order_by_desc(proposal_version::Column::Version)
+        .one(tx)
+        .await?;
+    let Some(latest) = latest else {
+        return Ok(());
+    };
+    let Some(obj) = req.values.as_mut().and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    let base_version = obj
+        .get("base_version")
+        .and_then(Value::as_i64)
+        .unwrap_or(latest.base_terms_version);
+    let lines = if let Some(reason) = latest.drop_reason.as_deref() {
+        vec![drop_line(&goal_row, reason)]
+    } else if let Some(raw_draft) = latest.draft {
+        let proposed: Draft = serde_json::from_value(raw_draft)?;
+        let base = draft_at(tx, &goal_row, base_version).await?;
+        named_lines(tx, &req.tenant_id.to_string(), &base, &proposed).await?
+    } else {
+        return Ok(());
+    };
+    obj.insert("lines".into(), json!(lines));
+    obj.insert("rationale".into(), json!(latest.rationale));
+    obj.insert("drop_reason".into(), json!(latest.drop_reason));
+    Ok(())
+}
+
+async fn save_request_with_folded(tx: &DatabaseTransaction, req: request::Model) -> Result<()> {
+    let prompt = req.prompt.clone();
+    let values = req.values.clone();
+    let mut active = req.into_active_model();
+    active.prompt = Set(prompt);
+    active.values = Set(values);
+    active.text_folded = Set(folded_request_text(&active));
+    active.update(tx).await?;
+    Ok(())
+}
+
+async fn rewrite_event_headline(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    kind: &str,
+    (id_key, target_id): (&str, Uuid),
+    text: &str,
+) -> Result<Vec<Uuid>> {
+    let rows = event::Entity::find()
+        .filter(event::Column::TenantId.eq(tenant))
+        .filter(event::Column::Kind.eq(kind))
+        .all(tx)
+        .await?;
+    let mut matched = Vec::new();
+    let target_str = target_id.to_string();
+    for row in rows {
+        if row.metadata.get(id_key).and_then(Value::as_str) != Some(target_str.as_str()) {
+            continue;
+        }
+        matched.push(row.id);
+        let mut metadata = row.metadata.clone();
+        if let Some(obj) = metadata.as_object_mut()
+            && obj.get("headline").is_some_and(Value::is_string)
+        {
+            obj.insert("headline".into(), json!(text));
+            let mut active = row.into_active_model();
+            active.metadata = Set(metadata);
+            active.update(tx).await?;
+        }
+    }
+    Ok(matched)
+}
+
+async fn rewrite_indexed_change_headline(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    goal_id: Uuid,
+    event_ids: &[Uuid],
+    text: &str,
+) -> Result<()> {
+    if event_ids.is_empty() {
+        return Ok(());
+    }
+    let rows = indexed_change::Entity::find()
+        .filter(indexed_change::Column::RecordId.eq(goal_id))
+        .filter(indexed_change::Column::TenantId.eq(tenant))
+        .filter(indexed_change::Column::ChangeId.is_in(event_ids.iter().copied()))
+        .all(tx)
+        .await?;
+    for row in rows {
+        let mut values = row.values.clone();
+        if let Some(obj) = values.as_object_mut()
+            && obj.get("headline").is_some_and(Value::is_string)
+        {
+            obj.insert("headline".into(), json!(text));
+            let mut active = row.into_active_model();
+            active.values = Set(values);
+            active.update(tx).await?;
+        }
+    }
+    Ok(())
+}

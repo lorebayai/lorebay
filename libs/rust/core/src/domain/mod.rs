@@ -729,4 +729,6 @@ pub use operator_record::*;
 mod record_field_catalogue;
 mod record_field_copies;
 mod record_field_erasure;
+mod record_field_goal_catalogue;
+mod record_field_goal_copies;
 pub use record_field_erasure::*;

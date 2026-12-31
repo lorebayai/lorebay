@@ -45,11 +45,13 @@ async fn checkpoint_headline_copies(
     if task.latest_checkpoint_at != Some(checkpoint.created_at) {
         return Ok(Vec::new());
     }
-    Ok(vec![FieldRows {
-        table: FieldTable::Task,
-        column: FieldColumn::LatestCheckpointHeadline,
-        ids: vec![task.id],
-    }])
+    Ok(vec![
+        FieldRows::builder()
+            .table(FieldTable::Task)
+            .column(FieldColumn::LatestCheckpointHeadline)
+            .ids(vec![task.id])
+            .build(),
+    ])
 }
 
 async fn result_headline_copies(
@@ -124,11 +126,13 @@ async fn result_headline_task_copy(
                 .await?
         }
     };
-    Ok((!ids.is_empty()).then_some(FieldRows {
-        table: FieldTable::Task,
-        column: FieldColumn::ResultHeadline,
-        ids,
-    }))
+    Ok((!ids.is_empty()).then_some(
+        FieldRows::builder()
+            .table(FieldTable::Task)
+            .column(FieldColumn::ResultHeadline)
+            .ids(ids)
+            .build(),
+    ))
 }
 
 async fn result_headline_request_copy(
@@ -146,11 +150,13 @@ async fn result_headline_request_copy(
         .into_tuple()
         .all(tx)
         .await?;
-    Ok((!ids.is_empty()).then_some(FieldRows {
-        table: FieldTable::Request,
-        column: FieldColumn::Prompt,
-        ids,
-    }))
+    Ok((!ids.is_empty()).then_some(
+        FieldRows::builder()
+            .table(FieldTable::Request)
+            .column(FieldColumn::Prompt)
+            .ids(ids)
+            .build(),
+    ))
 }
 
 pub(super) async fn rewrite_names(
@@ -166,11 +172,20 @@ pub(super) async fn rewrite_names(
     {
         SearchNameRepository(tx).rename(&task_row).await?;
     }
+    rewrite_record_names(tx, tenant, task, text).await
+}
+
+pub(super) async fn rewrite_record_names(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    record_id: Uuid,
+    text: &str,
+) -> Result<()> {
     let events = scope::Entity::find()
         .select_only()
         .column(scope::Column::EventId)
         .filter(scope::Column::ScopeKind.eq("record"))
-        .filter(scope::Column::ScopeId.eq(task))
+        .filter(scope::Column::ScopeId.eq(record_id))
         .into_query();
     // Each event keeps a different map of names; retain all unrelated entries.
     // Seek by PK `event_id` rather than `tenant_id` to avoid a tenant-wide scan.
@@ -183,7 +198,7 @@ pub(super) async fn rewrite_names(
             continue;
         }
         let mut names = row.names.clone();
-        if let Some(value) = names.get_mut(task.to_string()) {
+        if let Some(value) = names.get_mut(record_id.to_string()) {
             *value = json!(text);
             let mut active = row.into_active_model();
             active.names = Set(names);

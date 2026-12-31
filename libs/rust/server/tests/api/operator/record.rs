@@ -37,6 +37,15 @@ const OLD: [&str; 4] = [
     "Privateheadline",
     "Privatechoice",
 ];
+const OLD_GOAL: [&str; 7] = [
+    "Privategoaltitle",
+    "Privategoaloutcome",
+    "Privatecheckwording",
+    "Privateroundheadline",
+    "Privateverifiedtext",
+    "Privateoptionlabel",
+    "Privateupdateheadline",
+];
 
 struct Test {
     fixture: Fixture,
@@ -203,6 +212,58 @@ async fn operator_erase_task_field_leaves_reads_search_and_exports() -> Result<(
     );
     assert_deleted_task_audit(&t, &id, &before).await?;
     t.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn operator_erase_goal_round_update_and_request_fields() -> Result<()> {
+    Box::pin(run_goal_erase_test()).await
+}
+
+async fn run_goal_erase_test() -> Result<()> {
+    let t = Box::pin(Test::new(&["alice", "bob"], None)).await?;
+    let seeded = Box::pin(seed_goal_fields(&t)).await?;
+    let export = Box::pin(start_export(&t)).await?;
+    Box::pin(t.api(
+        ("POST", "/v1/namespaces/team/spaces/team/archive"),
+        json!({"confirm":true}),
+        200,
+    ))
+    .await;
+    let refused = Box::pin(run_cmd(
+        t.cfg.clone(),
+        command(&seeded.change_req_id, "prompt", None)?,
+    ))
+    .await
+    .unwrap_err();
+    assert!(
+        format!("{refused:#}").contains("cannot erase")
+            || format!("{refused:#}").contains("prompt"),
+        "{refused:#}"
+    );
+    let erasures = [
+        (&seeded.goal_id, "outcome", &seeded.goal_id),
+        (&seeded.goal_link, "title", &seeded.goal_id),
+        (&seeded.goal_id, "checks.1.wording", &seeded.goal_id),
+        (&seeded.round_id, "headline", &seeded.round_id),
+        (&seeded.update_id, "headline", &seeded.update_id),
+        (&seeded.update_id, "verified.1.text", &seeded.update_id),
+        (
+            &seeded.question_req_id,
+            "options.1.label",
+            &seeded.question_req_id,
+        ),
+    ];
+    for (target, field, confirm) in erasures {
+        Box::pin(t.cli(target, field, Some(confirm)))
+            .await
+            .with_context(|| format!("erase {field} on {target}"))?;
+    }
+    Box::pin(assert_goal_erase_reads(&t, &seeded)).await?;
+    Box::pin(assert_export_refused(&t, &export)).await;
+    let fresh = Box::pin(start_export(&t)).await?;
+    Box::pin(assert_goal_export_content(&t, &fresh, &seeded.goal_id)).await?;
+    Box::pin(t.close()).await;
     Ok(())
 }
 
@@ -739,6 +800,328 @@ async fn assert_export_content(t: &Test, export: &str, task: &str) -> Result<()>
     }
     assert!(text.contains(task) && text.contains("Erased by the server's operator"));
     for old in OLD {
+        assert!(!text.contains(old), "{text}");
+    }
+    Ok(())
+}
+
+struct SeededGoal {
+    goal_id: String,
+    goal_link: String,
+    round_id: String,
+    update_id: String,
+    change_req_id: String,
+    achievement_req_id: String,
+    question_req_id: String,
+}
+
+async fn seed_goal_fields(t: &Test) -> Result<SeededGoal> {
+    let (agent, space) = agent_in_space((t.public, t.internal), &t.alice, "Team").await?;
+    let (goal_id, goal_link, check_id) = create_seed_goal(t).await?;
+    let task = tool(
+        t.public,
+        &agent,
+        "start_task",
+        json!({"space_id": space, "goal_id": goal_id, "title": "Goal task"}),
+    )
+    .await?;
+    let task_id = task["task_id"].as_str().context("task id")?.to_owned();
+    let (round_id, update_id) = Box::pin(seed_goal_work(
+        t,
+        &agent,
+        (&space, &goal_id),
+        (&check_id, &task_id),
+    ))
+    .await?;
+    let (change_req_id, achievement_req_id, question_req_id) = goal_request_ids(t).await?;
+    wait_until("update feed card", || async {
+        let feed = t
+            .api(
+                ("GET", "/v1/namespaces/team/feed?space=team"),
+                Value::Null,
+                200,
+            )
+            .await;
+        Ok(serde_json::to_string(&feed)?
+            .contains(OLD_GOAL[6])
+            .then_some(()))
+    })
+    .await?;
+    Ok(SeededGoal {
+        goal_id,
+        goal_link,
+        round_id,
+        update_id,
+        change_req_id,
+        achievement_req_id,
+        question_req_id,
+    })
+}
+
+async fn create_seed_goal(t: &Test) -> Result<(String, String, String)> {
+    let goal = t
+        .api(
+            ("POST", "/v1/namespaces/team/spaces/team/goals"),
+            json!({
+                "title": OLD_GOAL[0],
+                "outcome": OLD_GOAL[1],
+                "checks": [{"wording": OLD_GOAL[2]}],
+                "due": "2099-12-31",
+            }),
+            201,
+        )
+        .await;
+    let goal_id = goal["id"].as_str().context("goal id")?.to_owned();
+    let goal_link = goal["short_link"]
+        .as_str()
+        .context("goal short_link")?
+        .to_owned();
+    let check_id = goal["terms"]["checks"][0]["id"]
+        .as_str()
+        .context("check id")?
+        .to_owned();
+    t.api(
+        (
+            "PATCH",
+            &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}"),
+        ),
+        json!({"version": 1, "outcome": OLD_GOAL[1]}),
+        200,
+    )
+    .await;
+    Ok((goal_id, goal_link, check_id))
+}
+
+async fn seed_goal_work(
+    t: &Test,
+    agent: &str,
+    (space, goal_id): (&str, &str),
+    (check_id, task_id): (&str, &str),
+) -> Result<(String, String)> {
+    tool(t.public, agent, "pursue_goal", json!({"goal_id": goal_id})).await?;
+    tool(
+        t.public,
+        agent,
+        "add_finding",
+        json!({"goal_id": goal_id, "check_id": check_id, "verdict": "pass", "evidence": "https://ci.example.com/runs/1"}),
+    )
+    .await?;
+    tool(
+        t.public,
+        agent,
+        "propose_goal_change",
+        json!({"goal_id": goal_id, "version": 2, "title": "Updated focus", "rationale": "Sharpen goal"}),
+    )
+    .await?;
+    let round = tool(
+        t.public,
+        agent,
+        "add_round",
+        json!({"goal_id": goal_id, "headline": OLD_GOAL[3]}),
+    )
+    .await?;
+    let update = tool(
+        t.public,
+        agent,
+        "add_goal_update",
+        json!({
+            "goal_id": goal_id,
+            "headline": OLD_GOAL[6],
+            "health": "on_track",
+            "verified": [{"check": check_id, "text": OLD_GOAL[4]}],
+        }),
+    )
+    .await?;
+    tool(
+        t.public,
+        agent,
+        "ask_question",
+        json!({
+            "space_id": space,
+            "task_id": task_id,
+            "question": "Which option?",
+            "options": [{"label": OLD_GOAL[5]}, {"label": "Fallback option"}],
+        }),
+    )
+    .await?;
+    Ok((
+        round["id"].as_str().context("round id")?.to_owned(),
+        update["id"].as_str().context("update id")?.to_owned(),
+    ))
+}
+
+async fn goal_request_ids(t: &Test) -> Result<(String, String, String)> {
+    let list = t
+        .api(
+            ("GET", "/v1/namespaces/team/spaces/team/requests"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let items = list["items"].as_array().context("request items")?;
+    let find_req = |kind: &str| {
+        items
+            .iter()
+            .find(|r| r["kind"] == kind)
+            .and_then(|r| r["id"].as_str())
+            .map(ToOwned::to_owned)
+    };
+    Ok((
+        find_req("proposal").context("goal_change request")?,
+        find_req("achievement").context("achievement request")?,
+        find_req("question").context("question request")?,
+    ))
+}
+
+async fn assert_goal_erase_reads(t: &Test, seeded: &SeededGoal) -> Result<()> {
+    Box::pin(assert_goal_terms_reads(t, &seeded.goal_id)).await?;
+    for path in [
+        format!(
+            "/v1/namespaces/team/spaces/team/goals/{}/outline",
+            seeded.goal_id
+        ),
+        format!(
+            "/v1/namespaces/team/spaces/team/goals/{}/history",
+            seeded.goal_id
+        ),
+    ] {
+        let body = t.api(("GET", &path), Value::Null, 200).await;
+        let text = serde_json::to_string(&body)?;
+        assert!(
+            text.contains("Erased by the server's operator")
+                && !text.contains(OLD_GOAL[3])
+                && !text.contains(OLD_GOAL[6]),
+            "{path}: {text}"
+        );
+    }
+    let outline = t
+        .api(
+            (
+                "GET",
+                &format!(
+                    "/v1/namespaces/team/spaces/team/goals/{}/outline?text=true&chapter=1",
+                    seeded.goal_id
+                ),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    let outline_text = outline["text"].as_str().context("outline text")?;
+    assert!(
+        outline_text.contains("Erased by the server's operator")
+            && !outline_text.contains(OLD_GOAL[3])
+            && !outline_text.contains(OLD_GOAL[4])
+            && !outline_text.contains(OLD_GOAL[6]),
+        "{outline_text}"
+    );
+    let feed = t
+        .api(
+            ("GET", "/v1/namespaces/team/feed?space=team"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let feed_text = serde_json::to_string(&feed)?;
+    assert!(
+        feed_text.contains("Erased by the server's operator") && !feed_text.contains(OLD_GOAL[6]),
+        "{feed_text}"
+    );
+    Box::pin(assert_goal_request_reads(t, seeded)).await
+}
+
+async fn assert_goal_terms_reads(t: &Test, goal_id: &str) -> Result<()> {
+    for suffix in ["", "?v=1"] {
+        let goal = t
+            .api(
+                (
+                    "GET",
+                    &format!("/v1/namespaces/team/spaces/team/goals/{goal_id}{suffix}"),
+                ),
+                Value::Null,
+                200,
+            )
+            .await;
+        let text = serde_json::to_string(&goal)?;
+        assert!(
+            text.contains("Erased by the server's operator")
+                && goal["terms"]["outcome"]["parts"][0]["inferred"]
+                    .as_str()
+                    .is_some_and(|s| s.starts_with("Erased by the server's operator")),
+            "goal{suffix}: {text}"
+        );
+        for old in [OLD_GOAL[0], OLD_GOAL[1], OLD_GOAL[2]] {
+            assert!(!text.contains(old), "goal{suffix} still has {old}: {text}");
+        }
+    }
+    Ok(())
+}
+
+async fn assert_goal_request_reads(t: &Test, seeded: &SeededGoal) -> Result<()> {
+    let checks = [
+        (&seeded.change_req_id, OLD_GOAL[0], "goal_change"),
+        (&seeded.achievement_req_id, OLD_GOAL[2], "achievement"),
+        (&seeded.question_req_id, OLD_GOAL[5], "question"),
+    ];
+    for (req_id, old, kind) in checks {
+        let req = t
+            .api(
+                (
+                    "GET",
+                    &format!("/v1/namespaces/team/spaces/team/requests/{req_id}"),
+                ),
+                Value::Null,
+                200,
+            )
+            .await;
+        let text = serde_json::to_string(&req)?;
+        assert!(
+            text.contains("Erased by the server's operator") && !text.contains(old),
+            "{kind}: {text}"
+        );
+    }
+    let search = t
+        .api(
+            (
+                "GET",
+                &format!(
+                    "/v1/namespaces/team/spaces/team/requests?keyword={}",
+                    OLD_GOAL[0]
+                ),
+            ),
+            Value::Null,
+            200,
+        )
+        .await;
+    assert_eq!(search["items"], json!([]), "{search}");
+    Ok(())
+}
+
+async fn assert_goal_export_content(t: &Test, export: &str, goal_id: &str) -> Result<()> {
+    let response = Client::builder()
+        .no_proxy()
+        .build()?
+        .get(format!(
+            "http://{}/v1/namespaces/team/exports/{export}/content",
+            t.internal
+        ))
+        .bearer_auth(&t.alice)
+        .send()
+        .await?
+        .error_for_status()?;
+    let mut zip = ZipArchive::new(Cursor::new(response.bytes().await?))?;
+    let mut text = String::new();
+    for index in 0..zip.len() {
+        let mut entry = zip.by_index(index)?;
+        let mut content = String::new();
+        entry.read_to_string(&mut content)?;
+        if entry.name()?.ends_with(".json") {
+            let _: Value = serde_json::from_str(&content)?;
+        }
+        text.push_str(&content);
+    }
+    assert!(text.contains(goal_id) && text.contains("Erased by the server's operator"));
+    for old in OLD_GOAL {
         assert!(!text.contains(old), "{text}");
     }
     Ok(())

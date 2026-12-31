@@ -297,7 +297,7 @@ async fn store_version(
     .await
 }
 
-pub(super) fn drop_line(goal: &space_goal::Model, reason: &str) -> String {
+pub(in crate::domain) fn drop_line(goal: &space_goal::Model, reason: &str) -> String {
     message!(
         messages,
         "goal-change-drop",

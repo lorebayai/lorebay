@@ -28,7 +28,7 @@ pub(in crate::domain) use change::text_words as gate_wording;
 pub use change::{change_goal, change_goal_gates};
 pub(crate) use confirm::authorize_decision_repeat;
 pub use confirm::{ConfirmGoalOutcome, GoalConfirm, GoalNotYetAnswer, confirm_goal, not_yet_goal};
-pub(super) use confirmation::AchievementValues;
+pub(in crate::domain) use confirmation::AchievementValues;
 pub use confirmation::{achievement_head, achievement_label};
 pub(in crate::domain) use confirmation::{
     refresh_goal_request, refresh_goal_request_for_removed_file,
@@ -100,7 +100,7 @@ mod ack;
 mod bearings;
 mod block;
 mod change;
-pub(in crate::domain) use change::require_state as require_goal_state;
+pub(in crate::domain) use change::{draft_at, require_state as require_goal_state};
 mod outline;
 pub use outline::{
     GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
@@ -121,12 +121,15 @@ pub use history::{
     get_goal_history,
 };
 mod change_proposal;
+pub(in crate::domain) use change_proposal::drop_line;
 mod check_state;
 mod confirm;
 mod confirmation;
+pub(in crate::domain) use confirmation::is_standing_setter;
 mod decide;
 mod departure;
 mod difference;
+pub(in crate::domain) use difference::named_lines;
 mod draft_serde;
 mod edit_review;
 mod findings;
