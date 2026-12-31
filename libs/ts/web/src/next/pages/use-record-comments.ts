@@ -267,6 +267,7 @@ export function useRecordComments(
   }>();
   const [manualCopyState, setManualCopyState] = useState<{
     scopeKey: string;
+    commentId: string;
     url: string;
     attempt: number;
   }>();
@@ -814,6 +815,11 @@ export function useRecordComments(
       }
       pendingWriteKeys.delete(slotKey);
       setSanitized(id, undefined);
+      setManualCopyState((current) =>
+        current?.scopeKey === scopeKey && current.commentId === id
+          ? undefined
+          : current,
+      );
       setLoaded((current) =>
         current?.scopeKey === scopeKey
           ? applyLocalDelete(current, id)
@@ -896,6 +902,7 @@ export function useRecordComments(
       } catch (error) {
         setManualCopyState((current) => ({
           scopeKey,
+          commentId,
           url: url.href,
           attempt: (current?.attempt ?? 0) + 1,
         }));
@@ -904,6 +911,12 @@ export function useRecordComments(
     },
     [numberById, recordHref, scopeKey, webBase],
   );
+
+  const onDismissManualCopy = useCallback(() => {
+    setManualCopyState((current) =>
+      current?.scopeKey === scopeKey ? undefined : current,
+    );
+  }, [scopeKey]);
 
   const onRetry = useCallback(() => {
     void readPages(loadedRef.current?.items.length ?? 0, readAt);
@@ -952,6 +965,7 @@ export function useRecordComments(
       manualCopyState?.scopeKey === scopeKey
         ? { url: manualCopyState.url, attempt: manualCopyState.attempt }
         : undefined,
+    onDismissManualCopy,
     onSend: canPost ? onSend : undefined,
     onEdit: canPost ? onEdit : undefined,
     onDelete: canPost ? onDelete : undefined,

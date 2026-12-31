@@ -66,6 +66,7 @@ export interface RecordComments extends Pick<
   unavailableLink?: boolean;
   /** Shown for copying by hand when the clipboard refuses a comment link. */
   manualCopyLink?: { url: string; attempt: number };
+  onDismissManualCopy?: () => void;
 }
 
 export function commentCount(record: RecordComments) {
@@ -351,17 +352,28 @@ export function CommentsPanel({
     }
   }, [autoFocus, overlay, record.linkedCommentId]);
   const body = (
-    <>
+    <div
+      className={css.body}
+      data-manual-copy={record.manualCopyLink ? "" : undefined}
+    >
       {record.manualCopyLink && (
-        <ManualCopy
-          key={record.manualCopyLink.attempt}
-          value={record.manualCopyLink.url}
-          label={t("web.comments.panel.manualLinkLabel")}
-        />
+        <div className={css.manualCopy}>
+          <ManualCopy
+            key={record.manualCopyLink.attempt}
+            value={record.manualCopyLink.url}
+            label={t("web.comments.panel.manualLinkLabel")}
+          />
+        </div>
       )}
       <CommentsBody {...{ record, layout, phone }} />
-    </>
+    </div>
   );
+  const dismissAndClose = onClose
+    ? () => {
+        record.onDismissManualCopy?.();
+        onClose();
+      }
+    : undefined;
   const foot = footer && (
     <div className={css.foot}>
       <div className={css.footScroll}>{footer}</div>
@@ -376,7 +388,7 @@ export function CommentsPanel({
         modal={phone}
         onOpenChangeComplete={onOpenChangeComplete}
         onOpenChange={(next) => {
-          if (!next) onClose?.();
+          if (!next) dismissAndClose?.();
         }}
       >
         {phone && <DrawerBackdrop />}
@@ -424,9 +436,13 @@ export function CommentsPanel({
       data-phone={phone || undefined}
       aria-labelledby={labelId ?? id}
       onKeyDown={(event) => {
-        if (onClose && event.key === "Escape" && !event.defaultPrevented) {
+        if (
+          dismissAndClose &&
+          event.key === "Escape" &&
+          !event.defaultPrevented
+        ) {
           event.stopPropagation();
-          onClose();
+          dismissAndClose();
         }
       }}
     >
@@ -434,12 +450,12 @@ export function CommentsPanel({
         <h2 ref={heading} id={labelId ?? id} tabIndex={-1}>
           {t("web.comments.panel.title")}
         </h2>
-        {onClose && (
+        {dismissAndClose && (
           <IconButton
             icon={X}
             label={t("web.comments.panel.close")}
             variant="ghost"
-            onClick={onClose}
+            onClick={dismissAndClose}
           />
         )}
       </div>
