@@ -2397,7 +2397,11 @@ async fn discovery_refresh_racing_token_rotation_and_pending_write_keeps_both() 
     clear_limits_fetched_at(&proxy.server);
     let (arrived_tx, arrived_rx) = oneshot::channel();
     let (release_tx, release_rx) = oneshot::channel();
-    proxy.discovery_override.lock().await.gate = Some((arrived_tx, release_rx));
+    {
+        let mut guard = proxy.discovery_override.lock().await;
+        guard.gate = Some((arrived_tx, release_rx));
+        guard.limits_patch = Some(json!({"request_timeout": "60s"}));
+    }
     let cmd_a = proxy
         .server
         .cli(&["agent", "list", "--json"])
@@ -2438,6 +2442,7 @@ async fn discovery_refresh_racing_token_rotation_and_pending_write_keeps_both() 
     let final_creds = proxy.server.credentials();
     assert_eq!(final_creds["refresh_token"], rotated);
     assert_eq!(final_creds["pending"].as_array().unwrap().len(), 1);
+    assert_eq!(final_creds["limits"]["request_timeout"], "60s");
     assert!(final_creds["limits_fetched_at"].is_u64());
 }
 
