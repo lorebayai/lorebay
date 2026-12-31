@@ -499,11 +499,7 @@ impl SignIn {
             if state.checked {
                 return Ok(());
             }
-            let refresh_every = state.resolved.refresh_every;
-            let stale = state.fetched_at.is_none_or(|fetched_at| {
-                Duration::from_secs(now().saturating_sub(fetched_at)) >= refresh_every
-            });
-            if !stale {
+            if limits_are_fresh(state.fetched_at, state.resolved.refresh_every, now()) {
                 state.checked = true;
                 return Ok(());
             }
@@ -880,6 +876,15 @@ impl Store {
         else {
             return Ok(());
         };
+        if entry.limits == limits
+            && limits_are_fresh(
+                entry.limits_fetched_at,
+                entry.limits().refresh_every,
+                fetched_at,
+            )
+        {
+            return Ok(());
+        }
         entry.limits = limits;
         entry.limits_fetched_at = Some(fetched_at);
         self.persist(&saved)
@@ -1040,6 +1045,12 @@ pub(crate) fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
+}
+
+fn limits_are_fresh(fetched_at: Option<u64>, refresh_every: Duration, now_secs: u64) -> bool {
+    fetched_at.is_some_and(|fetched_at| {
+        Duration::from_secs(now_secs.saturating_sub(fetched_at)) < refresh_every
+    })
 }
 
 pub(crate) fn current_unix_millis() -> u64 {

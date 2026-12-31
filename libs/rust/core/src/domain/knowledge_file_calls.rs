@@ -12,12 +12,16 @@ use super::agent_file_stores::{
     goal_store_answer, queue_version_bytes_for_deletion,
 };
 use super::agent_files::AttachmentParent;
-use super::knowledge::{clean_changes, lock_changed_entry};
+use super::knowledge::{
+    SpaceWriteLock, clean_changes, clean_new_entry, ensure_path_available, insert_entry,
+    knowledge_write_space_with_lock, lock_changed_entry,
+};
 use super::knowledge_files::resolve_removed_files;
-use super::knowledge_input::KnowledgeFileChanges;
+use super::knowledge_input::{KnowledgeFileChanges, stored_derived_display_name};
 use super::knowledge_rebase::EntrySnapshot;
 use super::knowledge_rules::check_rules_limit;
 use super::request_decide::database_now;
+use super::stored::require_stored_id;
 use crate::entity::{
     space_agent_file as file, space_agent_file_version as version, space_knowledge as entry,
 };
@@ -26,9 +30,9 @@ use crate::repository::{
     RenderJobRepository,
 };
 use crate::{
-    AgentFileError, AgentFileName, AgentFileStore, CallTarget, Caller, FileStreams,
-    KnowledgeChanges, KnowledgeError, KnowledgeInputError, TextSanitizer, VersionedKnowledgeTarget,
-    Write, WriteOperation,
+    AgentFileError, AgentFileName, AgentFileStore, CallTarget, Caller, DisplayNameChange,
+    FileStreams, KnowledgeChanges, KnowledgeError, KnowledgeInputError, NewKnowledgeEntry,
+    TextSanitizer, VersionedKnowledgeTarget, Write, WriteOperation,
 };
 use serde::de::DeserializeOwned;
 
@@ -40,6 +44,109 @@ pub const MAX_NEW_FILES: usize = 10;
 pub struct NewKnowledgeFile {
     pub name: AgentFileName,
     pub size: u64,
+}
+
+/// Reserves all new files and a hidden staging row before reports land the entry together.
+pub async fn start_knowledge_create(
+    write: &mut Write<'_>,
+    streams: &FileStreams,
+    caller: &Caller,
+    space: &str,
+    (input, files): (NewKnowledgeEntry, Vec<NewKnowledgeFile>),
+) -> Result<Vec<AgentFileStore>, CompleteUploadError> {
+    caller.person().map_err(KnowledgeError::from)?;
+    check_new_files(write, &files)?;
+    let (input, removed) = sanitize_new_entry(write, input)?;
+    let stores = reserve_new_stores(
+        write,
+        caller,
+        WriteOperation::CreateKnowledgeEntry,
+        space,
+        &files,
+    )
+    .await?;
+    let entry = create_staging_entry(write, caller, space, &input).await?;
+    let changes = KnowledgeChanges::with_files(
+        (
+            Some(input.path),
+            input
+                .display_name
+                .map_or(DisplayNameChange::Keep, DisplayNameChange::Set),
+        ),
+        (Some(input.summary), Some(input.content)),
+        None,
+        KnowledgeFileChanges {
+            keep: None,
+            attach: stores.clone(),
+            remove: Vec::new(),
+        },
+    )
+    .map_err(KnowledgeError::from)?;
+    let call = json!({
+        "operation": "create_knowledge_entry",
+        "changes": changes,
+        "removed": removed,
+        "stores": stores,
+    });
+    create_call_stores(
+        write,
+        streams,
+        caller,
+        (entry.space_id, entry.id),
+        (files, stores, call),
+    )
+    .await
+}
+
+fn sanitize_new_entry(
+    write: &Write<'_>,
+    input: NewKnowledgeEntry,
+) -> Result<(NewKnowledgeEntry, Vec<String>), KnowledgeError> {
+    let mut sanitizer = TextSanitizer::new();
+    let mut path = input.path;
+    sanitizer.clean(&mut path, "the entry's path");
+    let input = NewKnowledgeEntry { path, ..input };
+    let location = input.path.clone();
+    let input = clean_new_entry(
+        input,
+        &mut sanitizer,
+        &location,
+        &write.state().settings().core.texts,
+    )?;
+    Ok((input, sanitizer.into_removals()))
+}
+
+async fn create_staging_entry(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &str,
+    input: &NewKnowledgeEntry,
+) -> Result<entry::Model, KnowledgeError> {
+    let (space_id, _, ()) = knowledge_write_space_with_lock(
+        write,
+        caller,
+        space,
+        SpaceWriteLock::Share,
+        async |_, _, _| Ok(()),
+    )
+    .await?;
+    ensure_path_available(write.transaction(), &space_id, &input.path, None).await?;
+    let derived = stored_derived_display_name(
+        &input.path,
+        input.display_name.as_deref(),
+        Some(&input.content),
+    );
+    insert_entry(
+        (
+            write.transaction(),
+            write.state().settings().core.short_link_tries,
+        ),
+        (require_stored_id(&caller.tenant_id)?, &space_id),
+        &input.path,
+        (input.display_name.clone(), derived),
+        (None, true),
+    )
+    .await
 }
 
 /// Reserves all new files before locking the entry; reports land the edit together.
@@ -56,22 +163,14 @@ pub async fn start_knowledge_change(
 ) -> Result<Vec<AgentFileStore>, CompleteUploadError> {
     caller.person().map_err(KnowledgeError::from)?;
     check_new_files(write, &files)?;
-    write
-        .begin_operation(
-            caller,
-            WriteOperation::ChangeKnowledgeEntry,
-            CallTarget::Space(space),
-        )
-        .await?
-        .map_err(KnowledgeError::from)?;
-    let stores: Vec<_> = files.iter().map(|_| Uuid::now_v7()).collect();
-    // Host reservations precede Core locks and roll back together on any refusal.
-    for (file, id) in files.iter().zip(&stores) {
-        write
-            .check_store(caller, *id, file.size)
-            .await?
-            .map_err(KnowledgeError::from)?;
-    }
+    let stores = reserve_new_stores(
+        write,
+        caller,
+        WriteOperation::ChangeKnowledgeEntry,
+        space,
+        &files,
+    )
+    .await?;
     let (_, _, entry) = lock_changed_entry(write, caller, space, &target.target, &changes).await?;
     super::knowledge::check_version(&entry, target.version)?;
     prepare_file_call_changes(write.transaction(), &entry, &mut changes, &stores).await?;
@@ -96,6 +195,45 @@ pub async fn start_knowledge_change(
     }
     let call = json!({"operation":"change_knowledge_entry", "version": target.version,
         "changes": changes, "removed": sanitizer.into_removals(), "stores": stores});
+    create_call_stores(
+        write,
+        streams,
+        caller,
+        (entry.space_id, entry.id),
+        (files, stores, call),
+    )
+    .await
+}
+
+async fn reserve_new_stores(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    operation: WriteOperation,
+    space: &str,
+    files: &[NewKnowledgeFile],
+) -> Result<Vec<Uuid>, CompleteUploadError> {
+    write
+        .begin_operation(caller, operation, CallTarget::Space(space))
+        .await?
+        .map_err(KnowledgeError::from)?;
+    let stores: Vec<_> = files.iter().map(|_| Uuid::now_v7()).collect();
+    // Host reservations precede Core locks and roll back together on any refusal.
+    for (file, id) in files.iter().zip(&stores) {
+        write
+            .check_store(caller, *id, file.size)
+            .await?
+            .map_err(KnowledgeError::from)?;
+    }
+    Ok(stores)
+}
+
+async fn create_call_stores(
+    write: &mut Write<'_>,
+    streams: &FileStreams,
+    caller: &Caller,
+    (space_id, entry_id): (Uuid, Uuid),
+    (files, stores, call): (Vec<NewKnowledgeFile>, Vec<Uuid>, Value),
+) -> Result<Vec<AgentFileStore>, CompleteUploadError> {
     let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
     let mut answers = Vec::new();
     for (file, id) in files.into_iter().zip(stores) {
@@ -103,7 +241,7 @@ pub async fn start_knowledge_change(
             write,
             streams,
             caller,
-            (entry.space_id, AttachmentParent::Knowledge(entry.id), id),
+            (space_id, AttachmentParent::Knowledge(entry_id), id),
             (file.name, file.size, call.clone(), Some(expires)),
         )
         .await?;
@@ -179,6 +317,7 @@ pub(super) fn call_operation(row: &version::Model) -> WriteOperation {
         .and_then(Value::as_str)
     {
         Some("change_knowledge_entry") => WriteOperation::ChangeKnowledgeEntry,
+        Some("create_knowledge_entry") => WriteOperation::CreateKnowledgeEntry,
         _ => WriteOperation::AttachKnowledge,
     }
 }
@@ -245,7 +384,9 @@ pub(super) async fn lock_call_rows(
         .await
         .map_err(super::space_access::SpaceAccessError::from)?;
     let members = MemberRepository::builder().connection(tx).build();
-    if call_changes(row)?.is_some_and(|changes| changes.content.is_some()) {
+    if call_operation(row) == WriteOperation::ChangeKnowledgeEntry
+        && call_changes(row)?.is_some_and(|changes| changes.content.is_some())
+    {
         members.lock_space(&row.space_id.to_string()).await?;
     } else {
         members.share_space(&row.space_id.to_string()).await?;
@@ -327,6 +468,7 @@ pub(super) async fn end_knowledge_call_stores(
     if rows.is_empty() {
         return Ok(false);
     }
+    let is_create = call_operation(row) == WriteOperation::CreateKnowledgeEntry;
     let tx = write.transaction();
     let now = database_now(tx).await?;
     queue_version_bytes_for_deletion(tx, &rows, PurgeClass::Hour, now.into()).await?;
@@ -342,6 +484,13 @@ pub(super) async fn end_knowledge_call_stores(
             operation,
         )
         .await?;
+    }
+    if is_create && let Some(knowledge_id) = row.knowledge_id {
+        KnowledgeRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .release_unpublished(&[knowledge_id], now.timestamp_millis())
+            .await?;
     }
     Ok(true)
 }

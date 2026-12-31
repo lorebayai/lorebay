@@ -86,7 +86,9 @@ pub use knowledge_erasure::knowledge_erasure_purge_functions;
 pub use knowledge_error::*;
 mod knowledge_file_calls;
 mod knowledge_files;
-pub use knowledge_file_calls::{MAX_NEW_FILES, NewKnowledgeFile, start_knowledge_change};
+pub use knowledge_file_calls::{
+    MAX_NEW_FILES, NewKnowledgeFile, start_knowledge_change, start_knowledge_create,
+};
 pub use knowledge_files::*;
 pub use knowledge_flags::*;
 pub use knowledge_health::*;

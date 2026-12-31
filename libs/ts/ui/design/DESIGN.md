@@ -336,8 +336,8 @@ page's question, never a row of numbers.
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 392px list beside open card adds a second line for who). A goal's bar
-  of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
+  (Inbox desktop exception: 392px list beside open card adds a second line for who; for large text
+  see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
   View, Group, Sort, Show, Reset — applied at once, remembered per person and list. **Edit layout**
@@ -643,7 +643,9 @@ controls.
 - **Scrolling** is the platform's own, with its momentum. Scrolling inside a
   sheet, drawer, menu or other scroll area never moves the page behind it.
 - **Text size and zoom.** Type follows the browser's text size setting, and
-  every screen works at 200% text. Pinch zoom is never turned off.
+  every screen works at 200% text. Where that leaves a name no room, it takes
+  two lines with its status under it, and a number that no longer fits its ring
+  stands beside it. Pinch zoom is never turned off.
 - **Orientation.** Every screen works in portrait and landscape.
 - **The browser's toolbar** takes the theme's `surface` color.
 
@@ -1024,7 +1026,8 @@ here.
 - **Disclosure.** One closed gray facts line per view ("See what changes",
   "See details", "What it does"), arrow down opening in place above buttons on
   a computer, arrow to side on a phone (opens a page, or from a question opens a
-  second sheet with `Back`). Label-value rows only, never paragraphs; no costs,
+  second sheet with `Back`). A change summary replaces the short facts on a
+  computer, keeping “Hide changes” above the actions. No costs,
   deletion or access solely inside. Whole texts to read and closed counted
   sections ("Activity 24") are not such a line. Keyboard activation and reduced
   motion reveal it immediately.
@@ -1271,8 +1274,16 @@ here.
 - **Task file list.** Use one row form in For review or Requested,
   Supporting, and Links. Each row starts with its cover; a draft uses a dashed
   cover.
-- **Link cards.** Name, "Opens in `<host>`", and one button "Open"; when it
-  can't open, who to ask.
+- **Link cards.** The linked document page and the stored file page without a
+  preview share a 560px raised sheet centered on the sunken tray. A slim bar
+  holds Back and More. Use the same edges for the source or kind, title,
+  sunken reading well, label and value rows, and actions. A link shows its
+  domain, saved copy and agent summary when recorded. Put access reports before
+  the copy and give long copies an in-place disclosure. A stored file shows
+  its filename, available storage and secret-check facts, and Download.
+  Keep versions and exact times behind See details. On a phone, the title
+  moves to the bar and repeats in the sheet if truncated. The action dock
+  above the tabs puts the main action first, and See details opens its own page.
 - **File previews.** Keep the file first in a sunken frame; in the single-file
   viewer, source and storage details open at the side on request (embedded link
   or preview surfaces that are not the single-file viewer may show source
@@ -1925,6 +1936,14 @@ here.
   only behind the disclosure), and one closed line "See what changes" (above
   buttons on computer, under buttons on phone). Notices about a changed
   preview or refusal stay pinned above the buttons while details scroll.
+  An expanded change summary grows below the stationary title. The scroll
+  edge fades where more content remains, while the confirmation field and
+  actions stay in sight. “Passes on”, “Stops”, “Gone for good” and “Stays”
+  appear in that order when they have content. Use one divider between
+  groups and align the two columns across groups. On a phone, stack the
+  recipient above their items. Lead each recipient with spaces and keep
+  new private access visible. “N more” reveals additional items in place
+  and moves focus to the first revealed item.
   Focus starts on Cancel (or the field). On a phone it is a bottom sheet with
   a handle, main button on top (48px), Cancel below, no ×, and the quiet line
   opening details on a second bottom sheet with `Back`. Outside press cancels
@@ -2622,6 +2641,7 @@ components:
   sample-rows-state: {width: 132px}
   sample-rows-chip: {width: 84px}
   sample-rows-title: {height: 10px}
+  phone-title-narrow: {typography: "600 1rem/1.25 var(--font-fraunces)"}
   sample-rows-agent: {width: 18px, rounded: 5px}
   sample-rows-meta: {width: 90px}
   sample-rows-file: {width: 60px, height: 76px}
@@ -3543,6 +3563,8 @@ components:
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
+  change-summary: {width: 42%}
+  change-summary-picker: {width: 14rem}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}

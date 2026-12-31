@@ -11,15 +11,17 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::feed::{
-    FeedActor, FeedAnchor, FeedAsk, FeedCard, FeedError, FeedFilters, FeedIdentity, FeedKey,
-    FeedLine, FeedPerson, FeedRecord, FeedResult, wire_time,
+    FeedActor, FeedAnchor, FeedAsk, FeedCard, FeedError, FeedFilters, FeedGoal, FeedIdentity,
+    FeedKey, FeedLine, FeedPerson, FeedRecord, FeedResult, wire_time,
 };
 use super::feed_query::{
     ChangeAccess, FeedAccess, FeedSpace, RecordRead, Selection, allow_targets, allowed_records,
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
-use crate::domain::agent_names::{former_person_name, qualified_token_name};
+use crate::domain::agent_names::{
+    agent_names_for_caller, former_person_name, qualified_token_name,
+};
 use crate::domain::goals::{
     GoalAgent, GoalConfirmation, compute_diff, load_goal_updates, missed_update_notes, state_words,
     summaries_with_updates,
@@ -27,6 +29,7 @@ use crate::domain::goals::{
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::knowledge::{policy_readable_entries, resolved_display_name};
 use crate::domain::knowledge_input::{derive_knowledge_display_name, derive_knowledge_title};
+use crate::domain::latest_results::allowed_space_files;
 use crate::domain::live_database_now;
 use crate::domain::notification_reads::format_month_day;
 use crate::domain::person_request_input::DeclineReason;
@@ -41,6 +44,7 @@ use crate::domain::request_not_me::decision_noun;
 use crate::domain::request_notifications::{QuestionKey, question_key};
 use crate::domain::short_links::{LinkKind, request_short_link, short_link};
 use crate::domain::stored::stored_id;
+use crate::domain::task_result_sections::load_deliverables_for_results;
 use crate::domain::{StoredReason, TaskState, is_sent_back};
 use crate::encode_task_id;
 use crate::entity::{
@@ -58,8 +62,8 @@ use crate::repository::{
     TaskVerdictRepository,
 };
 use crate::{
-    ActorChannel, AgentVendorMark, KnowledgeProposalVendor, LibrarySettings, LibraryState,
-    NamespaceIdentity, qualified_agent_name,
+    ActorChannel, AgentFileRole, AgentVendorMark, KnowledgeProposalVendor, LibrarySettings,
+    LibraryState, NamespaceIdentity, ResultDeliverable, qualified_agent_name,
 };
 use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Order, Query, SelectStatement, UnionType};
@@ -205,10 +209,12 @@ struct Records {
     request_titles: HashMap<(Uuid, Uuid), Uuid>,
     deletion_titles: HashMap<Uuid, Uuid>,
     results: HashMap<Uuid, result::Model>,
+    result_files: HashMap<Uuid, FeedRecord>,
     requests: HashMap<Uuid, request::Model>,
     request_proposals: HashMap<Uuid, Vec<Uuid>>,
     goals: HashMap<Uuid, goal::Model>,
     goal_states: HashMap<Uuid, String>,
+    goal_facts: HashMap<Uuid, FeedGoal>,
     missed_updates: HashMap<Uuid, String>,
     latest_goal_cards: HashMap<Uuid, Uuid>,
     checks: HashMap<Uuid, check::Model>,
@@ -409,12 +415,116 @@ impl Records {
         records
             .check_anchors(access, readable_tasks, cards.clone())
             .await?;
-        records.load_goal_states(access).await?;
-        records.load_update_notes(access).await?;
-        records.load_sent_back(access, cards.clone()).await?;
+        records.load_card_details(access, cards.clone()).await?;
         let scopes = records.scopes(rows, cards, tenant, explicit_space);
         records.words = Words::load(access, &scopes).await?;
         Ok(records)
+    }
+
+    async fn load_card_details<'a>(
+        &mut self,
+        access: &FeedAccess<'_>,
+        cards: impl Iterator<Item = &'a card::Model>,
+    ) -> Result<(), FeedError> {
+        self.load_goal_states(access).await?;
+        self.load_update_notes(access).await?;
+        self.load_sent_back(access, cards).await?;
+        self.load_result_files(access).await
+    }
+
+    async fn load_result_files(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {
+        if !self.web || self.results.is_empty() {
+            return Ok(());
+        }
+        let results = self
+            .results
+            .values()
+            .filter(|row| {
+                (row.version > 0 || row.checkpoint_id.is_some())
+                    && self.tasks.contains_key(&row.task_id)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        if results.is_empty() {
+            return Ok(());
+        }
+        let numbers = self
+            .tasks
+            .iter()
+            .map(|(id, task)| (*id, task.number))
+            .collect::<HashMap<_, _>>();
+        let spaces = results
+            .iter()
+            .filter_map(|row| self.tasks.get(&row.task_id).map(|task| task.space_id))
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        let agents = agent_names_for_caller(access.tx, &spaces, access.caller).await?;
+        let deliverables = load_deliverables_for_results(
+            access.tx,
+            (&access.caller.tenant_id, Uuid::nil(), Some(access.caller)),
+            (&numbers, &agents, access.state.settings()),
+            &results,
+            |_, _, _| {},
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        self.select_result_files(access, &results, deliverables)
+            .await
+    }
+
+    async fn select_result_files(
+        &mut self,
+        access: &FeedAccess<'_>,
+        results: &[result::Model],
+        deliverables: HashMap<Uuid, Vec<ResultDeliverable>>,
+    ) -> Result<(), FeedError> {
+        let task_spaces = results
+            .iter()
+            .filter_map(|row| {
+                let task = self.tasks.get(&row.task_id)?;
+                Some((row.id, task.space_id.to_string()))
+            })
+            .collect::<HashMap<_, _>>();
+        let pairs = deliverables
+            .iter()
+            .filter_map(|(result_id, list)| {
+                let space = task_spaces.get(result_id)?.as_str();
+                Some(list.iter().filter_map(move |entry| {
+                    uploaded_requested_file(entry).map(|(id, _)| (space, id))
+                }))
+            })
+            .flatten();
+        let (allowed_spaces, allowed_files) =
+            allowed_space_files(access.state, access.tx, access.caller, pairs)
+                .await
+                .map_err(anyhow::Error::from)?;
+        for (result_id, list) in deliverables {
+            let Some(space) = task_spaces.get(&result_id) else {
+                continue;
+            };
+            if !allowed_spaces.contains(space) {
+                continue;
+            }
+            if let Some((id, version)) = list
+                .iter()
+                .filter_map(uploaded_requested_file)
+                .find(|(id, _)| allowed_files.contains(*id))
+            {
+                self.result_files.insert(
+                    result_id,
+                    FeedRecord::builder()
+                        .kind("file")
+                        .id(id.to_owned())
+                        .version(Some(version))
+                        .key(None)
+                        .path(None)
+                        .short_link(None)
+                        .build(),
+                );
+            }
+        }
+        Ok(())
     }
 
     async fn load_sent_back<'a>(
@@ -614,21 +724,29 @@ impl Records {
         )
         .await
         .map_err(anyhow::Error::from)?;
-        self.goal_states = goals
-            .into_iter()
-            .filter_map(|goal| {
-                let state = if let Some(finished) = goal.finished {
-                    Some(finished.words)
-                } else if self.reader_kind == ReaderKind::SharedAgent
-                    && matches!(goal.confirmation, Some(GoalConfirmation::Label { .. }))
-                {
-                    None
-                } else {
-                    Some(goal.health.reason)
-                };
-                state.map(|state| (goal.id, state))
-            })
-            .collect();
+        for goal in goals {
+            self.goal_facts.insert(
+                goal.id,
+                FeedGoal {
+                    state: goal.state,
+                    health: goal.health.health,
+                    checks_passed: goal.checks_passed_count,
+                    checks_total: goal.checks_total_count,
+                },
+            );
+            let state = if let Some(finished) = goal.finished {
+                Some(finished.words)
+            } else if self.reader_kind == ReaderKind::SharedAgent
+                && matches!(goal.confirmation, Some(GoalConfirmation::Label { .. }))
+            {
+                None
+            } else {
+                Some(goal.health.reason)
+            };
+            if let Some(state) = state {
+                self.goal_states.insert(goal.id, state);
+            }
+        }
         Ok(())
     }
 
@@ -664,6 +782,10 @@ impl Records {
                 .then_some(self.settings.as_ref())
                 .flatten()
                 .and_then(|settings| short_link(settings, LinkKind::Goal, &goal.link_token)),
+            goal: cause
+                .is_none()
+                .then(|| self.goal_facts.get(&goal.id).cloned())
+                .flatten(),
         })
     }
 
@@ -1246,6 +1368,7 @@ impl Records {
                 .then_some(self.settings.as_ref())
                 .flatten()
                 .and_then(|settings| short_link(settings, LinkKind::Task, &task.link_token)),
+            goal: None,
         })
     }
 
@@ -1504,6 +1627,11 @@ impl Records {
                 .and_then(|id| self.result_headline(id))
                 .map(str::to_owned),
             removed,
+            file: row
+                .version_id
+                .filter(|_| delivery && !removed)
+                .and_then(|id| self.result_files.get(&id))
+                .cloned(),
         })
     }
 
@@ -1901,8 +2029,8 @@ impl Records {
             let goal_label = goal_title.unwrap_or("a goal");
             return format!("Offered ownership of {goal_label}{suffix}");
         }
-        let goal_label = goal_title.or(prompt).unwrap_or("a goal");
         if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
+            let goal_label = goal_title.unwrap_or("a goal");
             return format!("Proposed {goal_label}{suffix}");
         }
         let task_title = self
@@ -2059,41 +2187,60 @@ impl Records {
                 .english(),
                 None => format!("{answer} v{}", request.target_version),
             },
-            "knowledge" => match self.proposal_title(row, request).as_deref() {
-                Some(title) if answer == "Approved" || answer == "Dismissed" => {
-                    format!("{answer} {title}")
-                }
-                Some(title) if answer == "Declined" => format!("Declined {title}"),
-                Some(title) => format!("Declined {title} · {answer}"),
-                None if answer == "Approved" || answer == "Dismissed" => {
-                    format!("{answer} a Knowledge proposal")
-                }
-                None if answer == "Declined" => "Declined a Knowledge proposal".into(),
-                None => format!("Declined a Knowledge proposal · {answer}"),
-            },
+            "knowledge" => self.knowledge_answer_sentence(row, request, &answer),
             "agent_join" => match join_action {
                 Some(action) => format!("{answer} {action}"),
                 None => format!("{answer} a request"),
             },
             "approval" => self.approval_answer_sentence(row, request, prompt),
-            "goal_proposal" => self.goal_proposal_answer_sentence(row, request, (&answer, prompt)),
-            _ => {
-                let goal = request
-                    .goal_id
-                    .and_then(|id| self.goals.get(&id))
-                    .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
-                    .map(|goal| goal.title.as_str());
-                let title = if request.kind == "ownership" {
-                    goal
-                } else {
-                    goal.or(prompt)
-                };
-                match title {
-                    Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
-                    Some(title) => format!("{answer} {title}"),
-                    None => format!("{answer} a request"),
-                }
+            "goal_proposal" => self.goal_proposal_answer_sentence(row, request, &answer),
+            _ => self.default_answer_sentence(request, &answer, prompt),
+        }
+    }
+
+    fn default_answer_sentence(
+        &self,
+        request: &request::Model,
+        answer: &str,
+        prompt: Option<&str>,
+    ) -> String {
+        let goal = request
+            .goal_id
+            .and_then(|id| self.goals.get(&id))
+            .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
+            .map(|goal| goal.title.as_str());
+        let title = if matches!(
+            request.kind.as_str(),
+            "ownership" | "goal_proposal" | "goal_change"
+        ) {
+            goal
+        } else {
+            goal.or(prompt)
+        };
+        match title {
+            Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
+            Some(title) => format!("{answer} {title}"),
+            None => format!("{answer} a request"),
+        }
+    }
+
+    fn knowledge_answer_sentence(
+        &self,
+        row: &change::Model,
+        request: &request::Model,
+        answer: &str,
+    ) -> String {
+        match self.proposal_title(row, request).as_deref() {
+            Some(title) if answer == "Approved" || answer == "Dismissed" => {
+                format!("{answer} {title}")
             }
+            Some(title) if answer == "Declined" => format!("Declined {title}"),
+            Some(title) => format!("Declined {title} · {answer}"),
+            None if answer == "Approved" || answer == "Dismissed" => {
+                format!("{answer} a Knowledge proposal")
+            }
+            None if answer == "Declined" => "Declined a Knowledge proposal".into(),
+            None => format!("Declined a Knowledge proposal · {answer}"),
         }
     }
 
@@ -2141,9 +2288,9 @@ impl Records {
         &self,
         row: &change::Model,
         request: &request::Model,
-        (answer, prompt): (&str, Option<&str>),
+        answer: &str,
     ) -> String {
-        let title = self.request_goal_title(request).or(prompt);
+        let title = self.request_goal_title(request);
         let voided = stored_decision(row).is_some_and(|id| request.decision_id != Some(id));
         let declined = !voided && request.resolution_decision.as_deref() == Some("decline_goal");
         let reason = declined
@@ -2220,7 +2367,10 @@ impl Records {
             .filter(|text| !text.trim().is_empty());
         let title = if request.kind == "knowledge" {
             knowledge_title.as_deref()
-        } else if request.kind == "ownership" {
+        } else if matches!(
+            request.kind.as_str(),
+            "ownership" | "goal_proposal" | "goal_change"
+        ) {
             self.request_goal_title(request)
         } else if request.kind == "result" && naming == TaskNaming::Named {
             self.request_task_title(row).or(prompt)
@@ -2770,6 +2920,7 @@ fn render_card(
                 .is_none()
                 .then(|| short_link(state.settings(), LinkKind::Space, &space.token))
                 .flatten(),
+            goal: None,
         });
     let naming = if record.kind == "task" {
         TaskNaming::Bare
@@ -3058,6 +3209,17 @@ fn combine(
         result: None,
         label_count,
     }
+}
+
+fn uploaded_requested_file(entry: &ResultDeliverable) -> Option<(&str, i64)> {
+    let ResultDeliverable::File(file) = entry else {
+        return None;
+    };
+    if !matches!(file.file.role, Some(AgentFileRole::Requested)) || file.file.link.is_some() {
+        return None;
+    }
+    let version = file.file.version.and_then(|v| i64::try_from(v).ok())?;
+    Some((file.file.id.as_str(), version))
 }
 
 fn value_id(row: &change::Model, field: &str) -> Option<Uuid> {

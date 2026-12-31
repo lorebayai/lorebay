@@ -1,21 +1,24 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use lorebay_core::{
     Caller, GoalAcknowledgement, GoalAnswer, GoalBlock, GoalChanges, GoalCheckChange, GoalConfirm,
-    GoalError, GoalHealthValue, GoalHistoryInput, GoalOutlineInput, GoalStandingInput,
-    LibraryState, NewFinding, NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument,
-    PersonRequestTarget, SpendInput, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
-    TaskSettings, TaskTarget, ack_goal, add_finding, add_spend_report, answer_goal, block_goal,
-    change_goal, claim_task, confirm_goal, finish_task, get_goal_history, get_goal_outline,
-    make_goal_standing, revise_plan, set_goal, withdraw_person_request,
+    GoalError, GoalHealthValue, GoalHistoryInput, GoalOutline, GoalOutlineContent,
+    GoalOutlineInput, GoalOutlineObject, GoalStandingInput, LibraryState, NewFinding,
+    NewGoalBudget, NewPlanItem, NewPlanRevision, PageArgument, PersonRequestTarget, SpendInput,
+    TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason, TaskSettings, TaskTarget, ack_goal,
+    add_finding, add_spend_report, answer_goal, block_goal, change_goal, claim_task, confirm_goal,
+    finish_task, get_goal_history, get_goal_outline, make_goal_standing, revise_plan, set_goal,
+    withdraw_person_request,
 };
-
 use lorebay_http::ApiTime;
+use uuid::Uuid;
 
 use super::findings::{fail, pass};
 use super::health::tick;
 use super::pursuit::{at, clocked, drop_key, pursue, read, release};
+use super::rounds::{round_input, send_round};
 use super::updates::{report, send};
 use super::{databases, input};
 use crate::helpers::{Fixture, Gates, SPACE, target, wait_for_events};
@@ -335,6 +338,247 @@ async fn standing_outline_resets_since_after_spend_reports() {
             }
         }
     }).await;
+}
+
+fn object_kind_key(content: &GoalOutlineContent) -> String {
+    match content {
+        GoalOutlineContent::Event(e) => e.kind.clone(),
+        GoalOutlineContent::Finding(_) => "finding".into(),
+        GoalOutlineContent::Outcome(_) => "outcome".into(),
+        GoalOutlineContent::PlanRevision { .. } => "plan_revision".into(),
+        GoalOutlineContent::Request(_) => "request".into(),
+        GoalOutlineContent::RequestLink(_) => "request_link".into(),
+        GoalOutlineContent::Result { .. } => "result".into(),
+        GoalOutlineContent::Round(_) => "round".into(),
+        GoalOutlineContent::Task(_) => "task".into(),
+        GoalOutlineContent::Update { .. } => "update".into(),
+    }
+}
+
+fn object_map(objects: &[GoalOutlineObject]) -> BTreeMap<(i64, String, Uuid), String> {
+    objects
+        .iter()
+        .map(|o| {
+            (
+                (o.chapter, object_kind_key(&o.content), o.id),
+                format!("{o:?}"),
+            )
+        })
+        .collect()
+}
+
+async fn read_outline(state: &LibraryState, caller: &Caller, since: Option<&str>) -> GoalOutline {
+    Box::pin(get_goal_outline(
+        state,
+        caller,
+        at("G-1"),
+        GoalOutlineInput::builder()
+            .since(since.map(|s| PageArgument::Text(s.to_owned())))
+            .build(),
+    ))
+    .await
+    .unwrap()
+}
+
+fn assert_applied_outline_matches(
+    before: &GoalOutline,
+    delta: &GoalOutline,
+    full: &GoalOutline,
+    ended_chapter: i64,
+    expected_result: &str,
+) {
+    assert!(
+        !delta
+            .chapters
+            .iter()
+            .any(|c| c.heading.number < ended_chapter),
+        "unexpected earlier chapter in delta: {:?}",
+        delta.chapters
+    );
+    assert!(
+        !delta.objects.iter().any(|o| o.chapter < ended_chapter),
+        "unexpected earlier object in delta: {:?}",
+        delta.objects
+    );
+    assert!(
+        delta.objects.iter().any(|o| {
+            o.chapter == ended_chapter
+                && matches!(
+                    &o.content,
+                    GoalOutlineContent::Event(e) if e.kind == "period_ended"
+                )
+        }),
+        "missing period_ended in delta: {:?}",
+        delta.objects
+    );
+    let header_periods = &delta
+        .header
+        .as_ref()
+        .unwrap()
+        .goal
+        .goal
+        .standing
+        .as_ref()
+        .unwrap()
+        .periods;
+    assert_eq!(header_periods[0].result, expected_result);
+    assert_eq!(format!("{:?}", delta.header), format!("{:?}", full.header));
+
+    let mut chapters: BTreeMap<i64, _> = before
+        .chapters
+        .iter()
+        .map(|c| (c.heading.number, c.clone()))
+        .collect();
+    for ch in &delta.chapters {
+        chapters.insert(ch.heading.number, ch.clone());
+    }
+    let merged_chapters: Vec<_> = chapters.into_values().collect();
+    assert_eq!(
+        serde_json::to_value(&merged_chapters).unwrap(),
+        serde_json::to_value(&full.chapters).unwrap()
+    );
+
+    let mut merged_objects = object_map(&before.objects);
+    merged_objects.extend(object_map(&delta.objects));
+    assert_eq!(merged_objects, object_map(&full.objects));
+}
+
+#[tokio::test]
+async fn standing_outline_since_keeps_period_end_across_due_and_grace() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        send_round(&state, &f.agent, "G-1", round_input("Period 1 work"))
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+
+        send_round(&state, &f.agent, "G-1", round_input("Period 2 work"))
+            .await
+            .unwrap();
+        finding(&state, &f.person, pass()).await;
+        wait_for_events(&f.database, 1, |e| e.kind == "finding.added")
+            .await
+            .unwrap();
+        let before_due = read_outline(&state, &f.person, None).await;
+        clock.advance(DAY);
+        let after_due = read_outline(&state, &f.person, None).await;
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        wait_for_events(&f.database, 2, |e| e.kind == "goal.period_ended")
+            .await
+            .unwrap();
+        let full = read_outline(&state, &f.person, None).await;
+        for prior in [&before_due, &after_due] {
+            let delta = read_outline(&state, &f.person, Some(&prior.revision)).await;
+            assert_applied_outline_matches(prior, &delta, &full, 2, "held");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn standing_outline_since_keeps_tick_settled_period_end_and_resets_with_spend() {
+    databases(async |f| {
+        let (state, clock) = setup(f).await;
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        wait_for_events(&f.database, 1, |e| e.kind == "goal_update.added")
+            .await
+            .unwrap();
+        clock.advance(FIRST_DUE);
+        let after_due_pre_tick = read_outline(&state, &f.person, None).await;
+        tick(&state).await;
+        wait_for_events(&f.database, 1, |e| e.kind == "goal.period_ended")
+            .await
+            .unwrap();
+        let full = read_outline(&state, &f.person, None).await;
+        let delta = read_outline(&state, &f.person, Some(&after_due_pre_tick.revision)).await;
+        assert_applied_outline_matches(&after_due_pre_tick, &delta, &full, 1, "failed");
+
+        let before_missed = read_outline(&state, &f.person, None).await;
+        clock.advance(2 * DAY);
+        tick(&state).await;
+        wait_for_events(&f.database, 2, |e| e.kind == "goal.period_ended")
+            .await
+            .unwrap();
+        let full = read_outline(&state, &f.person, None).await;
+        let delta = read_outline(&state, &f.person, Some(&before_missed.revision)).await;
+        assert_applied_outline_matches(&before_missed, &delta, &full, 2, "update_missing");
+
+        let before_spend = read_outline(&state, &f.person, None).await;
+        clock.advance(2 * DAY);
+        tick(&state).await;
+        spend(&state, &f.agent, 3, Figure::Split(10.0)).await;
+        wait_for_events(&f.database, 1, |e| e.kind == "spend_report.added")
+            .await
+            .unwrap();
+        let reset = Box::pin(get_goal_outline(
+            &state,
+            &f.person,
+            at("G-1"),
+            GoalOutlineInput::builder()
+                .since(Some(PageArgument::Text(before_spend.revision)))
+                .build(),
+        ))
+        .await;
+        assert!(
+            matches!(&reset, Err(GoalError::Validation { field, .. }) if field == "since"),
+            "{reset:?}"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn converted_standing_outline_since_keeps_period_end_and_omits_finite_chapters() {
+    databases(async |f| {
+        f.space().await;
+        let (state, clock) = clocked(f);
+        // Place the goal timeline ahead of wall clock so period matching cannot compare clock domains.
+        clock.advance(30 * 365 * DAY);
+        let mut finite = input();
+        finite.cadence = Some("daily".into());
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, finite).await)
+            .await
+            .unwrap();
+        pursue(&state, &f.agent, "G-1").await.unwrap();
+        send_round(&state, &f.agent, "G-1", round_input("Finite chapter"))
+            .await
+            .unwrap();
+        send(&state, &f.agent, report(GoalHealthValue::OnTrack))
+            .await
+            .unwrap();
+        convert(&state, &f.person).await.unwrap();
+
+        send_round(&state, &f.agent, "G-1", round_input("Standing chapter"))
+            .await
+            .unwrap();
+        wait_for_events(&f.database, 2, |e| e.kind == "round.added")
+            .await
+            .unwrap();
+        let before_due = read_outline(&state, &f.person, None).await;
+        clock.advance(FIRST_DUE);
+        let after_due = read_outline(&state, &f.person, None).await;
+        clock.advance(DAY);
+        tick(&state).await;
+        wait_for_events(&f.database, 1, |e| e.kind == "goal.period_ended")
+            .await
+            .unwrap();
+        let full = read_outline(&state, &f.person, None).await;
+        for prior in [&before_due, &after_due] {
+            let delta = read_outline(&state, &f.person, Some(&prior.revision)).await;
+            assert_applied_outline_matches(prior, &delta, &full, 2, "update_missing");
+        }
+    })
+    .await;
 }
 
 #[tokio::test]

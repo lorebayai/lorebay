@@ -875,7 +875,11 @@ function GoalPage(input: GoalPageViewProps) {
               ) : (
                 <span className={css.phoneBack} aria-hidden="true" />
               )}
-              <h1 className={css.phoneHeaderTitle}>
+              <h1
+                className={css.phoneHeaderTitle}
+                data-phone-title=""
+                data-long={title.length > 40 || undefined}
+              >
                 {checksOpenPhone ? t("web.goalPages.page.checksTitle") : title}
               </h1>
               <span className={css.phoneHeaderActions}>{tools}</span>
@@ -922,6 +926,9 @@ function GoalPage(input: GoalPageViewProps) {
                   <p className={css.waitingHint}>{waiting.hint}</p>
                 )}
                 {receiptBlock}
+                {title.length > 40 && (
+                  <h2 className={css.wholeName}>{title}</h2>
+                )}
               </div>
               <div className={css.phoneFoot}>
                 {readyLabel ? (
@@ -977,6 +984,11 @@ function GoalPage(input: GoalPageViewProps) {
                     </p>
                     {isWarningTone && status.reason && <p>{status.reason}</p>}
                     {statusAdditionalBlock}
+                    {title.length > 40 && (
+                      <h2 className={css.wholeName} data-long="">
+                        {title}
+                      </h2>
+                    )}
                   </>
                 ) : (
                   <>

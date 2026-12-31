@@ -1802,6 +1802,7 @@ pub(super) async fn save_person_member(
         model.updated_at = Set(now);
         model.removed_at = Set(None);
         model.removed_cause = Set(None);
+        model.owner_transferred_at = Set(None);
         model.context_revision = Set(Some(Uuid::now_v7()));
         repository.update(model).await?;
     } else {

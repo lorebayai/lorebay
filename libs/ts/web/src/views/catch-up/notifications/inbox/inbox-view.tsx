@@ -553,6 +553,10 @@ function InboxContent(projection: InboxViewProps) {
     selection?: FoldSelection;
   }>(undefined);
   const previousNavigation = useRef<readonly InboxSelection[]>([]);
+  const openOrder = useRef<{
+    id: string;
+    order: readonly InboxSelection[];
+  }>(undefined);
   const pagedRows = useRef<ReadonlySet<string>>(undefined);
   const base = useContext(FrameWebBase);
   const active = useRef(false);
@@ -1054,6 +1058,20 @@ function InboxContent(projection: InboxViewProps) {
   });
 
   useLayoutEffect(() => {
+    if (
+      tab === "waiting" &&
+      currentId !== undefined &&
+      rowNavigation.some(
+        (row) => row.id === currentId && row.section === "queue",
+      )
+    ) {
+      openOrder.current = { id: currentId, order: rowNavigation };
+    } else if (tab !== "waiting" || openOrder.current?.id !== currentId) {
+      openOrder.current = undefined;
+    }
+  });
+
+  useLayoutEffect(() => {
     if (!vanished) return;
     const index = previousNavigation.current.findIndex(
       (row) => row.id === vanished,
@@ -1373,18 +1391,29 @@ function InboxContent(projection: InboxViewProps) {
     const index = rowNavigation.findIndex(({ id }) => id === currentId);
     let target;
     if (index < 0 && currentId) {
-      const fullOrder = tab === "all" ? activities : waitingOrder;
+      const remembered =
+        tab === "waiting" && openOrder.current?.id === currentId
+          ? openOrder.current.order
+          : undefined;
+      const fullOrder =
+        remembered ?? (tab === "all" ? activities : waitingOrder);
       const position = fullOrder.findIndex(({ id }) => id === currentId);
       if (position >= 0) {
-        const around =
-          key === "j"
-            ? fullOrder.slice(position + 1)
-            : fullOrder.slice(0, position);
-        const ids = new Set(around.map(({ id }) => id));
-        target =
-          key === "j"
+        const neighbor = (direction: "j" | "k") => {
+          const around =
+            direction === "j"
+              ? fullOrder.slice(position + 1)
+              : fullOrder.slice(0, position);
+          const ids = new Set(around.map(({ id }) => id));
+          return direction === "j"
             ? rowNavigation.find(({ id }) => ids.has(id))
             : rowNavigation.findLast(({ id }) => ids.has(id));
+        };
+        target =
+          neighbor(key) ??
+          (remembered
+            ? (neighbor(key === "j" ? "k" : "j") ?? rowNavigation[0])
+            : undefined);
         if (!target) return true;
       }
     }

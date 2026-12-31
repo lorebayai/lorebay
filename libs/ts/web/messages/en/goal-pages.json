@@ -245,7 +245,15 @@
     "noMatchFilterLine": "Try clearing a filter.",
     "clearSearch": "Clear search",
     "clearFilters": "Clear filters",
+    "onlyFinishedTitle": "All goals are finished",
     "onlyFinishedLine": "Every goal is achieved or stopped.",
+    "ownerFind": {
+      "label": "Find an owner",
+      "loading": "Looking for owners…",
+      "more": "Type a name to narrow the list.",
+      "none": "No owners found.",
+      "failed": "Owners couldn’t load."
+    },
     "showThem": "Show them",
     "periodsSummary": "{total, plural, one {{held} of # period held} other {{held} of # periods held}}{hasFailed, select, yes {, {failed} failed} other {}}",
     "goalView": "Goal view",

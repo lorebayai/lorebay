@@ -54,6 +54,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "erasure-tombstones-and-purges",
     "export-ready-email",
     "files-link-reported-updates",
+    "former-private-owner-return-notices",
     "goal-health-and-org-departure-updates",
     "goal-health-recovery-notices-on-track",
     "goal-offer-declined-updates",

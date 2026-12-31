@@ -80,6 +80,7 @@ import {
   knowledgeHref,
   levelsAt,
   syntheticRulesFolderId,
+  totalReads,
   type Entry,
   type Folder,
   type Location,
@@ -107,6 +108,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   search?: KnowledgeSearch;
   phone: boolean;
   canReview: boolean;
+  /** The review sheet, shown in place of the folder under the same header. */
+  review?: React.ReactNode;
   canEdit: boolean;
   canFix: boolean;
   canSeeProposed?: boolean;
@@ -704,6 +707,14 @@ function KnowledgeLibrary(
 
   const ancestors = levels.slice(0, -1);
   const parentDepth = ancestors.length - 1;
+  const folderCover =
+    path.length > 0 &&
+    !entry &&
+    !props.entryEditor &&
+    !searching &&
+    !listBlocked &&
+    !props.empty;
+  const emptyFolder = folderCover && !at.entries.length && !at.folders.length;
   const desktopColumn = !phone && (
     <>
       {ancestors.map((folder, depth) =>
@@ -719,16 +730,18 @@ function KnowledgeLibrary(
           />
         ) : null,
       )}
-      <KnowledgeColumn
-        key={`${pathKey}:${order}`}
-        folder={at}
-        depth={path.length}
-        {...{ path, entry, opened, limit, order }}
-        rowHref={rowHref}
-        options={columnOptions}
-        onStep={step}
-        onOpen={openColumn}
-      />
+      {!emptyFolder && (
+        <KnowledgeColumn
+          key={`${pathKey}:${order}`}
+          folder={at}
+          depth={path.length}
+          {...{ path, entry, opened, limit, order }}
+          rowHref={rowHref}
+          options={columnOptions}
+          onStep={step}
+          onOpen={openColumn}
+        />
+      )}
     </>
   );
   function openColumn(
@@ -839,14 +852,38 @@ function KnowledgeLibrary(
   }
 
   const banner = edge === "readonly" && props.readOnlyNotice;
-  const folderCover =
-    path.length > 0 &&
-    !entry &&
-    !props.entryEditor &&
-    !searching &&
-    !listBlocked &&
-    !props.empty;
   const canCreate = canEdit && canWrite && !props.entryEditor;
+  const hasReadFigures =
+    !phone &&
+    !entry &&
+    !listBlocked &&
+    !searching &&
+    !emptyFolder &&
+    activity &&
+    entriesIn(at).some(
+      (record) => !record.proposed && !record.removed && totalReads(record) > 0,
+    );
+  const folderEmptyState = emptyFolder ? (
+    <div className={styles.paneEmpty}>
+      <PageListState
+        title={t("web.library.view.emptyFolder")}
+        line={t("web.library.view.emptyLine")}
+        actionContent={
+          canCreate ? (
+            <Button
+              variant={pendingReview ? "secondary" : "primary"}
+              size={phone ? "touch" : "lg"}
+              onClick={() => {
+                runAction("/new-entry");
+              }}
+            >
+              {t("web.library.view.newEntry")}
+            </Button>
+          ) : undefined
+        }
+      />
+    </div>
+  ) : undefined;
   const newEntryInPage = props.empty && !searching && !props.onConnectTool;
   const canCreateFromMenu = canCreate && !newEntryInPage;
   const newFolder = () => {
@@ -858,7 +895,7 @@ function KnowledgeLibrary(
       folder={path.length > 0}
       onCover={phone && folderCover}
       canEdit={canCreateFromMenu}
-      canReview={canReview && canWrite}
+      canReview={canReview && canWrite && !props.review}
       onAction={runAction}
       onNewFolder={
         canCreateFromMenu && (phone || !folderCover) ? newFolder : undefined
@@ -896,14 +933,16 @@ function KnowledgeLibrary(
     />
   );
   const header =
-    coverShown && !phoneSearchOpen ? (
+    (coverShown || (props.review && (phone || props.empty))) &&
+    !phoneSearchOpen ? (
       <VisuallyHidden render={<h1 />}>
         {t("web.library.header.title")}
       </VisuallyHidden>
     ) : (
       <KnowledgeHeader
         key={pathKey}
-        {...{ phone, onQuery, newEntryInPage }}
+        {...{ phone, onQuery }}
+        newEntryInPage={newEntryInPage || emptyFolder}
         searchable={searchable && !props.entryEditor}
         onAction={runAction}
         query={shownQuery}
@@ -969,6 +1008,7 @@ function KnowledgeLibrary(
         !(phone && props.entryEditor) && <FrameOfflineNotice />
       )}
       {pendingReview &&
+        !props.review &&
         !searching &&
         !props.entryEditor &&
         !entry &&
@@ -983,6 +1023,7 @@ function KnowledgeLibrary(
           />
         )}
       {own &&
+        !props.review &&
         canWrite &&
         !listBlocked &&
         !searching &&
@@ -1042,6 +1083,8 @@ function KnowledgeLibrary(
           }}
           onOpen={openHit}
         />
+      ) : props.review && !props.entryEditor ? (
+        props.review
       ) : props.empty ? (
         <PageListState
           title={t("web.library.view.emptyTitle")}
@@ -1261,17 +1304,19 @@ function KnowledgeLibrary(
                         onOpen={onReview}
                       />
                     )}
-                    <KnowledgeColumn
-                      key={`${pathKey}:${order}`}
-                      folder={at}
-                      depth={path.length}
-                      {...{ path, limit, order }}
-                      rowHref={rowHref}
-                      options={columnOptions}
-                      phone
-                      onStep={step}
-                      onOpen={openColumn}
-                    />
+                    {folderEmptyState ?? (
+                      <KnowledgeColumn
+                        key={`${pathKey}:${order}`}
+                        folder={at}
+                        depth={path.length}
+                        {...{ path, limit, order }}
+                        rowHref={rowHref}
+                        options={columnOptions}
+                        phone
+                        onStep={step}
+                        onOpen={openColumn}
+                      />
+                    )}
                   </>
                 ) : (
                   <div className={styles.paneContent}>
@@ -1285,19 +1330,30 @@ function KnowledgeLibrary(
                         }}
                       />
                     )}
-                    {activity && (
-                      <ReadFigures
-                        folder={at}
-                        home={path.length === 0}
-                        asOf={asOf}
-                        onEntry={onEntry}
-                      />
-                    )}
-                    {!entryCount(at) && !at.folders.length && (
-                      <p className={styles.note}>
-                        {t("web.library.view.emptyFolder")}
-                      </p>
-                    )}
+                    {folderEmptyState ??
+                      (hasReadFigures ? (
+                        <ReadFigures
+                          folder={at}
+                          home={path.length === 0}
+                          asOf={asOf}
+                          onEntry={onEntry}
+                        />
+                      ) : (
+                        <div className={styles.paneEmpty}>
+                          <PageListState
+                            title={
+                              activity
+                                ? t("web.library.view.noReadsTitle")
+                                : t("web.library.view.browseTitle")
+                            }
+                            line={
+                              activity
+                                ? t("web.library.view.noReadsLine")
+                                : t("web.library.view.browseLine")
+                            }
+                          />
+                        </div>
+                      ))}
                   </div>
                 )}
               </>

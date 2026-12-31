@@ -376,6 +376,20 @@
   font: var(--type-display-lg);
   font-variation-settings: var(--type-display-lg-variation);
 }
+.ringWrap {
+  display: contents;
+}
+.wholeName,
+.phoneCenter .wholeName {
+  display: none;
+}
+.ringBeside {
+  display: none;
+  color: var(--color-on-surface);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  white-space: nowrap;
+}
 @container goal (inline-size >= 1000px) {
   .page:not([data-phone]) > .layout {
     max-inline-size: var(--page-column-task-wide-width);
@@ -536,6 +550,58 @@
   gap: var(--space-md);
   min-block-size: 0;
   padding-block: var(--space-md);
+}
+/* The count outgrows its ring at large text, and a full-size title hides what waits. */
+@container goal (inline-size < 18rem) {
+  .ringWrap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-sm);
+  }
+  .ring {
+    inline-size: 3rem;
+  }
+  .ringText {
+    display: none;
+  }
+  .ringBeside {
+    display: block;
+  }
+  .phoneCenter h2,
+  .phoneCenter h2[data-long],
+  .waitingTitle,
+  .wholeName {
+    font: var(--phone-title-narrow-typography);
+    font-variation-settings: normal;
+    letter-spacing: normal;
+  }
+  .phoneCenter {
+    padding-block: var(--space-sm);
+  }
+  .phoneCenter h2 {
+    margin-block-start: 0;
+  }
+
+  /* The header already names it; a whole long name would push what's wrong out of sight. */
+  .phoneCenter h2[data-long] {
+    order: 1;
+  }
+  .wholeName,
+  .phoneCenter .wholeName {
+    display: block;
+    overflow-wrap: anywhere;
+  }
+  .wholeName {
+    margin: 0;
+    color: var(--color-on-surface);
+  }
+  /* A name that isn't repeated below is read in full only here. */
+  .phoneHeaderTitle:not([data-long]) {
+    line-clamp: none;
+    -webkit-line-clamp: none;
+  }
 }
 .phoneFoot {
   display: grid;

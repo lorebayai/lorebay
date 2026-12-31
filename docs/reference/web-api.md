@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **260** (211 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **262** (213 public, 49 internal).
 Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -27,9 +27,9 @@ called out in Notes. Errors return `application/problem+json`.
 - [Goals](#goals) (37)
 - [Tasks](#tasks) (24)
 - [Files and previews](#files-and-previews) (19)
-- [Knowledge](#knowledge) (24)
+- [Knowledge](#knowledge) (25)
 - [Personal context](#personal-context) (7)
-- [Requests](#requests) (20)
+- [Requests](#requests) (21)
 - [Comments](#comments) (21)
 - [Pins](#pins) (5)
 - [Inbox and notifications](#inbox-and-notifications) (5)
@@ -280,6 +280,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline` | `decline_knowledge` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/dismiss` | `dismiss_knowledge` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `DELETE` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text` | `erase_knowledge_proposal` | Bearer | Public | 200, 202, 403, 404, 409, 422 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/view` | `view_knowledge` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/propose` | `propose_knowledge` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/rules` | `list_knowledge_rules` | Bearer | Public | 200, 400, 401, 402, 403, 404, 405, 409, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}` | `get_knowledge` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
@@ -329,6 +330,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/decline` | `decline_request` | Bearer | Public | 200, 202, 400, 401, 403, 404, 409, 422, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/hand-off` | `hand_off_request` | Bearer | Public | 200, 400, 401, 403, 404, 409, 413, 415, 422, 500, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/not-me` | `not_me_request` | Bearer | Public | 200, 400, 401, 403, 404, 409, 422, 503 | — |
+| `POST` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/reassign` | `reassign_request` | Bearer | Public | 200, 400, 401, 403, 404, 409, 413, 415, 422, 500, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions` | `list_request_revisions` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/revisions` | `revise_request` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/withdraw` | `withdraw_request` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | — |

@@ -900,9 +900,22 @@ export function updateActivity(
   const action = show?.action;
   const href = action && link(action.url);
   const baseActivity = updateRowActivity(update, now, t, reader);
+  const splitShow =
+    !baseActivity.title &&
+    (baseActivity.kind === "Space" || baseActivity.kind === "Org") &&
+    show?.text
+      ? show.text.indexOf("\n")
+      : -1;
   return {
     ...baseActivity,
-    text: show?.text ?? baseActivity.text,
+    text:
+      splitShow !== -1 && show?.text
+        ? show.text.slice(0, splitShow)
+        : (show?.text ?? baseActivity.text),
+    note:
+      splitShow !== -1 && show?.text
+        ? show.text.slice(splitShow + 1).replaceAll("\n", " · ")
+        : baseActivity.note,
     approvedText:
       target?.state === "available" ? detail?.approvedText : undefined,
     approvedGoal:
