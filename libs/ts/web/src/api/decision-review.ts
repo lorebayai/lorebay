@@ -105,6 +105,7 @@ const entryAfter = z.object({
   rule: z.boolean(),
   files: z.array(linked.extend({ name: z.string() })),
 });
+const changedFiles = z.array(linked.extend({ name: z.string() })).optional();
 const knowledgeChange = z.object({
   hash: z.string(),
   entry: entryAfter.nullable(),
@@ -162,6 +163,8 @@ export const knowledgeProposalReview = requestKnowledgeReview
     change: knowledgeChange.extend({
       folder: lines,
       text_changed: z.boolean(),
+      attached: changedFiles,
+      removed: changedFiles,
     }),
   })
   .refine(

@@ -36,6 +36,7 @@ import {
   ruleRowLabels,
   type ChangeFacts,
 } from "./change-to-decide";
+import { ChangedFiles } from "./changed-files";
 import type { ruleImpact } from "./rule-confirmation";
 import css from "./focused-review.module.css";
 
@@ -297,6 +298,13 @@ export function ChangeEvidence({
         ruleText={rule}
         summary={isNew ? change.summary : undefined}
         why={why}
+        attachments={
+          <ChangedFiles
+            navigation={context.navigation}
+            attached={change.attached}
+            removed={change.removed}
+          />
+        }
         facts={facts}
         sheet={{ rows, underRows }}
         detailsOpen={detailsOpen}

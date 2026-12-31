@@ -3,6 +3,7 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
+import type { ChangedFile } from "./changed-files";
 
 export type ReviewEntryIntent = {
   kind: "edit-reversal";
@@ -61,6 +62,8 @@ export interface ReviewChange {
   context?: string;
   placement: string;
   effects: readonly string[];
+  attached?: readonly ChangedFile[];
+  removed?: readonly ChangedFile[];
   similar?: readonly string[];
   stale?: boolean;
   staleReason?: "removed";

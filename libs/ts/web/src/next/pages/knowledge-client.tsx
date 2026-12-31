@@ -1404,7 +1404,7 @@ function KnowledgeWorkspace({
     return { kind: "unknown", message };
   }
 
-  /** The answer for a file that failed after its entry was moved or created. */
+  /** The answer for a file that failed after its entry was moved. */
   function fileLeftBehind(
     landed: LandedEntry,
     detail?: string,
@@ -1420,40 +1420,12 @@ function KnowledgeWorkspace({
         error: detail,
         errorKey: detail
           ? undefined
-          : landed.id
-            ? "web.knowledge.refusal.createdPartial"
-            : "web.knowledge.refusal.movedPartialChanges",
+          : "web.knowledge.refusal.movedPartialChanges",
       },
     };
   }
 
-  /** A new entry takes its file once it exists. */
-  async function attachToCreated(
-    result: Awaited<ReturnType<typeof editEntryAction>>,
-    submitted: EditorSession,
-    marker: string,
-  ) {
-    const file = submitted.draft.attachmentFile;
-    if (!submitted.creating || !file) return result;
-    if (!result.ok || result.value.kind !== "entry") return result;
-    const { id, path, version, removed } = result.value;
-    const landed = { id, path, version, removed };
-    const edited = await editEntryAction({
-      reader,
-      namespace: scene.namespaceId,
-      space: scene.spaceId,
-      entry: id,
-      version,
-      files: [{ name: file.name, size: file.size }],
-      idempotencyKey: idempotencyKeyFor(marker, `attach:${id}`),
-    });
-    if (!edited.ok) return fileLeftBehind(landed, edited.detail);
-    if (edited.value.kind === "entry") return edited;
-    if (edited.value.kind !== "upload") return fileLeftBehind(landed);
-    return { ok: true as const, value: { ...edited.value, landed } };
-  }
-
-  /** Sends a new file to its store and reports it, which lands the edit. */
+  /** Sends a new file to its store and reports it, which lands the write. */
   async function settleUpload(
     result: Awaited<ReturnType<typeof editEntryAction>>,
     submitted: EditorSession,
@@ -1488,8 +1460,12 @@ function KnowledgeWorkspace({
       reader,
       namespace: scene.namespaceId,
       space: scene.spaceId,
-      entry: landed?.id ?? submitted.recordId,
-      version: landed?.version ?? submitted.version,
+      ...(submitted.creating
+        ? {}
+        : {
+            entry: submitted.recordId,
+            version: landed?.version ?? submitted.version,
+          }),
       file: store.fileId,
       store: store.storeId,
       sent: received,
@@ -2460,12 +2436,10 @@ function KnowledgeWorkspace({
               applyProposedReceipt(result.value, { backHref: entryHref });
               return undefined;
             }
-            if (result.value.kind === "entry") {
-              navigateToEntryTarget(
-                result.value,
-                t("web.library.client.restoredFrom", { version: pinned.from }),
-              );
-            }
+            navigateToEntryTarget(
+              result.value,
+              t("web.library.client.restoredFrom", { version: pinned.from }),
+            );
             return undefined;
           }
 
@@ -2598,17 +2572,30 @@ function KnowledgeWorkspace({
             };
           }
 
+          const newEntry = {
+            reader,
+            namespace: scene.namespaceId,
+            space: scene.spaceId,
+            name: submitted.draft.name.trim(),
+            summary: submitted.draft.summary.trim(),
+            content: submitted.draft.body,
+            ...(submitted.draft.attachmentFile
+              ? {
+                  files: [
+                    {
+                      name: submitted.draft.attachmentFile.name,
+                      size: submitted.draft.attachmentFile.size,
+                    },
+                  ],
+                }
+              : {}),
+          };
           let result: Awaited<ReturnType<typeof editEntryAction>>;
           try {
             result = submitted.creating
               ? await writeEntryAction({
-                  reader,
-                  namespace: scene.namespaceId,
-                  space: scene.spaceId,
+                  ...newEntry,
                   path: writePath,
-                  name: submitted.draft.name.trim(),
-                  summary: submitted.draft.summary.trim(),
-                  content: submitted.draft.body,
                   idempotencyKey,
                 })
               : folderChanged
@@ -2666,13 +2653,8 @@ function KnowledgeWorkspace({
               attempt.keptPath = writePath;
               try {
                 result = await writeEntryAction({
-                  reader,
-                  namespace: scene.namespaceId,
-                  space: scene.spaceId,
+                  ...newEntry,
                   path: writePath,
-                  name: submitted.draft.name.trim(),
-                  summary: submitted.draft.summary.trim(),
-                  content: submitted.draft.body,
                   idempotencyKey: idempotencyKeyFor(
                     marker,
                     `path:${writePath}`,
@@ -2687,11 +2669,7 @@ function KnowledgeWorkspace({
 
           let settled: Awaited<ReturnType<typeof settleUpload>>;
           try {
-            settled = await settleUpload(
-              await attachToCreated(result, submitted, marker),
-              submitted,
-              marker,
-            );
+            settled = await settleUpload(result, submitted, marker);
           } catch (error) {
             setUnansweredMarker(marker);
             throw error;
@@ -2737,17 +2715,13 @@ function KnowledgeWorkspace({
               router.refresh();
               return undefined;
             }
-            const { id, path, version, error, errorKey, conflict } =
-              settled.value;
+            const { path, version, error, errorKey, conflict } = settled.value;
             const errorText = refusalText(t, {
               detail: error,
               messageKey: errorKey,
             });
             const base = {
-              // A new entry holds everything typed but the file.
-              ...(id
-                ? { ...submitted.draft, attachmentFile: undefined }
-                : submitted.base),
+              ...submitted.base,
               path,
               folder: submitted.draft.folder,
               folderPath: submitted.draft.folderPath,
@@ -2755,13 +2729,7 @@ function KnowledgeWorkspace({
             setEditor((active) =>
               isSameSession(active, submitted) && active
                 ? receiveConflict(
-                    {
-                      ...active,
-                      creating: false,
-                      recordId: id ?? active.recordId,
-                      version,
-                      base,
-                    },
+                    { ...active, version, base },
                     conflict,
                     submitted.draft,
                   )
@@ -3663,9 +3631,7 @@ function KnowledgeWorkspace({
                     creating={editor.creating}
                     contributor={contributor}
                     blocked={blocked}
-                    // A new entry's proposal carries no file.
                     canAttach={
-                      !(editor.creating && contributor) &&
                       isReleased("web_uploads", scene.navigation.released) &&
                       isReleased("uploads", scene.navigation.released)
                     }

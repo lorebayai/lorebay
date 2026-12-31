@@ -1837,9 +1837,19 @@ function KnowledgeRecordStory({
           before: creating ? "" : current.body,
           after: value.body,
           placement: value.folder,
-          effects: value.attachmentFile
-            ? [`Attaches ${value.attachmentFile.name}`]
-            : [],
+          effects: [],
+          ...(value.attachmentFile
+            ? {
+                attached: [
+                  {
+                    id: `${entryId}-attachment`,
+                    key: "F-30",
+                    short_link: null,
+                    name: value.attachmentFile.name,
+                  },
+                ],
+              }
+            : {}),
         },
       ],
     };

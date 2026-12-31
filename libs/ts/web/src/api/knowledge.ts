@@ -260,6 +260,18 @@ export const readKnowledgeHistory = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+// A new file is named here; its bytes follow, and their report lands the write.
+const newFile = z.object({
+  name: z.string(),
+  size: z.number().int().positive().optional(),
+  content: z.literal("").optional(),
+  encoding: z.literal("utf-8").optional(),
+});
+const knowledgeStores = z.object({
+  outcome: z.literal("done"),
+  stores: z.tuple([uploadStoreAnswerSchema.omit({ task_id: true })]),
+});
+
 export const writeKnowledge = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
@@ -268,17 +280,12 @@ export const writeKnowledge = {
     name: z.string().optional(),
     summary: z.string(),
     content: z.string(),
+    files: z.array(newFile).optional(),
   }),
-  answer: knowledgeWrite,
+  answer: z.union([knowledgeStores, knowledgeWrite]),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
-
-// An edit with a new file answers where to send its bytes; the last report lands the edit.
-const knowledgeStores = z.object({
-  outcome: z.literal("done"),
-  stores: z.tuple([uploadStoreAnswerSchema.omit({ task_id: true })]),
-});
 
 export const editKnowledge = {
   method: "PATCH",
@@ -290,19 +297,7 @@ export const editKnowledge = {
     summary: z.string().optional(),
     content: z.string().optional(),
     /** The attached files after this edit: kept ones by ID, new ones by name; absent keeps them all. */
-    files: z
-      .array(
-        z.union([
-          z.string(),
-          z.object({
-            name: z.string(),
-            size: z.number().int().positive().optional(),
-            content: z.literal("").optional(),
-            encoding: z.literal("utf-8").optional(),
-          }),
-        ]),
-      )
-      .optional(),
+    files: z.array(z.union([z.string(), newFile])).optional(),
   }),
   answer: z.union([knowledgeStores, knowledgeWrite]),
   surface: "web_api",
