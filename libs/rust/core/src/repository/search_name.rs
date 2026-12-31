@@ -190,7 +190,7 @@ impl<C: ConnectionTrait> SearchNames<'_, C> {
 pub(crate) struct SearchNameRepository<'a, C>(pub &'a C);
 
 impl NameKind {
-    pub(crate) const fn as_str(self) -> &'static str {
+    const fn as_str(self) -> &'static str {
         match self {
             Self::File => "file",
             Self::Goal => "goal",

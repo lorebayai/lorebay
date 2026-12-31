@@ -1,5 +1,4 @@
 use anyhow::Result;
-use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
     QuerySelect, QueryTrait, Set,
@@ -11,10 +10,9 @@ use super::operator_record::OperatorRecord;
 use super::record_field_catalogue::{FieldColumn, FieldRows, FieldTable};
 use crate::entity::{
     moment_fact as fact, moment_fact_scope as scope, space_checkpoint as checkpoint,
-    space_person_request as request, space_search_name as name, space_task as task,
-    space_task_result as result,
+    space_person_request as request, space_task as task, space_task_result as result,
 };
-use crate::repository::NameKind;
+use crate::repository::SearchNameRepository;
 
 pub(super) async fn derived_copies(
     tx: &DatabaseTransaction,
@@ -161,13 +159,13 @@ pub(super) async fn rewrite_names(
     task: Uuid,
     text: &str,
 ) -> Result<()> {
-    name::Entity::update_many()
-        .col_expr(name::Column::Name, Expr::value(text))
-        .filter(name::Column::TenantId.eq(tenant))
-        .filter(name::Column::Kind.eq(NameKind::Task.as_str()))
-        .filter(name::Column::ObjectId.eq(task))
-        .exec(tx)
-        .await?;
+    if let Some(task_row) = task::Entity::find_by_id(task)
+        .filter(task::Column::TenantId.eq(tenant))
+        .one(tx)
+        .await?
+    {
+        SearchNameRepository(tx).rename(&task_row).await?;
+    }
     let events = scope::Entity::find()
         .select_only()
         .column(scope::Column::EventId)
