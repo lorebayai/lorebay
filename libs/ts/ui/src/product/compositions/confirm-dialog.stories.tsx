@@ -227,7 +227,7 @@ const sampleRoster = [world.worstCase.long, ...world.people].map(
 
 function Face({ name, large }: { name: string; large?: boolean }) {
   return (
-    <Avatar size={large ? "lg" : "md"}>
+    <Avatar aria-hidden="true" size={large ? "lg" : "md"}>
       <AvatarFallback>{personInitials(name)}</AvatarFallback>
     </Avatar>
   );
@@ -272,7 +272,7 @@ function Removal({
   const goalCounts = example === "long" ? [9, 3] : [];
   const people = namedTakeovers.map(({ id, name }, index) => ({
     id,
-    face: <Face name={name} />,
+    face: <Face name={rtl ? rtlRecipient : name} />,
     text: rtl
       ? `${rtlRecipient} يتولى هدفين`
       : `${firstName(name)} takes over ${String(goalCounts[index] ?? 2)} goals`,
@@ -328,7 +328,15 @@ function Removal({
         {
           id: quill.id,
           heading: `${quill.name} stops`,
-          face: <AgentMark name={quill.name} harness={quill.harness} />,
+          face: (
+            <AgentMark
+              badge="corner"
+              harness={quill.harness}
+              hideName
+              name={quill.name}
+              size="md"
+            />
+          ),
           items: [
             counted("tasks", tasksCanceled, "tasks canceled"),
             counted("requests", 1, "request withdrawn"),
@@ -362,7 +370,7 @@ function Removal({
   return (
     <>
       <MemberRoster
-        organizationId={world.org.slug}
+        organizationId={world.org.id}
         organization={world.org.name}
         viewerId="elena"
         members={sampleRoster}

@@ -13,7 +13,6 @@
   grid-template-columns: subgrid;
   align-items: center;
   min-inline-size: 0;
-  border-block-end: var(--space-border) solid var(--color-outline-subtle);
   padding-block: var(--confirm-dialog-loss-before-padding)
     var(--confirm-dialog-loss-after-padding);
   color: var(--color-on-surface);
@@ -21,9 +20,15 @@
   overflow-wrap: anywhere;
 }
 
+.row:not(:last-child),
+.rows:has(+ .rows) .row {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
 .count {
   grid-column: 1;
   grid-row: 1;
+  justify-self: start;
   max-inline-size: min(10ch, 45vi);
   font: var(--confirm-dialog-loss-number-typography);
   font-variation-settings: var(--type-headline-lg-variation);
@@ -35,11 +40,11 @@
 }
 
 .row[data-tone="warning"] .text {
-  color: var(--color-warning);
+  color: var(--color-accent);
+  font-weight: 600;
 }
 
-.text,
-.action {
+.text {
   grid-column: 2;
 }
 
@@ -58,10 +63,6 @@
 
 .rows[data-takeover] .row {
   min-block-size: var(--confirm-dialog-takeover-height);
-}
-
-.rows[data-takeover] .row:last-child {
-  border-block-end: 0;
 }
 
 .rows[data-compact] {

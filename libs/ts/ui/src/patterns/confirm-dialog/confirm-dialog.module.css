@@ -123,7 +123,15 @@
 }
 
 .lossSummary {
+  display: grid;
+  grid-template-columns: minmax(var(--space-2xl), max-content) minmax(0, 1fr);
+  column-gap: var(--space-sm);
   min-inline-size: 0;
+}
+
+.lossSummary > [data-slot="loss-rows"] {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
 }
 
 .lossSummary:empty {
@@ -576,7 +584,7 @@
 }
 
 .effects h3 {
-  font: var(--type-label-lg);
+  font: var(--confirm-dialog-detail-heading-typography);
 }
 
 .effects p {
@@ -934,8 +942,17 @@
   min-inline-size: 0;
 }
 
-.content[data-changes] > .confirmation {
+.changesPanel > [data-slot="change-summary-groups"] {
   margin-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.content > .confirmation:not([hidden]) {
+  margin-block-start: var(--space-xs);
+}
+
+.confirmation[hidden] {
+  display: none;
 }
 
 .content[data-loss-rows][data-presentation="dialog"] {

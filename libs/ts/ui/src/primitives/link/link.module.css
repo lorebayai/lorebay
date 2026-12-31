@@ -55,7 +55,7 @@
   text-underline-offset: 3px;
 }
 
-.link[aria-disabled="true"] {
+.link:is(:disabled, [aria-disabled="true"]) {
   color: var(--color-on-surface-muted);
 }
 

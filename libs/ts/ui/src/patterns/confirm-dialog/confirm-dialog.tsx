@@ -667,24 +667,30 @@ function ConfirmDialogBody(
   );
   const desktopChanges = changes != null && !props.sheet;
   const desktopOpen = desktopChanges && viewingDetails;
+  const pinConfirmation = props.sheet || desktopChanges;
   const question = (
     <Title
+      aria-labelledby={`${id}-question`}
       className={styles.title}
       data-with-face={!showDetailsView && face != null ? "" : undefined}
     >
       {!showDetailsView && face != null && (
-        <span className={styles.face} aria-hidden="true">
-          {face}
-        </span>
+        <span className={styles.face}>{face}</span>
       )}
-      <span>{showDetailsView ? resolvedDetailsTitle : title}</span>
+      <span id={`${id}-question`}>
+        {showDetailsView ? resolvedDetailsTitle : title}
+      </span>
     </Title>
   );
   const summary = description != null && (
     <Description className={styles.summary}>{description}</Description>
   );
   const confirmationField = confirmation && (
-    <div className={styles.confirmation}>
+    <div
+      className={styles.confirmation}
+      hidden={showDetailsView || undefined}
+      data-drawer-no-drag=""
+    >
       <Field>
         <FieldLabel htmlFor={id}>{confirmation.confirmationLabel}</FieldLabel>
         <div
@@ -831,7 +837,7 @@ function ConfirmDialogBody(
         )}
         {secondaryAction}
         {props.variant === "required-reason" && props.reason}
-        {!desktopChanges && confirmationField}
+        {!pinConfirmation && confirmationField}
         {hasDetails && !props.sheet && !desktopChanges && (
           <Disclosure className={styles.disclosure}>
             <DisclosureTrigger
@@ -849,7 +855,6 @@ function ConfirmDialogBody(
         )}
         {children}
       </div>
-      {desktopChanges && confirmationField}
       {showDetailsView && (
         <DialogFooter
           className={styles.actions}
@@ -886,6 +891,7 @@ function ConfirmDialogBody(
           <Icon icon={ChevronRight} className={styles.sheetDetailsChevron} />
         </button>
       )}
+      {pinConfirmation && confirmationField}
       {notice != null && (
         <div
           id={`${id}-notice`}

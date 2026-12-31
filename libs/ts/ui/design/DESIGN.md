@@ -446,7 +446,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `on-surface-disabled` | Disabled text. |
 | `on-surface-placeholder` | Placeholder text in enabled inputs. |
 | `on-surface-subtle` | Icons, marks and gridlines. Never text. |
-| `primary` | Primary buttons, links, focus rings, selection, current-item indicators. |
+| `primary` | Primary buttons, row actions, focus rings, selection, current-item indicators. |
 | `primary-hover` | Primary while hovered. |
 | `primary-pressed` | Primary while pressed. |
 | `on-primary` | Text and icons on primary. |
@@ -927,7 +927,7 @@ here.
   the answers or item to approve (name/value pairs in one quiet block for
   approvals, checks and evidence links in one quiet block for goal
   confirmations), the consequence sentence where the server does not act itself,
-  one closed gray line (above the buttons on a computer, under them on a phone)
+  one closed gray line above the buttons on every screen
   and two equal action buttons (side by side on a computer with main last,
   stacked main-first at 48px on a phone). A standalone approval or goal card
   uses the 640px task column token (`--page-column-task-width`).
@@ -981,7 +981,7 @@ here.
   control for the Members "People N / Agents N" switch and for Reading and
   motion choices in Settings (intrinsic widths, `touch` size on phones).
 - **Outside the app (AuthPanel and FocusedPage).** Pages outside the app
-  (sign-in, codes, invitations, ended links, deleted account, agent consent)
+  (sign-in, codes, invitations, agent consent)
   share one frame: logo, title, one sentence, one job, centered in a 412px
   column with no card (184px seal only when no object data is shown). Signed-in
   approval and reading pages keep the app frame and use one raised 560px card
@@ -989,15 +989,16 @@ here.
   copy; long text keeps the main button reading "Read the rest" on a full page
   (or "Show the rest" inside a card) until seen whole. Two buttons share the
   card width equally ("Cancel" or "Decline" first, main last; stacked
-  main-first on phones). Account deleted uses the gone-page layout.
+  main-first on phones). Ended links, unavailable records and deleted accounts
+  use the gone-page layout with words alone.
 - **Standalone form and card actions.** Use 40px on desktop and at least
   48px on phones and touch screens held sideways. Show password has a
   44px touch target. Both frames reserve safe-area insets and scroll
   their content inside them.
 - **Consent.** Who acts for whom and where, the warning, where sign-in returns
   to, what the tool can do, what it gets and who reads it stay in sight. The
-  full text sits in "What exactly" (above the buttons on a computer, below them
-  on a phone opening a sheet). Center the tool and organization or agent as a
+  full text sits in "What exactly" above the buttons, opening a separate sheet
+  on a phone. Center the tool and organization or agent as a
   party pair (56px tiles, 28px marks, 18px arrow), or a single centered 56px
   tool tile when choosing the organization, with the tool name and verification
   status beneath (omitted on a single verified choose-org tile).
@@ -1007,9 +1008,9 @@ here.
   tall and let it grow for a wrapped value. The message that connects a tool uses numbered connector steps.
 - **Disclosure.** One closed gray facts line per view ("See what changes",
   "See details", "What it does"), arrow down opening in place above buttons on
-  a computer, arrow to side on a phone (opens a page, or from a question opens a
+  a computer, arrow to side above buttons on a phone (opens a page, or from a question opens a
   second sheet with `Back`). A change summary replaces the short facts on a
-  computer, keeping “Hide changes” above the actions. No costs,
+  computer, keeping “Hide changes” before the revealed facts in reading order. No costs,
   deletion or access solely inside. Whole texts to read and closed counted
   sections ("Activity 24") are not such a line. Keyboard activation and reduced
   motion reveal it immediately.
@@ -1217,8 +1218,8 @@ here.
   Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
   the 400px overlay panel (a screen on phone).
-- **Audit rows.** One sentence says who did what, with the actor in medium
-  weight and the AM/PM time beside it. Desktop rows are 50px inside a raised
+- **Audit rows.** Show who, a one-word verb, what and when, with the actor in
+  medium weight and the AM/PM time beside it. Desktop rows are 50px inside a raised
   card under calendar day headings (`Today`, `Yesterday`, then the date); a
   32px actor mark (pale avatar for former members, square tile with a 16px
   corner tool logo for agents, landmark icon for system actions) leads the row.
@@ -1294,7 +1295,7 @@ here.
 - **Knowledge change review.** Shows why, every changed paragraph whole, every
   effect (warning when something breaks), and "The whole entry" closed, above
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
-  reason/whole entry sit behind the closed line under the buttons). Rule
+  reason/whole entry sit behind the closed line above the buttons). Rule
   changes ask for a fresh sign-in.
 - **Waiting change.** While a change waits, a band in the folder's color
   mixed lightly into the sheet sits above the Byline: the actor's mark and
@@ -1904,8 +1905,9 @@ here.
   concerns a person or agent. A face and a long name leave room for the name to
   wrap. Loss rows use a 34px figure and 17px words, with 11px above, 12px below
   and one hairline between them. Red means something stops or is lost, ink
-  means it moves or stays. Use warning ink where someone can newly read
-  something. A row reads as a full sentence. Omit zero rows. Each takeover
+  means it moves or stays. Use semibold `accent` text where someone can newly
+  read something, with the number in ink. A row reads as a full sentence.
+  Omit zero rows. Each takeover
   gets a 32px face and a 58px minimum row beside one sentence, up to three
   rows and a final count for the rest.
   “See what changes” precedes its contents in reading order. Details group
@@ -3554,6 +3556,7 @@ components:
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
+  confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-question: {size: "{spacing.2xl}", typography: "600 2rem/1.1 var(--font-fraunces)"}
   confirm-dialog-sheet-question: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
   confirm-dialog-loss-number: {typography: "600 2.125rem/1.05 var(--font-fraunces)"}
@@ -3563,6 +3566,7 @@ components:
   confirm-dialog-takeover: {height: 58px}
   confirm-dialog-scale: {size: 0.97}
   change-summary: {width: 42%}
+  change-summary-group-heading: {typography: "600 0.9375rem/1.35 var(--font-instrument-sans)"}
   change-summary-picker: {width: 14rem}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
   confirm-dialog-summary-sheet: {size: 1rem}

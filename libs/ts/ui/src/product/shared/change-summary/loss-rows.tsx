@@ -13,7 +13,8 @@ type CountedFact = {
   sentence: string;
 };
 
-export type LossRowItem = Fact & { action?: ReactNode } & (
+export type LossRowItem = Fact &
+  (
     | { count?: never; tone?: never; sentence?: never }
     | (CountedFact & { tone?: "loss" | "warning" })
   );
@@ -44,8 +45,13 @@ export function LossRows({
   if (!rows.length) return null;
 
   return (
-    <ul className={styles.rows} role="list" data-compact={compact || undefined}>
-      {rows.map(({ id, text, count, sentence, tone, action }) => (
+    <ul
+      className={styles.rows}
+      role="list"
+      data-slot="loss-rows"
+      data-compact={compact || undefined}
+    >
+      {rows.map(({ id, text, count, sentence, tone }) => (
         <li
           key={id}
           className={styles.row}
@@ -59,7 +65,6 @@ export function LossRows({
           >
             {text}
           </span>
-          {action != null && <div className={styles.action}>{action}</div>}
         </li>
       ))}
     </ul>
@@ -80,7 +85,12 @@ export function TakeoverRows({
   const remaining = overflow && overflow.count > 0 ? overflow : undefined;
 
   return (
-    <ul className={styles.rows} role="list" data-takeover="">
+    <ul
+      className={styles.rows}
+      role="list"
+      data-slot="loss-rows"
+      data-takeover=""
+    >
       {(remaining ? people.slice(0, visibleTakeovers) : people).map(
         ({ id, face, text }) => (
           <li key={id} className={styles.row}>

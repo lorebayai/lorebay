@@ -190,7 +190,7 @@ export function ChangeSummary(props: ChangeSummaryProps) {
   if (props.groups) {
     const Heading = props.headingLevel ?? "h3";
     return (
-      <div className={styles.groups}>
+      <div className={styles.groups} data-slot="change-summary-groups">
         {props.groups.map(({ id, heading, face, items, muted }) => (
           <section
             key={id}
@@ -198,11 +198,7 @@ export function ChangeSummary(props: ChangeSummaryProps) {
             data-muted={muted || undefined}
           >
             <div className={styles.groupHeading}>
-              {face != null && (
-                <span className={styles.groupFace} aria-hidden="true">
-                  {face}
-                </span>
-              )}
+              {face != null && <span className={styles.groupFace}>{face}</span>}
               <Heading>{heading}</Heading>
             </div>
             <LossRows items={items} compact />
