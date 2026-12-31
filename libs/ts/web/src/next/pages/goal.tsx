@@ -4,8 +4,8 @@ import { notFound } from "next/navigation";
 import { getGoalPage } from "../../api/goals";
 import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
-import { matchRoute, routePath } from "../../routes";
-import { withinBasePath } from "../../routes/web-address";
+import { routePath } from "../../routes";
+import { requestLinkToken } from "./request-link-token";
 import { requestAddress, webAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
@@ -28,18 +28,6 @@ import { noteMovedSpace, readSpacePage, SpacePageFailure } from "./space-page";
 
 export const generateMetadata = pageTitleMetadata("goal");
 export type GoalParams = { namespace: string; space: string; key: string };
-
-function requestLinkToken(shortLink: string | null | undefined) {
-  if (!shortLink) return undefined;
-  const configured = new URL(host.bases.web);
-  const parsed = URL.parse(shortLink);
-  if (!parsed || parsed.origin !== configured.origin) return undefined;
-  const prefix = configured.pathname.replace(/\/+$/u, "");
-  if (!withinBasePath(parsed.pathname, prefix)) return undefined;
-  const relative = parsed.pathname.slice(prefix.length) || "/";
-  const matched = matchRoute(relative);
-  return matched?.id === "request_link" ? matched.params.token : undefined;
-}
 
 async function readGoalRoute({ namespace, space, key }: GoalParams) {
   const [page, goal, timeZone, viewer, locale] = await Promise.all([

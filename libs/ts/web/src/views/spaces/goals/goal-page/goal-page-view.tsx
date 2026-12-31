@@ -93,7 +93,7 @@ export interface GoalPageViewProps extends SceneNavigation {
   commentCount?: number;
   onComments?: () => void;
   menu?: readonly {
-    id?: "copy_link" | "copy_done_condition";
+    id?: "copy_link" | "copy_done_condition" | "open_live_view";
     label: string;
     run: () => void;
   }[];
@@ -294,9 +294,11 @@ function GoalPage(input: GoalPageViewProps) {
     menu: input.menu?.filter(
       ({ id }) =>
         id === "copy_link" ||
-        (id === "copy_done_condition"
-          ? isReleased("copy_done_condition", navigation.released)
-          : canWrite),
+        (id === "open_live_view"
+          ? isReleased("live_view", navigation.released)
+          : id === "copy_done_condition"
+            ? isReleased("copy_done_condition", navigation.released)
+            : canWrite),
     ),
     pin: readerPin(
       isReleased("pins", navigation.released) ? input.pin : undefined,
