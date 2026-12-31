@@ -229,19 +229,7 @@ pub(super) async fn complete_knowledge_file(
     candidate: stored::Model,
     (reported_at, content, fence): (i64, Option<PreparedVersion>, Option<ExtractFence>),
 ) -> Result<Result<CompletedUpload, CompleteUploadError>, CompleteUploadError> {
-    check_store_owner_pub(caller, &candidate)?;
-    let space = candidate.space_id.to_string();
-    if fence.is_none() {
-        write
-            .begin_operation(
-                caller,
-                call_operation(&candidate),
-                CallTarget::Space(&space),
-            )
-            .await?
-            .map_err(KnowledgeError::from)?;
-    }
-    let siblings = lock_call_rows(write.transaction(), &candidate).await?;
+    let siblings = begin_knowledge_complete(write, caller, &candidate, fence).await?;
     let access = knowledge_report_access(write, caller, &candidate).await;
     let (parent, row) = lock_knowledge_upload(write.transaction(), caller, &candidate).await?;
     if row.refused_at.is_some() {
@@ -285,6 +273,30 @@ pub(super) async fn complete_knowledge_file(
     Ok(Ok(CompletedUpload::Knowledge(Box::new(
         land_knowledge_file(write, caller, (role, entry, base), (file, row)).await?,
     ))))
+}
+
+async fn begin_knowledge_complete(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    candidate: &stored::Model,
+    fence: Option<ExtractFence>,
+) -> Result<Vec<stored::Model>, CompleteUploadError> {
+    check_store_owner_pub(caller, candidate)?;
+    let space = candidate.space_id.to_string();
+    if fence.is_none() {
+        write
+            .begin_operation(caller, call_operation(candidate), CallTarget::Space(&space))
+            .await?
+            .map_err(KnowledgeError::from)?;
+    }
+    write
+        .check_tenant(&caller.tenant_id)
+        .map_err(KnowledgeError::from)?;
+    // `knowledge_report_access` takes `NoKeyUpdate` on `tenant`; hold it before any child lock.
+    super::tenants::lock_tenant_for_person_change(write.transaction(), &caller.tenant_id)
+        .await
+        .map_err(|error| KnowledgeError::from(SpaceAccessError::from(error)))?;
+    Ok(lock_call_rows(write.transaction(), candidate).await?)
 }
 
 async fn knowledge_report_access(
