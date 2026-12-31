@@ -951,6 +951,16 @@ async fn goal_proposal_can_be_approved_after_space_restore() {
         1,
         "request.already_withdrawn",
     );
+    let path = space_path(&space);
+    let prompt = get(&server, &format!("{path}/join-prompt?tool=other")).await;
+    server
+        .json(
+            Method::POST,
+            &format!("{path}/join"),
+            json!({"name":"Harbor", "code":prompt["join_code"]}),
+            tokens["access_token"].as_str(),
+        )
+        .await;
     assert_success(&run_shell(&server, &env, &args).await);
     assert_success(
         &server
@@ -2109,6 +2119,11 @@ async fn goal_decide_after_not_me_exits_without_opening_browser() {
         .run(&["request", "not-me", &key, "--space", &space, "--yes"])
         .await;
     assert_success(&undone);
+    assert_success(
+        &server
+            .run(&["request", "show", &key, "--space", &space])
+            .await,
+    );
     let (opener, marker) = server.browser_opener();
     let approve = server
         .cli(&["goal", "approve", "G-1", "--space", &space, "--json"])

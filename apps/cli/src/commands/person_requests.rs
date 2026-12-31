@@ -2335,7 +2335,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
     let verb = receipt_verb(body, action);
     let named = request_label(body).or_else(|| body["id"].as_str());
     let mut line = format!("{} {verb}", named.unwrap_or("the request"));
-    if action == "approve"
+    if verb == "approved"
         && let Some(subject) = approval_receipt_subject(body)
     {
         line.push_str(&format!(" · {subject}"));
