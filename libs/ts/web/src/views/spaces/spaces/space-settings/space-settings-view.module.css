@@ -10,11 +10,33 @@
   min-inline-size: 0;
 }
 
-.editor {
+.sheetForm {
   display: grid;
   gap: var(--space-md);
   min-inline-size: 0;
-  padding: var(--space-xs) var(--space-md) var(--space-md);
+}
+
+.sheetRoleOption {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.sheetRoleName {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.subviewBack {
+  margin-inline-start: calc(-1 * var(--space-xs));
+  --button-ghost-text-color: var(--color-on-surface-muted);
+}
+
+.subview {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
 }
 
 .placeholder {
@@ -28,13 +50,42 @@
   padding-block: 0;
 }
 
+.group {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.groupHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  padding-inline: var(--space-3xs);
+}
+
+.groupHeading {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-lg);
+}
+
 .placeholderRow {
   display: grid;
-  grid-template-columns: minmax(6rem, 24%) minmax(0, 1fr);
-  gap: var(--space-xs);
+  grid-template-columns: var(--settings-row-label-min-width) minmax(0, 1fr);
+  column-gap: var(--space-icon-md);
   align-items: center;
-  min-block-size: calc(var(--space-2xl) + var(--space-xs));
-  padding-block: var(--space-2xs);
+  min-block-size: var(--settings-row-height);
+  padding-block: var(--space-xs);
+}
+
+@container settings-row (width <= 560px) {
+  .placeholderRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-xs);
+    min-block-size: var(--settings-phone-row-height);
+  }
 }
 
 .placeholderRow + .placeholderRow {
@@ -61,24 +112,6 @@
 
 .rowActions [data-copy-state] [data-label] {
   justify-self: end;
-}
-
-.actionStrut {
-  display: inline-grid;
-  align-items: center;
-  min-block-size: var(--space-control-lg);
-  padding-block: var(--space-2xs);
-  font: var(--full-page-action-typography, var(--type-label-button));
-  inline-size: 0;
-  overflow: hidden;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-@media (width <= 640px), (pointer: coarse) {
-  .actionStrut {
-    min-block-size: var(--space-2xl);
-  }
 }
 
 .page

@@ -350,6 +350,9 @@ export function SpaceSettingsClient({
   const archiveConfirmationRef = useRef({ id: 0, open: false });
   const archiveButton = useRef<HTMLButtonElement>(null);
   const deleteConfirmationRef = useRef({ id: 0, open: false });
+  const returnToDeleteRef = useRef<
+    { id: number; counts: SpaceDeletionPreview } | undefined
+  >(undefined);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const idempotencyKeysRef = useRef(
     new Map<string, { signature: string; key: string }>(),
@@ -754,6 +757,26 @@ export function SpaceSettingsClient({
   const isOwner = space.role === "owner";
   const mayArchive = !archived && isOwner;
   const mayDelete = archived && isOwner;
+  function closeExportConfirmation() {
+    if (confirmation?.kind !== "export") {
+      returnToDeleteRef.current = undefined;
+      return;
+    }
+    const savedDelete = returnToDeleteRef.current;
+    returnToDeleteRef.current = undefined;
+    if (savedDelete && mayDelete) {
+      deleteConfirmationRef.current = { id: savedDelete.id, open: true };
+      setConfirmation({
+        kind: "delete",
+        id: savedDelete.id,
+        counts: savedDelete.counts,
+        name: space.name,
+      });
+      return;
+    }
+    setConfirmation(undefined);
+  }
+
   const spaceExport = useExport({
     scope: {
       kind: "space",
@@ -778,13 +801,15 @@ export function SpaceSettingsClient({
       open: confirmation?.kind === "export",
       error: confirmation?.kind === "export" ? confirmation.error : undefined,
       onOpen: () => {
-        if (!inFlightRef.current) setConfirmation({ kind: "export" });
+        if (!inFlightRef.current) {
+          returnToDeleteRef.current =
+            confirmation?.kind === "delete"
+              ? { id: confirmation.id, counts: confirmation.counts }
+              : undefined;
+          setConfirmation({ kind: "export" });
+        }
       },
-      onClose: () => {
-        setConfirmation((current) =>
-          current?.kind === "export" ? undefined : current,
-        );
-      },
+      onClose: closeExportConfirmation,
       onError: (error) => {
         setConfirmation((current) =>
           current?.kind === "export" ? { ...current, error } : current,
@@ -1070,7 +1095,8 @@ export function SpaceSettingsClient({
           size={phone ? "touch" : "page-action"}
           hideIcon
           text={currentPrompt}
-          failedLabel={t("web.spaceManage.settingsClient.copy")}
+          label={t("web.spaceManage.settingsClient.copyPrompt")}
+          failedLabel={t("web.spaceManage.settingsClient.copyPrompt")}
           onResult={(result) => {
             if (currentPrompt !== latestPromptRef.current) return;
             if (result === "copied") {
@@ -1208,12 +1234,17 @@ export function SpaceSettingsClient({
       : undefined,
   };
 
-  const peopleRoleLabel = spaceRoleName(t, space.joiningRole);
+  const joiningBehavior = (role: JoiningRole) =>
+    role === "admin"
+      ? t("web.spaceManage.spaceSettings.behaviorAdmin")
+      : role === "viewer"
+        ? t("web.spaceManage.spaceSettings.behaviorViewer")
+        : t("web.spaceManage.spaceSettings.behaviorContributor");
   const joiningRow: SpaceSetting = {
     id: "joining-role",
     label: t("web.spaceManage.settingsClient.peopleWhoJoin"),
-    value: peopleRoleLabel,
-    defaultValue: spaceRoleName(t, "contributor"),
+    value: joiningBehavior(space.joiningRole),
+    defaultValue: joiningBehavior("contributor"),
     saved: saved === "joining-role",
     reset: () => {
       void savePatch("reset:joining-role", "joining-role", "reset", {
@@ -1223,12 +1254,13 @@ export function SpaceSettingsClient({
     edit: {
       label: t("web.spaceManage.settingsClient.editJoiningRole"),
       field: {
-        kind: "select",
+        kind: "radio",
         label: t("web.spaceManage.settingsClient.peopleWhoJoin"),
         initial: space.joiningRole,
         choices: joiningRole.options.map((role) => ({
           value: role,
-          label: spaceRoleName(t, role),
+          label: joiningBehavior(role),
+          description: spaceRoleName(t, role),
         })),
         hint: t("web.spaceManage.settingsClient.joiningRoleHint"),
       },
@@ -1260,13 +1292,22 @@ export function SpaceSettingsClient({
     },
     edit: {
       label: t("web.spaceManage.settingsClient.editWhoAddsPeople"),
+      title: t("web.spaceManage.settingsClient.whoAddsPeopleTitle", {
+        space: space.name,
+      }),
       field: {
-        kind: "select",
+        kind: "radio",
         label: t("web.spaceManage.settingsClient.whoAddsPeople"),
         initial: space.adders,
         choices: spaceAdders.options.map((adders) => ({
           value: adders,
           label: addersLabel(adders),
+          description:
+            adders === "contributors"
+              ? t(
+                  "web.spaceManage.settingsClient.addersContributorsDescription",
+                )
+              : t("web.spaceManage.settingsClient.addersLeadsDescription"),
         })),
         hint: t("web.spaceManage.settingsClient.addersHint"),
       },
@@ -1668,6 +1709,11 @@ export function SpaceSettingsClient({
         confirmation={viewConfirmation}
         onCloseConfirmation={() => {
           if (inFlightRef.current) return;
+          if (confirmation?.kind === "export") {
+            closeExportConfirmation();
+            return;
+          }
+          returnToDeleteRef.current = undefined;
           archiveConfirmationRef.current.open = false;
           deleteConfirmationRef.current.open = false;
           idempotencyKeysRef.current.delete("rotate-join-code");

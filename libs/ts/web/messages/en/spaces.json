@@ -85,7 +85,7 @@
     "unavailable": "{brand} couldn’t get the result of this change. Try again."
   },
   "settingsLoading": {
-    "title": "Space settings",
+    "title": "Settings",
     "ariaLabel": "Loading space settings"
   },
   "spaceAction": {
