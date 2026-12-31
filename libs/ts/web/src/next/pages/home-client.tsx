@@ -346,16 +346,14 @@ export function HomeClient({
     ),
     `${locale} ${timeZone ?? "UTC"}`,
   );
-  const onHint = useEffectEvent(({ kind, scopes }: PageHint) => {
+  const onHint = useEffectEvent(({ kind }: PageHint) => {
     if (kind === "members" || kind === "spaces") {
       rereadAll();
       return false;
     }
-    if (kind === "feed" && scopes.every(({ scope }) => scope === "switcher"))
-      return false;
     const sources = homeHintSources[kind];
     if (sources) reread(sources);
-    return kind === "agents" && Boolean(start || connectUnread);
+    return kind === "agents";
   });
   const onResync = useEffectEvent(() => {
     rereadAll();
@@ -960,17 +958,6 @@ export function HomeClient({
         return { current: viewLayout(current) };
       }}
       onOpenAddress={open}
-      onRefresh={() => {
-        const mandatory = ["waiting", "agents"] as const;
-        const failed = mandatory.filter(
-          (source) => unanswered[source] === "failed",
-        );
-        if (failed.length) reread(failed);
-        else {
-          rereadAll();
-          refresh();
-        }
-      }}
       onRetryWidget={(kind) => {
         const source = homeWidgets[homeWidgetCode(kind) ?? ""]?.source;
         if (source) reread([source]);

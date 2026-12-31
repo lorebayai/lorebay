@@ -1040,6 +1040,7 @@ export default function FrameRoute({
       const url = countsAddress(base, namespaceId, reader);
       const active = countsScope.current;
       if (!active || active.id !== countsKey) return;
+      const listener = pageHints.current;
       const readNumber = ++active.latest;
       const change = noteChange();
       for (const id of hintedSpaces) active.pending.add(id);
@@ -1056,7 +1057,12 @@ export default function FrameRoute({
       }
       function finish(canRead: boolean) {
         if (!stillActive() || !refreshAfterCounts) return;
-        if (canRead && (resync || accessChanged)) pageHints.current?.onResync();
+        if (
+          canRead &&
+          (resync || accessChanged) &&
+          pageHints.current === listener
+        )
+          listener?.onResync();
         refreshPage(reread, change);
       }
 
@@ -1117,7 +1123,8 @@ export default function FrameRoute({
         // The connection can drop between the status and the body.
         .catch(() => {
           if (!stillActive() || !refreshAfterCounts) return;
-          if (resync || accessChanged) resyncAndRefresh();
+          if ((resync || accessChanged) && pageHints.current === listener)
+            resyncAndRefresh();
           else refresh();
         });
     },

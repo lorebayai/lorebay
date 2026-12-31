@@ -2576,16 +2576,23 @@ function HomePageContent({
       );
     });
   });
-  const missingMandatoryRead =
-    (widgetStates?.waiting?.state === "failed" &&
-      !renderItems.some(({ kind }) => kind === "waiting")) ||
-    (widgetStates?.agents?.state === "failed" &&
-      !renderItems.some(({ kind }) => kind === "agents"));
+  const failedMandatory = (["waiting", "agents"] as const).filter(
+    (kind) =>
+      widgetStates?.[kind]?.state === "failed" &&
+      !renderItems.some((item) => item.kind === kind),
+  );
   const mandatoryReadNotice =
-    missingMandatoryRead && onRefresh ? (
+    failedMandatory.length && (onRetryWidget || onRefresh) ? (
       <Notice tone="danger" role="alert">
         <span>{t("web.home.view.loadFailedLine")}</span>
-        <Button variant="ghost" size="sm" onClick={onRefresh}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            if (onRetryWidget) failedMandatory.forEach(onRetryWidget);
+            else onRefresh?.();
+          }}
+        >
           {t("web.home.view.tryAgain")}
         </Button>
       </Notice>
