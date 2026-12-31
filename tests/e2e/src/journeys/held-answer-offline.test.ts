@@ -1,3 +1,5 @@
+import type { APIResponse, Request, Route } from "@playwright/test";
+
 import { expect, test } from "../fixtures";
 import {
   agentNeeds,
@@ -126,15 +128,80 @@ test("web/catch-up/inbox: Undo a held answer while offline", async ({
 
   await inbox.select(question);
 
-  await test.step("an Undo pressed offline is sent once back online", async () => {
-    await option.click();
-    await expect(undo).toBeVisible();
-    await tab.context().setOffline(true);
-    await undo.click();
-    await expect(waiting).toBeVisible();
-    await expect(option).toBeHidden();
-    await tab.context().setOffline(false);
-    await expect(option).toBeVisible({ timeout: 60_000 });
+  await test.step("an older Inbox page leaves Undo available offline", async () => {
+    const refreshQuestion = "Should Scout waive the return fee?";
+    const refreshRow = tab
+      .locator("[data-queue-row]")
+      .filter({ hasText: refreshQuestion });
+    const inboxPath = new URL(tab.url()).pathname;
+    const onInbox = (url: URL) => url.pathname === inboxPath;
+    const ready = Promise.withResolvers<{
+      route: Route;
+      response: APIResponse;
+    }>();
+    const pending = new Set<Request>();
+    const finished = (request: Request) => pending.delete(request);
+    const held: { captured: boolean; route?: Route; offline: boolean } = {
+      captured: false,
+      offline: false,
+    };
+    const blockPageRead = () => held.offline || held.captured;
+    const gate = async (route: Route) => {
+      const request = route.request();
+      const headers = request.headers();
+      const pageRead = request.method() === "GET" && "rsc" in headers;
+      // A list action could reveal the marker before the delayed page lands.
+      const listRead =
+        request.method() === "POST" &&
+        "next-action" in headers &&
+        request.postData()?.includes('"order":');
+      if (held.offline || (held.captured && pageRead) || listRead) {
+        await route.abort("internetdisconnected");
+      } else if (pageRead && !("next-router-prefetch" in headers)) {
+        const response = await route.fetch();
+        const body = response.ok() ? await response.text() : "";
+        if (blockPageRead()) await route.abort("internetdisconnected");
+        else if (body.includes(refreshQuestion)) {
+          held.captured = true;
+          held.route = route;
+          ready.resolve({ route, response });
+        } else await route.fulfill({ response });
+      } else {
+        pending.add(request);
+        await route.continue();
+      }
+    };
+    await expect(option).toBeEnabled();
+    tab.on("requestfinished", finished);
+    tab.on("requestfailed", finished);
+    await tab.route(onInbox, gate);
+    try {
+      await ask(refreshQuestion);
+      await tab.context().setOffline(true);
+      await tab.context().setOffline(false);
+      const older = await ready.promise;
+      await option.click();
+      await expect(undo).toBeVisible();
+      held.offline = true;
+      await tab.context().setOffline(true);
+      await expect.poll(() => pending.size).toBe(0);
+      await expect(refreshRow).toBeHidden();
+      held.route = undefined;
+      await older.route.fulfill({ response: older.response });
+      await expect(refreshRow).toBeVisible();
+      await expect(undo).toBeVisible();
+      await expect(option).toBeHidden();
+      await undo.click();
+      await expect(waiting).toBeVisible();
+      await expect(option).toBeHidden();
+    } finally {
+      await held.route?.abort("internetdisconnected");
+      await tab.unroute(onInbox, gate);
+      tab.off("requestfinished", finished);
+      tab.off("requestfailed", finished);
+      await tab.context().setOffline(false);
+    }
+    await expect(option).toBeEnabled({ timeout: 60_000 });
     await expect(waiting).toBeHidden();
     expect(await onServer()).toMatchObject({
       status: "pending",
