@@ -1303,6 +1303,16 @@ Usage: `lorebay knowledge proposals [OPTIONS]`
 | `--folder <FOLDER>` | No | Filter to proposals targeting one folder |
 | `--after <AFTER>` | No | Continue after the cursor from a previous part |
 
+### `lorebay knowledge reads`
+
+Show agents' reads per day of each entry over the reads window
+
+Usage: `lorebay knowledge reads [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--space <SPACE>` | No | Space to inspect |
+
 ### `lorebay knowledge remove`
 
 Remove an entry directly or open a removal proposal as a Contributor
@@ -1649,7 +1659,7 @@ Conflicts: `--hash` cannot be combined with `--version`; `--content`, `--content
 | `--decided-by <decided-by>` | No | Person deciding the preceding check |
 | `--evidence <EVIDENCE>` | No | Evidence needed by the preceding check; empty text clears it |
 | `--remove <REMOVE>` | No | Check key or ID to remove; repeat for more checks |
-| `--version <VERSION>` | No | Approval version printed by request show for a Knowledge proposal |
+| `--version <VERSION>` | No | Approval version printed by request show for a proposal |
 | `--hash <HASH>` | No | Proposal hash you read |
 | `--path <PATH>` | No | New entry path |
 | `--name <NAME>` | No | New display name |

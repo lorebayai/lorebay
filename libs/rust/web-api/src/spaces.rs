@@ -1,9 +1,10 @@
 use std::sync::OnceLock;
 
+use axum::Extension;
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::routing::{delete, post};
@@ -19,10 +20,10 @@ use lorebay_core::{
     get_space_with_reach, join_space_as_owner_in, list_spaces_filtered, read_space,
     resolve_reach_space,
 };
-use lorebay_http::{ApiTime, Page, PageQuery, present};
+use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
 use lorebay_http::{WriteResult, validation_failed};
-use lorebay_messages::{Message, message};
+use lorebay_messages::{Locale, Message, message};
 use lorebay_problem::{InvalidField, InvalidFieldDocument, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -570,14 +571,16 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
-) -> Result<Json<JoinPromptResponse>, ApiProblem> {
+    language: Option<Extension<RequestLanguage>>,
+) -> Result<(HeaderMap, Json<JoinPromptResponse>), ApiProblem> {
     caller.person()?;
+    let language = join_prompt_language(language);
     let live_tools = live_tools(&state, &caller).await?;
     let named = lorebay_core::get_space_join_prompt_for_tool(
         state.library(),
         &caller,
         &path.space,
-        query.request(),
+        query.request(language.locale()),
         &live_tools,
     )
     .await;
@@ -603,7 +606,9 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     .await?;
     prompt.plugin_request = plugin_request;
     prompt.recent_plugin_request = recent_plugin_request;
-    Ok(Json(prompt))
+    let mut headers = HeaderMap::new();
+    language.apply(&mut headers);
+    Ok((headers, Json(prompt)))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -658,9 +663,10 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
 }
 
 impl JoinPromptQuery {
-    fn request(&self) -> JoinPromptRequest<'_> {
+    fn request(&self, locale: Locale) -> JoinPromptRequest<'_> {
         JoinPromptRequest::builder()
             .tool(self.tool.as_deref())
+            .locale(locale)
             .connect_step(if self.connect_step {
                 ConnectStep::Always
             } else {
@@ -680,7 +686,9 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
-) -> Result<Json<AccountJoinPromptResponse>, ApiProblem> {
+    language: Option<Extension<RequestLanguage>>,
+) -> Result<(HeaderMap, Json<AccountJoinPromptResponse>), ApiProblem> {
+    let language = join_prompt_language(language);
     let is_web = caller.channel == Some(ActorChannel::Web);
     let seen = OnceLock::new();
     let live_tools = async {
@@ -695,7 +703,7 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     let mut prompt: AccountJoinPromptResponse = lorebay_core::get_account_join_prompt(
         state.library(),
         &caller,
-        query.request(),
+        query.request(language.locale()),
         live_tools,
     )
     .await?
@@ -710,7 +718,18 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     .await?;
     prompt.plugin_request = plugin_request;
     prompt.recent_plugin_request = recent_plugin_request;
-    Ok(Json(prompt))
+    let mut headers = HeaderMap::new();
+    language.apply(&mut headers);
+    Ok((headers, Json(prompt)))
+}
+
+pub(crate) fn join_prompt_language(
+    language: Option<Extension<RequestLanguage>>,
+) -> RequestLanguage {
+    language.map_or_else(
+        || RequestLanguage::builder().asked(None).build(),
+        |Extension(language)| language,
+    )
 }
 
 async fn offered_plugin_requests<S: WebApiState>(

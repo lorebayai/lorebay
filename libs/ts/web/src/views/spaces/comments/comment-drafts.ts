@@ -132,3 +132,62 @@ export function useCommentDraft(
     },
   };
 }
+
+type EditDraftState = {
+  editingId?: string;
+  drafts: ReadonlyMap<string, CommentComposerDraft>;
+};
+
+const emptyEditState: EditDraftState = { drafts: new Map() };
+const editDraftStore = new Map<string, EditDraftState>();
+const editChanges = new EventTarget();
+
+/** Keeps open comment edit drafts across view refreshes within the same tab. */
+export function useCommentEditDrafts(
+  namespace: string,
+  record: string,
+  viewer: string,
+) {
+  const key = ["lorebay.comment-edit", viewer, namespace, record]
+    .map(encodeURIComponent)
+    .join(":");
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      editChanges.addEventListener(key, listener);
+      return () => {
+        editChanges.removeEventListener(key, listener);
+      };
+    },
+    [key],
+  );
+  const snapshot = useCallback(
+    () => editDraftStore.get(key) ?? emptyEditState,
+    [key],
+  );
+  const state = useSyncExternalStore(subscribe, snapshot, () => emptyEditState);
+  const setEditingId = useCallback(
+    (editingId: string | undefined) => {
+      const current = editDraftStore.get(key) ?? emptyEditState;
+      editDraftStore.set(key, { ...current, editingId });
+      editChanges.dispatchEvent(new Event(key));
+    },
+    [key],
+  );
+  const setDraft = useCallback(
+    (id: string, draft: CommentComposerDraft | undefined) => {
+      const current = editDraftStore.get(key) ?? emptyEditState;
+      const drafts = new Map(current.drafts);
+      if (draft) drafts.set(id, draft);
+      else drafts.delete(id);
+      editDraftStore.set(key, { ...current, drafts });
+      editChanges.dispatchEvent(new Event(key));
+    },
+    [key],
+  );
+  return {
+    editingId: state.editingId,
+    drafts: state.drafts,
+    setEditingId,
+    setDraft,
+  };
+}

@@ -52,6 +52,7 @@ export interface Ask {
   answeredRecord?: { title: string; href: string };
   request: Request & { achievement?: ConfirmationEvidence };
   targetId?: string;
+  requestHref?: string;
   taskResult?: BoundTaskResult;
   resultAuthority?: BoundResultAuthority;
   focusAuthority?: BoundRequestAuthority;
@@ -87,6 +88,7 @@ export type GoalChapterEvent = ChapterEvent & {
 export type ScopedChapter = Omit<Chapter, "things" | "events"> & {
   events?: readonly GoalChapterEvent[];
   periodNumber?: number;
+  checks?: readonly Check[];
   things: readonly ScopedThing[];
 };
 

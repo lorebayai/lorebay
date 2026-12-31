@@ -400,7 +400,9 @@ async fn reject_person_request_keeps_person_request_with_reason() {
     assert!(millis(&rejected["decided_at"]).as_i64().unwrap() > 0);
     space_member(&server, &owner, Method::POST, "viewer").await;
     let bob = login(&server, "bob").await;
-    assert_eq!(read(&server, &bob, &request_key(1)).await, rejected);
+    let mut read_back = rejected.clone();
+    read_back["proposals"][0]["viewed"] = json!(false);
+    assert_eq!(read(&server, &bob, &request_key(1)).await, read_back);
     assert_eq!(
         list_page(&server, &owner, &knowledge_path(), &[]).await["items"],
         json!([])

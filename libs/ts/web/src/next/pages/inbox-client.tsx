@@ -3300,6 +3300,13 @@ export function InboxClient({
             restrictedTo={frame.restrictedTo}
             phone={phone}
             route="inbox"
+            solo={
+              !hasOpenBanner &&
+              !joinWaitsOn &&
+              !waitingRows.length &&
+              !resolvedRows.length &&
+              !updates.length
+            }
             emptyTitle={inboxEmptyTitle(
               t,
               frame.namespace.name,

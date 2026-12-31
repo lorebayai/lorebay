@@ -38,7 +38,7 @@ SPECIAL_HEADERS = {
     ("POST", "/v1/server/accounts/{account}/setup-links"): "Required `Idempotency-Key`",
     ("DELETE", "/v1/me/account"): "`Idempotency-Key` required when confirming deletion",
     ("DELETE", "/v1/namespaces/{namespace}/people/{person}"): "`Idempotency-Key` required when a fresh sign-in is required",
-    ("POST", "/v1/namespaces/{namespace}/step-ups"): "`Idempotency-Key` required without password confirmation",
+    ("POST", "/v1/namespaces/{namespace}/step-ups"): "Accepts recent browser proof under `sign_in.fresh_for` (default `1h`). `Idempotency-Key` required for accounts without a password.",
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"): "Forbids `Idempotency-Item`",
     ("DELETE", "/v1/namespaces/{namespace}/spaces/{space}/personal-context"): "Forbids `Idempotency-Item`",
     ("POST", "/v1/namespaces/{namespace}/spaces/{space}/personal-context/proposals"): "Forbids `Idempotency-Item`",

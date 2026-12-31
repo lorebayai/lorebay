@@ -3,7 +3,7 @@ use lorebay_core::WriteOutcome;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
-use super::accept::{accept_in, read_context_in};
+use super::accept::{AcceptanceSpaces, accept_in, read_context_in};
 use super::{Acceptance, SetupLinkAcceptance, SetupLinkAccepted, SetupLinkError};
 use crate::AuthState;
 use crate::repository::setup_link::SetupLinkRepository;
@@ -21,6 +21,10 @@ pub async fn accept_setup_link_in_transaction(
         .code(request.code)
         .revision(request.revision)
         .key(None)
+        .spaces(AcceptanceSpaces::Further {
+            ids: request.spaces,
+            ceiling: request.space_role_ceiling,
+        })
         .build();
     accept_in(state, transaction, &context, &acceptance).await
 }

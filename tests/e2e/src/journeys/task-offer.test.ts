@@ -66,18 +66,32 @@ test("core/spaces/tasks: Give a planned task to a teammate on the web", async ({
   await inbox.open(org.slug);
   await inbox.select("Will you take");
   const record = recipient.page.getByLabel("Selected record");
-  await expect(record.getByText(note, { exact: true })).toBeVisible();
+  await record.getByRole("button", { name: "See details" }).click();
+  await expect(recipient.page.getByText(note, { exact: true })).toBeVisible();
+  await recipient.page.keyboard.press("Escape");
+  await record.getByRole("button", { name: "More answers" }).click();
+  const answers = recipient.page.getByRole("dialog", {
+    name: /Will you take/u,
+  });
   await expect(
-    record.getByRole("button", { name: "No thanks", exact: true }),
+    answers.getByRole("button", { name: "No thanks", exact: true }),
   ).toBeVisible();
-  await inbox.decide("Take it");
-  await expect(record.getByText(/^Answered Take it\b/u)).toBeVisible();
+  await answers.getByRole("button", { name: "Take it", exact: true }).click();
+  await expect(
+    record.getByRole("heading", { name: "You answered" }),
+  ).toBeVisible();
+  await expect(
+    record.getByRole("status").filter({ hasText: "Take it" }),
+  ).toBeVisible();
   await new TaskPage(recipient.page, web).open(org.slug, space.slug, key);
   await expect(
     recipient.page.getByRole("heading", { name: /Connect your AI/u }),
   ).toBeVisible({ timeout: 60_000 });
   await recipient.page.getByRole("button", { name: "See details" }).click();
   await expect(
-    recipient.page.getByText("Taken by", { exact: true }),
+    recipient.page
+      .getByRole("dialog", { name: "Details" })
+      .getByText("Taken by", { exact: true })
+      .first(),
   ).toBeVisible();
 });

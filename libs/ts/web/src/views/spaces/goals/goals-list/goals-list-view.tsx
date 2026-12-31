@@ -221,7 +221,6 @@ function ScopedGoalsList({
   webBase = "",
   navigation,
   phone,
-  space,
   reader,
   readerId,
   goals,
@@ -1126,7 +1125,6 @@ function ScopedGoalsList({
           {...create}
           phone={phone}
           released={navigation.released}
-          space={space}
           owner={reader}
           onClose={() => {
             onDialog();

@@ -17,6 +17,7 @@ use crate::{
     PersonRequestStatus, ServerWordPlace, ServerWordsInput,
 };
 
+use super::goals::{GateScope, reopened_gates};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_ask::{inbox_destination, inbox_with_request};
 use super::space_access::check_active_person;
@@ -100,15 +101,13 @@ async fn read_agent_waiting_unlocked(
 ) -> Result<AgentWaiting, PersonRequestError> {
     check_active_person(handle, caller).await?;
     let agent = caller.agent.as_ref().ok_or(CallerError::AgentNotNamed)?;
-    let eligible = WaitingRequestRepository::builder()
-        .now(now)
-        .connection(handle.transaction())
-        .tenant(caller.tenant_id.as_str())
-        .person(caller.person_id())
-        .access(WaitingAccess::EligibleSponsor)
-        .build()
-        .sponsor_spaces()
-        .await?;
+    let eligible = WaitingRequestRepository::sponsor_spaces_for(
+        handle.transaction(),
+        caller.tenant_id.as_str(),
+        caller.person_id(),
+        None,
+    )
+    .await?;
     let allowed = readable_waiting_spaces(
         state,
         handle.transaction(),
@@ -243,12 +242,19 @@ async fn waiting_requests(
     allowed: &[Uuid],
     now: DateTime<Utc>,
 ) -> Result<(Vec<PersonRequestListItem>, u64, u64), PersonRequestError> {
+    let reopened_gates = reopened_gates(
+        handle.transaction(),
+        GateScope::Tenant(&caller.tenant_id, None),
+        now,
+    )
+    .await?;
     let repository = WaitingRequestRepository::builder()
         .now(now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
         .access(WaitingAccess::EligibleSponsor)
+        .reopened_gates(reopened_gates)
         .build();
     let outside = WaitingSelection {
         reach: (!allowed.is_empty()).then_some(SpaceReach::Outside(allowed)),

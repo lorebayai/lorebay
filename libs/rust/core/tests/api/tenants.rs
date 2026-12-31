@@ -25,15 +25,15 @@ use lorebay_core::{
     SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError,
     SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError,
     TenantInputError, TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteOperation,
-    WriteScope, WriteSubject, active_space_count_in, add_person, add_person_from_setup_link,
-    add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_space,
-    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
-    create_space_as_owner, create_tenant, default_entitlements, delete_tenant,
-    get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
-    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
-    read_namespace, read_role, read_space, release_tenant_slug, remove_person, remove_space_member,
-    resolve_space, restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
-    tenants_without_creator,
+    WriteScope, WriteSubject, active_open_space_ids, active_space_count_in, add_person,
+    add_person_from_setup_link, add_setup_link_spaces_in, add_space_member, archive_space,
+    change_person, change_space, change_space_hold, change_space_role_cap, change_tenant,
+    count_private_spaces, create_space_as_owner, create_tenant, default_entitlements, delete_space,
+    delete_tenant, get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks,
+    list_people, list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id,
+    preview_add_member, read_namespace, read_role, read_space, release_tenant_slug, remove_person,
+    remove_space_member, resolve_space, restore_space, tenant_slug_availability, tenants_by_id,
+    tenants_by_slug, tenants_without_creator,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -52,8 +52,9 @@ use super::helpers::messages as hold_messages;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, RefuseRead,
     SECOND_TENANT_ID, SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid,
-    org_member, page, spawn_tenant, wait_for_events, with_postgres, with_sqlite,
+    org_member, page, spawn_tenant, uid, wait_for_events, with_postgres, with_sqlite,
 };
+use super::isolation::other_tenant;
 use super::person_requests::archive_requests;
 use super::space_hold::hold_for_review;
 
@@ -487,6 +488,40 @@ async fn tenants_without_creator_finds_the_creatorless_tenant() {
     }
     with_postgres(scenario).await;
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn active_open_space_ids_keep_held_spaces_in_input_order() {
+    async fn scenario(fixture: &Fixture) -> anyhow::Result<()> {
+        let (state, owner) = (&fixture.state, &fixture.person);
+        let create = async |name: &str, visibility| -> anyhow::Result<String> {
+            let input = NewSpace::new(name.to_owned(), None)?.with_visibility(visibility);
+            Ok(create_space_as_owner(state, owner, input).await?.id)
+        };
+        let open = create("Open", SpaceVisibility::Open).await?;
+        let held = create("Held", SpaceVisibility::Open).await?;
+        let private = create("Private", SpaceVisibility::Private).await?;
+        let archived = create("Archived", SpaceVisibility::Open).await?;
+        let deleted = create("Deleted", SpaceVisibility::Open).await?;
+        let foreign = read_space(state, &other_tenant(fixture).await, SPACE)
+            .await?
+            .id;
+        hold_for_review(state, &owner.tenant_id, SpaceHoldScope::Space(uid(&held))).await?;
+        archive_space(state, owner, &archived, true).await?;
+        archive_space(state, owner, &deleted, true).await?;
+        delete_space(state, owner, &deleted, true, Some("Deleted")).await?;
+
+        let tx = fixture.database.begin().await?;
+        let ids = [&held, &foreign, &archived, &open, &deleted, &private].map(|id| uid(id));
+        assert_eq!(
+            active_open_space_ids(&tx, uid(&owner.tenant_id), &ids).await?,
+            [uid(&held), uid(&open)]
+        );
+        tx.commit().await?;
+        Ok(())
+    }
+    with_postgres(async |fixture| scenario(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]

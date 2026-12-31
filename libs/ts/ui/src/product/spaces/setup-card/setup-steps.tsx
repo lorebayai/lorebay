@@ -2,18 +2,18 @@
 
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
-import {
-  Collapsible,
-  CollapsiblePanel,
-  CollapsibleTrigger,
-} from "@ui-sdk/react/collapsible";
-import { Check, ChevronRight, Copy } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { Check, ChevronRight, Copy, Plug } from "lucide-react";
+import { useState, type ReactNode, type Ref } from "react";
 import { Icon } from "../../../icon";
-import { cx } from "../../../styles/cx";
 import { Button } from "../../../primitives/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "../../../primitives/disclosure";
 import { Spinner } from "../../../primitives/spinner";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { HarnessLogo } from "../../agents/harness-logo";
 import { ManualCopy } from "../../shared/manual-copy";
 import styles from "./setup-card.module.css";
 
@@ -30,142 +30,134 @@ export type SetupStepsProps = {
   data: SetupCardData;
   step: SetupStep;
   activity?: SetupActivity;
-  /** Omit the size to use the standalone card layout. */
   size?: "S" | "M" | "L";
-  /** Checks step 1 when the step is optional. */
   connected?: boolean;
-  /** Renders plain step words and descriptions without links or buttons. */
   plain?: boolean;
   goalHref: string;
+  onSetGoal?: () => void;
   connectHref: string;
   setupCardLine?: ReactNode;
   defaultBringYourOwnOpen?: boolean;
+  offline?: boolean;
+  tools?: readonly { id: string; label: string }[];
+  onSelectTool?: (id: string) => void;
+  moreContent?: ReactNode;
   onConnect?: () => void;
   onCopy?: () => void;
   actionRef?: Ref<HTMLButtonElement>;
   message?: string;
-  /** The join prompt to show for hand copying after the clipboard refuses it. */
   manualPrompt?: string;
 };
 
-function NextLink({ href, children }: { href: string; children: ReactNode }) {
+const primaryTools = new Set(["claude-app", "claude-code", "codex"]);
+
+function ToolChoices({
+  tools = [],
+  onSelectTool,
+  moreContent,
+  offline,
+  size,
+}: SetupStepsProps) {
+  const t = useTranslations();
+  const phone = size === "S";
+  const choices = (primary: boolean) =>
+    tools
+      .filter(({ id }) => primaryTools.has(id) === primary)
+      .map(({ id, label }) => (
+        <Button
+          key={id}
+          className={styles.tool}
+          size={phone ? "touch" : "lg"}
+          disabled={offline}
+          onClick={() => onSelectTool?.(id)}
+        >
+          <span className={styles.toolLabel}>
+            {id === "other" ? (
+              <Icon icon={Plug} />
+            ) : (
+              <HarnessLogo
+                harness={id}
+                namedBy={label}
+                presentation="nested"
+                variant="brand"
+                size="header"
+              />
+            )}
+            <span>{label}</span>
+          </span>
+        </Button>
+      ));
+  const more = choices(false);
   return (
-    <a href={href} className={styles.go}>
-      {children}
-      <Icon icon={ChevronRight} className={styles.chevron} />
-    </a>
+    <Disclosure className={styles.toolGrid}>
+      {choices(true)}
+      {(more.length > 0 || moreContent) && (
+        <>
+          <DisclosureTrigger variant="row" className={styles.more}>
+            {phone ? t("ui.spaces.setup.moreTools") : t("ui.spaces.setup.more")}
+          </DisclosureTrigger>
+          <DisclosurePanel className={styles.morePanel}>
+            <div className={styles.toolGrid}>
+              {more}
+              {moreContent && (
+                <div className={styles.morePanel}>{moreContent}</div>
+              )}
+            </div>
+          </DisclosurePanel>
+        </>
+      )}
+    </Disclosure>
   );
 }
 
 function Step({
   number,
-  children,
-  current,
   done,
-  description,
-  action,
+  current,
+  open,
+  onOpen,
+  label,
+  children,
 }: {
   number: number;
-  children: ReactNode;
-  current?: boolean;
   done?: boolean;
-  description?: ReactNode;
-  action?: ReactNode;
+  current: boolean;
+  open: boolean;
+  onOpen: (open: boolean) => void;
+  label: string;
+  children: ReactNode;
 }) {
   const t = useTranslations();
   return (
     <li
-      value={number}
       aria-current={current ? "step" : undefined}
-      data-done={done ? "" : undefined}
+      data-done={done || undefined}
     >
-      <span className={styles.number} aria-hidden="true">
-        {done ? <Icon icon={Check} className={styles.stepCheck} /> : number}
-      </span>
-      <span className={styles.label}>
-        <span>
-          {children}
-          {done && (
-            <VisuallyHidden>{t("ui.spaces.setup.stepDone")}</VisuallyHidden>
-          )}
-        </span>
-        {description && <small>{description}</small>}
-      </span>
-      {action && <span className={styles.action}>{action}</span>}
+      <Disclosure open={open} onOpenChange={onOpen}>
+        <DisclosureTrigger variant="row" className={styles.step}>
+          <span className={styles.stepLabel}>
+            <span className={styles.number} aria-hidden="true">
+              {done ? <Icon icon={Check} /> : number}
+            </span>
+            <span>
+              {label}
+              {done && (
+                <VisuallyHidden>{t("ui.spaces.setup.stepDone")}</VisuallyHidden>
+              )}
+            </span>
+          </span>
+        </DisclosureTrigger>
+        <DisclosurePanel>
+          <div className={styles.stepBody}>{children}</div>
+        </DisclosurePanel>
+      </Disclosure>
     </li>
   );
 }
 
-function OptionalSteps({
-  goalHref,
-  defaultOpen,
-  note,
-  children,
-}: {
-  goalHref: string;
-  defaultOpen?: boolean;
-  note?: string;
-  children: ReactNode;
-}) {
-  const t = useTranslations();
-  return (
-    <ul role="list" className={styles.lines}>
-      <li>
-        <Collapsible defaultOpen={defaultOpen}>
-          <CollapsibleTrigger className={cx(styles.go, note && styles.quiet)}>
-            <span>{t("ui.spaces.setup.bringYourOwn")}</span>
-            {note ? (
-              <span className={styles.quietEnd}>
-                <span className={styles.quietNote}>{note}</span>
-                <Icon icon={ChevronRight} className={styles.chevron} />
-              </span>
-            ) : (
-              <Icon icon={ChevronRight} className={styles.chevron} />
-            )}
-          </CollapsibleTrigger>
-          <CollapsiblePanel>{children}</CollapsiblePanel>
-        </Collapsible>
-      </li>
-      {goalHref && (
-        <li>
-          <NextLink href={goalHref}>{t("ui.spaces.setup.setGoal")}</NextLink>
-        </li>
-      )}
-    </ul>
-  );
-}
-
-function OwnAgentLines({ connectHref }: { connectHref: string }) {
-  const t = useTranslations();
-  return (
-    <ol role="list" className={styles.substeps}>
-      <Step number={1}>
-        {connectHref ? (
-          <NextLink href={connectHref}>
-            {t("ui.spaces.setup.connectTool")}
-          </NextLink>
-        ) : (
-          t("ui.spaces.setup.connectTool")
-        )}
-      </Step>
-      <Step number={2}>{t("ui.spaces.setup.pastePrompt")}</Step>
-    </ol>
-  );
-}
-
-export function SetupSteps(props: SetupStepsProps) {
-  return <SetupStepsContent {...props} />;
-}
-
-export function SetupStepsContent({
-  joinAction,
-  card = false,
-  ...props
-}: SetupStepsProps & {
-  joinAction?: ReactNode;
-  /** The setup card's own form: no progress bar, and a line at every size. */
-  card?: boolean;
-}) {
+export function SetupSteps(
+  props: SetupStepsProps & { joinAction?: ReactNode; solo?: boolean },
+) {
   const t = useTranslations();
   const {
     step,
@@ -173,8 +165,9 @@ export function SetupStepsContent({
     data,
     size,
     connected,
-    plain = false,
+    plain,
     goalHref,
+    onSetGoal,
     connectHref,
     setupCardLine,
     defaultBringYourOwnOpen,
@@ -183,159 +176,112 @@ export function SetupStepsContent({
     actionRef,
     message,
     manualPrompt,
+    joinAction,
+    offline,
   } = props;
-  const quiet = card && !plain && step === "optional";
-  if (step === "optional" && !plain && !quiet)
-    return (
-      <div className={styles.contents} data-size={size}>
-        <OptionalSteps
-          goalHref={goalHref}
-          defaultOpen={defaultBringYourOwnOpen}
-        >
-          <OwnAgentLines connectHref={connectHref} />
-        </OptionalSteps>
-        {setupCardLine}
-      </div>
-    );
-
-  const joining = !plain && (step === "join" || (quiet && connected));
-  const both = plain || size !== "S" || quiet;
+  const optional = step === "optional";
+  const joining = step === "join" || (optional && Boolean(connected));
+  const [wasJoining, setWasJoining] = useState(joining);
+  const [open, setOpen] = useState<"connect" | "join" | undefined>(
+    joining ? "join" : "connect",
+  );
+  if (wasJoining !== joining) {
+    setWasJoining(joining);
+    setOpen(joining ? "join" : "connect");
+  }
+  const connectLabel = t("ui.spaces.setup.connectTool");
+  const joinLabel = t("ui.spaces.setup.pastePrompt");
+  const goalLabel = t("ui.spaces.setup.setGoal");
+  const phone = size === "S";
+  const quickTools =
+    props.solo &&
+    phone &&
+    step === "connect" &&
+    props.tools &&
+    props.onSelectTool;
   const copied = activity === "copied";
-  const waiting =
-    !plain && (!size || card) && (copied || activity === "waiting");
-  const joinDescription = waiting ? (
-    <>
-      <Spinner aria-hidden="true" className={styles.spinner} />
-      <span>
-        {t.rich("ui.spaces.setup.waitingForAgent", {
-          space: data.space,
-          bdi: (chunks) => <bdi>{chunks}</bdi>,
-        })}
-      </span>
-    </>
-  ) : (
-    <span>
-      {t.rich("ui.spaces.setup.pasteWhere", {
+  const waiting = copied || activity === "waiting";
+  const pasteWhere = data.space
+    ? t.rich("ui.spaces.setup.pasteWhere", {
         tool: data.tool,
         space: data.space,
         bdi: (chunks) => <bdi>{chunks}</bdi>,
-      })}
-    </span>
+      })
+    : undefined;
+  const goal = (goalHref || onSetGoal) && (
+    <div className={styles.goalRow}>
+      <Button
+        className={styles.goal}
+        render={goalHref ? <a href={goalHref} /> : undefined}
+        variant="ghost"
+        disabled={offline}
+        onClick={onSetGoal}
+      >
+        {quickTools ? (
+          t("ui.spaces.setup.goalFirst")
+        ) : (
+          <span className={styles.goalLabel}>
+            {goalLabel}
+            <span className={styles.note}>
+              {!phone && !optional && t("ui.spaces.setup.optional")}
+              <Icon icon={ChevronRight} />
+            </span>
+          </span>
+        )}
+      </Button>
+    </div>
   );
-  const connectDescription = t("ui.spaces.setup.supportedTools");
-  const connectedDescription = card
-    ? t("ui.spaces.setup.connected")
-    : size && size !== "S"
-      ? t.rich("ui.spaces.setup.toolConnected", {
-          tool: data.tool,
-          bdi: (chunks) => <bdi>{chunks}</bdi>,
-        })
-      : undefined;
-  const firstDescription = plain
-    ? connectDescription
-    : joining
-      ? connectedDescription
-      : size === "S" && !card
-        ? undefined
-        : connectDescription;
-  const secondDescribed =
-    plain || (size !== "S" && (joining || size === "L")) || (card && joining);
-  const steps = (
-    <ol
-      role="list"
-      className={styles.steps}
-      data-plain={plain ? "" : undefined}
-    >
-      {(both || !joining) && (
-        <Step
-          number={1}
-          current={!plain && !joining}
-          done={joining}
-          description={firstDescription}
-          action={
-            plain ? undefined : joining ? (
-              !size && (
-                <span className={styles.note}>
-                  {t.rich("ui.spaces.setup.toolConnected", {
-                    tool: data.tool,
-                    bdi: (chunks) => <bdi>{chunks}</bdi>,
-                  })}
-                </span>
-              )
-            ) : (
-              <Button
-                ref={actionRef}
-                variant="primary"
-                size={size ? "sm" : undefined}
-                disabled={activity === "connecting" || !onConnect}
-                focusableWhenDisabled={activity === "connecting"}
-                onClick={onConnect}
-              >
-                {activity === "connecting" ? (
-                  <span className={styles.pending}>
-                    <Spinner aria-hidden="true" className={styles.spinner} />
-                    {t("ui.spaces.setup.connecting")}
-                  </span>
-                ) : (
-                  t("ui.spaces.setup.connectTool")
-                )}
-              </Button>
-            )
-          }
-        >
-          {t("ui.spaces.setup.connectTool")}
-        </Step>
-      )}
-      {(both || joining) && (
-        <Step
-          number={2}
-          current={!plain && joining}
-          description={secondDescribed ? joinDescription : undefined}
-          action={
-            !plain &&
-            joining &&
-            (joinAction ?? (
-              <Button
-                ref={actionRef}
-                variant="primary"
-                size={size ? "sm" : undefined}
-                leadingIcon={Copy}
-                successful={copied}
-                successLabel={t("ui.spaces.setup.copied")}
-                loading={activity === "copying"}
-                disabled={!onCopy}
-                onClick={onCopy}
-              >
-                {t("ui.spaces.setup.copyPrompt")}
-              </Button>
-            ))
-          }
-        >
-          {t("ui.spaces.setup.pastePrompt")}
-        </Step>
-      )}
-      {!quiet && (plain || (size !== "S" && (!card || goalHref))) && (
-        <Step
-          number={3}
-          description={
-            plain || size === "L"
-              ? t("ui.spaces.setup.goalDescription")
-              : undefined
-          }
-        >
-          {t("ui.spaces.setup.setGoal")}{" "}
-          <span className={styles.note}>{t("ui.spaces.setup.optional")}</span>
-        </Step>
-      )}
-    </ol>
-  );
-  const notes = !plain && (
+
+  if (plain)
+    return (
+      <>
+        <ul className={styles.plain}>
+          <li>
+            {connectLabel}
+            <p>{t("ui.spaces.setup.supportedTools")}</p>
+          </li>
+          <li>
+            {joinLabel}
+            {pasteWhere && <p>{pasteWhere}</p>}
+          </li>
+          <li>
+            {goalLabel}
+            <p>{t("ui.spaces.setup.goalDescription")}</p>
+          </li>
+        </ul>
+        {setupCardLine}
+      </>
+    );
+
+  const joinBody = (
     <>
-      {message && (
-        <p className={styles.message} role="status">
-          {message}
+      {waiting && data.space ? (
+        <p className={styles.pending}>
+          <Spinner aria-hidden="true" className={styles.spinner} />
+          {t.rich("ui.spaces.setup.waitingForAgent", {
+            space: data.space,
+            bdi: (chunks) => <bdi>{chunks}</bdi>,
+          })}
         </p>
+      ) : (
+        pasteWhere && <p>{pasteWhere}</p>
       )}
+      {joinAction ??
+        (onCopy && (
+          <Button
+            ref={actionRef}
+            variant="primary"
+            size={phone ? "touch" : "md"}
+            leadingIcon={Copy}
+            successful={copied}
+            successLabel={t("ui.spaces.setup.copied")}
+            loading={activity === "copying"}
+            disabled={offline}
+            onClick={onCopy}
+          >
+            {t("ui.spaces.setup.copyPrompt")}
+          </Button>
+        ))}
       {manualPrompt && (
         <ManualCopy
           value={manualPrompt}
@@ -344,49 +290,80 @@ export function SetupStepsContent({
       )}
     </>
   );
+  const steps = quickTools ? (
+    <ToolChoices
+      {...props}
+      moreContent={
+        <>
+          {props.moreContent}
+          <div className={styles.stepBody}>{joinBody}</div>
+        </>
+      }
+    />
+  ) : (
+    <ol className={styles.steps} role="list">
+      <Step
+        number={1}
+        label={connectLabel}
+        done={joining}
+        current={!joining}
+        open={open === "connect"}
+        onOpen={(expanded) => {
+          setOpen(expanded ? "connect" : undefined);
+        }}
+      >
+        {props.tools && props.onSelectTool ? (
+          <ToolChoices {...props} />
+        ) : onConnect ? (
+          <Button
+            ref={actionRef}
+            variant="primary"
+            disabled={offline}
+            loading={activity === "connecting"}
+            onClick={onConnect}
+          >
+            {connectLabel}
+          </Button>
+        ) : connectHref && !offline ? (
+          <Button render={<a href={connectHref} />}>{connectLabel}</Button>
+        ) : null}
+      </Step>
+      <Step
+        number={2}
+        label={joinLabel}
+        current={joining}
+        open={open === "join"}
+        onOpen={(expanded) => {
+          setOpen(expanded ? "join" : undefined);
+        }}
+      >
+        {joinBody}
+      </Step>
+    </ol>
+  );
   return (
     <div
       className={styles.contents}
       data-size={size}
-      data-card={card ? "" : undefined}
+      data-quick-tools={Boolean(quickTools) || undefined}
     >
-      {!plain && !card && (
-        <div
-          className={styles.progress}
-          role="img"
-          aria-label={t("ui.spaces.setup.progressLabel", {
-            done: joining ? 1 : 0,
-          })}
-        >
-          <span data-done={joining ? "" : undefined} />
-          <span />
-        </div>
-      )}
-      {quiet ? (
-        <OptionalSteps
-          goalHref={goalHref}
-          defaultOpen={defaultBringYourOwnOpen}
-          note={
-            joining
-              ? t("ui.spaces.setup.pastePrompt")
-              : t("ui.spaces.setup.quietNoteBoth")
-          }
-        >
-          <div className={styles.quietPanel}>
-            {steps}
-            {notes}
-          </div>
-        </OptionalSteps>
+      {optional ? (
+        <Disclosure defaultOpen={defaultBringYourOwnOpen}>
+          <DisclosureTrigger variant="row" className={styles.option}>
+            {t("ui.spaces.setup.bringYourOwn")}
+          </DisclosureTrigger>
+          <DisclosurePanel>{steps}</DisclosurePanel>
+        </Disclosure>
       ) : (
         steps
       )}
-      {!plain && !quiet && !joining && (!size || card) && goalHref && (
-        <p className={styles.alternative}>
-          <NextLink href={goalHref}>{t("ui.spaces.setup.goalFirst")}</NextLink>
+      {goal}
+      {setupCardLine}
+      {message && (
+        <p className={styles.note} role="status">
+          {message}
         </p>
       )}
-      {setupCardLine}
-      {!quiet && notes}
     </div>
   );
 }
@@ -394,8 +371,6 @@ export function SetupStepsContent({
 export function setupWords(t: Translate) {
   return {
     title: t("ui.spaces.setup.title"),
-    titleProgress: (done: number) =>
-      t("ui.spaces.setup.titleProgress", { done }),
     hide: t("ui.spaces.setup.hide"),
     bringYourOwn: t("ui.spaces.setup.bringYourOwn"),
     connectTool: t("ui.spaces.setup.connectTool"),

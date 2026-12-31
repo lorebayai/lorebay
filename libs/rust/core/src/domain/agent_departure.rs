@@ -21,7 +21,7 @@ use super::request_arrivals::{NewArrival, queue_withdrawal};
 use super::request_decide::{
     HoldAction, holds_by_deadline, pick_holder_accounts, settle_or_take_back_hold_with,
 };
-use super::request_routing::{departing_requests, lock_held_void_entries};
+use super::request_routing::{lock_held_void_entries, pending_departure_requests};
 use super::space_access::tenant_space;
 use super::space_hold::HoldEpisodes;
 use super::stored::{require_stored_id, stored_id, stored_time};
@@ -49,7 +49,7 @@ use crate::repository::{
 use crate::{
     AGENT_REMOVED, AgentIdentity, ArchivePreview, ArchivedAgent, CallContext, CallOperation,
     CallTarget, Caller, CallerError, EventKind, FactName, FrozenGoal, LibraryState,
-    OperationHandle, OrgRole, Refs, Refusal, RefusalKind, ServerWordPlace, ServerWordsInput,
+    OperationHandle, OrgRole, PersonWordPlace, Refs, Refusal, RefusalKind, ServerWordsInput,
     SpaceAccessError, SpaceEntry, SpaceReference, States, TARGET_PUBLIC_ID, TenantError,
     WorkTransition, Write, WriteOperation, lock_tenant_for_write, read_role,
 };
@@ -566,10 +566,11 @@ pub(crate) async fn pending_outside_requests(
 ) -> anyhow::Result<Vec<space_person_request::Model>> {
     let mut rows = open_outside_requests(transaction, tenant, asker).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let reopened = super::goals::reopened_gates_for_rows(transaction, &rows, now).await?;
     let pending: BTreeSet<_> = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
-        .pending_ids_at(&ids, now)
+        .pending_ids_at(&ids, now, &reopened)
         .await?
         .into_iter()
         .map(|(id, _)| id)
@@ -2033,12 +2034,15 @@ impl DepartureRows {
         transaction: &DatabaseTransaction,
         now: DateTime<Utc>,
     ) -> Result<AgentDeparture, AgentMembershipError> {
+        let reopened =
+            super::goals::reopened_gates_for_rows(transaction, &self.requests, now).await?;
         let pending = PersonRequestRepository::builder()
             .connection(transaction)
             .build()
             .pending_ids_at(
                 &self.requests.iter().map(|row| row.id).collect::<Vec<_>>(),
                 now,
+                &reopened,
             )
             .await?
             .into_iter()
@@ -2687,7 +2691,7 @@ pub(crate) async fn lock_sponsor_work(
     let transaction = write.transaction();
     let scope = DepartureSpaces::Selected(spaces);
     let (tasks, _) = departure_tasks(transaction, (scope, agents), in_scope, usize::MAX).await?;
-    let (mut waiting, _) = departing_requests(transaction, spaces, person).await?;
+    let (mut waiting, _) = pending_departure_requests(transaction, spaces, person).await?;
     let before_tasks =
         departure_requests(transaction, &tasks, member_ids, (scope, agents), in_scope).await?;
     let task_ids = tasks
@@ -2913,11 +2917,6 @@ async fn require_sponsored_removal_permission(
     }
     let sentence =
         sponsored_removal_words(write, caller, member, sponsor, space.to_owned()).await?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "TODO(#1415): catalog the server's removal words"
-    )]
-    let sentence = Message::verbatim(sentence);
     Err(CallerError::Refused(
         Refusal::builder()
             .kind(RefusalKind::Rule)
@@ -2934,23 +2933,48 @@ async fn sponsored_removal_words(
     member: &member::Model,
     sponsor: String,
     space: String,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<Message> {
     let tenant = crate::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
         .await?
         .remove(&caller.tenant_id)
         .ok_or_else(|| anyhow::anyhow!("Missing removal tenant"))?;
     let id = member.space_id.to_string();
     let member_role = read_role(write.transaction(), caller.person_id(), &id).await?;
-    Ok(write.state().settings().server_words.render(
-        ServerWordPlace::SponsorOnlyAgentControl,
-        &ServerWordsInput::builder()
-            .agent(member.agent_name.clone().unwrap_or_default())
-            .sponsor(sponsor)
-            .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
-            .space(member_role.map(|_| space))
-            .action("remove")
-            .build(),
-    ))
+    let input = ServerWordsInput::builder()
+        .agent(member.agent_name.clone().unwrap_or_default())
+        .sponsor(sponsor)
+        .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
+        .space(member_role.map(|_| space))
+        .action("remove")
+        .build();
+    Ok(write
+        .state()
+        .settings()
+        .server_words
+        .render_message(PersonWordPlace::SponsorOnlyAgentControl, &input, || {
+            sponsored_removal_message(&input)
+        })
+        .unwrap_or_default())
+}
+
+fn sponsored_removal_message(input: &ServerWordsInput) -> Message {
+    let agent = MessageValue::Text(input.agent.clone());
+    let sponsor = MessageValue::Text(input.sponsor.clone());
+    match &input.space {
+        Some(space) => message!(
+            messages,
+            "core-sponsor-only-agent-control-in-space",
+            sponsor = sponsor,
+            agent = agent,
+            space = MessageValue::Text(space.clone()),
+        ),
+        None => message!(
+            messages,
+            "core-sponsor-only-agent-control",
+            sponsor = sponsor,
+            agent = agent
+        ),
+    }
 }
 
 async fn end_memberships(

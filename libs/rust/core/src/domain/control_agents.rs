@@ -1,6 +1,6 @@
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use lorebay_messages::{Message, message};
+use lorebay_messages::message;
 use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,9 +20,9 @@ use crate::messages;
 use crate::repository::MemberRepository;
 use crate::{
     AgentMemberTarget, AgentMembershipError, CallTarget, Caller, CallerError, ControlOperation,
-    ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
-    ResolvedAsk, ServerWordPlace, ServerWordsInput, SpaceRole, StoredReason, TextSanitizer,
-    Verdict, Write, WriteOperation, agent_departure_approval_values, agent_departure_reading,
+    ControlRequest, PersonRequestEntry, PersonRequestError, PersonWordPlace, Refusal, RefusalKind,
+    ResolveAsk, ResolvedAsk, ServerWordsInput, SpaceRole, StoredReason, TextSanitizer, Verdict,
+    Write, WriteOperation, agent_departure_approval_values, agent_departure_reading,
     find_agent_member, lock_agent_control_departure, qualified_agent_name,
 };
 
@@ -78,20 +78,21 @@ impl ControlOperation for RemoveAgent {
                     .iter()
                     .any(|permission| permission == "manage_agents")
             {
-                let sentence = write.state().settings().server_words.render(
-                    ServerWordPlace::SponsorOnlyAgentControl,
-                    &ServerWordsInput::builder()
-                        .agent("the agent")
-                        .sponsor("their person")
-                        .tenant("this organization")
-                        .action("remove")
-                        .build(),
-                );
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "TODO(#1415): catalog the server's removal words"
-                )]
-                let sentence = Message::verbatim(sentence);
+                let sentence = write
+                    .state()
+                    .settings()
+                    .server_words
+                    .render_message(
+                        PersonWordPlace::SponsorOnlyAgentControl,
+                        &ServerWordsInput::builder()
+                            .agent("the agent")
+                            .sponsor("their person")
+                            .tenant("this organization")
+                            .action("remove")
+                            .build(),
+                        || message!(messages, "core-sponsor-only-agent-control-generic"),
+                    )
+                    .unwrap_or_default();
                 return Err(CallerError::Refused(
                     Refusal::builder()
                         .kind(RefusalKind::Rule)

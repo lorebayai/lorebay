@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::http::{Method, StatusCode};
@@ -170,7 +171,11 @@ async fn assert_keyless_removal_refused(state: &AuthState, path: &str, bearer: &
 #[tokio::test]
 async fn remove_person_asks_fresh_sign_in_when_policy_requires_one() -> Result<()> {
     with_database(async |db| {
-        let (h, configured, org, _) = fixture(db, &["alice", "bob"]).await?;
+        let (mut h, mut configured, org, _) = fixture(db, &["alice", "bob"]).await?;
+        configured.settings.fresh_sign_in_for = Duration::ZERO;
+        Arc::get_mut(&mut h.parts)
+            .context("harness parts already shared")?
+            .insert(configured.settings.clone());
         let state = h.with_policy(&configured, Arc::new(FreshRemovalPolicy))?;
         let bob = person_id_in(&h, Uuid::parse_str(&org.tenant.id)?, "bob").await?;
         let (path, bob_id) = (format!("/namespaces/first/people/{bob}"), bob.to_string());

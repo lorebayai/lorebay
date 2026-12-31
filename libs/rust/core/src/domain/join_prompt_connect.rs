@@ -1,6 +1,6 @@
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Locale, Message, Value, message};
 
-use crate::{LibraryState, ServerWordPlace, ServerWordsInput, messages};
+use crate::{LibraryState, PersonWordPlace, ServerWordsInput, messages};
 
 pub const JOIN_PROMPT_TOOLS: [&str; 8] = [
     "claude-app",
@@ -223,9 +223,10 @@ pub(crate) fn connect_step(
     tool: &str,
     namespace_slug: &str,
     address: &str,
+    locale: Locale,
 ) -> (String, Option<String>) {
     if tool == "claude-app" {
-        return claude_app_step(state, tool, namespace_slug, address);
+        return claude_app_step(state, namespace_slug, address, locale);
     }
     let step = match tool {
         "claude-code" => {
@@ -237,53 +238,79 @@ pub(crate) fn connect_step(
                 command = Value::Text(command),
                 connection = Value::Text(connection)
             )
-            .english()
         }
         "codex" => message!(
             messages,
             "join-prompt-connect-step-codex",
             address = Value::Text(address.to_owned()),
             command = Value::Text(add_codex(address))
-        )
-        .english(),
+        ),
         "antigravity" => message!(
             messages,
             "join-prompt-connect-step-antigravity",
             command = Value::Text(add_antigravity(address))
-        )
-        .english(),
-        _ => {
-            let api = state.settings().authorization_server.trim_end_matches('/');
-            format!(
-                "Add this address in {}'s settings, where it adds connections: {address}. When your browser opens, sign in and press Connect.\n\nIf your tool can use skills, also add Lorebay's skill: {api}/v1/skill",
-                tool_name(tool)
-            )
-        }
+        ),
+        _ => other_tool_step(state, tool, address),
     };
-    (step, None)
+    (step.render(&locale).unwrap_or_default(), None)
+}
+
+fn other_tool_step(state: &LibraryState, tool: &str, address: &str) -> Message {
+    let api = state.settings().authorization_server.trim_end_matches('/');
+    let skill_url = Value::Text(format!("{api}/v1/skill"));
+    let address = Value::Text(address.to_owned());
+    if tool == "other" {
+        message!(
+            messages,
+            "join-prompt-connect-step-other",
+            address = address,
+            skill_url = skill_url
+        )
+    } else {
+        message!(
+            messages,
+            "join-prompt-connect-step-tool",
+            tool = Value::Text(tool_name(tool).to_owned()),
+            address = address,
+            skill_url = skill_url
+        )
+    }
 }
 
 fn claude_app_step(
     state: &LibraryState,
-    tool: &str,
     namespace_slug: &str,
     address: &str,
+    locale: Locale,
 ) -> (String, Option<String>) {
-    let words = state.settings().server_words.render(
-        ServerWordPlace::JoinPromptConnectLine,
-        &ServerWordsInput::builder()
-            .tool(tool_name(tool))
-            .host(&state.settings().public_url)
-            .build(),
+    let note = state
+        .settings()
+        .server_words
+        .render_message(
+            PersonWordPlace::JoinPromptConnectLine,
+            &ServerWordsInput::builder()
+                .tool(tool_name("claude-app"))
+                .host(&state.settings().public_url)
+                .build(),
+            || message!(messages, "join-prompt-connect-line"),
+        )
+        .and_then(|note| note.render(&locale))
+        .map(|note| note.trim().to_owned())
+        .filter(|note| !note.is_empty());
+    let instructions = message!(
+        messages,
+        "join-prompt-connect-step-claude-app",
+        namespace_slug = Value::Text(namespace_slug.to_owned()),
+        address = Value::Text(address.to_owned())
     );
-    let tail = if words.is_empty() {
-        String::new()
-    } else {
-        format!("\n\n{words}")
+    let step = match &note {
+        Some(note) => message!(
+            messages,
+            "join-prompt-connect-step-claude-app-with-note",
+            instructions = Value::Message(instructions),
+            note = Value::Text(note.clone())
+        ),
+        None => instructions,
     };
-    let step = format!(
-        "Open Claude's connectors. Add a connector, paste the name and MCP address below, add it, then connect.\n\nName: Lorebay · {namespace_slug}\nMCP address: {address}{tail}"
-    );
-    let note = words.trim();
-    (step, (!note.is_empty()).then(|| note.to_owned()))
+    (step.render(&locale).unwrap_or_default(), note)
 }

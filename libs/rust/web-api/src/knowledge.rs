@@ -55,7 +55,9 @@ pub(crate) use erase::{
 mod health;
 mod marks;
 mod not_me;
-pub(crate) use health::{__path_health, AgentReadsResponse, KnowledgeFlagResponse, health};
+pub(crate) use health::{
+    __path_health, __path_reads, AgentReadsResponse, KnowledgeFlagResponse, health, reads,
+};
 pub(crate) use marks::{__path_review_date, __path_up_to_date, review_date, up_to_date};
 pub(crate) use not_me::{__path_not_me, not_me};
 
@@ -1221,6 +1223,12 @@ pub(crate) fn routes<S: WebApiState>(sizes: &RequestSizes) -> Router<S> {
     let file = sizes.file_start;
     apply_body_limit_by(
         Router::new()
+            .route(
+                "/namespaces/{namespace}/spaces/{space}/knowledge/health/reads",
+                get(reads::<S>).fallback(async |request: Request| {
+                    method_refusal(request.uri().path(), request.method(), "GET, HEAD")
+                }),
+            )
             .route(
                 "/namespaces/{namespace}/spaces/{space}/knowledge/health",
                 get(health::<S>).fallback(async |request: Request| {

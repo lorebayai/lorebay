@@ -101,6 +101,7 @@ async fn claim_fresh_write_runs_cli_command_once_when_browser_confirms() -> Resu
         let org = past_org_id(1);
         harness.create_org(org, "team").await?;
         let (mut auth, _) = harness.apply_org(org, "team", &["alice", "bob"]).await?;
+        auth.settings.fresh_sign_in_for = Duration::ZERO;
         auth.settings.device.code = Duration::from_secs(900);
         auth.settings.device.poll = Duration::from_secs(600);
         let cli = cli_sign_in(&auth, "alice").await?;
@@ -531,7 +532,8 @@ async fn fresh_sign_in_accepts_long_unicode_target_at_configured_label_limit() -
         let (auth, _) = harness.apply_org(org, "team", &["alice"]).await?;
         let mut core = auth.library.settings().core.clone();
         core.texts.cut_label = 1_000;
-        let auth = harness.with_core_settings(&auth, core)?;
+        let mut auth = harness.with_core_settings(&auth, core)?;
+        auth.settings.fresh_sign_in_for = Duration::ZERO;
         let session = create_browser_session(&auth, "alice").await?;
         let caller = browser(&auth, token(&session)?).await?;
         let target: String = (0x1_0000..0x1_03e8).filter_map(char::from_u32).collect();
@@ -542,6 +544,36 @@ async fn fresh_sign_in_accepts_long_unicode_target_at_configured_label_limit() -
         let signed_in = password_session(&auth, json!(challenge), StatusCode::CREATED).await?;
         let caller = browser(&auth, token(&signed_in)?).await?;
         run(&auth, &caller, &write).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn refresh_does_not_extend_proof_window() -> Result<()> {
+    with_database(async |db| {
+        let harness = AuthHarness::new(db).await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "team").await?;
+        let (auth, _) = harness.apply_org(org, "team", &["alice"]).await?;
+        let original = create_browser_session(&auth, "alice").await?;
+        let refresh = original["refresh_token"]
+            .as_str()
+            .context("refresh token")?;
+        harness
+            .clock
+            .set(harness.clock.now() + auth.settings.fresh_sign_in_for + Duration::from_secs(1));
+        let refreshed = auth_json(
+            &auth,
+            (Method::POST, "/me/sessions/refresh"),
+            json!({"refresh_token":refresh}),
+            None,
+            StatusCode::OK,
+        )
+        .await?;
+        let caller = browser(&auth, token(&refreshed)?).await?;
+        let refusal = fresh_refusal(&auth, &caller, &fresh_write()?).await?;
+        assert!(refusal.challenge.is_none());
         Ok(())
     })
     .await

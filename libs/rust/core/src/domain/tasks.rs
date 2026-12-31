@@ -82,7 +82,7 @@ use crate::repository::{
     AgentFileVersionRepository, CheckpointRepository, CommentRepository, CommentTargetRepository,
     GoalFilter, GoalRepository, MemberRepository, NamespaceTaskAfter, NamespaceTaskQuery,
     PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskListFilter,
-    TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
+    TaskRepository, TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
     ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings,
@@ -1813,7 +1813,7 @@ pub async fn list_namespace_tasks(
             let spaces = namespace_task_spaces(state, handle, caller, LIST_TASKS, &query).await?;
             let now = state.now_millis()?;
             let db_now = live_database_now(handle.transaction()).await?;
-            let snapshot = TaskSnapshot::for_namespace(
+            let snapshot = super::task_snapshot::for_namespace(
                 handle.transaction(),
                 &query,
                 &spaces,
@@ -2852,11 +2852,14 @@ async fn load_full_task_requests(
     ),
     TaskError,
 > {
+    let reopened =
+        super::goals::reopened_gates(tx, super::goals::GateScope::Tasks(&[task.id]), db_now)
+            .await?;
     let holding = PersonRequestRepository::builder()
         .token_space(caller.token_space())
         .connection(tx)
         .build()
-        .effective_open_for_tasks(&[task.id], db_now)
+        .effective_open_for_tasks(&[task.id], db_now, &reopened)
         .await?;
     let open_result = open_result_for_done(tx, task).await?;
     let latest = latest_offer(tx, task, db_now).await?;
@@ -2894,7 +2897,7 @@ async fn load_snapshot_task(
     db_now: chrono::DateTime<chrono::Utc>,
     claim_lease: Duration,
 ) -> Result<task::Model, TaskError> {
-    let snapshot = TaskSnapshot::for_tasks(tx, &[task_id], db_now, claim_lease).await?;
+    let snapshot = super::task_snapshot::for_tasks(tx, &[task_id], db_now, claim_lease).await?;
     TaskRepository::builder()
         .connection(tx)
         .snapshot(Some(snapshot))
@@ -3857,11 +3860,17 @@ pub(super) async fn waiting_holding_for(
     if waiting_ids.is_empty() {
         return Ok(HashMap::new());
     }
+    let reopened = super::goals::reopened_gates(
+        handle.transaction(),
+        super::goals::GateScope::Tasks(&waiting_ids),
+        db_now,
+    )
+    .await?;
     let mut waiting_holding = HashMap::new();
     for row in PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .effective_holding(&waiting_ids, db_now)
+        .effective_holding(&waiting_ids, db_now, &reopened)
         .await?
     {
         if let Some(task_id) = row.from_task_id {
@@ -3890,10 +3899,16 @@ pub(super) async fn open_requests_for_web_tasks(
     if open_ids.is_empty() {
         return Ok(HashMap::new());
     }
+    let reopened = super::goals::reopened_gates(
+        handle.transaction(),
+        super::goals::GateScope::Tasks(&open_ids),
+        db_now,
+    )
+    .await?;
     let rows = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .effective_open_for_tasks_with_waits_on(&open_ids, db_now)
+        .effective_open_for_tasks_with_waits_on(&open_ids, db_now, &reopened)
         .await?;
     let mut picked: HashMap<Uuid, space_person_request::Model> = HashMap::new();
     for row in rows {

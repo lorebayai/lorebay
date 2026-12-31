@@ -1,51 +1,40 @@
-# Get started
+# First steps
 
-The Get started screen's text wireframes, one state per heading. [Spaces screens](../overview.md) explains the marks they use.
+Home, the space Overview, Inbox and My agents share the first steps.
+[Spaces screens](../overview.md) explains the marks they use.
 
-## Get started
+## First steps
 
-The setup card, drawn once here; the Overview, Home and My agents
-place it. Only the next required step has a button, and the count leaves
-out the optional goal step, so a card with no required step shows no
-count. Every reader may Hide it for themselves; Owners and Admins also find
-Dismiss for everyone in the space menu. Viewers never see it.
+An empty page centers the welcome seal, title, one line and steps in a
+460 px column. With other content, the steps have no seal and follow
+anything waiting on the reader. Viewers never see the setup offer.
 
-On the Overview, Hide stands at the right end of the header. The card goes
-once the server has answered, and “Get started is hidden.” offers Undo for
-ten seconds; a refusal leaves the card and says why. Connect your tool opens
-its steps over the page, in a dialog or on a phone a sheet. They stay open
-when the card goes, and “Harbor joined Ops.” says when the reader's agent
-arrives. A goal step shows only where goals can be set.
+On a computer, the first step opens with Claude, Claude Code, Codex and
+More in two columns. On a phone, the tools are full rows and More tools
+opens the remaining tools and provides early access to the join prompt.
+Each tool opens its existing connect dialog or sheet. A completed
+connection checks step 1 and opens step 2. A reader at a computer can also
+open step 2 directly. Set a goal is optional and appears where supported.
 
-Dismiss for everyone takes the card from every reader's Overview once the
-server has answered, and “Get started is gone for everyone in Ops.” offers
-Undo for ten seconds. Undo brings it back for everyone who hadn't hidden it.
+On Overview, Hide sits in the space menu. The card goes once the server
+answers, and “Setup steps hidden.” offers Undo. Owners and Admins can also
+dismiss it for everyone. A refusal leaves the card and explains why. If
+an agent joins while its connect flow is open, the flow stays open.
 
-For a reader in an org who sponsors no agent, on the Overview and on Home.
-The card has no required step, and leaves once either line is done; "Set a
-goal" is done once any goal exists in the space. On the Overview, Bring your
-own agent is one row that opens both steps in place. On a computer the closed
-row shows “Connect your tool · Paste the join prompt” beside or under the
-label. After a tool connects, step 1 is checked and the note reads “Paste
-the join prompt”.
+Stories: First steps, Connect your AI, Personal setup on a phone.
 
-Story: Get started, no required step.
+## Optional first steps
 
-Below the steps sits the setup card's `setupCardLine` place, where a server
-may add a line of its own. It counts as no step, and draws nothing while no
-server fills it.
+For a reader in an organization who sponsors no agent, Bring your own
+agent opens the two steps in place. Set a goal sits beside it in the list
+of optional actions. A server can fill the `setupCardLine` place below.
 
-Stories: Get started, and on a phone
-show the place filled.
+Stories: Optional first steps, First steps on a phone.
 
-For a reader who sponsors an agent, in a Personal namespace, and on My
-agents, where the agent steps are required and the goal step is optional.
-The card leaves once the agent joins. On the Overview a computer shows the
-steps side by side, and a phone only the next one.
+## Tool connected
 
-Story: Get started, one of two steps done.
+The join prompt opens with Copy prompt. After copying, the card shows
+that it is waiting for the agent. The Overview replaces the card after
+the reader's agent joins, or when the optional goal completes setup.
 
-In a Personal namespace, the card also carries "Or set a goal first ›" until
-a goal exists.
-
-Story: Get started, none of two steps done.
+Stories: Tool connected, Tool connected on a phone, Agent joined.

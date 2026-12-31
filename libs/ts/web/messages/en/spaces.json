@@ -6,7 +6,7 @@
     "viewer": "Viewer"
   },
   "getStarted": {
-    "dismissFailed": "Couldn't dismiss Get started. Try again."
+    "dismissFailed": "Couldn't dismiss Setup steps. Try again."
   },
   "joinSpace": {
     "offer": "You can join this space.",
@@ -51,6 +51,7 @@
     "nameRequired": "Enter a space name.",
     "addressLabel": "Address",
     "editAddress": "Change address",
+    "nonLatinAddress": "Choose a web address. This name has no Latin letters or numbers.",
     "visibilityLabel": "Who can find it",
     "visibilityOpen": "Open",
     "visibilityPrivate": "Private"
@@ -58,8 +59,8 @@
   "spaceLayout": {
     "unavailableOnServer": "This isn’t available on this server.",
     "saveFailed": "Couldn't save the layout. Try again.",
-    "showGetStartedFailed": "Couldn't show Get started. Try again.",
-    "hideGetStartedFailed": "Couldn't hide Get started. Try again."
+    "showGetStartedFailed": "Couldn't show Setup steps. Try again.",
+    "hideGetStartedFailed": "Couldn't hide Setup steps. Try again."
   },
   "unpin": {
     "stillPinned": "{name} is still pinned. {reason}",

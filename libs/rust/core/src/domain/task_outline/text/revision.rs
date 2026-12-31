@@ -22,10 +22,10 @@ use crate::domain::task_verified::TASK_ITEM_VERIFIED;
 use crate::events::{
     Event, FILE_LINKED, FILE_RESTORED, FILE_UPLOADED, KNOWLEDGE_APPROVED, KNOWLEDGE_DECLINED,
     KNOWLEDGE_DISMISSED, KNOWLEDGE_OUT_OF_DATE, KNOWLEDGE_PROPOSED, Position, REQUEST_CREATED,
-    REQUEST_HANDED_OFF, REQUEST_PASSED_ON, REQUEST_RESOLVED, REQUEST_REVISED, REQUEST_STALE,
-    REQUEST_WITHDRAWN, TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_CLAIMED,
-    TASK_PLANNED, TASK_STARTED, TASK_UNCLAIMED, has_uncommitted_space_event, head_event,
-    head_position, outline_event_by_id,
+    REQUEST_HANDED_OFF, REQUEST_PASSED_ON, REQUEST_REASSIGNED, REQUEST_RESOLVED, REQUEST_REVISED,
+    REQUEST_STALE, REQUEST_WITHDRAWN, TASK_CANCELED, TASK_CHANGED, TASK_CHECKPOINT_ADDED,
+    TASK_CLAIMED, TASK_PLANNED, TASK_STARTED, TASK_UNCLAIMED, has_uncommitted_space_event,
+    head_event, head_position, outline_event_by_id,
 };
 use crate::repository::{KnowledgeProposalRepository, TaskResultRepository};
 
@@ -272,6 +272,7 @@ fn apply_task_event(
         || event.kind == REQUEST_REVISED.name
         || event.kind == REQUEST_PASSED_ON.name
         || event.kind == REQUEST_HANDED_OFF.name
+        || event.kind == REQUEST_REASSIGNED.name
     {
         return Err(reset_revision());
     }

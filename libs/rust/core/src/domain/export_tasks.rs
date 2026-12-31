@@ -35,7 +35,7 @@ use crate::entity::{
 };
 use crate::repository::{
     AgentActivityRepository, MemberRepository, PersonRequestRepository, TaskRepository,
-    TaskSnapshot, TaskVerdictRepository, held_void_scope, visible_files_query,
+    TaskVerdictRepository, held_void_scope, visible_files_query,
 };
 use crate::{
     Checkpoint, LibrarySettings, LibraryState, OperationHandle, ParentTask, ResultDeliverable,
@@ -70,7 +70,7 @@ pub(super) async fn read_tasks(
 ) -> Result<(Vec<ExportTask>, Option<Uuid>)> {
     let tx = handle.transaction();
     let db_now = live_database_now(tx).await?;
-    let snapshot = TaskSnapshot::for_spaces(
+    let snapshot = super::task_snapshot::for_spaces(
         tx,
         &[space],
         None,

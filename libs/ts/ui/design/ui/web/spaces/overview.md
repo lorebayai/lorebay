@@ -6,7 +6,7 @@ and its files.
 
 | Area | Screens |
 | --- | --- |
-| [Spaces](spaces/overview.md) | Creating a space, its members and settings, the Overview, Get started and Activity, and the namespace page. |
+| [Spaces](spaces/overview.md) | Creating a space, its members and settings, the Overview, First steps and Activity, and the namespace page. |
 | [Goals](goals/overview.md) | The goals list, a new goal, the goal page, checks, changes, confirming a goal achieved, and the goal widgets. |
 | [Tasks](tasks/overview.md) | The tasks list, board and map, the task page, suggestions, replaying a task, and the task widgets. |
 | [Live views](live-views/overview.md) | A task's and a goal's live view, suggesting on the canvas, Outline and History, and the Live now widget. |

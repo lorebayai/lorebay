@@ -139,6 +139,7 @@ import {
   spaceActor,
 } from "./spaces-shared";
 import css from "../views/spaces/spaces/space-content.module.css";
+import { agentServer, joinTools } from "./people";
 import { partnerJoinPrompt, useSpaceMenu } from "./space-menu";
 
 const freshStates = [
@@ -1536,7 +1537,7 @@ function OverviewStory({
               ...current,
               [setupSpaceId]: true,
             }));
-            setReceipt(`Get started is gone for everyone in ${title}.`);
+            setReceipt(`Setup steps are gone for everyone in ${title}.`);
           }
         : undefined,
     setup: setupVisible
@@ -1549,7 +1550,8 @@ function OverviewStory({
             namespace: world.org.slug,
             space: spaceContext?.slug ?? spaceId,
           }),
-          onConnect: () => {
+          tools: joinTools(agentServer),
+          onSelectTool: () => {
             linkSession.setSetupConnected((current) => ({
               ...current,
               [setupReaderKey]: true,
@@ -1573,20 +1575,10 @@ function OverviewStory({
               ...current,
               [setupReaderKey]: true,
             }));
-            setReceipt("Get started is hidden.");
+            setReceipt("Setup steps hidden.");
           },
           defaultBringYourOwnOpen:
             state === "setup-personal" || state === "setup-join",
-        }
-      : undefined,
-    sample: ["new-space", "phone-new-space", "invite-on-setup-card"].includes(
-      state,
-    )
-      ? {
-          title: "Prepare the partner launch",
-          owner: { name: profile.name, initial: profile.initial },
-          health: "On track",
-          checks: ["passed", "unchecked", "unchecked"],
         }
       : undefined,
     waitingLine:
