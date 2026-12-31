@@ -78,7 +78,7 @@ async fn relay_accept(
         .unwrap()
 }
 
-async fn relay_return(
+pub(crate) async fn relay_return(
     state: &lorebay_core::LibraryState,
     caller: &Caller,
     task_id: &str,
@@ -97,7 +97,7 @@ async fn relay_return(
         .unwrap()
 }
 
-async fn void_decision(
+pub(crate) async fn void_decision(
     state: &lorebay_core::LibraryState,
     caller: &Caller,
     request_id: &str,

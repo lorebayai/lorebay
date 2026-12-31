@@ -980,6 +980,9 @@ pub async fn read_browser_link(
         return Err(LinkReadError::NotFound);
     }
     let outcome = match (expected, found) {
+        (LinkKind::Goal, FoundLink::Goal { goal_id, .. }) => {
+            read_goal_or_miss(state, reader, (goal_id, token), version).await?
+        }
         (LinkKind::Request, FoundLink::Request { request_id, .. }) => {
             read_request_or_miss(state, reader, (request_id, token)).await?
         }
@@ -1003,6 +1006,79 @@ pub async fn read_browser_link(
                 .ok_or(LinkReadError::NotFound)
         }
     }
+}
+
+async fn goal_space_or_not_found(
+    state: &LibraryState,
+    reader: &Caller,
+    goal_id: &str,
+) -> Result<ReadOutcome, LinkReadError> {
+    let target = CallTarget::Object(TargetKind::Goal, goal_id);
+    let result: Result<ReadOutcome, GoalError> = state
+        .run_read(reader, "get_goal", target, async |handle| {
+            let space = GoalRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_id(goal_id)
+                .await?
+                .filter(|goal| goal.tenant_id.to_string() == reader.tenant_id)
+                .map(|goal| goal.space_id.to_string());
+            Ok(match space {
+                Some(id) => ReadOutcome::NotMember(id),
+                None => ReadOutcome::NotFound,
+            })
+        })
+        .await;
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => match goal_link_error(error) {
+            LinkReadError::Internal(error) => Err(LinkReadError::Internal(error)),
+            LinkReadError::NotFound => Ok(ReadOutcome::NotFound),
+        },
+    }
+}
+
+async fn read_goal_or_miss(
+    state: &LibraryState,
+    reader: &Caller,
+    (goal_id, token): (&str, &str),
+    version: Option<i64>,
+) -> Result<ReadOutcome, LinkReadError> {
+    let link = match read_goal_link(state, reader, goal_id, version).await {
+        Ok(link) => link,
+        Err(GoalError::Access(SpaceAccessError::NotFound)) => {
+            return goal_space_or_not_found(state, reader, goal_id).await;
+        }
+        Err(error) => {
+            return match goal_link_error(error) {
+                LinkReadError::Internal(error) => Err(LinkReadError::Internal(error)),
+                LinkReadError::NotFound => Ok(ReadOutcome::NotFound),
+            };
+        }
+    };
+    let latest = match version {
+        Some(requested) => {
+            let current = match get_goal_by_id(state, reader, goal_id, None).await {
+                Ok(current) => current,
+                Err(error) => {
+                    return match goal_link_error(error) {
+                        LinkReadError::Internal(error) => Err(LinkReadError::Internal(error)),
+                        LinkReadError::NotFound => Ok(ReadOutcome::NotFound),
+                    };
+                }
+            };
+            Some((requested, current.goal.terms.version))
+        }
+        None => None,
+    };
+    let web = &state.settings().web_base;
+    let short_link = short_link_address(web, LinkKind::Goal, token);
+    Ok(ReadOutcome::Found(goal_link_value(
+        web,
+        Some(&short_link),
+        link,
+        latest,
+    )))
 }
 
 async fn read_task_or_miss(

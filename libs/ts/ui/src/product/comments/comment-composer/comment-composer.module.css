@@ -22,32 +22,183 @@
   background: var(--color-surface-raised);
 }
 
-.replyTo {
+.replyPillRow {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3xs) 10px;
-  margin: 0;
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-xs);
+  min-inline-size: 0;
+}
+
+.replyPill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  max-inline-size: 100%;
+  border-radius: var(--radius-full);
+  padding-block: 3px;
+  padding-inline: var(--space-xs) var(--space-2xs);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  font: var(--type-label-sm);
   overflow-wrap: anywhere;
 }
 
-.replyTo b {
-  color: var(--color-on-surface);
-  font-weight: 600;
-}
-
 .cancelReply {
-  min-block-size: var(--space-target-min);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
   border: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   padding: 0;
   background: transparent;
-  color: var(--color-primary);
-  font: var(--type-label-button);
+  color: inherit;
   cursor: pointer;
   touch-action: manipulation;
+  transition:
+    background-color var(--duration-button-hover) var(--easing-button-hover),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.cancelReply:active {
+  transform: scale(var(--scale-button-press));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cancelReply {
+    transition: none;
+  }
+
+  .cancelReply:active {
+    transform: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .cancelReply {
+  transition: none;
+}
+
+:global(:root[data-motion="reduce"]) .cancelReply:active {
+  transform: none;
+}
+
+.cancelReply:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.cancelReplyIcon[data-size] {
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.box {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-lg);
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) 10px;
+  background: var(--color-surface-raised);
+}
+
+.box:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 var(--space-focus-ring)
+    color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
+
+.box[data-invalid] {
+  border-color: var(--color-danger);
+}
+
+.box[data-invalid]:focus-within {
+  border-color: var(--color-danger);
+  box-shadow: 0 0 0 var(--input-focus-size)
+    var(--textarea-invalid-focus-background-color);
+}
+
+.box[data-readonly] {
+  border-color: var(--color-outline-strong);
+  border-style: dashed;
+  background: var(--color-surface-sunken);
+}
+
+.editBox {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.fieldRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.editBox .fieldRow {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.inlineSend.inlineSend {
+  --button-padding: 0px;
+
+  flex: none;
+  inline-size: var(--space-control-md);
+  block-size: var(--space-control-md);
+  min-inline-size: var(--space-control-md);
+  min-block-size: var(--space-control-md);
+  border-radius: var(--radius-md);
+  padding: 0;
+}
+
+.inlineSend.inlineSend svg {
+  display: block;
+  margin-inline: auto;
+}
+
+@media (pointer: coarse) {
+  .inlineSend.inlineSend {
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    min-inline-size: var(--space-target-touch);
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.box .field {
+  min-block-size: var(--space-control-md);
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-2xs) 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.box .field:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.box .field[aria-invalid="true"]:focus {
+  box-shadow: none;
+}
+
+.box .field[readonly] {
+  border: 0;
+  background: transparent;
+}
+
+.box .field:disabled {
+  background: transparent;
+}
+
+.box .mirror {
+  padding: var(--space-2xs) 0;
 }
 
 .fieldArea {
@@ -354,8 +505,7 @@
 
 @media (hover: hover) and (pointer: fine) {
   .cancelReply:hover {
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    background: var(--color-surface-hover);
   }
 }
 
@@ -367,9 +517,22 @@
     line-height: 1.45;
   }
 
-  .option,
-  .cancelReply {
+  .option {
     min-block-size: var(--space-target-touch);
+  }
+
+  .cancelReply {
+    position: relative;
+  }
+
+  .cancelReply::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
   }
 }
 
@@ -418,6 +581,10 @@
   padding-block: 10px;
   font: var(--type-body-lg);
   line-height: 1.45;
+}
+
+.composer[data-variant="docked"] .box .mirror {
+  padding-block: 9px;
 }
 
 .mentionPill {

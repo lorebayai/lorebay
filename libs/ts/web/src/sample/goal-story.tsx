@@ -29,8 +29,6 @@ import { FrameWebBase } from "../shell/app-frame";
 import { OfflineNotice } from "../shell/state-view";
 import { sampleNavigationAddress } from "./sample-destination";
 import { WaitingReason } from "../views/spaces/goals/goal-page/waiting-reason";
-import { FactMeter } from "@lorebay/ui/fact-list";
-import { CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { GoalStatus } from "@lorebay/ui/goal-status";
@@ -58,7 +56,6 @@ import { shortName } from "../views/spaces/goals/goals-list/goal-words";
 import { englishTranslator } from "./translator";
 import { GoalPageView } from "../views/spaces/goals/goal-page/goal-page-view";
 import {
-  elapsedDays,
   goalDate,
   money,
   sameCheckReview,
@@ -104,7 +101,6 @@ import {
   sampleStatus,
   sampleUpdates,
   sampleWork,
-  standingPeriodWords,
 } from "./goal";
 import { rosterFixtures } from "./space-members";
 import {
@@ -853,13 +849,9 @@ function GoalRecordStory({
               const selector = releasePursuit
                 ? "[data-goal-actions]"
                 : "[data-decline-proposal]";
-              const opener = document.querySelector<HTMLElement>(selector);
-              (
-                opener ??
-                document.querySelector<HTMLElement>(
-                  "[data-decision-dock-button]",
-                )
-              )?.focus({ preventScroll: true });
+              document.querySelector<HTMLElement>(selector)?.focus({
+                preventScroll: true,
+              });
             });
           }}
           onSend={(reason) => {
@@ -983,15 +975,23 @@ function GoalRecordStory({
       id: "proposal",
       heading: "Waiting on you",
       title: "Make this a goal?",
-      detail: "Outcome, checks and budget are below.",
+      detail: (
+        <>
+          <p>Outcome, checks and budget are in Details.</p>
+          <Button variant="ghost" size="sm" onClick={show("edit")}>
+            Edit
+          </Button>
+        </>
+      ),
       short: "Proposed goal",
       openLabel: "Review",
       actor: actor(visible.agent, phone ? "md" : "sm"),
       lead: <>{requesterName} proposes a goal</>,
-      actions: (
+      actions: phone ? (
         <>
           <Button
             variant="primary"
+            size="touch"
             onClick={() => {
               setDraft(
                 (previous) =>
@@ -1009,14 +1009,46 @@ function GoalRecordStory({
           >
             Approve
           </Button>
-          <Button onClick={show("edit")}>Edit</Button>
           <Button
+            size="touch"
             data-decline-proposal=""
             onClick={() => {
               setWaitingForm("proposal");
             }}
           >
             Decline…
+          </Button>
+        </>
+      ) : (
+        <>
+          <Button
+            size="lg"
+            data-decline-proposal=""
+            onClick={() => {
+              setWaitingForm("proposal");
+            }}
+          >
+            Decline…
+          </Button>
+          <Button
+            variant="primary"
+            size="lg"
+            onClick={() => {
+              setDraft(
+                (previous) =>
+                  previous && {
+                    ...previous,
+                    savedChecks: approvedProposalChecks(
+                      previous.savedChecks,
+                      previous,
+                    ),
+                  },
+              );
+              setCurrentState("new");
+              setTab("checks");
+            }}
+          >
+            Approve
           </Button>
         </>
       ),
@@ -1129,10 +1161,6 @@ function GoalRecordStory({
   };
   const currentSpace =
     recordSpace ?? world.spaces.find(({ id }) => id === visible.space);
-  const readyTab =
-    visible.isReady || visible.closed || currentState.startsWith("standing")
-      ? "Checks"
-      : undefined;
   const details = sampleDetails(
     visible,
     currentState,
@@ -1629,6 +1657,7 @@ function GoalRecordStory({
       }
 
       spacePageLayout
+      phonePage={phone ? "full" : undefined}
       scrollPhoneWorkspace={phone}
       singleKeyShortcuts={shortcuts}
       onSingleKeyShortcutsChange={setShortcuts}
@@ -1684,6 +1713,22 @@ function GoalRecordStory({
             goalId={goalId}
             goalKey={visible.key}
             record={{ id: goalId, key: visible.key, spaceId: scope.spaceId }}
+            spaceName={currentSpace?.name}
+            periods={details.periods}
+            readyInfo={
+              waiting?.id === "confirm"
+                ? {
+                    agent: visible.agent,
+                    checkedCount: visible.checks.filter(
+                      ({ state }) => state === "passed",
+                    ).length,
+                    claimCount: visible.checks.filter(
+                      ({ state }) => state === "claimed" || state === "says",
+                    ).length,
+                    totalCount: visible.checks.length,
+                  }
+                : undefined
+            }
             pin={pin}
 
             phone={phone}
@@ -1718,55 +1763,10 @@ function GoalRecordStory({
                     : undefined,
             }}
             due={record && !record.due ? undefined : visible.due}
-            deadlineFact={
-              details.periods
-                ? {
-                    label: "Period",
-                    value: "Weekly",
-                    figure: (
-                      <CheckPipsTrack
-                        variant="pips"
-                        name="Weekly outcomes"
-                        items={details.periods.map(({ name, outcome }) => ({
-                          key: name,
-                          label: `${name} · ${standingPeriodWords[outcome]}`,
-                          state:
-                            outcome === "held"
-                              ? "passed"
-                              : outcome === "failed"
-                                ? "failed"
-                                : "unchecked",
-                        }))}
-                      />
-                    ),
-                  }
-                : visible.period
-                  ? { label: "Period", value: `Every ${visible.period}` }
-                  : currentState.startsWith("achieved")
-                    ? {
-                        label: "Landed",
-                        value:
-                          currentState === "achieved-owner"
-                            ? "Due Dec 10"
-                            : "On its due date",
-                      }
-                    : currentState === "dropped"
-                      ? {
-                          label: "Due",
-                          value: formats("en", "UTC").monthDay(
-                            visible.due.date,
-                          ),
-                        }
-                      : !visible.hasAgent && (!record || record.due)
-                        ? {
-                            label: "Due",
-                            value: formats("en", "UTC").monthDay(
-                              visible.due.date,
-                            ),
-                            detail: `${String(elapsedDays(goalNow, visible.due.date))} days left`,
-                            figure: <FactMeter share={0} />,
-                          }
-                        : undefined
+            dateLabel={
+              details.periods || visible.period
+                ? `Every ${visible.period || "week"}`
+                : undefined
             }
             spend={
               visible.spend && {
@@ -1843,7 +1843,6 @@ function GoalRecordStory({
             onTab={setTab}
             dialog={dialog?.kind === "payment" ? undefined : dialog}
             onDialog={setDialog}
-            checkTabLabel={readyTab}
             checks={{
               checks: visible.checks,
               openCheck,

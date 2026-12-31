@@ -227,8 +227,11 @@ pub struct GoalGate {
     pub id: Uuid,
     /// The words describing what this check or gate requires.
     pub wording: GoalText,
-    /// The active, non-Viewer person who decides this gate.
+    /// The person the gate names.
     pub person: PersonRef,
+    /// Who decides while the named person can't, or null.
+    #[schema(required = true)]
+    pub in_place: Option<GoalInPlace>,
     /// Newest approved asks first, capped and filled only by `get_goal`.
     #[builder(default = Vec::new())]
     pub approvals: Vec<RequestRead<GoalGateApproval>>,
@@ -401,7 +404,7 @@ pub struct GoalDecider {
     pub in_place: Option<GoalInPlace>,
 }
 
-/// Who decides a judgment check in its named decider's place.
+/// Who decides a judgment check or gate in its named person's place.
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalInPlace {
@@ -465,6 +468,10 @@ pub struct RecordedFinding {
     pub check: GoalCheck,
     /// What the finding means, in a sentence for this caller.
     pub say: String,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// One round recorded by the agent pursuing a goal.
@@ -559,6 +566,10 @@ pub struct RecordedRound {
     pub number: i64,
     /// Each finding recorded in this round, in input order.
     pub findings: Vec<RecordedFinding>,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// A full plan revision submitted by the pursuing agent.
@@ -791,6 +802,10 @@ pub struct RecordedPlanRevision {
     pub diff: PlanRevisionDiff,
     /// Summary sentence for this revision.
     pub say: String,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// The answer to `pursue_goal`, carrying the goal, its plan and any handover instruction.
@@ -814,6 +829,9 @@ pub struct PursuedGoal {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct GoalFindingSource {
+    #[schema(required = true)]
+    #[builder(default = None)]
+    pub token: Option<PersonRef>,
     /// The person who supplied or recorded these words or figures.
     pub by: PersonRef,
     /// The agent's vendor mark.

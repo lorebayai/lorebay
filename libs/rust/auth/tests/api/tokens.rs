@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::num::NonZeroU32;
 use std::slice::from_ref;
 use std::sync::atomic::AtomicUsize;
@@ -27,18 +28,22 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
-    CallerPolicy, CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
-    Person, PersonError, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal,
-    RefusalKind, SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails,
-    TenantKind, TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
-    get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
+    CallerPolicy, CliSignInEndReason, HeldJoin, HostRequestKind, KindDecision, KindDecisionAsk,
+    KindOperation, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, Person, PersonError,
+    PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
+    RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, TaskFilters,
+    TaskGroupQuery, Tenant, TenantDetails, TenantKind, TenantSlug, WaitingRequestFilters, Write,
+    WriteOperation, add_space_member, approve_request_in_namespace, create_space_as_owner,
+    create_task, get_space_join_prompt, list_task_groups, list_waiting_requests, person_by_id,
+    submit_person_request, tenants_by_id,
 };
 use lorebay_http::PageSizes;
 use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
 use lorebay_jobs::RunningJobs;
+use lorebay_messages::message;
 use lorebay_storage::{KeyProvider, LocalKeyFile};
-use lorebay_types::{Bases, Clock, Parts, Secret};
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use lorebay_types::{Bases, Clock, Parts, Released, Secret, Surface};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -48,6 +53,7 @@ use uuid::Uuid;
 
 use crate::conformance::keys::CapturingKeys;
 
+use super::helpers::messages;
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_CHALLENGE, PKCE_VERIFIER, SettableClock, TestDatabase, UNVERIFIED, agent_sign_in,
@@ -57,10 +63,501 @@ use super::helpers::{
     decode_claims_payload, default_bases, future_org_id, load_users_into, past_org_id,
     person_id_in, read_sign_in_request, register_and_authorize, resolve_agent, response_json,
     settings, timers_with_retention, token, token_sid, until, verbatim, verify_token,
-    with_database,
+    wait_for_database_lock_waiters, with_database,
 };
 
 lorebay_testkit::identity_fixture!();
+
+#[tokio::test]
+async fn personal_token_names_obey_the_configured_limit() -> Result<()> {
+    with_database(async |db| {
+        let mut harness = AuthHarness::new(db).await?;
+        harness.sign_in.fresh_for = Some("15m".into());
+        let config = serde_json::from_value(json!({
+            "hash_key": "0".repeat(64),
+            "token_name_length": 11,
+        }))?;
+        harness
+            .configure(config, harness.store.clone(), vec![])
+            .await?;
+        let org = past_org_id(1);
+        harness.create_org(org, "org-a").await?;
+        let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+        let auth = harness.with_released(
+            &auth,
+            Released::builder()
+                .surfaces(HashSet::from([Surface("tokens")]))
+                .build(),
+        )?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        let path = "/namespaces/org-a/tokens";
+        for (name, status) in [
+            ("release-bot", StatusCode::CREATED),
+            ("releases-bot", StatusCode::UNPROCESSABLE_ENTITY),
+        ] {
+            let body = auth_json(
+                &auth,
+                (Method::POST, path),
+                json!({"name": name}),
+                Some(token(&browser)?),
+                status,
+            )
+            .await?;
+            if status == StatusCode::UNPROCESSABLE_ENTITY {
+                assert_eq!(body["code"], "validation.failed");
+            }
+        }
+        let listed = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(token(&browser)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let items = listed["items"].as_array().context("missing tokens")?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["name"], "release-bot");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn reusing_expired_token_name_records_removal_before_replacement() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, secret) = setup_personal_token(db, "release-bot").await?;
+        let path = "/namespaces/org-a/tokens";
+        let listed = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(&secret),
+            StatusCode::OK,
+        )
+        .await?;
+        let expired_id = Uuid::parse_str(listed["items"][0]["id"].as_str().context("token ID")?)?;
+        harness
+            .clock
+            .set(harness.clock.now() + Duration::from_secs(31 * 86_400));
+        let browser = create_browser_session(&auth, "alice").await?;
+        harness.take_records();
+
+        let created = auth_json(
+            &auth,
+            (Method::POST, path),
+            json!({"name": "release-bot"}),
+            Some(token(&browser)?),
+            StatusCode::CREATED,
+        )
+        .await?;
+
+        let commits = harness.take_records();
+        assert_eq!(commits.len(), 1);
+        assert_eq!(commits[0].len(), 2);
+        let removed = &commits[0][0];
+        assert_eq!(removed.operation, WriteOperation::DeleteExpiredSignIns);
+        let row = removed.refs[0].record.as_ref().context("removed token")?;
+        assert_eq!(row.kind, "token");
+        assert_eq!(row.id, expired_id);
+        let replacement = &commits[0][1];
+        assert_eq!(replacement.operation, WriteOperation::CreateToken);
+        assert_eq!(replacement.scope, removed.scope);
+        assert_eq!(
+            replacement.refs[0].record.as_ref().context("new token")?.id,
+            Uuid::parse_str(created["id"].as_str().context("new token ID")?)?
+        );
+        assert_ne!(created["id"], listed["items"][0]["id"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn revoke_personal_token_commits_without_host_adapter() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, secret) = setup_personal_token(db, "release-bot").await?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        harness.take_records();
+        *harness.hold.refused_operation.lock().unwrap() = Some(WriteOperation::RevokeToken);
+        for _ in 0..2 {
+            let revoked = auth_json(
+                &auth,
+                (Method::POST, "/namespaces/org-a/tokens/release-bot/revoke"),
+                Value::Null,
+                Some(token(&browser)?),
+                StatusCode::OK,
+            )
+            .await?;
+            assert_eq!(revoked["state"], "revoked");
+        }
+        assert!(harness.take_records().is_empty());
+        let refused = auth_json(
+            &auth,
+            (Method::GET, "/namespaces/org-a/tokens"),
+            Value::Null,
+            Some(&secret),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(refused["code"], "token.revoked");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn concurrent_personal_token_name_conflict_returns_name_taken_on_postgres() -> Result<()> {
+    with_database(async |db| {
+        let Some(observer) = &db.observer else {
+            return Ok(());
+        };
+        let (harness, auth, _) = setup_personal_token(db, "seed-bot").await?;
+        let auth = harness.with_policy(&auth, Arc::new(TokenRacePolicy))?;
+        let browser = create_browser_session(&auth, "alice").await?;
+        // Freshness locks each session, so separate sign-ins let the inserts race.
+        let other_browser = create_browser_session(&auth, "alice").await?;
+        let bearer = token(&browser)?.to_owned();
+        let other_bearer = token(&other_browser)?.to_owned();
+        let (entered, resume) = harness.hold.pause_next_commit();
+        let create = |auth: AuthState, bearer: String, status| {
+            tokio::spawn(async move {
+                auth_json(
+                    &auth,
+                    (Method::POST, "/namespaces/org-a/tokens"),
+                    json!({"name": "racing-bot"}),
+                    Some(&bearer),
+                    status,
+                )
+                .await
+            })
+        };
+        let mut first = create(auth.clone(), bearer.clone(), StatusCode::CREATED);
+        tokio::select! {
+            entered = entered => entered?,
+            result = &mut first => {
+                result??;
+                anyhow::bail!("token creation finished before the commit gate");
+            }
+        }
+        let second = create(auth.clone(), other_bearer, StatusCode::CONFLICT);
+        let waiting = wait_for_database_lock_waiters(observer, 1, |queries| {
+            queries[0].contains("INSERT INTO \"personal_token\"")
+        })
+        .await;
+        let _ = resume.send(());
+        let (first, refused) = tokio::join!(first, second);
+        first??;
+        waiting?;
+        assert_eq!(refused??["code"], "token.name_taken");
+        let listed = auth_json(
+            &auth,
+            (Method::GET, "/namespaces/org-a/tokens"),
+            Value::Null,
+            Some(&bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        let items = listed["items"].as_array().unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item["name"] == "racing-bot")
+                .count(),
+            1
+        );
+        Ok(())
+    })
+    .await
+}
+
+struct TokenRacePolicy;
+
+impl CallerPolicy for TokenRacePolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        async move {
+            if call.operation == CallOperation::Write(WriteOperation::CreateToken) {
+                // The scenario holds both transactions, so their lifetime must not depend on machine speed.
+                let timeout = Func::cust(Alias::new("set_config")).args([
+                    "transaction_timeout".into(),
+                    "0".into(),
+                    true.into(),
+                ]);
+                transaction
+                    .execute(&Query::select().expr(timeout).to_owned())
+                    .await?;
+            }
+            Ok(Allowance::Allowed)
+        }
+        .boxed()
+    }
+}
+
+struct TokenHoldPolicy;
+
+impl CallerPolicy for TokenHoldPolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        ready(Ok(
+            if call.operation == CallOperation::Write(WriteOperation::CreateToken) {
+                Allowance::Hold(
+                    HeldJoin::builder()
+                        .kind("test.token_hold")
+                        .code("test.join_limit")
+                        .line(message!(messages, "test-join-limit"))
+                        .build(),
+                )
+            } else {
+                Allowance::Allowed
+            },
+        ))
+        .boxed()
+    }
+}
+
+struct TestTokenHoldKind;
+
+impl HostRequestKind for TestTokenHoldKind {
+    fn name(&self) -> &'static str {
+        "test.token_hold"
+    }
+
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+
+    fn decisions(&self) -> Vec<KindDecision> {
+        vec![KindDecision {
+            operation: KindOperation::Approve,
+            label: message!(messages, "test-approve"),
+            required_parts: Vec::new(),
+        }]
+    }
+
+    fn route<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, Result<Uuid>> {
+        ready(Ok(ask.sponsor)).boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<Option<Refusal>>> {
+        ready(Ok(None)).boxed()
+    }
+
+    fn effect<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        ready(Ok(())).boxed()
+    }
+}
+
+#[tokio::test]
+async fn create_token_returns_done_when_approved_before_response_read() -> Result<()> {
+    with_database(async |db| verify_approved_before_response_read(db).await).await
+}
+
+async fn verify_approved_before_response_read(db: &TestDatabase) -> Result<()> {
+    let (harness, auth, _) = setup_personal_token(db, "seed-bot").await?;
+    let kinds = RequestKinds::from(vec![Arc::new(TestTokenHoldKind) as Arc<dyn HostRequestKind>]);
+    let auth = harness.with_policy_and_kinds(&auth, Arc::new(TokenHoldPolicy), kinds)?;
+    let browser = create_browser_session(&auth, "alice").await?;
+    let bearer = token(&browser)?.to_owned();
+    let alice = token_caller(&auth, &bearer, "org-a").await?;
+    let (commit_entered, commit_resume) = harness.hold.pause_next_commit();
+    let creating_auth = auth.clone();
+    let creating_bearer = bearer.clone();
+    let mut creating = tokio::spawn(async move {
+        auth_request(
+            &creating_auth,
+            Method::POST,
+            "/namespaces/org-a/tokens",
+            json!({"name": "approved-in-flight"}),
+            Some(&creating_bearer),
+        )
+        .await
+    });
+    tokio::select! {
+        entered = commit_entered => entered?,
+        result = &mut creating => {
+            result??;
+            anyhow::bail!("token creation finished before the commit gate");
+        }
+    }
+    let (read_entered, read_resume) = harness.hold.pause_next_read();
+    let _ = commit_resume.send(());
+    tokio::select! {
+        entered = read_entered => entered?,
+        result = &mut creating => {
+            result??;
+            anyhow::bail!("token creation finished before the presentation read gate");
+        }
+    }
+    approve_first_waiting_request(&auth, &alice).await?;
+    let _ = read_resume.send(());
+    let created = response_json(creating.await??, StatusCode::CREATED).await?;
+    assert_eq!(created["outcome"], "done", "{created}");
+    assert_eq!(created["state"], "active", "{created}");
+    assert_eq!(created["reason"], Value::Null, "{created}");
+    let secret = created["secret"].as_str().context("missing secret")?;
+    auth_json(
+        &auth,
+        (Method::GET, "/namespaces/org-a/tokens"),
+        Value::Null,
+        Some(secret),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn approve_first_waiting_request(auth: &AuthState, caller: &Caller) -> Result<()> {
+    let waiting = list_waiting_requests(
+        &auth.library,
+        caller,
+        PageOptions::new(None, None, PageSizes::default())?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    let request_id = waiting
+        .items
+        .into_iter()
+        .next()
+        .context("missing held token approval request")?
+        .id;
+    auth.library
+        .run_write(async |write| {
+            approve_request_in_namespace(write, caller, &request_id, RequestApproval::default())
+                .await
+        })
+        .await?;
+    Ok(())
+}
+
+async fn setup_personal_token(
+    db: &TestDatabase,
+    name: &str,
+) -> Result<(AuthHarness, AuthState, String)> {
+    let mut harness = AuthHarness::new(db).await?;
+    harness.sign_in.fresh_for = Some("15m".into());
+    let config = Config::builder()
+        .hash_key(Secret::from("0".repeat(64)))
+        .build();
+    harness
+        .configure(config, harness.store.clone(), vec![])
+        .await?;
+    harness.state = harness.with_released(
+        &harness.state,
+        Released::builder()
+            .surfaces(HashSet::from([Surface("tokens")]))
+            .build(),
+    )?;
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    let browser = create_browser_session(&auth, "alice").await?;
+    let created = auth_json(
+        &auth,
+        (Method::POST, "/namespaces/org-a/tokens"),
+        json!({"name": name}),
+        Some(token(&browser)?),
+        StatusCode::CREATED,
+    )
+    .await?;
+    let secret = created["secret"]
+        .as_str()
+        .context("missing secret")?
+        .to_owned();
+    Ok((harness, auth, secret))
+}
+
+#[tokio::test]
+async fn restore_release_stops_personal_tokens_without_recording_events() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, secret) = setup_personal_token(db, "release-bot").await?;
+        let path = "/namespaces/org-a/tokens";
+        let before = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(&secret),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(before["items"][0]["current"], true);
+
+        harness.take_records();
+        let hold_id = lorebay_storage::check_restore(&db.database, None, Some(Uuid::now_v7()))
+            .await?
+            .context("missing restore hold")?;
+        lorebay_auth::release_credentials(&db.database, hold_id, harness.clock.now(), 1_000)
+            .await?;
+        assert!(harness.take_records().is_empty());
+
+        let refused = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(&secret),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        assert_eq!(refused["code"], "token.stopped");
+        assert_eq!(
+            refused["detail"],
+            "Token release-bot stopped: Lorebay was put back to an earlier time, so this call was refused."
+        );
+        let browser_after = create_browser_session(&auth, "alice").await?;
+        let listed = auth_json(
+            &auth,
+            (Method::GET, path),
+            Value::Null,
+            Some(token(&browser_after)?),
+            StatusCode::OK,
+        )
+        .await?;
+        let items = listed["items"].as_array().context("missing tokens")?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["state"], "stopped");
+        assert_eq!(
+            items[0]["reason"],
+            "stopped: Lorebay was put back to an earlier time"
+        );
+        Ok(())
+    })
+    .await
+}
 
 #[tokio::test]
 async fn org_free_person_reaches_me_routes_and_gets_not_found_on_foreign_namespaces() -> Result<()>

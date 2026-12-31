@@ -1502,6 +1502,8 @@ pub(crate) struct AgentFileResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    version_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     state: Option<ApiFileVersionState>,
@@ -2841,6 +2843,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .size(file.size)
             .scanned(file.scanned)
             .version(file.version)
+            .version_id(file.version_id)
             .hash(file.hash)
             .state(file.state.map(Into::into))
             .link(file.link.map(TryInto::try_into).transpose()?)
@@ -5452,8 +5455,33 @@ async fn run_suggestion_action<S: WebApiState>(
     }
 }
 
+#[utoipa::path(get, path = "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}", operation_id = "get_suggestion",
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "The space's slug or ID"), ("suggestion" = String, Path, description = "The suggestion's key or ID")),
+    responses((status = 200, body = RequestRead<lorebay_core::Suggestion>), (status = 404, description = "not_found.generic"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn get_suggestion<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<SuggestionPath>,
+) -> Result<Json<RequestRead<lorebay_core::Suggestion>>, ApiProblem> {
+    Ok(Json(
+        lorebay_core::read_suggestion(
+            state.library(),
+            &caller,
+            lorebay_core::SuggestionTarget {
+                path_space: Some(&path.space),
+                suggestion_id: &path.suggestion,
+            },
+        )
+        .await?,
+    ))
+}
+
 fn suggestion_routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}",
+            get(get_suggestion::<S>),
+        )
         .route(
             "/namespaces/{namespace}/spaces/{space}/tasks/{task}/suggestions",
             post(suggest::<S>),

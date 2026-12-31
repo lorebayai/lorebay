@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use super::{DecisionTarget, NotMe, NotMeRead, PersonRequestPerson, read_not_me_states};
 use lorebay_types::{CursorBinding, SortKey, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -20,8 +19,9 @@ use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::short_links::knowledge_version_not_kept_notice;
 use super::space_access::{READ_ROLES, check_space};
 use super::{
-    KnowledgeEntry, KnowledgeError, KnowledgeProvenance, KnowledgeTarget, KnowledgeVersionKind,
-    Page, PageOptions,
+    DecisionTarget, KnowledgeEntry, KnowledgeError, KnowledgeProvenance, KnowledgeTarget,
+    KnowledgeVersionKind, NotMe, NotMeRead, Page, PageOptions, PersonRequestPerson,
+    read_not_me_states_within,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -358,10 +358,13 @@ async fn history_not_me(
             })
         })
         .collect();
-    read_not_me_states(
+    read_not_me_states_within(
         handle.transaction(),
-        super::stored::require_stored_id(&caller.tenant_id)?,
-        reader,
+        (
+            super::stored::require_stored_id(&caller.tenant_id)?,
+            reader,
+            caller.token_space(),
+        ),
         &targets,
         state.settings(),
     )

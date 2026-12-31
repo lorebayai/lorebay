@@ -91,6 +91,12 @@ impl CallerError {
             Self::AgentTooManyWrites { .. } => (429, "Too many writes", 1),
             Self::CliSignInEnded { .. } | Self::SessionEnded => (401, "Sign-in ended", 3),
             Self::SecondStepRequired => (403, "Second step required", 3),
+            Self::TokenExpired { .. } | Self::TokenRevoked { .. } | Self::TokenStopped { .. } => {
+                (401, "Token ended", 3)
+            }
+            Self::TokensOff => return lorebay_http::feature_unsupported("tokens"),
+            Self::TokenHeld { .. } => (403, "Token held", 3),
+            Self::TokenWaiting { .. } => (403, "Token waiting", 5),
             Self::FreshSignInRequired { challenge }
             | Self::CliConfirmationReplaced { challenge } => {
                 let suggestion = matches!(self, Self::CliConfirmationReplaced { .. })

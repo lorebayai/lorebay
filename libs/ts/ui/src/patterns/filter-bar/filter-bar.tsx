@@ -22,6 +22,7 @@ import {
   MenuContent,
   MenuGroup,
   MenuGroupLabel,
+  MenuItem,
   MenuItemIndicator,
   MenuSeparator,
   MenuTrigger,
@@ -119,6 +120,7 @@ type StagedProps = SharedProps & {
 type MenuProps = SharedProps & {
   variant: "menu";
   triggerLabel?: string;
+  clearInMenu?: boolean;
   getResultCount?: (value: FilterSelections) => number;
 };
 
@@ -637,6 +639,7 @@ function MenuFilterBar({
   onValueChange,
   getResultCount,
   triggerLabel,
+  clearInMenu,
   labels: customLabels,
   onOpenChange,
 }: MenuProps) {
@@ -721,10 +724,22 @@ function MenuFilterBar({
                 </MenuGroup>
               </div>
             ))}
+            {active && clearInMenu && (
+              <>
+                <MenuSeparator />
+                <MenuItem
+                  onSelect={() => {
+                    update({});
+                  }}
+                >
+                  {labels.clearAll}
+                </MenuItem>
+              </>
+            )}
           </div>
         </MenuContent>
       </Menu>
-      {active && (
+      {active && !clearInMenu && (
         <button
           className={styles.clear}
           type="button"

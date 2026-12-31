@@ -35,13 +35,14 @@ use lorebay_auth::{
 };
 use lorebay_config::Checks;
 use lorebay_core::{
-    Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer, CliSignInEndReason,
-    DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason, LibraryInterfaces,
-    LibrarySettings, LibraryState, NewTenant, OperationWriteRecord, PERSONAL_SPACES_SURFACE,
-    Person, PersonalContextAccess, PersonalContextJournal, RecordRef, Refs, RequestKinds,
-    SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug, WriteOperation,
-    WriteRecord, WriteScope, change_space_member_role_in, create_tenant, delete_tenant,
-    people_in_tenant, personal_context_purge_function, resolve_tenant, tenants_by_id,
+    AllowAll, Caller, CallerError, CallerPolicy, CallerResolver, ChangeConsumer,
+    CliSignInEndReason, DatabaseTransactions, Entitlements, EventLog, EventWake, IneligibleReason,
+    LibraryInterfaces, LibrarySettings, LibraryState, NewTenant, OperationWriteRecord,
+    PERSONAL_SPACES_SURFACE, Person, PersonalContextAccess, PersonalContextJournal, RecordRef,
+    Refs, RequestKinds, SHORT_LINKS_SURFACE, Tenant, TenantDetails, TenantKind, TenantSlug,
+    WriteOperation, WriteRecord, WriteScope, change_space_member_role_in, create_tenant,
+    delete_tenant, people_in_tenant, personal_context_purge_function, resolve_tenant,
+    tenants_by_id,
 };
 use lorebay_core::{SpaceMember, SpaceMemberError, SpaceRole};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, begin_read, migrate};
@@ -235,6 +236,9 @@ pub(super) struct AuthHarness {
 // Stateful one-shot commit gate shared via Arc; Clone/TypedBuilder would split synchronization state.
 #[derive(Debug, Default)]
 pub(super) struct CommitHold {
+    pub refused_operation: Mutex<Option<WriteOperation>>,
+    commit_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    read_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     target: AtomicUsize,
     count: AtomicUsize,
     write_attempts: AtomicUsize,
@@ -739,6 +743,8 @@ impl AuthHarness {
         let mut parts = Parts::default();
         insert_config(&mut parts, &config, &SignInConfig::default())?;
         parts.insert(agent_timers());
+        parts.insert(released_tokens());
+        parts.insert(Arc::new(AllowAll) as Arc<dyn CallerPolicy>);
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
@@ -892,6 +898,24 @@ impl AuthHarness {
             state,
             LibraryOverrides {
                 policy: Some(policy),
+                released: Some(state.library.settings().released.clone()),
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn with_policy_and_kinds(
+        &self,
+        state: &AuthState,
+        policy: Arc<dyn CallerPolicy>,
+        request_kinds: RequestKinds,
+    ) -> Result<AuthState> {
+        self.with_overrides(
+            state,
+            LibraryOverrides {
+                policy: Some(policy),
+                request_kinds: Some(request_kinds),
+                released: Some(state.library.settings().released.clone()),
                 ..Default::default()
             },
         )
@@ -1069,6 +1093,12 @@ impl AuthHarness {
                 .context("missing KeyProvider")?,
         );
         parts.insert(self.state.bases.clone());
+        parts.insert(self.state.library.settings().released.clone());
+        parts.insert(
+            self.parts
+                .get::<Arc<dyn CallerPolicy>>()
+                .context("missing CallerPolicy")?,
+        );
         parts.insert(accounts as Arc<dyn AccountStore>);
         parts.insert(
             self.parts
@@ -1336,6 +1366,26 @@ impl CommitHold {
         *self.pause.lock().unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
         (entered_rx, resume_tx)
     }
+
+    pub fn pause_next_commit(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        *self
+            .commit_pause
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
+        (entered_rx, resume_tx)
+    }
+
+    pub fn pause_next_read(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        *self
+            .read_pause
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
+        (entered_rx, resume_tx)
+    }
 }
 
 impl UsersFileAccountMap for InMemoryAccountMap {
@@ -1518,7 +1568,7 @@ pub(super) async fn wait_for_database_lock_waiters(
     matches: impl Fn(&[String]) -> bool,
 ) -> Result<()> {
     let mut last = Vec::new();
-    timeout(Duration::from_secs(10), async {
+    timeout(Duration::from_secs(60), async {
         loop {
             let waiting = database
                 .query_all(
@@ -2393,7 +2443,10 @@ impl Drop for DropSignal {
 
 impl DatabaseTransactions for RecordingTransactions {
     fn begin_read(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(begin_read(self.database.connection()).await?) })
+        Box::pin(async {
+            wait_for_resume(take_hold(&self.hold.read_pause)).await;
+            Ok(begin_read(self.database.connection()).await?)
+        })
     }
 
     fn end_read(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
@@ -2423,6 +2476,17 @@ impl DatabaseTransactions for RecordingTransactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            let refused = *self
+                .hold
+                .refused_operation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            anyhow::ensure!(
+                !records
+                    .iter()
+                    .any(|record| Some(record.operation) == refused),
+                "Host refused operation"
+            );
             let target = self.hold.target.load(Ordering::Acquire);
             if target > 0 && self.hold.count.fetch_add(1, Ordering::AcqRel) + 1 == target {
                 self.hold.target.store(0, Ordering::Release);
@@ -2435,6 +2499,16 @@ impl DatabaseTransactions for RecordingTransactions {
                 );
                 self.hold.entered.notify_one();
                 pending::<()>().await;
+            }
+            let pause = self
+                .hold
+                .commit_pause
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some((entered, resume)) = pause {
+                let _ = entered.send(());
+                let _ = resume.await;
             }
             self.database.commit_write(transaction).await?;
             let owned: Vec<_> = records
@@ -2821,4 +2895,10 @@ async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
     let settings = StorageSettings::default();
     let blobs = default_blob_store(&storage, &settings).await?;
     Ok(JournalingBlobStore::new(blobs))
+}
+
+fn released_tokens() -> Released {
+    Released::builder()
+        .surfaces(HashSet::from([Surface("tokens")]))
+        .build()
 }

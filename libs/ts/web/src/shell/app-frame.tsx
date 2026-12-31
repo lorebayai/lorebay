@@ -387,7 +387,7 @@ const areaItems: Record<
   inbox: { labelKey: "web.shell.pageNames.inbox", icon: Inbox },
   feed: { labelKey: "web.shell.pageNames.feed", icon: Newspaper },
   spaces: { labelKey: "web.shell.pageTitles.spaces", icon: Layers },
-  agents: { labelKey: "web.shell.pageTitles.agent_registry", icon: Bot },
+  agents: { labelKey: "web.shell.pageNames.agent_registry", icon: Bot },
 };
 
 const alwaysOnShortcuts = new Set(["search", "open-item", "files", "close"]);

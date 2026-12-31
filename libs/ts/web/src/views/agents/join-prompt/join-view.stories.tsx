@@ -431,7 +431,7 @@ export const MessageCopyRefused: Story = {
       await page.findByRole("button", { name: "Copy message" }),
     );
     await expect(
-      await page.findByText(/Press (Ctrl\+|⌘)C to copy/u),
+      await page.findByLabelText("Text to copy by hand"),
     ).toBeVisible();
     await waitFor(() =>
       expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(

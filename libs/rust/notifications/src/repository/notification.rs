@@ -335,7 +335,7 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         } else if let Some(vis) = q.visible_spaces {
             let cond = Condition::any()
                 .add(Column::SpaceId.is_null())
-                .add(Column::TypeKey.eq(ANSWER_NOT_SENT_KEY))
+                .add(Column::TypeKey.is_in([ANSWER_NOT_SENT_KEY, "tokens.stopped"]))
                 .add(
                     Condition::all()
                         .add(Column::TypeKey.eq(SPACES_REMOVED))

@@ -40,7 +40,7 @@ use super::agent_files::{SCAN_UNFINISHED_CODE, SECRET_FOUND_CODE};
 use super::file_gone::{
     FILE_GONE_REMOVED, erased_values, erased_values_with_by, gone_code, gone_line, pick_tombstone,
 };
-use super::file_scan::{self, PlainTextBuffer};
+use super::file_scan::{self, FileReader, PlainTextBuffer, RefusalFile};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge_files::{KnowledgeUpload, complete_knowledge_file, replay_knowledge_upload};
@@ -956,7 +956,9 @@ async fn run_fenced_person_write(
                         .await?
                         {
                             Ok(live) => live,
-                            Err(refreshed) => return Err(FencedStep::RefreshCaller(refreshed)),
+                            Err(refreshed) => {
+                                return Err(FencedStep::RefreshCaller(Box::new(refreshed)));
+                            }
                         };
                         run_fenced_step(write, &live, step)
                             .await
@@ -966,7 +968,7 @@ async fn run_fenced_person_write(
                 match outcome {
                     Ok(completed) => return Ok(completed),
                     Err(FencedStep::RefreshCaller(refreshed)) if attempt < reruns => {
-                        current = refreshed;
+                        current = *refreshed;
                     }
                     Err(FencedStep::RefreshCaller(_)) => {
                         return Err(AgentFileError::Access(SpaceAccessError::StalePlan.into()));
@@ -1128,7 +1130,7 @@ fn check_report_name(parent: &file::Model, row: &version::Model) -> Result<(), A
 
 enum FencedStep {
     Failed(AgentFileError),
-    RefreshCaller(Caller),
+    RefreshCaller(Box<Caller>),
 }
 
 impl From<AgentFileError> for FencedStep {
@@ -3426,9 +3428,18 @@ pub(in crate::domain) fn ended_store_error(
         row.end_code.as_deref(),
         row.end_values.as_ref().and_then(Value::as_object),
     ) {
-        (Some(SECRET_FOUND_CODE), Some(values)) => AgentFileError::SecretFound {
-            detail: catalogs.stored(SECRET_FOUND_CODE, values),
-        },
+        (Some(SECRET_FOUND_CODE), Some(values)) => {
+            let mut values = values.clone();
+            let reader = if row.agent_id.is_none() {
+                FileReader::Person
+            } else {
+                FileReader::Agent
+            };
+            values.insert("reader".to_owned(), Value::from(reader.as_str()));
+            AgentFileError::SecretFound {
+                detail: catalogs.stored(SECRET_FOUND_CODE, &values),
+            }
+        }
         (Some(SCAN_UNFINISHED_CODE), Some(values)) => AgentFileError::ScanUnfinished {
             detail: catalogs.stored(SCAN_UNFINISHED_CODE, values),
         },
@@ -4167,7 +4178,8 @@ async fn scan_and_prepare_text(
     let outcome = spawn_blocking(move || file_scan::scan_and_extract(&name, &bytes, &files))
         .await
         .map_err(anyhow::Error::from)?;
-    let (scanned, extracted) = if let Some(error) = outcome.verdict.refusal(input.name) {
+    let file = refusal_file(input.row, input.name);
+    let (scanned, extracted) = if let Some(error) = outcome.verdict.refusal(&file) {
         (
             end_scan_refusal((state, streams), caller, report, error, None).await?,
             None,
@@ -4554,6 +4566,17 @@ async fn read_runs_bytes(
 
 fn stored_key(row: &version::Model) -> Result<&str, AgentFileError> {
     row.storage_key.as_deref().ok_or(AgentFileError::NotFound)
+}
+
+pub(super) fn refusal_file(row: &version::Model, stored_name: &str) -> RefusalFile {
+    RefusalFile {
+        name: row.chosen_name.as_deref().unwrap_or(stored_name).to_owned(),
+        reader: if row.agent_id.is_none() {
+            FileReader::Person
+        } else {
+            FileReader::Agent
+        },
+    }
 }
 
 fn stored_name(row: &file::Model) -> Result<&str, AgentFileError> {
@@ -4949,69 +4972,60 @@ struct FileVersionRemovalPurge {
     entitlements: Arc<dyn Entitlements>,
 }
 
-impl FileVersionRemovalPurge {
-    async fn replay_row(
-        &self,
-        tx: &DatabaseTransaction,
-        part: &FileRemovalPart,
-        row: version::Model,
-        at: DateTime<FixedOffset>,
-    ) -> Result<(), StorageError> {
-        let now = purge_time(tx).await?;
-        cleanup_versions(
-            tx,
-            &StorageSettlement {
-                entitlements: &*self.entitlements,
-                job: None,
-            },
-            from_ref(&row),
-            PurgeClass::Hour,
-            (SystemTime::now(), now),
-        )
-        .await
-        .map_err(storage_err)?;
-        let versions = AgentFileVersionRepository::builder().connection(tx).build();
-        if row.version_number.is_none() {
-            if row.completed_at.is_none() && row.refused_at.is_none() {
-                let mut model = row.into_active_model();
-                model.refused_at = Set(Some(at));
-                model.end_code = Set(Some(AgentFileError::StoreEnded.code().to_owned()));
-                model.attach_call = Set(None);
-                versions.update(model).await.map_err(storage_db)?;
-            }
-            return Ok(());
-        }
-        let (actor, actor_display) = replay_actor(tx, part).await?;
-        let (tenant_id, space_id, file_id) = (row.tenant_id, row.space_id, row.file_id);
-        versions
-            .scrub_erased_with_actor(row, at, FILE_GONE_REMOVED.to_owned(), actor)
-            .await
-            .map_err(storage_db)?;
-        let tombstone_values = erased_values_with_by(None, Some(at), actor_display.as_deref());
-        let tombstone = gone_line(FILE_GONE_REMOVED, &tombstone_values).english();
-        super::goals::refresh_goal_request_for_removed_file(
-            tx,
-            (tenant_id, space_id, file_id),
-            &tombstone,
-        )
-        .await
-        .map_err(|err| StorageError::Other(err.into()))
+pub(super) async fn replay_file_version_removals(
+    tx: &DatabaseTransaction,
+    entitlements: &dyn Entitlements,
+    tenant_id: Uuid,
+    mut rows: Vec<version::Model>,
+    (removed_by, at): (Uuid, DateTime<FixedOffset>),
+) -> Result<Option<String>, StorageError> {
+    rows.retain(|row| row.erased_at.is_none());
+    if rows.is_empty() {
+        return Ok(None);
     }
+    let now = purge_time(tx).await?;
+    cleanup_versions(
+        tx,
+        &StorageSettlement {
+            entitlements,
+            job: None,
+        },
+        &rows,
+        PurgeClass::Hour,
+        (SystemTime::now(), now),
+    )
+    .await
+    .map_err(storage_err)?;
+    let ids = rows
+        .iter()
+        .filter(|row| row.version_number.is_some())
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let (actor, actor_display) = replay_actor(tx, tenant_id, removed_by).await?;
+    AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .scrub_erased_many((tenant_id, &ids), (at, FILE_GONE_REMOVED), actor)
+        .await
+        .map_err(storage_db)?;
+    Ok(actor_display)
 }
 
 async fn replay_actor(
     tx: &DatabaseTransaction,
-    part: &FileRemovalPart,
+    tenant_id: Uuid,
+    removed_by: Uuid,
 ) -> Result<(Option<Uuid>, Option<String>), StorageError> {
     let person = PersonRepository::builder()
         .connection(tx)
         .build()
-        .by_id(&part.tenant_id.to_string(), &part.removed_by.to_string())
+        .by_id(&tenant_id.to_string(), &removed_by.to_string())
         .await
         .map_err(storage_db)?;
-    Ok(person.map_or((None, None), |person| {
-        (Some(part.removed_by), Some(person.name))
-    }))
+    Ok(person.map_or((None, None), |person| (Some(removed_by), Some(person.name))))
 }
 
 fn storage_err(error: AgentFileError) -> StorageError {
@@ -5082,7 +5096,33 @@ impl PurgeFunction for FileVersionRemovalPurge {
             if row.tenant_id != part.tenant_id || row.erased_at.is_some() {
                 return Ok(());
             }
-            self.replay_row(tx, &part, row, at).await
+            let actor_display = replay_file_version_removals(
+                tx,
+                self.entitlements.as_ref(),
+                part.tenant_id,
+                vec![row.clone()],
+                (part.removed_by, at),
+            )
+            .await?;
+            if row.version_number.is_none() {
+                if row.completed_at.is_none() && row.refused_at.is_none() {
+                    let mut model = row.into_active_model();
+                    model.refused_at = Set(Some(at));
+                    model.end_code = Set(Some(AgentFileError::StoreEnded.code().to_owned()));
+                    model.attach_call = Set(None);
+                    versions.update(model).await.map_err(storage_db)?;
+                }
+                return Ok(());
+            }
+            let values = erased_values_with_by(None, Some(at), actor_display.as_deref());
+            let tombstone = gone_line(FILE_GONE_REMOVED, &values).english();
+            super::goals::refresh_goal_request_for_removed_file(
+                tx,
+                (row.tenant_id, row.space_id, row.file_id),
+                &tombstone,
+            )
+            .await
+            .map_err(|err| StorageError::Other(err.into()))
         }
         .boxed()
     }

@@ -77,7 +77,7 @@ export function AuthConfirmClient({
   kind,
   newLinkHref,
   signInHref,
-  continueHref,
+  profileHref,
   newAccount,
 }: {
   action: (
@@ -87,7 +87,7 @@ export function AuthConfirmClient({
   kind: ConfirmationKind;
   newLinkHref?: string;
   signInHref?: string;
-  continueHref?: string;
+  profileHref?: string;
   /** Present for a hosted sign-up's link alone. */
   newAccount?: NewAccount;
 }) {
@@ -98,11 +98,14 @@ export function AuthConfirmClient({
   const value = result?.ok ? result.value : undefined;
   const refusal = result?.ok === false ? result : undefined;
   const errors = useFieldWords(refusal?.fields, newAccount?.rule);
+  const signedIn = Boolean(result?.signedIn);
+  const emailChangeHref = signedIn ? profileHref : signInHref;
   if (value?.kind === "email_confirmed")
     return (
       <EmailChangeConfirmedView
         confirmBoth={value.otherAddressPending}
-        continueHref={continueHref}
+        continueHref={emailChangeHref}
+        signedIn={signedIn}
       />
     );
   if (refusal?.code === "link.invalid")
@@ -117,8 +120,10 @@ export function AuthConfirmClient({
   if (refusal && deadLink.has(refusal.code))
     return (
       <DeadLink
+        kind={kind}
         href={newLinkHref}
         signInHref={signInHref}
+        continueHref={emailChangeHref}
         newAccount={newAccount}
         signedIn={refusal.signedIn}
       />
@@ -170,16 +175,22 @@ export function AuthConfirmClient({
 }
 
 function DeadLink({
+  kind,
   href,
   signInHref,
+  continueHref,
   newAccount,
   signedIn,
 }: {
+  kind: ConfirmationKind;
   href?: string;
   signInHref?: string;
+  continueHref?: string;
   newAccount?: NewAccount;
   signedIn?: boolean;
 }) {
+  if (kind === "email_change")
+    return <ExpiredEmailLinkView continueHref={continueHref} />;
   if (!newAccount)
     return (
       <ExpiredEmailLinkView

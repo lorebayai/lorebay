@@ -104,10 +104,10 @@ Stories in Storybook
 Emailed links for sign-up, recovery and email changes open a Confirm
 page. Confirm finishes sign-up, opens Set a new password for recovery,
 or confirms an address for an email change. Set a new password asks for it
-twice. After the first email change
-confirmation, the page asks the person to open the link sent to their
-other address. An expired or used link leaves the address out. Send a
-new link opens Sign up or Forgot password.
+twice. After either email change confirmation, a plain link opens Profile (or Sign
+in when signed out). An expired or used link leaves the address out. Send a
+new link opens Sign up or Forgot password; an expired email change link opens
+Profile (through Sign in when signed out).
 
 Where the account store runs recovery, its link opens Set a new password
 itself. Opening it uses nothing: Save password checks both fields, then uses

@@ -400,6 +400,7 @@ const shortLinkLetters: Partial<
 
 const joinOfferLinks = new Set<keyof typeof shortLinks>([
   "request_link",
+  "goal_link",
   "task_link",
   "knowledge_link",
   "file_link",

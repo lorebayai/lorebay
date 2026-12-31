@@ -147,6 +147,7 @@ async function Spaces({
       organization={namespace.name}
       namespace={namespace.slug}
       namespaceId={namespace.id}
+      viewerId={namespace.person_id ?? undefined}
       navigation={navigation}
       webBase={host.bases.web}
       spaces={spaces}

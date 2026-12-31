@@ -18,12 +18,14 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { AgentRegistryClient } from "./agent-registry-client";
 import {
-  emptyAgentPageFacts,
-  isRegistryQueryNarrowed,
+  defaultJoinSpace,
   registryApiInput,
   registryQuery,
 } from "./agents-data";
-import { countDisconnectedAgents } from "./agents-enrichment";
+import {
+  readRegistryFacts,
+  withRegistryDisconnections,
+} from "./agents-enrichment";
 import LinkNoticePage from "./link-notice";
 import type { Search } from "./query-values";
 import { guardedRead } from "./read-guard";
@@ -47,23 +49,23 @@ async function loadRegistry(address: string, search: Search) {
     }
 
     const [people, memberSpaces] = await Promise.all([
-      readAllPeople(namespace.slug),
-      readAllSpaces(namespace.slug),
+      readAllPeople(namespace.id),
+      readAllSpaces(namespace.id),
     ]);
     const query = registryQuery(search, {
       sponsorIds: people.map(({ id }) => id),
       memberSpaces,
     });
-    const [page] = await Promise.all([
-      call(listAgents, registryApiInput(namespace.slug, query)),
+    const initialPage = await call(
+      listAgents,
+      registryApiInput(namespace.id, query),
+    );
+    const [page, facts] = await Promise.all([
+      withRegistryDisconnections(namespace.id, initialPage, query),
+      readRegistryFacts(namespace.id, initialPage),
     ]);
     const nowMs = Date.now();
     const viewerId = namespace.person_id ?? "";
-    const disconnectedCount = await countDisconnectedAgents(
-      namespace.slug,
-      page,
-      isRegistryQueryNarrowed(query),
-    );
     const locale = await getLocale();
     const { released, restrictedTo } = frameAvailability(
       discovery,
@@ -88,11 +90,17 @@ async function loadRegistry(address: string, search: Search) {
       permissions: [...namespace.permissions],
       query,
       page,
-      disconnectedCount,
+      facts,
+      joinSpaceId:
+        defaultJoinSpace(memberSpaces)?.id ??
+        (discovery.capabilities.org_join_prompt ? namespace.id : undefined),
+      activePeopleCount: people.filter(({ removed_at }) => !removed_at).length,
       nowMs,
       people: people.map(({ id, name }) => ({ id, name })),
       spaces: memberSpaces.map(({ id, slug, name }) => ({ id, slug, name })),
       agentRegistryTop: filled(top) ? top : undefined,
+      membersAction: host.slots.membersAction?.(ctx),
+      membersWaiting: host.slots.membersWaiting?.(ctx),
       agentRegistryRowEnd,
     } as const;
   });
@@ -138,12 +146,15 @@ async function AgentRegistryPage({
         webBase={host.bases.web}
         query={data.query}
         initialPage={data.page}
-        initialFacts={emptyAgentPageFacts()}
-        initialDisconnectedCount={data.disconnectedCount}
+        initialFacts={data.facts}
+        activePeopleCount={data.activePeopleCount}
+        joinSpaceId={data.joinSpaceId}
         initialNowMs={data.nowMs}
         people={data.people}
         spaces={data.spaces}
         agentRegistryTop={data.agentRegistryTop}
+        membersAction={data.membersAction}
+        membersWaiting={data.membersWaiting}
         agentRegistryRowEnd={
           Object.keys(data.agentRegistryRowEnd).length > 0
             ? data.agentRegistryRowEnd
@@ -155,6 +166,6 @@ async function AgentRegistryPage({
 }
 
 export default withAreas(
-  ["web.agentPages", "agents", "requests"],
+  ["web.agentPages", "agents", "requests", "ui.widgets"],
   AgentRegistryPage,
 );

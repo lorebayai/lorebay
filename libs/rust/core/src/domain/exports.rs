@@ -95,6 +95,8 @@ pub struct Export {
     pub space: Option<String>,
     pub name: String,
     pub state: ExportState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interval: Option<u64>,
     pub progress: Option<ExportProgress>,
     #[schema(value_type = String, format = "uuid")]
     pub started_by: Uuid,
@@ -246,6 +248,8 @@ impl ScopeAccess {
                 self.name
             },
             state,
+            interval: matches!(state, ExportState::Running)
+                .then_some(crate::EXPORT_POLL_INTERVAL_SECONDS),
             progress: row
                 .progress_done
                 .zip(row.progress_total)
@@ -489,6 +493,11 @@ async fn scope_access(
         own_org_of = None;
         Some((authorized.space.id, authorized.slug, authorized.role))
     } else {
+        if let Some(error) =
+            super::space_access::token_outside_space(handle.transaction(), caller, None).await?
+        {
+            return Err(error.into());
+        }
         None
     };
     Ok(ScopeAccess {
@@ -639,6 +648,7 @@ pub async fn savable_exports_in(
     };
     if ids.is_empty()
         || caller.person().is_err()
+        || caller.token.is_some()
         || policy.allow(tx, &download).await? != Allowance::Allowed
     {
         return Ok(savable);

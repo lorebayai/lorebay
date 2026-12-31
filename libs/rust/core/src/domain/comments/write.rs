@@ -277,7 +277,6 @@ async fn open_for_write(
     expected: &CommentCallIds,
 ) -> Result<OpenRecord, CommentError> {
     check_comment_caller(write.state(), caller)?;
-    // TODO(#720): Refuse personal tokens for the RemoveComment control operation.
     write
         .begin_operation(caller, operation, CallTarget::Space(target.space))
         .await??;

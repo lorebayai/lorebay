@@ -1741,7 +1741,7 @@ pub(crate) fn format_verdict_words(
     }
 }
 
-fn decline_category(
+pub(super) fn decline_category(
     reason: Option<TaskDeclineReason>,
     target: Option<&ParentTask>,
 ) -> Option<String> {

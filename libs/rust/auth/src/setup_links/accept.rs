@@ -309,6 +309,7 @@ pub(super) async fn read_context_in(
 /// The caller an acceptance acts as: the account's person, or the one it is about to become.
 pub(super) fn joining_caller(person: Uuid, tenant: String, channel: ActorChannel) -> Caller {
     Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         org_role: None,

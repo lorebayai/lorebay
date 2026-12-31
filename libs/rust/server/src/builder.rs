@@ -1209,7 +1209,7 @@ impl ServerBuilder {
         let instances = notification_instances(database.connection()).await?;
         let notification_log_consumers =
             notification_consumers(&self.parts, bus, directory, &instances)?;
-        let consumers = [
+        let mut consumers = [
             oss_consumers(
                 &self.parts,
                 bus,
@@ -1232,6 +1232,10 @@ impl ServerBuilder {
         let wake = EventWake::default()
             .with_paces(core.paces.event_wake, core.paces.event_wake_window)
             .with_bus(bus.clone());
+        consumers.push(lorebay_auth::personal_token_consumer(
+            EventLog::new(consumers.clone(), wake.clone()),
+            clock.clone(),
+        ));
         let mut jobs = log_jobs(&consumers, &wake)?;
         // Every process sends the bus wakes for its own writes, so the wake takes a role this process runs.
         let role = if self.config.roles.contains(&ProcessRole::Work) {

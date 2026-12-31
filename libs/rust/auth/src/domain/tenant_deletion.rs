@@ -1,3 +1,4 @@
+use crate::repository::personal_token::PersonalTokenRepository;
 use lorebay_core::{
     Caller, CallerError, CliSignInEndReason, Preview, TenantError, TenantKind, Write, WriteAsk,
     WriteOperation, WriteSubject, delete_tenant, lock_tenant_for_deletion, require_live_tenant,
@@ -12,10 +13,11 @@ use uuid::Uuid;
 
 use super::access::{AccessError, linked_caller_person, tenant_kind};
 use super::account_deletion::refuse_inactive_account;
+use super::personal_token_lifecycle;
 use super::stored::{stored_id, stored_time};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
-use crate::entity::{agent_sign_in, person_sign_in, session};
+use crate::entity::{agent_sign_in, person_sign_in, personal_token, session};
 use crate::repository::account::AccountRepository;
 use crate::repository::account_person::AccountPersonRepository;
 use crate::repository::agent::AgentRepository;
@@ -304,6 +306,7 @@ pub(super) async fn end_locked_browser_session(
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(super) struct LockedTenantCredentials {
+    token_rows: Vec<personal_token::Model>,
     pub(super) agent_rows: Vec<agent_sign_in::Model>,
     pub(super) person_rows: Vec<person_sign_in::Model>,
 }
@@ -333,7 +336,13 @@ pub(super) async fn lock_tenant_credentials(
                 .await?
         }
     };
+    let token_rows = PersonalTokenRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_tenant(tenant_id, account_id)
+        .await?;
     Ok(LockedTenantCredentials::builder()
+        .token_rows(token_rows)
         .agent_rows(agent_rows)
         .person_rows(person_rows)
         .build())
@@ -369,9 +378,16 @@ pub(super) async fn end_locked_tenant_credentials(
     match cli_ending {
         CliTenantEnding::Erase => {
             erase_person_sign_ins(transaction, &person_ids).await?;
+            PersonalTokenRepository::builder()
+                .connection(transaction)
+                .build()
+                .delete_ids(&locked.token_rows.iter().map(|r| r.id).collect::<Vec<_>>())
+                .await?;
         }
         CliTenantEnding::Retain { now, reason } => {
             end_person_sign_ins(transaction, &person_ids, now, reason).await?;
+            stop_live_tenant_tokens(library, transaction, tenant_id, locked.token_rows, now)
+                .await?;
         }
     }
     DeviceSignInRequestRepository::builder()
@@ -383,6 +399,36 @@ pub(super) async fn end_locked_tenant_credentials(
         delete_setup_links(transaction, tenant_id).await?;
     }
     Ok(())
+}
+
+async fn stop_live_tenant_tokens(
+    library: &lorebay_core::LibraryState,
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    token_rows: Vec<personal_token::Model>,
+    now: i64,
+) -> Result<(), DbErr> {
+    let live_tokens: Vec<_> = token_rows
+        .into_iter()
+        .filter(|row| row.ended_at.is_none() && row.expires_at.timestamp_millis() > now)
+        .collect();
+    if live_tokens.is_empty() {
+        return Ok(());
+    }
+    let namespace = tenants_by_id(transaction, &[tenant_id.to_string()])
+        .await
+        .map_err(|e| DbErr::Custom(e.to_string()))?
+        .remove(&tenant_id.to_string())
+        .ok_or_else(|| DbErr::RecordNotFound("Token namespace was not found".into()))?;
+    let line = format!("you left {}", namespace.name);
+    personal_token_lifecycle::stop(
+        library.events(),
+        transaction,
+        live_tokens,
+        ("left_org", &line, "left_org"),
+        now,
+    )
+    .await
 }
 
 pub(super) async fn end_tenant_credentials(

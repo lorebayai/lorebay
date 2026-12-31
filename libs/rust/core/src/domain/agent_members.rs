@@ -172,7 +172,7 @@ pub async fn agent_rename_space<C: ConnectionTrait>(
     let spaces = MemberRepository::builder()
         .connection(connection)
         .build()
-        .latest_agent_spaces(tenant, sponsor, agent, 2)
+        .latest_agent_spaces((tenant, sponsor), agent, 2)
         .await?;
     let Some(first) = spaces.first() else {
         return Ok(None);
@@ -779,7 +779,7 @@ pub(super) async fn prepare_held_join(
     }
     let ask = RouteAsk {
         tenant_id: require_stored_id(&caller.tenant_id)?,
-        agent,
+        agent: Some(agent),
         sponsor: require_stored_id(caller.person_id())?,
         space: space_id.map(require_stored_id).transpose()?,
     };

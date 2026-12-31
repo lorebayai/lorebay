@@ -12,6 +12,10 @@
   align-content: center;
 }
 
+.confirmedLink {
+  padding-block-start: var(--space-xs);
+}
+
 .address {
   color: var(--color-on-surface);
   font-weight: 500;

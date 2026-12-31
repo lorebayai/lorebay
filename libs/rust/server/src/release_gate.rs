@@ -311,6 +311,12 @@ fn verification_refusal(error: anyhow::Error) -> Response {
             | CallerError::FreshSignInRequired { .. }
             | CallerError::SecondStepRequired
             | CallerError::SessionEnded
+            | CallerError::TokenExpired { .. }
+            | CallerError::TokenRevoked { .. }
+            | CallerError::TokenStopped { .. }
+            | CallerError::TokenWaiting { .. }
+            | CallerError::TokenHeld { .. }
+            | CallerError::TokensOff
             | CallerError::AgentSignInEnded { .. }
             | CallerError::AgentSponsorDeparted(_)),
         ) => return WebApiError::from(caller_error).into_response(),
@@ -408,7 +414,10 @@ async fn check_other_session(
             .is_some_and(|id| id == verified.session);
         if request.method() == Method::DELETE
             && own
-            && !matches!(verified.method.as_str(), "cli_sign_in" | "agent_sign_in")
+            && !matches!(
+                verified.method.as_str(),
+                "cli_sign_in" | "agent_sign_in" | "personal_token"
+            )
         {
             return next.run(request).await;
         }

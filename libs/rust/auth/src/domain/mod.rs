@@ -40,6 +40,8 @@ pub(crate) mod people_admin;
 pub(crate) mod person_add;
 pub(crate) mod person_sign_in;
 pub(crate) mod personal_context;
+pub(crate) mod personal_token_lifecycle;
+pub(crate) mod personal_tokens;
 pub(crate) mod plugin_offer;
 pub(crate) mod profile;
 pub(crate) mod recovery_proof;
