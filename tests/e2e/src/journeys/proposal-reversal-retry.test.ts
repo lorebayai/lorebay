@@ -1,6 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { at } from "../address";
-import { expect, test } from "../fixtures";
+import { expect, test, type Session } from "../fixtures";
 import {
   agentNeeds,
   cliRecord,
@@ -12,9 +12,12 @@ import {
   spaceWith,
   toolRecord,
   toolWrite,
+  type ProposalRecord,
   type RequestRecord,
+  type Space,
 } from "../flows";
 import { newIdempotencyKey } from "../idempotency";
+import type { Agent } from "../mcp";
 
 test("web/requests: Replay a proposal reversal after its reply is lost", async ({
   target,
@@ -34,8 +37,9 @@ test("web/requests: Replay a proposal reversal after its reply is lost", async (
   )
     return;
   const hasInbox = test.needs("surface.inbox");
-  const hasRequest =
-    test.needs("surface.focused_view") || test.needs("surface.space_pages");
+  const hasSpacePages = test.needs("surface.space_pages");
+  const hasFocusedView = test.needs("surface.focused_view");
+  const hasRequest = hasSpacePages && hasFocusedView;
   if (!hasInbox && !hasRequest) return;
   const owner = personAt(org, 0);
   const writer = personAt(org, 1);
@@ -50,27 +54,71 @@ test("web/requests: Replay a proposal reversal after its reply is lost", async (
   ]);
   await joinSpace(await signIn(org, writer), proposer, space, "Guide writer");
   await joinSpace(session, relayer, space, "Crew relay");
+  const { id, key, approval, decline } = await relayCrewBatch({
+    api: discovery.bases.api,
+    namespace: org.slug,
+    session,
+    space,
+    proposer,
+    relayer,
+  });
+  const inbox = at(web, `inbox?namespace=${org.slug}&request=${id}`);
+  const review = at(web, `${org.slug}/${space.slug}/requests/${key}`);
+  if (hasInbox)
+    await test.step("Inbox retries Undo after the write commits", () =>
+      undoAfterLostResponse(session.page, inbox, decline));
+  if (hasRequest) {
+    await test.step("the linked request retries Undo after the write commits", () =>
+      undoAfterLostResponse(session.page, review, decline));
+    await test.step("the linked request replays a committed confirmation", () =>
+      confirmAfterLostResponse(session.page, review, approval));
+  }
+});
+
+async function createCrewEntry(session: Session, space: Space, title: string) {
+  const entry = await createEntry(
+    session,
+    space,
+    `crew/${title.toLowerCase().replaceAll(" ", "-")}`,
+    title,
+    `# ${title}\n\nFirst draft.`,
+  );
+  return { ...entry, title };
+}
+
+type CrewProposal = ProposalRecord & {
+  readonly target: { readonly id: string };
+};
+type ProposalControl = { id: string; title: string };
+
+async function relayCrewBatch({
+  api,
+  namespace,
+  session,
+  space,
+  proposer,
+  relayer,
+}: {
+  api: string;
+  namespace: string;
+  session: Session;
+  space: Space;
+  proposer: Agent;
+  relayer: Agent;
+}) {
   const { task_id } = toolRecord<{ task_id: string }>(
     await toolWrite(proposer, "start_task", {
       space_id: space.id,
       title: "Refine the crew guide",
     }),
   );
-  const entries = [];
-  for (const title of ["Shift checklist", "Weekend agenda", "Contact guide"]) {
-    const entry = await createEntry(
-      session,
-      space,
-      `crew/${title.toLowerCase().replaceAll(" ", "-")}`,
-      title,
-      `# ${title}\n\nFirst draft.`,
-    );
-    entries.push({ entry, title });
-  }
+  const checklist = await createCrewEntry(session, space, "Shift checklist");
+  const agenda = await createCrewEntry(session, space, "Weekend agenda");
+  const waiting = await createCrewEntry(session, space, "Contact guide");
   const response = await fetch(
     at(
-      web,
-      `api/v1/namespaces/${org.slug}/spaces/${space.slug}/knowledge/propose`,
+      api,
+      `v1/namespaces/${namespace}/spaces/${space.slug}/knowledge/propose`,
     ),
     {
       method: "POST",
@@ -81,13 +129,15 @@ test("web/requests: Replay a proposal reversal after its reply is lost", async (
       },
       body: JSON.stringify({
         task_id,
-        proposals: entries.map(({ entry, title }) => ({
-          action: "change",
-          target_key: entry.key,
-          version: entry.version,
-          content: `# ${title}\n\nUpdated for the next shift.`,
-          rationale: "Refresh the crew guides",
-        })),
+        proposals: [checklist, agenda, waiting].map(
+          ({ key, version, title }) => ({
+            action: "change",
+            target_key: key,
+            version,
+            content: `# ${title}\n\nUpdated for the next shift.`,
+            rationale: "Refresh the crew guides",
+          }),
+        ),
       }),
     },
   );
@@ -98,13 +148,14 @@ test("web/requests: Replay a proposal reversal after its reply is lost", async (
   const result = (await response.json()) as { requests: { key: string }[] };
   const key = result.requests[0]?.key;
   if (!key) throw new Error("Propose did not return the batch's request key");
-  const { id, proposals } = cliRecord<RequestRecord>(
-    await session.cli.run("request", "show", key, "--space", space.slug),
-  );
+  const { id, proposals } = cliRecord<
+    Omit<RequestRecord, "proposals"> & { proposals: readonly CrewProposal[] }
+  >(await session.cli.run("request", "show", key, "--space", space.slug));
   expect(proposals).toHaveLength(3);
-  const [approval, decline] = proposals;
+  const approval = proposals.find(({ target }) => target.id === checklist.id);
+  const decline = proposals.find(({ target }) => target.id === agenda.id);
   if (!approval || !decline)
-    throw new Error("Propose did not return the approval and decline targets");
+    throw new Error("Propose did not return the checklist and agenda targets");
   const approveQuote = "Yes, use the updated checklist for the next shift.";
   const declineQuote = "Keep the weekend agenda as it is.";
   toolRecord(
@@ -123,55 +174,60 @@ test("web/requests: Replay a proposal reversal after its reply is lost", async (
     }),
   );
 
-  const inbox = at(web, `inbox?namespace=${org.slug}&request=${id}`);
-  const review = at(web, `${org.slug}/${space.slug}/requests/${key}`);
-  const tab = session.page;
-  const control = (proposalId: string) =>
-    tab.locator(`button[data-not-me-proposal="${proposalId}"]`);
-  const undoAfterLostResponse = async (url: URL) => {
-    await tab.goto(url.href);
-    const row = tab.getByRole("button", { name: /Weekend agenda/i }).first();
-    if ((await row.getAttribute("aria-expanded")) === "false")
-      await row.click();
-    const action = control(decline.id);
-    await action.click();
-    await expect(action).toHaveText("Undo");
-    const { replies, stop } = await loseWriteReply(tab, '"state":"taken_back"');
-    await action.click();
-    await expect.poll(() => replies.length).toBe(2);
-    expect(replies).toEqual(["write", "write"]);
-    await expect(action).toHaveText("Not me");
-    await stop();
+  return {
+    id,
+    key,
+    approval: { id: approval.id, title: checklist.title },
+    decline: { id: decline.id, title: agenda.title },
   };
+}
 
-  if (hasInbox)
-    await test.step("Inbox retries Undo after the write commits", () =>
-      undoAfterLostResponse(inbox));
-  if (hasRequest) {
-    await test.step("the linked request retries Undo after the write commits", () =>
-      undoAfterLostResponse(review));
-    await test.step("the linked request replays a committed confirmation", async () => {
-      await tab.goto(review.href);
-      const approvalRow = tab
-        .getByRole("button", { name: /Shift checklist/i })
-        .first();
-      if ((await approvalRow.getAttribute("aria-expanded")) === "false")
-        await approvalRow.click();
-      await control(approval.id).click();
-      const confirm = tab.getByRole("button", {
-        name: "Take it back",
-        exact: true,
-      });
-      const { replies, stop } = await loseWriteReply(tab, "", true);
-      await confirm.click();
-      await expect.poll(() => replies.length).toBe(2);
-      expect(replies).toEqual(["write", "write"]);
-      await expect(confirm).toBeHidden();
-      await expect(tab.getByText(/Taken back by.*Not me/u)).toBeVisible();
-      await stop();
-    });
-  }
-});
+async function openProposal(
+  page: Page,
+  url: URL,
+  { id, title }: ProposalControl,
+) {
+  await page.goto(url.href);
+  const row = page.getByRole("button", { name: title }).first();
+  if ((await row.getAttribute("aria-expanded")) === "false") await row.click();
+  return page.locator(`button[data-not-me-proposal="${id}"]`);
+}
+
+async function undoAfterLostResponse(
+  page: Page,
+  url: URL,
+  decline: ProposalControl,
+) {
+  const action = await openProposal(page, url, decline);
+  await action.click();
+  await expect(action).toHaveText("Undo");
+  const { replies, stop } = await loseWriteReply(page, '"state":"taken_back"');
+  await action.click();
+  await expect.poll(() => replies.length).toBe(2);
+  expect(replies).toEqual(["write", "write"]);
+  await expect(action).toHaveText("Not me");
+  await stop();
+}
+
+async function confirmAfterLostResponse(
+  page: Page,
+  url: URL,
+  approval: ProposalControl,
+) {
+  const action = await openProposal(page, url, approval);
+  await action.click();
+  const confirm = page.getByRole("button", {
+    name: "Take it back",
+    exact: true,
+  });
+  const { replies, stop } = await loseWriteReply(page, "", true);
+  await confirm.click();
+  await expect.poll(() => replies.length).toBe(2);
+  expect(replies).toEqual(["write", "write"]);
+  await expect(confirm).toBeHidden();
+  await expect(page.getByText(/Taken back by.*Not me/u)).toBeVisible();
+  await stop();
+}
 
 function resultOf(text: string) {
   if (text.includes('"kind":"write"')) return "write";
