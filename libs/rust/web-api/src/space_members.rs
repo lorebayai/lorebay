@@ -702,6 +702,11 @@ async fn change_agent(
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveMemberRequest {
+    /// Person ID or username to take each goal, keyed by goal ID or key.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub goals: Option<BTreeMap<String, String>>,
     /// Person ID or username to take open requests.
     #[builder(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -736,7 +741,7 @@ pub(crate) struct RemoveMemberRequest {
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.last_owner; goal.owner_required; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner; goal.owner_required; goal.offer_not_allowed; goal.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -776,14 +781,17 @@ pub(crate) async fn remove<S: WebApiState>(
     } else {
         RemovalConfirmation::Preview
     };
-    let requests = request.requests.as_deref();
+    let recipients = LeaveRecipients {
+        goals: request.goals.unwrap_or_default(),
+        requests: request.requests,
+    };
     write_once(state.library(), call, async |write| {
         remove_space_member_in(
             write,
             &caller,
             &space,
             person_target,
-            (confirmation, requests),
+            (confirmation, &recipients),
         )
         .await?;
         Ok::<_, ApiProblem>((
@@ -812,6 +820,14 @@ async fn remove_as_agent<S: WebApiState>(
         )]
         let detail = Message::verbatim("Agents cannot send requests.");
         return Err(ApiProblem::invalid("requests", "unsupported", detail));
+    }
+    if request.goals.is_some() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "only an agent reads this refusal"
+        )]
+        let detail = Message::verbatim("Agents cannot send goals.");
+        return Err(ApiProblem::invalid("goals", "unsupported", detail));
     }
     member_as_agent(
         state,

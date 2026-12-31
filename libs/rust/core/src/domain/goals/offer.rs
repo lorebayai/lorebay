@@ -1,6 +1,7 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lorebay_messages::{Value as MessageValue, message};
+use sea_orm::DatabaseTransaction;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use typed_builder::TypedBuilder;
@@ -19,11 +20,14 @@ use crate::domain::key::{ItemRef, KeyKind};
 use crate::domain::request_decide::{HoldAction, settle_or_take_back, withdraw_offer_rows};
 use crate::domain::request_relays::{RelayAct, RelayContext, RelayTarget, relay_context};
 use crate::domain::request_routing::pass_goal_owner_requests;
-use crate::domain::space_access::AuthorizedSpace;
+use crate::domain::short_links::{LinkKind, reserve_link_token};
+use crate::domain::space_access::{AuthorizedSpace, WRITE_ROLES, check_space_membership};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
-use crate::entity::{space_goal, space_person_request};
+use crate::entity::{space, space_goal, space_person_request};
 use crate::operation::object_refs;
-use crate::repository::{GoalRepository, PersonRequestRepository};
+use crate::repository::{
+    GoalRepository, MemberRepository, PersonRequestRepository, SpaceRepository,
+};
 use crate::{
     Caller, GOAL_OFFER_DECLINED, GOAL_OFFERED, GOAL_OWNER_CHANGED, SpaceRole, Write,
     WriteOperation, messages,
@@ -64,6 +68,179 @@ pub async fn offer_goal(
     .await
 }
 
+/// Opens Ownership offers inside an already-locked space write without taking new locks.
+pub(crate) async fn offer_goals_in(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space_id: Uuid,
+    offers: &[(Uuid, Uuid)],
+) -> Result<(), GoalError> {
+    if offers.is_empty() {
+        return Ok(());
+    }
+    super::confirm::reject_person_quote(caller, None)?;
+    let space = check_space_membership(
+        write.access(),
+        caller,
+        &space_id.to_string(),
+        WRITE_ROLES,
+        false,
+    )
+    .await?;
+    let sorted = sort_unique_offer_goals(offers)?;
+    let goal_ids: Vec<Uuid> = sorted.iter().map(|(goal_id, _)| *goal_id).collect();
+    let goals = load_and_check_offer_goals(write, caller, &space, &goal_ids).await?;
+    validate_offer_recipients(write.transaction(), caller, &space, &sorted).await?;
+    for &(goal_id, to) in &sorted {
+        if to == goals[&goal_id].owner_person_id {
+            return Err(GoalError::OfferNotAllowed(message!(
+                messages,
+                "goal-offer-already-owner"
+            )));
+        }
+    }
+    ensure_no_open_ownerships(write, &goal_ids, &sorted).await?;
+    let prepared = sorted
+        .into_iter()
+        .map(|(goal_id, to)| PreparedOffer {
+            goal: &goals[&goal_id],
+            to,
+            quote: None,
+        })
+        .collect();
+    open_offers(write, caller, &space, prepared).await
+}
+
+fn sort_unique_offer_goals(offers: &[(Uuid, Uuid)]) -> Result<Vec<(Uuid, Uuid)>, GoalError> {
+    let mut sorted = offers.to_vec();
+    sorted.sort_by_key(|(goal_id, _)| *goal_id);
+    let mut seen = HashSet::with_capacity(sorted.len());
+    for &(goal_id, _) in &sorted {
+        if !seen.insert(goal_id) {
+            return Err(GoalError::OfferNotAllowed(message!(
+                messages,
+                "goal-offer-already-open"
+            )));
+        }
+    }
+    Ok(sorted)
+}
+
+async fn load_and_check_offer_goals(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    goal_ids: &[Uuid],
+) -> Result<HashMap<Uuid, space_goal::Model>, GoalError> {
+    let goals = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_ids(goal_ids)
+        .await?
+        .into_iter()
+        .map(|goal| (goal.id, goal))
+        .collect::<HashMap<_, _>>();
+    for &goal_id in goal_ids {
+        let goal = goals
+            .get(&goal_id)
+            .filter(|goal| goal.space_id == space.space.id)
+            .ok_or(GoalError::NotFound)?;
+        require_offerer(caller, space, goal)?;
+        require_state(write, goal).await?;
+    }
+    Ok(goals)
+}
+
+async fn validate_offer_recipients(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    offers: &[(Uuid, Uuid)],
+) -> Result<(), GoalError> {
+    let roster = MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .active_in_space(&caller.tenant_id, &space.space.id.to_string())
+        .await?;
+    let roles: HashMap<Uuid, &str> = roster
+        .iter()
+        .map(|row| (row.account_id, row.role.as_str()))
+        .collect();
+    let mut agents: Option<HashSet<Uuid>> = None;
+    let mut checked = HashSet::new();
+    for &(_, to) in offers {
+        if !checked.insert(to) {
+            continue;
+        }
+        match roles.get(&to).copied() {
+            Some("viewer") => {
+                return Err(GoalError::OfferNotAllowed(message!(
+                    messages,
+                    "goal-offer-non-viewer",
+                    space = MessageValue::Text(space.space.name.clone())
+                )));
+            }
+            Some(_) => {}
+            None => {
+                let space_agents = match &agents {
+                    Some(set) => set,
+                    None => {
+                        let set = MemberRepository::builder()
+                            .connection(tx)
+                            .build()
+                            .agents_in_spaces(&[space.space.id])
+                            .await?
+                            .into_iter()
+                            .filter_map(|row| row.agent_id)
+                            .collect();
+                        agents.insert(set)
+                    }
+                };
+                if space_agents.contains(&to) {
+                    return Err(GoalError::OfferNotAllowed(message!(
+                        messages,
+                        "goal-offer-person-only"
+                    )));
+                }
+                return Err(GoalError::OfferNotAllowed(message!(
+                    messages,
+                    "goal-offer-member-only",
+                    space = MessageValue::Text(space.space.name.clone())
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn ensure_no_open_ownerships(
+    write: &Write<'_>,
+    goal_ids: &[Uuid],
+    sorted: &[(Uuid, Uuid)],
+) -> Result<(), GoalError> {
+    let now = super::health::now(write)?;
+    let reopened =
+        super::reopened_gates(write.transaction(), super::GateScope::Goals(goal_ids), now).await?;
+    let open_goals: HashSet<Uuid> = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .open_for_goals(goal_ids, now, &reopened)
+        .await?
+        .into_iter()
+        .filter(|row| row.kind == "ownership")
+        .filter_map(|row| row.goal_id)
+        .collect();
+    for &(goal_id, _) in sorted {
+        if open_goals.contains(&goal_id) {
+            return Err(GoalError::OfferNotAllowed(message!(
+                messages,
+                "goal-offer-already-open"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn require_offerer(
     caller: &Caller,
     space: &AuthorizedSpace,
@@ -81,6 +258,12 @@ pub(super) fn require_offerer(
     }
 }
 
+struct PreparedOffer<'a> {
+    goal: &'a space_goal::Model,
+    to: Uuid,
+    quote: Option<String>,
+}
+
 pub(super) async fn open_offer(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -91,22 +274,96 @@ pub(super) async fn open_offer(
     require_state(write, goal).await?;
     super::confirm::reject_person_quote(caller, input.quote.as_deref())?;
     let to = offer_recipient(write, caller, (space, goal), &input.to).await?;
-    let mut request = confirmation::new_request(write, caller, goal, (&[], goal.revision)).await?;
-    request.kind = "ownership".into();
-    request.requester_agent_id = None;
-    request.waits_on = Some(to);
-    request.values = None;
-    request.prompt = Some(goal.title.clone());
-    let target = RelayTarget::Goal {
-        goal,
-        request: Some(&request),
-    };
-    let relay = relay_context(write, caller, target, (input.quote, RelayAct::OfferGoal))
-        .await
-        .map_err(goal_relay_error)?;
-    confirmation::open(write, caller, request.clone()).await?;
-    record_offer(write, caller, (goal, &request), relay.as_ref()).await?;
+    open_offers(
+        write,
+        caller,
+        space,
+        vec![PreparedOffer {
+            goal,
+            to,
+            quote: input.quote,
+        }],
+    )
+    .await
+}
+
+async fn open_offers(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    offers: Vec<PreparedOffer<'_>>,
+) -> Result<(), GoalError> {
+    if offers.is_empty() {
+        return Ok(());
+    }
+    let requests = build_ownership_requests(write, caller, space, &offers).await?;
+    let mut relays = Vec::with_capacity(offers.len());
+    for (offer, request) in offers.into_iter().zip(&requests) {
+        let relay = if caller.is_agent() {
+            let target = RelayTarget::Goal {
+                goal: offer.goal,
+                request: Some(request),
+            };
+            relay_context(write, caller, target, (offer.quote, RelayAct::OfferGoal))
+                .await
+                .map_err(goal_relay_error)?
+        } else {
+            // Person callers cannot attach a quote (checked by reject_person_quote)
+            // and a brand-new uninserted request cannot have a voided relay click.
+            None
+        };
+        relays.push((offer.goal, relay));
+    }
+    confirmation::open_many(write, caller, &requests).await?;
+    for ((goal, relay), request) in relays.into_iter().zip(&requests) {
+        record_offer(write, caller, (goal, request), relay.as_ref()).await?;
+    }
     Ok(())
+}
+
+async fn build_ownership_requests(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    offers: &[PreparedOffer<'_>],
+) -> Result<Vec<space_person_request::Model>, GoalError> {
+    let count = i64::try_from(offers.len()).map_err(|_| anyhow::anyhow!("Too many goal offers"))?;
+    let first_number = SpaceRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .take_numbers(
+            &space.space.id.to_string(),
+            space::Column::NextPersonRequestNumber,
+            count,
+        )
+        .await?;
+    let requested_by = require_stored_id(caller.person_id())?;
+    let now = stored_time(write.now_millis()?)?;
+    let tries = write.state().settings().core.short_link_tries;
+    let mut requests = Vec::with_capacity(offers.len());
+    for (index, offer) in offers.iter().enumerate() {
+        let offset = i64::try_from(index).map_err(|_| anyhow::anyhow!("Too many goal offers"))?;
+        // Random link tokens are reserved one row at a time because each reservation
+        // retries on short_links unique-key collision.
+        let link_token = reserve_link_token(write.transaction(), LinkKind::Request, tries).await?;
+        let mut request = confirmation::new_request_model(
+            offer.goal,
+            offer.goal.revision,
+            confirmation::RequestOpening::builder()
+                .id(primary_key())
+                .number(first_number + offset)
+                .link_token(link_token)
+                .requested_by(requested_by)
+                .requester_agent_id(None)
+                .created_at(now)
+                .build(),
+        );
+        request.kind = "ownership".into();
+        request.waits_on = Some(offer.to);
+        request.prompt = Some(offer.goal.title.clone());
+        requests.push(request);
+    }
+    Ok(requests)
 }
 
 async fn record_offer(
