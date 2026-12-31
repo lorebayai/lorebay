@@ -290,7 +290,7 @@ async fn load_write_context(
     };
     let decider_checks: Vec<_> = validated
         .iter()
-        .filter_map(|item| item.check.decider_person_id.map(|_| item.check.clone()))
+        .filter_map(|item| item.check.decider_person_id)
         .collect();
     let absent = if caller.is_agent() || decider_checks.is_empty() {
         HashMap::new()
@@ -911,7 +911,7 @@ pub(super) async fn recorded_many(
         (tx, state, Some(caller)),
         &row,
         &space.space.name,
-        (&unique_checks, row.terms_version),
+        (&unique_checks, row.terms_version, Vec::new()),
         &findings,
     )
     .await?;

@@ -167,11 +167,19 @@ pub(super) fn gate_lines(body: &Value) -> Vec<String> {
         .flatten()
         .enumerate()
         .flat_map(|(index, gate)| {
+            let decider = gate["in_place"]["words"].as_str().map_or_else(
+                || {
+                    format!(
+                        "asks {}",
+                        person_name(&gate["person"]["name"], gate["person"]["former"] == true)
+                    )
+                },
+                str::to_owned,
+            );
             let mut lines = vec![format!(
-                "{}. {} · asks {}",
+                "{}. {} · {decider}",
                 index + 1,
                 attributed_text(&gate["wording"]),
-                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
             )];
             lines.extend(
                 gate["approvals"]
