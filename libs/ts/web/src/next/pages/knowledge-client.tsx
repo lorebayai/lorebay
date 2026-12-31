@@ -7,12 +7,13 @@ import {
 } from "./request-held";
 
 import { useProposalNotMe } from "./proposal-not-me";
+import { commentRecordTarget } from "../../api/comments";
 import type { WritesClosed } from "../../api/space-settings";
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
-import { notFound, useRouter } from "next/navigation";
+import { notFound, useRouter, useSearchParams } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
 import {
   forgetRecentVisits,
@@ -28,6 +29,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type Dispatch,
   type ReactElement,
@@ -68,6 +70,7 @@ import type {
   readWayToChange,
 } from "../../server/knowledge-review";
 import {
+  isBrowserOffline,
   newIdempotencyKey,
   refusalText,
   thrownWrite,
@@ -155,7 +158,10 @@ import {
   type ReviewContext,
   type ReviewProposal,
 } from "../../views/spaces/knowledge/review/review-model";
-import { ReviewView } from "../../views/spaces/knowledge/review/review-view";
+import {
+  ReviewView,
+  type ReviewSelection,
+} from "../../views/spaces/knowledge/review/review-view";
 import {
   approveProposalAction,
   declineProposalAction,
@@ -178,6 +184,7 @@ import css from "./knowledge.module.css";
 import { personalContextSource } from "./personal-context-source";
 import { filled } from "../../slots";
 import { usePhone } from "./use-phone";
+import { useRecordComments } from "./use-record-comments";
 import { useRecordPin } from "./use-record-pin";
 
 export interface KnowledgeClientProps {
@@ -204,6 +211,9 @@ export interface KnowledgeClientProps {
   resolved?: ResolvedKnowledge;
   address: string;
   reader: string;
+  viewerPersonId: string;
+  readAt: number;
+  timeZone: string;
   review?: KnowledgeReviewData;
   wayToChange?: Awaited<ReturnType<typeof readWayToChange>>;
   healthSummary?: KnowledgeHealthSummary;
@@ -411,7 +421,12 @@ function buildEntryPath(
   };
 }
 
-type WorkspaceProps = Omit<KnowledgeClientProps, "resolved" | "address"> & {
+type KnowledgeAddressProps = Omit<KnowledgeClientProps, "address"> & {
+  linkedComment?: string;
+  linkedChangeUuid?: string;
+};
+
+type WorkspaceProps = Omit<KnowledgeAddressProps, "resolved"> & {
   resolved: ResolvedKnowledge;
   gone: boolean;
   replaced: boolean;
@@ -453,6 +468,11 @@ function formatMarkSummary(
 
 export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
   const { scene, reviewMode, focusedRequestKey } = props;
+  const searchParams = useSearchParams();
+  const linkedComment = searchParams.get("comment") ?? undefined;
+  const linkedChangeUuid = focusedRequestKey
+    ? searchParams.get("change")?.toLowerCase()
+    : undefined;
   return (
     <KnowledgeAddress
       key={viewStateKey(
@@ -461,16 +481,16 @@ export function KnowledgeClient({ address, ...props }: KnowledgeClientProps) {
         address,
         reviewMode,
         focusedRequestKey,
+        linkedChangeUuid,
       )}
       {...props}
+      linkedComment={linkedComment}
+      linkedChangeUuid={linkedChangeUuid}
     />
   );
 }
 
-function KnowledgeAddress({
-  resolved,
-  ...props
-}: Omit<KnowledgeClientProps, "address">) {
+function KnowledgeAddress({ resolved, ...props }: KnowledgeAddressProps) {
   const { knowledgeFocus } = useSpacePanelKept();
   const [held, setHeld] = useState(resolved);
   const [editor, setEditor] = useState<EditorSession>();
@@ -508,6 +528,17 @@ function spaceHref(
   return basedRouteHref(webBase, id, params) ?? routePath(id, params);
 }
 
+function watchConnection(update: () => void) {
+  window.addEventListener("online", update);
+  window.addEventListener("offline", update);
+  return () => {
+    window.removeEventListener("online", update);
+    window.removeEventListener("offline", update);
+  };
+}
+
+const initiallyOnline = () => false;
+
 function KnowledgeWorkspace({
   scene,
   webBase,
@@ -526,12 +557,17 @@ function KnowledgeWorkspace({
   leaving,
   setLeaving,
   reader,
+  viewerPersonId,
+  readAt,
+  timeZone,
   review,
   wayToChange,
   healthSummary,
   startEditing,
   reviewMode,
   focusedRequestKey,
+  linkedComment,
+  linkedChangeUuid,
   today,
   needsTool,
   emailOffered = false,
@@ -547,6 +583,12 @@ function KnowledgeWorkspace({
   const navigate = useAppNavigate();
   const phone = usePhone("(width < 1000px)");
   const offlineRetry = useContext(FrameOfflineRetry);
+  const browserOffline = useSyncExternalStore(
+    watchConnection,
+    isBrowserOffline,
+    initiallyOnline,
+  );
+  const offline = offlineRetry !== null || browserOffline;
   const formId = useId();
   const knowledgeBase = useMemo(
     () =>
@@ -2962,8 +3004,6 @@ function KnowledgeWorkspace({
     Boolean(eraseWrite) ||
     versionErasedGone ||
     Boolean(removalNotice);
-  if (gone && !keep) notFound();
-
   const reviewNavigation = closed
     ? {
         ...scene.navigation,
@@ -3113,10 +3153,156 @@ function KnowledgeWorkspace({
     return undefined;
   }
 
-  const focusedProposal =
-    !reviewMode && focusedRequestKey
-      ? mergedProposals.find((p) => p.id === focusedRequestKey)
-      : undefined;
+  const [reviewSelection, setReviewSelection] =
+    useState<ReviewSelection | null>();
+  const [focusedChangeId, setFocusedChangeId] = useState<string>();
+  const [openCommentsUuid, setOpenCommentsUuid] = useState<string>();
+  const [dismissedProposalComment, setDismissedProposalComment] =
+    useState<string>();
+  const addressedProposal = mergedProposals.find(
+    ({ id }) => id === focusedRequestKey,
+  );
+  const focusedProposal = reviewMode ? undefined : addressedProposal;
+  const activeProposal =
+    reviewMode && reviewSelection !== undefined
+      ? mergedProposals.find(({ id }) => id === reviewSelection?.proposalId)
+      : addressedProposal;
+  const uuidFor = (change: ReviewChange) =>
+    change.erasure
+      ? undefined
+      : (change.proposalUuid ?? review?.bindings[change.id]?.proposalUuid);
+  const linkedChange =
+    linkedChangeUuid !== undefined
+      ? addressedProposal?.changes.find(
+          (change) => uuidFor(change)?.toLowerCase() === linkedChangeUuid,
+        )
+      : addressedProposal?.changes.length === 1
+        ? addressedProposal.changes[0]
+        : undefined;
+  const activeChangeId =
+    (reviewMode ? reviewSelection?.changeId : focusedChangeId) ??
+    linkedChange?.id;
+  const activeChange =
+    activeProposal &&
+    (activeProposal.changes.find(({ id }) => id === activeChangeId) ??
+      activeProposal.changes[0]);
+  const proposalUuid = activeChange && uuidFor(activeChange);
+  const proposalCommentLink =
+    linkedComment === dismissedProposalComment ? undefined : linkedComment;
+  const linkTargetsActiveChange = Boolean(
+    proposalCommentLink &&
+    proposalUuid &&
+    addressedProposal === activeProposal &&
+    linkedChange?.id === activeChange.id,
+  );
+  const commentsReleased = isReleased("comments", scene.navigation.released);
+  const commentScope = {
+    webBase,
+    namespaceId: scene.namespaceId,
+    spaceId: scene.spaceId,
+    space: { name: spaceName, role, closed },
+    viewerId: viewerPersonId,
+    readAt,
+    timeZone,
+    offline,
+    canWriteContent:
+      scene.navigation.permissions?.has("write_content") === true,
+  };
+  const entryKey =
+    resolved.mode === "entry" ? resolved.key || resolved.entry.key || "" : "";
+  const entryComments = useRecordComments({
+    ...commentScope,
+    enabled:
+      commentsReleased &&
+      !gone &&
+      !editor &&
+      !reviewMode &&
+      !focusedProposal &&
+      resolved.mode === "entry" &&
+      !resolved.entry.removed &&
+      !resolved.entry.proposed &&
+      commentRecordTarget.safeParse({ recordKind: "entry", record: entryKey })
+        .success,
+    recordKind: "entry",
+    recordRef: entryKey,
+    recordId: viewStateKey(
+      "entry",
+      scene.namespaceId,
+      scene.spaceId,
+      currentEntry?.id,
+    ),
+    recordLabel: t("web.library.client.commentEntryLabel", {
+      title: `\u2068${currentEntry?.name ?? ""}\u2069`,
+    }),
+    recordHref: entryHref ?? "",
+    currentVersion:
+      resolved.mode === "entry"
+        ? (resolved.olderVersion?.viewing ?? resolved.version)
+        : undefined,
+  });
+  const proposalComments = useRecordComments({
+    ...commentScope,
+    enabled:
+      commentsReleased &&
+      !gone &&
+      Boolean(
+        proposalUuid && !activeProposal.erasure && !activeProposal.erasedAt,
+      ),
+    load:
+      (proposalUuid !== undefined && openCommentsUuid === proposalUuid) ||
+      linkTargetsActiveChange,
+    linkEnabled: linkTargetsActiveChange,
+    recordKind: "proposal",
+    recordRef: proposalUuid ?? "",
+    recordId: viewStateKey(
+      "proposal",
+      scene.namespaceId,
+      scene.spaceId,
+      proposalUuid,
+    ),
+    recordLabel: t("web.library.client.commentProposalLabel", {
+      title: `\u2068${activeChange?.title ?? ""}\u2069`,
+    }),
+    recordHref:
+      activeProposal && proposalUuid
+        ? `${knowledgeBase}?${new URLSearchParams({
+            view: "review",
+            request: activeProposal.id,
+            change: proposalUuid,
+          })}`
+        : "",
+  });
+  const unavailableProposalLink = Boolean(
+    commentsReleased &&
+    !offline &&
+    proposalCommentLink &&
+    focusedRequestKey &&
+    reviewSelection !== null &&
+    (!linkedChange ||
+      !uuidFor(linkedChange) ||
+      addressedProposal?.erasure ||
+      addressedProposal?.erasedAt ||
+      proposalComments?.unavailableLink),
+  );
+  const onCommentsOpenChange = (open: boolean) => {
+    setOpenCommentsUuid(open ? proposalUuid : undefined);
+  };
+  const dismissProposalComment = () => {
+    setDismissedProposalComment(linkedComment);
+  };
+  const leaveProposalComments = (
+    proposalId: string | undefined,
+    changeId: string | undefined,
+  ) => {
+    if (
+      linkTargetsActiveChange &&
+      (proposalId !== activeProposal?.id || changeId !== activeChange?.id)
+    )
+      dismissProposalComment();
+    setOpenCommentsUuid(undefined);
+  };
+
+  if (gone && !keep) notFound();
   const takeBackDialogId = takeBackDialog
     ? entryTakeBackDecisionId(takeBackDialog.entryId)
     : "";
@@ -3161,6 +3347,18 @@ function KnowledgeWorkspace({
         otherWaits={review.otherWaits}
         phone={phone}
         initial={focusedRequestKey}
+        initialChangeId={linkedChange?.id}
+        onActiveChange={(selection) => {
+          leaveProposalComments(selection?.proposalId, selection?.changeId);
+          setReviewSelection(selection ?? null);
+        }}
+        onCommentsOpenChange={onCommentsOpenChange}
+        onDismissCommentLink={dismissProposalComment}
+        commentsFor={(proposal, change) =>
+          proposal.id === activeProposal?.id && change.id === activeChange?.id
+            ? proposalComments
+            : undefined
+        }
         opening={{ viewed: [] }}
         hiddenRules={review.hiddenRules}
         signal={(proposal) => {
@@ -3213,6 +3411,16 @@ function KnowledgeWorkspace({
           : focusedProposal
       }
       decisions={mergedDecisions}
+      initialChangeId={linkedChange?.id}
+      onActiveChange={(change) => {
+        leaveProposalComments(focusedProposal.id, change);
+        setFocusedChangeId(change);
+      }}
+      commentsFor={(change) =>
+        change.id === activeChange?.id ? proposalComments : undefined
+      }
+      onCommentsOpenChange={onCommentsOpenChange}
+      onDismissCommentLink={dismissProposalComment}
       opening={{ viewed: [] }}
       context={buildReviewContext(focusedProposal)}
       phone={phone}
@@ -3291,7 +3499,7 @@ function KnowledgeWorkspace({
 
   return (
     <>
-      {goneView ? (
+      {goneView || unavailableProposalLink ? (
         <>
           {goneMessage && (
             <EntryRemovalNotice message={goneMessage} tone={receipt?.tone} />
@@ -3359,6 +3567,11 @@ function KnowledgeWorkspace({
             phone={phone}
             canReview={canWrite && Boolean(review)}
             review={reviewSlot || undefined}
+            entryComments={
+              entryComments && currentEntry
+                ? { entryId: currentEntry.id, record: entryComments }
+                : undefined
+            }
             waiting={resolved.mode === "entry" ? undefined : review?.waiting}
             waitingActor={waitingChanges?.actor}
             own={canWrite ? review?.own : undefined}
