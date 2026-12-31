@@ -204,7 +204,39 @@ test("web/account/accounts: Open a sign-up link that can't finish", async ({
       .locator(
         "xpath=ancestor-or-self::*[following-sibling::*][1]/following-sibling::*[1]",
       ),
-  ).toContainText("Send a new link");
+  ).toContainText("Continue");
+  const signInProfile = `${web}/sign-in?next=${encodeURIComponent("/settings/profile")}`;
+  await expect(page.getByRole("link", { name: "Send a new link" })).toHaveCount(
+    0,
+  );
+  for (const [code, label] of [
+    ["good", "Continue"],
+    ["confirmed", "Sign in"],
+    ["other", "Sign in"],
+  ] as const) {
+    await page.goto(confirmAddress(web, code, kind));
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await expect(page.getByRole("link", { name: label })).toHaveAttribute(
+      "href",
+      signInProfile,
+    );
+  }
+  hostRun.backend.set({ recoveryMode: "run" });
+  await page.goto(confirmAddress(web, "joined", "recovery"));
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(page).toHaveURL(web + "/");
+  for (const [code, label] of [
+    ["good", "Continue"],
+    ["confirmed", "Profile"],
+    ["other", "Profile"],
+  ] as const) {
+    await page.goto(confirmAddress(web, code, kind));
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await expect(page.getByRole("link", { name: label })).toHaveAttribute(
+      "href",
+      `${web}/settings/profile`,
+    );
+  }
 });
 
 test("web/account/accounts: Sign up again in a browser whose account was deleted", async ({

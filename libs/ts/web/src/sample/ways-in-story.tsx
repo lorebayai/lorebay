@@ -974,7 +974,13 @@ function WaysInScenario({
           />
         );
       case "sign-up:email-changed-one":
-        return <EmailChangeConfirmedView />;
+        return (
+          <EmailChangeConfirmedView
+            confirmBoth
+            continueHref={routePath("settings_profile")}
+            signedIn
+          />
+        );
       case "new-password:saved":
         return (
           <PasswordSavedView

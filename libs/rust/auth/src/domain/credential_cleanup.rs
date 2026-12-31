@@ -1,3 +1,4 @@
+use crate::repository::personal_token::PersonalTokenRepository;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
@@ -42,6 +43,7 @@ pub struct RemovedCredentials {
     pub authorization_codes: u64,
     pub hand_offs: u64,
     pub person_sign_ins: u64,
+    pub personal_tokens: u64,
     pub agent_sign_ins: u64,
     pub refresh_token_history: u64,
     pub unused_clients: u64,
@@ -66,6 +68,13 @@ pub async fn remove_expired_credentials(
     };
     remove_account_links(&target).await?;
     let hand_offs = remove_hand_offs(&target).await?;
+    let personal_tokens = remove_tenant_kind(
+        &target,
+        TenantCleanup::PersonalTokens {
+            cutoff: now.saturating_sub(millis(settings.ended_sign_ins)),
+        },
+    )
+    .await?;
     let authorization_codes = remove_tenant_kind(&target, TenantCleanup::Codes).await?;
     let refresh_token_history = remove_refresh_history(&target).await?
         + remove_parent_refresh_history(
@@ -91,6 +100,7 @@ pub async fn remove_expired_credentials(
         .authorization_codes(authorization_codes)
         .hand_offs(hand_offs)
         .person_sign_ins(person_sign_ins)
+        .personal_tokens(personal_tokens)
         .agent_sign_ins(agent_sign_ins)
         .device_sign_in_requests(device_sign_in_requests)
         .refresh_token_history(refresh_token_history)
@@ -126,11 +136,16 @@ struct CleanupMember {
 enum TenantCleanup {
     Codes,
     PersonSignIns { last_used_before: i64 },
+    PersonalTokens { cutoff: i64 },
 }
 
 impl TenantCleanup {
     const fn member(self) -> CleanupMember {
         match self {
+            Self::PersonalTokens { .. } => CleanupMember {
+                operation: WriteOperation::DeleteExpiredSignIns,
+                kind: "token",
+            },
             Self::Codes => CleanupMember {
                 operation: WriteOperation::DeleteExpiredAuthorizationCodes,
                 kind: "oauth_code",
@@ -149,6 +164,13 @@ impl TenantCleanup {
     ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
         let connection = target.database.connection();
         match self {
+            Self::PersonalTokens { cutoff } => {
+                PersonalTokenRepository::builder()
+                    .connection(connection)
+                    .build()
+                    .expired_page(cutoff, after, target.batch)
+                    .await
+            }
             Self::Codes => {
                 OauthCodeRepository::builder()
                     .connection(connection)
@@ -174,6 +196,13 @@ impl TenantCleanup {
         now: i64,
     ) -> Result<Vec<Uuid>, DbErr> {
         match self {
+            Self::PersonalTokens { cutoff } => {
+                PersonalTokenRepository::builder()
+                    .connection(transaction)
+                    .build()
+                    .delete_expired(tenant, ids, cutoff)
+                    .await
+            }
             Self::Codes => {
                 OauthCodeRepository::builder()
                     .connection(transaction)

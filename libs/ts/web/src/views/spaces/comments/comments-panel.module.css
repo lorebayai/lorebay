@@ -1,38 +1,86 @@
 .section,
-.dialog {
+.sidePanel,
+.sheet {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   min-inline-size: 0;
   min-block-size: 0;
   background: var(--color-surface-raised);
   color: var(--color-on-surface);
-  --comments-stream-padding: var(--space-lg);
-  --comments-footer-padding: var(--space-sm) var(--space-lg) var(--space-lg);
+  --comments-stream-padding: var(--space-md) var(--space-lg);
+  --comments-footer-padding: var(--space-sm) var(--space-lg) var(--space-md);
 }
 
-.section[data-comments-panel="entry"] {
-  flex: 1;
-  --comments-stream-padding: 0 var(--space-lg) var(--space-md);
-  --comments-footer-padding: var(--space-md) var(--space-lg);
-  min-block-size: 380px;
-  max-block-size: min(600px, 70dvh);
-  padding-block-start: var(--space-sm);
+.sidePanel.sidePanel {
+  gap: 0;
+  inline-size: min(
+    var(--side-panel-member-width),
+    calc(100% - var(--space-md))
+  );
+  block-size: calc(100dvh - 2 * var(--space-xs));
+  margin: var(--space-xs);
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
 }
 
-.section[data-comments-panel="proposal"] {
-  --comments-stream-padding: 0 var(--space-lg) var(--space-md);
-  --comments-footer-padding: var(--space-md) var(--space-lg);
-  min-block-size: 340px;
-  max-block-size: min(560px, 70dvh);
-  padding-block-start: var(--space-sm);
+.sidePanel.sidePanel[data-comments-panel="proposal"] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
 
-/* On a short window the Review pane scrolls the whole form, so the thread keeps no scroll of its own. */
-@media (max-height: 560px) {
-  .section[data-comments-panel="proposal"] {
-    min-block-size: 0;
-    max-block-size: none;
-  }
+.sheet.sheet {
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: 0;
+  inset-inline: 0;
+  inline-size: 100%;
+  max-block-size: min(92dvh, var(--visual-viewport-height, 92dvh));
+  overflow: hidden;
+  padding: var(--space-2xs) 0 0;
+  --comments-stream-padding: var(--space-sm) var(--space-md);
+  --comments-footer-padding: var(--space-sm)
+    max(var(--space-md), env(safe-area-inset-right, 0px))
+    max(var(--space-sm), env(safe-area-inset-bottom, 0px))
+    max(var(--space-md), env(safe-area-inset-left, 0px));
+}
+
+.sheet.sheet[data-comments-panel="proposal"] {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  block-size: min(94dvh, 980px);
+  max-block-size: min(94dvh, var(--visual-viewport-height, 94dvh));
+}
+
+.drawerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  min-block-size: var(--space-2xl);
+  padding: var(--space-xs) var(--space-sm) var(--space-xs) var(--space-lg);
+  background: var(--color-surface-raised);
+}
+
+.sheetHandle.sheetHandle {
+  justify-self: center;
+  margin-inline: auto;
+}
+
+.drawerClose.drawerClose {
+  position: static;
+  flex: none;
+  margin: 0;
+}
+
+.sheet .drawerHeader {
+  padding-inline: var(--space-md) var(--space-xs);
+}
+
+.drawerHeader h2 {
+  margin: 0;
+  font: var(--type-headline-sm);
 }
 
 .section[data-comments-panel="result"] {
@@ -87,42 +135,14 @@
   outline: none;
 }
 
-.dialog.dialog {
-  gap: 0;
-  inline-size: min(560px, calc(100% - 2 * var(--space-md)));
-  max-block-size: min(
-    720px,
-    calc(var(--visual-viewport-height, 100dvh) - 2 * var(--space-md))
-  );
-  padding: 0;
-}
-
-.dialog.dialog[data-phone] {
-  grid-template-rows: auto auto minmax(0, 1fr);
-  inset-inline: 0;
-  inline-size: 100%;
-  max-block-size: min(92dvh, var(--visual-viewport-height, 92dvh));
-  padding-block-start: var(--space-2xs);
-  --comments-stream-padding: var(--space-md);
-  --comments-footer-padding: var(--space-sm)
-    max(var(--space-md), env(safe-area-inset-right, 0px))
-    max(var(--space-md), env(safe-area-inset-bottom, 0px))
-    max(var(--space-md), env(safe-area-inset-left, 0px));
-}
-
-.dialog.dialog[data-phone][data-comments-panel="proposal"] {
-  grid-template-rows: auto auto minmax(0, 1fr) auto;
-  block-size: min(94dvh, 980px);
-  max-block-size: min(94dvh, var(--visual-viewport-height, 94dvh));
-}
-
 .foot {
   min-inline-size: 0;
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
   padding: var(--space-sm) var(--space-lg) var(--space-md);
+  background: var(--color-surface-raised);
 }
 
-.dialog[data-phone] .foot {
+.sheet .foot {
   padding: var(--space-sm) max(var(--space-md), env(safe-area-inset-right, 0px))
     max(var(--space-md), env(safe-area-inset-bottom, 0px))
     max(var(--space-md), env(safe-area-inset-left, 0px));
@@ -132,21 +152,6 @@
   max-block-size: 48dvh;
   overflow-y: auto;
   overscroll-behavior: contain;
-}
-
-.dialogHeader.dialogHeader {
-  padding: var(--space-md) var(--space-lg) var(--space-2xs);
-  min-inline-size: 0;
-}
-
-.dialog[data-phone] .dialogHeader {
-  padding: var(--space-xs) var(--space-md) 0;
-}
-
-.phoneClose.phoneClose {
-  inset-inline-end: var(--space-xs);
-  min-inline-size: var(--space-target-touch);
-  min-block-size: var(--space-target-touch);
 }
 
 .stateStream {
@@ -166,14 +171,14 @@
 
 .skeletonRow {
   display: grid;
-  grid-template-columns: var(--avatar-sm-size) minmax(0, 1fr);
+  grid-template-columns: var(--avatar-size) minmax(0, 1fr);
   gap: 10px;
   min-block-size: 60px;
 }
 
 .skeletonFace {
-  inline-size: var(--avatar-sm-size);
-  block-size: var(--avatar-sm-size);
+  inline-size: var(--avatar-size);
+  block-size: var(--avatar-size);
 }
 
 .skeletonName {

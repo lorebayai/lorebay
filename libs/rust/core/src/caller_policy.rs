@@ -330,6 +330,8 @@ impl Entitlements for AllowAll {
             | WriteOperation::ClaimTask
             | WriteOperation::CompleteAgentFile
             | WriteOperation::CreateAccount
+            | WriteOperation::CreateToken
+            | WriteOperation::RevokeToken
             | WriteOperation::CreateCliSignIn
             | WriteOperation::DeleteCliSignIn
             | WriteOperation::AddComment
