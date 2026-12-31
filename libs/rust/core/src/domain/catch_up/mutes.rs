@@ -603,13 +603,17 @@ async fn verify_agent_target(
         .collect();
     let mut readable = false;
     for chunk in readable_spaces.chunks(SPACE_MEMBER_BATCH) {
-        readable |= member::Entity::find()
+        if member::Entity::find()
             .filter(member::Column::TenantId.eq(tenant))
             .filter(member::Column::AgentId.eq(agent_id))
             .filter(member::Column::SpaceId.is_in(chunk.iter().copied()))
             .one(tx)
             .await?
-            .is_some();
+            .is_some()
+        {
+            readable = true;
+            break;
+        }
     }
     if !readable {
         return Err(FeedError::NotFound);
