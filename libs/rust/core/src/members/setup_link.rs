@@ -61,11 +61,13 @@ pub struct SetupLinkGiver {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, TypedBuilder)]
-#[builder(field_defaults(default, setter(into)))]
+#[builder(field_defaults(setter(into)))]
 pub struct SetupLinkSpacesAdded {
     /// Newly added spaces, with link grants first and each group in input order.
+    #[builder(default = Vec::new())]
     pub added: Vec<Uuid>,
-    /// Whether a stored offer was unavailable, including a refusal by entitlements.
+    /// Whether a link offer was unavailable, even if a further Open grant added that space.
+    #[builder(default = false)]
     pub space_unavailable: bool,
 }
 

@@ -83,7 +83,7 @@ pub struct SetupLinkAccepted {
     /// The link's spaces the person is in, followed by joined choices or newly joined Host spaces.
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
-    /// Whether an offered space could not be given at Host acceptance.
+    /// Whether a link offer was unavailable, even if a further Open grant added that space.
     #[builder(default = false)]
     pub space_unavailable: bool,
 }
@@ -515,7 +515,6 @@ async fn chosen_offers(
     Ok(open_offers(chosen.iter().copied()))
 }
 
-/// The link's spaces the person is in, then the chosen ones not among them.
 async fn answered_spaces(
     transaction: &DatabaseTransaction,
     context: &AcceptanceContext,

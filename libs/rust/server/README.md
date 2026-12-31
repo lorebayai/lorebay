@@ -17,6 +17,8 @@ The defaults give unlimited quotas, allow everyone to create, and allow admins t
 With `org.bootstrap` on, `finish_write` creates or renames the org and writes an empty batch
 when unchanged. A `users_file` needs `users_file_accounts` without a custom `account_store`.
 `FileStreams` seal content; `jobs` uses opened parts, `initialize` binds host adapters and `mcp_server_name` defaults to `Lorebay`.
+Hosts use `AppState::host_files(tenant_id)` to read, write and delete sealed files
+under `ext/tenants/<tenant_id>/`. The Host authorizes access and owns the file metadata.
 `run()` parses `serve`, `allowlist add|remove <address>`,
 `rotate-signing-key`, `restore hold|status|release <hold_id>`,
 `account export|close`, `message send`, `org owner` or `act finish|cancel|list`
