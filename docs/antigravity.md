@@ -81,7 +81,7 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
 
 The plugin reads its renewal, reminder and pause intervals from the server's
 discovery limits and refreshes them every `agents.advanced.hook.refresh_every`
-(1 hour by default; see [configuration.md](configuration.md)).
+(1 hour by default; see [configuration.md](configuration.md#agents)).
 
 `agy` runs no session start when a conversation is resumed or compacted. If the
 agent doesn't fetch it then, ask it to call `get_session_start`.
