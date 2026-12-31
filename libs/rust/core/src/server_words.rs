@@ -2,29 +2,56 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 
-use lorebay_messages::{Value, message};
+use lorebay_messages::{Message, Value, message};
 use lorebay_types::{Released, Surface};
 use typed_builder::TypedBuilder;
 
 use crate::messages;
 
-type Renderer = Arc<dyn Fn(&ServerWordsInput) -> Option<String> + Send + Sync>;
+type Renderer<T> = Arc<dyn Fn(&ServerWordsInput) -> Option<T> + Send + Sync>;
+type Entries<P, T> = BTreeMap<P, (Option<Surface>, Renderer<T>)>;
 
-/// A host's replacements for Core's agent instructions; an empty entry suppresses the words.
+/// A Host's replacements for Core's words; an entry that returns none suppresses the place.
 #[derive(Clone, Default)]
-pub struct ServerWords(BTreeMap<ServerWordPlace, (Option<Surface>, Renderer)>);
+pub struct ServerWords {
+    agent: Entries<ServerWordPlace, String>,
+    person: Entries<PersonWordPlace, Message>,
+}
 
-/// The Host-customizable instruction places Core renders for agents.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ServerWordReader {
+    Agent,
+    Person,
+}
+
+/// Places that take plain English for agents.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ServerWordPlace {
-    AccountJoinPrompt,
     AgentNoSpace,
     DepartedSponsorBringBack,
     FirstSpaceNextStep,
     InboxTail,
-    JoinPromptConnectLine,
     RequestWaiting,
+}
+
+/// Places that take catalog messages for people.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum PersonWordPlace {
+    AccountJoinPrompt,
+    JoinPromptConnectLine,
     SponsorOnlyAgentControl,
+}
+
+impl ServerWordPlace {
+    pub const fn reader(self) -> ServerWordReader {
+        ServerWordReader::Agent
+    }
+}
+
+impl PersonWordPlace {
+    pub const fn reader(self) -> ServerWordReader {
+        ServerWordReader::Person
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -93,25 +120,77 @@ impl ServerWords {
         place: ServerWordPlace,
         words: impl Fn(&ServerWordsInput) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
-        self.0.insert(place, (None, Arc::new(words)));
+        self.agent.insert(place, (None, Arc::new(words)));
         self
     }
 
-    /// The surface gates account join prompts; other places render regardless of release.
+    /// The surface applies to released entry lookups.
     pub fn entry_with_surface(
         mut self,
         place: ServerWordPlace,
         surface: Surface,
         words: impl Fn(&ServerWordsInput) -> Option<String> + Send + Sync + 'static,
     ) -> Self {
-        self.0.insert(place, (Some(surface), Arc::new(words)));
+        self.agent.insert(place, (Some(surface), Arc::new(words)));
+        self
+    }
+
+    pub fn entry_message(
+        mut self,
+        place: PersonWordPlace,
+        words: impl Fn(&ServerWordsInput) -> Option<Message> + Send + Sync + 'static,
+    ) -> Self {
+        self.person.insert(place, (None, Arc::new(words)));
+        self
+    }
+
+    /// The surface gates account join prompts and their capability.
+    pub fn entry_message_with_surface(
+        mut self,
+        place: PersonWordPlace,
+        surface: Surface,
+        words: impl Fn(&ServerWordsInput) -> Option<Message> + Send + Sync + 'static,
+    ) -> Self {
+        self.person.insert(place, (Some(surface), Arc::new(words)));
         self
     }
 
     pub fn offers(&self, place: ServerWordPlace, released: &Released) -> bool {
-        self.0
-            .get(&place)
-            .is_some_and(|(surface, _)| surface.is_none_or(|surface| released.contains(surface)))
+        released_entry(&self.agent, place, released).is_some()
+    }
+
+    pub fn offers_message(&self, place: PersonWordPlace, released: &Released) -> bool {
+        released_entry(&self.person, place, released).is_some()
+    }
+
+    /// Outer none uses Core's words; inner none leaves the place empty.
+    pub fn entry_message_words(
+        &self,
+        place: PersonWordPlace,
+        input: &ServerWordsInput,
+        released: &Released,
+    ) -> Option<Option<Message>> {
+        released_entry(&self.person, place, released).map(|words| words(input))
+    }
+
+    /// The configured message without checking a surface gate. Inner none suppresses it.
+    pub fn override_message(
+        &self,
+        place: PersonWordPlace,
+        input: &ServerWordsInput,
+    ) -> Option<Option<Message>> {
+        self.person.get(&place).map(|(_, words)| words(input))
+    }
+
+    /// An absent entry uses the supplied catalog default; a Host can suppress the message.
+    pub fn render_message(
+        &self,
+        place: PersonWordPlace,
+        input: &ServerWordsInput,
+        default: impl FnOnce() -> Message,
+    ) -> Option<Message> {
+        self.override_message(place, input)
+            .unwrap_or_else(|| Some(default()))
     }
 
     /// Outer none uses Core's words; inner none leaves the place empty.
@@ -121,10 +200,7 @@ impl ServerWords {
         input: &ServerWordsInput,
         released: &Released,
     ) -> Option<Option<String>> {
-        self.0
-            .get(&place)
-            .filter(|(surface, _)| surface.is_none_or(|surface| released.contains(surface)))
-            .map(|(_, words)| words(input))
+        released_entry(&self.agent, place, released).map(|words| words(input))
     }
 
     /// The host's configured words without checking a surface gate; `None` when none is registered.
@@ -133,7 +209,7 @@ impl ServerWords {
         place: ServerWordPlace,
         input: &ServerWordsInput,
     ) -> Option<String> {
-        self.0
+        self.agent
             .get(&place)
             .map(|(_, words)| words(input).unwrap_or_default())
     }
@@ -143,7 +219,6 @@ impl ServerWords {
             return words;
         }
         match place {
-            ServerWordPlace::AccountJoinPrompt => String::new(),
             ServerWordPlace::AgentNoSpace => format!(
                 "{} isn't in a space yet. {} can bring it into one with that space's join prompt.",
                 input.agent, input.sponsor
@@ -173,12 +248,7 @@ impl ServerWords {
                     String::new()
                 }
             }
-            ServerWordPlace::JoinPromptConnectLine => "The chat app connects from its vendor's side, so this server must be reachable from the internet over HTTPS. Otherwise, connect a coding tool from your own network.".into(),
             ServerWordPlace::RequestWaiting => request_waiting(input),
-            ServerWordPlace::SponsorOnlyAgentControl => {
-                let space = input.space.as_ref().map(|space| format!(" from {space}")).unwrap_or_default();
-                format!("Only {} or a Server admin can {} {}{space}.", input.sponsor, input.action, input.agent)
-            }
         }
     }
 }
@@ -186,10 +256,22 @@ impl ServerWords {
 impl fmt::Debug for ServerWords {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
-            .debug_tuple("ServerWords")
-            .field(&self.0.keys())
+            .debug_struct("ServerWords")
+            .field("agent", &self.agent.keys())
+            .field("person", &self.person.keys())
             .finish()
     }
+}
+
+fn released_entry<'a, P: Ord, T>(
+    entries: &'a Entries<P, T>,
+    place: P,
+    released: &Released,
+) -> Option<&'a Renderer<T>> {
+    entries
+        .get(&place)
+        .filter(|(surface, _)| surface.is_none_or(|surface| released.contains(surface)))
+        .map(|(_, words)| words)
 }
 
 fn request_waiting(input: &ServerWordsInput) -> String {

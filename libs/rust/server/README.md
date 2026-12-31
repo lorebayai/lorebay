@@ -30,9 +30,11 @@ URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal rou
 may change people, show details to its parties alone, or ask a fresh sign-in.
 Auth registers disconnect and add/change/remove-person `control_operations`.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
-`.server_words(ServerWords)` overrides or skips `ServerWordPlace` words (missing
-uses Core's). `AccountJoinPrompt` turns on `org_join_prompt` (empty gives null);
-`entry_with_surface` gates it. `RouteAsk.space` is optional for org joins.
+`.server_words(ServerWords)` takes English strings for `ServerWordPlace` and
+catalog messages for `PersonWordPlace`. Missing entries use Core's words.
+`PersonWordPlace::AccountJoinPrompt` turns on `org_join_prompt` (empty gives
+null). `entry_message_with_surface` gates it. `RouteAsk.space` is optional for
+org joins.
 Register a host migrator with `.migrations(HostMigrations::of::<M>())` from
 `lorebay-database`. `OssMigrator` applies every numbered migration into
 `lorebay_migration`; the host's migrator uses its own prefixed history table.

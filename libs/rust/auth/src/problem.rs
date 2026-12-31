@@ -7,7 +7,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Datelike, SecondsFormat};
 use lorebay_core::{
-    CallerError, OverLimit, PersonError, Refusal, ServerWordPlace, ServerWords, ServerWordsInput,
+    CallerError, OverLimit, PersonError, PersonWordPlace, Refusal, ServerWords, ServerWordsInput,
     TenantError,
 };
 use lorebay_database::is_database_timeout;
@@ -746,42 +746,30 @@ pub(crate) fn agent_only(sentence: impl Into<String>) -> Message {
     Message::verbatim(sentence.into())
 }
 
-/// Words the sponsor-only disconnect refusal, keeping a host override as written.
+/// Words for the sponsor-only disconnect refusal, keeping a host override as written.
 pub(crate) fn sponsor_only_disconnect(words: &ServerWords, input: &ServerWordsInput) -> Message {
-    match words.override_words(ServerWordPlace::SponsorOnlyAgentControl, input) {
-        Some(text) =>
-        {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "host override of SponsorOnlyAgentControl stays as configured"
-            )]
-            Message::verbatim(text)
-        }
-        None => message!(
-            messages,
-            "auth-sponsor-only-agent-disconnect",
-            sponsor = MessageValue::Text(input.sponsor.clone()),
-            agent = MessageValue::Text(input.agent.clone()),
-        ),
-    }
+    words
+        .render_message(PersonWordPlace::SponsorOnlyAgentControl, input, || {
+            message!(
+                messages,
+                "auth-sponsor-only-agent-disconnect",
+                sponsor = MessageValue::Text(input.sponsor.clone()),
+                agent = MessageValue::Text(input.agent.clone()),
+            )
+        })
+        .unwrap_or_default()
 }
 
-/// Words the generic sponsor-only disconnect refusal, keeping a host override as written.
+/// Words for the generic sponsor-only disconnect refusal, keeping a host override as written.
 pub(crate) fn sponsor_only_disconnect_generic(
     words: &ServerWords,
     input: &ServerWordsInput,
 ) -> Message {
-    match words.override_words(ServerWordPlace::SponsorOnlyAgentControl, input) {
-        Some(text) =>
-        {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "host override of SponsorOnlyAgentControl stays as configured"
-            )]
-            Message::verbatim(text)
-        }
-        None => message!(messages, "auth-sponsor-only-agent-disconnect-generic"),
-    }
+    words
+        .render_message(PersonWordPlace::SponsorOnlyAgentControl, input, || {
+            message!(messages, "auth-sponsor-only-agent-disconnect-generic")
+        })
+        .unwrap_or_default()
 }
 
 pub(crate) fn email_unavailable_message() -> Message {

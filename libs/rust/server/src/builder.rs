@@ -963,7 +963,7 @@ impl ServerBuilder {
             &self.routes,
             self.openapi.as_ref(),
             self.parts.get::<ServerWords>().is_some_and(|words| {
-                words.offers(lorebay_core::ServerWordPlace::AccountJoinPrompt, &released)
+                words.offers_message(lorebay_core::PersonWordPlace::AccountJoinPrompt, &released)
             }),
         )));
         self.parts.insert(released);

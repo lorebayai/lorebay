@@ -21,8 +21,8 @@ use uuid::Uuid;
 use crate::{FeedToolLimits, feed_tool};
 
 pub(crate) fn tools(state: AuthState, feed_limits: FeedToolLimits) -> Vec<McpTool> {
-    let org_join = state.library.settings().server_words.offers(
-        lorebay_core::ServerWordPlace::AccountJoinPrompt,
+    let org_join = state.library.settings().server_words.offers_message(
+        lorebay_core::PersonWordPlace::AccountJoinPrompt,
         &state.library.settings().released,
     );
     let mut tools = vec![

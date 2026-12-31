@@ -1,5 +1,6 @@
 use std::slice::from_ref;
 
+use lorebay_messages::Locale;
 use typed_builder::TypedBuilder;
 
 use super::connect_tool::{last_named_tool, name_connect_tool};
@@ -8,7 +9,7 @@ use crate::domain::stored::require_stored_id;
 use crate::repository::{MemberRepository, SpaceRepository};
 use crate::{
     ActorChannel, AgentMembershipError, CallTarget, Caller, ConnectStep, JOIN_PROMPT_TOOLS,
-    JoinPromptRequest, LibraryState, NamespaceIdentity, ServerWordPlace, ServerWordsInput,
+    JoinPromptRequest, LibraryState, NamespaceIdentity, PersonWordPlace, ServerWordsInput,
     SpaceAccessError, ToolNaming,
 };
 
@@ -55,13 +56,27 @@ pub async fn get_account_join_prompt(
         .filter(|tool| JOIN_PROMPT_TOOLS.contains(tool));
     let live = shown.is_some_and(|tool| live_tools.iter().any(|live| live == tool));
     let (prompt, connect_message) = if may_create {
-        space_words(state, &namespace, &address, shown, in_space)
+        space_words(
+            state,
+            &namespace,
+            &address,
+            shown,
+            (in_space, request.locale),
+        )
     } else {
         (None, None)
     };
     let (connect_step, connect_note) = shown
         .filter(|_| !live || request.connect_step == ConnectStep::Always)
-        .map(|tool| join_prompt_connect::connect_step(state, tool, &namespace.slug, &address))
+        .map(|tool| {
+            join_prompt_connect::connect_step(
+                state,
+                tool,
+                &namespace.slug,
+                &address,
+                request.locale,
+            )
+        })
         .map_or((None, None), |(step, note)| (Some(step), note));
     let connected_tool = match request.tool {
         Some(tool) => live.then(|| tool.to_owned()),
@@ -90,7 +105,7 @@ fn space_words(
     namespace: &NamespaceIdentity,
     address: &str,
     tool: Option<&str>,
-    in_space: bool,
+    (in_space, locale): (bool, Locale),
 ) -> (Option<String>, Option<String>) {
     let order = if in_space {
         SpaceOrder::Additional
@@ -113,14 +128,19 @@ fn space_words(
         .in_space(in_space)
         .sponsor_can_create_spaces(true)
         .build();
-    let host_prompt = state.settings().server_words.entry_words(
-        ServerWordPlace::AccountJoinPrompt,
+    let host_prompt = state.settings().server_words.entry_message_words(
+        PersonWordPlace::AccountJoinPrompt,
         &input,
         &state.settings().released,
     );
-    let goal = match host_prompt.as_ref() {
-        Some(Some(prompt)) if !prompt.is_empty() => ConnectGoal::AccountJoin { prompt },
-        Some(_) => return (None, None),
+    let english = match host_prompt.as_ref() {
+        Some(Some(message)) => Some(message.english()).filter(|text| !text.is_empty()),
+        Some(None) => return (None, None),
+        None => None,
+    };
+    let goal = match english.as_deref() {
+        Some(prompt) => ConnectGoal::AccountJoin { prompt },
+        None if host_prompt.is_some() => return (None, None),
         None => ConnectGoal::CreateSpace(order),
     };
     let message = tool.and_then(|tool| {
@@ -136,7 +156,9 @@ fn space_words(
         )
     });
     let prompt = host_prompt
-        .unwrap_or(Some(prompt))
+        .map_or(Some(prompt), |host| {
+            host.and_then(|host| host.render(&locale))
+        })
         .filter(|words| !words.is_empty());
     (prompt, message)
 }
