@@ -110,6 +110,8 @@
     "checkWordingError": "Enter the check wording.",
     "checkMissingError": "Add at least one check.",
     "budgetError": "Enter a budget of $0 or more.",
+    "budgetNeutralError": "Enter a budget of 0 or more.",
+    "budgetUnitError": "Enter a unit for the budget.",
     "targetTerms": "{direction} {target}\u00a0{unit} · baseline {baseline}\u00a0{unit}",
     "editTitle": "Edit goal",
     "newTitle": "New goal in {space}",
@@ -139,6 +141,9 @@
     "constraintsLabel": "Constraints\u00a0<opt>·\u00a0optional</opt>",
     "updatesLabel": "Updates",
     "budgetLabel": "{repeating, select, yes {{period, select, day {Budget in dollars per day} week {Budget in dollars per week} two_weeks {Budget in dollars per two weeks} other {Budget in dollars per month}}} other {Budget in dollars}}\u00a0<opt>·\u00a0optional</opt>",
+    "budgetNeutralLabel": "{repeating, select, yes {{period, select, day {Budget per day} week {Budget per week} two_weeks {Budget per two weeks} other {Budget per month}}} other {Budget}}\u00a0<opt>·\u00a0optional</opt>",
+    "budgetUnitLabel": "Unit",
+    "budgetUnitPlaceholder": "e.g. USD",
     "offerToMember": "Offer to another member"
   }
 }
