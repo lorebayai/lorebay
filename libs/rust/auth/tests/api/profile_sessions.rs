@@ -1,5 +1,6 @@
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
 use axum::Router;
@@ -10,7 +11,7 @@ use lorebay_auth::{
     AccountInbound, AuthState, ClaimsConfig, Config, OidcProvider, SignInCapabilities, SignInKind,
     SignInMethod, SignUpMode,
 };
-use lorebay_types::Secret;
+use lorebay_types::{Clock, Released, Secret, Surface};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -229,6 +230,129 @@ async fn sign_out_everywhere_else_ends_cli_sign_in_without_other_browser() -> Re
 }
 
 #[tokio::test]
+async fn sign_out_everywhere_else_ends_personal_token_without_other_browser() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_token_account(db).await?;
+        let current = browser_device(&auth, 2).await?;
+        let bearer = token(&current)?;
+        let created = auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/tokens"),
+            json!({"name": "script"}),
+            Some(bearer),
+            StatusCode::CREATED,
+        )
+        .await?;
+        let secret = created["secret"].as_str().context("secret")?;
+        let ended = auth_json(
+            &auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        assert_eq!(
+            ended["ended"],
+            json!({"browsers":0,"cli_sign_ins":0,"tokens":1})
+        );
+        auth_json(
+            &auth,
+            (Method::GET, "/me/profile"),
+            Value::Null,
+            Some(secret),
+            StatusCode::UNAUTHORIZED,
+        )
+        .await?;
+        let events = wait_for_events(auth.database.connection(), 1, |event| {
+            event.kind == "account.signed_out_elsewhere"
+        })
+        .await?;
+        assert_eq!(json!(events[0].metadata)["ended"], json!(["tokens"]));
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sign_out_everywhere_else_refuses_with_only_ended_personal_token() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth) = profile_token_account(db).await?;
+        let current = browser_device(&auth, 2).await?;
+        let bearer = token(&current)?;
+        auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/tokens"),
+            json!({"name": "ended"}),
+            Some(bearer),
+            StatusCode::CREATED,
+        )
+        .await?;
+        auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/tokens/ended/revoke"),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        let refused = auth_json(
+            &auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(bearer),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(refused["code"], "sign_out.only_browser");
+        profile(&auth, bearer).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn sign_out_everywhere_else_refuses_with_only_expired_personal_token() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth) = profile_token_account(db).await?;
+        let current = browser_device(&auth, 2).await?;
+        let bearer = token(&current)?;
+        auth_json(
+            &auth,
+            (Method::POST, "/namespaces/org-a/tokens"),
+            json!({"name": "expired"}),
+            Some(bearer),
+            StatusCode::CREATED,
+        )
+        .await?;
+        auth_json(
+            &auth,
+            (Method::DELETE, "/sign-in"),
+            Value::Null,
+            Some(bearer),
+            StatusCode::OK,
+        )
+        .await?;
+        harness
+            .clock
+            .set(harness.clock.now() + Duration::from_secs(31 * 86_400));
+        let next = browser_device(&auth, 3).await?;
+        let refused = auth_json(
+            &auth,
+            (Method::DELETE, "/me/sessions/others"),
+            Value::Null,
+            Some(token(&next)?),
+            StatusCode::CONFLICT,
+        )
+        .await?;
+        assert_eq!(refused["code"], "sign_out.only_browser");
+        profile(&auth, token(&next)?).await?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
 async fn sign_out_everywhere_else_refuses_with_only_this_browser() -> Result<()> {
     with_database(async |db| {
         let (_harness, auth) = profile_account(db).await?;
@@ -341,6 +465,20 @@ async fn create_session_records_named_provider_when_hosted() -> Result<()> {
         account.guard.finish().await
     })
     .await
+}
+
+async fn profile_token_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> {
+    let mut harness = AuthHarness::new(db).await?;
+    harness.state = harness.with_released(
+        &harness.state,
+        Released::builder()
+            .surfaces(HashSet::from([Surface("tokens")]))
+            .build(),
+    )?;
+    let org = past_org_id(1);
+    harness.create_org(org, "org-a").await?;
+    let (auth, _) = harness.apply_org(org, "org-a", &["alice"]).await?;
+    Ok((harness, auth))
 }
 
 pub(super) async fn profile_account(db: &TestDatabase) -> Result<(AuthHarness, AuthState)> {

@@ -711,7 +711,7 @@ async fn token_cannot_bypass_sign_in_security_gate_on_session_delete() {
     server.stop().await;
 }
 
-async fn backdate_token(server: &Server, created: &Value) {
+pub(crate) async fn backdate_token(server: &Server, created: &Value) {
     server
         .set_timestamp_by_id(
             ("personal_token", "expires_at"),

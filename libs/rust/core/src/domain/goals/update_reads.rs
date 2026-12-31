@@ -94,6 +94,46 @@ pub(in crate::domain) async fn load(
     })
 }
 
+pub(super) fn from_cache(row: &space_goal::Model, cache: &super::cache::GoalCache) -> UpdateReads {
+    let periods = [(row.id, cache.periods.clone())].into();
+    let updates = cache
+        .updates
+        .iter()
+        .max_by_key(|u| (u.created_at, u.id))
+        .map(|u| (row.id, u.clone()))
+        .into_iter()
+        .collect();
+    let terms = cache
+        .terms_at(row.terms_version)
+        .map(|t| (row.id, t.clone()))
+        .into_iter()
+        .collect();
+    let reset_times = cache
+        .check_reset_at(row.terms_version)
+        .map(|at| (row.id, at))
+        .into_iter()
+        .collect();
+    let standing_first = cache
+        .standing_clock_at(cache.read_time)
+        .map(|c| (row.id, c.first_number))
+        .into_iter()
+        .collect();
+    let zones = cache
+        .owner_time_zone
+        .clone()
+        .map(|z| (row.owner_person_id, z))
+        .into_iter()
+        .collect();
+    UpdateReads {
+        standing_first,
+        zones,
+        periods,
+        updates,
+        terms,
+        reset_times,
+    }
+}
+
 impl UpdateReads {
     pub(super) fn active_rows(&self, row: &space_goal::Model) -> &[space_goal_period::Model] {
         let rows = self.periods.get(&row.id).map_or(&[][..], Vec::as_slice);
@@ -269,18 +309,12 @@ pub(super) fn period_dates(
     }
 }
 
-pub(super) async fn latest(
-    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
-    row: &space_goal::Model,
+fn update_words(
     goal: &super::Goal,
-) -> Result<Option<GoalUpdate>, GoalError> {
-    let reads = load(tx, state, from_ref(row)).await?;
-    let Some(update) = reads.updates.get(&row.id) else {
-        return Ok(None);
-    };
-    let (agent, sponsor) = update_author((tx, state, caller), row, update).await?;
-    let results = linked_results(tx, update.id).await?;
-    let words = if update.done {
+    agent: &super::GoalAgent,
+    update: &space_goal_update::Model,
+) -> String {
+    if update.done {
         message!(
             messages,
             "goal-update-done",
@@ -307,7 +341,42 @@ pub(super) async fn latest(
             headline = MessageValue::Text(update.headline.clone())
         )
         .english()
+    }
+}
+
+pub(super) async fn latest(
+    (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    row: &space_goal::Model,
+    goal: &super::Goal,
+    cache: Option<&super::cache::GoalCache>,
+) -> Result<Option<GoalUpdate>, GoalError> {
+    let reads = match cache {
+        Some(cache) => from_cache(row, cache),
+        None => load(tx, state, from_ref(row)).await?,
     };
+    let Some(update) = reads.updates.get(&row.id) else {
+        return Ok(None);
+    };
+    let (agent, sponsor) = match cache {
+        Some(cache) => {
+            let agents = cache.named_agents_in_memory(Some(caller), &[update.agent_id])?;
+            let people = cache
+                .people_with_former(
+                    tx,
+                    &caller.tenant_id,
+                    &[update.sponsor_person_id.to_string()],
+                )
+                .await?;
+            let agent = agents
+                .get(&update.agent_id)
+                .cloned()
+                .ok_or_else(|| anyhow::anyhow!("Missing goal update author"))?;
+            (agent, person(&people, update.sponsor_person_id)?)
+        }
+        None => update_author((tx, state, caller), row, update).await?,
+    };
+    let results = linked_results(tx, update.id).await?;
+    let words = update_words(goal, &agent, update);
     Ok(Some(GoalUpdate {
         id: update.id,
         headline: update.headline.clone(),

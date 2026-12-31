@@ -278,6 +278,14 @@
   min-block-size: var(--focused-page-stack-action-height);
 }
 
+.actions[data-layout="stack"] > :where(a:not([data-slot="button"])) {
+  --link-decoration: underline;
+
+  align-self: center;
+  text-align: center;
+  text-underline-offset: 3px;
+}
+
 .footer {
   --link-target-size: var(--auth-panel-link-target-size, auto);
   --link-target-alignment: center;

@@ -112,9 +112,12 @@ Profile (through Sign in when signed out).
 Where the account store runs recovery, its link opens Set a new password
 itself. Opening it uses nothing: Save password checks both fields, then uses
 the link. A password the account store refuses empties both fields, and the
-same form takes another. A link that expired or was used says so on saving
-and adds “If a newer email from us arrived, use its link.” Until the password
-is saved, the link leaves nobody signed in.
+same form takes another. A link that expired or was used says so on saving,
+adds “If a newer email from us arrived, use its link.” and says the password
+wasn’t saved. When an earlier save’s outcome is unknown, the page reads only
+“We don’t know whether your password was saved.” and “This link works once. If
+a newer email arrived, use its link.” Until the password is saved, the link
+leaves nobody signed in.
 
 Your password is saved reads “Your other devices are signed out. Your
 connected tools still work.” An account with no username chooses it after

@@ -9,7 +9,10 @@ import {
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { FileTile } from "@lorebay/ui/file-tile";
-import type { FileKind } from "@lorebay/ui/file-thumbnail";
+import type {
+  FileKind,
+  FileThumbnailPreview,
+} from "@lorebay/ui/file-thumbnail";
 import { Icon } from "@lorebay/ui/icon";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
@@ -69,6 +72,7 @@ type Draft = {
   id: string;
   label: string;
   kind?: FileKind;
+  thumbnailPreview?: FileThumbnailPreview;
   /** Bytes. */
   size?: number;
   unscanned?: boolean;
@@ -544,6 +548,7 @@ function Drafts({
               label,
               href,
               kind,
+              thumbnailPreview,
               size,
               unscanned,
               cantOpenNotice,
@@ -582,9 +587,10 @@ function Drafts({
                         : undefined
                     }
                     preview={
-                      kind
+                      thumbnailPreview ??
+                      (kind
                         ? { kind: "cover", file: { kind, draft } }
-                        : { kind: "pdf", draw: "doc", title: "", sub: "" }
+                        : { kind: "pdf", draw: "doc", title: "", sub: "" })
                     }
                   />
                 </li>
@@ -1400,6 +1406,7 @@ export function FailedView({
               text={prompt.text}
               label={t("web.tasks.taskReview.copyPromptShort")}
               copiedLabel={t("web.tasks.taskPage.copied")}
+              persistFailure
               failureAnnouncement=""
               onResult={(result) => {
                 setManual(result === "failed" ? prompt.text : undefined);
@@ -1414,6 +1421,7 @@ export function FailedView({
               key={manualAttempt}
               label={t("web.tasks.taskPage.taskPromptCopyFallback")}
               value={prompt.text}
+              hideFailurePrefix
             />
           )}
         </section>
@@ -1749,6 +1757,7 @@ export function CanceledView({
             text={followUp}
             label={t("web.tasks.taskPage.copyFollowUpPrompt")}
             copiedLabel={t("web.tasks.taskPage.copied")}
+            persistFailure
             failureAnnouncement=""
             onResult={(result) => {
               if (result === "failed")
@@ -1761,6 +1770,7 @@ export function CanceledView({
               key={manualFollowUpAttempt}
               label={t("web.tasks.taskPage.followUpPromptCopyFallback")}
               value={manualFollowUp}
+              hideFailurePrefix
             />
           )}
         </>

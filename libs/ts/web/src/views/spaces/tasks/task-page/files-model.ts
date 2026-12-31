@@ -1,6 +1,9 @@
 import type { FileStatusTone } from "@lorebay/ui/file-list-row";
 import type { Translate } from "@lorebay/ui/messages";
-import type { FileKind } from "@lorebay/ui/file-thumbnail";
+import type {
+  FileKind,
+  FileThumbnailPreview,
+} from "@lorebay/ui/file-thumbnail";
 import type { Doc } from "@lorebay/ui/result-reader";
 import {
   allowedDownloadHref,
@@ -65,6 +68,7 @@ export type FileRecord = {
   document?: Doc;
   asset?: { url: string; thumbnail?: string; alt?: string };
   thumbnail?: string;
+  thumbnailPreview?: FileThumbnailPreview;
   download?: { url: string } | { text: string; type?: string };
   extracted?: boolean;
   tombstone?: string;

@@ -26,6 +26,10 @@
   overflow-wrap: anywhere;
 }
 
+.edited {
+  flex-basis: 100%;
+}
+
 .inlineActor > :first-child {
   flex: none;
 }

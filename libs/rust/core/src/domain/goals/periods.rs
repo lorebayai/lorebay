@@ -648,7 +648,7 @@ pub(super) async fn finish_result(
     Ok(())
 }
 
-fn standing_clock(
+pub(super) fn standing_clock(
     terms: &space_goal_terms::Model,
     periods: &[space_goal_period::Model],
     now: DateTime<Utc>,

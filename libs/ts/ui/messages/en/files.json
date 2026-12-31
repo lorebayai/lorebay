@@ -65,6 +65,7 @@
     "orderNumber": "Order #{number}",
     "refunded": "Refunded",
     "sheetSize": "{rows, plural, one {# row} other {# rows}}<more> · {cols, plural, one {# column} other {# columns}}</more>",
+    "archiveEntries": "{count, plural, one {# entry} other {# entries}}",
     "preparingPreview": "Preparing preview",
     "download": "Download"
   },

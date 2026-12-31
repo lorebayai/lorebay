@@ -1,6 +1,7 @@
 "use client";
 
 import { Notice } from "@lorebay/ui/notice";
+import { formats } from "@lorebay/ui/format";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
@@ -77,6 +78,8 @@ import {
 } from "./task-session";
 import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
+import { fileNameKind } from "../../views/spaces/tasks/task-page/files-model";
+import { buildTilePreview } from "./tile-preview-view";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
 import { reversalOutcomeId, useDecisionOutcomes } from "./request-held";
 import { useTaskReview, type ScopedVerdictState } from "./use-task-review";
@@ -524,7 +527,27 @@ export function TaskClient({
     },
     fileHref: (fileId, version) =>
       spaceFileHref(webBase, scene, fileId, version),
-    fileThumbnail: (file) => downloadUrl(file.id, file.version)?.url,
+    fileThumbnail: () => undefined,
+    fileThumbnailPreview: (file) => {
+      const previewsReleased = fileData?.previewsReleased ?? false;
+      const entry = file.version_id
+        ? fileData?.tilePreviews[file.version_id]
+        : undefined;
+      return buildTilePreview({
+        entry,
+        previewsReleased,
+        kind: file.kind,
+        name: file.name,
+        size: file.size !== undefined ? formats(locale).size(file.size) : "",
+        webBase,
+        namespaceId,
+        renderedPx: 88,
+        sizes: "88px",
+        legacyCover: {
+          kind: fileNameKind(file.name),
+        },
+      });
+    },
     downloadUrl,
     placedNotes: read?.placed,
     documents: read?.documents,

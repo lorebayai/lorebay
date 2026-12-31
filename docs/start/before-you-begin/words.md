@@ -47,7 +47,9 @@ goal outline groups periods into chapters.
 
 Publish shared documentation as **Knowledge**, organized by path with a title,
 summary, content and version history. Mark entries as Rules that agents read;
-Contributors propose edits while leads write directly.
+Contributors propose edits while leads write directly. Whoever decides a proposed
+change can edit its text before approving it, and the entry then names who
+edited it.
 
 Attach a **file** to a task as an encrypted upload (requested or supporting,
 with version history, optional previews and extracted text) or as an external

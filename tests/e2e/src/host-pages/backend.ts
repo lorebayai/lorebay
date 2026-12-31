@@ -34,6 +34,7 @@ const initial = (extraProblem?: string) => ({
   oidc: true,
   signUpMode: "hosted" as "hosted" | "run",
   recoveryMode: "hosted" as "hosted" | "run",
+  linkUsed: false,
   usernameConfirmed: true,
   password: undefined as string | undefined,
   secondStep: "off" as SecondStep,
@@ -48,6 +49,7 @@ async function answerSignIn(
   response: ServerResponse,
   login: string,
   password: string | undefined,
+  linkUsed: boolean,
 ): Promise<void> {
   const body = (await readBody(request)) as {
     method?: string;
@@ -56,6 +58,11 @@ async function answerSignIn(
     recovery_expires_at?: string;
   };
   const recovery = body.method === "hosted";
+  if (recovery && linkUsed) {
+    response.writeHead(401, { "Content-Type": "application/problem+json" });
+    response.end(JSON.stringify({ code: "sign_in.failed" }));
+    return;
+  }
   const wrong =
     body.login !== login ||
     (password !== undefined && body.password !== password);
@@ -235,7 +242,13 @@ export async function startBackend(
         ...(request.method === "PATCH" ? { outcome: "done" } : {}),
       });
     if (path === "/v1/me/sessions" && request.method === "POST") {
-      void answerSignIn(request, response, login, state.password);
+      void answerSignIn(
+        request,
+        response,
+        login,
+        state.password,
+        state.linkUsed,
+      );
       return;
     }
     if (path === "/v1/me/sessions")
@@ -286,14 +299,16 @@ export async function startBackend(
                 code: "password.unchanged",
                 detail: "Choose a password you don't use here already.",
               }
-            : next === "held-at-second-step"
-              ? { status: 403, code: "session.second_step_required" }
-              : next === "answer-lost" && !repeated
-                ? // The lost save went through, so a new key finds the proof spent.
-                  lost
-                  ? { status: 403, code: "session.fresh_sign_in_required" }
-                  : { status: 500, code: "server.internal" }
-                : undefined;
+            : next === "ended-at-save"
+              ? { status: 401, code: "session.ended" }
+              : next === "held-at-second-step"
+                ? { status: 403, code: "session.second_step_required" }
+                : next === "answer-lost" && !repeated
+                  ? // The lost save went through, so a new key finds the proof spent.
+                    lost
+                    ? { status: 403, code: "session.fresh_sign_in_required" }
+                    : { status: 500, code: "server.internal" }
+                  : undefined;
         if (!refusal) {
           state.password = next;
           return json({

@@ -195,6 +195,116 @@ test("web/account/accounts: Finish a reset on the new password page after a seco
   expect(await held(page)).toEqual([]);
 });
 
+test("web/account/accounts: Keep the outcome unknown when a changed password meets a used link", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  await page.goto(
+    `${discovery.bases.web}/auth/confirm?code=reset&kind=recovery`,
+  );
+  await save(page, "answer-lost");
+  await expect(
+    recoveryAlert(page, "We don't know yet whether your password was saved."),
+  ).toBeVisible();
+  await page.context().clearCookies({ name: /^__Host-lorebay-held/u });
+  hostRun.backend.set({ linkUsed: true });
+  await save(page, "orchard-lantern");
+  await expect(
+    page.getByText("We don’t know whether your password was saved."),
+  ).toBeVisible();
+});
+
+test("web/account/accounts: Carry a refused recovery password save to sign-in", async ({
+  page,
+  discovery,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await save(page, "held-at-second-step");
+  await expect(page).toHaveURL(
+    web + "/sign-in/second-step?next=%2Fforgot-password%2Fnew-password",
+  );
+  await page.goto(web + "/forgot-password/new-password");
+  await save(page, "ended-at-save");
+  await expect(
+    page.getByText("Your sign-in ended. Your password wasn’t saved."),
+  ).toBeVisible();
+  expect(await signIns(page)).toEqual([]);
+});
+
+test("web/account/accounts: Take a signed-in visitor past a password notice", async ({
+  page,
+  discovery,
+}) => {
+  const web = discovery.bases.web;
+  await signIn(page, web, "their-lantern");
+  await expect.poll(() => signIns(page)).not.toEqual([]);
+  await page.goto(web + "/sign-in?notice=password.not_saved");
+  await expect(page).not.toHaveURL(/\/sign-in/u);
+});
+
+test("web/account/accounts: Carry an unknown save outcome to sign-in", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await save(page, "held-at-second-step");
+  await expect(page).toHaveURL(/second-step/u);
+  await page.goto(web + "/forgot-password/new-password");
+  await save(page, "answer-lost");
+  await expect(
+    recoveryAlert(page, "We don't know yet whether your password was saved."),
+  ).toBeVisible();
+  hostRun.backend.set({ refusal: "session.ended" });
+  await save(page, "orchard-lantern");
+  await expect(
+    page.getByText(
+      "Your sign-in ended. We don’t know whether your password was saved.",
+    ),
+  ).toBeVisible();
+});
+
+test("web/account/accounts: Save no other account's password from an open reset page", async ({
+  page,
+  discovery,
+  hostRun,
+}) => {
+  const web = discovery.bases.web;
+  await page.goto(`${web}/auth/confirm?code=reset&kind=recovery`);
+  await save(page, "held-at-second-step");
+  await expect(page).toHaveURL(/second-step/u);
+  await page.goto(web + "/forgot-password/new-password");
+
+  const tab = await page.context().newPage();
+  await tab.goto(`${web}/auth/confirm?code=reset-other&kind=recovery`);
+  await save(tab, "held-at-second-step");
+  await expect(tab).toHaveURL(/second-step/u);
+  const sent = changes(hostRun.backend.calls).length;
+
+  await save(page, "orchard-lantern");
+  await expect(
+    page.getByText("Your password wasn’t saved.", { exact: false }),
+  ).toBeVisible();
+  expect(changes(hostRun.backend.calls)).toHaveLength(sent);
+  expect(await signIns(page)).not.toEqual([]);
+});
+
+test("web/account/accounts: Say a reset page without its proof has ended", async ({
+  page,
+  discovery,
+}) => {
+  const web = discovery.bases.web;
+  await signIn(page, web, "their-lantern");
+  await expect.poll(() => signIns(page)).not.toEqual([]);
+  await page.goto(web + "/forgot-password/new-password");
+  await expect(
+    page.getByRole("heading", { name: "This link has ended" }),
+  ).toBeVisible();
+});
+
 test("web/account/accounts: Forget a held reset link on sign-out", async ({
   browser,
   page,
