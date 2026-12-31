@@ -10,7 +10,8 @@ use crate::exports::browser_request;
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
     connect_personal_agent, create_password_session_for, create_space, list_page, login,
-    namespace_path, namespace_space_path, request, two_people_with_personal_spaces,
+    namespace_path, namespace_space_path, remove_space_member_confirmed, request,
+    two_people_with_personal_spaces,
 };
 use crate::knowledge::helpers::seed;
 use crate::tasks::helpers::{create as create_task, space_member};
@@ -858,14 +859,14 @@ async fn remove_member_passes_requests_to_named_person() {
     let achievement_id = pass_goal_for_member(&server, &bob, &agent).await;
     let ownership_id = create_and_offer_goal(&server, &alice, "bob").await;
 
-    assert_named_removal_preview(&server, &alice, &carol_id, &alice_id).await;
+    let confirmation = assert_named_removal_preview(&server, &alice, &carol_id, &alice_id).await;
     body(
         request(
             &server,
             &alice,
             Method::DELETE,
             &format!("{}/members/bob", namespace_space_path("team")),
-            json!({"confirm": true, "requests": carol_id}),
+            json!({"confirm": true, "confirmation": confirmation, "requests": carol_id}),
         )
         .await,
         StatusCode::OK,
@@ -880,18 +881,7 @@ async fn remove_member_passes_requests_to_named_person() {
     )
     .await;
     let second = ask_question(&server, &agent, &carol_id, "Unnamed removal?").await;
-    body(
-        request(
-            &server,
-            &alice,
-            Method::DELETE,
-            &format!("{}/members/carol", namespace_space_path("team")),
-            json!({"confirm": true}),
-        )
-        .await,
-        StatusCode::OK,
-    )
-    .await;
+    remove_space_member_confirmed(&server, &alice, "team", "carol").await;
     let passed = list_page(
         &server,
         &alice,
@@ -908,7 +898,7 @@ async fn assert_named_removal_preview(
     alice: &Value,
     carol_id: &str,
     alice_id: &str,
-) {
+) -> String {
     let problem = assert_problem(
         request(
             server,
@@ -937,6 +927,7 @@ async fn assert_named_removal_preview(
             .any(|item| item["kind"] == "withdrawn_requests" && item["count"] == 2),
         "{problem}"
     );
+    problem["confirmation"].as_str().unwrap().to_owned()
 }
 
 async fn offer_task_to(server: &Server, agent: &Value, to: &str) -> String {
