@@ -7,7 +7,7 @@ use lorebay_auth::{
     change_account_stop, create_org, erase_operator_record, finish_record_erase_notice,
     operator_act_recipients,
 };
-use lorebay_core::{ActorChannel, TenantDetails, TenantSlug, resolve_operator_record};
+use lorebay_core::{ActorChannel, TaskTarget, TenantDetails, TenantSlug, delete_task, resolve_operator_record};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{Server, ServerCommand, ServerConfig};
 use lorebay_testkit::MailStub;
@@ -198,6 +198,45 @@ async fn operator_erase_task_field_leaves_reads_search_and_exports() -> Result<(
             .iter()
             .any(|a| a["actor"]["kind"] == "operator" && a["actor"]["reason"] == REASON),
         "{audit}"
+    );
+    t.api(
+        ("POST", "/v1/namespaces/team/spaces/team/restore"),
+        Value::Null,
+        200,
+    )
+    .await;
+    let caller = session_caller(&t.auth, &t.alice, "team").await?;
+    t.auth
+        .library
+        .run_write(async |w| {
+            delete_task(
+                w,
+                &caller,
+                TaskTarget {
+                    path_space: Some("team"),
+                    task_id: &id,
+                },
+            )
+            .await
+        })
+        .await?;
+    let audit = t
+        .api(
+            ("GET", "/v1/namespaces/team/audit-events"),
+            Value::Null,
+            200,
+        )
+        .await;
+    let erased = audit["items"]
+        .as_array()
+        .context("audit")?
+        .iter()
+        .find(|a| a["kind"] == "record.field_erased")
+        .context("record.field_erased audit event")?;
+    assert_eq!(erased["target"]["key"], before["key"], "{erased}");
+    assert_eq!(
+        erased["target"]["short_link"], before["short_link"],
+        "{erased}"
     );
     t.close().await;
     Ok(())

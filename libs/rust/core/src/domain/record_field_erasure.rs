@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::key::{KeyKind, format_key};
 use super::operator_record::OperatorRecord;
 use super::record_field_catalogue::{FieldRows, SelectedField, apply_rows, select_field};
 use super::record_field_copies::{copy_rows, rewrite_names};
@@ -116,14 +117,16 @@ pub async fn erase_record_field(
             json!(crate::encode_task_id(task.random_id)),
         ),
     ]);
+    let mut reference = object_refs("task", task.id, Some(task.space_id));
+    if let Some(record) = reference.record.as_mut() {
+        record.key = Some(format_key(KeyKind::Task, task.number));
+        record.token = Some(task.link_token.clone());
+    }
     write.record_kind_metadata(
         WriteOperation::EraseRecordField,
         RECORD_FIELD_ERASED,
         &record.tenant_id.to_string(),
-        (
-            vec![object_refs("task", task.id, Some(task.space_id))],
-            metadata,
-        ),
+        (vec![reference], metadata),
     );
     Ok(ErasedRecordField {
         people,
