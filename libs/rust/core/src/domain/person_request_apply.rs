@@ -33,7 +33,7 @@ use super::knowledge::{
     SpaceWriteLock, append_version, apply_changes, check_changes_length, clean_changes,
     ensure_path_available, latest, next_version, readable_entries, record_entry_version,
 };
-use super::knowledge_files::removes_only_published_files;
+use super::knowledge_files::{RemovedEntryFiles, removes_only_published_files};
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_input::{KnowledgeInputError, stored_derived_display_name};
@@ -1618,22 +1618,49 @@ async fn hold_after_click(
     Ok(wait)
 }
 
-pub(super) async fn apply_entry_files(
+pub(super) struct EntryFileEffects {
+    pub(super) published: bool,
+    removed: RemovedEntryFiles,
+}
+
+impl EntryFileEffects {
+    pub(super) fn record(self, write: &mut Write<'_>, tenant_id: &str) {
+        self.removed.record(write, tenant_id);
+        if self.published {
+            // The approval can still refuse; a refusal recorded on a key commits unmarked writes.
+            write.mark_mutated();
+        }
+    }
+}
+
+pub(super) async fn apply_entry_files_in(
+    tx: &DatabaseTransaction,
+    write: &Write<'_>,
+    caller: &Caller,
+    target: &proposal::Model,
+    entry: &entry::Model,
+) -> Result<EntryFileEffects, PersonRequestError> {
+    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
+    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
+    let removed = super::knowledge_files::remove_entry_files_in(tx, write, caller, entry, &removed)
+        .await
+        .map_err(KnowledgeError::from)?;
+    let published = super::knowledge_files::publish_entry_files_in(tx, entry, &attached)
+        .await
+        .map_err(KnowledgeError::from)?;
+    Ok(EntryFileEffects { published, removed })
+}
+
+async fn apply_entry_files(
     write: &mut Write<'_>,
     caller: &Caller,
     target: &proposal::Model,
     entry: &entry::Model,
 ) -> Result<bool, PersonRequestError> {
-    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
-    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
-    super::knowledge_files::remove_entry_files(write, caller, entry, &removed)
-        .await
-        .map_err(KnowledgeError::from)?;
-    Ok(
-        super::knowledge_files::publish_entry_files(write, entry, &attached)
-            .await
-            .map_err(KnowledgeError::from)?,
-    )
+    let effects = apply_entry_files_in(write.transaction(), write, caller, target, entry).await?;
+    let published = effects.published;
+    effects.record(write, &caller.tenant_id);
+    Ok(published)
 }
 
 async fn apply_target_and_effects(

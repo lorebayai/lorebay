@@ -18,9 +18,9 @@ use super::knowledge_proposals::{proposal_allowed, proposal_viewable};
 use super::knowledge_rebase::EntrySnapshot;
 use super::knowledge_rules::is_rule_change;
 use super::person_request_apply::{
-    AppliedEntry, apply_entry_files, apply_person_request, close_if_decided, entries_batches,
-    finish_applied_side_effects, lock_delete_proposal_pins, persist_approval, prepare_bound_target,
-    record_resolved_decision, reload_entry, reload_proposal,
+    AppliedEntry, EntryFileEffects, apply_entry_files_in, apply_person_request, close_if_decided,
+    entries_batches, finish_applied_side_effects, lock_delete_proposal_pins, persist_approval,
+    prepare_bound_target, record_resolved_decision, reload_entry, reload_proposal,
 };
 use super::person_request_list::proposal_outdated;
 use super::person_request_withdraw::withdrawn_error;
@@ -636,12 +636,18 @@ async fn apply_candidate_savepoint(
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
     let rules_limit = write.state().settings().core.texts.rules as u64;
     let savepoint = write.transaction().begin().await?;
-    let applied =
-        apply_person_request(&savepoint, caller, &target, entry, (&before, rules_limit)).await;
-    let applied_entry = match applied {
-        Ok(entry) => {
+    let applied = apply_candidate_in(
+        (&savepoint, write),
+        caller,
+        &target,
+        entry,
+        (&before, rules_limit),
+    )
+    .await;
+    let (file_effects, applied_entry) = match applied {
+        Ok(result) => {
             savepoint.commit().await?;
-            entry
+            result
         }
         Err(error) => {
             savepoint.rollback().await?;
@@ -652,7 +658,8 @@ async fn apply_candidate_savepoint(
             return Ok(());
         }
     };
-    let published = apply_entry_files(write, caller, &target, &applied_entry).await?;
+    let published = file_effects.published;
+    file_effects.record(write, &caller.tenant_id);
     finish_applied_side_effects(
         write,
         caller,
@@ -674,6 +681,19 @@ async fn apply_candidate_savepoint(
     state.outcomes.push((child_id, None));
     state.last_decision = Some(decision);
     Ok(())
+}
+
+async fn apply_candidate_in(
+    (tx, write): (&DatabaseTransaction, &Write<'_>),
+    caller: &Caller,
+    target: &proposal::Model,
+    entry: entry::Model,
+    (before, rules_limit): (&EntrySnapshot, u64),
+) -> Result<(EntryFileEffects, entry::Model), PersonRequestError> {
+    let file_effects = apply_entry_files_in(tx, write, caller, target, &entry).await?;
+    let applied_entry =
+        apply_person_request(tx, caller, target, entry, (before, rules_limit)).await?;
+    Ok((file_effects, applied_entry))
 }
 
 fn is_system_error(error: &PersonRequestError) -> bool {

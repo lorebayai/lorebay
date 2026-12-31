@@ -4,7 +4,9 @@ use std::time::SystemTime;
 
 use chrono::{DateTime, FixedOffset};
 use lorebay_http::ApiTime;
-use lorebay_storage::{Erasure, ErasureCause, PurgeClass, Scope, ScopeKind, StorageError};
+use lorebay_storage::{
+    Erasure, ErasureCause, ErasureRecord, PurgeClass, Scope, ScopeKind, StorageError,
+};
 use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
@@ -15,8 +17,8 @@ use uuid::Uuid;
 use super::agent_file_stores::{
     CompleteUploadError, ExtractFence, PreparedVersion, check_extract_fence, check_scopes,
     check_store_owner_pub, create_attachment_store, end_store, ended_store_error,
-    erase_person_file_version, file_parent, goal_store_answer, part_open,
-    publish_person_attachment, queue_version_bytes_for_deletion, received,
+    erase_person_file_version, erase_person_file_version_in, file_parent, goal_store_answer,
+    part_open, publish_person_attachment, queue_version_bytes_for_deletion, received,
     replay_file_version_removals,
 };
 use super::agent_files::{
@@ -53,7 +55,7 @@ use crate::{
     Entitlements, FileAdder, FileStreams, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
     KnowledgeError, KnowledgeInputError, KnowledgeProposalEntryFile, KnowledgeTarget,
     KnowledgeWriteOutcome, LibrarySettings, LibraryState, OperationHandle, PersonRequestContent,
-    SpaceRole, VersionedKnowledgeTarget, Write, WriteOperation,
+    Refs, SpaceRole, VersionedKnowledgeTarget, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder, utoipa::ToSchema)]
@@ -645,8 +647,37 @@ pub(super) async fn place_proposal_files(
     Ok(())
 }
 
+pub(super) struct RemovedEntryFiles {
+    removed: Vec<(Option<ErasureRecord>, Refs)>,
+}
+
+impl RemovedEntryFiles {
+    pub(super) fn record(self, write: &mut Write<'_>, tenant_id: &str) {
+        for (erasure, refs) in self.removed {
+            write.mark_mutated();
+            if let Some(record) = erasure {
+                write.record_erasure(record);
+            }
+            write.record(WriteOperation::RemoveFile, tenant_id, vec![refs]);
+        }
+    }
+}
+
 pub(super) async fn publish_entry_files(
     write: &mut Write<'_>,
+    entry: &entry::Model,
+    ids: &[Uuid],
+) -> Result<bool, AgentFileError> {
+    let published = publish_entry_files_in(write.transaction(), entry, ids).await?;
+    if published {
+        // The approval can still refuse; a refusal recorded on a key commits unmarked writes.
+        write.mark_mutated();
+    }
+    Ok(published)
+}
+
+pub(super) async fn publish_entry_files_in(
+    tx: &DatabaseTransaction,
     entry: &entry::Model,
     ids: &[Uuid],
 ) -> Result<bool, AgentFileError> {
@@ -654,7 +685,7 @@ pub(super) async fn publish_entry_files(
         return Ok(false);
     }
     let rows = AgentFileRepository::builder()
-        .connection(write.transaction())
+        .connection(tx)
         .build()
         .knowledge_files(entry.tenant_id, &[entry.id])
         .await?;
@@ -662,7 +693,7 @@ pub(super) async fn publish_entry_files(
         .iter()
         .filter_map(|row| row.knowledge_reserved_name.clone())
         .collect();
-    let versions = FileVisibility::load(write.transaction(), &rows).await?;
+    let versions = FileVisibility::load(tx, &rows).await?;
     let mut published = false;
     for row in rows.into_iter().filter(|row| {
         ids.contains(&row.id) && row.knowledge_name.is_none() && versions.visible(row)
@@ -676,10 +707,8 @@ pub(super) async fn publish_entry_files(
         model.knowledge_reserved_name = Set(Some(name.clone()));
         model.knowledge_name = Set(Some(name.clone()));
         model.file_name = Set(Some(name));
-        // The approval can still refuse; a refusal recorded on a key commits unmarked writes.
-        write.mark_mutated();
         AgentFileRepository::builder()
-            .connection(write.transaction())
+            .connection(tx)
             .build()
             .update(model)
             .await?;
@@ -694,12 +723,27 @@ pub(super) async fn remove_entry_files(
     entry: &entry::Model,
     ids: &[Uuid],
 ) -> Result<(), AgentFileError> {
+    remove_entry_files_in(write.transaction(), write, caller, entry, ids)
+        .await?
+        .record(write, &caller.tenant_id);
+    Ok(())
+}
+
+pub(super) async fn remove_entry_files_in(
+    tx: &DatabaseTransaction,
+    write: &Write<'_>,
+    caller: &Caller,
+    entry: &entry::Model,
+    ids: &[Uuid],
+) -> Result<RemovedEntryFiles, AgentFileError> {
     if ids.is_empty() {
-        return Ok(());
+        return Ok(RemovedEntryFiles {
+            removed: Vec::new(),
+        });
     }
     let person = require_stored_id(caller.person_id())?;
     let (rows, versions) = lock_attachments_for_removal(
-        write.transaction(),
+        tx,
         entry.tenant_id,
         ids,
         Condition::all()
@@ -707,6 +751,7 @@ pub(super) async fn remove_entry_files(
             .add(FileColumn::KnowledgeName.is_not_null()),
     )
     .await?;
+    let mut removed = Vec::new();
     for file in rows {
         let Some(version) = versions
             .version(file.id)
@@ -714,12 +759,12 @@ pub(super) async fn remove_entry_files(
         else {
             continue;
         };
-        erase_knowledge_file_version(write, version, person).await?;
+        let (_, _, record) = erase_person_file_version_in(tx, write, version, person).await?;
         let mut refs = agent_file_refs(&file);
         refs.version = version.version_number;
-        write.record(WriteOperation::RemoveFile, &caller.tenant_id, vec![refs]);
+        removed.push((record, refs));
     }
-    Ok(())
+    Ok(RemovedEntryFiles { removed })
 }
 
 pub(super) async fn end_proposal_files(

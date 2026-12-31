@@ -11,7 +11,7 @@ use crate::helpers::{
     web_page,
 };
 use crate::idempotency;
-use crate::knowledge::helpers::{by_key as knowledge_by_key, seed};
+use crate::knowledge::helpers::{by_key as knowledge_by_key, read as read_knowledge, seed};
 use crate::tasks::helpers::space_member;
 
 use super::helpers::{
@@ -993,6 +993,236 @@ async fn approve_all_reopens_declined_delete_under_due_not_me_hold() {
         "removed"
     );
     server.stop().await;
+}
+
+#[tokio::test]
+async fn approve_all_publishes_and_removes_entry_files_with_rollback_isolation() {
+    let users = [
+        ("alice", TEST_PASSWORD),
+        ("bob", TEST_PASSWORD),
+        ("carol", TEST_PASSWORD),
+    ];
+    let server = Server::configured_with_users(&users, |_| {}).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team").await;
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    assert_eq!(
+        request(
+            &server,
+            &owner,
+            Method::POST,
+            &format!("{}/members", namespace_space_path("team")),
+            json!({"person": "carol", "role": "viewer"}),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let (bob, carol) = (login(&server, "bob").await, login(&server, "carol").await);
+    let guide = seed(&server, &owner, "Guide").await;
+    seed(&server, &owner, "Taken").await;
+    let guide_key = guide["key"].as_str().unwrap();
+
+    // Attaching a file via batch approval records it on the entry version so it is readable.
+    let first = attach_by_contributor(&server, &bob, guide_key, 1, "first.txt").await;
+    approve_all_single(&server, &owner, &first["requests"][0]).await;
+    let after_first = read_knowledge(&server, &owner, &knowledge_by_key(guide_key)).await;
+    assert_eq!(after_first["files"].as_array().unwrap().len(), 1);
+    assert_eq!(after_first["files"][0]["name"], "first.txt");
+
+    let second = attach_by_contributor(&server, &bob, guide_key, 2, "second.txt").await;
+    let second_id = second["file"]["id"].as_str().unwrap();
+    let second_key = second["file"]["key"].as_str().unwrap();
+    approve_all_single(&server, &owner, &second["requests"][0]).await;
+
+    assert_batch_file_removal_and_snapshot(&server, (&owner, &bob), guide_key, second_id).await;
+    assert_refused_attach_rollback(&server, (&owner, &bob, &carol), guide_key).await;
+    assert_refused_remove_rollback(
+        &server,
+        (&owner, &bob, &carol),
+        guide_key,
+        (second_id, second_key),
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn assert_batch_file_removal_and_snapshot(
+    server: &Server,
+    (owner, bob): (&Value, &Value),
+    guide_key: &str,
+    kept_file_id: &str,
+) {
+    let remove_req = body(
+        request(
+            server,
+            bob,
+            Method::PATCH,
+            &knowledge_by_key(guide_key),
+            json!({"version": 3, "files": [kept_file_id]}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    approve_all_single(server, owner, &remove_req).await;
+    let after_remove = read_knowledge(server, owner, &knowledge_by_key(guide_key)).await;
+    assert_eq!(after_remove["files"].as_array().unwrap().len(), 1);
+    assert_eq!(after_remove["files"][0]["id"], kept_file_id);
+
+    let check_req = body(
+        request(
+            server,
+            bob,
+            Method::PATCH,
+            &knowledge_by_key(guide_key),
+            json!({"version": 4, "summary": "Verify snapshot"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let listed = list_page(
+        server,
+        owner,
+        &format!("{}/proposals", knowledge_path()),
+        &[],
+    )
+    .await;
+    let check_files = listed["items"][0]["proposals"][0]["change"]["entry"]["files"]
+        .as_array()
+        .unwrap();
+    assert_eq!(check_files.len(), 1);
+    assert_eq!(check_files[0]["id"], kept_file_id);
+    super::reject(server, owner, check_req["key"].as_str().unwrap()).await;
+}
+
+async fn approve_all_single(server: &Server, owner: &Value, req: &Value) {
+    read(server, owner, req["key"].as_str().unwrap()).await;
+    let response = request(
+        server,
+        owner,
+        Method::POST,
+        &approve_proposal_path(req["proposals"][0]["id"].as_str().unwrap()),
+        json!({"all": true}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let approved = response.json::<Value>().await.unwrap();
+    assert_eq!(approved["outcome"], "done");
+}
+
+async fn attach_by_contributor(
+    server: &Server,
+    contributor: &Value,
+    entry_key: &str,
+    version: i64,
+    name: &str,
+) -> Value {
+    let response = request(
+        server,
+        contributor,
+        Method::POST,
+        &format!("{}/attach", knowledge_by_key(entry_key)),
+        json!({"version": version, "name": name, "encoding": "utf-8", "content": name}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    response.json::<Value>().await.unwrap()
+}
+
+async fn revise_and_refuse_taken_path(server: &Server, owner: &Value, bob: &Value, req: &Value) {
+    let req_id = req["id"].as_str().unwrap();
+    let req_key = req["key"].as_str().unwrap();
+    let prop_id = req["proposals"][0]["id"].as_str().unwrap();
+    body(
+        request(
+            server,
+            bob,
+            Method::POST,
+            &format!(
+                "{}/requests/{req_id}/revisions",
+                namespace_space_path("team")
+            ),
+            json!({"proposal_id": prop_id, "path": "Taken"}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    read(server, owner, req_key).await;
+    assert_problem(
+        request(
+            server,
+            owner,
+            Method::POST,
+            &approve_proposal_path(prop_id),
+            json!({"all": true}),
+        )
+        .await,
+        StatusCode::CONFLICT,
+        "knowledge.path_taken",
+    )
+    .await;
+}
+
+async fn assert_refused_attach_rollback(
+    server: &Server,
+    (owner, bob, carol): (&Value, &Value, &Value),
+    guide_key: &str,
+) {
+    let waiting = attach_by_contributor(server, bob, guide_key, 4, "waiting.txt").await;
+    let waiting_req = &waiting["requests"][0];
+    let waiting_file_key = waiting["file"]["key"].as_str().unwrap();
+    revise_and_refuse_taken_path(server, owner, bob, waiting_req).await;
+    assert_problem(
+        request(
+            server,
+            carol,
+            Method::GET,
+            &format!("{}/files/{waiting_file_key}", namespace_space_path("team")),
+            Value::Null,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "not_found.generic",
+    )
+    .await;
+    super::reject(server, owner, waiting_req["key"].as_str().unwrap()).await;
+}
+
+async fn assert_refused_remove_rollback(
+    server: &Server,
+    (owner, bob, carol): (&Value, &Value, &Value),
+    guide_key: &str,
+    (second_file_id, second_file_key): (&str, &str),
+) {
+    let failing_remove = body(
+        request(
+            server,
+            bob,
+            Method::PATCH,
+            &knowledge_by_key(guide_key),
+            json!({"version": 4, "files": []}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    revise_and_refuse_taken_path(server, owner, bob, &failing_remove).await;
+    let still_present = read_knowledge(server, owner, &knowledge_by_key(guide_key)).await;
+    assert_eq!(still_present["files"].as_array().unwrap().len(), 1);
+    assert_eq!(still_present["files"][0]["id"], second_file_id);
+    let file_res = request(
+        server,
+        carol,
+        Method::GET,
+        &format!("{}/files/{second_file_key}", namespace_space_path("team")),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(file_res.status(), StatusCode::OK);
+    super::reject(server, owner, failing_remove["key"].as_str().unwrap()).await;
 }
 
 async fn decline_by_agent(server: &Server, agent: &Value, proposal: &Value, quote: &str) {
