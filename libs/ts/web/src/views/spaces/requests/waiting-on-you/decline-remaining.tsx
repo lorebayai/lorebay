@@ -111,6 +111,7 @@ export function DeclineRemaining({
       "and",
     );
   const waiting: string[] = [];
+  const revisedWaiting: string[] = [];
   const approved: string[] = [];
   let declined = 0;
   attempt?.asked.forEach((asked, index) => {
@@ -126,10 +127,12 @@ export function DeclineRemaining({
     } else if (state === "approved") {
       approved.push(title);
     } else if (state === "open") {
-      waiting.push(title);
+      (sameRevision ? waiting : revisedWaiting).push(title);
     }
   });
-  const stopped = !sending && (waiting.length > 0 || approved.length > 0) && (
+  const otherOutcomes =
+    waiting.length + revisedWaiting.length + approved.length;
+  const stopped = !sending && otherOutcomes > 0 && (
     <Notice role="status" tone="warning" className={css.declinedCount}>
       {[
         declined > 0 &&
@@ -139,6 +142,10 @@ export function DeclineRemaining({
         approved.length > 0 &&
           t("web.requests.knowledgeReview.alreadyApproved", {
             titles: titles(approved),
+          }),
+        revisedWaiting.length > 0 &&
+          t("web.requests.knowledgeReview.declineRevisedWaiting", {
+            titles: titles(revisedWaiting),
           }),
         waiting.length > 0 &&
           t("web.requests.knowledgeReview.declineWaiting", {
