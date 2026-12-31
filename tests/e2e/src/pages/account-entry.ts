@@ -97,7 +97,7 @@ export class SetupLinkPage {
       }),
     ).toBeVisible();
     await expect(
-      this.page.getByRole("link", { name: "Sign in", exact: true }),
+      this.page.getByRole("link", { name: "Go to sign in", exact: true }),
     ).toBeVisible();
   }
 }

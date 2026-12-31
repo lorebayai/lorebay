@@ -776,7 +776,7 @@ function RegistryScope({
                 />
               }
             />
-            <MenuContent>
+            <MenuContent align="end">
               {phone && (
                 <MenuItem
                   onSelect={() => {

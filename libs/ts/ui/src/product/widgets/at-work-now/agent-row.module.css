@@ -464,6 +464,7 @@ button.quietRow {
 }
 
 .quietRow[data-phone] {
+  container: quiet-agent-row / inline-size;
   min-block-size: var(--agent-row-quiet-phone-height);
   padding-inline: 0;
   gap: var(--space-sm);
@@ -481,6 +482,7 @@ button.quietRow {
 .quietName {
   flex: 0 1 auto;
   min-inline-size: 0;
+  max-inline-size: 100%;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -489,7 +491,6 @@ button.quietRow {
 
 .quietName:has(+ .quietSponsor) {
   flex-shrink: 0;
-  max-inline-size: 50%;
 }
 
 .quietLine,
@@ -540,10 +541,29 @@ button.quietRow {
   white-space: nowrap;
 }
 
+.quietRow[data-phone] .quietSponsor {
+  max-inline-size: max(0px, calc(100% - 7em));
+}
+
+@container quiet-agent-row (width < 22rem) {
+  .quietSponsor {
+    display: none;
+  }
+}
+
 .quietStatus [data-tone] > span {
   min-inline-size: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.quietRow[data-phone] .quietStatus {
+  max-inline-size: clamp(40%, calc(100% - 6em), 55%);
+}
+
+.quietRow[data-phone] .quietStatus [data-tone] > span {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .quietStatusWithNote {

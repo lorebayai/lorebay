@@ -66,8 +66,8 @@ OKs have a closed line under the list.
 ## Full registry on a phone
 
 The registry keeps recent disconnections on one line with their dates
-visible. When text needs more room, the agent panel gives the full name
-and sponsor.
+visible. At enlarged text, a status can wrap to keep the agent name
+readable. The agent panel gives the full name and sponsor.
 
 ## No agents yet
 

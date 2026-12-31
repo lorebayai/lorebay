@@ -955,6 +955,17 @@
   padding-block-start: 0;
 }
 
+@container (width <= 520px) {
+  .page[data-bare][data-pin-phone-actions] .center {
+    align-items: stretch;
+  }
+
+  .page[data-bare][data-full-screen][data-pin-phone-actions]
+    .layout:has(> .brand):not(:has(> .bottom)) {
+    grid-template-rows: auto 1fr;
+  }
+}
+
 .page[data-bare] .actions > :where(a, button, [data-slot="button"]) {
   min-block-size: var(--space-2xl);
 }
