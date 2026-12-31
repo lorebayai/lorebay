@@ -399,6 +399,7 @@ const demoProposals = [
         context: crewBody.split("\n\n")[0],
         placement: "Pricing › Crew plan limits › Users per crew",
         effects: ["The pricing FAQ will show 25 users."],
+        breaks: [{ entry: "Press contacts", links: 1 }],
       },
       {
         id: "r34-phone",
@@ -1635,7 +1636,6 @@ const mixed: ReviewProposal = {
 
 export const reviewOptions = {
   review: "Review · by batch",
-  "review-folder": "Review · by folder",
   focused: "R-34 · 1 of 3 viewed",
   "review-unread": "R-34 · 0 of 3 viewed",
   "review-ready": "R-34 · 3 of 3 viewed",
@@ -1849,8 +1849,7 @@ export function reviewFixture(state: string) {
     example?.id ??
     (state === "review-end" ||
     state === "focused" ||
-    (state.startsWith("review-") &&
-      !["review-folder", "review-empty"].includes(state))
+    (state.startsWith("review-") && state !== "review-empty")
       ? "R-34"
       : undefined);
   const seen =

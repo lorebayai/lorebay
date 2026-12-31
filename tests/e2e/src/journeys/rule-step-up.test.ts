@@ -240,7 +240,7 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
       await session.page.goto(new URL(proposed.short_link ?? "", web).href);
       await expect(
         session.page.getByText("Rule changes can't be approved here yet."),
-      ).toHaveCount(2);
+      ).toHaveCount(1);
       return;
     }
     const page = session.page;
