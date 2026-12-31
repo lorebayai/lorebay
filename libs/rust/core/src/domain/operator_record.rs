@@ -98,18 +98,20 @@ async fn resolve_link(db: &impl ConnectionTrait, target: &str) -> Result<Uuid> {
     };
     ensure!(valid_link_token(token), "record not found");
     let (actual, public) = match find_link(db, token).await?.context("record not found")? {
-        FoundLink::Task { id, .. } => ("t", id),
+        FoundLink::Task { id, .. } => ("t", Some(id)),
         FoundLink::Suggestion {
             task_id: Some(id), ..
-        } => ("n", id),
-        FoundLink::Suggestion { task_id: None, .. } => bail!("record not yet erasable"),
-        FoundLink::Goal { .. } | FoundLink::Request { .. } => bail!("record not yet erasable"),
+        } => ("n", Some(id)),
+        FoundLink::Suggestion { task_id: None, .. } => ("n", None),
+        FoundLink::Goal { .. } => ("g", None),
+        FoundLink::Request { .. } => ("r", None),
         _ => bail!("this kind of record cannot be erased here"),
     };
     ensure!(
         letter.is_none_or(|letter| letter == actual),
         "short-link kind does not match"
     );
+    let public = public.context("record not yet erasable")?;
     let random = decode_task_id(&public).context("record not found")?;
     Ok(task::Entity::find()
         .filter(task::Column::RandomId.eq(random))
