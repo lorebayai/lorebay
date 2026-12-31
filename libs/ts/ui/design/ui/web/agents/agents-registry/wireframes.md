@@ -63,6 +63,12 @@ separate group after live agents with the day on each row. When only
 disconnected agents match, that group can stand alone. Past requests and
 OKs have a closed line under the list.
 
+## Full registry on a phone
+
+The registry keeps recent disconnections on one line with their dates
+visible. When text needs more room, the agent panel gives the full name
+and sponsor.
+
 ## No agents yet
 
 The switch stays available when no agent has joined. The page shows the

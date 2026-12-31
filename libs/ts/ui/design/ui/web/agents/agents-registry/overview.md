@@ -14,6 +14,7 @@ States in the [wireframes](wireframes.md).
 - [Agents registry narrowed on a phone](wireframes.md#agents-registry-narrowed-on-a-phone)
 - [Agent panel open](wireframes.md#agent-panel-open)
 - [Full registry](wireframes.md#full-registry)
+- [Full registry on a phone](wireframes.md#full-registry-on-a-phone)
 - [No agents yet](wireframes.md#no-agents-yet)
 - [No agents yet on a phone](wireframes.md#no-agents-yet-on-a-phone)
 - [One agent](wireframes.md#one-agent)

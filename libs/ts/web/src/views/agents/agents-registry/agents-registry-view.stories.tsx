@@ -491,6 +491,7 @@ export const FullRegistry: Story = {
 };
 
 export const FullRegistryOnAPhone: Story = {
+  name: "Full registry on a phone",
   args: { ...FullRegistry.args, phone: true },
   globals: RegistryOnAPhone.globals,
   play: async ({ canvas, canvasElement, userEvent }) => {
@@ -511,9 +512,9 @@ export const FullRegistryOnAPhone: Story = {
     const group = heading.closest("section");
     if (!group) throw new Error("Disconnected agents have no section.");
     const list = within(group).getByRole("list");
-    await waitFor(() => {
-      expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
-      expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(
+    await waitFor(async () => {
+      await expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+      await expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(
         canvasElement.ownerDocument.documentElement.clientWidth,
       );
     });

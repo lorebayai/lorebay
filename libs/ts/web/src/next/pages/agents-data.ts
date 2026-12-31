@@ -682,7 +682,7 @@ export function registryPageChoices({
       .map((state) => ({
         value: state,
         label: t("web.agents.registry.statusLabel", { status: state }),
-        count: counts?.status[state],
+        count: counts?.status[state] || undefined,
       })),
     connection: Object.keys(registryConnectionLabels).map((value) => ({
       value,
@@ -727,8 +727,8 @@ export function agentsQuery(
 ): AgentsQuery {
   const spaceLookup = new Map<string, string>();
   for (const space of memberSpaces) {
-    spaceLookup.set(space.slug, space.id);
-    spaceLookup.set(space.id, space.id);
+    spaceLookup.set(space.slug, space.slug);
+    spaceLookup.set(space.id, space.slug);
   }
   const status = unique(
     words(search.status).flatMap((value) => {
