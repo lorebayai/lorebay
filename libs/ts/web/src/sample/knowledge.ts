@@ -1079,6 +1079,10 @@ const general: Folder = {
   entries: [guide],
   folders: [],
 };
+const unreadFolder: Folder = {
+  ...general,
+  entries: [{ ...guide, dailyReads: [], readsInTasks: 0 }],
+};
 const emptyFolder: Folder = {
   id: "archives",
   name: "Archives",
@@ -1171,6 +1175,8 @@ const locations: Record<string, Location> = {
     entryId: "invoice-fields",
   },
   "empty-folder": { path: ["archives"] },
+  "unread-folder": { path: ["general"] },
+  "activity-hidden": { path: ["general"] },
   paging: { path: ["brand"] },
   "paging-long": { path: ["brand"], entryId: "brand-081" },
   rules: { path: [syntheticRulesFolderId] },
@@ -1268,6 +1274,9 @@ export function knowledgeSample(state: string) {
           : folder,
     ),
     ...(state === "general" ? [general] : []),
+    ...(state === "unread-folder" || state === "activity-hidden"
+      ? [unreadFolder]
+      : []),
     ...(state === "empty-folder" ? [emptyFolder] : []),
     ...(isWorst ? deepStress : []),
   ];
