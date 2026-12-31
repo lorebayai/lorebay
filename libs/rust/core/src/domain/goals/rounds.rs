@@ -21,6 +21,7 @@ use crate::domain::id::primary_key;
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::space_access::AuthorizedSpace;
 use crate::domain::stored::require_stored_id;
+use crate::domain::suggestions::next_unread_back_suggestion;
 use crate::domain::suggestions::read_back_goal_suggestions;
 use crate::domain::task_input::validate_one_line;
 use crate::domain::task_links::tasks_by_reference;
@@ -117,11 +118,14 @@ pub async fn add_round(
     .await?;
     record_round_event(write, caller, &row, &round, (&findings, &used_results));
     let at = (write.transaction(), write.state());
+    let next =
+        next_unread_back_suggestion(write.state(), write.transaction(), caller, &updated).await?;
     let rendered = recorded_many(at, caller, updated, &space, findings).await?;
     Ok(RecordedRound {
         id: round.id,
         number: round.number,
         findings: rendered,
+        next,
     })
 }
 
@@ -201,11 +205,13 @@ pub async fn read_round(
                     .build()
                     .for_round(round.id)
                     .await?;
+                let next = next_unread_back_suggestion(state, tx, caller, &row).await?;
                 let rendered = recorded_many((tx, state), caller, row, &space, findings).await?;
                 Ok(RecordedRound {
                     id: round.id,
                     number: round.number,
                     findings: rendered,
+                    next,
                 })
             },
         )

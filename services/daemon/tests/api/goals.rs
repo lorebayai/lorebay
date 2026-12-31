@@ -640,8 +640,35 @@ async fn goal_suggestions_round_read_backs_and_plan_addresses_parity() {
     assert!(words.contains(&goal_id), "{words}");
     assert!(words.contains(s2_id), "{words}");
 
+    assert_goal_next_reminder(&server, &agent, &goal_id).await;
     assert_daemon_goal_suggestion_cycle(&server, &person, &agent, &goal_id, (s1_id, s2_id)).await;
     server.stop().await;
+}
+
+async fn assert_goal_next_reminder(server: &Server, agent: &Value, goal_id: &str) {
+    let read = call(server, agent, "get_goal", json!({"goal_id": goal_id})).await;
+    let check = &read["terms"]["checks"][0]["id"];
+    let round = call(
+        server,
+        agent,
+        "add_round",
+        json!({"goal_id": goal_id, "headline": "Check suggestions", "findings": [{"check_id": check, "verdict": "fail", "evidence": "https://ci.example.com/checks/1"}]}),
+    )
+    .await;
+    assert_eq!(round["outcome"], "done");
+    let next = round["next"].as_str().unwrap_or_default();
+    assert!(
+        next.starts_with("S-1 from ") && next.ends_with(" is picked up and not yet read back."),
+        "{round}"
+    );
+    assert_eq!(round["findings"].as_array().unwrap().len(), 1);
+    assert!(
+        round["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding.get("next").is_none())
+    );
 }
 
 async fn seed_daemon_goal_for_suggestions(
@@ -703,6 +730,18 @@ async fn seed_daemon_goal_for_suggestions(
     goal_id
 }
 
+async fn assert_goal_read_back_clears_next(server: &Server, agent: &Value, goal_id: &str) {
+    let round = call(
+        server,
+        agent,
+        "add_round",
+        json!({"goal_id": goal_id, "headline": "Suggestions read back"}),
+    )
+    .await;
+    assert_eq!(round["outcome"], "done");
+    assert!(round.get("next").is_none(), "{round}");
+}
+
 async fn assert_daemon_goal_suggestion_cycle(
     server: &Server,
     person: &Value,
@@ -732,6 +771,7 @@ async fn assert_daemon_goal_suggestion_cycle(
     )
     .await;
     assert_eq!(read_back_http.status(), StatusCode::OK);
+    assert_goal_read_back_clears_next(server, agent, goal_id).await;
 
     let corrected_http = request(
         server,

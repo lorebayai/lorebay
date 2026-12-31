@@ -273,7 +273,7 @@ async fn erase_matched_proposals(
             by,
             at.fixed_offset(),
         )
-        .apply(write.transaction())
+        .apply(write.transaction(), write.entitlements())
         .await?;
     }
     Ok(proposals)

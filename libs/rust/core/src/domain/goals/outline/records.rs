@@ -52,7 +52,7 @@ impl Checks {
             (tx, c.state, Some(c.caller)),
             read.goal,
             &read.space.space.name,
-            (&worded, read.goal.terms_version),
+            (&worded, read.goal.terms_version, Vec::new()),
             &records.findings,
         )
         .await?;

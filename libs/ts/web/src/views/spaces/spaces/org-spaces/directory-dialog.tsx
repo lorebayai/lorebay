@@ -16,6 +16,8 @@ export function DirectoryDialog({
   lifecycle,
   phone,
   full,
+  size = "read",
+  hidePhoneClose = false,
   onClose,
   title,
   children,
@@ -26,6 +28,8 @@ export function DirectoryDialog({
   lifecycle?: OverlayLifecycle;
   phone: boolean;
   full?: boolean;
+  size?: "question" | "read";
+  hidePhoneClose?: boolean;
   onClose: () => void;
   title: ReactNode;
   children: ReactNode;
@@ -46,13 +50,14 @@ export function DirectoryDialog({
       <DialogContent
         inert={lifecycle?.open === false}
         className={css.dialog}
+        data-size={size}
         data-full={full || undefined}
         data-mobile={phone || undefined}
         finalFocus={origin && (() => origin.current)}
       >
         <div className={css.head}>
           <DialogTitle className={css.title}>{title}</DialogTitle>
-          <DialogClose className={css.close} />
+          {!(phone && hidePhoneClose) && <DialogClose className={css.close} />}
         </div>
         <div className={css.body}>{children}</div>
         {footer && (

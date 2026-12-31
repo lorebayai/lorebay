@@ -1354,6 +1354,71 @@ pub(super) async fn next_unanswered_suggestion(
     ))
 }
 
+pub(super) async fn next_unread_back_suggestion(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    goal: &space_goal::Model,
+) -> Result<Option<String>, GoalError> {
+    if !state.settings().released.contains(SUGGESTIONS_SURFACE)
+        || caller.agent_id().is_none()
+        || goal.state != "active"
+    {
+        return Ok(None);
+    }
+    let pursuit = GoalPursuitRepository::builder()
+        .connection(tx)
+        .build()
+        .latest_for(&[goal.id])
+        .await?
+        .pop();
+    let Some(pursuit) =
+        pursuit.filter(|row| row.ended_at.is_none() && Some(row.agent_id) == caller.agent_id())
+    else {
+        return Ok(None);
+    };
+    let Some(row) = MemberSuggestionRepository::builder()
+        .connection(tx)
+        .build()
+        .oldest_unread_back_for_pursuit((goal.tenant_id, goal.space_id, goal.id), pursuit.id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    if is_shared_channel(state, tx, caller)
+        .await
+        .map_err(anyhow::Error::from)?
+    {
+        let address = shared_suggestion_address(
+            (state, tx),
+            caller,
+            (
+                goal.space_id,
+                "goals",
+                &format_key(KeyKind::Goal, goal.number),
+            ),
+        )
+        .await
+        .map_err(anyhow::Error::from)?;
+        return Ok(Some(generic_suggestion_notice(&address, true)));
+    }
+    let author_id = row.author_person_id.to_string();
+    let names = people_names(tx, &caller.tenant_id, from_ref(&author_id)).await?;
+    let author = names
+        .get(&author_id)
+        .cloned()
+        .ok_or_else(|| DbErr::Type("Missing suggestion author".into()))?;
+    Ok(Some(
+        message!(
+            messages,
+            "core-suggestion-next-step-read-back",
+            suggestion = Value::Text(format_key(KeyKind::Suggestion, row.number)),
+            author = Value::Text(author)
+        )
+        .english(),
+    ))
+}
+
 pub(super) async fn is_shared_channel(
     state: &LibraryState,
     tx: &DatabaseTransaction,

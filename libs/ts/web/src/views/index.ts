@@ -205,7 +205,6 @@ export {
   FeedView,
   type FeedDay,
   type FeedItem,
-  type FeedRecord,
   type FeedViewProps,
 } from "./catch-up/catch-up/feed/feed-view";
 export { FeedArrivalContext } from "./catch-up/catch-up/feed/feed-arrivals";
@@ -313,7 +312,7 @@ export type {
   HomeState,
   HomeWidgetStatus,
 } from "./home/home-page/model";
-export type { LayoutItem } from "./home/home-page/edit";
+export type { LayoutItem } from "./home/home-page/layout";
 export type { Preferences as HomePreferences } from "./home/home-page/widget-options";
 export type { HomeSecondaryData } from "./home/home-page/secondary";
 export type { HomeKnowledgeReview } from "./home/home-page/knowledge-focus";

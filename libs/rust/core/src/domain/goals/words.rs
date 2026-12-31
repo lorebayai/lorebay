@@ -305,26 +305,39 @@ fn target(row: &term_check::Model) -> Result<Option<GoalTarget>, GoalError> {
     }
 }
 
+pub(super) fn gate_people(row: &terms::Model) -> Result<Vec<Uuid>, GoalError> {
+    row.gates
+        .as_array()
+        .ok_or_else(|| anyhow::anyhow!("Invalid goal gates"))?
+        .iter()
+        .map(|gate| {
+            serde_json::from_value(gate["person_id"].clone())
+                .map_err(|error| anyhow::Error::from(error).into())
+        })
+        .collect()
+}
+
 pub(super) fn terms(
     row: &terms::Model,
     checks: Vec<GoalCheck>,
     names: &Names,
+    board: &Board,
 ) -> Result<GoalTerms, GoalError> {
     let gates = row
         .gates
         .as_array()
         .ok_or_else(|| anyhow::anyhow!("Invalid goal gates"))?
         .iter()
-        .map(|gate| {
+        .zip(gate_people(row)?)
+        .map(|(gate, person_id)| {
             let id = serde_json::from_value(gate["id"].clone()).map_err(anyhow::Error::from)?;
-            let person_id =
-                serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
             Ok(GoalGate {
                 approvals: Vec::new(),
                 approvals_more: 0,
                 id,
                 wording: text(&gate["wording"], names)?,
                 person: person(names, person_id)?,
+                in_place: board.in_place(person_id, names)?,
             })
         })
         .collect::<Result<_, GoalError>>()?;

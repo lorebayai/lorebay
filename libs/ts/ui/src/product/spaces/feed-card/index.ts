@@ -7,7 +7,6 @@ export {
 } from "./feed-card";
 export {
   FeedEntry,
-  FeedEntryDetails,
-  type FeedEntryContent,
   type FeedEntryProps,
+  type FeedEntryResult,
 } from "./feed-entry";

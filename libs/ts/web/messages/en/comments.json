@@ -6,6 +6,7 @@
   "panel": {
     "title": "Comments",
     "close": "Close comments",
+    "sheetHandle": "Comments sheet handle",
     "loading": "Loading comments",
     "empty": "{layout, select, entry {Space members can start a conversation about this entry.} result {Space members can start a conversation about this result.} file {Space members can start a conversation about this file.} other {Space members can start a conversation about this proposal.}}",
     "loadFailed": "Couldn’t load comments.",

@@ -1,7 +1,81 @@
 use super::*;
 use crate::helpers::{DEVICE_A, create_password_session_for, create_password_session_ok};
 
-use crate::requests::person_requests::web_post_with;
+use crate::requests::person_requests::helpers::body;
+use crate::requests::person_requests::{create_session_with_link, link_token, web_post_with};
+
+#[tokio::test]
+async fn owner_confirms_claimed_passes_with_a_goal_step_up() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    claim_pass(&server, &person, &agent).await;
+    let second: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":second["id"]}),
+    )
+    .await;
+    call(&server, &agent, "add_finding", json!({"goal_id":second["id"],"check_id":second["terms"]["checks"][0]["id"],"verdict":"pass","evidence":"https://ci.example.com/runs/2"})).await;
+    let web = create_password_session_ok(&server, DEVICE_A).await;
+    let headers = ("127.0.0.1", None, Some("step-up"));
+    let path = format!("{GOALS}/G-1/confirm");
+    let response = web_post_with(&server, &web, &path, headers, json!({})).await;
+    let preview = assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
+    let input =
+        json!({"revision":preview["preview"][0]["revision"], "passes":["C-1"], "confirm":true});
+    for goal in [None, Some("G-2"), Some("G-1")] {
+        if let Some(goal) = goal {
+            record_goal_step_up(&server, &web, goal).await;
+        }
+        let response = web_post_with(&server, &web, &path, headers, input.clone()).await;
+        let status = response.status();
+        let answer: Value = response.json().await.unwrap();
+        if goal == Some("G-1") {
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            assert_eq!(answer["state"], "achieved");
+        } else {
+            assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
+            assert_eq!(answer["outcome"], "waiting");
+            assert!(answer.get("request_id").is_none());
+            assert!(answer["short_link"].as_str().unwrap().contains("/g/"));
+        }
+    }
+    let read = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    assert!(
+        read["terms"]["checks"][0]
+            .to_string()
+            .contains("checked this"),
+        "{read}"
+    );
+    server.stop().await;
+}
+
+async fn record_goal_step_up(server: &Server, web: &Value, goal: &str) {
+    let proof = body(
+        web_post_with(
+            server,
+            web,
+            "/v1/namespaces/team/step-ups",
+            ("127.0.0.1", None, None),
+            json!({"goal":goal,"space":"team","decision":"confirm","password":TEST_PASSWORD}),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert!(proof.get("request").is_none());
+    assert!(proof["goal"].is_string());
+}
 
 #[tokio::test]
 async fn agents_cannot_decide_without_achievement_requests() {
@@ -83,5 +157,42 @@ async fn goal_step_up_refuses_another_owner_or_independent_pass() {
     )
     .await;
     assert_problem(response, StatusCode::NOT_FOUND, "not_found.generic").await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_link_sign_in_steps_up_once_without_a_request() {
+    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    claim_pass(&server, &person, &agent).await;
+    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
+    let web = create_session_with_link(&server, Some(link_token(&goal["short_link"]))).await;
+    let key = Uuid::now_v7().to_string();
+    let input = json!({"space":"team","goal":"G-1","decision":"confirm"});
+    let path = "/v1/namespaces/team/step-ups";
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let proof = body(
+            web_post_with(
+                &server,
+                &web,
+                path,
+                ("127.0.0.1", Some(&key), None),
+                input.clone(),
+            )
+            .await,
+            StatusCode::CREATED,
+        )
+        .await;
+        assert_eq!(proof["goal"], goal["id"]);
+        ids.push(proof["id"].clone());
+    }
+    assert_eq!(ids[0], ids[1]);
+    let response = web_post_with(&server, &web, path, ("127.0.0.1", None, None), input).await;
+    assert_problem(
+        response,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "validation.failed",
+    )
+    .await;
     server.stop().await;
 }

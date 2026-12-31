@@ -53,7 +53,8 @@ test("web/catch-up/catch-up: Read every Feed card once after a refused read", as
   const web = org.web ?? discovery.bases.web;
   await feed.goto(`${web}/${org.slug}/${space.slug}/feed`);
   await arrives(feed, "Read before");
-  await feed.getByRole("button", { name: "Mark all seen" }).click();
+  await feed.getByRole("button", { name: "Display", exact: true }).click();
+  await feed.getByRole("menuitem", { name: "Mark all seen" }).click();
   await expect(card("Read before")).toBeHidden();
   await start("Still unread");
   await feed.reload();
@@ -66,8 +67,8 @@ test("web/catch-up/catch-up: Read every Feed card once after a refused read", as
 
   // A card read here stays on the page, and no later refresh would bring it back.
   const read = feed.getByRole("article", { name: /^Still unread/u });
-  await read.getByRole("button", { name: /^Still unread/u }).click();
-  await feed.getByRole("button", { name: "Close change" }).click();
+  await read.getByRole("button", { name: /^More for /u }).click();
+  await feed.getByRole("menuitem", { name: "Mark this card seen" }).click();
   await expect(read.getByRole("img", { name: "New change" })).toBeHidden();
 
   const states = /mode=card_states/u;
@@ -84,4 +85,8 @@ test("web/catch-up/catch-up: Read every Feed card once after a refused read", as
   await feed.getByRole("button", { name: /new · Show$/u }).click();
   for (const title of ["Read before", "Still unread", "Just arrived"])
     await expect(card(title)).toHaveCount(1);
+  await feed.getByRole("link", { name: "Just arrived" }).click();
+  await expect(
+    feed.getByRole("heading", { name: "Just arrived" }),
+  ).toBeVisible();
 });

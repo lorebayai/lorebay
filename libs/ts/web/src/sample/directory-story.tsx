@@ -700,6 +700,7 @@ export function DirectoryStory({
           namespace={
             matchRoute(createNamespace)?.params.namespace ?? world.org.slug
           }
+          viewerId={world.me.person}
           navigation={{
             namespace:
               matchRoute(createNamespace)?.params.namespace ?? world.org.slug,
