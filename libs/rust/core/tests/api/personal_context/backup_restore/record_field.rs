@@ -320,16 +320,24 @@ async fn scenario_checkpoint_snapshot_draft(store: &StoreFixture) {
             .starts_with("Erased by the server's operator")
     );
     assert_eq!(snaps.replay(&post_checkpoint).await, 2);
-    let post_read = read_task_by_id(&restored_post, &f.person, task.task_id.expose(), None)
+    assert_post_checkpoint_replay(&restored_post, f, &task).await;
+}
+
+async fn assert_post_checkpoint_replay(
+    restored_post: &LibraryState,
+    f: &Fixture,
+    task: &CreatedTask,
+) {
+    let post_read = read_task_by_id(restored_post, &f.person, task.task_id.expose(), None)
         .await
         .unwrap();
     let post_result = post_read.task.result.unwrap();
     assert_eq!(post_result.headline.as_deref(), Some("Clean live headline"));
     assert_eq!(post_result.decisions[0].choice, "Clean live choice");
     let history = read_task_history(
-        &restored_post,
+        restored_post,
         &f.person,
-        target(&task),
+        target(task),
         HistoryPageInput::builder().build(),
     )
     .await
