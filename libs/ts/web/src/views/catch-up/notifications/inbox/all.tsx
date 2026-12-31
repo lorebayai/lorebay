@@ -506,7 +506,10 @@ export function ActivityRow({
         : time.label
       : undefined,
   ].filter(Boolean) as string[];
-  const extraNote = !item.title && item.note ? item.note.split(" · ") : [];
+  const extraNote =
+    !item.title && item.note && (item.kind === "Space" || item.kind === "Org")
+      ? item.note.split(" · ")
+      : [];
   const phoneContext = held
     ? [t("web.catchUp.inbox.openToUndo")]
     : [
@@ -928,6 +931,12 @@ export function ActivityDetail({
             t("web.catchUp.inbox.deliveredResult", {
               actor: `\u2068${item.actor}\u2069`,
             })
+          ) : item.text &&
+            !item.text.includes("\n") &&
+            item.note &&
+            !item.title &&
+            (item.kind === "Space" || item.kind === "Org") ? (
+            `${item.text}\n${item.note}`
           ) : (
             <Sentence item={item} />
           )}

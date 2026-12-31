@@ -199,7 +199,10 @@ export function listUpdateActivity(update: InboxUpdate, now: number): Activity {
     : undefined;
   const account = update.account && !update.org && !update.space;
   const newline = update.text.indexOf("\n");
-  const split = !update.record_title && newline !== -1;
+  const split =
+    !update.record_title &&
+    (update.kind === "space" || update.kind === "org") &&
+    newline !== -1;
   return {
     id: update.id,
     updateId: update.id,
