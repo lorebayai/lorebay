@@ -31,8 +31,8 @@ Stories in Storybook
 
 G-1 with a check row open; on a phone the checks open in place from "See the
 checks" as a flat list, and each opens as
-[its own page](#a-check-on-a-phone). Check is available inline on checkable
-waiting rows (and Check this on the check's phone page). Activity holds the
+[its own page](#a-check-on-a-phone). Check this opens inside the expanded
+check row (and on the check's phone page). Activity holds the
 latest update and doing-now line. Tasks opens the Tasks list filtered to this
 goal, plus any questions, finished items and results (no agent map). Details
 holds the terms, Ask before, pursuing agent, keys, wording versions and
