@@ -167,6 +167,13 @@
   padding-inline: 0;
 }
 
+.page[data-phone] .queueHead,
+.page[data-phone] .fromYou,
+.page[data-phone] .note,
+.page[data-phone] .also {
+  padding-inline: 0;
+}
+
 .title {
   margin: 0;
   font: var(--type-headline-md);
