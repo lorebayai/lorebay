@@ -60,7 +60,6 @@ import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
-import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { FrameOfflineRetry } from "../../../shell/offline-retry";
 import { Pagination } from "@lorebay/ui/pagination";
 import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
@@ -805,8 +804,8 @@ function HomePageContent({
   const widgetCatalog = catalog(t);
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
-  const frameOffline = Boolean(useContext(FrameOfflineRetry));
-  const offline = mode === "offline" || frameOffline;
+  const frameOfflineRetry = useContext(FrameOfflineRetry);
+  const offline = mode === "offline" || Boolean(frameOfflineRetry);
   const loading = mode === "loading" || state === "loading";
   const failed = state === "failed";
   const unavailable = mode === "unknown" || mode === "no-access";
@@ -2736,10 +2735,8 @@ function HomePageContent({
 
             {!activeEdit && saveNotice}
             {!activeEdit && mandatoryReadNotice}
-            {offline ? (
-              <OfflineNotice onRetry={onRefresh} />
-            ) : (
-              state !== "stale" && <FrameOfflineNotice />
+            {offline && (
+              <OfflineNotice onRetry={frameOfflineRetry ?? onRefresh} />
             )}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>

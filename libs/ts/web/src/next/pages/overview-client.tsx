@@ -71,6 +71,7 @@ const requestSources = [
   "returned",
   "pins",
 ] as const;
+const feedSources = ["feed", "seen"] as const;
 
 const overviewHintSources: Partial<
   Record<HintKind, readonly OverviewSource[]>
@@ -83,7 +84,7 @@ const overviewHintSources: Partial<
   files: ["results", "pins"],
   agents: ["members", "tasks", "waiting", "results", "feed", "pins", "spend"],
   figures: ["returned", "spend"],
-  feed: ["feed", "seen"],
+  feed: feedSources,
   members: [
     "members",
     "goals",
@@ -394,7 +395,7 @@ export function OverviewClient(props: OverviewClientProps) {
   const requestReadAt = props.requestReadAt;
   const lastRequestReadAt = useRef(requestReadAt);
   const rereadRequest = useEffectEvent(() => {
-    reread(requestSources);
+    reread([...requestSources, ...feedSources]);
   });
   useLayoutEffect(() => {
     const previous = lastRequestReadAt.current;
