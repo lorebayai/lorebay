@@ -14,6 +14,7 @@ import { useFormats } from "@lorebay/ui/format";
 import { useRef, useState } from "react";
 import type { DecisionReview } from "../../../../api/decision-review";
 import { useKeptDraft } from "../../../../shell/kept-draft";
+import { scrollContainer } from "../../../../shell/list-motion";
 import type { Settled } from "../request";
 import type { useHeldRequest } from "../use-held";
 import { ActionRow } from "./action-row";
@@ -188,14 +189,27 @@ export function DeclineRemaining({
             const id = reveal.current;
             reveal.current = undefined;
             if (!id) return trigger.current;
-            const change = trigger.current
-              ?.closest("[data-request-pane]")
-              ?.querySelector<HTMLElement>(`[data-change="${CSS.escape(id)}"]`);
+            const pane = trigger.current?.closest("[data-request-pane]");
+            const change = pane?.querySelector<HTMLElement>(
+              `[data-change="${CSS.escape(id)}"]`,
+            );
             const target =
               change?.querySelector<HTMLElement>("[data-change-trigger]") ??
               change;
-            target?.scrollIntoView({ block: "start" });
-            return target ?? trigger.current;
+            if (!target) return trigger.current;
+            const list = scrollContainer(target);
+            if (list && pane?.contains(list)) {
+              const inset = Number.parseFloat(
+                getComputedStyle(list).paddingTop,
+              );
+              list.scrollTop +=
+                target.getBoundingClientRect().top -
+                list.getBoundingClientRect().top -
+                list.clientTop -
+                inset;
+            }
+            target.focus({ preventScroll: true });
+            return target;
           }}
         >
           <DialogHeader>
