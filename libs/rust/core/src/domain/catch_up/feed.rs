@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::feed_query::{FeedSpace, Selection, feed_access};
 use super::feed_render::{Hydrated, hydrate, space_scope, tenant_scope};
+use crate::domain::goals::{GoalHealthValue, GoalState};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use crate::domain::stored::require_stored_id;
 use crate::entity::{member, space, space_person};
@@ -159,6 +160,18 @@ pub struct FeedAnchor {
     /// `changes_requested` or `declined` when a done task's result was sent back.
     pub review: Option<String>,
     pub short_link: Option<String>,
+    #[schema(required = true)]
+    pub goal: Option<FeedGoal>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FeedGoal {
+    pub state: GoalState,
+    #[schema(required = true)]
+    pub health: Option<GoalHealthValue>,
+    pub checks_passed: usize,
+    pub checks_total: usize,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
@@ -206,6 +219,9 @@ pub struct FeedResult {
     #[schema(required = true)]
     pub headline: Option<String>,
     pub removed: bool,
+    /// First uploaded requested deliverable the reader can open on a live delivery.
+    #[schema(required = true)]
+    pub file: Option<FeedRecord>,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema)]

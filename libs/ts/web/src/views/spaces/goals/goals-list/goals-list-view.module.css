@@ -360,6 +360,30 @@
   min-inline-size: 0;
 }
 
+.page[data-space-phone] .list {
+  container: goals-phone-list / inline-size;
+}
+
+/* Large text leaves a name no room beside its status, so the status goes under it. */
+@container goals-phone-list (inline-size < 18rem) {
+  .phoneTop {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .phoneTitle {
+    display: -webkit-box;
+    flex: none;
+    align-self: stretch;
+    min-inline-size: 0;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .phoneViewSwitch {
   padding-block: var(--space-xs);
   padding-inline: var(--space-gutter-phone);

@@ -3,7 +3,7 @@ import { settingsCompactViewport } from "../../../../shell/settings-frame";
 import { sampleBases } from "../../../../sample/ways-in";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { accountProviders } from "../../../../sample/account";
 import {
   deletionRefusalSample,
@@ -213,6 +213,47 @@ export const DeleteYourAccountPhone: Story = {
   ...story("delete", true),
   name: "Delete your account on a phone",
 };
+const openDeletionChanges: NonNullable<Story["play"]> = async ({
+  userEvent,
+}) => {
+  const page = within(document.body);
+  const button = await page.findByRole("button", { name: "See what changes" });
+  await userEvent.click(button);
+  const heading = await page.findByRole("heading", { name: "Gone for good" });
+  await waitFor(() => expect(heading).toBeVisible());
+};
+
+export const DeleteYourAccountOpened: Story = {
+  ...story("delete"),
+  name: "Delete your account, opened",
+  play: openDeletionChanges,
+};
+export const DeleteYourAccountOpenedPhone: Story = {
+  ...story("delete", true),
+  name: "Delete your account, opened on a phone",
+  play: openDeletionChanges,
+};
+export const DeleteYourAccountSmall: Story = {
+  ...story("delete-small"),
+  name: "Delete your account with one agent",
+  play: openDeletionChanges,
+};
+export const DeleteYourAccountSmallPhone: Story = {
+  ...story("delete-small", true),
+  name: "Delete your account with one agent on a phone",
+  play: openDeletionChanges,
+};
+export const DeleteYourAccountLarge: Story = {
+  ...story("delete-large"),
+  name: "Delete your account with many effects",
+  play: openDeletionChanges,
+};
+export const DeleteYourAccountLargePhone: Story = {
+  ...story("delete-large", true),
+  name: "Delete your account with many effects on a phone",
+  play: openDeletionChanges,
+};
+
 export const OnlyOwner: Story = {
   ...story("only-owner"),
   name: "Held back by the server's rule",

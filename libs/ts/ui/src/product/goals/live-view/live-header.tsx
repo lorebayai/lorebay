@@ -470,6 +470,7 @@ function CompactOutlineHeader({
           ) : null}
           <h1
             className={local.compactPhoneTitle}
+            data-phone-title=""
             tabIndex={-1}
             data-live-goal-status={!task ? "" : undefined}
           >

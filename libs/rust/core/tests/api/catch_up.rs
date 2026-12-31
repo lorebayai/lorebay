@@ -27,9 +27,10 @@ use lorebay_core::{
 };
 
 use lorebay_core::{
-    FeedLine, Goal, GoalVerdict, NewFinding, NewGoal, NewPlanItem, NewPlanRevision, NewRound,
-    NewRoundFinding, PursuitTarget, TaskTarget, add_finding, add_round, claim_task, get_goal,
-    pursue_goal, release_goal, revise_plan, set_goal,
+    FeedLine, Goal, GoalHealthValue, GoalState, GoalVerdict, LinkAddress, NewAgentFileLink,
+    NewFinding, NewGoal, NewPlanItem, NewPlanRevision, NewRound, NewRoundFinding, PursuitTarget,
+    TaskTarget, add_finding, add_round, claim_task, get_goal, link_agent_file, pursue_goal,
+    release_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -830,9 +831,25 @@ async fn check_result_card(
     remove_feed_words(fixture, delivered, ScopeKind::Version, version(delivered)).await;
     let card = read().await;
     assert_eq!(card.count, 3);
-    assert_result_line(&card.lines[0], "Returned a removed result", None, true);
-    assert_result_line(&card.lines[1], "Delivered a removed result", None, true);
+    assert_removed_result_lines(&card);
     assert_review_request(fixture, filters, opened).await;
+}
+
+fn assert_removed_result_lines(card: &lorebay_core::FeedCard) {
+    assert_result_line(
+        &card.lines[0],
+        "Returned a removed result",
+        None,
+        true,
+        None,
+    );
+    assert_result_line(
+        &card.lines[1],
+        "Delivered a removed result",
+        None,
+        true,
+        None,
+    );
 }
 
 async fn assert_review_request(fixture: &Fixture, filters: FeedFilters, opened: Uuid) {
@@ -894,31 +911,9 @@ async fn check_replaced_result(
     delivered: &Event,
     filters: &FeedFilters,
 ) {
-    use lorebay_core::claim_task;
-    let other = fixture.agent_named(&fixture.agent, "Next Worker").await;
-    fixture
-        .state
-        .run_write(async |write| claim_task(write, &other, target(task)).await)
-        .await
-        .unwrap();
     let headline = "a removed result";
-    let input = super::finish_done_input(headline);
-    fixture
-        .state
-        .run_write(async |write| finish_task(write, &other, target(task), input).await)
-        .await
-        .unwrap();
-    let events = wait_for_events(&fixture.database, 2, |event| event.kind == "task.finished")
-        .await
-        .unwrap();
-    let replacement = events
-        .iter()
-        .find(|event| event.kind == "task.finished" && event.refs.version == Some(2))
-        .unwrap();
-    let replacement = feed_event(replacement, delivered.occurred_at + TimeDelta::minutes(2));
-    apply_batch(&fixture.runtime, handler, from_ref(&replacement))
-        .await
-        .unwrap();
+    let (other, file_id, replacement) =
+        deliver_replacement_with_files(fixture, handler, task, delivered, headline).await;
     let read = async || read_result_feed(fixture, filters.clone()).await;
     let page = read().await;
     let line = &page.items[0].lines[0];
@@ -927,7 +922,9 @@ async fn check_replaced_result(
         "Delivered a removed result",
         Some(headline),
         false,
+        Some((&file_id, 1)),
     );
+    assert_refused_result_file(fixture, filters, headline).await;
     assert!(line.actor.is_none());
     assert_eq!(
         line.folded[0].actor.as_ref().unwrap().id,
@@ -950,8 +947,78 @@ async fn check_replaced_result(
     );
     assert_eq!(line.folded[0].records[0].version, Some(2));
     assert_eq!(line.folded[1].records[0].version, Some(1));
-    assert_result_line(&line.folded[0], "Delivered a removed result", None, true);
+    assert_result_line(
+        &line.folded[0],
+        "Delivered a removed result",
+        None,
+        true,
+        None,
+    );
     mark(fixture, &replacement, scope, ErasureCause::Erasure).await;
+}
+
+async fn deliver_replacement_with_files(
+    fixture: &Fixture,
+    handler: &dyn LogHandler,
+    task: &lorebay_core::CreatedTask,
+    delivered: &Event,
+    headline: &str,
+) -> (Caller, String, Event) {
+    use lorebay_core::claim_task;
+    let other = fixture.agent_named(&fixture.agent, "Next Worker").await;
+    fixture
+        .state
+        .run_write(async |write| claim_task(write, &other, target(task)).await)
+        .await
+        .unwrap();
+    let link = NewAgentFileLink::builder()
+        .address(LinkAddress::try_from("https://example.com/deliverable".to_owned()).unwrap())
+        .build();
+    fixture
+        .state
+        .run_write(async |write| link_agent_file(write, &other, target(task), link).await)
+        .await
+        .unwrap();
+    let uploaded = super::helpers::register(&fixture.state, &fixture.streams, &other, task).await;
+    super::helpers::complete_registered_file(&fixture.state, &fixture.streams, &other, &uploaded)
+        .await;
+    let input = super::finish_done_input(headline);
+    fixture
+        .state
+        .run_write(async |write| finish_task(write, &other, target(task), input).await)
+        .await
+        .unwrap();
+    let events = wait_for_events(&fixture.database, 2, |event| event.kind == "task.finished")
+        .await
+        .unwrap();
+    let replacement = events
+        .iter()
+        .find(|event| event.kind == "task.finished" && event.refs.version == Some(2))
+        .unwrap();
+    let replacement = feed_event(replacement, delivered.occurred_at + TimeDelta::minutes(2));
+    apply_batch(&fixture.runtime, handler, from_ref(&replacement))
+        .await
+        .unwrap();
+    (other, uploaded.file_id, replacement)
+}
+
+async fn assert_refused_result_file(fixture: &Fixture, filters: &FeedFilters, headline: &str) {
+    let refused = list_feed(
+        &refused_read(fixture, "get_file", None),
+        &browser_caller(&fixture.person),
+        "team",
+        filters.clone(),
+        FeedPosition::default(),
+    )
+    .await
+    .unwrap();
+    assert_result_line(
+        &refused.items[0].lines[0].folded[0],
+        "Delivered a removed result",
+        Some(headline),
+        false,
+        None,
+    );
 }
 
 async fn read_result_feed(fixture: &Fixture, filters: FeedFilters) -> lorebay_core::FeedPage {
@@ -966,12 +1033,28 @@ async fn read_result_feed(fixture: &Fixture, filters: FeedFilters) -> lorebay_co
     .unwrap()
 }
 
-fn assert_result_line(line: &FeedLine, text: &str, headline: Option<&str>, removed: bool) {
+fn assert_result_line(
+    line: &FeedLine,
+    text: &str,
+    headline: Option<&str>,
+    removed: bool,
+    file: Option<(&str, i64)>,
+) {
     assert_eq!(line.text, text);
     let wire = serde_json::to_value(line).unwrap();
+    let file = file.map(|(id, version)| {
+        json!({
+            "kind": "file",
+            "id": id,
+            "version": version,
+            "key": null,
+            "path": null,
+            "short_link": null
+        })
+    });
     assert_eq!(
         wire["result"],
-        json!({ "headline": headline, "removed": removed })
+        json!({ "headline": headline, "removed": removed, "file": file })
     );
 }
 
@@ -3143,9 +3226,12 @@ async fn check_goal_feed(f: &Fixture) {
     use lorebay_core::{ReviewTaskInput, ReviewerRef, review_task};
 
     f.space().await;
-    let goal = feed_goal(f, super::goals::input()).await;
+    let mut terms = super::goals::input();
+    terms.checks.push(terms.checks[0].clone());
+    let goal = feed_goal(f, terms).await;
     let other = feed_goal(f, super::goals::input()).await;
     feed_finding(f, &goal.key, "C-1", GoalVerdict::Fail).await;
+    pass_check(f, &goal.key, "C-2").await;
     let task = feed_plan_result(f, &goal.key).await;
     let target = TaskTarget {
         path_space: Some(SPACE),
@@ -3159,7 +3245,7 @@ async fn check_goal_feed(f: &Fixture) {
         .await
         .unwrap();
     feed_finding(f, &other.key, "C-1", GoalVerdict::Pass).await;
-    index_goal_events(f, "finding.added", 2).await;
+    index_goal_events(f, "finding.added", 3).await;
     let page = list_feed(
         &f.state,
         &f.person,
@@ -3172,10 +3258,7 @@ async fn check_goal_feed(f: &Fixture) {
     let page = page.unwrap();
     assert_eq!(page.items.len(), 1);
     let card = &page.items[0];
-    assert_eq!(card.record.kind, "goal");
-    assert_eq!(card.record.id, goal.id.to_string());
-    assert_eq!(card.record.key.as_deref(), Some("G-1"));
-    assert!(card.record.short_link.as_deref().unwrap().contains("/g/"));
+    assert_goal_anchor(&card.record, &goal);
     let lines = flat_lines(&card.lines);
     assert!(
         lines
@@ -3188,6 +3271,22 @@ async fn check_goal_feed(f: &Fixture) {
         all.items
             .iter()
             .any(|card| card.record.id == goal.id.to_string())
+    );
+}
+
+fn assert_goal_anchor(record: &lorebay_core::FeedAnchor, goal: &Goal) {
+    assert_eq!(record.kind, "goal");
+    assert_eq!(record.id, goal.id.to_string());
+    assert_eq!(record.key.as_deref(), Some("G-1"));
+    assert!(record.short_link.as_deref().unwrap().contains("/g/"));
+    assert_eq!(
+        record.goal.as_ref().map(|facts| (
+            facts.state,
+            facts.health,
+            facts.checks_passed,
+            facts.checks_total
+        )),
+        Some((GoalState::Active, Some(GoalHealthValue::OffTrack), 1, 2))
     );
 }
 
@@ -3253,6 +3352,19 @@ async fn feed_finding(f: &Fixture, goal: &str, check: &str, verdict: GoalVerdict
     };
     f.state
         .run_write(async |w| add_finding(w, &f.agent, feed_goal_at(goal), check, input).await)
+        .await
+        .unwrap();
+}
+
+async fn pass_check(f: &Fixture, goal: &str, check: &str) {
+    let input = NewFinding {
+        verdict: Some(GoalVerdict::Pass),
+        wording_version: Some(1),
+        evidence: Some("https://ci.example.com/run/4822".into()),
+        ..Default::default()
+    };
+    f.state
+        .run_write(async |w| add_finding(w, &f.person, feed_goal_at(goal), check, input).await)
         .await
         .unwrap();
 }

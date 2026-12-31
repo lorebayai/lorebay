@@ -1065,6 +1065,26 @@
   inline-size: 100%;
 }
 
+/* Large text leaves a name no room beside its status, so the status goes under it. */
+@container timeline (inline-size < 18rem) {
+  .datesTop {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .datesTitle {
+    display: -webkit-box;
+    flex: none;
+    align-self: stretch;
+    min-inline-size: 0;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 @container timeline (width < 700px) {
   .rowsHeader,
   .rowsTodayTrack,
