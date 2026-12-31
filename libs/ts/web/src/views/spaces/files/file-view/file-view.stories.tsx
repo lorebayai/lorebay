@@ -228,8 +228,10 @@ async function openPhoneRestore(
 ) {
   const file = within(article);
   const page = within(article.ownerDocument.body);
+  const rows = within(versions);
+  const name = /^File v1\b/u;
   await userEvent.click(
-    within(versions).getByRole("link", { name: /^File v1\b/u }),
+    rows.queryByRole("link", { name }) ?? rows.getByRole("button", { name }),
   );
   await waitFor(() => expect(versions).not.toBeInTheDocument());
   await userEvent.click(
@@ -250,7 +252,7 @@ export const RestoreWithDeletedLatest: Story = {
       userEvent,
     );
     await expect(
-      within(versions).getByRole("link", { name: /^File v2\b/u }),
+      within(versions).getByRole("button", { name: /^File v2\b/u }),
     ).toHaveTextContent("Now");
     await userEvent.click(
       within(versions).getByRole("button", { name: /^Compare$/u }),
