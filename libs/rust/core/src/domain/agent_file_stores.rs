@@ -4949,69 +4949,68 @@ struct FileVersionRemovalPurge {
     entitlements: Arc<dyn Entitlements>,
 }
 
-impl FileVersionRemovalPurge {
-    async fn replay_row(
-        &self,
-        tx: &DatabaseTransaction,
-        part: &FileRemovalPart,
-        row: version::Model,
-        at: DateTime<FixedOffset>,
-    ) -> Result<(), StorageError> {
-        let now = purge_time(tx).await?;
-        cleanup_versions(
-            tx,
-            &StorageSettlement {
-                entitlements: &*self.entitlements,
-                job: None,
-            },
-            from_ref(&row),
-            PurgeClass::Hour,
-            (SystemTime::now(), now),
-        )
-        .await
-        .map_err(storage_err)?;
-        let versions = AgentFileVersionRepository::builder().connection(tx).build();
-        if row.version_number.is_none() {
-            if row.completed_at.is_none() && row.refused_at.is_none() {
-                let mut model = row.into_active_model();
-                model.refused_at = Set(Some(at));
-                model.end_code = Set(Some(AgentFileError::StoreEnded.code().to_owned()));
-                model.attach_call = Set(None);
-                versions.update(model).await.map_err(storage_db)?;
-            }
-            return Ok(());
-        }
-        let (actor, actor_display) = replay_actor(tx, part).await?;
-        let (tenant_id, space_id, file_id) = (row.tenant_id, row.space_id, row.file_id);
-        versions
-            .scrub_erased_with_actor(row, at, FILE_GONE_REMOVED.to_owned(), actor)
-            .await
-            .map_err(storage_db)?;
-        let tombstone_values = erased_values_with_by(None, Some(at), actor_display.as_deref());
-        let tombstone = gone_line(FILE_GONE_REMOVED, &tombstone_values).english();
-        super::goals::refresh_goal_request_for_removed_file(
-            tx,
-            (tenant_id, space_id, file_id),
-            &tombstone,
-        )
-        .await
-        .map_err(|err| StorageError::Other(err.into()))
+pub(super) async fn replay_file_version_removal(
+    tx: &DatabaseTransaction,
+    entitlements: &dyn Entitlements,
+    row: version::Model,
+    (removed_by, at): (Uuid, DateTime<FixedOffset>),
+) -> Result<(), StorageError> {
+    if row.erased_at.is_some() {
+        return Ok(());
     }
+    let now = purge_time(tx).await?;
+    cleanup_versions(
+        tx,
+        &StorageSettlement {
+            entitlements,
+            job: None,
+        },
+        from_ref(&row),
+        PurgeClass::Hour,
+        (SystemTime::now(), now),
+    )
+    .await
+    .map_err(storage_err)?;
+    let versions = AgentFileVersionRepository::builder().connection(tx).build();
+    if row.version_number.is_none() {
+        if row.completed_at.is_none() && row.refused_at.is_none() {
+            let mut model = row.into_active_model();
+            model.refused_at = Set(Some(at));
+            model.end_code = Set(Some(AgentFileError::StoreEnded.code().to_owned()));
+            model.attach_call = Set(None);
+            versions.update(model).await.map_err(storage_db)?;
+        }
+        return Ok(());
+    }
+    let (actor, actor_display) = replay_actor(tx, row.tenant_id, removed_by).await?;
+    let (tenant_id, space_id, file_id) = (row.tenant_id, row.space_id, row.file_id);
+    versions
+        .scrub_erased_with_actor(row, at, FILE_GONE_REMOVED.to_owned(), actor)
+        .await
+        .map_err(storage_db)?;
+    let tombstone_values = erased_values_with_by(None, Some(at), actor_display.as_deref());
+    let tombstone = gone_line(FILE_GONE_REMOVED, &tombstone_values).english();
+    super::goals::refresh_goal_request_for_removed_file(
+        tx,
+        (tenant_id, space_id, file_id),
+        &tombstone,
+    )
+    .await
+    .map_err(|err| StorageError::Other(err.into()))
 }
 
 async fn replay_actor(
     tx: &DatabaseTransaction,
-    part: &FileRemovalPart,
+    tenant_id: Uuid,
+    removed_by: Uuid,
 ) -> Result<(Option<Uuid>, Option<String>), StorageError> {
     let person = PersonRepository::builder()
         .connection(tx)
         .build()
-        .by_id(&part.tenant_id.to_string(), &part.removed_by.to_string())
+        .by_id(&tenant_id.to_string(), &removed_by.to_string())
         .await
         .map_err(storage_db)?;
-    Ok(person.map_or((None, None), |person| {
-        (Some(part.removed_by), Some(person.name))
-    }))
+    Ok(person.map_or((None, None), |person| (Some(removed_by), Some(person.name))))
 }
 
 fn storage_err(error: AgentFileError) -> StorageError {
@@ -5079,10 +5078,11 @@ impl PurgeFunction for FileVersionRemovalPurge {
             else {
                 return Ok(());
             };
-            if row.tenant_id != part.tenant_id || row.erased_at.is_some() {
+            if row.tenant_id != part.tenant_id {
                 return Ok(());
             }
-            self.replay_row(tx, &part, row, at).await
+            replay_file_version_removal(tx, self.entitlements.as_ref(), row, (part.removed_by, at))
+                .await
         }
         .boxed()
     }

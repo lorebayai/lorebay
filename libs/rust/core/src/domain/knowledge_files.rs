@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::slice::from_ref;
 use std::time::SystemTime;
 
+use chrono::{DateTime, FixedOffset};
 use lorebay_http::ApiTime;
-use lorebay_storage::{PurgeClass, StorageError};
+use lorebay_storage::{Erasure, ErasureCause, PurgeClass, Scope, ScopeKind, StorageError};
 use sea_orm::sea_query::{Expr, ExprTrait, LockType};
 use sea_orm::{ColumnTrait, Condition, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
@@ -16,6 +17,7 @@ use super::agent_file_stores::{
     check_store_owner_pub, create_attachment_store, end_store, ended_store_error,
     erase_person_file_version, file_parent, goal_store_answer, part_open,
     publish_person_attachment, queue_version_bytes_for_deletion, received,
+    replay_file_version_removal,
 };
 use super::agent_files::{
     AttachmentParent, agent_file_refs, file_adder, file_display_name, file_person_names,
@@ -48,10 +50,10 @@ use crate::repository::{
 };
 use crate::{
     AgentFileError, AgentFileName, AgentFileStore, CallTarget, Caller, DisplayNameChange,
-    FileAdder, FileStreams, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite, KnowledgeError,
-    KnowledgeInputError, KnowledgeProposalEntryFile, KnowledgeTarget, KnowledgeWriteOutcome,
-    LibrarySettings, LibraryState, OperationHandle, PersonRequestContent, SpaceRole,
-    VersionedKnowledgeTarget, Write, WriteOperation,
+    Entitlements, FileAdder, FileStreams, KnowledgeChanges, KnowledgeEntry, KnowledgeEntryWrite,
+    KnowledgeError, KnowledgeInputError, KnowledgeProposalEntryFile, KnowledgeTarget,
+    KnowledgeWriteOutcome, LibrarySettings, LibraryState, OperationHandle, PersonRequestContent,
+    SpaceRole, VersionedKnowledgeTarget, Write, WriteOperation,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder, utoipa::ToSchema)]
@@ -737,6 +739,55 @@ pub(super) async fn end_proposal_files(
     }
     for (tenant, removers) in by_tenant {
         end_tenant_proposal_files(write, tenant, &removers).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn end_replayed_proposal_files(
+    tx: &DatabaseTransaction,
+    entitlements: &dyn Entitlements,
+    proposals: &[proposal::Model],
+    removal: (Uuid, DateTime<FixedOffset>),
+) -> anyhow::Result<()> {
+    let mut by_tenant = BTreeMap::<_, HashSet<_>>::new();
+    for proposal in proposals {
+        for id in file_ids(proposal.attached_file_ids.as_ref())? {
+            by_tenant
+                .entry(proposal.tenant_id)
+                .or_default()
+                .insert((proposal.id, id));
+        }
+    }
+    let mut erasures = Vec::new();
+    for (tenant, attachments) in by_tenant {
+        let ids = attachments.iter().map(|&(_, id)| id).collect::<Vec<_>>();
+        let pending = Condition::all()
+            .add(FileColumn::ProposalId.is_not_null())
+            .add(FileColumn::KnowledgeName.is_null());
+        let (rows, versions) = lock_attachments_for_removal(tx, tenant, &ids, pending).await?;
+        for file in rows.iter().filter(|file| versions.visible(file)) {
+            if !file
+                .proposal_id
+                .is_some_and(|id| attachments.contains(&(id, file.id)))
+            {
+                continue;
+            }
+            let version = versions.version(file.id).ok_or(AgentFileError::NotFound)?;
+            replay_file_version_removal(tx, entitlements, version.clone(), removal).await?;
+            erasures.push(Erasure {
+                scope: Scope {
+                    kind: ScopeKind::Version,
+                    id: version.id,
+                },
+                tenant_id: Some(version.tenant_id),
+                space_id: Some(version.space_id),
+                cause: ErasureCause::Removal,
+                class: PurgeClass::Hour,
+            });
+        }
+    }
+    if !erasures.is_empty() {
+        lorebay_storage::record_replay_erasures(erasures)?;
     }
     Ok(())
 }
