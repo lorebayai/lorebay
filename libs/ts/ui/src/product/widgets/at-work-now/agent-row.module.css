@@ -464,7 +464,6 @@ button.quietRow {
 }
 
 .quietRow[data-phone] {
-  container: quiet-agent-row / inline-size;
   min-block-size: var(--agent-row-quiet-phone-height);
   padding-inline: 0;
   gap: var(--space-sm);
@@ -477,6 +476,10 @@ button.quietRow {
   gap: var(--space-xs);
   min-inline-size: 0;
   overflow: hidden;
+}
+
+.quietRow[data-phone] .quietMain {
+  container: quiet-agent-labels / inline-size;
 }
 
 .quietName {
@@ -541,11 +544,7 @@ button.quietRow {
   white-space: nowrap;
 }
 
-.quietRow[data-phone] .quietSponsor {
-  max-inline-size: max(0px, calc(100% - 7em));
-}
-
-@container quiet-agent-row (width < 22rem) {
+@container quiet-agent-labels (width < 10em) {
   .quietSponsor {
     display: none;
   }
