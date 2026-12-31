@@ -291,3 +291,44 @@ async fn call_get_link_opens_and_reopens_slash_file() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn call_get_link_opens_attached_file_and_hides_it_from_another_org() {
+    let (server, alice, agent, _space, web, ns) = team_setup().await;
+    create_knowledge(&server, &alice, "Guide", "Summary", "Body").await;
+    let path = namespace_space_path(&format!("{SPACE}/knowledge/Guide/attach"));
+    let note = json!({"version":1,"name":"note.txt","encoding":"utf-8","content":"Note"});
+    let attached = request(&server, &alice, Method::POST, &path, note).await;
+    assert_eq!(attached.status(), StatusCode::CREATED);
+    let link = format!("{web}/{ns}/{SPACE}/knowledge/Guide/files/note.txt");
+    let opened = call(&server, &agent, "get_link", json!({"link": link})).await;
+    assert_eq!(opened["kind"], "file", "{opened}");
+    let file = call(
+        &server,
+        &agent,
+        "get_file",
+        json!({"file_id": opened["id"]}),
+    )
+    .await;
+    assert_eq!(file["attached_to"]["kind"], "entry", "{file}");
+
+    let bob = create_password_session_for(&server, "bob", DEVICE_A).await;
+    let bob_agent = connect_personal_agent(&server, &bob, "bob").await;
+    let bob_id = server
+        .namespace_id(Some(bob["access_token"].as_str().unwrap()), "bob")
+        .await;
+    let bob_mcp = format!("/mcp/bob/{bob_id}");
+    let refused = invoke_at(
+        (&server, &bob_mcp),
+        &bob_agent,
+        "get_link",
+        json!({"link": link}),
+        NEWEST_VERSION,
+    )
+    .await;
+    assert_eq!(
+        refused["structuredContent"]["code"], "not_found.generic",
+        "{refused}"
+    );
+    server.stop().await;
+}
