@@ -21,22 +21,13 @@ import { age, type TaskClock } from "./task-projection";
 
 type Header = NonNullable<GoalOutline["header"]>;
 type Request = Header["requests"][number];
-type TaskState = NonNullable<Header["plan"]>["items"][number]["state"];
-
-const taskState = {
-  planned: "planned",
-  working: "live",
-  waiting: "live",
-  done: "done",
-  failed: "failed",
-  canceled: "canceled",
-} as const satisfies Record<TaskState, PlanTask["state"]>;
 const requestKind: Readonly<Partial<Record<string, Ask["request"]["kind"]>>> = {
   question: "Question",
   approval: "Approval",
   knowledge: "Approval",
   result: "Review",
 };
+const kindFor = (kind: string) => requestKind[kind] ?? "Goal decision";
 const checkState: Readonly<Record<string, Check["state"]>> = {
   passed: "passed",
   claimed_pass: "says",
@@ -73,8 +64,9 @@ function projectCheck(check: GoalReadCheck): Check {
   };
 }
 
-function requestTitle(t: Translate, req: Request, fallback: string) {
+function requestTitle(t: Translate, req: Request) {
   const { words } = req;
+  const fallback = requestKindLabel(t, kindFor(req.kind));
   if (!words) return fallback;
   if ("question" in words) return words.question;
   if ("action" in words) return words.action;
@@ -130,8 +122,8 @@ export function projectGoalLive(
       continue;
     const requestHref = route("request", request.key ?? request.id);
     if (!requestHref) continue;
-    const kind = requestKind[request.kind] ?? "Goal decision";
-    const title = requestTitle(t, request, requestKindLabel(t, kind));
+    const kind = kindFor(request.kind);
+    const title = requestTitle(t, request);
     const since = age(request.created_at, clock);
     const who = request.requester_agent_name ?? request.requested_by;
     const ask: Ask = {
@@ -169,7 +161,20 @@ export function projectGoalLive(
   }
 
   const items = plan?.items ?? [];
-  const planTasks = new Set(items.map(({ task_id }) => task_id));
+  const planIds = new Set(items.map(({ task_id }) => task_id));
+  const planTasks: PlanTask[] = items.map((item) => ({
+    id: item.task_id,
+    key: item.key,
+    title: item.title,
+    milestone: item.milestone ?? undefined,
+    state: item.done
+      ? "done"
+      : item.state === "working" || item.state === "waiting"
+        ? "live"
+        : item.state,
+    who: item.for.name,
+    href: route("task", item.key),
+  }));
   const chapterRows = chapters
     .toSorted((a, b) => a.number - b.number)
     .map((row) => {
@@ -183,10 +188,15 @@ export function projectGoalLive(
         };
         switch (entry.kind) {
           case "event":
-          case "update": {
+          case "update":
+          case "round": {
             const record = entry.record;
             const history = "words" in record;
-            const name = history ? record.words : record.report.headline;
+            const name = history
+              ? record.words
+              : "report" in record
+                ? record.report.headline
+                : record.headline;
             if (name)
               events.push({
                 name,
@@ -194,10 +204,20 @@ export function projectGoalLive(
                 who: history ? "" : record.by,
                 date: base.date,
                 key: history ? `${record.kind}:${entry.id}` : entry.id,
-                revision: 0,
-                kind: history ? "history" : "update",
+                revision: entry.kind === "round" ? entry.record.number : 0,
+                kind: entry.kind === "event" ? "history" : entry.kind,
               });
-            return [];
+            if (entry.kind !== "round") return [];
+            return Object.entries(entry.record.decisions).map(
+              ([key, decision]) => ({
+                ...base,
+                id: `${base.id}:${key}`,
+                kind: "decided",
+                title: decision.choice,
+                line: "",
+                who: entry.record.by,
+              }),
+            );
           }
           case "task": {
             const task = entry.record;
@@ -212,7 +232,7 @@ export function projectGoalLive(
                 href: route("task", task.key),
                 who: task.person,
                 requestId: task.waiting_request?.id,
-                outside: Boolean(plan && !planTasks.has(task.task_id)),
+                outside: Boolean(plan && !planIds.has(task.task_id)),
                 line:
                   task.latest_checkpoint?.headline ?? task.state_reason ?? "",
               },
@@ -251,14 +271,7 @@ export function projectGoalLive(
               {
                 ...base,
                 kind: "decided",
-                title: requestTitle(
-                  t,
-                  request,
-                  requestKindLabel(
-                    t,
-                    requestKind[request.kind] ?? "Goal decision",
-                  ),
-                ),
+                title: requestTitle(t, request),
                 line: "",
                 href: route("request", request.key ?? request.id),
               },
@@ -276,17 +289,6 @@ export function projectGoalLive(
                 who: entry.record.by,
               },
             ];
-          case "round":
-            return Object.entries(entry.record.decisions).map(
-              ([key, decision]) => ({
-                ...base,
-                id: `${base.id}:${key}`,
-                kind: "decided",
-                title: decision.choice,
-                line: "",
-                who: entry.record.by,
-              }),
-            );
           default:
             return [];
         }
@@ -315,7 +317,18 @@ export function projectGoalLive(
           : row.ended_at
             ? date(row.ended_at)
             : undefined,
-        spend: period?.spend,
+        spend:
+          period?.spend ??
+          (goal.kind === "finite" && row.spend.length
+            ? fmt.list(
+                row.spend.map(({ amount, unit }) =>
+                  unit.toLowerCase() === "usd"
+                    ? fmt.money(amount, { maximumSignificantDigits: 15 })
+                    : `${fmt.number(amount, { maximumSignificantDigits: 15 })} \u2068${unit}\u2069`,
+                ),
+                "dot",
+              )
+            : undefined),
         tasksDone: row.tasks.done,
         tasksFailed: row.tasks.failed,
         tasksOpen: row.tasks.open,
@@ -384,31 +397,13 @@ export function projectGoalLive(
         previous: plan.base || undefined,
       }) ||
       undefined,
-    planTasks: items.map((item) => ({
-      id: item.task_id,
-      key: item.key,
-      title: item.title,
-      milestone: item.milestone ?? undefined,
-      state: item.done ? "done" : taskState[item.state],
-      who: item.for.name,
-      line: item.words,
-      href: route("task", item.key),
-    })),
+    planTasks,
     milestones:
-      plan?.milestones.map(({ key, name }) => {
-        const members = items.filter(({ milestone }) => milestone === key);
-        const count = (state: PlanTask["state"]) =>
-          members.filter(
-            (item) => (item.done ? "done" : taskState[item.state]) === state,
-          ).length;
-        return {
-          id: key,
-          name,
-          done: count("done"),
-          live: count("live"),
-          planned: count("planned"),
-          failed: count("failed"),
-        };
+      plan?.milestones.map(({ key: id, name }) => {
+        const counts = { done: 0, live: 0, planned: 0, failed: 0, canceled: 0 };
+        for (const task of planTasks)
+          if (task.milestone === id) counts[task.state]++;
+        return { id, name, ...counts };
       }) ?? [],
     steps: items
       .filter(({ done, state }) => !done && state === "planned")
@@ -416,7 +411,7 @@ export function projectGoalLive(
         id: item.task_id,
         key: item.key,
         title: item.title,
-        line: item.words,
+        line: item.brief ?? "",
         check: item.serves[0]?.id,
         links: item.serves.map(({ id }) => id),
         repairOf: item.follows_up?.task_id,

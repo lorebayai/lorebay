@@ -85,26 +85,23 @@ async function readGoalLive(
     getLocale(),
     readFrameTimeZone(),
   ]);
-  for (const chapter of [complete, focused]) {
-    if (!chapter) continue;
-    const numbers = new Set(chapter.chapters.map(({ number }) => number));
-    outline.chapters = outline.chapters
-      .filter(({ number }) => !numbers.has(number))
-      .concat(chapter.chapters);
-    outline.objects = outline.objects
-      .filter((item) => !numbers.has(item.chapter))
-      .concat(chapter.objects);
-  }
+  const reread = [complete, focused].flatMap((page) => page?.chapters ?? []);
+  const numbers = new Set(reread.map(({ number }) => number));
+  const chapters = outline.chapters
+    .filter(({ number }) => !numbers.has(number))
+    .concat(reread);
+  const objects = outline.objects
+    .filter(({ chapter }) => !numbers.has(chapter))
+    .concat(complete?.objects ?? [], focused?.objects ?? []);
   return {
     ...page,
-    outline: { ...outline, header },
+    outline: { ...outline, header, chapters, objects },
     reader,
     choice,
     stepUpToken,
     clock: { locale, timeZone, now: Date.now() },
     invalid:
-      at !== undefined &&
-      !outline.chapters.some(({ number }) => String(number) === at),
+      at !== undefined && !chapters.some(({ number }) => String(number) === at),
   };
 }
 

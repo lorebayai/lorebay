@@ -74,13 +74,16 @@
   container-type: inline-size;
   margin: var(--space-xs) var(--space-xs) 0;
 }
+
+.phoneRequest,
+.outlineRequestViewport {
+  display: grid;
+  gap: var(--space-xs);
+}
 @media (max-width: 640px) {
   .copyFallback[data-linked],
   .gridArea {
     padding-inline: var(--space-xs);
-  }
-  .phoneRequest {
-    container-type: inline-size;
   }
 }
 
@@ -113,7 +116,6 @@
 }
 
 .outlineRequestViewport {
-  display: grid;
   justify-items: center;
   inline-size: 100%;
   min-inline-size: 0;
@@ -121,10 +123,17 @@
 }
 
 .readOnlyRequests {
+  box-sizing: border-box;
   inline-size: 100%;
+  padding-inline: var(--space-md);
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-surface-raised);
+}
+
+.readOnlyRequests[data-canvas] {
+  inline-size: fit-content;
+  max-inline-size: 100%;
 }
 
 .foldList {

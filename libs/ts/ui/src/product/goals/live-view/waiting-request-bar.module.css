@@ -71,6 +71,10 @@
   padding-block: var(--space-2xs);
 }
 
+.request[data-phone] .requestCopy:first-child {
+  grid-column: 1 / -1;
+}
+
 .request[data-phone] .action {
   grid-column: 1 / -1;
   grid-row: 3;

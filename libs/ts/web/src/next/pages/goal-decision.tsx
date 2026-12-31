@@ -68,19 +68,6 @@ type Attempt = {
   outcome?: GoalDecisionOutcome;
 };
 
-function samePayload(a: RetryPayload, b: RetryPayload): boolean {
-  if (a.kind !== b.kind || a.requestId !== b.requestId) return false;
-  if (a.reviewedGoalRevision !== b.reviewedGoalRevision) return false;
-  if (JSON.stringify(a.checks) !== JSON.stringify(b.checks)) return false;
-  if (a.kind === "confirm" && b.kind === "confirm") {
-    return (
-      a.requestRevision === b.requestRevision &&
-      JSON.stringify(a.passes) === JSON.stringify(b.passes)
-    );
-  }
-  return a.kind === "not-yet" && b.kind === "not-yet" && a.reason === b.reason;
-}
-
 export function useGoalDecision(
   {
     namespaceId,
@@ -109,9 +96,7 @@ export function useGoalDecision(
   const dialog = dialogState?.dialog;
   const dialogId = dialogState?.id ?? "";
   const dialogRevision = dialogState?.revision ?? goal.revision;
-  const [previewState, setPreviewState] = useState<
-    { dialogId: string; value: GoalConfirmation } | undefined
-  >();
+  const [preview, setPreview] = useState<GoalConfirmation>();
   const [dialogOutcome, setDialogOutcome] = useState<
     { dialogId: string; outcome: GoalDecisionOutcome } | undefined
   >();
@@ -120,8 +105,7 @@ export function useGoalDecision(
   const previewing = useRef<string | undefined>(undefined);
   const accepted = useRef<string | undefined>(undefined);
   const [attempt, setAttempt] = useState<Attempt | undefined>();
-  const preview =
-    previewState?.dialogId === dialogId ? previewState.value : undefined;
+  const retry = attempt?.outcome?.kind === "unknown" ? attempt : undefined;
 
   const achievement = achievementRequestFor(goal, reader);
   const currentHasWait = achievement !== undefined || hasGoalBackedWait(goal);
@@ -132,12 +116,10 @@ export function useGoalDecision(
     wording_version,
   }));
   const unknownAttemptSuperseded =
-    attempt !== undefined &&
-    !attempt.pending &&
-    attempt.outcome?.kind === "unknown" &&
-    (goal.revision !== attempt.payload.reviewedGoalRevision ||
-      activeRequestId !== attempt.payload.requestId ||
-      JSON.stringify(currentChecks) !== JSON.stringify(attempt.payload.checks));
+    retry &&
+    (goal.revision !== retry.payload.reviewedGoalRevision ||
+      activeRequestId !== retry.payload.requestId ||
+      JSON.stringify(currentChecks) !== JSON.stringify(retry.payload.checks));
   if (unknownAttemptSuperseded) {
     setAttempt(undefined);
     setNotice(t("web.goalPages.page.decisionChanged"));
@@ -168,8 +150,7 @@ export function useGoalDecision(
     const nextId = newIdempotencyKey();
     previewing.current = undefined;
     setNotice(undefined);
-    setPreviewState(undefined);
-    setDialogOutcome(undefined);
+    setPreview(undefined);
     setDialogState({
       id: nextId,
       revision: goal.revision,
@@ -182,7 +163,7 @@ export function useGoalDecision(
   function closeDialog() {
     previewing.current = undefined;
     setDialogState(undefined);
-    setPreviewState(undefined);
+    setPreview(undefined);
     setDialogOutcome(undefined);
   }
   function classifyFailure(
@@ -220,10 +201,12 @@ export function useGoalDecision(
         message: t("web.goalPages.page.pendingDecision"),
       };
     }
+    const samePayload =
+      retry && JSON.stringify(retry.payload) === JSON.stringify(payload);
     if (
-      attempt?.outcome?.kind === "unknown" &&
-      attempt.payload.requestId === payload.requestId &&
-      !samePayload(attempt.payload, payload)
+      retry &&
+      retry.payload.requestId === payload.requestId &&
+      !samePayload
     ) {
       const outcome: GoalDecisionOutcome = {
         kind: "refused",
@@ -233,11 +216,7 @@ export function useGoalDecision(
       refresh();
       return outcome;
     }
-    const key =
-      attempt?.outcome?.kind === "unknown" &&
-      samePayload(attempt.payload, payload)
-        ? attempt.key
-        : newIdempotencyKey();
+    const key = samePayload ? retry.key : newIdempotencyKey();
     setDialogOutcome(undefined);
     setAttempt({ payload, key, pending: true });
     inFlight.current = true;
@@ -305,41 +284,30 @@ export function useGoalDecision(
     }).catch(() => undefined);
     if (previewing.current !== sentDialog) return;
     previewing.current = undefined;
-    if (answer?.ok) {
-      if (
-        attempt &&
-        !attempt.pending &&
-        attempt.outcome?.kind === "unknown" &&
-        attempt.payload.kind === "confirm" &&
-        attempt.payload.requestId === activeRequestId &&
-        attempt.payload.requestRevision !== answer.value.revision
-      ) {
-        setAttempt(undefined);
-      }
-      setPreviewState({ dialogId: sentDialog, value: answer.value });
+    if (!answer?.ok) {
+      closeDialog();
+      setNotice(classifyFailure(answer).message);
       return;
     }
-    setDialogState((current) =>
-      current?.id === sentDialog ? undefined : current,
-    );
-    setNotice(classifyFailure(answer).message);
+    if (
+      retry?.payload.kind === "confirm" &&
+      retry.payload.requestId === activeRequestId &&
+      retry.payload.requestRevision !== answer.value.revision
+    )
+      setAttempt(undefined);
+    setPreview(answer.value);
   }
 
   const savedNotYet =
     !unknownAttemptSuperseded &&
-    attempt &&
-    !attempt.pending &&
-    attempt.outcome?.kind === "unknown" &&
-    attempt.payload.kind === "not-yet" &&
-    attempt.payload.requestId === activeRequestId
-      ? { reason: attempt.payload.reason, outcome: attempt.outcome }
+    retry?.payload.kind === "not-yet" &&
+    retry.payload.requestId === activeRequestId
+      ? { reason: retry.payload.reason, outcome: retry.outcome }
       : undefined;
   const currentOutcome =
     dialogOutcome?.dialogId === dialogId
       ? dialogOutcome.outcome
-      : dialog?.kind === "not-yet"
-        ? savedNotYet?.outcome
-        : undefined;
+      : savedNotYet?.outcome;
   const reviewed = {
     requestId: activeRequestId,
     reviewedGoalRevision: dialogRevision,

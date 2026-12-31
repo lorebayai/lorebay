@@ -4,7 +4,7 @@ import { useTranslations } from "#translator";
 import { WaitingRequestBar } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useState } from "react";
-import type { GoalOutline } from "../../api/goals";
+import type { GoalOutline, GoalReadCheck } from "../../api/goals";
 import type { LiveViewChoice } from "../../api/view-choices";
 import { useAppNavigate, useAppRefresh } from "../../shell/navigation";
 import {
@@ -56,7 +56,7 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
     { ...props, ...props.scene },
     canConfirm,
   );
-  const pursuer = goal.pursuer;
+  const { pursuer, latest_update: update } = goal;
   const actors: Record<string, { name: string; harness: string }> = {};
   function addActor(name: string, harness: string, sponsor?: string) {
     const actor = { name, harness };
@@ -67,14 +67,27 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
   const actor =
     pursuer &&
     addActor(pursuer.agent.name, pursuer.agent.vendor, pursuer.sponsor.name);
-  for (const entry of outline.objects) {
-    if (entry.kind === "finding" && entry.record.source.vendor)
-      addActor(entry.record.source.by.name, entry.record.source.vendor);
+  if (update)
+    addActor(update.agent.name, update.agent.vendor, update.sponsor.name);
+  function addFinding({
+    by,
+    vendor,
+    sponsor,
+  }: GoalReadCheck["findings"][number]["source"]) {
+    if (vendor) addActor(by.name, vendor, sponsor?.name);
   }
-  for (const { asker } of requests) {
+  function addAsker({ asker }: (typeof requests)[number]) {
     if (asker?.kind === "agent" && asker.vendor)
       addActor(asker.name, asker.vendor.name, asker.sponsor.name);
   }
+  for (const entry of outline.objects) {
+    if (entry.kind === "finding") addFinding(entry.record.source);
+    if (entry.kind === "outcome") addAsker(entry.record);
+  }
+  for (const { checks } of [goal, ...outline.chapters])
+    for (const { findings } of checks)
+      for (const { source } of findings) addFinding(source);
+  for (const request of requests) addAsker(request);
   const [address, setAddress] = useState(() =>
     atChapter(at, at ? 2 : zooms.indexOf(choice.zoom)),
   );
@@ -125,11 +138,7 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
             });
           }
         }}
-        onBack={() => {
-          navigate(scene.goalHref);
-        }}
         onNavigate={navigate}
-        onRetry={refresh}
         onCopyLink={noAction}
         canDecide={() => false}
         canStepUp={() => false}

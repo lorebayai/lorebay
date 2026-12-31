@@ -274,7 +274,11 @@ export function Opened({
     const who = chapter.by ?? scene.agent;
     return frame(
       chapter.name,
-      <PersonAttribution name={who} date={chapter.dates} />,
+      who ? (
+        <PersonAttribution name={who} date={chapter.dates} />
+      ) : (
+        chapter.dates
+      ),
       <ChapterRecords chapter={chapter} view={view} open={open} />,
     );
   }

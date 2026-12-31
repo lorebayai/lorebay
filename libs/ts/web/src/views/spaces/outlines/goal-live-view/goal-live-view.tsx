@@ -188,6 +188,8 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   const writable = mayWrite && online;
   const link = (href?: string) =>
     allowedRouteHref(base, navigation, href, undefined, { spaceId });
+  const evidenceLink = (href?: string) =>
+    allowedSourceHref(base, navigation, href, undefined, { spaceId });
   const projectAsks = (asks: readonly Ask[]) =>
     asks.flatMap((ask) => {
       const { request } = ask;
@@ -258,15 +260,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
             if (thing.kind === "checked" && readable.kind === "checked") {
               const href =
                 thing.href === readable.href
-                  ? allowedSourceHref(
-                      base,
-                      navigation,
-                      readable.href,
-                      undefined,
-                      {
-                        spaceId,
-                      },
-                    )
+                  ? evidenceLink(readable.href)
                   : undefined;
               return [{ ...thing, href }];
             }
@@ -596,15 +590,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
         if (!current) return [];
         const href =
           current.evidence?.href === check.evidence?.href
-            ? allowedSourceHref(
-                base,
-                navigation,
-                current.evidence?.href,
-                undefined,
-                {
-                  spaceId,
-                },
-              )
+            ? evidenceLink(current.evidence?.href)
             : undefined;
         return [
           {
@@ -1234,11 +1220,21 @@ function LiveSurface({
         layout={outlined ? "outline" : "canvas"}
       />
       {!!readOnlyAsks?.length && (
-        <RecordList className={local.readOnlyRequests}>
-          {readOnlyAsks.map((ask) => (
-            <WaitingRequestRow key={ask.id} ask={ask} view={view} open={open} />
-          ))}
-        </RecordList>
+        <div
+          className={local.readOnlyRequests}
+          data-canvas={(!outlined && !gridShown && !phone) || undefined}
+        >
+          <RecordList>
+            {readOnlyAsks.map((ask) => (
+              <WaitingRequestRow
+                key={ask.id}
+                ask={ask}
+                view={view}
+                open={open}
+              />
+            ))}
+          </RecordList>
+        </div>
       )}
     </>
   );
@@ -1311,30 +1307,33 @@ function LiveSurface({
               scene.tone === "off" && scene.status ? scene.status : undefined,
             byline: {
               actor: actors[scene.agent] ?? { name: scene.agent },
-              text: scene.round ? (
-                <>
-                  {scene.tone === "off" && scene.status && (
-                    <>
-                      <strong className={local.statusAlert}>
-                        {scene.status}
-                      </strong>
-                      {" · "}
-                    </>
-                  )}
-                  {t.rich("web.goalOutlines.live.agentWrote", {
-                    agent: scene.agent,
-                    age: scene.round.age,
-                    strong: (chunks) => <strong>{chunks}</strong>,
-                  })}
-                </>
-              ) : scene.tone === "off" && scene.status ? (
-                <>
-                  <strong className={local.statusAlert}>{scene.status}</strong>
-                  {scene.why ? ` · ${scene.why}` : null}
-                </>
-              ) : (
-                `${scene.status}${scene.why ? ` · ${scene.why}` : ""}`
-              ),
+              text:
+                scene.agent && scene.round ? (
+                  <>
+                    {scene.tone === "off" && scene.status && (
+                      <>
+                        <strong className={local.statusAlert}>
+                          {scene.status}
+                        </strong>
+                        {" · "}
+                      </>
+                    )}
+                    {t.rich("web.goalOutlines.live.agentWrote", {
+                      agent: scene.agent,
+                      age: scene.round.age,
+                      strong: (chunks) => <strong>{chunks}</strong>,
+                    })}
+                  </>
+                ) : scene.tone === "off" && scene.status ? (
+                  <>
+                    <strong className={local.statusAlert}>
+                      {scene.status}
+                    </strong>
+                    {scene.why ? ` · ${scene.why}` : null}
+                  </>
+                ) : (
+                  `${scene.status}${scene.why ? ` · ${scene.why}` : ""}`
+                ),
             },
             onOpenCanvas: () => {
               setMode("canvas");
@@ -1758,7 +1757,9 @@ function LiveSurface({
                 phone={phone}
                 overlay={!!selected}
                 paused={paused}
-                requestBar={bar}
+                requestBar={
+                  <div className={local.outlineRequestViewport}>{bar}</div>
+                }
                 playback={
                   (!isReleased("seen_state", navigation.released) ||
                     catchUpData) &&

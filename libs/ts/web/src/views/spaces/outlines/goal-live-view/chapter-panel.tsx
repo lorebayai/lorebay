@@ -39,6 +39,8 @@ export function openThing(view: LiveView, thing: Thing, open: PanelSelection) {
     );
   if (ask) {
     open({ kind: "request", id: ask.id });
+  } else if (thing.kind === "made" && thing.href) {
+    view.navigate(thing.href);
   } else {
     open({
       kind: ["working", "waiting", "stopped"].includes(thing.kind)
