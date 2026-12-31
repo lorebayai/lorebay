@@ -78,12 +78,26 @@ export function DeclineRemaining({
 
   async function decline(reason: string) {
     if (!sameChoices || sending || hasRevised) return;
+    const asked = choices.map(({ proposal: { id, change } }) => ({
+      id,
+      hash: change.hash,
+    }));
     setSending(true);
     setAttempt(undefined);
     let stoppedAt = 0;
     try {
       for (const { send } of choices) {
-        const result = send(reason, { reasonText: reason });
+        const index = stoppedAt;
+        const result = send(reason, {
+          reasonText: reason,
+          onRecorded: () => {
+            setAttempt((attempt) =>
+              attempt?.asked === asked && attempt.stoppedAt === index
+                ? { asked, stoppedAt: index + 1 }
+                : attempt,
+            );
+          },
+        });
         if (result && !(await result)) return;
         stoppedAt += 1;
       }
@@ -91,14 +105,7 @@ export function DeclineRemaining({
     } catch {
       return;
     } finally {
-      if (stoppedAt < choices.length)
-        setAttempt({
-          asked: choices.map(({ proposal: { id, change } }) => ({
-            id,
-            hash: change.hash,
-          })),
-          stoppedAt,
-        });
+      if (stoppedAt < asked.length) setAttempt({ asked, stoppedAt });
       setSending(false);
       setChosen([]);
     }
@@ -110,6 +117,7 @@ export function DeclineRemaining({
       "and",
     );
   const waiting: string[] = [];
+  const revisedWaiting: string[] = [];
   const approved: string[] = [];
   let declined = 0;
   attempt?.asked.forEach((asked, index) => {
@@ -125,29 +133,36 @@ export function DeclineRemaining({
     } else if (state === "approved") {
       approved.push(title);
     } else if (state === "open") {
-      waiting.push(title);
+      (sameRevision ? waiting : revisedWaiting).push(title);
     }
   });
-  const stopped = !sending && (waiting.length > 0 || approved.length > 0) && (
-    <Notice role="status" tone="warning" className={css.declinedCount}>
-      {[
-        declined > 0 &&
-          t("web.requests.knowledgeReview.declinedBeforeRefusal", {
-            count: declined,
-          }),
-        approved.length > 0 &&
-          t("web.requests.knowledgeReview.alreadyApproved", {
-            titles: titles(approved),
-          }),
-        waiting.length > 0 &&
-          t("web.requests.knowledgeReview.declineWaiting", {
-            titles: titles(waiting),
-          }),
-      ]
-        .filter(Boolean)
-        .join(" ")}
-    </Notice>
-  );
+  const stopped = !sending &&
+    (waiting.length > 0 ||
+      revisedWaiting.length > 0 ||
+      approved.length > 0) && (
+      <Notice role="status" tone="warning" className={css.declinedCount}>
+        {[
+          declined > 0 &&
+            t("web.requests.knowledgeReview.declinedBeforeRefusal", {
+              count: declined,
+            }),
+          approved.length > 0 &&
+            t("web.requests.knowledgeReview.alreadyApproved", {
+              titles: titles(approved),
+            }),
+          revisedWaiting.length > 0 &&
+            t("web.requests.knowledgeReview.declineRevisedWaiting", {
+              titles: titles(revisedWaiting),
+            }),
+          waiting.length > 0 &&
+            t("web.requests.knowledgeReview.declineWaiting", {
+              titles: titles(waiting),
+            }),
+        ]
+          .filter(Boolean)
+          .join(" ")}
+      </Notice>
+    );
   if (proposals.length < 2) return stopped;
   if (!choices.length && !sending) return stopped;
   const title = t("web.requests.knowledgeReview.declineRemaining", {

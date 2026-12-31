@@ -552,7 +552,6 @@ export function FocusedRequestClient({
         }
         case "approve_knowledge":
         case "decline_knowledge": {
-          if (intent.kind === "decline_knowledge") intent.onRecorded?.();
           const value = result.value;
           if ("kind" in value && value.kind === "waiting") {
             const messageKey =
@@ -570,6 +569,7 @@ export function FocusedRequestClient({
             router.refresh();
             return;
           }
+          if (intent.kind === "decline_knowledge") intent.onRecorded?.();
           const state =
             intent.kind === "approve_knowledge" ? "approved" : "declined";
           const review = currentModel.request.review;
