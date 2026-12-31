@@ -412,6 +412,7 @@ pub(super) struct Proxy {
     pub(super) refreshes: Arc<AtomicUsize>,
     pub(super) requests: Arc<Mutex<Vec<Value>>>,
     pub(super) record_space_gets: Arc<AtomicBool>,
+    record_device_requests: Arc<AtomicBool>,
     record_polls: Arc<AtomicBool>,
     strip_interval: Arc<AtomicBool>,
     discovery_override: Arc<Mutex<DiscoveryOverride>>,
@@ -469,6 +470,7 @@ impl Proxy {
         let refreshes = Arc::new(AtomicUsize::new(0));
         let requests = Arc::new(Mutex::new(Vec::new()));
         let record_space_gets = Arc::new(AtomicBool::new(false));
+        let record_device_requests = Arc::new(AtomicBool::new(false));
         let record_polls = Arc::new(AtomicBool::new(false));
         let strip_interval = Arc::new(AtomicBool::new(false));
         let discovery_override = Arc::new(Mutex::new(DiscoveryOverride::default()));
@@ -483,6 +485,7 @@ impl Proxy {
             .refreshes(refreshes.clone())
             .requests(requests.clone())
             .record_space_gets(record_space_gets.clone())
+            .record_device_requests(record_device_requests.clone())
             .record_polls(record_polls.clone())
             .strip_interval(strip_interval.clone())
             .discovery_override(discovery_override.clone())
@@ -500,6 +503,7 @@ impl Proxy {
             refreshes,
             requests,
             record_space_gets,
+            record_device_requests,
             record_polls,
             strip_interval,
             discovery_override,
@@ -1066,8 +1070,10 @@ async fn record_request(state: &ProxyState, headers: &str, body: &[u8], response
     }
     let record_get = state.record_space_gets.load(Ordering::SeqCst)
         && headers.starts_with(&format!("GET /api{}", api("/namespaces/team/spaces")));
+    let record_device = state.record_device_requests.load(Ordering::SeqCst)
+        && headers.starts_with(&format!("POST {} ", oauth("/device")));
     if record_get
-        || headers.starts_with(&format!("POST {} ", oauth("/device")))
+        || record_device
         || headers.starts_with(&format!("PATCH /api{} ", api("/me/profile")))
         || headers.starts_with(&format!("POST /api{}/", agents_path("team")))
         || (headers.starts_with("POST ") && headers.contains("/comments "))
@@ -2011,6 +2017,7 @@ async fn login_truncates_device_name_to_server_texts_name_limit() {
     let limit = expected.chars().count() - 1;
     assert!(limit >= 1);
     let proxy = Proxy::start().await;
+    proxy.record_device_requests.store(true, Ordering::SeqCst);
     proxy.discovery_override.lock().await.limits_patch = Some(json!({"texts": {"name": limit}}));
     let login = proxy.device_login().await;
     proxy.server.decide_device(&login, "confirm").await;
