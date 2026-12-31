@@ -301,6 +301,31 @@ export const KnowledgeHubPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const KnowledgeHubTwoEntries: Story = {
+  name: "Knowledge hub · two flagged entries",
+  args: { state: "knowledge-hub-two" },
+};
+
+export const KnowledgeHubOneEntry: Story = {
+  name: "Knowledge hub · one flagged entry",
+  args: { state: "knowledge-hub-one" },
+};
+
+export const KnowledgeHubViewer: Story = {
+  name: "Knowledge hub · Viewer",
+  args: { state: "knowledge-hub-viewer" },
+};
+
+export const KnowledgeHubEmpty: Story = {
+  name: "Knowledge hub · no flags",
+  args: { state: "knowledge-hub-empty" },
+};
+
+export const KnowledgeHubFailedThenRetry: Story = {
+  name: "Knowledge hub · failed then retry",
+  args: { state: "knowledge-hub-failed" },
+};
+
 export const EveryWidget: Story = {
   name: "All Overview widgets",
   args: { state: "all-widgets" },

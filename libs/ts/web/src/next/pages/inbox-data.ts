@@ -115,6 +115,8 @@ export type InboxData = {
   unread: number;
   readAt: number;
   cursor?: InboxCursor;
+  /** IDs of the spaces the reader is a member of at this read. */
+  readableSpaces?: string[];
 };
 export type InboxPageData = Omit<InboxData, "waiting"> & {
   waiting: z.output<typeof listWaitingNext.answer> | null;

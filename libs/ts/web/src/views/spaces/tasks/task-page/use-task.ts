@@ -638,7 +638,6 @@ export function useTask(
     Record<
       string,
       {
-        itemId: string;
         itemTitle: string;
         version: number;
         outcome: "passed" | "failed";
@@ -1841,7 +1840,6 @@ export function useTask(
           : {
               ...current,
               [key]: {
-                itemId: item.id,
                 itemTitle: item.title,
                 version,
                 outcome,
