@@ -318,7 +318,7 @@
 }
 
 .sheetRow[data-phone] .rowReason {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-inline-size: 0;
   max-inline-size: 55%;
 }

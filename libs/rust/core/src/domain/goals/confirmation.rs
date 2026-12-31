@@ -392,10 +392,11 @@ pub(super) async fn standing_checks_for(
     reader_person: Option<&str>,
 ) -> Result<Vec<StandingCheck>, GoalError> {
     let tx = write.transaction();
+    let version = goal.terms_version;
     let rows = GoalTermCheckRepository::builder()
         .connection(tx)
         .build()
-        .at_version(goal.id, goal.terms_version)
+        .at_version(goal.id, version)
         .await?;
     let identities = GoalCheckRepository::builder()
         .connection(tx)
@@ -409,7 +410,8 @@ pub(super) async fn standing_checks_for(
         .build()
         .claims_and_failures(&ids)
         .await?;
-    let mut board = Board::load(at, goal, space_name, (&rows, goal.terms_version), &claims).await?;
+    let checks_at = (&rows[..], version, Vec::new());
+    let mut board = Board::load(at, goal, space_name, checks_at, &claims).await?;
     let tenant = goal.tenant_id.to_string();
     if let Some(reader) = reader_person {
         board

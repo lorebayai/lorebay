@@ -27,7 +27,15 @@ import {
 export interface ChangeLink {
   label: string;
   href: string;
+  variant?: "primary" | "quiet";
   open: () => void;
+}
+
+export interface WaitingEntryActor {
+  name: string;
+  bareName?: string;
+  harness?: string;
+  type: "agent" | "person";
 }
 
 export function KnowledgeReading({
@@ -50,6 +58,7 @@ export function KnowledgeReading({
   onNotMeMark,
   markPending = false,
   waiting,
+  waitingActor: entryWaitingActor,
   baseHref,
   destination,
   attachmentHref,
@@ -78,6 +87,7 @@ export function KnowledgeReading({
   onNotMeMark?: (entry: Entry, mark: string) => void;
   markPending?: boolean;
   waiting?: Waiting;
+  waitingActor?: WaitingEntryActor;
   baseHref: string;
   destination: { base: string; navigation: RouteNavigation };
   attachmentHref?: string;
@@ -155,13 +165,29 @@ export function KnowledgeReading({
     !entry.proposed &&
     (entry.changeWaiting ??
       (Boolean(entry.waitingChanges) || Boolean(waitingFlag)));
+  const waitingActor = showChangeWaiting
+    ? (entryWaitingActor ??
+      (waiting?.actor
+        ? {
+            name: waiting.actor,
+            bareName: waiting.bareName,
+            harness: waiting.harness,
+            type:
+              waiting.agent === false
+                ? ("person" as const)
+                : ("agent" as const),
+          }
+        : undefined))
+    : undefined;
   const changeWaitingText =
     showChangeWaiting && waitingFlag
       ? t("web.library.reading.changeWaitingCount", {
           count: waitingFlag.count ?? 1,
         })
       : undefined;
-  const hasWaitingPrimary = Boolean(showChangeWaiting && changeLink);
+  const hasWaitingPrimary = Boolean(
+    showChangeWaiting && changeLink && changeLink.variant !== "quiet",
+  );
 
   const serverBroken = serverFlags?.find(({ flag }) => flag === "broken_link");
   const serverReviewDue = Boolean(
@@ -374,8 +400,13 @@ export function KnowledgeReading({
       spaceName={spaceName}
       changeWaiting={showChangeWaiting}
       changeWaitingText={changeWaitingText}
+      changeWaitingActor={waitingActor}
       changeLink={
-        changeLink && { label: changeLink.label, href: changeLink.href }
+        changeLink && {
+          label: changeLink.label,
+          href: changeLink.href,
+          variant: changeLink.variant,
+        }
       }
       fix={fix}
       outgoing={outgoing}

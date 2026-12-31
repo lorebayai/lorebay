@@ -514,6 +514,34 @@ export function projectGoalWork(
   };
 }
 
+export function projectGoalSpendLines(t: Translate, goal: GoalRead): string[] {
+  if (
+    goal.spend.budget === null &&
+    goal.spend.total === null &&
+    goal.spend.figures.length === 0 &&
+    goal.spend.other_units.length === 0 &&
+    goal.spend.stopped.length === 0
+  ) {
+    return [];
+  }
+  const otherUnits =
+    goal.spend.budget !== null
+      ? goal.spend.other_units.map((u) => u.words)
+      : [];
+  const coverageLines =
+    goal.spend.coverage === false
+      ? goal.spend.stopped.length > 0
+        ? goal.spend.stopped.map((s) => s.words)
+        : [t("web.goalPages.page.spendCoverageMissing")]
+      : [];
+  return [
+    goal.spend.words,
+    ...otherUnits,
+    ...goal.spend.figures.map((f) => `${f.by.name}: ${f.words}`),
+    ...coverageLines,
+  ].filter(Boolean);
+}
+
 export function projectGoalDetails(
   t: Translate,
   goal: GoalRead,
@@ -525,22 +553,6 @@ export function projectGoalDetails(
   const isProposed = goal.state === "proposed";
   const proposed =
     goal.proposed && "by" in goal.proposed ? goal.proposed : undefined;
-  const otherUnits =
-    goal.spend.budget !== null
-      ? goal.spend.other_units.map((u) => u.words)
-      : [];
-  const coverageLines =
-    goal.spend.coverage === false
-      ? goal.spend.stopped.length > 0
-        ? goal.spend.stopped.map((s) => s.words)
-        : [t("web.goalPages.page.spendCoverageMissing")]
-      : [];
-  const spendLines = [
-    goal.spend.words,
-    ...otherUnits,
-    ...goal.spend.figures.map((f) => `${f.by.name}: ${f.words}`),
-    ...coverageLines,
-  ].filter(Boolean);
   const gatesRow =
     goal.terms.gates.length > 0
       ? [
@@ -691,20 +703,6 @@ export function projectGoalDetails(
         ...constraintsRow,
         ...gatesRow,
         ...recordedMeta,
-        ...(spendLines.length > 0
-          ? [
-              {
-                label: t("web.goalPages.page.spendLabel"),
-                value: (
-                  <ul>
-                    {spendLines.map((line, i) => (
-                      <li key={i}>{line}</li>
-                    ))}
-                  </ul>
-                ),
-              },
-            ]
-          : []),
       ];
   return {
     outcome: <TermWords value={goal.terms.outcome} />,

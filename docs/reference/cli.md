@@ -1486,7 +1486,7 @@ Usage: `lorebay open [OPTIONS] <LINK>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `<LINK>` | Yes | Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#T-1 |
+| `<LINK>` | Yes | Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#S-4 |
 | `--space <SPACE>` | No | Space of a #key reference, as a slug or namespace/space |
 
 ## `lorebay person`
