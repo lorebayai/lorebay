@@ -294,7 +294,7 @@ impl CreateTokenOperation {
         let values = create_approval_values(&stored, &place, days);
         Ok(ResolvedAsk::builder()
             .arguments(arguments)
-            .prompt(format!("Create token {}", stored.name))
+            .prompt(create_token_prompt(&stored.name))
             .values(values)
             .concerns_person(true)
             .subject(None)
@@ -335,7 +335,7 @@ impl CreateTokenOperation {
         ];
         Ok(Some(
             ChangeReading::builder()
-                .action(format!("Create token {}", stored.name))
+                .action(create_token_prompt(&stored.name))
                 .lines(lines)
                 .build(),
         ))
@@ -657,7 +657,7 @@ impl RevokeTokenOperation {
         ];
         Ok(ResolvedAsk::builder()
             .arguments(arguments)
-            .prompt(format!("Revoke token {}", row.name))
+            .prompt(revoke_token_prompt(&row.name))
             .values(values)
             .concerns_person(true)
             .subject(None)
@@ -822,6 +822,24 @@ fn expires_label(days: i64) -> String {
         messages,
         "control-approval-expires-days",
         days = MessageValue::Count(days)
+    )
+    .english()
+}
+
+fn create_token_prompt(name: &str) -> String {
+    message!(
+        messages,
+        "control-approval-create-token-prompt",
+        name = MessageValue::Text(name.to_owned())
+    )
+    .english()
+}
+
+fn revoke_token_prompt(name: &str) -> String {
+    message!(
+        messages,
+        "control-approval-revoke-token-prompt",
+        name = MessageValue::Text(name.to_owned())
     )
     .english()
 }

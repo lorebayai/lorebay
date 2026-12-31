@@ -128,3 +128,5 @@ control-approval-expires-days = { $days } days
 control-approval-step-up-create-token = creates the token { $name }
 control-approval-step-up-revoke-token = revokes the token { $name }
 control-approval-step-up-revoke-token-unknown = revokes a token
+control-approval-create-token-prompt = Create token { $name }
+control-approval-revoke-token-prompt = Revoke token { $name }

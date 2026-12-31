@@ -523,6 +523,10 @@ async fn assert_token_absent(server: &Server, owner: &Value, name: &str) {
 
 async fn assert_create_token_approval_read(server: &Server, browser: &Value, id: &str) {
     let read_browser = read_browser_request(server, browser, id).await;
+    assert_eq!(
+        read_browser["words"]["action"],
+        "Create token release-script"
+    );
     let values = read_browser["words"]["values"].as_array().unwrap();
     assert!(
         values
@@ -692,6 +696,10 @@ async fn agent_revoke_token_ask_revokes_only_after_step_up_approval() {
     let id = asked["request"]["id"].as_str().unwrap();
     assert_token_works(&server, secret, "/v1/me/profile").await;
     let read_browser = read_browser_request(&server, &browser, id).await;
+    assert_eq!(
+        read_browser["words"]["action"],
+        "Revoke token release-script"
+    );
     assert_eq!(read_browser["target"]["kind"], "token");
     assert_eq!(read_browser["target"]["title"], "release-script");
     let approved = step_up_approve(&server, &browser, id, &Uuid::now_v7().to_string()).await;
