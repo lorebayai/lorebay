@@ -439,3 +439,66 @@ async fn mount_resolved_approval_reads(
         .await;
     }
 }
+
+#[tokio::test]
+async fn decline_accepts_duplicate_short_link() {
+    let fake = FakeServer::start().await;
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let (space_id, entry_id) = (Uuid::now_v7().to_string(), Uuid::now_v7().to_string());
+    let short_link = format!("{}/k/abcd1234", fake.url);
+    fake.mount_namespace_reads().await;
+    for ns_ref in ["team", fake.namespace_id.as_str()] {
+        fake.mount_json(
+            "GET",
+            &format!("/api{}/spaces/team", api(&format!("/namespaces/{ns_ref}"))),
+            200,
+            json!({
+                "id": space_id, "slug": "team", "name": "Team",
+                "role": "admin", "namespace": {"id": fake.namespace_id},
+            }),
+        )
+        .await;
+    }
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/links/abcd1234"),
+        200,
+        json!({
+            "kind": "knowledge", "id": entry_id, "key": "K-1",
+            "address": format!("{}/team/team/knowledge/K-1", fake.url),
+            "space": {"id": space_id, "slug": "team"},
+            "namespace": {"id": fake.namespace_id, "slug": "team"},
+        }),
+    )
+    .await;
+
+    for (target, expected_dup) in [
+        (short_link.as_str(), "K-1"),
+        ("docs.old/setup.md", "docs.old/setup.md"),
+        ("guides/c#-style.md", "guides/c#-style.md"),
+    ] {
+        let prop_id = Uuid::now_v7().to_string();
+        let hash = format!("hash-{prop_id}");
+        Mock::given(method("POST"))
+            .and(path(format!("{ns_path}/spaces/team/knowledge/proposals/{prop_id}/decline")))
+            .and(wiremock::matchers::body_partial_json(
+                json!({"hash": hash, "reason": "duplicate", "duplicate_of": expected_dup}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "outcome": "done",
+                "proposals": [{"decline_duplicate_of": {"key": "K-1"}}],
+            })))
+            .expect(1)
+            .mount(&fake.server)
+            .await;
+
+        let declined = fake
+            .run(&[
+                "knowledge", "decline", &prop_id, "--space", "team", "--hash", &hash,
+                "--reason", "duplicate", "--duplicate-of", target, "--json",
+            ])
+            .await;
+        assert_success(&declined);
+        assert_eq!(body(&declined)["proposals"][0]["decline_duplicate_of"]["key"], "K-1");
+    }
+}

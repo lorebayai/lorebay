@@ -537,3 +537,82 @@ async fn goal_approve_hands_off_to_step_up_and_prints_receipt() {
         "{stdout}"
     );
 }
+
+async fn mount_replaced_goal_proposal(fake: &FakeServer) -> (String, String, String, String) {
+    let ns_path = format!("/api{}", api(&format!("/namespaces/{}", fake.namespace_id)));
+    let (goal_id, req1, req2) = (
+        Uuid::now_v7().to_string(),
+        Uuid::now_v7().to_string(),
+        Uuid::now_v7().to_string(),
+    );
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team/requests/R-1"),
+        200,
+        json!({
+            "id": req1, "key": "R-1", "kind": "proposal", "status": "pending",
+            "approval_version": "av-1",
+            "target": {"kind": "goal", "id": goal_id, "key": "G-1", "version": 1},
+        }),
+    )
+    .await;
+    fake.mount_json(
+        "GET",
+        &format!("{ns_path}/spaces/team/goals/G-1"),
+        200,
+        json!({
+            "id": goal_id, "key": "G-1", "terms": {"version": 1},
+            "waiting": [{"kind": "proposal", "request": {"id": req2, "key": "R-2"}}],
+        }),
+    )
+    .await;
+    for suffix in ["R-2", &req2] {
+        fake.mount_json(
+            "GET",
+            &format!("{ns_path}/spaces/team/requests/{suffix}"),
+            200,
+            json!({
+                "id": req2, "key": "R-2", "kind": "proposal", "status": "pending",
+                "decisions": [{"operation": "approve_goal"}],
+                "target": {"kind": "goal", "id": goal_id, "key": "G-1", "version": 1},
+            }),
+        )
+        .await;
+    }
+    (ns_path, goal_id, req1, req2)
+}
+
+#[tokio::test]
+async fn goal_approval_refuses_a_replacement_with_the_same_version() {
+    let fake = FakeServer::start().await;
+    let (ns_path, goal_id, _req1, req2) = mount_replaced_goal_proposal(&fake).await;
+    Mock::given(method("POST"))
+        .and(path(format!("{ns_path}/spaces/team/goals/{goal_id}/approve")))
+        .and(wiremock::matchers::body_partial_json(
+            json!({"version": 1, "request": req2}),
+        ))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"outcome": "done", "terms": {"version": 2}})),
+        )
+        .expect(1)
+        .mount(&fake.server)
+        .await;
+
+    assert_success(
+        &fake
+            .run(&["request", "show", "R-1", "--space", "team"])
+            .await,
+    );
+    let refused = fake
+        .run(&["goal", "approve", "G-1", "--space", "team", "--version", "1", "--json"])
+        .await;
+    assert_eq!(refused.status.code(), Some(2));
+    let problem: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    let mark = problem["preview"]["approval_version"].as_str().unwrap();
+    assert_success(
+        &fake
+            .run(&["request", "approve", &req2, "--space", "team", "--version", mark])
+            .await,
+    );
+}
