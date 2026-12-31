@@ -6,7 +6,6 @@ import { getNamespace } from "../../api/namespaces";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
-import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { readFrameTimeZone } from "../../server/frame";
 import { modeShows } from "../../server/frame-counts";
 import { requestLocale } from "../../server/request-locale";
@@ -26,31 +25,34 @@ export function GET(request: Request) {
   return browserRead(
     request,
     query,
-    async ({ namespace, source, goals }, userId) => {
+    async ({ namespace, source, goals }, userId, { discovery, released }) => {
       try {
-        const [found, discovery, released, locale, timeZone, t] =
-          await Promise.all([
-            call(getNamespace, { namespace }),
-            readDiscovery(),
-            readReleasedSurfaces(),
-            requestLocale(request.headers),
-            readFrameTimeZone(),
-            getTranslations(),
-          ]);
         // The part's own surface has to be released too, and the person's mode has to show Home.
         const served = Object.values(homeWidgets).some(
           (widget) =>
             widget.source === source && isReleased(widget.surface, released),
         );
-        if (!served || !modeShows(discovery, found, locale, "home"))
+        if (!served) return emptyResponse(404);
+        const [found, headerLocale] = await Promise.all([
+          call(getNamespace, { namespace }),
+          requestLocale(request.headers),
+        ]);
+        if (!modeShows(discovery, found, headerLocale, "home"))
           return emptyResponse(404);
+        const [locale, timeZone, t] = await Promise.all([
+          getLocale(),
+          source === "waiting" || source === "agents" || source === "results"
+            ? readFrameTimeZone(released)
+            : "UTC",
+          getTranslations(),
+        ]);
         const context = homeContext({
           namespace: found,
           userId,
           released,
           timeZone,
           t,
-          locale: await getLocale(),
+          locale,
           allGoals: goals === "all",
         });
         return await readHomeSource(source, context);

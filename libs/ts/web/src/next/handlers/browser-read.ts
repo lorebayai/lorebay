@@ -1,8 +1,8 @@
 import type { z } from "zod";
 
-import type { Surface } from "../../api/discovery";
-import { isReleased } from "../../capabilities";
-import { readReleasedSurfaces } from "../../server/discovery";
+import type { Discovery, Surface } from "../../api/discovery";
+import { isReleased, releasedSurfaces } from "../../capabilities";
+import { readDiscovery } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
@@ -12,7 +12,11 @@ type ReadSurfaces = Surface | readonly Surface[];
 export async function browserRead<Schema extends z.ZodObject>(
   request: Request,
   schema: Schema,
-  read: (query: z.output<Schema>, reader: string) => Promise<unknown>,
+  read: (
+    query: z.output<Schema>,
+    reader: string,
+    context: { discovery: Discovery; released: ReadonlySet<string> },
+  ) => Promise<unknown>,
   surface:
     ReadSurfaces | ((query: z.output<Schema>) => ReadSurfaces) = "space_pages",
   validationFields?: readonly string[],
@@ -27,7 +31,8 @@ export async function browserRead<Schema extends z.ZodObject>(
       return emptyResponse(400);
     const query = schema.safeParse(Object.fromEntries(search));
     if (!query.success) return emptyResponse(400);
-    const released = await readReleasedSurfaces();
+    const discovery = await readDiscovery();
+    const released = releasedSurfaces(discovery);
     const required =
       typeof surface === "function" ? surface(query.data) : surface;
     const available =
@@ -35,7 +40,10 @@ export async function browserRead<Schema extends z.ZodObject>(
         ? isReleased(required, released)
         : required.some((entry) => isReleased(entry, released));
     if (!available) return emptyResponse(404);
-    const answer = await read(query.data, viewer.userId);
+    const answer = await read(query.data, viewer.userId, {
+      discovery,
+      released,
+    });
     return answer instanceof Response
       ? answer
       : Response.json(answer, { headers: privateHeaders });
