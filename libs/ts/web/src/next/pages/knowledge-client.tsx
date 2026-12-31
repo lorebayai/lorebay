@@ -3134,6 +3134,8 @@ function KnowledgeWorkspace({
     useState<ReviewSelection | null>();
   const [focusedChangeId, setFocusedChangeId] = useState<string>();
   const [openCommentsUuid, setOpenCommentsUuid] = useState<string>();
+  const [dismissedProposalComment, setDismissedProposalComment] =
+    useState<string>();
   const addressedProposal = mergedProposals.find(
     ({ id }) => id === focusedRequestKey,
   );
@@ -3162,8 +3164,10 @@ function KnowledgeWorkspace({
     (activeProposal.changes.find(({ id }) => id === activeChangeId) ??
       activeProposal.changes[0]);
   const proposalUuid = activeChange && uuidFor(activeChange);
+  const proposalCommentLink =
+    linkedComment === dismissedProposalComment ? undefined : linkedComment;
   const linkTargetsActiveChange = Boolean(
-    linkedComment &&
+    proposalCommentLink &&
     proposalUuid &&
     addressedProposal === activeProposal &&
     linkedChange?.id === activeChange.id,
@@ -3248,7 +3252,7 @@ function KnowledgeWorkspace({
   const unavailableProposalLink = Boolean(
     commentsReleased &&
     !offline &&
-    linkedComment &&
+    proposalCommentLink &&
     focusedRequestKey &&
     reviewSelection !== null &&
     (!linkedChange ||
@@ -3259,6 +3263,20 @@ function KnowledgeWorkspace({
   );
   const onCommentsOpenChange = (open: boolean) => {
     setOpenCommentsUuid(open ? proposalUuid : undefined);
+  };
+  const dismissProposalComment = () => {
+    setDismissedProposalComment(linkedComment);
+  };
+  const leaveProposalComments = (
+    proposalId: string | undefined,
+    changeId: string | undefined,
+  ) => {
+    if (
+      linkTargetsActiveChange &&
+      (proposalId !== activeProposal?.id || changeId !== activeChange?.id)
+    )
+      dismissProposalComment();
+    setOpenCommentsUuid(undefined);
   };
 
   if (gone && !keep) notFound();
@@ -3292,10 +3310,11 @@ function KnowledgeWorkspace({
         initial={focusedRequestKey}
         initialChangeId={linkedChange?.id}
         onActiveChange={(selection) => {
+          leaveProposalComments(selection?.proposalId, selection?.changeId);
           setReviewSelection(selection ?? null);
-          setOpenCommentsUuid(undefined);
         }}
         onCommentsOpenChange={onCommentsOpenChange}
+        onDismissCommentLink={dismissProposalComment}
         commentsFor={(proposal, change) =>
           proposal.id === activeProposal?.id && change.id === activeChange?.id
             ? proposalComments
@@ -3345,13 +3364,16 @@ function KnowledgeWorkspace({
           : focusedProposal
       }
       decisions={mergedDecisions}
-      activeChangeId={activeChangeId}
-      onSelectChange={(change) => {
+      initialChangeId={linkedChange?.id}
+      onActiveChange={(change) => {
+        leaveProposalComments(focusedProposal.id, change);
         setFocusedChangeId(change);
-        setOpenCommentsUuid(undefined);
       }}
-      comments={proposalComments}
+      commentsFor={(change) =>
+        change.id === activeChange?.id ? proposalComments : undefined
+      }
       onCommentsOpenChange={onCommentsOpenChange}
+      onDismissCommentLink={dismissProposalComment}
       opening={{ viewed: [] }}
       context={buildReviewContext(focusedProposal)}
       phone={phone}

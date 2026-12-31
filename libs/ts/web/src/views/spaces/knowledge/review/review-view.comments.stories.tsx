@@ -46,11 +46,11 @@ async function openComments(canvasElement: HTMLElement) {
 }
 
 async function typeDraft(canvasElement: HTMLElement) {
-  await userEvent.click(
-    await inPage(canvasElement).findByRole("textbox", {
-      name: "Write a comment",
-    }),
-  );
+  const field = await inPage(canvasElement).findByRole("textbox", {
+    name: "Write a comment",
+  });
+  await userEvent.clear(field);
+  await userEvent.click(field);
   await userEvent.paste(draft);
 }
 

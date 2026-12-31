@@ -1810,7 +1810,7 @@ export function reviewFixture(state: string) {
   const alone = proposalStates[state];
   if (alone)
     return {
-      queue: state === "proposal-comments-batch" ? [alone, rule] : [alone],
+      queue: [alone],
       initial: alone.id,
       others:
         state === "proposal-comments-viewer"

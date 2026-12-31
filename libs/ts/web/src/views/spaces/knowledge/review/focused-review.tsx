@@ -162,7 +162,9 @@ export function FocusedReview({
   context,
   onViewedChange,
   activeChangeId,
+  initialChangeId,
   onSelectChange,
+  onActiveChange,
   queued,
   batchSlot,
   footnote,
@@ -180,7 +182,9 @@ export function FocusedReview({
   renderChangeAction,
   paneRef,
   comments: recordComments,
+  commentsFor,
   onCommentsOpenChange,
+  onDismissCommentLink,
   editOnApprove = true,
   approveAll = true,
   outcome,
@@ -194,7 +198,9 @@ export function FocusedReview({
   opening: ReviewOpening;
   onViewedChange?: (viewed: readonly string[]) => void;
   activeChangeId?: string;
+  initialChangeId?: string;
   onSelectChange?: (changeId: string) => void;
+  onActiveChange?: (changeId: string | undefined) => void;
   /** Whether the controlling queue has rows for this proposal; without any, the pane steps through it. */
   queued?: boolean;
   /** Where a controlling queue shows this batch's approval. */
@@ -215,7 +221,9 @@ export function FocusedReview({
   renderChangeAction?: (change: Change) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
+  commentsFor?: (change: Change) => RecordComments | undefined;
   onCommentsOpenChange?: (open: boolean) => void;
+  onDismissCommentLink?: () => void;
   editOnApprove?: boolean;
   approveAll?: boolean;
   outcome?: WriteOutcome;
@@ -312,7 +320,9 @@ export function FocusedReview({
   );
   if (seen.size !== viewed.size) setViewed(seen);
   const [phoneEnd, setPhoneEnd] = useState(!!opening.end);
-  const [ownOpen, setOwnOpen] = useState(changes[0]?.id ?? "");
+  const [ownOpen, setOwnOpen] = useState(
+    initialChangeId ?? changes[0]?.id ?? "",
+  );
   const open = activeChangeId ?? ownOpen;
   // A decision moves on only once it is recorded, so a refused one stays in view.
   const [awaiting, setAwaiting] = useState<{ decided: string; next: string }>();
@@ -378,6 +388,13 @@ export function FocusedReview({
   const single = changes.length === 1;
   const rule = single ? ruleChanges[0] : undefined;
   const current = changes.find(({ id }) => id === open) ?? changes[0];
+  const currentId = current?.id;
+  const reportActiveChange = useEffectEvent((id: string | undefined) => {
+    onActiveChange?.(id);
+  });
+  useEffect(() => {
+    reportActiveChange(currentId);
+  }, [currentId]);
   const decidedElsewhere = proposal.condition === "decided";
   // A decided proposal has no end screen, so its changes and menu stay on screen.
   const atEnd = phone && phoneEnd && !decidedElsewhere;
@@ -387,7 +404,9 @@ export function FocusedReview({
     !proposal.erasure &&
     !proposal.erasedAt &&
     isReleased("comments", navigation.released)
-      ? recordComments
+      ? commentsFor
+        ? commentsFor(current)
+        : recordComments
       : undefined;
   const linkedComment = comments?.linkedCommentId;
   const linkKey = linkedComment && `${comments.recordId}:${linkedComment}`;
@@ -704,7 +723,10 @@ export function FocusedReview({
   function showComments(open: boolean) {
     setFormDraft((draft) => (draft.focus ? { ...draft, focus: false } : draft));
     setOpenCommentsFor(open ? current?.id : undefined);
-    if (!open && linkKey) setDismissedCommentLink(linkKey);
+    if (!open && linkKey) {
+      setDismissedCommentLink(linkKey);
+      onDismissCommentLink?.();
+    }
   }
 
   function leaveComments() {

@@ -98,6 +98,7 @@ export interface ReviewViewProps extends SceneNavigation {
   ) => RecordComments | undefined;
   onActiveChange?: (selection: ReviewSelection | undefined) => void;
   onCommentsOpenChange?: (open: boolean) => void;
+  onDismissCommentLink?: () => void;
   editOnApprove?: boolean;
   approveAll?: boolean;
   writesClosed?: boolean;
@@ -199,6 +200,7 @@ function KnowledgeReview({
   commentsFor,
   onActiveChange,
   onCommentsOpenChange,
+  onDismissCommentLink,
   editOnApprove = true,
   approveAll = true,
   writesClosed = false,
@@ -672,6 +674,7 @@ function KnowledgeReview({
       paneRef={paneRef}
       comments={currentComments}
       onCommentsOpenChange={onCommentsOpenChange}
+      onDismissCommentLink={onDismissCommentLink}
       phone={phone}
       opening={{
         ...(revision === openingRevision ? opening : {}),
