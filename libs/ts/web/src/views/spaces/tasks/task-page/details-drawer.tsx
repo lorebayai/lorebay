@@ -17,7 +17,7 @@ import { StateChip } from "@lorebay/ui/state-chip";
 import { useRef, type ReactNode } from "react";
 import { stylesFor } from "../tasks-list/task-appearance";
 import { DetailsTab } from "./details-tab";
-import { StandingVerdictLine } from "./task-header";
+import { sameReason, StandingVerdictLine } from "./task-header";
 import { Facts } from "./task-facts";
 import { AsksCount, resultHasSummaryTab } from "./result-page";
 import { TaskFilesTab } from "./task-files-tab";
@@ -73,7 +73,7 @@ function StandingVerdictBlock({
         ) : (
           <>
             {scene.why}
-            {recordedReason && (
+            {recordedReason && !sameReason(scene.why, recordedReason) && (
               <>
                 {" · "}
                 <q>{recordedReason}</q>
@@ -188,7 +188,7 @@ function DetailsBody({
           onRetry={versionPage.onRetry}
         />
       )}
-      <Facts view={view} />
+      <Facts view={view} omitIds={["goal"]} showKeys />
       <TaskStateDetails view={view} />
       <DetailsTab view={view} />
       {!view.phone && <TaskFiles view={view} />}

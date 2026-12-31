@@ -800,6 +800,7 @@ function TaskPage({
                         "web.tasks.taskPage.nextAttemptPromptCopyFallback",
                       )}
                       value={manualReturn}
+                      hideFailurePrefix
                     />
                   )}
                 </>
@@ -1507,24 +1508,7 @@ function TaskPage({
       {phone && (
         <DetailsDrawer
           view={view}
-          extra={
-            !view.historyRequest && (
-              <>
-                {urgentFacts.length > 0 && (
-                  <Facts
-                    view={{
-                      ...view,
-                      scene: {
-                        ...view.scene,
-                        facts: urgentFacts,
-                      },
-                    }}
-                  />
-                )}
-                {offerFollowup}
-              </>
-            )
-          }
+          extra={!view.historyRequest && offerFollowup}
         />
       )}
     </article>

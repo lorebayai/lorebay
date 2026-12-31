@@ -1412,6 +1412,7 @@ export function FailedView({
               key={manualAttempt}
               label={t("web.tasks.taskPage.taskPromptCopyFallback")}
               value={prompt.text}
+              hideFailurePrefix
             />
           )}
         </section>
@@ -1759,6 +1760,7 @@ export function CanceledView({
               key={manualFollowUpAttempt}
               label={t("web.tasks.taskPage.followUpPromptCopyFallback")}
               value={manualFollowUp}
+              hideFailurePrefix
             />
           )}
         </>
