@@ -56,33 +56,23 @@ its counts. The primary action sits beside Display on a computer.
 
 ## Remove a member
 
-Jordan opens Priya Nair's record and chooses Remove. The 460px dialog (bottom
-sheet below 600px) asks "Remove Priya Nair?" with short lead sentences:
-the server's access line (or losing access now), which agents stop / how many
-tasks are canceled, and any pending requests that are withdrawn or left
-unassigned. Below that sits the shared "Passes on" list: newly-read
-private spaces first (lock icon, "can read it now" only for gaining Owners of
-that space), other spaces, goals with their space in gray, at most one open
-requests row showing its actual recipient(s), and hidden items ("You" for
-the viewer, "to an Owner" for spaces and goals, "to someone else" for requests).
-Rows that grant new private-space access (named or "1 private space | You")
-always show. A quiet "Show N more" button aligned with the list's start edge
-reveals remaining "Passes on" rows and a second "Also ends" list (planned tasks
-returned, goals losing their agent, tokens, CLI sign-ins, webhooks — label at
-start, count at end) and moves focus
-to the first newly revealed row. On a phone below 600px, rows stay one line
-when both parts fit; only pairs that don't fit wrap the person onto a second
-line, and numbers never wrap. Any server line stays in sight on every width.
-With access alone, there are no lists and no expand button. Giving Priya a
-server's own role that caps her Space roles at Viewer keeps her read access.
-Lifting that role says her higher Space roles apply again. The role change
-confirmation also shows details about the affected spaces.
+Jordan opens Priya Nair's record and chooses Remove. The dialog asks
+“Remove Priya Nair?” and shows the short effects and any required server
+lines. “See what changes” replaces the short rows on a computer and opens
+a sheet with Back on a phone. Passes on shows each recipient with their
+spaces, goals and requests. The lock and “can now read it” mark new
+private access. Private work beyond the viewer's access is counted.
+Stops shows agents, affected work and sign-ins that end. Stays names the
+work retained under the former member. Access alone needs no disclosure.
+Giving someone a role that caps their space roles at Viewer keeps read
+access. Lifting that role restores their higher space roles.
 
-Storybook: Remove a member · Remove a member with no work · Give a role that caps Space roles · Lift a role that caps Space roles · Lift a role that caps Space roles on a phone.
-
-Phone confirmation states: Remove a member · Remove a member with no work · Give a role that caps Space roles.
-
-Storybook: Remove a member with many effects.
+Storybook: Remove a member, closed · Remove a member · Alex removes a member ·
+Remove a member on a phone · Remove a member with no work · A removal with
+only canceled tasks · A removal with only canceled tasks on a phone · Remove
+a member with many effects · Remove a member with many effects on a phone ·
+Give a role that caps Space roles · Lift a role that caps Space roles ·
+Lift a role that caps Space roles on a phone.
 
 ## A server's own role
 

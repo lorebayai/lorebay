@@ -1,13 +1,19 @@
 import { Link } from "@lorebay/ui/link";
 import type { Translate } from "@lorebay/ui/messages";
 import { Notice } from "@lorebay/ui/notice";
-import type { MouseEvent, ReactNode } from "react";
+import type { MouseEvent } from "react";
+import type { Formats } from "@lorebay/ui/format";
 import { basedRouteHref } from "../../../../shell/route-navigation";
 import {
-  PassesOn,
-  type AlsoEndsRow,
-  type PassesOnRow,
-} from "../../../../shell/passes-on";
+  changeAccessLine,
+  changeAccessWarning,
+  changeWorkLines,
+  groupChangeRecipients,
+  sumChangeWork,
+  type ChangeSummaryItem,
+  type ChangeSummaryPerson,
+  type ChangeSummaryProps,
+} from "@lorebay/ui/change-summary";
 import { routePath } from "../../../../routes";
 import {
   normalizeConfirmationValue,
@@ -16,34 +22,16 @@ import {
 } from "./model";
 import styles from "./deletion-content.module.css";
 
-export function deletionAlwaysVisible(
+export function deletionRequiredContent(
   t: Translate,
   deletion: DeleteAccount,
-  includeWebhooks: boolean,
-  exportHref: string | undefined,
   onFollow: (event: MouseEvent<HTMLAnchorElement>, href: string) => void,
   webBase: string,
   refusal?: string,
   refusalOrgs?: readonly DeletionRefusalOrg[],
-  headingLevel: "h2" | "h3" = "h3",
 ) {
   const hostLines = deletion.lines ?? [];
-  const rows = deletionPassesOnRows(deletion);
-  const alsoEnds = deletionAlsoEndsRows(
-    t,
-    deletion,
-    includeWebhooks,
-    exportHref,
-    onFollow,
-  );
-  if (
-    !refusal &&
-    hostLines.length === 0 &&
-    rows.length === 0 &&
-    alsoEnds.length === 0
-  ) {
-    return undefined;
-  }
+  if (!refusal && hostLines.length === 0) return undefined;
   return (
     <>
       {refusal && (
@@ -95,264 +83,163 @@ export function deletionAlwaysVisible(
           ))}
         </div>
       )}
-      <PassesOn rows={rows} alsoEnds={alsoEnds} headingLevel={headingLevel} />
     </>
   );
 }
 
-export function deletionPassesOnRows(deletion: DeleteAccount): PassesOnRow[] {
-  const rows: PassesOnRow[] = [];
-  let requests = 0;
-  const requestRecipients = new Map<
-    string,
-    { id: string; name: string; username?: string }
-  >();
-  for (const org of deletion.organizations) {
+function* deletionRecipients(
+  t: Translate,
+  organizations: DeleteAccount["organizations"],
+): Iterable<[ChangeSummaryPerson, ChangeSummaryItem]> {
+  for (const org of organizations) {
+    const person = (owner: { id: string; name: string; username: string }) => ({
+      ...owner,
+      id: `${org.id}:${owner.id}`,
+      organization: org.name,
+    });
     for (const space of org.spaceOwners ?? []) {
-      const gaining = new Set(space.private ? space.gainingOwnerIds : []);
-      rows.push({
-        kind: "space",
-        id: `${org.id}:${space.spaceId}`,
-        name: space.spaceName,
-        isPrivate: space.private,
-        owners: space.owners.map((owner) => ({
-          id: owner.id,
-          name: owner.name,
-          username: owner.username,
-          gainsAccess: gaining.has(owner.id),
-        })),
-      });
-    }
-    for (const goal of org.passingGoals ?? []) {
-      rows.push({
-        kind: "goal",
-        id: `${org.id}:${goal.spaceId}:${goal.goalId}`,
-        title: goal.title,
-        spaceName: goal.spaceName,
-        recipient: {
-          id: goal.recipient.id,
-          name: goal.recipient.name,
-          username: goal.recipient.username,
-        },
-      });
-    }
-    for (const group of org.passingRequests ?? []) {
-      if (group.recipient) {
-        requests += group.count;
-        if (!requestRecipients.has(group.recipient.id)) {
-          requestRecipients.set(group.recipient.id, {
-            id: group.recipient.id,
-            name: group.recipient.name,
-            username: group.recipient.username,
-          });
-        }
+      for (const owner of space.owners) {
+        yield [
+          person(owner),
+          {
+            id: `${org.id}:space:${space.spaceId}`,
+            kind: "space",
+            label: space.spaceName,
+            isPrivate: space.private,
+            gainsAccess:
+              space.private && space.gainingOwnerIds.includes(owner.id),
+          },
+        ];
       }
     }
-  }
-  if (requests > 0) {
-    rows.push({
-      kind: "requests",
-      id: "requests",
-      count: requests,
-      recipients: [...requestRecipients.values()],
-    });
-  }
-  return rows;
-}
-
-export function deletionAlsoEndsRows(
-  t: Translate,
-  deletion: DeleteAccount,
-  includeWebhooks: boolean,
-  exportHref: string | undefined,
-  onFollow: (
-    event: MouseEvent<HTMLAnchorElement>,
-    href: string,
-  ) => void = () => {},
-): AlsoEndsRow[] {
-  const personal = deletion.personal;
-  let plannedTasks = 0;
-  let goalsReleased = 0;
-  let withdrawn = 0;
-  let unassigned = 0;
-  let signIns = 0;
-  let cliSignIns = 0;
-  let tokens = 0;
-
-  for (const org of deletion.organizations) {
-    signIns += org.signIns;
-    cliSignIns += org.cliSignIns ?? 0;
-    tokens += org.tokens;
-    for (const agent of org.agents) {
-      plannedTasks += agent.plannedTasksReturned;
-      goalsReleased += agent.goalsReleased;
-      withdrawn += agent.requests;
-    }
-    if (org.privateWork && org.privateWork.spaces > 0) {
-      plannedTasks += org.privateWork.plannedTasksReturned;
-      goalsReleased += org.privateWork.goalsReleased;
-      withdrawn += org.privateWork.requestsWithdrawn;
-    }
-    for (const group of org.withdrawnRequests ?? []) {
-      withdrawn += group.count;
+    for (const goal of org.passingGoals ?? []) {
+      yield [
+        person(goal.recipient),
+        {
+          id: `${org.id}:goal:${goal.spaceId}:${goal.goalId}`,
+          kind: "goal",
+          label: goal.title,
+          spaceName: goal.spaceName,
+        },
+      ];
     }
     for (const group of org.passingRequests ?? []) {
-      if (!group.recipient) unassigned += group.count;
+      if (!group.recipient || group.count === 0) continue;
+      yield [
+        person(group.recipient),
+        {
+          id: `${org.id}:requests:${group.spaceId ?? "outside"}`,
+          kind: "requests",
+          label: t("web.account.profile.delete.passingRequests", {
+            count: group.count,
+          }),
+          spaceName: group.spaceName ?? undefined,
+        },
+      ];
     }
   }
-
-  const rows: AlsoEndsRow[] = [];
-  if (personal) {
-    if (personal.spaces > 0) {
-      const label = t("web.account.profile.delete.personalSpacesLabel");
-      rows.push({
-        id: "personal-spaces",
-        label: exportHref ? (
-          <span>
-            {label}{" "}
-            <Link
-              href={exportHref}
-              onClick={(event) => {
-                onFollow(event, exportHref);
-              }}
-            >
-              {t("web.account.profile.delete.exportSpaces")}
-            </Link>
-          </span>
-        ) : (
-          label
-        ),
-        value: String(personal.spaces),
-      });
-    }
-    if (personal.goals > 0) {
-      rows.push({
-        id: "personal-goals",
-        label: t("web.account.profile.delete.personalGoalsLabel"),
-        value: String(personal.goals),
-      });
-    }
-    if (personal.files > 0) {
-      rows.push({
-        id: "personal-files",
-        label: t("web.account.profile.delete.personalFilesLabel"),
-        value: String(personal.files),
-      });
-    }
-    if (personal.agents > 0) {
-      rows.push({
-        id: "personal-agents",
-        label: t("web.account.profile.delete.personalAgentsLabel"),
-        value: String(personal.agents),
-      });
-    }
-    if (personal.tokens > 0) {
-      rows.push({
-        id: "personal-tokens",
-        label: t("web.account.profile.delete.personalTokensLabel"),
-        value: String(personal.tokens),
-      });
-    }
-    if (includeWebhooks && (personal.webhooks ?? 0) > 0) {
-      rows.push({
-        id: "personal-webhooks",
-        label: t("web.account.profile.delete.personalWebhooksLabel"),
-        value: String(personal.webhooks ?? 0),
-      });
-    }
-  }
-  if (plannedTasks > 0) {
-    rows.push({
-      id: "planned-tasks",
-      label: t("web.account.profile.delete.plannedTasksLabel"),
-      value: String(plannedTasks),
-    });
-  }
-  if (goalsReleased > 0) {
-    rows.push({
-      id: "goals-released",
-      label: t("web.account.profile.delete.goalsReleasedLabel"),
-      value: String(goalsReleased),
-    });
-  }
-  if (withdrawn > 0) {
-    rows.push({
-      id: "requests-withdrawn",
-      label: t("web.account.profile.delete.requestsWithdrawnLabel"),
-      value: String(withdrawn),
-    });
-  }
-  if (unassigned > 0) {
-    rows.push({
-      id: "unassigned-requests",
-      label: t("web.account.profile.delete.unassignedLabel"),
-      value: String(unassigned),
-    });
-  }
-  if (signIns > 0) {
-    rows.push({
-      id: "tool-sign-ins",
-      label: t("web.account.profile.delete.toolSignInsLabel"),
-      value: String(signIns),
-    });
-  }
-  if (cliSignIns > 0) {
-    rows.push({
-      id: "cli-sign-ins",
-      label: t("web.account.profile.delete.cliSignInsLabel"),
-      value: String(cliSignIns),
-    });
-  }
-  if (tokens > 0) {
-    rows.push({
-      id: "tokens",
-      label: t("web.account.profile.delete.tokensLabel"),
-      value: String(tokens),
-    });
-  }
-  return rows;
 }
 
-export function deletionSummaryLine(
+export function deletionChangeSummary(
   t: Translate,
+  format: Formats,
   deletion: DeleteAccount,
-): ReactNode {
-  let agents = 0;
-  let tasksCanceled = 0;
-  for (const org of deletion.organizations) {
-    agents += org.agents.length;
-    for (const agent of org.agents) tasksCanceled += agent.tasksCanceled;
-    if (org.privateWork && org.privateWork.spaces > 0) {
-      tasksCanceled += org.privateWork.tasksCanceled;
-    }
-  }
-  const parts: string[] = [t("web.account.profile.delete.timingSentence")];
-  const formerOrgs = deletion.organizations.filter(
-    (org) => org.staysAsFormerMember,
+  {
+    includeWebhooks = false,
+    exportHref,
+    onFollow,
+  }: {
+    includeWebhooks?: boolean;
+    exportHref?: string;
+    onFollow?: (event: MouseEvent<HTMLAnchorElement>, href: string) => void;
+  },
+) {
+  const { organizations, personal } = deletion;
+  const recipients = groupChangeRecipients(
+    deletionRecipients(t, organizations),
   );
-  if (formerOrgs.length > 0) {
-    const names = formerOrgs.map((org) => `\u2068${org.name}\u2069`).join(", ");
-    parts.push(
-      t("web.account.profile.delete.formerMemberSentence", { orgs: names }),
-    );
-  }
-  if (agents > 0 && tasksCanceled > 0) {
-    parts.push(
-      t("web.account.profile.delete.agentsStopAndTasks", {
-        count: agents,
-        tasks: tasksCanceled,
+  const agents = organizations.flatMap((org) =>
+    org.agents.map((agent) => ({
+      ...agent,
+      id: `${org.id}:${agent.id}`,
+      requestsWithdrawn: agent.requests,
+    })),
+  );
+  const otherWork = sumChangeWork(
+    organizations.flatMap((org) => [
+      org.privateWork ?? {},
+      { requestsWithdrawn: sumCounts(org.withdrawnRequests) },
+    ]),
+  );
+  const unassigned = organizations.reduce(
+    (sum, org) =>
+      sum + sumCounts(org.passingRequests?.filter((group) => !group.recipient)),
+    0,
+  );
+  const accessLine = changeAccessLine(t, format, {
+    signIns: organizations.reduce((sum, org) => sum + org.signIns, 0),
+    cliSignIns: organizations.reduce(
+      (sum, org) => sum + (org.cliSignIns ?? 0),
+      0,
+    ),
+    tokens: organizations.reduce(
+      (sum, org) => sum + org.tokens,
+      personal?.tokens ?? 0,
+    ),
+    webhooks: includeWebhooks ? personal?.webhooks : undefined,
+  });
+  const summaryCounts =
+    unassigned > 0
+      ? [t("web.account.profile.delete.unassigned", { count: unassigned })]
+      : [];
+  const personalCounts = [
+    [personal?.spaces ?? 0, "web.account.profile.delete.personalSpaces"],
+    [personal?.goals ?? 0, "web.account.profile.delete.personalGoals"],
+    [personal?.files ?? 0, "web.account.profile.delete.personalFiles"],
+    [personal?.agents ?? 0, "web.account.profile.delete.personalAgents"],
+  ] as const;
+  const personalLosses = personalCounts.flatMap(([count, key]) =>
+    count ? [t(key, { count })] : [],
+  );
+  const summary: ChangeSummaryProps = {
+    passesOn: { recipients },
+    stops: { agents, otherWork, summaryCounts, accessLine },
+    goneForGood: {
+      text: t("web.account.profile.delete.gone", {
+        items: format.list(personalLosses, "and"),
+        count: personalLosses.length,
       }),
-    );
-  } else if (agents > 0) {
-    parts.push(t("web.account.profile.delete.agentsStop", { count: agents }));
-  } else if (tasksCanceled > 0) {
-    parts.push(
-      t("web.account.profile.delete.tasksCanceledOnly", {
-        count: tasksCanceled,
-      }),
-    );
-  }
-  return parts.join(" ");
+      action:
+        personal?.spaces && exportHref ? (
+          <Link
+            href={exportHref}
+            onClick={(event) => onFollow?.(event, exportHref)}
+          >
+            {t("web.account.profile.delete.exportSpaces")}
+          </Link>
+        ) : undefined,
+    },
+    stays: organizations.some((org) => org.staysAsFormerMember)
+      ? t("web.account.profile.delete.stays")
+      : undefined,
+  };
+  return {
+    summary,
+    warning: changeAccessWarning(t, recipients),
+    loses: format.list(
+      [
+        ...personalLosses,
+        ...changeWorkLines(t, sumChangeWork([...agents, otherWork])),
+        ...summaryCounts,
+      ],
+      "comma",
+    ),
+    accessLine,
+  };
+}
+
+function sumCounts(groups: readonly { count: number }[] = []) {
+  return groups.reduce((sum, item) => sum + item.count, 0);
 }
 
 export function deletionConfirmation(t: Translate, deletion: DeleteAccount) {

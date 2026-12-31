@@ -53,7 +53,12 @@ import {
   PersonRecordView,
   type PersonRecordViewProps,
 } from "../views/people/members/person-record-view";
-import { manyAgents, manyEffects, sampleOperation } from "./org-members-states";
+import {
+  fullDeparture,
+  manyAgents,
+  manyEffects,
+  sampleOperation,
+} from "./org-members-states";
 import {
   memberRole,
   roleImpact,
@@ -2309,7 +2314,8 @@ export function OrgMembersStory({
   const admin = viewer?.role === "admin" && viewer.removed_at === null;
   const canManage = admin && !offline && !stale && state !== "read-only";
   function removalImpact(row: MemberRecord): RemovalImpact {
-    if (row.sponsoredAgents === manyAgents) return manyEffects;
+    if (row.sponsoredAgents === manyAgents)
+      return state === "many-effects" ? fullDeparture : manyEffects;
     const successor = stepUpRecords.removal.subject.successor;
     const recipient = records.find(
       ({ id, name, removed_at }) =>

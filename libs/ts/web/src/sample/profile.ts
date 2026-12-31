@@ -6,6 +6,7 @@ import type {
   ProfileAccount,
 } from "../views/account/accounts/profile/model";
 import { person, world } from "@lorebay/ui/story-data";
+import { fullDeparture } from "./org-members-states";
 import { activeWork, sampleRoster } from "./people";
 export { profileExportHref } from "./personal-settings-links";
 
@@ -95,6 +96,7 @@ export function sampleUsernameError(username: string) {
 export function deletionSample(
   account: ProfileAccount,
   freshSignInRequired: boolean,
+  size?: "small" | "large",
 ): DeleteAccount {
   const privateSpace = world.spaces[0];
   if (!privateSpace)
@@ -123,45 +125,77 @@ export function deletionSample(
           sampleRoster.flatMap(({ signsIn }) => signsIn.map(({ id }) => id)),
         ).size,
         tokens: 2,
-        spaceOwners: [
-          {
-            spaceId: privateSpace.id,
-            spaceName: privateSpace.name,
-            private: true,
-            gainsAccess: true,
-            gainingOwnerIds: [owner.id],
-            owners: [{ id: owner.id, username: owner.id, name: owner.name }],
-          },
-        ],
-        passingGoals: [
-          {
-            spaceId: privateSpace.id,
-            spaceName: privateSpace.name,
-            goalId: "goal-launch-faq",
-            key: "G-1",
-            title: "Launch FAQ",
-            recipient: {
-              id: owner.id,
-              username: owner.id,
-              name: owner.name,
-            },
-          },
-        ],
-        agents: sampleRoster.map((record) => {
-          const { goalRecords, working, plannedRecords, requests } = activeWork(
-            [record],
-          );
-          return {
-            id: record.id,
-            name: record.name,
-            harness: record.harness,
-            tone: record.tone,
-            tasksCanceled: working.length,
-            plannedTasksReturned: plannedRecords.length,
-            goalsReleased: goalRecords.length,
-            requests,
-          };
-        }),
+        spaceOwners:
+          size === "small"
+            ? []
+            : size === "large"
+              ? fullDeparture.spaceOwners.map(
+                  ({ id, name, owners, private: hidden, gainingOwnerIds }) => ({
+                    spaceId: id,
+                    spaceName: name,
+                    owners,
+                    private: hidden,
+                    gainingOwnerIds,
+                    gainsAccess: gainingOwnerIds.length > 0,
+                  }),
+                )
+              : [
+                  {
+                    spaceId: privateSpace.id,
+                    spaceName: privateSpace.name,
+                    private: true,
+                    gainsAccess: true,
+                    gainingOwnerIds: [owner.id],
+                    owners: [
+                      { id: owner.id, username: owner.id, name: owner.name },
+                    ],
+                  },
+                ],
+        passingGoals:
+          size === "small"
+            ? []
+            : [
+                {
+                  spaceId: privateSpace.id,
+                  spaceName: privateSpace.name,
+                  goalId: "goal-launch-faq",
+                  key: "G-1",
+                  title: "Launch FAQ",
+                  recipient: {
+                    id: owner.id,
+                    username: owner.id,
+                    name: owner.name,
+                  },
+                },
+              ],
+        agents:
+          size === "large"
+            ? fullDeparture.agents.map(({ agent, tasks, taskRequests }) => ({
+                id: agent.id,
+                name: agent.name,
+                harness: agent.harness ?? "",
+                tone: agent.tone,
+                tasksCanceled: tasks,
+                plannedTasksReturned: 0,
+                goalsReleased: 0,
+                requests: taskRequests,
+              }))
+            : sampleRoster
+                .slice(0, size === "small" ? 1 : undefined)
+                .map((record) => {
+                  const { goalRecords, working, plannedRecords, requests } =
+                    activeWork([record]);
+                  return {
+                    id: record.id,
+                    name: record.name,
+                    harness: record.harness,
+                    tone: record.tone,
+                    tasksCanceled: working.length,
+                    plannedTasksReturned: plannedRecords.length,
+                    goalsReleased: goalRecords.length,
+                    requests,
+                  };
+                }),
       },
     ],
   };

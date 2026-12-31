@@ -253,20 +253,20 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   const forwardOpenChange: OpenChange = (nextOpen, details) => {
     if (
       !nextOpen &&
-      details.reason !== "action" &&
-      (props.confirmLoading === true || dismissible === false)
-    ) {
-      details.cancel();
-      return;
-    }
-    if (
-      !nextOpen &&
       sheet &&
       viewingDetails &&
       details.reason === "escape-key"
     ) {
       details.cancel();
-      setViewingDetails(false);
+      if (props.confirmLoading !== true) setViewingDetails(false);
+      return;
+    }
+    if (
+      !nextOpen &&
+      details.reason !== "action" &&
+      (props.confirmLoading === true || dismissible === false)
+    ) {
+      details.cancel();
       return;
     }
     if (details.reason === "outside-press") {

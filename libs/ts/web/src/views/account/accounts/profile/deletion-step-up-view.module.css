@@ -1,3 +1,32 @@
+.page[data-full-screen] [data-slot="focused-page-layout"] {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.page[data-full-screen] [data-slot="focused-page-center"] {
+  min-block-size: 0;
+  align-items: stretch;
+}
+
+.page [data-slot="focused-page-center"] > div {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.content {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-md);
+}
+
+.content[data-fade-after] {
+  mask-image: linear-gradient(
+    to bottom,
+    var(--color-on-surface) calc(100% - var(--space-lg)),
+    transparent
+  );
+}
+
 .content {
   display: grid;
   gap: var(--space-md);

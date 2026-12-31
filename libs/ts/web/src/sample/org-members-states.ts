@@ -1,3 +1,4 @@
+import { person, world } from "@lorebay/ui/story-data";
 import type { MemberOperation } from "../views/people/members/person-record-view";
 import type {
   MemberRecord,
@@ -46,6 +47,34 @@ export const manyEffects: RemovalImpact = {
   privateTasks: { tasks: 2, spaces: 1 },
   privateGoals: { goals: 1, spaces: 1 },
 };
+const manyOwners = ["elena", "jordan", "dana", "alex"].map((id) => {
+  const owner = person(id);
+  if (!owner) throw new Error(`Missing sample owner: ${id}`);
+  return { id, name: owner.name, username: id };
+});
+
+export const fullDeparture = {
+  ...manyEffects,
+  agents: manyAgents.slice(0, 9).map((agent, index) => ({
+    agent,
+    tasks: index < 3 ? 4 : 3,
+    taskRequests: index % 2,
+  })),
+  spaceOwners: manyOwners.flatMap((owner, index) =>
+    world.spaces.map((space) => ({
+      id: `${space.id}-${owner.id}`,
+      name:
+        index === 0
+          ? space.name
+          : `${space.name} · ${owner.name.split(" ")[0] ?? owner.name}`,
+      owners: [owner],
+      private: space.id === "research",
+      gainingOwnerIds: space.id === "research" && index === 0 ? [owner.id] : [],
+    })),
+  ),
+  privateTasks: undefined,
+} satisfies RemovalImpact;
+
 const heldBack = ({ name, role }: MemberRecord) =>
   role === "admin"
     ? `${name} is named a Server admin in this server's configuration; take ${name.split(" ")[0] ?? name} out of it first.`
