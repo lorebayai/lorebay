@@ -8,7 +8,12 @@ function actionsIn(element: Element): Element[] | null {
   const actions: Element[] = [];
   for (const child of element.children) {
     const { display, position } = getComputedStyle(child);
-    if (display === "none" || position === "absolute") continue;
+    if (
+      display === "none" ||
+      position === "absolute" ||
+      child.hasAttribute("data-dialog-footer-aside")
+    )
+      continue;
     if (display === "contents") {
       const nested = actionsIn(child);
       if (!nested) return null;
@@ -27,8 +32,15 @@ function halvesTooNarrow(footer: HTMLElement, actions: Element[]) {
   const widest = Math.max(
     ...actions.map((action) => action.getBoundingClientRect().width),
   );
+  const aside = footer.querySelector(":scope > [data-dialog-footer-aside]");
+  const asideWidth = aside
+    ? aside.getBoundingClientRect().width + parseFloat(columnGap)
+    : 0;
   const room =
-    footer.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+    footer.clientWidth -
+    parseFloat(paddingLeft) -
+    parseFloat(paddingRight) -
+    asideWidth;
   return 2 * widest + parseFloat(columnGap) > room + 0.5;
 }
 

@@ -37,6 +37,13 @@
   );
 }
 
+.content[data-presentation="dialog"]:is(
+    [data-starting-style],
+    [data-ending-style]
+  ) {
+  transform: scale(var(--confirm-dialog-scale-size));
+}
+
 .content[data-presentation="dialog"][data-ending-style] {
   transition-duration: calc(
     var(--confirm-dialog-motion, var(--confirm-dialog-duration-size)) * 0.75
@@ -67,12 +74,35 @@
 .title[data-slot] {
   margin: 0;
   padding: 0;
-  font: var(--confirm-dialog-title-typography);
-  text-wrap: balance;
+  font: var(--confirm-dialog-question-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  overflow-wrap: anywhere;
 }
 
-.content[data-presentation="sheet"] .title[data-slot] {
-  font: var(--confirm-dialog-sheet-title-typography);
+.title[data-with-face] {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--space-sm);
+}
+
+.face {
+  display: inline-flex;
+  width: var(--confirm-dialog-question-size);
+  height: var(--confirm-dialog-question-size);
+}
+
+.face > * {
+  width: 100%;
+  height: 100%;
+}
+
+.lossSummary {
+  min-inline-size: 0;
+}
+
+.lossSummary:empty {
+  display: none;
 }
 
 .details {
@@ -264,11 +294,9 @@
   overflow-wrap: anywhere;
 }
 
-.sheetDetailsTrigger,
-.changesTrigger {
+.sheetDetailsTrigger {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: var(--space-2xs);
   inline-size: 100%;
   min-block-size: var(--space-target-touch);
@@ -283,26 +311,23 @@
   transition: color var(--duration-fast) var(--easing-out);
 }
 
-:is(.sheetDetailsTrigger, .changesTrigger):disabled {
+.sheetDetailsTrigger:disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  :is(.sheetDetailsTrigger, .changesTrigger):hover:not(:disabled) {
+  .sheetDetailsTrigger:hover:not(:disabled) {
     color: var(--color-on-surface);
   }
 }
 
-:is(.sheetDetailsTrigger, .changesTrigger):focus-visible {
+.sheetDetailsTrigger:focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
 }
 
-:is(
-    .sheetDetailsTrigger,
-    .changesTrigger
-  )[data-focus-origin="pointer"]:focus-visible {
+.sheetDetailsTrigger[data-focus-origin="pointer"]:focus-visible {
   outline: none;
 }
 
@@ -325,22 +350,14 @@
   min-inline-size: 0;
 }
 
-.actions > button[data-slot="button"][data-blocked][data-variant],
-.actions > button[data-slot="button"][data-blocked][data-variant]:hover,
-.actions > button[data-slot="button"][data-blocked][data-variant]:active {
-  border-color: transparent;
-  background: var(--button-disabled-background-color);
-  color: var(--color-on-surface-muted);
-  box-shadow: none;
-  cursor: not-allowed;
-  transform: none;
+.thirdAnswer {
+  align-self: center;
+  overflow-wrap: anywhere;
 }
 
-.actions > [data-blocked]:is(:hover, :active) {
-  border-color: transparent;
-  background: var(--button-disabled-background-color);
-  box-shadow: none;
-  transform: none;
+.actions:is([data-column], [data-stacked]):not([data-measuring])
+  > .thirdAnswer {
+  text-align: center;
 }
 
 .content > .actions[data-column] {
@@ -353,7 +370,7 @@
 
 .actions[data-column] > button {
   flex: none;
-  min-block-size: var(--confirm-dialog-sheet-action-height);
+  min-block-size: var(--button-answer-height);
   font: var(--type-label-button-touch);
 }
 
@@ -664,22 +681,24 @@
 }
 
 :global([data-motion="reduce"]) .content {
-  --confirm-dialog-motion: var(--duration-fast);
+  --confirm-dialog-scale-size: 1;
+}
 
-  transform: none;
+:global([data-motion="reduce"]) .content[data-presentation="dialog"],
+:global([data-motion="reduce"])
+  .content
+  :is(.ghost > span, .actionLabels > span, .sheetDetailsTrigger) {
+  transition-property: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .content {
-    --confirm-dialog-motion: var(--duration-fast);
-
-    transform: none;
+    --confirm-dialog-scale-size: 1;
   }
 
-  .ghost > span,
-  .actionLabels > span,
-  .sheetDetailsChevron {
-    transition: none;
+  .content[data-presentation="dialog"],
+  .content :is(.ghost > span, .actionLabels > span, .sheetDetailsTrigger) {
+    transition-property: none;
   }
 }
 
@@ -704,7 +723,8 @@
   );
   gap: var(--space-md);
   border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--phone-sheet-rounded) var(--phone-sheet-rounded) 0 0;
+  border-radius: var(--confirm-dialog-sheet-rounded)
+    var(--confirm-dialog-sheet-rounded) 0 0;
   padding-block: var(--space-xs)
     max(var(--phone-sheet-padding), env(safe-area-inset-bottom));
   padding-inline: max(var(--space-sm), env(safe-area-inset-left))
@@ -850,7 +870,6 @@
     .actions,
     .notice,
     .sheetDetailsTrigger,
-    .changesFooter,
     .confirmation
   ) {
   flex: none;
@@ -880,22 +899,29 @@
   --fade-after: var(--space-lg);
 }
 
-.content[data-changes-open] > .changesFooter {
-  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+.changesTrigger[data-variant="detail"] {
+  inline-size: fit-content;
+  gap: var(--space-2xs);
+  font: var(--confirm-dialog-disclosure-typography);
 }
 
-.changesTrigger {
-  inline-size: auto;
-  min-block-size: 0;
-  padding: var(--space-2xs) 0;
+.changesPanel:not([hidden]) {
+  min-inline-size: 0;
 }
 
-@media (pointer: coarse) {
-  .changesTrigger {
-    min-block-size: var(--space-target-touch);
-  }
-}
-
-.changesFooter + .confirmation {
+.content[data-changes] > .confirmation {
   margin-block-start: var(--space-xs);
+}
+
+.content[data-loss-rows][data-presentation="dialog"] {
+  inset-block-start: 0;
+  margin-block-start: auto;
+  max-block-size: calc(
+    min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 *
+      var(--space-gutter-phone)
+  );
+}
+
+.content[data-loss-rows] > .details {
+  margin-block-start: var(--space-sm);
 }

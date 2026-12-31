@@ -1,0 +1,57 @@
+.rows {
+  display: grid;
+  grid-template-columns: minmax(2rem, max-content) minmax(0, 1fr);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  column-gap: var(--space-sm);
+  min-inline-size: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding-block: var(--confirm-dialog-loss-before-padding)
+    var(--confirm-dialog-loss-after-padding);
+  color: var(--color-on-surface);
+  font: var(--confirm-dialog-loss-text-typography);
+  overflow-wrap: anywhere;
+}
+
+.count {
+  max-inline-size: min(10ch, 45vi);
+  font: var(--confirm-dialog-loss-number-typography);
+  font-variation-settings: var(--type-headline-lg-variation);
+  font-variant-numeric: tabular-nums;
+}
+
+.row[data-tone="loss"] .count {
+  color: var(--color-danger);
+}
+
+.row[data-tone="warning"] .text {
+  color: var(--color-warning);
+}
+
+.text,
+.action {
+  grid-column: 2;
+}
+
+.face {
+  display: inline-flex;
+  inline-size: var(--space-xl);
+  block-size: var(--space-xl);
+}
+
+.face > * {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.rows[data-takeover] .row {
+  min-block-size: var(--confirm-dialog-takeover-height);
+}

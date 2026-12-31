@@ -16,7 +16,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import {
@@ -107,6 +107,9 @@ type ConfirmationCase =
 type ConfirmDialogBodyProps = ConfirmationCase & {
   title: ReactNode;
   description?: ReactNode;
+  face?: ReactNode;
+  lossRows?: ReactNode;
+  takeovers?: ReactNode;
   width?: "question" | "reading";
   facts?: readonly ConfirmDialogRow[];
   details?: readonly ConfirmDialogSection[];
@@ -114,6 +117,8 @@ type ConfirmDialogBodyProps = ConfirmationCase & {
   changes?: ReactNode;
   consequences?: ReactNode;
   secondaryAction?: ReactNode;
+  /** A place link or a link-rendered button beside the two answers. */
+  thirdAnswer?: ReactNode;
   /** Pinned directly above the footer buttons so warnings and refusals stay in sight while details scroll. */
   notice?: ReactNode;
   children?: ReactNode;
@@ -337,6 +342,8 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     "data-variant": props.variant ?? "with-consequences",
     "data-layout": props.layout,
     "data-changes": props.changes != null || undefined,
+    "data-loss-rows":
+      props.lossRows != null || props.takeovers != null || undefined,
     "data-changes-open": (props.changes != null && viewingDetails) || undefined,
     "data-width": props.width === "reading" ? "reading" : undefined,
     "data-full": full ? "" : undefined,
@@ -388,7 +395,11 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         {triggerRender && (
           <DrawerTrigger ref={bindTrigger} render={triggerRender} />
         )}
-        <PointerSheetSurface {...contentProps} render={<div role={role} />}>
+        <PointerSheetSurface
+          {...contentProps}
+          instantReducedMotion
+          render={<div role={role} />}
+        >
           <ConfirmDialogBody
             {...props}
             sheet
@@ -485,6 +496,9 @@ function ConfirmDialogBody(
   const {
     title,
     description,
+    face,
+    lossRows,
+    takeovers,
     facts,
     details,
     changes,
@@ -492,6 +506,7 @@ function ConfirmDialogBody(
     children,
     consequences,
     secondaryAction,
+    thirdAnswer,
     tone = "default",
     confirmLabel,
     confirmDisabled,
@@ -574,6 +589,12 @@ function ConfirmDialogBody(
       .filter(Boolean)
       .join(" ") || undefined;
 
+  const answerDisabled = blocked || confirmDisabled || confirmLoading === true;
+  const answerDescription =
+    answerDisabled &&
+    [describedBy, notice != null ? `${id}-notice` : undefined]
+      .filter(Boolean)
+      .join(" ");
   const cancelDisabled = confirmLoading === true;
   const cancelAction = (
     <Close
@@ -584,30 +605,28 @@ function ConfirmDialogBody(
       onClick={(event) => {
         if (cancelDisabled) event.preventDefault();
       }}
-      render={<Button size="page-action" variant="secondary" />}
+      render={<Button size="answer" variant="secondary" />}
     >
       {cancelLabel}
     </Close>
   );
   const confirmAction = (
     <Close
-      {...(blocked ? { "aria-disabled": true, "data-blocked": "" } : undefined)}
+      aria-describedby={answerDescription || undefined}
       value="confirm"
       action={onConfirm}
       onClick={(event) => {
-        if (blocked) event.preventDefault();
+        if (answerDisabled) event.preventDefault();
       }}
       render={
         <Button
           ref={confirmButton}
-          size="page-action"
-          disabled={confirmDisabled}
+          size="answer"
+          disabled={blocked || confirmDisabled}
           loading={confirmLoading}
           loadingLabel={confirmLoadingLabel}
-          focusableWhenDisabled={confirmLoading !== undefined}
-          variant={
-            blocked ? "secondary" : tone === "danger" ? "danger" : "primary"
-          }
+          focusableWhenDisabled={answerDisabled || confirmLoading !== undefined}
+          variant={tone === "danger" ? "danger" : "primary"}
         />
       }
     >
@@ -648,6 +667,19 @@ function ConfirmDialogBody(
   );
   const desktopChanges = changes != null && !props.sheet;
   const desktopOpen = desktopChanges && viewingDetails;
+  const question = (
+    <Title
+      className={styles.title}
+      data-with-face={!showDetailsView && face != null ? "" : undefined}
+    >
+      {!showDetailsView && face != null && (
+        <span className={styles.face} aria-hidden="true">
+          {face}
+        </span>
+      )}
+      <span>{showDetailsView ? resolvedDetailsTitle : title}</span>
+    </Title>
+  );
   const summary = description != null && (
     <Description className={styles.summary}>{description}</Description>
   );
@@ -699,7 +731,7 @@ function ConfirmDialogBody(
               )
                 return;
               event.preventDefault();
-              if (!blocked) confirmButton.current?.click();
+              if (!answerDisabled) confirmButton.current?.click();
             }}
           />
         </div>
@@ -726,9 +758,7 @@ function ConfirmDialogBody(
     <>
       {props.layout === "membership-departure" && props.showSheetClose ? (
         <DialogHeader className={styles.departureHeader}>
-          <Title className={styles.title}>
-            {showDetailsView ? resolvedDetailsTitle : title}
-          </Title>
+          {question}
           <DrawerClose
             data-drawer-no-drag=""
             disabled={confirmLoading === true}
@@ -742,9 +772,7 @@ function ConfirmDialogBody(
           />
         </DialogHeader>
       ) : (
-        <Title className={styles.title}>
-          {showDetailsView ? resolvedDetailsTitle : title}
-        </Title>
+        question
       )}
       {desktopChanges && summary}
       {showDetailsView && (
@@ -762,7 +790,6 @@ function ConfirmDialogBody(
       )}
       <div
         className={styles.details}
-        id={desktopChanges ? `${id}-changes` : undefined}
         hidden={showDetailsView || undefined}
         {...nativeFocusOriginProps}
         {...overflow}
@@ -780,7 +807,28 @@ function ConfirmDialogBody(
         )}
         {props.variant === "counted-effects" && renderSections(props.sections)}
         {consequences}
-        {desktopOpen && changes}
+        {!desktopOpen && (lossRows != null || takeovers != null) && (
+          <div className={styles.lossSummary}>
+            {lossRows}
+            {takeovers}
+          </div>
+        )}
+        {desktopChanges && (
+          <Disclosure open={desktopOpen} onOpenChange={onViewingDetailsChange}>
+            <DisclosureTrigger
+              variant="detail"
+              className={styles.changesTrigger}
+              disabled={confirmLoading === true}
+            >
+              {desktopOpen
+                ? t("ui.patterns.confirmDialog.hideChanges")
+                : resolvedDetailsLabel}
+            </DisclosureTrigger>
+            <DisclosurePanel className={styles.changesPanel}>
+              {changes}
+            </DisclosurePanel>
+          </Disclosure>
+        )}
         {secondaryAction}
         {props.variant === "required-reason" && props.reason}
         {!desktopChanges && confirmationField}
@@ -801,29 +849,13 @@ function ConfirmDialogBody(
         )}
         {children}
       </div>
-      {desktopChanges && (
-        <>
-          <div className={styles.changesFooter}>
-            <button
-              type="button"
-              className={styles.changesTrigger}
-              aria-expanded={desktopOpen}
-              aria-controls={`${id}-changes`}
-              disabled={confirmLoading === true}
-              {...nativeFocusOriginProps}
-              onClick={() => onViewingDetailsChange?.(!desktopOpen)}
-            >
-              {desktopOpen
-                ? t("ui.patterns.confirmDialog.hideChanges")
-                : resolvedDetailsLabel}
-              <Icon icon={desktopOpen ? ChevronUp : ChevronDown} />
-            </button>
-          </div>
-          {confirmationField}
-        </>
-      )}
+      {desktopChanges && confirmationField}
       {notice != null && (
-        <div className={styles.notice} data-drawer-no-drag="">
+        <div
+          id={`${id}-notice`}
+          className={styles.notice}
+          data-drawer-no-drag=""
+        >
           {notice}
         </div>
       )}
@@ -836,7 +868,7 @@ function ConfirmDialogBody(
           <Button
             ref={backButton}
             disabled={confirmLoading === true}
-            size="page-action"
+            size="answer"
             variant="secondary"
             onClick={() => {
               onViewingDetailsChange?.(false);
@@ -846,15 +878,6 @@ function ConfirmDialogBody(
           </Button>
         </DialogFooter>
       )}
-      <DialogFooter
-        className={styles.actions}
-        data-column={stacked || undefined}
-        data-drawer-no-drag=""
-        hidden={showDetailsView || undefined}
-      >
-        {cancelAction}
-        {confirmAction}
-      </DialogFooter>
       {(changes != null || hasDetails) && props.sheet && !showDetailsView && (
         <button
           ref={detailsTrigger}
@@ -872,6 +895,20 @@ function ConfirmDialogBody(
           <Icon icon={ChevronRight} className={styles.sheetDetailsChevron} />
         </button>
       )}
+      <DialogFooter
+        className={styles.actions}
+        data-column={stacked || undefined}
+        data-drawer-no-drag=""
+        hidden={showDetailsView || undefined}
+      >
+        {cancelAction}
+        {confirmAction}
+        {thirdAnswer != null && (
+          <span className={styles.thirdAnswer} data-dialog-footer-aside="">
+            {thirdAnswer}
+          </span>
+        )}
+      </DialogFooter>
     </>
   );
 }

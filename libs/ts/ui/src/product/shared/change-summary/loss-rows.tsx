@@ -1,0 +1,95 @@
+"use client";
+
+import type { ReactNode } from "react";
+import { useFormats } from "../../../format";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import styles from "./loss-rows.module.css";
+
+type Fact = { id: string; text: ReactNode };
+
+type CountedFact = {
+  count: number;
+  /** The complete localized sentence, including the count. */
+  sentence: string;
+};
+
+export type LossRowItem = Fact & { action?: ReactNode } & (
+    | { count?: never; tone?: never; sentence?: never }
+    | (CountedFact & { tone?: "loss" | "warning" })
+  );
+
+export type TakeoverItem = Fact & { face?: ReactNode };
+export type TakeoverOverflow = Fact & CountedFact;
+
+function Count({ count, sentence }: CountedFact) {
+  const format = useFormats();
+  return (
+    <>
+      <VisuallyHidden>{sentence}</VisuallyHidden>
+      <bdi className={styles.count} aria-hidden="true">
+        {format.number(count)}
+      </bdi>
+    </>
+  );
+}
+
+export function LossRows({ items }: { items: readonly LossRowItem[] }) {
+  const rows = items.filter(({ count }) => count !== 0);
+  if (!rows.length) return null;
+
+  return (
+    <ul className={styles.rows} role="list">
+      {rows.map(({ id, text, count, sentence, tone, action }) => (
+        <li key={id} className={styles.row} data-tone={tone}>
+          {count !== undefined && <Count count={count} sentence={sentence} />}
+          <span
+            className={styles.text}
+            aria-hidden={count !== undefined || undefined}
+          >
+            {text}
+          </span>
+          {action != null && <div className={styles.action}>{action}</div>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const visibleTakeovers = 3;
+
+export function TakeoverRows({
+  people,
+  overflow,
+}: {
+  people: readonly TakeoverItem[];
+  /** A complete summary of the people beyond the first three. */
+  overflow?: TakeoverOverflow;
+}) {
+  if (!people.length) return null;
+  const remaining = people.length > visibleTakeovers ? overflow : undefined;
+
+  return (
+    <ul className={styles.rows} role="list" data-takeover="">
+      {(remaining ? people.slice(0, visibleTakeovers) : people).map(
+        ({ id, face, text }) => (
+          <li key={id} className={styles.row}>
+            {face != null && (
+              <span className={styles.face} aria-hidden="true">
+                {face}
+              </span>
+            )}
+            <span className={styles.text}>{text}</span>
+          </li>
+        ),
+      )}
+      {remaining && (
+        <li className={styles.row}>
+          <Count count={remaining.count} sentence={remaining.sentence} />
+          <span className={styles.text} aria-hidden="true">
+            {remaining.text}
+          </span>
+        </li>
+      )}
+    </ul>
+  );
+}

@@ -64,6 +64,10 @@
   animation-name: sheet-fade-out;
 }
 
+:is(.pointerContent, .backdrop)[data-sheet-fade][data-instant-sheet] {
+  animation: none;
+}
+
 @keyframes sheet-fade-in {
   from {
     filter: opacity(0);
