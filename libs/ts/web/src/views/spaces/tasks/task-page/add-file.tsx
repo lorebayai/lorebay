@@ -161,7 +161,8 @@ export function UploadRows({
             refreshLabel={refreshLabel}
             phone={phone}
             onRetry={
-              adding.onRetry
+              adding.onRetry &&
+              (row.code === "network" || row.code === "report.unknown")
                 ? () => {
                     adding.onRetry?.(row.key);
                   }
