@@ -1,4 +1,5 @@
 use std::ops::RangeInclusive;
+use std::time::Duration;
 
 use lorebay_config::{DurationText, Group};
 use serde::Deserialize;
@@ -49,6 +50,28 @@ pub struct AgentsAdvanced {
     /// The characters of checkpoints a task read with its outline gives an agent, 2,000 to 100,000; 20,000 by default.
     pub checkpoint_preview: Option<i64>,
     pub feed: FeedToolConfig,
+    pub hook: HookConfig,
+}
+
+/// Plugin timing under `agents.advanced.hook`, given through discovery.
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct HookConfig {
+    /// Time between reminders, `1m` to `24h`; `30m` by default.
+    pub reminder_every: Option<DurationText>,
+    /// Pause after a failed call, `1s` to `1h`; `60s` by default.
+    pub pause_after_failure: Option<DurationText>,
+    /// Time between discovery refreshes, `1m` to `24h`; `1h` by default.
+    pub refresh_every: Option<DurationText>,
+}
+
+/// Checked timing given to plugins through discovery.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HookLimits {
+    pub reminder_every: Duration,
+    pub pause_after_failure: Duration,
+    pub refresh_every: Duration,
 }
 
 /// Limits for the `list_feed` MCP tool under `agents.advanced.feed`.
@@ -83,6 +106,37 @@ impl Default for FeedToolLimits {
 }
 
 impl Agents {
+    pub(crate) fn check_hook(&self, group: &mut Group<'_>) -> HookLimits {
+        let mut advanced = group.group("advanced");
+        let mut hook = advanced.group("hook");
+        HookLimits {
+            reminder_every: hook
+                .duration(
+                    "reminder_every",
+                    self.advanced.hook.reminder_every.as_ref(),
+                    Duration::from_secs(1_800),
+                    Duration::from_secs(60)..=Duration::from_secs(86_400),
+                )
+                .value,
+            pause_after_failure: hook
+                .duration(
+                    "pause_after_failure",
+                    self.advanced.hook.pause_after_failure.as_ref(),
+                    Duration::from_secs(60),
+                    Duration::from_secs(1)..=Duration::from_secs(3_600),
+                )
+                .value,
+            refresh_every: hook
+                .duration(
+                    "refresh_every",
+                    self.advanced.hook.refresh_every.as_ref(),
+                    Duration::from_secs(3_600),
+                    Duration::from_secs(60)..=Duration::from_secs(86_400),
+                )
+                .value,
+        }
+    }
+
     /// The keys auth reads.
     pub(crate) fn auth(&self) -> lorebay_auth::AgentsConfig {
         let advanced = &self.advanced;

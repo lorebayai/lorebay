@@ -23,7 +23,7 @@ mod people_controls;
 mod relays;
 mod revisions;
 mod step_ups;
-pub(crate) use step_ups::web_post_with;
+pub(crate) use step_ups::{create_session_with_link, link_token, web_post_with};
 mod waiting;
 
 #[tokio::test]
@@ -58,6 +58,7 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
     let mut expected = result;
     expected.as_object_mut().unwrap().remove("task_title");
     expected.as_object_mut().unwrap().remove("removed");
+    expected["interval"] = json!(1);
     assert_eq!(read(&server, &agent, &request_key(1)).await, expected);
     let independent = submit(&server, &agent, json!({"action":"create","path":"Independent","summary":"Summary","content":"Content","rationale":"Improve the guide"})).await;
     assert_ne!(independent["id"], expected["id"]);

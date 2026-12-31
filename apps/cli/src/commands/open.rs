@@ -1,9 +1,11 @@
+use reqwest::Method;
 use serde_json::{Value, json};
 
 use crate::addressing::{Space, invalid_reference};
 use crate::constants::{CLI_BROWSER_STEP, CLI_USAGE, CODE, NOT_FOUND_EXIT, OPEN_COMMAND};
 use crate::credentials::Store;
 use crate::error::{Failure, Result};
+use crate::http::Http;
 use crate::links::{self, Address, Given, Link, ShortLink};
 use crate::output::Outcome;
 
@@ -103,10 +105,8 @@ const SUGGESTION: &str = "suggestion";
 async fn open_reference(store: &Store, supplied: Option<&str>, reference: &str) -> Result<Outcome> {
     let key = reference.rsplit_once('#').map_or(reference, |(_, key)| key);
     let letter = key_letter(key).ok_or_else(invalid_reference)?;
-    match letter {
-        'D' => return Err(unsupported(&[DECISION.to_owned()])),
-        'S' => return Err(unsupported(&[SUGGESTION.to_owned()])),
-        _ => {}
+    if letter == 'D' {
+        return Err(unsupported(&[DECISION.to_owned()]));
     }
     let (space, key) = Space::item(store, supplied, reference, OPEN_COMMAND).await?;
     match letter {
@@ -114,6 +114,7 @@ async fn open_reference(store: &Store, supplied: Option<&str>, reference: &str) 
         'F' => agent_files::read(&space, &key, None).await,
         'K' => knowledge::read(&space, &key, None).await,
         'R' => request_and_target(&space, &key).await,
+        'S' => suggestion_and_target(&space, &key).await,
         'T' => tasks::read(&space, &key).await,
         _ => Err(invalid_reference()),
     }
@@ -199,7 +200,7 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
             ));
         }
         "g" => "goal",
-        "n" => return Err(unsupported(&[SUGGESTION.to_owned()])),
+        "n" => SUGGESTION,
         "f" => "file",
         "k" => "knowledge",
         "r" => "request",
@@ -215,6 +216,17 @@ async fn open_short(store: &Store, raw: &str, short: &ShortLink, api: &str) -> R
         }
         let id = link["id"].as_str().ok_or_else(Failure::not_found)?;
         return person_requests::show_request(store, None, id).await;
+    }
+    if kind == SUGGESTION {
+        let namespace = link["namespace"]["slug"]
+            .as_str()
+            .ok_or_else(Failure::not_found)?;
+        let slug = link["space"]["slug"]
+            .as_str()
+            .ok_or_else(Failure::not_found)?;
+        let id = link["id"].as_str().ok_or_else(Failure::not_found)?;
+        let space = link_space(store, namespace, slug, api, OPEN_COMMAND).await?;
+        return suggestion_and_target(&space, id).await;
     }
     let mut address = canonical_address(store, &link, api)?;
     if matches!(kind, "space" | "knowledge" | "file") {
@@ -327,6 +339,24 @@ fn later_version(outcome: Outcome, latest: Option<i64>, requested: i64) -> Outco
         }
         _ => outcome,
     }
+}
+
+async fn suggestion_and_target(space: &Space, key: &str) -> Result<Outcome> {
+    let body = Http::new()?
+        .authorized(
+            &space.session,
+            Method::GET,
+            &space.path(&["suggestions", key])?,
+            None,
+        )
+        .await?;
+    let text = tasks::suggestion_detail(&body);
+    let target = match (body["task_id"].as_str(), body["goal_id"].as_str()) {
+        (Some(id), _) => tasks::read(space, id).await?,
+        (_, Some(id)) => goal_record(space, id, None).await?,
+        _ => return Ok(Outcome::text(body, text)),
+    };
+    Ok(Outcome::text(body, text).followed_by(target))
 }
 
 async fn request_and_target(space: &Space, key: &str) -> Result<Outcome> {

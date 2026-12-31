@@ -25,7 +25,9 @@ async fn person_request_create_submits_pending_person_request() {
     let (server, space) = knowledge_context().await;
     let content = "# Guide\n\t**source**\r\u{1b}[31m\u{9b}";
     let summary = "Summary\n\t\u{1b}[31m";
-    let person_request = create_person_request(&server, &space, "guide.md", summary, content).await;
+    let mut person_request =
+        create_person_request(&server, &space, "guide.md", summary, content).await;
+    person_request["interval"] = json!(1);
     assert_eq!(person_request["key"], request_key(1));
     assert_eq!(person_request["target"]["key"], knowledge_key(1));
     assert_eq!(person_request["proposals"][0]["action"], "create");
@@ -152,6 +154,7 @@ async fn assert_delete_request_case(
         let mut submitted = parent_submission(done_body(&output));
         assert_eq!(submitted["proposals"][0]["viewed"], false);
         submitted["proposals"][0]["viewed"] = json!(true);
+        submitted["interval"] = json!(1);
         assert_eq!(submitted, person_request);
     } else {
         let target = format!("{expected_key} {expected_path}");
@@ -424,6 +427,7 @@ async fn assert_pending_entry_link(server: &Server, space: &str, person_request:
     person_request["proposals"][0]["target"]["short_link"] = entry_link.clone();
     person_request["words"]["proposals"][0]["target"]["short_link"] = entry_link;
     person_request["proposals"][0]["viewed"] = json!(true);
+    person_request["interval"] = json!(1);
     assert_eq!(shown, *person_request);
 }
 

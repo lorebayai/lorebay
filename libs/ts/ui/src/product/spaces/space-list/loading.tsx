@@ -168,12 +168,9 @@ export function SpacePageLoading({
       ) : page === "org-spaces" ? (
         <SpaceLedger
           spaces={[]}
-          portfolio={[]}
           loading
-          showOverview
-          showFilters={false}
-          showPeopleFaces={false}
           showGoals={false}
+          phone={phone}
           title={t("ui.spaces.loading.yourSpaces")}
           onOpen={() => {}}
         />

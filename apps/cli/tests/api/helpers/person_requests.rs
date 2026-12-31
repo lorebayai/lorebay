@@ -257,6 +257,7 @@ pub async fn propose_rollback(server: &Server, space: &str, target: &str) -> (Va
     );
     let mut person_request = person_request;
     assert_eq!(person_request["proposals"][0]["viewed"], false);
+    person_request["interval"] = json!(1);
     person_request["proposals"][0]["decisions"] = json!([{ "operation":"approve_knowledge", "label":"Approve", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" },{ "operation":"decline_knowledge", "label":"Decline", "required_parts":[], "bound":{"proposal":person_request["proposals"][0]["id"],"hash":person_request["proposals"][0]["hash"]}, "requires_step_up":false, "channel_limit":"ordinary" }]);
     person_request["decisions"] = person_request["proposals"][0]["decisions"].clone();
     person_request["proposals"][0]["viewed"] = json!(true);
