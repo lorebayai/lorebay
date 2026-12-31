@@ -140,11 +140,7 @@ export function NewPasswordClient({
           href={recovery.forgotPasswordHref}
           newerEmail={recovery.newerEmail}
           signInHref={signInHref}
-          detail={t(
-            result.outcomeUnconfirmed
-              ? "web.account.newPassword.endedUnconfirmed"
-              : "web.account.newPassword.notSaved",
-          )}
+          save={result.outcomeUnconfirmed ? "unconfirmed" : "not_saved"}
         />
       );
   }
@@ -155,9 +151,9 @@ export function NewPasswordClient({
         href={recovery.forgotPasswordHref}
         newerEmail={recovery.newerEmail}
         signInHref={signInHref}
-        detail={
+        save={
           result?.key || (result?.ok === false && result.outcomeUnconfirmed)
-            ? t("web.account.newPassword.endedUnconfirmed")
+            ? "unconfirmed"
             : undefined
         }
       />

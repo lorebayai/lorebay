@@ -207,6 +207,7 @@
     "expiredTitle": "This link has ended",
     "expiredLead": "It works once, for a short time.",
     "newerEmail": "If a newer email from us arrived, use its link.",
+    "onceOrNewerEmail": "This link works once. If a newer email arrived, use its link.",
     "setupLinkAgain": "If you signed up with a setup link, open it again.",
     "continue": "Continue",
     "profile": "Profile",
