@@ -2086,6 +2086,7 @@ pub(super) async fn not_me_result(
         request,
         removed,
         erasure_entry_id: None,
+        yielded: None,
     })
 }
 

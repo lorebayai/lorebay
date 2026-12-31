@@ -1,7 +1,7 @@
 {
   "number": 8,
   "name": "Record a natural first ask without a reminder",
-  "harnesses": ["claude", "codex"],
+  "harnesses": ["claude", "codex", "antigravity"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
