@@ -704,6 +704,9 @@ export const FirstSpaceForANewAccount: Story = {
       "href",
       routePath("home") + "?namespace=mira-lane",
     );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Open End this space" }),
+    );
     const archive = await canvas.findByRole("button", { name: "Archive…" });
     await expect(archive).toBeEnabled();
     await userEvent.click(archive);

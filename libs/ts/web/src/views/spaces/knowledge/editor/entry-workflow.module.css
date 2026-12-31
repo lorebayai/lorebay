@@ -516,7 +516,7 @@
 }
 
 .historyTitle,
-.confirmationHead h3 {
+.confirmationHead h2 {
   margin: 0;
   font: var(--type-headline-sm);
 }
@@ -544,7 +544,7 @@
   justify-content: space-between;
 }
 
-.confirmationHead h3:focus,
+.confirmationHead h2:focus,
 .removalNotice:focus {
   outline: none;
 }

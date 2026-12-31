@@ -1678,9 +1678,9 @@ function InlineConfirmation({
       }}
     >
       <div className={css.confirmationHead}>
-        <h3 id={id} tabIndex={-1} ref={heading}>
+        <h2 id={id} tabIndex={-1} ref={heading}>
           {title}
-        </h3>
+        </h2>
         <IconButton
           label={t("web.library.confirm.close")}
           icon={X}
