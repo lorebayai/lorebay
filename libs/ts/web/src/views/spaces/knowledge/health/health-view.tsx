@@ -41,6 +41,7 @@ import type { KnowledgeHealthItem } from "../../../../api/knowledge";
 import {
   FrameWebBase,
   PhoneWorkspaceFooter,
+  useAppFrameCompact,
 } from "../../../../shell/app-frame";
 import { copyText } from "../../../../shell/copy-text";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
@@ -176,6 +177,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
   const t = useTranslations();
   const locale = useLocale();
   const format = useFormats();
+  const compact = useAppFrameCompact();
   const columnRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   useScrollEdges(columnRef);
@@ -347,8 +349,8 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                   }}
                 >
                   <MenuRadioItem value="all" closeOnSelect>
-                    <MenuItemIndicator keepMounted />
                     {t("web.library.health.filterAllFolders")}
+                    <MenuItemIndicator keepMounted />
                   </MenuRadioItem>
                   {folders.map((item) => (
                     <MenuRadioItem
@@ -356,8 +358,8 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                       value={item.path}
                       closeOnSelect
                     >
-                      <MenuItemIndicator keepMounted />
                       <bdi>{item.name}</bdi>
+                      <MenuItemIndicator keepMounted />
                     </MenuRadioItem>
                   ))}
                 </MenuRadioGroup>
@@ -675,7 +677,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
                   }
                 >
                   <h2>{headline(activeFlag.flag, activeFlag.count)}</h2>
-                  {!phone && (
+                  {(!phone || !compact) && (
                     <div className={css.problemActions}>
                       {problemActions(activeFlag.flag, selectedEntry, false)}
                     </div>
@@ -758,7 +760,7 @@ function HealthContents(props: HealthViewProps & { webBase: string }) {
             )}
           </div>
         </div>
-        {phone && actionsForPhone && (
+        {phone && compact && actionsForPhone && (
           <PhoneWorkspaceFooter>
             <div
               className={css.phoneDock}

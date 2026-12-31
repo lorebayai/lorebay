@@ -8,7 +8,7 @@ export default function KnowledgeHealthLoading() {
     <SpacePageLoading
       page="knowledge-entry"
       release={1}
-      phone={usePhone()}
+      phone={usePhone("(width < 1000px)")}
       column="library"
     />
   );

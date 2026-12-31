@@ -11,6 +11,12 @@
 }
 
 .page[data-phone] {
+  --knowledge-pane-gutter: var(--space-md);
+
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-block-size: 100%;
   gap: var(--space-sm);
   padding: 0;
 }
@@ -479,17 +485,20 @@
 
 .phoneSheet,
 .page[data-phone] .detail {
+  flex: 1 0 auto;
   margin-inline: calc(-1 * var(--space-md));
   background: var(--color-surface-raised);
   min-inline-size: 0;
 }
 
 .phoneSheet {
-  display: grid;
+  display: flex;
+  flex-direction: column;
 }
 
 .phoneBody {
   display: grid;
+  align-content: start;
   gap: var(--space-sm);
   padding: var(--space-sm) var(--space-md) var(--space-2xl);
   min-inline-size: 0;
@@ -499,10 +508,20 @@
   border-block-start: var(--space-border) solid var(--color-outline-subtle);
 }
 
+.page[data-phone] .groupLabel,
+.page[data-phone] .filterLine {
+  padding-inline: 0;
+}
+
 .page[data-phone] :is(.row, .selectRow) {
   min-block-size: 54px;
-  padding-inline: var(--space-2xs);
+  padding-inline: 0;
   border-radius: 0;
+}
+
+.page[data-phone] [data-variant="phone"] {
+  flex: 1 0 auto;
+  margin-inline: calc(-1 * var(--space-md));
 }
 
 .page[data-phone] .paperGrid {
