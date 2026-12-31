@@ -208,24 +208,7 @@ impl Board {
         }
         board.latest = latest.into_values().collect();
         board.setters = rows.iter().map(|r| (r.id, r.clone())).collect();
-        board.recent = rows
-            .iter()
-            .filter(|row| {
-                !rows.iter().any(|next| {
-                    next.check_id == row.check_id
-                        && next.number == row.number + 1
-                        && next.failures > 1
-                })
-            })
-            .cloned()
-            .collect();
-        board.recent.sort_by_key(|r| Reverse(r.number));
-        let mut counts = HashMap::new();
-        board.recent.retain(|r| {
-            let n = counts.entry(r.check_id).or_insert(0);
-            *n += 1;
-            *n <= shown
-        });
+        board.recent = recent_findings(&rows, version, None, shown);
         board.absent.clear();
         board.today = at.date_naive();
         board.as_of = Some(at);
@@ -916,15 +899,31 @@ fn cached_findings(
         }
     }
     let latest: Vec<_> = latest_map.into_values().cloned().collect();
-    let mut recent: Vec<_> = cache
+    let recent = recent_findings(&cache.findings, version, bound, shown_limit);
+    let setter_ids: HashSet<_> = latest.iter().filter_map(|f| f.state_finding_id).collect();
+    let setters: HashMap<_, _> = cache
         .findings
         .iter()
-        .filter(|f| {
-            f.wording_version <= version
-                && !cache.findings.iter().any(|next| {
-                    next.check_id == f.check_id && next.number == f.number + 1 && next.failures > 1
-                })
-        })
+        .filter(|f| setter_ids.contains(&f.id))
+        .map(|f| (f.id, f.clone()))
+        .collect();
+    (latest, recent, setters)
+}
+
+fn recent_findings(
+    findings: &[space_goal_finding::Model],
+    version: i64,
+    bound: Option<(DateTime<FixedOffset>, DateTime<FixedOffset>)>,
+    shown_limit: usize,
+) -> Vec<space_goal_finding::Model> {
+    let continued: HashSet<_> = findings
+        .iter()
+        .filter(|next| next.failures > 1)
+        .filter_map(|next| next.number.checked_sub(1).map(|prev| (next.check_id, prev)))
+        .collect();
+    let mut recent: Vec<_> = findings
+        .iter()
+        .filter(|f| f.wording_version <= version && !continued.contains(&(f.check_id, f.number)))
         .cloned()
         .collect();
     recent.sort_by_key(|r| Reverse(r.number));
@@ -934,13 +933,8 @@ fn cached_findings(
         *count += 1;
         *count <= shown_limit
     });
-    recent.retain(|r| bound.is_none_or(|(from, through)| (from..=through).contains(&r.created_at)));
-    let setter_ids: HashSet<_> = latest.iter().filter_map(|f| f.state_finding_id).collect();
-    let setters: HashMap<_, _> = cache
-        .findings
-        .iter()
-        .filter(|f| setter_ids.contains(&f.id))
-        .map(|f| (f.id, f.clone()))
-        .collect();
-    (latest, recent, setters)
+    if let Some((from, through)) = bound {
+        recent.retain(|r| (from..=through).contains(&r.created_at));
+    }
+    recent
 }
