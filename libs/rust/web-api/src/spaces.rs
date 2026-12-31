@@ -15,10 +15,10 @@ use lorebay_core::{
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
-    OpenSpace, RemovalConfirmation, Space, SpaceAdders, SpaceChanges, SpaceInputError,
-    SpaceMemberPreview, SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility, TaskKeyword,
-    change_space, create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in,
-    list_spaces_filtered, read_space, resolve_reach_space,
+    OpenSpace, RemovalConfirmation, Space, SpaceAdders, SpaceChanges, SpaceGoalHealth,
+    SpaceInputError, SpaceMemberPreview, SpaceRole, SpaceRoleCap, SpaceView, SpaceVisibility,
+    TaskKeyword, change_space, create_space_as_owner_in, get_space_with_reach,
+    join_space_as_owner_in, list_spaces_filtered, read_space, resolve_reach_space,
 };
 use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
@@ -166,6 +166,28 @@ pub(crate) struct SpaceRoleCountsResponse {
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub(crate) struct SpaceGoalHealthResponse {
+    off_track: u64,
+    blocked_goal: u64,
+    at_risk: u64,
+    update_missing: u64,
+    on_track: u64,
+}
+
+impl From<SpaceGoalHealth> for SpaceGoalHealthResponse {
+    fn from(health: SpaceGoalHealth) -> Self {
+        Self::builder()
+            .off_track(health.off_track)
+            .blocked_goal(health.blocked_goal)
+            .at_risk(health.at_risk)
+            .update_missing(health.update_missing)
+            .on_track(health.on_track)
+            .build()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceCountsResponse {
     people: u64,
     agents: u64,
@@ -211,6 +233,13 @@ pub(crate) struct SpaceResponse {
     /// When the caller joined; only the space list fills it.
     #[serde(skip_serializing_if = "Option::is_none")]
     joined_at: Option<ApiTime>,
+    /// When the space last changed; only the space list fills it, null before any change.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_change_at: Option<Option<ApiTime>>,
+    /// Active goals counted by health; only the space list fills it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    goal_health: Option<SpaceGoalHealthResponse>,
 }
 
 // Delivery declares `session_start` for every agent answer, so this schema leaves it out.
@@ -422,6 +451,8 @@ impl TryFrom<Space> for SpaceResponse {
             )
             .created_at(api_time(space.created_at)?)
             .joined_at(space.joined_at.map(api_time).transpose()?)
+            .last_change_at(space.last_change_at)
+            .goal_health(space.goal_health.map(Into::into))
             .build())
     }
 }
