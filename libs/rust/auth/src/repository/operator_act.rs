@@ -349,6 +349,7 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
                         .select_only()
                         .column(RecipientColumn::ActId)
                         .filter(RecipientColumn::AccountId.eq(account_id))
+                        .filter(RecipientColumn::ActId.is_in(ids.iter().copied()))
                         .into_query(),
                 )),
             )
