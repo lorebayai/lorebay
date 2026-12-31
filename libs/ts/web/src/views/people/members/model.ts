@@ -67,6 +67,7 @@ export interface RemovalImpact {
   goals?: readonly {
     id: string;
     name: string;
+    spaceId?: string;
     spaceName?: string;
     recipient: string;
     recipientId?: string | null;
@@ -74,6 +75,7 @@ export interface RemovalImpact {
   }[];
   requests?: readonly {
     id: string;
+    spaceId?: string;
     name: string;
     count?: number;
     recipient: string | null;

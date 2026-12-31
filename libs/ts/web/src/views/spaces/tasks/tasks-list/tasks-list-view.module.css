@@ -144,6 +144,18 @@
   white-space: nowrap;
 }
 
+@container grouped-list (inline-size < 18rem) {
+  .page[data-phone] .reasonLine {
+    flex-wrap: wrap;
+    white-space: normal;
+  }
+
+  .page[data-phone] .reasonLine > :first-child {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 .groupFooter {
   display: grid;
   gap: var(--space-xs);

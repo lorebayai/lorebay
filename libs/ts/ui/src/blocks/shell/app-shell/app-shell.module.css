@@ -569,6 +569,26 @@ a:is(.area, .tab, .section) {
   }
 }
 
+/* Large text cuts space tabs to single letters in one row, so they wrap. */
+@container app-shell (inline-size < 18rem) {
+  .sectionList {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .section {
+    max-inline-size: 100%;
+    padding-block: var(--space-3xs);
+  }
+
+  .sectionLabel {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* A full-screen side panel covers the shell, so its controls must not take focus. */
 .frame:has([data-side-panel-screen])
   :is(

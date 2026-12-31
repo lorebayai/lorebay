@@ -1,14 +1,20 @@
 import { useTranslations } from "#translator";
+import { ChangeSummary } from "@lorebay/ui/change-summary";
+import { useFormats } from "@lorebay/ui/format";
 import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { useRef, type MouseEvent } from "react";
+import {
+  changeSummaryFacts,
+  closedChangeStops,
+} from "../../../../shell/change-summary-facts";
 import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
 import type { DeleteAccount, DeletionRefusalOrg } from "./model";
 import {
-  deletionAlwaysVisible,
+  deletionChangeSummary,
+  deletionRequiredContent,
   deletionConfirmation,
-  deletionSummaryLine,
 } from "./deletion-content";
 
 const PHONE_SHEET_MEDIA = "(width < 600px)";
@@ -45,8 +51,69 @@ export function ProfileDeleteDialog({
   presence: ConfirmationPresence;
 }) {
   const t = useTranslations();
+  const format = useFormats();
+  const { summary, newlyReadable, stops } = deletionChangeSummary(
+    t,
+    format,
+    deletion,
+    {
+      includeWebhooks,
+      exportHref,
+      onFollow,
+    },
+  );
+  const passes = format.list(
+    (
+      [
+        [
+          "spaces",
+          deletion.organizations.reduce(
+            (sum, org) => sum + (org.spaceOwners?.length ?? 0),
+            0,
+          ),
+        ],
+        [
+          "goals",
+          deletion.organizations.reduce(
+            (sum, org) => sum + (org.passingGoals?.length ?? 0),
+            0,
+          ),
+        ],
+        [
+          "requests",
+          deletion.organizations.reduce(
+            (sum, org) =>
+              sum +
+              (org.passingRequests ?? []).reduce(
+                (count, row) => count + (row.recipient ? row.count : 0),
+                0,
+              ),
+            0,
+          ),
+        ],
+      ] as const
+    ).flatMap(([kind, count]) =>
+      count > 0 ? [t("web.changeSummary.count", { kind, count })] : [],
+    ),
+    "comma",
+  );
+  const closedStops = closedChangeStops(t, format, stops);
+  const privateWarning = newlyReadable && {
+    label: newlyReadable.space.label,
+    value: t("web.changeSummary.canRead", { name: newlyReadable.person.name }),
+  };
+  const phoneWarning =
+    newlyReadable &&
+    t("web.changeSummary.canReadSpace", {
+      name: `\u2068${newlyReadable.person.name}\u2069`,
+      space: `\u2068${newlyReadable.space.label}\u2069`,
+    });
   const belowPhoneSheet = useMedia(PHONE_SHEET_MEDIA);
   const useSheet = belowPhoneSheet && compact;
+  const timing = t("web.account.profile.delete.timingSentence");
+  const phoneEffects = [phoneWarning, closedStops.phone]
+    .filter(Boolean)
+    .join(" ");
   const typedRef = useRef("");
   const readOnly = Boolean(refusal);
   const variantProps = readOnly
@@ -64,20 +131,42 @@ export function ProfileDeleteDialog({
       {...variantProps}
       dismissible={!deleting}
       presentation={useSheet ? "sheet" : "dialog"}
-      width="reading"
       tone="danger"
       title={t("web.account.profile.delete.title")}
-      description={deletionSummaryLine(t, deletion)}
-      consequences={deletionAlwaysVisible(
+      description={
+        useSheet && !readOnly && phoneEffects
+          ? t("web.changeSummary.phoneSummary", {
+              timing,
+              effects: phoneEffects,
+            })
+          : timing
+      }
+      facts={
+        useSheet || readOnly
+          ? undefined
+          : changeSummaryFacts(
+              privateWarning,
+              { label: passes, value: t("web.changeSummary.passOn") },
+              closedStops.fact,
+            )
+      }
+      consequences={deletionRequiredContent(
         t,
         deletion,
-        includeWebhooks,
-        exportHref,
         onFollow,
         webBase,
         refusal,
         refusalOrgs,
       )}
+      changes={readOnly ? undefined : <ChangeSummary {...summary} />}
+      notice={
+        error && (
+          <Notice role="alert" tone="danger">
+            {error}
+          </Notice>
+        )
+      }
+      confirmLoading={readOnly ? undefined : deleting}
       confirmLabel={t(
         deleting
           ? "web.account.profile.delete.deleting"
@@ -98,12 +187,6 @@ export function ProfileDeleteDialog({
       onConfirm={() => {
         if (!readOnly && !deleting) onDelete(deletion, typedRef.current);
       }}
-    >
-      {error && (
-        <Notice role="alert" tone="danger">
-          {error}
-        </Notice>
-      )}
-    </ConfirmDialog>
+    />
   );
 }

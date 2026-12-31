@@ -5,6 +5,7 @@
 @import "./reset.css" layer(lorebay-base);
 @import "./motion.css";
 @import "./page-column.css";
+@import "./phone-title.css";
 
 @layer ui-sdk {
   :where([data-slot][hidden]:not([hidden="until-found"])) {

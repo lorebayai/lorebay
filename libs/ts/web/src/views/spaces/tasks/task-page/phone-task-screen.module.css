@@ -1,4 +1,5 @@
 .screen {
+  container: phone-task / inline-size;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -71,4 +72,20 @@
 .identityText span {
   color: var(--color-on-surface-muted);
   font: var(--type-body-md);
+}
+
+/* At large text the asker's lines push what waits out of the first view. */
+@container (inline-size < 18rem) {
+  .identity {
+    gap: var(--space-xs);
+  }
+
+  .identityText strong,
+  .identityText span {
+    font: var(--type-body-sm);
+  }
+
+  .identityText strong {
+    font-weight: 600;
+  }
 }

@@ -1,12 +1,17 @@
-use crate::{OverLimit, TaskTextError};
 use std::collections::{BTreeMap, HashMap};
 use std::slice::from_ref;
 
+use chrono::Utc;
 use lorebay_http::{ApiTime, present};
 use lorebay_messages::{Message, Value as MessageValue, message};
+use lorebay_storage::{ScopeKind, non_removal_tombstones};
 use lorebay_types::{CursorBinding, SortKey, is_unseen, is_visible, sha256_hex};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set, TryIntoModel};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, IntoActiveModel,
+    QueryFilter, QuerySelect, Set, TryIntoModel,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
@@ -17,6 +22,7 @@ use super::CallerError;
 use super::TaskKeyword;
 use super::agent_space_access::ended_host_join;
 use super::agent_waiting::{SESSION_START_OPERATION, session_start_space_allowed};
+use super::catch_up::LIVE_INSTANCE;
 use super::id::primary_key;
 use super::pagination::{
     Page, PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset,
@@ -34,20 +40,21 @@ use super::tenant_input::TENANT_SLUG_MAX_BYTES;
 use super::tenants::{TenantError, namespace_name, resolve_tenant, tenants_by_id};
 use super::time::now_millis;
 use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
-use crate::entity::{member, space, space_person, space_tenant};
+use crate::entity::{change_card, member, space, space_goal, space_person, space_tenant};
 use crate::members::{PersonMemberRoles, person_join_target};
 use crate::operation::OperationAccess;
 use crate::operation::object_refs;
 use crate::repository::{
-    AgentFileRepository, KnowledgeRepository, MemberRepository, PersonRepository, SpaceRepository,
-    SpaceSlugRepository, TaskRepository,
+    AgentFileRepository, KnowledgeRepository, MemberRepository, PersonRepository, RESULT_BATCH,
+    SpaceRepository, SpaceSlugRepository, TaskRepository,
 };
 use crate::{
-    CallContext, CallTarget, Caller, LibrarySettings, LibraryState, Membership, MembershipPage,
-    MembershipPosition, OperationHandle, PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetSpace,
-    TenantKind, TextSanitizer, Write, WriteOperation, WriteSubject, check_changed, check_length,
-    fold_letters, folded_words, lock_tenant_for_space_state, messages, read_memberships,
-    slug_from_name, space_of_target,
+    Allowance, CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState,
+    Membership, MembershipPage, MembershipPosition, OperationHandle, OverLimit,
+    PERSONAL_SPACES_SURFACE, SpaceRoleCap, TargetKind, TargetSpace, TaskTextError, TenantKind,
+    TextSanitizer, Write, WriteOperation, WriteSubject, check_changed, check_length, fold_letters,
+    folded_words, lock_tenant_for_space_state, messages, read_memberships, slug_from_name,
+    space_of_target,
 };
 
 mod discovery;
@@ -494,6 +501,21 @@ pub struct SpaceSettings {
     pub agent_role: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct SpaceGoalHealth {
+    #[builder(default = 0)]
+    pub off_track: u64,
+    #[builder(default = 0)]
+    pub blocked_goal: u64,
+    #[builder(default = 0)]
+    pub at_risk: u64,
+    #[builder(default = 0)]
+    pub update_missing: u64,
+    #[builder(default = 0)]
+    pub on_track: u64,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Space {
@@ -521,6 +543,14 @@ pub struct Space {
     #[serde(skip_serializing)]
     #[builder(default = None)]
     pub joined_at: Option<i64>,
+    /// When the space last changed, filled by the space list alone.
+    #[serde(skip_serializing)]
+    #[builder(default = None)]
+    pub last_change_at: Option<Option<ApiTime>>,
+    /// Active goals counted by health, filled by the space list alone.
+    #[serde(skip_serializing)]
+    #[builder(default = None)]
+    pub goal_health: Option<SpaceGoalHealth>,
     #[builder(default = "active".into())]
     pub state: String,
     #[builder(default = None)]
@@ -590,16 +620,7 @@ async fn build_spaces(
                 about: authorized.space.about,
                 visibility,
                 settings: space_settings,
-                short_link: settings
-                    .released
-                    .contains(crate::SHORT_LINKS_SURFACE)
-                    .then(|| {
-                        short_link_address(
-                            &settings.web_base,
-                            LinkKind::Space,
-                            &authorized.space.link_token,
-                        )
-                    }),
+                short_link: space_short_link(settings, &authorized.space.link_token),
                 role: authorized.role,
                 space_role_cap: space_role_cap.clone(),
                 caller_person: caller_person.name.clone(),
@@ -609,6 +630,8 @@ async fn build_spaces(
                 member_preview: previews.remove(&space_id).unwrap_or_default(),
                 created_at: wire_time(authorized.space.created_at),
                 joined_at: None,
+                last_change_at: None,
+                goal_health: None,
                 state: identity.state.clone(),
                 archived_by: identity.archived_by.clone(),
                 archived_at: identity.archived_at,
@@ -617,6 +640,13 @@ async fn build_spaces(
             })
         })
         .collect()
+}
+
+fn space_short_link(settings: &LibrarySettings, link_token: &str) -> Option<String> {
+    settings
+        .released
+        .contains(crate::SHORT_LINKS_SURFACE)
+        .then(|| short_link_address(&settings.web_base, LinkKind::Space, link_token))
 }
 
 pub(crate) fn stored_visibility(value: Option<&str>) -> Result<Option<SpaceVisibility>, DbErr> {
@@ -1165,6 +1195,7 @@ async fn space_page_in(
         let name = SortKey::Text(row.space.name_folded.clone());
         encode_keyset(binding, name, row.space.id)
     });
+    let space_ids: Vec<Uuid> = spaces.iter().map(|row| row.space.id).collect();
     let mut items = build_spaces(
         handle.transaction(),
         state.settings(),
@@ -1176,7 +1207,136 @@ async fn space_page_in(
     for item in &mut items {
         item.joined_at = joined.get(&item.id).copied();
     }
+    if operation != SESSION_START_OPERATION && !items.is_empty() {
+        attach_space_list_facts(state, handle.transaction(), caller, &space_ids, &mut items)
+            .await?;
+    }
     Ok(Page { items, next_cursor })
+}
+
+async fn attach_space_list_facts(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    space_ids: &[Uuid],
+    items: &mut [Space],
+) -> Result<(), SpaceError> {
+    let tenant = require_stored_id(&caller.tenant_id)?;
+    let last_changes = space_last_changes(tx, tenant, space_ids).await?;
+    let mut goal_health = space_goal_health(state, tx, caller, tenant, space_ids).await?;
+    for (&space_id, item) in space_ids.iter().zip(items) {
+        item.last_change_at = Some(last_changes.get(&space_id).copied());
+        item.goal_health = Some(goal_health.remove(&space_id).unwrap_or_default());
+    }
+    Ok(())
+}
+
+async fn space_last_changes(
+    tx: &DatabaseTransaction,
+    tenant: Uuid,
+    space_ids: &[Uuid],
+) -> Result<HashMap<Uuid, ApiTime>, DbErr> {
+    if space_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, DateTimeWithTimeZone)> = change_card::Entity::find()
+        .filter(change_card::Column::InstanceNumber.eq(LIVE_INSTANCE))
+        .filter(change_card::Column::TenantId.eq(tenant))
+        .filter(change_card::Column::SpaceId.is_in(space_ids.iter().copied()))
+        .filter(change_card::Column::MergedInto.is_null())
+        .select_only()
+        .column(change_card::Column::SpaceId)
+        .column_as(change_card::Column::LastAt.max(), "last_change_at")
+        .group_by(change_card::Column::SpaceId)
+        .into_tuple()
+        .all(tx)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(space_id, at)| (space_id, ApiTime(at.with_timezone(&Utc))))
+        .collect())
+}
+
+async fn space_goal_health(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    tenant: Uuid,
+    space_ids: &[Uuid],
+) -> Result<HashMap<Uuid, SpaceGoalHealth>, SpaceError> {
+    if space_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(Uuid, Uuid, Option<String>)> = space_goal::Entity::find()
+        .filter(space_goal::Column::TenantId.eq(tenant))
+        .filter(space_goal::Column::SpaceId.is_in(space_ids.iter().copied()))
+        .filter(space_goal::Column::State.eq("active"))
+        .filter(space_goal::Column::Health.is_in([
+            "off_track",
+            "blocked_goal",
+            "at_risk",
+            "update_missing",
+            "on_track",
+        ]))
+        .filter(Expr::not_exists(non_removal_tombstones(
+            ScopeKind::Record,
+            Expr::col((space_goal::Entity, space_goal::Column::Id)),
+        )))
+        .select_only()
+        .column(space_goal::Column::Id)
+        .column(space_goal::Column::SpaceId)
+        .column(space_goal::Column::Health)
+        .into_tuple()
+        .all(tx)
+        .await?;
+    if rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let answers = allow_goals(state, tx, caller, &rows).await?;
+    let mut counts = HashMap::<Uuid, SpaceGoalHealth>::new();
+    for ((_, space_id, health), answer) in rows.into_iter().zip(answers) {
+        if matches!(answer, Allowance::Allowed) {
+            record_goal_health(counts.entry(space_id).or_default(), health.as_deref());
+        }
+    }
+    Ok(counts)
+}
+
+async fn allow_goals(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    rows: &[(Uuid, Uuid, Option<String>)],
+) -> Result<Vec<Allowance>, SpaceError> {
+    let keys: Vec<_> = rows.iter().map(|(id, _, _)| id.to_string()).collect();
+    let calls: Vec<_> = keys
+        .iter()
+        .map(|key| CallContext {
+            caller,
+            operation: CallOperation::Read("get_goal"),
+            target: CallTarget::Object(TargetKind::Goal, key),
+            space: None,
+            person_add: None,
+            new_agent: false,
+            host_kind: None,
+        })
+        .collect();
+    let mut answers = Vec::with_capacity(calls.len());
+    for batch in calls.chunks(RESULT_BATCH) {
+        answers.extend(state.allow_caller_policy_batch(tx, batch).await?);
+    }
+    Ok(answers)
+}
+
+fn record_goal_health(counts: &mut SpaceGoalHealth, health: Option<&str>) {
+    match health {
+        Some("off_track") => counts.off_track += 1,
+        Some("blocked_goal") => counts.blocked_goal += 1,
+        Some("at_risk") => counts.at_risk += 1,
+        Some("update_missing") => counts.update_missing += 1,
+        Some("on_track") => counts.on_track += 1,
+        _ => {}
+    }
 }
 
 async fn session_space_page(

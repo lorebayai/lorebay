@@ -78,47 +78,39 @@ desktop breadcrumb is shown above the 640 px centered column.
 
 ## Delete your account
 
-The 560px dialog asks "Delete your account?" with two short sentences at most:
-that access ends now and personal data is deleted later for good (plus, once,
-that work made in the org stays marked as from a former member when the server
-says so), and how many agents stop and tasks are canceled. Below that sits the
-shared "Passes on" list (one row per space or goal, lock icon on private
-spaces, "can read it now" only for gaining Owners of that space, one row at
-most for open requests showing its actual recipient(s)). Server refusals,
-organization links, and required server lines stay visible above the field.
-An organization with only this member links to Settings and says "Delete this
-organization first." The other organizations link to Members. A quiet "Show N more"
-button aligned with the list's start edge opens remaining "Passes on" rows and
-a second "Also ends" list (one row each, label at start, count at end) and
-moves focus to the first newly revealed row. On a phone below 600px, rows stay
-one line when both parts fit; only pairs that don't fit wrap the person onto a
-second line, and numbers never wrap. The person types their email or username
-(matching their account store) to confirm, and pressing Enter confirms when
-valid (leaving mismatch and composition guards intact). Equal-width "Cancel"
-and "Delete account" buttons sit at the bottom; while empty, the prompt button
-is muted. On a phone below 600px, the dialog opens as a bottom sheet with a
-handle, no close ×, and stacked full-width 48px actions.
+The dialog asks “Delete your account?” and says when access and personal
+data end. “See what changes” replaces the short rows with Passes on, Stops,
+Gone for good and Stays. Export my spaces sits in Gone for good when there
+are personal spaces. On a phone the list opens in its own sheet with Back.
 
-Storybook: Delete your account · Held back by the server's rule.
+Required server lines, any refusal and its organization links sit above
+the field. An organization with only this member links to Settings and
+says “Delete this organization first.” Other organizations link to Members.
+The person types their email or username to confirm. Cancel and the
+confirmation action share the footer, with full-width actions on a phone.
 
-Phone stories: Delete your account on a phone · Delete your account sign-in on
-a phone · Held back by the server's rule on a phone.
+Storybook: Delete your account · Delete your account on a phone · Delete your
+account, opened · Delete your account, opened on a phone · Delete your account
+with one agent · Delete your account with one agent on a phone · Delete your
+account with many effects · Delete your account with many effects on a phone ·
+Delete your account sign-in on a phone · Held back by the server's rule ·
+Held back by the server's rule on a phone.
 
 ## Delete your account from the CLI
 
-The standalone step-up page uses the focused page frame outside the app shell
-with a 560px reading column. It uses the same two-sentence lead, shared
-"Passes on" and expandable "Also ends" lists (with an `h2` heading under the
-page `h1`), always-visible server refusals and server lines, Export my spaces
-link inside "Also ends" when personal spaces are non-zero, and
-email-or-username typed confirmation as Delete your account, with equal-width
-"Cancel" (returning to the safe return path or Profile) and "Delete account"
-buttons (muted while the field is empty). The confirmation requires a fresh
-sign-in and returns to this page before deletion finishes at Account deleted.
-A server refusal uses the same organization links and is shown in the server's
-own words, with no confirm action. Unknown,
-lapsed and other-account links show the generic not-found page.
+The standalone step-up page uses the focused page frame outside the app
+shell with a 560px reading column. The change summary is open on the page,
+with the timing sentence above it and the same export link, organization
+links, server words and typed confirmation as in Settings. Cancel returns
+to the safe return path or Profile. Confirmation requires a fresh sign-in
+and returns here before finishing at Account deleted. A server refusal has
+no confirm action. Unknown, lapsed and other-account links show the
+generic not-found page.
 
-States: Preview · Typed mismatch · Held back by the server's rule · Fresh
-sign-in interrupted. Each state has a computer and phone story, in light and
-dark.
+Storybook: Delete your account from the CLI · Delete your account from the
+CLI on a phone · CLI deletion with one agent · CLI deletion with one agent on
+a phone · CLI deletion with many effects · CLI deletion with many effects on
+a phone · CLI deletion, typed mismatch · CLI deletion, typed mismatch on a
+phone · CLI deletion, held back by the server's rule · CLI deletion, held
+back by the server's rule on a phone · CLI deletion, fresh sign-in interrupted ·
+CLI deletion, fresh sign-in interrupted on a phone.

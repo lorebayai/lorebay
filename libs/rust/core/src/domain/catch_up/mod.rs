@@ -18,6 +18,7 @@ pub use purge::catch_up_purge_functions;
 
 pub use feed::*;
 pub(crate) use feed_query::person_actor;
+pub(in crate::domain) use grouping::LIVE_INSTANCE;
 pub use mark_seen::*;
 pub use period::*;
 pub use seen_reads::*;

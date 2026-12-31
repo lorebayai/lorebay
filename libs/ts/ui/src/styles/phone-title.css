@@ -1,0 +1,16 @@
+/* Phone page headers in both packages share one rule: large text leaves a name no room on one line. */
+@container (inline-size < 18rem) {
+  h1[data-phone-title] {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font: var(--phone-title-narrow-typography);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+    text-align: -webkit-match-parent;
+    text-align: match-parent;
+  }
+}
