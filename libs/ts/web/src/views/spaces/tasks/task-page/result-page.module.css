@@ -685,6 +685,22 @@
     unicode-bidi: plaintext;
   }
 
+  /* A pinned foot this tall leaves no line of the document readable. */
+  .result[data-phone-review] .phoneFoot,
+  .result[data-phone-review] .pinnedFooter {
+    position: static;
+  }
+
+  .result[data-phone-review] .phoneFoot {
+    gap: var(--space-2xs);
+    padding-block-start: var(--space-2xs);
+  }
+
+  .result[data-phone-review] .previewClip {
+    min-block-size: 5rem;
+    padding: var(--space-2xs) var(--space-sm);
+  }
+
   .result[data-phone-review] .checksTrigger {
     font: var(--type-body-sm);
   }

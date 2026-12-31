@@ -74,8 +74,8 @@
   font: var(--type-body-md);
 }
 
-/* At large text the asker's lines push a result's document out of the first view. */
-@container result (inline-size < 18rem) {
+/* At large text the asker's lines push what waits out of the first view. */
+@container (inline-size < 18rem) {
   .identity {
     gap: var(--space-xs);
   }

@@ -807,10 +807,24 @@
 
 /* Full-size type scrolls the question away at large text; a 320px sheet at normal text is wider. */
 @container phone-task (inline-size < 17rem) {
+  .phoneAsk {
+    gap: var(--space-xs);
+  }
+
   .phoneQuestion {
-    font: var(--type-headline-sm);
-    font-variation-settings: normal;
+    font: var(--phone-title-narrow-typography);
+    font-variation-settings: var(--type-task-phone-question-variation);
     letter-spacing: normal;
+  }
+
+  .phoneNote {
+    font: var(--type-body-sm);
+  }
+
+  .phoneRecommends {
+    padding-block-end: 0;
+    margin-block-end: 0;
+    font: var(--type-body-sm);
   }
 
   .phoneFigure {
