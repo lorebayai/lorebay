@@ -158,8 +158,6 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         Entity::find()
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::SpaceId.eq(space))
-            .order_by_asc(Column::CreatedAt)
-            .order_by_asc(Column::AccountId)
             .all(self.connection)
             .await
     }
