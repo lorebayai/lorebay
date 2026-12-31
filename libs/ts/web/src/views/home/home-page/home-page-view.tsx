@@ -1912,6 +1912,8 @@ function HomePageContent({
         })
       : widgetCatalog[kind].title;
     const availability = reading(kind, null).state;
+    const status = widgetStates?.[kind];
+    const staleAge = status?.state === "stale" ? status.age : null;
     const actionsUnavailable = widgetActionsUnavailable(kind);
 
     let fact: string | undefined;
@@ -1919,6 +1921,9 @@ function HomePageContent({
     if (availability === "failed") {
       fact = t("web.home.view.phoneLoadFailed");
       factTone = "danger";
+    } else if (staleAge) {
+      fact = staleAge;
+      factTone = "muted";
     } else if (availability !== "loading") {
       if (kind === "goals" || current) {
         const sortedGoals = rowsFor(kind, scopes)
