@@ -545,7 +545,11 @@ section > .sheetVersions {
   background: none;
 }
 
-.sheetVersions > [data-selected] {
+[data-variant="sheet"] + section > .sheetVersions {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+section > .sheetVersions > :is(:first-child, :last-child) {
   border-radius: 0;
 }
 

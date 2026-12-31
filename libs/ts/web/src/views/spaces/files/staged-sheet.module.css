@@ -162,6 +162,10 @@
   gap: var(--space-2xs);
 }
 
+.agentMark {
+  margin-inline-end: var(--space-xs);
+}
+
 .copy {
   white-space: pre-line;
 }

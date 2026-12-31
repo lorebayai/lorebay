@@ -165,7 +165,9 @@ export function StagedSheet({
                   <p className={css.detailTitle} dir="auto">
                     {title}
                   </p>
-                  <div>{end ? <bdi>{end}</bdi> : meta}</div>
+                  <div>
+                    {end ? <bdi className={css.metaValue}>{end}</bdi> : meta}
+                  </div>
                 </div>
               </div>
               {details}
@@ -257,6 +259,7 @@ export function SheetAgentMark({
 }) {
   return (
     <AgentMark
+      className={actor.harness !== undefined ? css.agentMark : undefined}
       name={name}
       bareName={actor.bareName}
       harness={actor.harness}
