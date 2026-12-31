@@ -9,14 +9,15 @@ use uuid::Uuid;
 
 use super::health::{Derived, HealthRule};
 use crate::domain::request_reminders::question_wait_ms;
+use crate::domain::task_snapshot;
 use crate::entity::{
     space_goal, space_goal_pursuit, space_goal_spend_report, space_goal_terms,
     space_person_request, space_task,
 };
 use crate::repository::{
     CheckStanding, GoalPlanRepository, GoalRepository, GoalSpendReportRepository,
-    PersonRequestRepository, RequestHoldRepository, TaskRepository, TaskSnapshot,
-    app_hold_episodes, unique_uuids,
+    PersonRequestRepository, RequestHoldRepository, TaskRepository, app_hold_episodes,
+    unique_uuids,
 };
 use crate::{LibraryState, TaskSettings};
 
@@ -337,7 +338,7 @@ async fn spend_inputs_with(
         None
     } else {
         Some(
-            TaskSnapshot::for_goals(
+            task_snapshot::for_goals(
                 tx,
                 (first.tenant_id, &ids),
                 crate::live_database_now(tx).await?,

@@ -162,7 +162,12 @@ async fn goal_step_up_refuses_another_owner_or_independent_pass() {
 
 #[tokio::test]
 async fn goal_link_sign_in_steps_up_once_without_a_request() {
-    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
+    let server = Server::configured(|config| {
+        config["release"]["achievement_requests"] = json!(false);
+        config["sign_in"]["fresh_for"] = json!("0s");
+    })
+    .await;
+    let (server, person, agent) = setup_on(server).await;
     claim_pass(&server, &person, &agent).await;
     let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
     let web = create_session_with_link(&server, Some(link_token(&goal["short_link"]))).await;

@@ -2,8 +2,10 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Browser, type Page } from "@playwright/test";
 
 import {
+  computerFrame,
   listStories,
   openStory,
+  phoneFrame,
   settle,
   test,
   type Story,
@@ -11,12 +13,11 @@ import {
 } from "./storybooks";
 
 const themes = ["light", "dark"] as const;
-const phoneFrame = { viewport: { width: 375, height: 812 }, hasTouch: true };
 const stories = listStories();
 
 for (const phone of [false, true]) {
   test.describe(phone ? "phone stories" : "stories", () => {
-    test.use(phone ? phoneFrame : { viewport: { width: 1280, height: 800 } });
+    test.use(phone ? phoneFrame : computerFrame);
     for (const story of stories.filter((entry) => entry.phone === phone)) {
       const directions = story.rightToLeft
         ? ([undefined, "rtl"] as const)

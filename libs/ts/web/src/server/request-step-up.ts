@@ -220,6 +220,10 @@ async function readRuleStepUpImpl(
     space: resolved.spaceId,
     request: resolved.requestId,
   });
+  const hasReusableProof =
+    request.step_up?.decisions.some(
+      (decision) => decision.requires_step_up && !decision.fresh_sign_in,
+    ) ?? false;
 
   const isGoalDecision =
     request.kind === "proposal" && request.target?.kind === "goal";
@@ -339,6 +343,7 @@ async function readRuleStepUpImpl(
     const fmt = formats(locale, timeZone);
     return {
       kind: "goal",
+      hasReusableProof,
       changes: [],
       goal,
       goalRevision,
@@ -565,6 +570,7 @@ async function readRuleStepUpImpl(
     }
     return {
       kind: isGoalChange ? "goal-change" : "goal-proposal",
+      hasReusableProof,
       changes: [],
       goal,
       proposalVersion,
@@ -761,6 +767,7 @@ async function readRuleStepUpImpl(
   const asker = askerOf(await getTranslations(), request, viewerPersonId);
   return {
     kind: "rule",
+    hasReusableProof,
     token,
     namespaceId: resolved.namespaceId,
     namespaceSlug: resolved.namespaceSlug,

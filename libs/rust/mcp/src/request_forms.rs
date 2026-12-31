@@ -5,7 +5,7 @@ use lorebay_core::{
     RequestWords, WriteOperation, answer_request_in_form, form_request_id, read_form_offer,
     relay_copy_say,
 };
-use lorebay_messages::{Value as MessageValue, message};
+use lorebay_messages::{Locale, Value as MessageValue, message};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ElicitResult, ElicitationAction,
     InputRequest, InputRequiredResult, ProtocolVersion, RequestMetaObject,
@@ -94,7 +94,7 @@ pub(super) async fn offer(
                         .collect::<Vec<_>>()
                         .join("\n")
                 });
-            form(offer, notice)
+            form(offer, notice, state.person_locale(caller).await?)
         }
         _ => Ok(result.into()),
     }
@@ -137,9 +137,11 @@ pub(super) async fn retry(
     {
         let offer = read_form_offer(state, caller, tool, &id.to_string()).await?;
         if matches!(offer, FormOffer::Form { .. }) {
+            let locale = state.person_locale(caller).await?;
             return form(
                 offer,
-                Some(message!(messages, "mcp-form-needs-text").english()),
+                message!(messages, "mcp-form-needs-text").render(&locale),
+                locale,
             );
         }
     }
@@ -207,7 +209,11 @@ fn invalid_retry() -> ToolError {
     )
 }
 
-fn form(offer: FormOffer, notice: Option<String>) -> Result<CallToolResponse, ToolError> {
+fn form(
+    offer: FormOffer,
+    notice: Option<String>,
+    locale: Locale,
+) -> Result<CallToolResponse, ToolError> {
     let FormOffer::Form {
         request,
         options,
@@ -217,7 +223,7 @@ fn form(offer: FormOffer, notice: Option<String>) -> Result<CallToolResponse, To
     else {
         return Err(ToolError::internal());
     };
-    let mut prompt = form_prompt(&request)?;
+    let mut prompt = form_prompt(&request, locale)?;
     if let Some(notice) = notice {
         prompt.push_str(&format!("\n\n{notice}"));
     }
@@ -225,11 +231,11 @@ fn form(offer: FormOffer, notice: Option<String>) -> Result<CallToolResponse, To
         .iter()
         .map(|option| json!({"const": option.id, "title": option.label}))
         .collect();
-    choices.push(json!({"const":"write", "title":message!(messages,"mcp-form-write").english()}));
+    choices.push(json!({"const":"write", "title":message!(messages,"mcp-form-write").render(&locale).unwrap_or_default()}));
     let properties = json!({
-        "answer": {"type":"string", "title":message!(messages,"mcp-form-answer").english(), "oneOf":choices},
-        "text": {"type":"string", "title":message!(messages,"mcp-form-text").english(), "maxLength":note_limit},
-        "note": {"type":"string", "title":message!(messages,"mcp-form-note").english(), "maxLength":note_limit}
+        "answer": {"type":"string", "title":message!(messages,"mcp-form-answer").render(&locale).unwrap_or_default(), "oneOf":choices},
+        "text": {"type":"string", "title":message!(messages,"mcp-form-text").render(&locale).unwrap_or_default(), "maxLength":note_limit},
+        "note": {"type":"string", "title":message!(messages,"mcp-form-note").render(&locale).unwrap_or_default(), "maxLength":note_limit}
     });
     let input: InputRequest = serde_json::from_value(json!({"method":"elicitation/create", "params":{
         "mode":"form", "message":prompt, "requestedSchema":{"type":"object", "required":["answer"], "properties":properties}
@@ -241,7 +247,7 @@ fn form(offer: FormOffer, notice: Option<String>) -> Result<CallToolResponse, To
     .into())
 }
 
-fn form_prompt(request: &PersonRequest) -> Result<String, ToolError> {
+fn form_prompt(request: &PersonRequest, locale: Locale) -> Result<String, ToolError> {
     let Some(RequestWords::Question(words)) = &request.details.words else {
         return Err(ToolError::internal());
     };
@@ -256,7 +262,8 @@ fn form_prompt(request: &PersonRequest) -> Result<String, ToolError> {
         context = MessageValue::Text(context),
         question = MessageValue::Text(words.question.clone())
     )
-    .english();
+    .render(&locale)
+    .unwrap_or_default();
     if let Some(why) = &words.why {
         prompt.push_str(&format!(
             "\n\n{}",
@@ -265,7 +272,8 @@ fn form_prompt(request: &PersonRequest) -> Result<String, ToolError> {
                 "mcp-form-why",
                 why = MessageValue::Text(why.clone())
             )
-            .english()
+            .render(&locale)
+            .unwrap_or_default()
         ));
     }
     if let Some(meanwhile) = &words.meanwhile {
@@ -276,7 +284,8 @@ fn form_prompt(request: &PersonRequest) -> Result<String, ToolError> {
                 "mcp-form-meanwhile",
                 meanwhile = MessageValue::Text(meanwhile.clone())
             )
-            .english()
+            .render(&locale)
+            .unwrap_or_default()
         ));
     }
     if let Some(no_answer) = &words.if_no_answer {
@@ -288,7 +297,8 @@ fn form_prompt(request: &PersonRequest) -> Result<String, ToolError> {
                 by = MessageValue::Text(no_answer.by.wire_value()),
                 text = MessageValue::Text(no_answer.text.clone())
             )
-            .english()
+            .render(&locale)
+            .unwrap_or_default()
         ));
     }
     Ok(prompt)

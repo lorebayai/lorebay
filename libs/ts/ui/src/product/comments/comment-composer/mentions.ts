@@ -2,7 +2,7 @@ export type CommentComposerMember = {
   id: string;
   name: string;
   role: string;
-  handle?: string;
+  username?: string;
   imageUrl?: string;
   /** A public qualifier, such as an office, that distinguishes an identical name and role. */
   detail?: string;
@@ -148,7 +148,7 @@ export function memberChoices(members: readonly CommentComposerMember[]) {
     const counts = groups.get(sameLabelKey(member));
     const detail = member.detail?.trim();
     const count = counts?.get(normalizedLabel(detail ?? ""));
-    if (member.handle || (counts?.size === 1 && count === 1)) {
+    if (member.username || (counts?.size === 1 && count === 1)) {
       choices.set(member.id, { ...member, detail: undefined });
     } else if (detail && count === 1) {
       choices.set(member.id, { ...member, detail });
@@ -162,30 +162,45 @@ export function selectedMentions(
   text: string,
   mentions: readonly Mention[],
   choices = memberChoices(members),
+  preservedIds?: ReadonlySet<string>,
 ) {
   const aliases = new Map<string, { spelling: string; id: string } | null>();
-  const handles = new Map<string, string>();
+  const usernames = new Map<string, string>();
+  const serverUsernames = new Map<string, { exact: string; id: string }[]>();
   for (const member of members) {
     const spelling = firstName(member.name);
     const label = normalizedLabel(spelling);
     aliases.set(label, aliases.has(label) ? null : { spelling, id: member.id });
-    if (member.handle) {
-      handles.set(normalizedLabel(member.handle.replace(/^@/u, "")), member.id);
+    if (member.username) {
+      const raw = member.username.replace(/^@/u, "");
+      usernames.set(normalizedLabel(raw), member.id);
+      const key = raw.toLowerCase();
+      const group = serverUsernames.get(key) ?? [];
+      group.push({ exact: raw, id: member.id });
+      serverUsernames.set(key, group);
     }
   }
 
   const endsInWord = /[\p{L}\p{M}\p{N}_@]$/u;
   const extendsAlias = /^(?:[\p{L}\p{M}\p{N}_'’-]|\.[\p{L}\p{M}\p{N}_])/u;
-  const resolved = mentions.flatMap(({ id, start, end }) =>
-    id &&
-    choices.has(id) &&
-    text[start] === "@" &&
-    end > start &&
-    end <= text.length &&
-    !endsInWord.test(text.slice(0, start)) &&
-    !extendsAlias.test(text.slice(end))
+  const serverWordTail = /^(?:[\p{L}\p{M}\p{N}_-]|\.[\p{L}\p{M}\p{N}_])/u;
+  const resolved = mentions.flatMap(({ id, start, end }) => {
+    const preserved = Boolean(id && preservedIds?.has(id));
+    return id &&
+      (choices.has(id) || preserved) &&
+      text[start] === "@" &&
+      end > start &&
+      end <= text.length &&
+      !endsInWord.test(text.slice(0, start)) &&
+      (preserved || !extendsAlias.test(text.slice(end)))
       ? [{ id, start, end }]
-      : [],
+      : [];
+  });
+  const unresolved = mentions.filter(
+    (mention) =>
+      !resolved.some(
+        (item) => item.start === mention.start && item.end === mention.end,
+      ),
   );
 
   for (const match of text.matchAll(
@@ -204,9 +219,36 @@ export function selectedMentions(
     const label = normalizedLabel(spelling);
     const alias = aliases.get(label);
     const id =
-      handles.get(label) ??
+      usernames.get(label) ??
       (alias?.spelling === spelling ? alias.id : undefined);
     if (id && choices.has(id)) resolved.push({ id, start, end });
+  }
+
+  // Any unresolved mention still tells a member when its text now matches a username the server resolves.
+  if (unresolved.length) {
+    for (const match of text.matchAll(
+      /(?<![\p{L}\p{M}\p{N}_@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)/gu,
+    )) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (
+        !unresolved.some(
+          (mention) => start >= mention.start && start < mention.end,
+        ) ||
+        resolved.some(
+          (mention) => start >= mention.start && start < mention.end,
+        ) ||
+        serverWordTail.test(text.slice(end))
+      )
+        continue;
+      const spelling = match[1] ?? "";
+      const group = serverUsernames.get(spelling.toLowerCase());
+      const id =
+        group?.length === 1
+          ? group[0]?.id
+          : group?.find(({ exact }) => exact === spelling)?.id;
+      if (id && choices.has(id)) resolved.push({ id, start, end });
+    }
   }
   return resolved;
 }

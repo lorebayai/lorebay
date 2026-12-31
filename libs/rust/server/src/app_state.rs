@@ -14,13 +14,14 @@ use lorebay_notifications::NotificationsState;
 use lorebay_problem::ExitCodes;
 use lorebay_types::{Bases, Parts, Released};
 use lorebay_web_api::WebApiState;
+use uuid::Uuid;
 
-use crate::ServerConfig;
 use crate::capacity::ServerLimits;
 use crate::openapi::Documents;
 use crate::skill::SkillDocument;
 use crate::web_api_state::WebApiParts;
 use crate::web_proxy::WebProxy;
+use crate::{HostFiles, ServerConfig};
 
 /// What every route of a server shares: each route-serving crate's state, whole.
 #[derive(Clone, Debug)]
@@ -45,6 +46,12 @@ pub struct AppState {
 }
 
 impl AppState {
+    /// Sealed file access under `ext/tenants/<tenant_id>/` for a Host-authorized tenant.
+    pub fn host_files(&self, tenant_id: Uuid) -> HostFiles {
+        let streams = self.file_streams();
+        HostFiles::new(Arc::clone(&streams.blobs), streams.keys.clone(), tenant_id)
+    }
+
     pub(crate) fn new(parts: &Parts, config: &ServerConfig) -> Result<Self> {
         let limits = parts.get::<HttpLimits>().context("missing HttpLimits")?;
         let request_sizes = parts

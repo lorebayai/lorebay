@@ -108,10 +108,13 @@ async fn stale_achievement(
     caller: &Caller,
     row: &space_goal::Model,
 ) -> Result<(), GoalError> {
+    let now = crate::live_database_now(write.transaction()).await?;
+    let reopened =
+        super::reopened_gates(write.transaction(), super::GateScope::Goals(&[row.id]), now).await?;
     let requests = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .open_on_goal(row.id, crate::live_database_now(write.transaction()).await?)
+        .open_on_goal(row.id, now, &reopened)
         .await?;
     for request in requests.into_iter().filter(|r| r.kind == "achievement") {
         let reason = StoredReason::coded(

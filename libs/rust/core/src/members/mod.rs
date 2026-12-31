@@ -40,7 +40,8 @@ pub(crate) use rules::{
     keep_an_owner, may_add_people_to, may_change_role, removal_preview, remove_member,
 };
 pub use setup_link::{
-    SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, add_setup_link_spaces_in,
+    SetupLinkGiver, SetupLinkSpace, SetupLinkSpaceOffer, SetupLinkSpacesAdded,
+    active_open_space_ids, add_setup_link_and_further_spaces_in, add_setup_link_spaces_in,
     are_tenant_spaces, givable_setup_link_spaces, held_setup_link_spaces, open_space_ids,
     stored_setup_link_offers,
 };

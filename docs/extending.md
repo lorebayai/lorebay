@@ -50,7 +50,8 @@ Register host extensions on `ServerBuilder` before `.run()`, `.serve(...)` or
   `.purge_functions(...)` and `.notification_types(...)` (with
   `.notification_handler_version(i32)`).
 - **Words and catalogs:** `.server_words(ServerWords)` overrides or omits
-  Core's `ServerWordPlace` texts; `.catalogs(HostCatalogs)` adds host message
+  Core's words. Use `entry` with English for agents and `entry_message` with
+  catalog messages for people. `.catalogs(HostCatalogs)` adds host message
   catalogs.
 - **Problems and discovery:** `.problem_codes(Vec<ErrorCode>)`,
   `.edition(label)` (default `self-hosted`), `.extensions(Vec<HostExtension>)`

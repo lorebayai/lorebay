@@ -2,7 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { Spinner } from "@lorebay/ui/spinner";
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 
 import {
   toolConnectAnswer,
@@ -11,6 +11,7 @@ import {
 } from "../../api/space-settings";
 import { isReleased } from "../../capabilities";
 import { routePath, type RouteId } from "../../routes";
+import { FrameOfflineRetry } from "../../shell/offline-retry";
 import { useAppRefresh } from "../../shell/navigation";
 import {
   basedRouteHref,
@@ -22,7 +23,6 @@ import {
   ConnectAiCard,
   ConnectAiFailed,
   ConnectAiSteps,
-  ConnectedNextCard,
   ConnectedNextStep,
 } from "../../views/agents/connect-ai/connect-ai";
 import { ConnectMessage } from "../../views/agents/join-prompt/connect-message";
@@ -52,6 +52,10 @@ export type ConnectAiProps = {
   computerAddress?: string;
   emptyTitle?: ReactNode;
   line?: ReactNode;
+  solo?: boolean;
+  headingLevel?: 1 | 2;
+  title?: ReactNode;
+  description?: ReactNode;
   /** A banner above holds the page's primary action. */
   secondary?: boolean;
   onSteps?: (open: boolean) => void;
@@ -68,11 +72,16 @@ export function ConnectAi({
   computerAddress,
   emptyTitle,
   line,
+  solo,
+  headingLevel,
+  title,
+  description,
   secondary,
   onSteps,
   refreshOnReturn = true,
 }: ConnectAiProps) {
   const t = useTranslations();
+  const offline = useContext(FrameOfflineRetry) !== null;
   const tools = joinToolCatalog.map(({ code }) => ({
     id: code,
     label: joinToolLabel(code, t),
@@ -104,6 +113,8 @@ export function ConnectAi({
           ...state,
           label: joinToolLabel(state.tool, t),
           phone,
+          offline,
+          secondary,
           tools,
           onChoose: choose,
           plugin:
@@ -131,6 +142,7 @@ export function ConnectAi({
       : undefined;
 
   async function read(tool: JoinPromptTool) {
+    if (offline) return;
     setChosen({ tool });
     setAdmin(false);
     const url = new URL(webBase.replace(/\/+$/u, "") + "/web/join-prompt");
@@ -185,7 +197,13 @@ export function ConnectAi({
     if (next?.tool === tool && connectedAtChoice !== tool)
       return <ConnectedNextStep {...next} />;
     if (failed)
-      return <ConnectAiFailed phone={phone} onRetry={() => void read(tool)} />;
+      return (
+        <ConnectAiFailed
+          offline={offline}
+          phone={phone}
+          onRetry={() => void read(tool)}
+        />
+      );
     if (!answer)
       return <Spinner size="md" label={t("web.connectAi.loading")} />;
     const shown = joinTool(tool, answer, {
@@ -201,7 +219,7 @@ export function ConnectAi({
           message={shown.message}
           byHand={shown.byHand}
           phone={phone}
-          offline={false}
+          offline={offline}
         />
       );
     const navigation = { namespace: namespace.slug, released };
@@ -213,7 +231,7 @@ export function ConnectAi({
           server=""
           connection={admin ? "admin" : "ready"}
           phone={phone}
-          offline={false}
+          offline={offline}
           navigation={navigation}
           onConnectStart={() => undefined}
           onAdmin={() => {
@@ -226,7 +244,7 @@ export function ConnectAi({
       <AddressStep
         tool={shown}
         phone={phone}
-        offline={false}
+        offline={offline}
         navigation={navigation}
         onConnectStart={() => undefined}
       />
@@ -247,9 +265,16 @@ export function ConnectAi({
     (onlyNamespace && rootShowsCard
       ? webBase.replace(/\/+$/u, "")
       : `${basedRouteHref(webBase, route) ?? webBase}?namespace=${namespace.slug}`);
+  const goals =
+    space && routeIsVisible({ released, restrictedTo }, "goals")
+      ? basedRouteHref(webBase, "goals", {
+          namespace: namespace.slug,
+          space: space.slug,
+        })
+      : undefined;
   return (
     <>
-      {state.kind === "card" && (
+      {connecting && (
         <ConnectAiCard
           organization={namespace.kind === "org" ? namespace.name : undefined}
           tools={tools}
@@ -257,9 +282,17 @@ export function ConnectAi({
           address={address.replace(/^https:\/\//u, "")}
           onChoose={choose}
           line={line}
+          title={title}
+          description={description}
+          solo={solo}
+          headingLevel={headingLevel ?? 2}
+          offline={offline}
+          prompt={state.kind === "card" ? state.prompt : undefined}
+          space={space?.name}
+          next={next}
+          goalHref={goals && `${goals}?new=1`}
         />
       )}
-      {next && <ConnectedNextCard {...next} secondary={secondary} />}
       {state.kind === "works" && (
         <AgentsAtWork
           title={emptyTitle}

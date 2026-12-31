@@ -42,3 +42,4 @@ knowledge-move-effect =
 core-knowledge-batch-not-viewed = [qaa] View every proposal in the batch before approving all ({ $viewed } of { $of } viewed).
 core-knowledge-step-up-required = [qaa] Approve this Rule change on the step-up page.
 knowledge-erase-outcome = [qaa] Outcome
+personal-context-save-disclosure = [qaa] Tools that post only to you in this space receive this text automatically, including tools already connected. Review or disconnect them in My agents. Each tool's own data terms apply.

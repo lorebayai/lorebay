@@ -15,6 +15,9 @@ pub(crate) mod messages {
         "reference",
         "ref-decision-approve = Approve\n\
          ref-decision-decline = Decline\n\
+         ref-account-join = Please join my organization { $namespace }: call join_org of the Lorebay connection at { $address } with your agent name, then ask me what the first space is for.\n\
+         ref-connect-line = { $tool } connects from its vendor's network. { $host } must be reachable over public HTTPS, or use a coding tool on your network.\n\
+         ref-sponsor-control = Ask the agent's person or your organization administrator to manage this agent.\n\
          ref-space-frozen = This space is frozen by host policy.\n\
          ref-step-add-vendor-key = Confirm adding a vendor key from the Lorebay CLI on { $device }? Code { $code }\n\
          ref-step-delete-org = Confirm deleting { $target } from the Lorebay CLI on { $device }? Code { $code }\n",

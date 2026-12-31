@@ -1,7 +1,9 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use lorebay_core::{ActorChannel, CallerError, PersonError, SetupLinkSpaceOffer, TenantError};
+use lorebay_core::{
+    ActorChannel, CallerError, PersonError, SetupLinkSpaceOffer, SpaceRole, TenantError,
+};
 use lorebay_http::{
     CALLER_ACCOUNT_DELETED, CALLER_ACCOUNT_STOPPED, IDEMPOTENCY_IN_PROGRESS,
     IDEMPOTENCY_KEY_EXPIRED, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_NOT_RECORDED, IdempotencyError,
@@ -56,6 +58,12 @@ pub struct SetupLinkAcceptance {
     #[builder(default = None)]
     pub code: Option<Secret<String>>,
     pub channel: ActorChannel,
+    /// Further Open spaces for a new or returning member, in the Host's order.
+    #[builder(default = Vec::new())]
+    pub spaces: Vec<Uuid>,
+    /// Caps each newly granted space role in this acceptance.
+    #[builder(default = None)]
+    pub space_role_ceiling: Option<SpaceRole>,
 }
 
 /// A setup link as a Host gives it; it names no account and resets nothing.

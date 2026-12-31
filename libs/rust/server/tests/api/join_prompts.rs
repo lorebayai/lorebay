@@ -1,20 +1,20 @@
 use std::net::SocketAddr;
 
-use lorebay_core::{ServerWordPlace, ServerWords};
+use lorebay_core::{PersonWordPlace, ServerWords};
+use lorebay_messages::{Value as MessageValue, message};
 use serde_json::{Value, json};
 
 use crate::helpers::{
     Fixture, browser_session, join_space_agent, json_call, oauth_agent_connection,
     users_file_builder, write_users_file,
 };
+use crate::languages::{HOST, messages};
 use crate::listeners::{configure, request_headers, serve};
 
 const ACCOUNT_PROMPT: &str = "/v1/namespaces/team/join-prompt";
 
 #[tokio::test]
 async fn space_token_excludes_org_admission_facts_from_agent_list_and_detail() {
-    use lorebay_core::{ServerWordPlace, ServerWords};
-
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     fixture.config.sign_in.fresh_for = Some("15m".into());
@@ -23,7 +23,7 @@ async fn space_token_excludes_org_admission_facts_from_agent_list_and_detail() {
         "users.json",
         &["alice"],
     ));
-    let words = ServerWords::default().entry(ServerWordPlace::AccountJoinPrompt, |_| None);
+    let words = ServerWords::default().entry_message(PersonWordPlace::AccountJoinPrompt, |_| None);
     let (serving, (public, internal, _)) =
         serve(users_file_builder(fixture.config.clone()).server_words(words)).await;
     let public = public.unwrap();
@@ -109,13 +109,16 @@ async fn get_account_join_prompt_uses_host_goal_in_connection_message() {
         "users.json",
         &["alice"],
     ));
-    let words = ServerWords::default().entry(ServerWordPlace::AccountJoinPrompt, |input| {
-        Some(format!(
-            "Call join_org with namespace {}.",
-            input.namespace_id
+    let words = ServerWords::default().entry_message(PersonWordPlace::AccountJoinPrompt, |input| {
+        Some(message!(
+            messages,
+            "ref-join-prompt",
+            namespace = MessageValue::Text(input.namespace_id.clone())
         ))
     });
-    let builder = users_file_builder(fixture.config.clone()).server_words(words);
+    let builder = users_file_builder(fixture.config.clone())
+        .catalogs(HOST)
+        .server_words(words);
     let (serving, (_, internal, _)) = serve(builder).await;
     let alice = browser_session(internal, "alice").await;
     let path = format!("{ACCOUNT_PROMPT}?tool=codex");

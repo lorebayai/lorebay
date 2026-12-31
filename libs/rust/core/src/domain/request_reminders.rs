@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::slice::from_ref;
 use std::time::Instant;
 
 use anyhow::Context;
@@ -125,7 +126,9 @@ async fn try_emit_reminder(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let pending = repo.pending_ids_at(&[row.id], db_now).await?;
+    let reopened =
+        super::goals::reopened_gates_for_rows(write.transaction(), from_ref(&row), db_now).await?;
+    let pending = repo.pending_ids_at(&[row.id], db_now, &reopened).await?;
     if !eligible || pending.is_empty() {
         write.finish_without_record();
         return Ok(());

@@ -357,7 +357,12 @@ function SearchForm({
         }
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape" && !searchOpenByDefault && !searchValue) {
+        if (
+          event.key === "Escape" &&
+          !event.nativeEvent.isComposing &&
+          !searchOpenByDefault &&
+          !searchValue
+        ) {
           event.preventDefault();
           onClose(false);
         }
