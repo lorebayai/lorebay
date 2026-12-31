@@ -107,9 +107,8 @@ export const readAllSpaces = cache(
 
 export const readProfile = cache(() => call(getProfile, {}));
 
-export async function readFrameTimeZone() {
-  const released = await readReleasedSurfaces();
-  return isReleased("profile", released)
+export async function readFrameTimeZone(released?: ReadonlySet<string>) {
+  return isReleased("profile", released ?? (await readReleasedSurfaces()))
     ? (await readProfile()).time_zone
     : "UTC";
 }

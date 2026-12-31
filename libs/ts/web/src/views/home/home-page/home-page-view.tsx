@@ -60,7 +60,6 @@ import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
-import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
 import { FrameOfflineRetry } from "../../../shell/offline-retry";
 import { Pagination } from "@lorebay/ui/pagination";
 import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
@@ -795,8 +794,8 @@ function HomePageContent({
   const widgetCatalog = catalog(t);
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
-  const frameOffline = Boolean(useContext(FrameOfflineRetry));
-  const offline = mode === "offline" || frameOffline;
+  const frameOfflineRetry = useContext(FrameOfflineRetry);
+  const offline = mode === "offline" || Boolean(frameOfflineRetry);
   const loading = mode === "loading" || state === "loading";
   const failed = state === "failed";
   const unavailable = mode === "unknown" || mode === "no-access";
@@ -2569,16 +2568,23 @@ function HomePageContent({
       );
     });
   });
-  const missingMandatoryRead =
-    (widgetStates?.waiting?.state === "failed" &&
-      !renderItems.some(({ kind }) => kind === "waiting")) ||
-    (widgetStates?.agents?.state === "failed" &&
-      !renderItems.some(({ kind }) => kind === "agents"));
+  const failedMandatory = (["waiting", "agents"] as const).filter(
+    (kind) =>
+      widgetStates?.[kind]?.state === "failed" &&
+      !renderItems.some((item) => item.kind === kind),
+  );
   const mandatoryReadNotice =
-    missingMandatoryRead && onRefresh ? (
+    failedMandatory.length && (onRetryWidget || onRefresh) ? (
       <Notice tone="danger" role="alert">
         <span>{t("web.home.view.loadFailedLine")}</span>
-        <Button variant="ghost" size="sm" onClick={onRefresh}>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            if (onRetryWidget) failedMandatory.forEach(onRetryWidget);
+            else onRefresh?.();
+          }}
+        >
           {t("web.home.view.tryAgain")}
         </Button>
       </Notice>
@@ -2772,10 +2778,8 @@ function HomePageContent({
 
             {!activeEdit && saveNotice}
             {!activeEdit && mandatoryReadNotice}
-            {offline ? (
-              <OfflineNotice onRetry={onRefresh} />
-            ) : (
-              state !== "stale" && <FrameOfflineNotice />
+            {offline && (
+              <OfflineNotice onRetry={frameOfflineRetry ?? onRefresh} />
             )}
             {state === "stale" && (
               <OfflineNotice onRetry={onRefresh}>

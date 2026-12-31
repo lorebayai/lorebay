@@ -280,7 +280,6 @@ const sharedRoutes = {
       "feed",
       "figures",
       "spaces",
-      "pins",
       "display",
       "agents",
       "tasks",
