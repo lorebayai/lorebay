@@ -1365,14 +1365,20 @@ here.
 - **Phone card rows.** On phones, Home and Space Overview keep only the
   waiting card raised; every other active card becomes a flat single-line row
   (`CardSummaryRow` inside `CardSummaryList`) at 56px minimum height
-  (`card-summary-row-height`): icon, one-line label with `dir="auto"` and
+  (`card-summary-row-height`): a 32px subtle rounded icon tile
+  (`surface-sunken`), one-line label with `dir="auto"` and
   `unicode-bidi: plaintext`, optional short fact, and navigation chevron
-  mirrored once by `Icon` in RTL. Hover applies only on fine hover pointers;
-  press shows opacity without tap highlight. Omit facts the page does not
-  read (and while loading); show red only for failed, off-track, blocked, or
-  load-failed facts, keeping at-risk muted. Failed tasks stay visible at the
-  top even when At work now is off. At 200% text on narrow viewports, the fact
-  and chevron wrap to inline-end with no sideways scroll.
+  mirrored once by `Icon` in RTL. Hairline dividers between rows align to the
+  label edge with no outer top or bottom borders. Hover applies only on fine
+  hover pointers; press shows opacity without tap highlight. Status facts show
+  a 6px dot (`dot-danger` with foreground text for failed, off-track, blocked,
+  or load-failed; `dot-success` with muted text for working or on track); plain
+  counts and at-risk stay muted with no dot. Omit facts the page does not read
+  (and while loading). Failed tasks stay visible at the top as a `Failed tasks`
+  row (`XCircle`) when nothing waits or when no shown `At work now` row covers
+  them. Rows accept an optional `id` for anchor links such as `#my-goals`. At
+  200% text on narrow viewports, the fact and chevron wrap to inline-end with
+  no sideways scroll.
 - **Since you looked.** Figure card showing counts by space (Home) or by goal
   (Overview), ordered worst health first on first visit.
 - **Latest results.** Result previews with file cover, agent (with tool mark)

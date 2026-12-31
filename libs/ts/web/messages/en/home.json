@@ -55,7 +55,7 @@
         "description": "The latest results across your spaces."
       },
       "agents": {
-        "title": "My agents",
+        "title": "At work now",
         "description": "What your agents are doing and who needs an answer."
       },
       "live": {
@@ -329,6 +329,7 @@
   },
   "view": {
     "title": "Home",
+    "homeMenu": "Home menu",
     "editLayout": "Edit layout",
     "saveError": "Couldn’t save this change. Try again.",
     "retrySave": "Retry",

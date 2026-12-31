@@ -7,6 +7,7 @@
     "save": "Save",
     "allSpaces": "All spaces",
     "spacesFor": "Spaces for {widget}",
+    "spacesForSelected": "{scope}, spaces for {widget}",
     "done": "Done",
     "readyMadeSets": "Ready-made sets",
     "applySet": "Apply set",

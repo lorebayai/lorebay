@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Bot, FileCheck2, Target, Users } from "lucide-react";
+import { Bot, FileCheck2, Target, Users, XCircle } from "lucide-react";
 import { fn } from "storybook/test";
 import { CardSummaryList, CardSummaryRow } from "./card-summary-row";
 
@@ -26,6 +26,13 @@ export const Default: Story = {
   render: (args) => (
     <CardSummaryList aria-label="Cards">
       <CardSummaryRow
+        icon={XCircle}
+        label="Failed tasks"
+        fact="2 failed"
+        factTone="danger"
+        onClick={args.onClick}
+      />
+      <CardSummaryRow
         icon={Target}
         label="My goals"
         fact="1 off track"
@@ -35,8 +42,8 @@ export const Default: Story = {
       <CardSummaryRow
         icon={Bot}
         label="At work now"
-        fact="2 failed"
-        factTone="danger"
+        fact="2 working"
+        factTone="success"
         onClick={args.onClick}
       />
       <CardSummaryRow
@@ -48,7 +55,7 @@ export const Default: Story = {
         icon={Users}
         label="Waiting on people"
         fact="10"
-        factTone="default"
+        factTone="muted"
         href="#waiting"
         onClick={(event) => {
           event.preventDefault();
@@ -71,15 +78,10 @@ export const States: Story = {
         onClick={args.onClick}
       />
       <CardSummaryRow
-        icon={Bot}
-        label="At work now"
-        fact="2 working"
-        factTone="muted"
-        onClick={args.onClick}
-      />
-      <CardSummaryRow
-        icon={FileCheck2}
-        label="Latest results"
+        icon={Target}
+        label="Goals"
+        fact="On track"
+        factTone="success"
         onClick={args.onClick}
       />
       <CardSummaryRow
@@ -94,6 +96,14 @@ export const States: Story = {
         label="At work now"
         fact="Couldn’t load"
         factTone="danger"
+        onClick={args.onClick}
+      />
+      <CardSummaryRow
+        icon={FileCheck2}
+        label="Latest results"
+        fact="Loading"
+        factTone="muted"
+        disabled
         onClick={args.onClick}
       />
     </CardSummaryList>

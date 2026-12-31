@@ -257,5 +257,5 @@
 }
 
 .phoneSummaryList {
-  border-block: var(--space-border) solid var(--color-outline-subtle);
+  min-inline-size: 0;
 }

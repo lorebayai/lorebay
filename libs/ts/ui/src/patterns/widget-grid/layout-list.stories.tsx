@@ -1,6 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { LayoutGrid } from "lucide-react";
 import { useState } from "react";
 import { expect, fn, userEvent, within } from "storybook/test";
+import { Button } from "../../primitives/button";
 import { Notice } from "../../primitives/notice";
 import {
   LayoutList,
@@ -125,6 +127,17 @@ function StatefulLayoutList({
       {...props}
       open={open}
       onOpenChange={setOpen}
+      trigger={
+        props.phone ? undefined : (
+          <Button
+            variant="secondary"
+            size="page-action"
+            leadingIcon={LayoutGrid}
+          >
+            Edit layout
+          </Button>
+        )
+      }
       entries={entries.map((entry) => ({
         ...entry,
         onScopeChange: withScope
@@ -220,6 +233,14 @@ export const InstantPhone: Story = {
   name: "Instant phone sheet with collapsed cards",
   globals: { viewport: { value: "phone", isRotated: false } },
   tags: ["rtl"],
+  render: (args) => (
+    <StatefulLayoutList phone mode="instant" sets={args.sets} />
+  ),
+};
+
+export const InstantPhoneExpanded: Story = {
+  name: "Instant phone sheet expanded",
+  globals: { viewport: { value: "phone", isRotated: false } },
   render: (args) => (
     <StatefulLayoutList phone mode="instant" sets={args.sets} />
   ),

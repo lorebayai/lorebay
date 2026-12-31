@@ -33,17 +33,21 @@ Empty on a phone.
 - Space pins as a Viewer on a phone
 - Live now · Tasks panel on a phone
 
-The same Overview on a phone: the counts, the `⋯` space menu (holding Edit
-layout for leads and Dismiss for everyone when applicable), then the waiting
-card with Answer (or Open) and "N more waiting on you" underneath when a
-request waits. Below it, each active card becomes one flat 56 px row: icon,
-name, one short fact, arrow. Goals shows the worst troubled goal's name with
-its state word (or "Goals · On track" when every goal is on track, omitting
-the fact otherwise). At work now shows "N failed" in red or "N working"
-when tasks are running, staying visible as a leading failed row even when
-the card is off. Waiting on people shows its total count, opening the panel.
-Latest results omits any count the page does not read. Tapping a row retries
-a failed card or opens the card's panel or destination route.
+The same Overview on a phone: no duplicate space title, counts, or headline
+under the `Overview` tab; the `⋯` space menu sits beside Search in the top
+header (holding Edit layout for leads and Dismiss for everyone when
+applicable). When a request waits, the waiting card stands first with Answer
+(or Open) and "N more waiting on you" underneath. Below it, each active card
+becomes one flat 56 px row: 32 px rounded icon tile, name, one short fact,
+arrow, with label-aligned dividers and no outer borders. Goals shows the worst
+troubled goal's name with its state word and status dot (or "Goals · On track"
+with a green dot when every goal is on track, omitting the fact otherwise). At
+work now shows "N failed" with a red dot or "N working" with a green dot when
+tasks are running, staying visible as a leading failed row whenever the card
+is off, loading, or retrying. Waiting on people shows its muted total count,
+opening the panel. Latest results omits any count the page does not read.
+Tapping a row retries a failed card or opens the card's panel or destination
+route.
 
 ## A new space's Overview
 

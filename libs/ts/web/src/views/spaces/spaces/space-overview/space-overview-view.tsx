@@ -6,7 +6,7 @@ import type { SpaceMemberRole } from "../../../../api/space-members";
 import { requestTargetHref } from "../../requests/request-target";
 import { isReleased } from "../../../../capabilities";
 import { routePath, type RouteId } from "../../../../routes";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import { FrameWebBase, PhoneHeaderEnd } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   basedRouteHref,
@@ -44,6 +44,7 @@ import { SetupCard, type SetupCardProps } from "@lorebay/ui/setup-card";
 import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import {
   CardGrid,
@@ -709,26 +710,26 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   );
   const canvas = (
     <div className={css.page} data-phone={props.phone || undefined}>
-      <div className={css.intro}>
-        <div className={css.identity} data-phone={props.phone || undefined}>
-          {props.phone && setupMenu ? (
-            <div className={css.titleRow}>
-              {heading}
-              <div className={css.setupMenu}>{setupMenu}</div>
+      {props.phone ? (
+        <>
+          <VisuallyHidden render={<h1>{props.title}</h1>} />
+          {setupMenu && <PhoneHeaderEnd>{setupMenu}</PhoneHeaderEnd>}
+          {(props.spaceBanner ||
+            !props.notice ||
+            (invite && setupInvite.showInPeopleCount)) && (
+            <div className={css.intro}>
+              {invite && setupInvite.showInPeopleCount && (
+                <div className={css.setupInvite}>{invite}</div>
+              )}
+              {props.spaceBanner}
+              {!props.notice && <FrameOfflineNotice />}
             </div>
-          ) : (
-            heading
           )}
-          {props.phone &&
-            (invite && setupInvite.showInPeopleCount ? (
-              <div className={css.setupInvite}>
-                {props.counts}
-                {invite}
-              </div>
-            ) : (
-              props.counts
-            ))}
-          {!props.phone && (
+        </>
+      ) : (
+        <div className={css.intro}>
+          <div className={css.identity}>
+            {heading}
             <div className={css.edit}>
               {invite && setupInvite.showInPeopleCount ? (
                 <div className={css.setupInvite}>
@@ -741,12 +742,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               {layoutEditorNode ?? editButton}
               {setupMenu}
             </div>
-          )}
+          </div>
+          {props.spaceBanner}
+          {!props.notice && <FrameOfflineNotice />}
+          {props.headline && <p>{props.headline}</p>}
         </div>
-        {props.spaceBanner}
-        {!props.notice && <FrameOfflineNotice />}
-        {props.headline && <p>{props.headline}</p>}
-      </div>
+      )}
       <SpaceNotice notice={props.notice} />
       {props.unansweredNotice}
       {lead &&
@@ -908,7 +909,10 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       {props.phone && !editing ? (
         (() => {
           const hasAgentsRow = displayedItems.some(
-            ({ kind }) => kind === "agents",
+            ({ kind }) =>
+              kind === "agents" &&
+              !widgets.agents?.retry &&
+              !widgets.agents?.loading,
           );
           const leadingFailedRow =
             hasFailed && failedHref && props.failedTasks && !hasAgentsRow ? (
@@ -964,7 +968,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   content.goals.every((goal) => goal.state === "on")
                 ) {
                   fact = t("web.spaceOverview.overview.phoneGoalsOnTrack");
-                  factTone = "muted";
+                  factTone = "success";
                 }
               } else if (content.type === "agents") {
                 if (hasFailed && props.failedTasks) {
@@ -982,13 +986,13 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                     fact = t("web.spaceOverview.overview.phoneWorkingCount", {
                       count: workingCount,
                     });
-                    factTone = "muted";
+                    factTone = "success";
                   }
                 }
               } else if (content.type === "waiting") {
                 if (content.waitCount > 0) {
                   fact = format.number(content.waitCount);
-                  factTone = "default";
+                  factTone = "muted";
                 }
               }
             }

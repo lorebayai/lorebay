@@ -25,6 +25,7 @@ import { RequestReview } from "../../spaces/requests/waiting-on-you/request-revi
 import {
   AppFrame,
   FrameWebBase,
+  PhoneHeaderEnd,
   type AppFrameProps,
 } from "../../../shell/app-frame";
 import {
@@ -55,6 +56,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { HomeGoals as GoalList } from "@lorebay/ui/goals";
 import { Link } from "@lorebay/ui/link";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { FrameOfflineNotice } from "../../../shell/frame-offline-notice";
@@ -66,7 +68,14 @@ import { Tile } from "@lorebay/ui/tile";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { requestAddress, widgetTint } from "@lorebay/ui/widget-content";
 import { WidgetGallerySuggestion } from "@lorebay/ui/widget-gallery";
-import { ArrowUpRight, ChevronRight, LayoutGrid, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Ellipsis,
+  LayoutGrid,
+  X,
+  XCircle,
+} from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -1667,11 +1676,7 @@ function HomePageContent({
     ) : kind === "agents" ? (
       <AgentList
         spaces={spaces}
-        agents={
-          phone && failedAgents.length > 0
-            ? sortedAgents.filter((agent) => agent.state !== "Failed")
-            : sortedAgents
-        }
+        agents={sortedAgents}
         requests={widgetRequests}
         phone={phone && !preview}
         onOpen={preview ? undefined : onOpen}
@@ -1873,12 +1878,14 @@ function HomePageContent({
     return true;
   }
 
-  function renderPhoneSummaryRow(item: LayoutItem) {
+  function renderPhoneSummaryRow(item: LayoutItem, suppressFailed = false) {
+    const anchorId = item.id === firstGoalWidget ? "my-goals" : undefined;
     const spaceWidget = spaceWidgets?.[item.kind];
     if (spaceWidget?.onOpen) {
       return (
         <CardSummaryRow
           key={item.id}
+          id={anchorId}
           icon={spaceWidget.icon}
           label={spaceWidget.title}
           onClick={spaceWidget.onOpen}
@@ -1946,7 +1953,7 @@ function HomePageContent({
           targetGoals.every((goal) => goal.state === "on")
         ) {
           fact = t("web.home.view.phoneOnTrack");
-          factTone = "muted";
+          factTone = "success";
         }
       } else if (kind === "agents") {
         const sortedAgents = roster.filter(
@@ -1954,9 +1961,9 @@ function HomePageContent({
             agentInSpace(entry, scoped, !scopes.length) &&
             matchesAgent(entry, preference),
         );
-        const failedCount = sortedAgents.filter(
-          (agent) => agent.state === "Failed",
-        ).length;
+        const failedCount = suppressFailed
+          ? 0
+          : sortedAgents.filter((agent) => agent.state === "Failed").length;
         const workingCount = sortedAgents.filter(
           (agent) => agent.state === "Working",
         ).length;
@@ -1965,7 +1972,7 @@ function HomePageContent({
           factTone = "danger";
         } else if (workingCount > 0) {
           fact = t("web.home.view.phoneWorkingCount", { count: workingCount });
-          factTone = "muted";
+          factTone = "success";
         }
       }
     }
@@ -1985,11 +1992,18 @@ function HomePageContent({
       return (
         <CardSummaryRow
           key={item.id}
+          id={anchorId}
           icon={widgetIcons[kind]}
           label={label}
           fact={fact}
           factTone={factTone}
-          onClick={onRetryWidget ? () => onRetryWidget(kind) : undefined}
+          onClick={
+            onRetryWidget
+              ? () => {
+                  onRetryWidget(kind);
+                }
+              : undefined
+          }
           data-layout-kind={kind}
         />
       );
@@ -1999,6 +2013,7 @@ function HomePageContent({
       return (
         <CardSummaryRow
           key={item.id}
+          id={anchorId}
           icon={widgetIcons[kind]}
           label={label}
           fact={fact}
@@ -2012,6 +2027,7 @@ function HomePageContent({
       return (
         <CardSummaryRow
           key={item.id}
+          id={anchorId}
           icon={widgetIcons[kind]}
           label={label}
           fact={fact}
@@ -2028,6 +2044,7 @@ function HomePageContent({
     return (
       <CardSummaryRow
         key={item.id}
+        id={anchorId}
         icon={widgetIcons[kind]}
         label={label}
         fact={fact}
@@ -2536,23 +2553,21 @@ function HomePageContent({
     );
   };
   const agentsCards = renderItems.filter(({ kind }) => kind === "agents");
-  const hiddenFailedAgents = phone
-    ? failedAgents
-    : failedAgents.filter((agent) => {
-        if (!agentsCards.length) return true;
-        return !agentsCards.some((card) => {
-          const cardScopes = card.subjectSpaceId
-            ? [card.subjectSpaceId]
-            : (card.scope ?? (card.space ? [card.space] : []));
-          return (
-            agentInSpace(
-              agent,
-              (space) => !cardScopes.length || cardScopes.includes(space),
-              !cardScopes.length,
-            ) && matchesAgent(agent, prefs[card.id] ?? defaultPreferences)
-          );
-        });
-      });
+  const hiddenFailedAgents = failedAgents.filter((agent) => {
+    if (!agentsCards.length) return true;
+    return !agentsCards.some((card) => {
+      const cardScopes = card.subjectSpaceId
+        ? [card.subjectSpaceId]
+        : (card.scope ?? (card.space ? [card.space] : []));
+      return (
+        agentInSpace(
+          agent,
+          (space) => !cardScopes.length || cardScopes.includes(space),
+          !cardScopes.length,
+        ) && matchesAgent(agent, prefs[card.id] ?? defaultPreferences)
+      );
+    });
+  });
   const missingMandatoryRead =
     (widgetStates?.waiting?.state === "failed" &&
       !renderItems.some(({ kind }) => kind === "waiting")) ||
@@ -2665,11 +2680,36 @@ function HomePageContent({
                     {renderHomeSentence(t, sentence, navigation.onNavigate)}
                   </span>
                 </h1>
-                {(!frame || embedded || phone) &&
+                {(!frame || embedded) &&
+                  !phone &&
                   ready &&
                   canEdit &&
                   !activeEdit &&
                   onStartEdit && <EditLayoutButton onStartEdit={onStartEdit} />}
+                {phone && ready && canEdit && !activeEdit && onStartEdit && (
+                  <PhoneHeaderEnd>
+                    <Menu presentation="sheet">
+                      <MenuTrigger
+                        render={
+                          <IconButton
+                            icon={Ellipsis}
+                            label={t("web.home.view.homeMenu")}
+                            size="touch"
+                          />
+                        }
+                      />
+                      <MenuContent aria-label={t("web.home.view.homeMenu")}>
+                        <MenuItem
+                          onSelect={() => {
+                            onStartEdit(null);
+                          }}
+                        >
+                          {t("web.home.view.editLayout")}
+                        </MenuItem>
+                      </MenuContent>
+                    </Menu>
+                  </PhoneHeaderEnd>
+                )}
                 {!phone && editing && renderLayoutList(false)}
               </header>
             )}
@@ -2849,44 +2889,45 @@ function HomePageContent({
                       const afterWaiting = waitingItem
                         ? shownItems.slice(1)
                         : shownItems;
-                      const phoneCardItems = afterWaiting.filter(
-                        (item) => !isPhoneSummaryItem(item),
-                      );
-                      const phoneRowItems = afterWaiting.filter((item) =>
-                        isPhoneSummaryItem(item),
-                      );
-                      const coveredAgentsRows = phoneRowItems.filter(
+                      const agentsAvailable = (() => {
+                        const state = reading("agents", null).state;
+                        return state !== "loading" && state !== "failed";
+                      })();
+                      const coveredAgentsRows = afterWaiting.filter(
                         (item) =>
+                          isPhoneSummaryItem(item) &&
                           item.kind === "agents" &&
-                          reading("agents", null).state === "ready",
+                          agentsAvailable,
                       );
-                      const uncoveredFailedAgents = failedAgents.filter(
-                        (agent) =>
-                          !coveredAgentsRows.some((card) => {
-                            const cardScopes = card.subjectSpaceId
-                              ? [card.subjectSpaceId]
-                              : (card.scope ??
-                                (card.space ? [card.space] : []));
-                            return (
-                              agentInSpace(
-                                agent,
-                                (space) =>
-                                  !cardScopes.length ||
-                                  cardScopes.includes(space),
-                                !cardScopes.length,
-                              ) &&
-                              matchesAgent(
-                                agent,
-                                prefs[card.id] ?? defaultPreferences,
-                              )
-                            );
-                          }),
-                      );
+                      const uncoveredFailedAgents = waitingItem
+                        ? failedAgents.filter(
+                            (agent) =>
+                              !coveredAgentsRows.some((card) => {
+                                const cardScopes = card.subjectSpaceId
+                                  ? [card.subjectSpaceId]
+                                  : (card.scope ??
+                                    (card.space ? [card.space] : []));
+                                return (
+                                  agentInSpace(
+                                    agent,
+                                    (space) =>
+                                      !cardScopes.length ||
+                                      cardScopes.includes(space),
+                                    !cardScopes.length,
+                                  ) &&
+                                  matchesAgent(
+                                    agent,
+                                    prefs[card.id] ?? defaultPreferences,
+                                  )
+                                );
+                              }),
+                          )
+                        : failedAgents;
                       const failedRow =
                         uncoveredFailedAgents.length > 0 ? (
                           <CardSummaryRow
                             key="failed-tasks"
-                            icon={widgetIcons.agents}
+                            icon={XCircle}
                             label={t("web.home.view.phoneFailedTasks")}
                             fact={t("web.home.view.phoneFailedCount", {
                               count: uncoveredFailedAgents.length,
@@ -2913,6 +2954,47 @@ function HomePageContent({
                             data-layout-kind="agents-failed"
                           />
                         ) : null;
+                      const blocks: ReactNode[] = [];
+                      let rowBuffer: ReactNode[] = failedRow ? [failedRow] : [];
+                      const flushRows = (key: string) => {
+                        if (!rowBuffer.length) return;
+                        blocks.push(
+                          <CardSummaryList
+                            key={key}
+                            className={css.phoneSummaryList}
+                            aria-label={t("web.home.view.title")}
+                          >
+                            {rowBuffer}
+                          </CardSummaryList>,
+                        );
+                        rowBuffer = [];
+                      };
+                      const suppressAgentsFailed = Boolean(
+                        !waitingItem && failedRow,
+                      );
+                      for (const item of afterWaiting) {
+                        if (isPhoneSummaryItem(item)) {
+                          const node = renderPhoneSummaryRow(
+                            item,
+                            suppressAgentsFailed,
+                          );
+                          if (node) rowBuffer.push(node);
+                        } else {
+                          flushRows(`rows-before-${item.id}`);
+                          blocks.push(
+                            <div
+                              key={item.id}
+                              className={css.slot}
+                              data-layout-kind={item.kind}
+                            >
+                              {item.id === connectSlot
+                                ? emptyCard
+                                : renderWidget(item)}
+                            </div>,
+                          );
+                        }
+                      }
+                      flushRows("rows-end");
                       return (
                         <div className={css.phoneContent}>
                           {waitingItem && (
@@ -2924,28 +3006,7 @@ function HomePageContent({
                               {phoneMoreInbox}
                             </div>
                           )}
-                          {phoneCardItems.map((item) => (
-                            <div
-                              key={item.id}
-                              className={css.slot}
-                              data-layout-kind={item.kind}
-                            >
-                              {item.id === connectSlot
-                                ? emptyCard
-                                : renderWidget(item)}
-                            </div>
-                          ))}
-                          {(failedRow || phoneRowItems.length > 0) && (
-                            <CardSummaryList
-                              className={css.phoneSummaryList}
-                              aria-label={t("web.home.view.title")}
-                            >
-                              {failedRow}
-                              {phoneRowItems.map((item) =>
-                                renderPhoneSummaryRow(item),
-                              )}
-                            </CardSummaryList>
-                          )}
+                          {blocks}
                         </div>
                       );
                     })()}

@@ -586,9 +586,7 @@ async function attemptHomePin({
       ),
     );
     await userEvent.click(goalButton);
-    await userEvent.click(
-      await page.findByRole("link", { name: "View goal" }),
-    );
+    await userEvent.click(await page.findByRole("link", { name: "View goal" }));
   }
   await userEvent.click(
     await page.findByRole("button", {
@@ -764,6 +762,37 @@ export const AnswerableWithFailedPhone: Story = {
     "Home answerable question with failed agent on phone",
   ),
   render: () => <HomeAnswerStory phone />,
+};
+
+export const EmptyWithFailedPhone: Story = {
+  ...story("empty", true, "Home nothing waiting with failed task on phone"),
+  render: () => (
+    <HomePageView
+      {...homeProps()}
+      phone
+      agents={[
+        ...homeData.agents,
+        {
+          id: "agent-failed-pip",
+          name: "Pip",
+          space: "crew",
+          harness: "claude",
+          tint: 2 as const,
+          state: "Failed" as const,
+          task: {
+            title: "Sync launch sheet",
+            update: "API rate limit reached",
+            step: 2,
+            total: 5,
+          },
+        },
+      ]}
+      canAnswer
+      canEdit
+      layout={homeData.layout}
+      queue={{ requests: [], total: 0 }}
+    />
+  ),
 };
 
 export const AnsweredHomeCard: Story = {

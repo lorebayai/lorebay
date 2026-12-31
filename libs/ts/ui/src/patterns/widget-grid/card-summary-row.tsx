@@ -11,9 +11,10 @@ import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import css from "./card-summary-row.module.css";
 
-export type CardSummaryFactTone = "default" | "danger" | "muted";
+export type CardSummaryFactTone = "default" | "danger" | "success" | "muted";
 
 export interface CardSummaryRowProps {
+  id?: string;
   icon: LucideIcon;
   label: string;
   fact?: string;
@@ -26,6 +27,7 @@ export interface CardSummaryRowProps {
 }
 
 export function CardSummaryRow({
+  id,
   icon,
   label,
   fact,
@@ -37,10 +39,14 @@ export function CardSummaryRow({
   "data-layout-kind": layoutKind,
 }: CardSummaryRowProps) {
   const interactive = Boolean((href || onClick) && !disabled);
+  const showDot =
+    Boolean(fact) && (factTone === "danger" || factTone === "success");
   const content = (
     <>
       <span className={css.main}>
-        <Icon icon={icon} size="md" className={css.icon} />
+        <span className={css.iconTile} aria-hidden="true">
+          <Icon icon={icon} size="md" className={css.icon} />
+        </span>
         <span className={css.label} dir="auto">
           {label}
         </span>
@@ -48,8 +54,17 @@ export function CardSummaryRow({
       {(fact || interactive) && (
         <span className={css.end}>
           {fact && (
-            <span className={css.fact} data-tone={factTone} dir="auto">
-              {fact}
+            <span className={css.factWrap}>
+              {showDot && (
+                <span
+                  className={css.dot}
+                  data-tone={factTone}
+                  aria-hidden="true"
+                />
+              )}
+              <span className={css.fact} data-tone={factTone} dir="auto">
+                {fact}
+              </span>
             </span>
           )}
           {interactive && (
@@ -63,6 +78,7 @@ export function CardSummaryRow({
   if (href && !disabled) {
     return (
       <a
+        id={id}
         href={href}
         onClick={onClick}
         className={cx(css.row, css.interactive, className)}
@@ -77,10 +93,11 @@ export function CardSummaryRow({
   if (onClick) {
     return (
       <button
+        id={id}
         type="button"
         disabled={disabled}
         onClick={onClick}
-        className={cx(css.row, css.interactive, className)}
+        className={cx(css.row, interactive && css.interactive, className)}
         data-slot="card-summary-row"
         data-layout-kind={layoutKind}
       >
@@ -91,6 +108,7 @@ export function CardSummaryRow({
 
   return (
     <div
+      id={id}
       className={cx(css.row, className)}
       data-slot="card-summary-row"
       data-layout-kind={layoutKind}
