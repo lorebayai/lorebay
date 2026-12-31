@@ -557,6 +557,15 @@ pub trait CallerResolver: Send + Sync {
     ) -> BoxFuture<'a, InterfaceResult<()>> {
         Box::pin(async { Err(CallerError::FreshSignInRequired { challenge: None }.into()) })
     }
+
+    /// Reports whether the caller has a reusable proof in their live browser session.
+    fn session_is_fresh_in_transaction<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _caller: &'a Caller,
+    ) -> BoxFuture<'a, InterfaceResult<bool>> {
+        Box::pin(async { Ok(false) })
+    }
 }
 
 pub trait DatabaseTransactions: Send + Sync {
@@ -4068,6 +4077,16 @@ pub struct FreshAction<'a> {
 }
 
 impl LibraryState {
+    pub(crate) async fn session_is_fresh(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<bool> {
+        self.caller
+            .session_is_fresh_in_transaction(transaction, caller)
+            .await
+    }
+
     /// Checks freshness on the operation's transaction after access and permission checks.
     pub async fn require_fresh_sign_in(
         &self,
