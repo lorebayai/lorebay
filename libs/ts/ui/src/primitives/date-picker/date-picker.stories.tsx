@@ -127,7 +127,7 @@ export const RequiredDateOnPhone: Story = {
     const sheet = within(await page.findByRole("dialog", { name: "Deadline" }));
     await expect(sheet.getByRole("button", { name: "Done" })).toBeEnabled();
     await expect(
-      sheet.queryByRole("button", { name: "Clear deadline" }),
+      sheet.queryByRole("button", { name: "Clear the deadline" }),
     ).not.toBeInTheDocument();
   },
 };
