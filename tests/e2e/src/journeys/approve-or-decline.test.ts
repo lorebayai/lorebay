@@ -193,7 +193,11 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
         knowledge.address(org.slug, space.slug, "release", "rollback.md").href,
       );
       await expect(
-        session.page.getByText(/Edited by .+ before approving/).first(),
+        session.page
+          .getByText(
+            `Edited by \u2068${person.username}\u2069 before approving`,
+          )
+          .first(),
       ).toBeVisible();
     });
   }
