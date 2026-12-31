@@ -95,7 +95,8 @@ import {
   type WidgetKind,
   takesSpaces,
 } from "./catalog";
-import { EditablePins, type LayoutItem } from "./edit";
+import { EditablePins } from "./editable-pins";
+import type { LayoutItem } from "./layout";
 import css from "./home-page-view.module.css";
 import { KnowledgeFocus, type HomeKnowledgeReview } from "./knowledge-focus";
 import {
@@ -611,13 +612,11 @@ function useEditFocus(editing: boolean) {
     if (was.current === editing) return;
     was.current = editing;
     if (document.activeElement !== document.body) return;
-    document
-      .querySelector<HTMLElement>(
-        editing
-          ? '[data-home-edit-target="templates"]'
-          : "[data-home-edit-start]",
-      )
-      ?.focus({ preventScroll: true });
+    if (!editing) {
+      document
+        .querySelector<HTMLElement>("[data-home-edit-start]")
+        ?.focus({ preventScroll: true });
+    }
   }, [editing]);
 }
 

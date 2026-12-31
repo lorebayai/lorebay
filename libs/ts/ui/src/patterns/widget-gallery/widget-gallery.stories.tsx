@@ -44,8 +44,8 @@ import {
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { WidgetFrame, type WidgetFrameDesktopSize } from "../widget-frame";
 import {
-  WidgetGrid,
-  type WidgetGridDefinition,
+  CardGrid,
+  CardGridItem,
   type WidgetGridValue,
 } from "../widget-grid";
 import {
@@ -356,19 +356,24 @@ function Summary({
 }
 
 const registry = Object.fromEntries(
-  [...entries].map(([id, [title, icon]]) => [
-    id,
-    {
-      title,
-      icon,
-      render: (item, { frameProps }) => (
-        <WidgetFrame {...frameProps}>
-          <Summary widgetId={id} scope={item.scope} />
-        </WidgetFrame>
-      ),
-    } satisfies WidgetGridDefinition,
-  ]),
+  [...entries].map(([id, [title, icon]]) => [id, { title, icon }]),
 );
+
+function renderCard(id: string, scope?: readonly string[], phone = false) {
+  const entry = registry[id];
+  if (!entry) return null;
+  return (
+    <div data-widget-card={id}>
+      <WidgetFrame
+        title={entry.title}
+        icon={entry.icon}
+        size={phone ? "phone" : "M"}
+      >
+        <Summary widgetId={id} scope={scope} />
+      </WidgetFrame>
+    </div>
+  );
+}
 
 function groupsFor(
   context: "home" | "overview",
@@ -422,35 +427,50 @@ function Layout({
   const availableSpaces = long ? [...spaces, longSpace] : spaces;
   return (
     <main className={styles.board}>
-      <WidgetGrid
+      <WidgetGallery
+        board={{
+          value,
+          add: (item) => {
+            setValue((current) => ({
+              ...current,
+              items: [...current.items, { ...item, key: item.id }],
+            }));
+            return item.id;
+          },
+          remove: (key) => {
+            setValue((current) => ({
+              ...current,
+              items: current.items.filter((item) => item.key !== key),
+            }));
+          },
+          applyTemplate: (id) => {
+            const template = templates.find((option) => option.id === id);
+            if (template) setValue(startOn(template));
+          },
+          close: () => {},
+        }}
         context={context}
-        spaceName={home ? undefined : "Customer research"}
-        defaultEditing
-        value={value}
-        onChange={setValue}
-        widgets={registry}
+        groups={groupsFor(context, long)}
         templates={templates}
         spaces={availableSpaces}
-        renderGallery={(board) => (
-          <WidgetGallery
-            board={board}
-            context={context}
-            groups={groupsFor(context, long)}
-            templates={templates}
-            spaces={availableSpaces}
-            suggestion={
-              suggVisible
-                ? {
-                    ...suggestion,
-                    onDismiss: () => {
-                      setSuggVisible(false);
-                    },
-                  }
-                : undefined
-            }
-          />
-        )}
+        suggestion={
+          suggVisible
+            ? {
+                ...suggestion,
+                onDismiss: () => {
+                  setSuggVisible(false);
+                },
+              }
+            : undefined
+        }
       />
+      <CardGrid count={value.items.length}>
+        {value.items.map((item) => (
+          <CardGridItem key={item.key}>
+            {renderCard(item.id, item.scope)}
+          </CardGridItem>
+        ))}
+      </CardGrid>
     </main>
   );
 }
@@ -632,7 +652,13 @@ function HomeSuggestion() {
           }}
         />
       )}
-      <WidgetGrid variant="phone" value={value} widgets={registry} />
+      <CardGrid count={value.items.length} phone>
+        {value.items.map((item) => (
+          <CardGridItem key={item.key}>
+            {renderCard(item.id, item.scope, true)}
+          </CardGridItem>
+        ))}
+      </CardGrid>
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
       <GalleryToasts toaster={toaster} />
     </main>

@@ -1,11 +1,15 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Activity, Calendar, History } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
+import { Ellipsis } from "lucide-react";
+import { CardGrid, CardGridItem } from "../../patterns/widget-grid";
 import {
-  WidgetGrid,
-  type WidgetGridDefinition,
-  type WidgetGridValue,
-} from "../../patterns/widget-grid";
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "../../primitives/menu";
+import { IconButton } from "../../primitives/icon-button";
 import {
   createToaster,
   Toast,
@@ -177,41 +181,39 @@ export const EmptyBesideReady: Story = {
 const homeWidgets = {
   "since-you-looked": {
     title: "Since you looked",
-    icon: History,
-    render: (item, { frameProps }) => (
-      <SinceYouLooked
-        {...storySinceYouLookedHome}
-        {...frameProps}
-        scopeIds={item.scope}
-      />
-    ),
-  },
-  "this-week": {
-    title: "This week",
-    icon: Calendar,
-    render: (item, { frameProps }) => (
-      <ThisWeek {...storyThisWeekHome} {...frameProps} scopeIds={item.scope} />
-    ),
-  },
-} satisfies Record<string, WidgetGridDefinition>;
-
 function HomeBoard() {
-  const [value, setValue] = useState<WidgetGridValue>({
-    items: [
-      { key: "changes", id: "since-you-looked", size: "S" },
-      { key: "deadlines", id: "this-week", size: "S" },
-    ],
-  });
-
   return (
-    <WidgetGrid
-      className={styles.single}
-      showHeader={false}
-      compactOnNarrow={false}
-      widgets={homeWidgets}
-      value={value}
-      onChange={setValue}
-    />
+    <CardGrid className={styles.single} count={2}>
+      <CardGridItem>
+        <div data-widget-card="changes">
+          <SinceYouLooked
+            {...storySinceYouLookedHome}
+            title="Since you looked"
+            icon={History}
+            size="S"
+            headerActions={
+              <Menu>
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      icon={Ellipsis}
+                      label="Since you looked options"
+                      size="sm"
+                    />
+                  }
+                />
+                <MenuContent align="end">
+                  <MenuItem>Hide from Home</MenuItem>
+                </MenuContent>
+              </Menu>
+            }
+          />
+        </div>
+      </CardGridItem>
+      <CardGridItem>
+        <ThisWeek {...storyThisWeekHome} title="This week" icon={Calendar} size="S" />
+      </CardGridItem>
+    </CardGrid>
   );
 }
 
@@ -219,7 +221,7 @@ export const HomeMenu: Story = {
   render: () => <HomeBoard />,
   play: async ({ canvasElement, userEvent }) => {
     const trigger = canvasElement.querySelector<HTMLElement>(
-      '[data-grid-item="changes"] [aria-haspopup]',
+      '[data-widget-card="changes"] [aria-haspopup]',
     );
     if (!trigger) throw new Error("Expected widget options trigger");
     await userEvent.click(trigger);
@@ -244,55 +246,58 @@ function WidgetToast({
   );
 }
 
-const overview: WidgetGridValue = {
-  items: [{ key: "agents", id: "at-work-now", size: "S" }],
-};
-
 function OpsBoard() {
   const [addedToHome, setAddedToHome] = useState(false);
   const [toaster] = useState(createToaster);
-  const widgets = {
-    "at-work-now": {
-      title: "At work now",
-      icon: Activity,
-      menu: () => ({
-        onAddToHome: () => {
-          setAddedToHome(true);
-          toaster.dismiss();
-          toaster("Added At work now to your Home", {
-            duration: 10000,
-            action: {
-              label: "Undo",
-              onAction: () => {
-                setAddedToHome(addedToHome);
-              },
-            },
-          });
-        },
-      }),
-      render: (_item, { frameProps }) => (
-        <AtWorkNow
-          {...frameProps}
-          {...atWork}
-          scopeIds={["research"]}
-          seeAll={{ href: `/${world.org.slug}/research/tasks` }}
-        />
-      ),
-    },
-  } satisfies Record<string, WidgetGridDefinition>;
 
   return (
     <>
-      <WidgetGrid
-        className={styles.single}
-        context="overview"
-        spaceName={space("research")?.name}
-        showHeader={false}
-        compactOnNarrow={false}
-        editable={false}
-        value={overview}
-        widgets={widgets}
-      />
+      <CardGrid className={styles.single} count={1}>
+        <CardGridItem>
+          <div data-widget-card="agents">
+            <AtWorkNow
+              title="At work now"
+              icon={Activity}
+              size="S"
+              {...atWork}
+              scopeIds={["research"]}
+              seeAll={{ href: `/${world.org.slug}/research/tasks` }}
+              headerActions={
+                <Menu>
+                  <MenuTrigger
+                    render={
+                      <IconButton
+                        icon={Ellipsis}
+                        label="At work now options"
+                        size="sm"
+                      />
+                    }
+                  />
+                  <MenuContent align="end">
+                    <MenuItem
+                      onSelect={() => {
+                        setAddedToHome(true);
+                        toaster.dismiss();
+                        toaster("Added At work now to your Home", {
+                          duration: 10000,
+                          action: {
+                            label: "Undo",
+                            onAction: () => {
+                              setAddedToHome(false);
+                            },
+                          },
+                        });
+                      }}
+                    >
+                      Add to my Home
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+              }
+            />
+          </div>
+        </CardGridItem>
+      </CardGrid>
       <VisuallyHidden role="status">
         {addedToHome ? "At work now is on your Home" : ""}
       </VisuallyHidden>
@@ -305,7 +310,7 @@ export const SpaceMenu: Story = {
   render: () => <OpsBoard />,
   play: async ({ canvasElement, userEvent }) => {
     const trigger = canvasElement.querySelector<HTMLElement>(
-      '[data-grid-item="agents"] [aria-haspopup]',
+      '[data-widget-card="agents"] [aria-haspopup]',
     );
     if (!trigger) throw new Error("Expected widget options trigger");
     await userEvent.click(trigger);

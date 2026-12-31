@@ -17,22 +17,21 @@ import {
   Target,
   Undo2,
   Unlink,
+  type LucideIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   WidgetGallery,
   type WidgetGalleryGroup,
   type WidgetGalleryTemplate,
 } from "../../patterns/widget-gallery";
 import type {
-  WidgetGridDefinition,
   WidgetGridGallery,
+  WidgetGridItem,
   WidgetGridItemInput,
-  WidgetGridProps,
   WidgetGridValue,
 } from "../../patterns/widget-grid";
-import { WidgetFrame } from "../../patterns/widget-frame";
-import { useWidgetGridFeedback } from "../../patterns/widget-grid/widget-grid-feedback";
+import { WidgetFrame, type WidgetFrameProps } from "../../patterns/widget-frame";
 import { world } from "../story-data/world";
 import { AgentSpend } from "../widgets/agent-spend";
 import { storyAgentSpendInput } from "../widgets/agent-spend/agent-spend.fixtures";
@@ -46,28 +45,24 @@ import {
   storyCantOpenInOps,
 } from "../widgets/cant-open/cant-open.fixtures";
 import { ConnectedTools } from "../widgets/connected-tools";
-import { renderConnectedToolsToast } from "../widgets/connected-tools/connected-tools-feedback";
 import {
-  storyConnectedToolsHome,
   storyConnectedToolsGallery,
+  storyConnectedToolsHome,
 } from "../widgets/connected-tools/connected-tools.fixtures";
 import { Deadlines } from "../widgets/deadlines";
 import { storyDeadlinesInput } from "../widgets/deadlines/deadlines.fixtures";
-import { DoneLately, isDoneLatelyHidden } from "../widgets/done-lately";
+import { DoneLately } from "../widgets/done-lately";
 import {
-  storyDoneLatelyHome,
   storyDoneLatelyGallery,
+  storyDoneLatelyHome,
 } from "../widgets/done-lately/done-lately.fixtures";
 import { EvidenceForChecks } from "../widgets/evidence-for-checks";
 import { storyEvidenceForChecksInOps } from "../widgets/evidence-for-checks/evidence-for-checks.fixtures";
-import {
-  isGetStartedHidden,
-  useGetStartedVisibility,
-} from "../widgets/get-started";
+import { useGetStartedVisibility } from "../widgets/get-started";
 import { GetStartedCopyExample } from "../widgets/get-started/get-started-copy.example";
 import {
-  storyGetStartedHome,
   storyGetStartedGallery,
+  storyGetStartedHome,
 } from "../widgets/get-started/get-started.fixtures";
 import { HomeGoals } from "../widgets/goals/home-content";
 import { KnowledgeHealth } from "../widgets/knowledge-health";
@@ -97,6 +92,15 @@ import { ThisWeek } from "../widgets/this-week";
 import { storyThisWeekHome } from "../widgets/this-week/this-week.fixtures";
 
 type BoardContext = "home" | "overview";
+
+export interface GalleryWidgetDefinition {
+  title: string;
+  icon: LucideIcon;
+  render: (
+    item: WidgetGridItem,
+    frameProps: Pick<WidgetFrameProps, "title" | "icon" | "size" | "headingLevel">,
+  ) => ReactNode;
+}
 
 function layout(
   items: readonly (readonly [string, WidgetGridItemInput["size"]])[],
@@ -234,16 +238,6 @@ function savedLayout(
 
 export const homeLayout = savedLayout(leadGoals.id, leadGoals.items);
 export const opsLayout = savedLayout(goalPush.id, goalPush.items, 1);
-export const opsLatestLayout = savedLayout(
-  goalPush.id,
-  layout([
-    ["goals", "L"],
-    ["deadlines", "M"],
-    ["since-you-looked", "S"],
-    ["latest-results", "S"],
-  ]),
-  2,
-);
 
 export const boardSpaces = world.spaces.map(({ id, name }) => ({
   id,
@@ -251,9 +245,8 @@ export const boardSpaces = world.spaces.map(({ id, name }) => ({
 }));
 const ops = world.spaces.find(({ id }) => id === "research");
 if (!ops) throw new Error("The widget gallery requires a sample space.");
-export const opsSpace = ops;
-const opsRoot = `/${world.org.slug}/${opsSpace.id}`;
-const opsScope = [opsSpace.id];
+const opsRoot = `/${world.org.slug}/${ops.id}`;
+const opsScope = [ops.id];
 const homeSpaces = world.spaces.map(({ id, name }) => ({
   id,
   name,
@@ -343,33 +336,15 @@ export const knowledgeSuggestion = {
 
 function definition(
   title: string,
-  icon: WidgetGridDefinition["icon"],
-  render: WidgetGridDefinition["render"],
-): WidgetGridDefinition {
+  icon: LucideIcon,
+  render: GalleryWidgetDefinition["render"],
+): GalleryWidgetDefinition {
   return { title, icon, render };
 }
 
-type BoardFeedback = NonNullable<WidgetGridProps["feedback"]>;
-
-export function useBoardWidgets(
-  context: BoardContext,
-  onAddToHome?: (
-    widget: string,
-    notify: ReturnType<typeof useWidgetGridFeedback>["notify"],
-  ) => void,
-) {
-  const visibility = useGetStartedVisibility({
-    eligible: !isGetStartedHidden({ step: storyGetStartedHome.step }),
-  });
+export function useGalleryWidgets(context: BoardContext) {
+  const visibility = useGetStartedVisibility({ eligible: true });
   const [liveNow] = useState(() => storyLiveNowInput());
-  const feedback: BoardFeedback = {
-    toaster: visibility.boardFeedback.toaster,
-    renderToast: (notification, state) =>
-      visibility.boardFeedback.renderToast?.(notification, state) ??
-      renderConnectedToolsToast(notification, state),
-  };
-
-  const { notify } = useWidgetGridFeedback(feedback.toaster);
 
   function registry(preview: boolean) {
     const home = context === "home";
@@ -381,33 +356,29 @@ export function useBoardWidgets(
     const getStarted = preview ? storyGetStartedGallery : storyGetStartedHome;
 
     return {
-      "asked-by-you": definition(
-        "Asked by you",
-        Send,
-        (item, { frameProps }) => (
-          <AskedByYou
-            {...storyAskedByYouInput}
-            {...frameProps}
-            scopeIds={item.scope}
-            seeAll={{ href: "/inbox?view=asked" }}
-          />
-        ),
-      ),
-      "this-week": definition("This week", Calendar, (item, { frameProps }) => (
+      "asked-by-you": definition("Asked by you", Send, (item, frameProps) => (
+        <AskedByYou
+          {...storyAskedByYouInput}
+          {...frameProps}
+          scopeIds={item.scope}
+          seeAll={{ href: "/inbox?view=asked" }}
+        />
+      )),
+      "this-week": definition("This week", Calendar, (item, frameProps) => (
         <ThisWeek
           {...storyThisWeekHome}
           {...frameProps}
           scopeIds={item.scope}
         />
       )),
-      deadlines: definition("Deadlines", Hourglass, (_, { frameProps }) => (
+      deadlines: definition("Deadlines", Hourglass, (_, frameProps) => (
         <Deadlines
           {...storyDeadlinesInput}
           {...frameProps}
           seeAll={{ href: `${opsRoot}/goals?view=timeline` }}
         />
       )),
-      goals: definition("Goals", Target, (item, { frameProps }) => (
+      goals: definition("Goals", Target, (item, frameProps) => (
         <WidgetFrame {...frameProps}>
           <HomeGoals
             variant={home ? undefined : "check-progress"}
@@ -418,31 +389,18 @@ export function useBoardWidgets(
             goals={boardGoals.filter(({ space }) =>
               home
                 ? !item.scope?.length || item.scope.includes(space)
-                : space === opsSpace.id,
+                : space === ops.id,
             )}
           />
         </WidgetFrame>
       )),
-      "done-lately": {
-        ...definition(
-          "Done lately",
-          CheckCheck,
-          (item, { frameProps, editing }) => (
-            <DoneLately
-              {...doneLately}
-              {...frameProps}
-              scopeIds={item.scope}
-              showEmpty={editing}
-            />
-          ),
-        ),
-        isHidden: (item) =>
-          isDoneLatelyHidden({ ...doneLately, scopeIds: item.scope }),
-      },
+      "done-lately": definition("Done lately", CheckCheck, (item, frameProps) => (
+        <DoneLately {...doneLately} {...frameProps} scopeIds={item.scope} />
+      )),
       "latest-results": definition(
         "Latest results",
         FileText,
-        (item, { frameProps }) => (
+        (item, frameProps) => (
           <LatestResults
             {...(home ? storyLatestResultsInput : storyLatestResultsInOps)}
             {...frameProps}
@@ -453,7 +411,7 @@ export function useBoardWidgets(
       "returned-and-failed": definition(
         "Returned and failed",
         Undo2,
-        (_, { frameProps }) => (
+        (_, frameProps) => (
           <ReturnedAndFailed
             {...storyReturnedAndFailedInput}
             {...frameProps}
@@ -465,23 +423,19 @@ export function useBoardWidgets(
       "evidence-for-checks": definition(
         "Evidence for checks",
         CircleCheck,
-        (_, { frameProps }) => (
+        (_, frameProps) => (
           <EvidenceForChecks {...storyEvidenceForChecksInOps} {...frameProps} />
         ),
       ),
-      "at-work-now": definition(
-        "At work now",
-        Activity,
-        (item, { frameProps }) => (
-          <AtWorkNow
-            {...storyAtWorkNowInput}
-            {...frameProps}
-            scopeIds={home ? item.scope : opsScope}
-            seeAll={{ href: home ? "/agents" : `${opsRoot}/tasks` }}
-          />
-        ),
-      ),
-      "live-now": definition("Live now", Radio, (item, { frameProps }) => (
+      "at-work-now": definition("At work now", Activity, (item, frameProps) => (
+        <AtWorkNow
+          {...storyAtWorkNowInput}
+          {...frameProps}
+          scopeIds={home ? item.scope : opsScope}
+          seeAll={{ href: home ? "/agents" : `${opsRoot}/tasks` }}
+        />
+      )),
+      "live-now": definition("Live now", Radio, (item, frameProps) => (
         <LiveNow
           {...liveNow}
           {...frameProps}
@@ -489,41 +443,30 @@ export function useBoardWidgets(
           seeAll={home ? undefined : { href: `${opsRoot}/tasks?view=list` }}
         />
       )),
-      "agent-spend": definition(
-        "Agent spend",
-        Coins,
-        (item, { frameProps }) => (
-          <AgentSpend
-            {...storyAgentSpendInput}
-            {...frameProps}
-            scopeIds={home ? item.scope : opsScope}
-            seeAll={{ href: `${prefix}/goals/spend` }}
-          />
-        ),
-      ),
+      "agent-spend": definition("Agent spend", Coins, (item, frameProps) => (
+        <AgentSpend
+          {...storyAgentSpendInput}
+          {...frameProps}
+          scopeIds={home ? item.scope : opsScope}
+          seeAll={{ href: `${prefix}/goals/spend` }}
+        />
+      )),
       "connected-tools": definition(
         "Connected tools",
         Plug,
-        (item, { frameProps }) => (
+        (item, frameProps) => (
           <ConnectedTools
             {...connectedTools}
             {...frameProps}
             scopeIds={item.scope}
             seeAll={{ href: "/agents/connected-tools" }}
-            feedback={preview ? undefined : feedback}
-            onReconnect={
-              preview
-                ? undefined
-                : () => Promise.resolve({ status: { state: "live" } })
-            }
-            onDisconnect={preview ? undefined : () => undefined}
           />
         ),
       ),
       "since-you-looked": definition(
         "Since you looked",
         History,
-        (item, { frameProps }) => (
+        (item, frameProps) => (
           <SinceYouLooked
             {...(home ? storySinceYouLookedHome : storySinceYouLookedInOps)}
             {...frameProps}
@@ -534,7 +477,7 @@ export function useBoardWidgets(
       "knowledge-health": definition(
         "Knowledge health",
         Flag,
-        (_, { frameProps }) => (
+        (_, frameProps) => (
           <KnowledgeHealth
             {...storyKnowledgeHealthInput}
             {...frameProps}
@@ -542,7 +485,7 @@ export function useBoardWidgets(
           />
         ),
       ),
-      pinned: definition("Pinned", Pin, (item, { frameProps }) => (
+      pinned: definition("Pinned", Pin, (item, frameProps) => (
         <Pinned
           {...storyPinnedInput}
           {...frameProps}
@@ -551,31 +494,21 @@ export function useBoardWidgets(
           seeAll={{ href: home ? "/home/pins" : `${opsRoot}/pins` }}
         />
       )),
-      "get-started": {
-        ...definition(
-          "Get started",
-          ListChecks,
-          (_, { frameProps, editing }) => (
-            <GetStartedCopyExample
-              {...getStarted}
-              {...frameProps}
-              editing={editing}
-              visibility={preview ? undefined : visibility}
-            />
-          ),
-        ),
-        scopeable: false,
-        isHidden: () =>
-          visibility.hidden || isGetStartedHidden({ step: getStarted.step }),
-      },
-      "cant-open": definition("Can't open", Unlink, (item, { frameProps }) => (
+      "get-started": definition("Get started", ListChecks, (_, frameProps) => (
+        <GetStartedCopyExample
+          {...getStarted}
+          {...frameProps}
+          visibility={preview ? undefined : visibility}
+        />
+      )),
+      "cant-open": definition("Can't open", Unlink, (item, frameProps) => (
         <CantOpen
           {...(home ? storyCantOpenInput : storyCantOpenInOps)}
           {...frameProps}
           scopeIds={item.scope}
         />
       )),
-      storage: definition("Storage", HardDrive, (item, { frameProps }) => (
+      storage: definition("Storage", HardDrive, (item, frameProps) => (
         <Storage
           {...(home ? storyStorageInput : storyStorageInOps)}
           {...frameProps}
@@ -583,7 +516,7 @@ export function useBoardWidgets(
           seeAll={{ href: `${prefix}/files` }}
         />
       )),
-    } satisfies Record<string, WidgetGridDefinition>;
+    } satisfies Record<string, GalleryWidgetDefinition>;
   }
 
   const entries = registry(false);
@@ -602,42 +535,15 @@ export function useBoardWidgets(
           renderPreview: (scope) =>
             render(
               { id: widgetId, key: widgetId, size: "S", scope },
-              {
-                editing: false,
-                size: "S",
-                frameProps: { title, icon, size: "S", headingLevel: 4 },
-              },
+              { title, icon, size: "S", headingLevel: 4 },
             ),
         };
       }),
     }),
   );
-  const widgets: NonNullable<WidgetGridProps["widgets"]> = Object.fromEntries(
-    groups.flatMap(({ widgets }) =>
-      widgets.map(({ id, title }) => {
-        const entry = entries[id as keyof typeof entries];
-        return [
-          id,
-          {
-            ...entry,
-            menu:
-              context === "overview" &&
-              onAddToHome &&
-              id !== "deadlines" &&
-              id !== "pinned"
-                ? () => ({
-                    onAddToHome: () => {
-                      onAddToHome(title, notify);
-                    },
-                  })
-                : undefined,
-          } satisfies WidgetGridDefinition,
-        ] as const;
-      }),
-    ),
-  );
-
-  return { widgets, groups, feedback };
+  const widgets: Readonly<Record<string, GalleryWidgetDefinition | undefined>> =
+    entries;
+  return { widgets, groups };
 }
 
 export function BoardGallery({

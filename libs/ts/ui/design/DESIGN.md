@@ -2239,25 +2239,11 @@ components:
   token-input-editor-phone: {height: "{spacing.control-lg}", size: 96px}
   token-input-story: {width: 792px, height: 316px}
   token-input-story-phone: {width: 338px, height: 564px}
-  widget-grid-edit-bar: {width: 260px, rounded: "{spacing.sm}"}
-  widget-grid-conflict: {width: 240px}
-  widget-grid-gap: {size: 1.5px, height: 96px}
-  widget-grid-motion: {size: 200ms}
   widget-grid-enter: {size: 220ms}
-  widget-grid-preview: {width: 136px, size: 92px}
-  widget-grid-preview-icon: {size: 14px}
-  widget-grid-preview-row: {height: 30px, rounded: "{spacing.xs}"}
-  widget-grid-preview-number: {width: 10px}
-  widget-grid-device: {rounded: 18px}
-  widget-grid-device-speaker: {width: 30px}
-  widget-grid-gallery: {width: 340px}
-  widget-grid-feedback: {size: 10000ms}
   widget-grid-reset: {width: 300px}
   widget-grid-story: {width: 1162px}
   widget-grid-story-narrow: {width: 310px}
   widget-grid-story-phone: {width: 358px}
-  widget-grid-story-shell: {height: 760px}
-  widget-grid-space-mark: {size: 34px}
   widget-gallery: {rounded: 14px, padding: 14px}
   widget-gallery-offset: {size: 92px, height: 110px}
   widget-gallery-gap: {size: 18px}
