@@ -390,7 +390,6 @@ async fn goal_passes_on_when_its_owner_leaves_or_is_removed() {
         let priya = member(f, "priya", SpaceRole::Contributor).await;
         assert_lead_removal_goal_offers(f, &lead, &priya).await;
         assert_lead_removal_goal_refusals(f, &lead, &priya).await;
-        assert_viewer_change_goal_offers(f, &lead, &priya).await;
     })
     .await;
 }
@@ -623,98 +622,233 @@ async fn viewer_with_goals(
         .map(|_| ())
 }
 
-async fn assert_viewer_change_goal_offers(f: &Fixture, lead: &Caller, priya: &Caller) {
-    let ana = member(f, "ana-viewer", SpaceRole::Admin).await;
-    let viewer = member(f, "viewer-target", SpaceRole::Viewer).await;
-    let other = member(f, "other-viewer-offer", SpaceRole::Contributor).await;
-    let g1 = set(f, &ana, SPACE, input()).await.unwrap();
-    let g2 = set(f, &ana, SPACE, input()).await.unwrap();
-    let g3 = set(f, &ana, SPACE, input()).await.unwrap();
-    let g4 = set(f, &ana, SPACE, input()).await.unwrap();
-    let dropped = set(f, &ana, SPACE, input()).await.unwrap();
-    let offered = set(f, &ana, SPACE, input()).await.unwrap();
-    let leads_own = set(f, lead, SPACE, input()).await.unwrap();
+struct ViewerChangeSetup {
+    lead: Caller,
+    ana: Caller,
+    priya: Caller,
+}
 
-    let preview_goals = BTreeMap::from([
-        (g1.key.clone(), priya.person_id().into()),
-        (g2.key.clone(), f.person.person_id().into()),
-    ]);
-    let preview_err = viewer_with_goals(f, lead, "ana-viewer", preview_goals, false)
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(
-            preview_err,
-            SpaceMemberError::ConfirmViewerPreview(ref preview)
-                if !preview.goals.is_empty()
-                    && preview.goals.iter().all(|g| g.recipient.id == f.person.person_id())
-        ),
-        "{preview_err:?}"
-    );
+async fn setup_viewer_change(f: &Fixture) -> ViewerChangeSetup {
+    f.space().await;
+    let lead = member(f, "new-owner", SpaceRole::Owner).await;
+    let ana = member(f, "ana", SpaceRole::Admin).await;
+    let priya = member(f, "priya", SpaceRole::Contributor).await;
+    ViewerChangeSetup { lead, ana, priya }
+}
 
-    assert_viewer_goal_validation(f, (lead, &ana, &viewer, priya), (&g1, &leads_own.key)).await;
-    assert_viewer_offer_refusals(f, (lead, &ana, priya), (&dropped.key, &offered.key)).await;
-
-    let goals = BTreeMap::from([
-        (g1.key.clone(), priya.person_id().into()),
-        (g3.key.clone(), other.person_id().into()),
-        (g2.key.clone(), f.person.person_id().into()),
-    ]);
-    viewer_with_goals(f, lead, "ana-viewer", goals, true)
-        .await
-        .unwrap();
-    assert_offered_goals_waiting(
-        f,
-        &f.person,
-        &[(&g1.key, priya.person_id()), (&g3.key, other.person_id())],
-    )
+#[tokio::test]
+async fn change_member_to_viewer_preview_names_default_owner_when_goals_given() {
+    databases(async |f| {
+        let s = setup_viewer_change(f).await;
+        let g1 = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let g2 = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let preview_goals = BTreeMap::from([
+            (g1.key.clone(), s.priya.person_id().into()),
+            (g2.key.clone(), f.person.person_id().into()),
+        ]);
+        let preview_err = viewer_with_goals(f, &s.lead, "ana", preview_goals, false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(
+                preview_err,
+                SpaceMemberError::ConfirmViewerPreview(ref preview)
+                    if !preview.goals.is_empty()
+                        && preview.goals.iter().all(|g| g.recipient.id == f.person.person_id())
+            ),
+            "{preview_err:?}"
+        );
+    })
     .await;
-    for unchanged in [&g2.key, &g4.key] {
-        let goal = get_goal(&f.state, &f.person, SPACE, unchanged, None)
+}
+
+#[tokio::test]
+async fn change_member_to_viewer_refuses_invalid_goals_on_preview_and_confirm() {
+    databases(async |f| {
+        let s = setup_viewer_change(f).await;
+        let viewer = member(f, "goal-viewer", SpaceRole::Viewer).await;
+        let g1 = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let leads_own = set(f, &s.lead, SPACE, input()).await.unwrap();
+        assert_viewer_goal_validation(
+            f,
+            (&s.lead, &s.ana, &viewer, &s.priya),
+            (&g1, &leads_own.key),
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_member_to_viewer_rolls_back_when_offer_is_refused() {
+    databases(async |f| {
+        let s = setup_viewer_change(f).await;
+        let dropped = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let offered = set(f, &s.ana, SPACE, input()).await.unwrap();
+        assert_viewer_offer_refusals(f, (&s.lead, &s.ana, &s.priya), (&dropped.key, &offered.key))
+            .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_member_to_viewer_opens_offers_and_accept_transfers_owner() {
+    databases(async |f| {
+        let s = setup_viewer_change(f).await;
+        let other = member(f, "other", SpaceRole::Contributor).await;
+        let g1 = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let g2 = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let g3 = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let g4 = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let goals = BTreeMap::from([
+            (g1.key.clone(), s.priya.person_id().into()),
+            (g3.key.clone(), other.person_id().into()),
+            (g2.key.clone(), f.person.person_id().into()),
+        ]);
+        viewer_with_goals(f, &s.lead, "ana", goals, true)
+            .await
+            .unwrap();
+        assert_offered_goals_waiting(
+            f,
+            &f.person,
+            &[(&g1.key, s.priya.person_id()), (&g3.key, other.person_id())],
+        )
+        .await;
+        for unchanged in [&g2.key, &g4.key] {
+            let goal = get_goal(&f.state, &f.person, SPACE, unchanged, None)
+                .await
+                .unwrap()
+                .goal;
+            assert_eq!(goal.owner.id, uid(f.person.person_id()));
+            assert!(goal.waiting.is_empty());
+        }
+        let accepted = f
+            .state
+            .run_write(async |w| {
+                let input = GoalAccept {
+                    request: None,
+                    quote: None,
+                };
+                accept_goal(w, &s.priya, pursuit::at(&g1.key), input).await
+            })
+            .await
+            .unwrap();
+        assert_eq!(accepted.owner.id, uid(s.priya.person_id()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_member_to_viewer_declined_offer_keeps_default_owner() {
+    databases(async |f| {
+        let s = setup_viewer_change(f).await;
+        let g = set(f, &s.ana, SPACE, input()).await.unwrap();
+        let goals = BTreeMap::from([(g.key.clone(), s.priya.person_id().into())]);
+        viewer_with_goals(f, &s.lead, "ana", goals, true)
+            .await
+            .unwrap();
+        let after = get_goal(&f.state, &f.person, SPACE, &g.key, None)
             .await
             .unwrap()
             .goal;
-        assert_eq!(goal.owner.id, uid(f.person.person_id()));
-        assert!(goal.waiting.is_empty());
-    }
-    assert_viewer_goal_accept_and_decline(f, priya, &other, (&g1.key, &g3.key)).await;
-    assert_viewer_self_demotion_goals(f, lead, priya, &leads_own.key).await;
+        assert_eq!(after.owner.id, uid(f.person.person_id()));
+        assert!(
+            after
+                .waiting
+                .iter()
+                .map(RequestReadExt::expect_full)
+                .any(|req| req.kind == "ownership" && req.waits_on.id == uid(s.priya.person_id()))
+        );
+        let declined = f
+            .state
+            .run_write(async |w| {
+                let input = GoalDecline {
+                    from_step_up_page: false,
+                    request: None,
+                    version: None,
+                    reason: "Capacity this week".into(),
+                    quote: None,
+                };
+                decline_goal(w, &s.priya, pursuit::at(&g.key), input).await
+            })
+            .await
+            .unwrap();
+        assert_eq!(declined.owner.id, uid(f.person.person_id()));
+        assert!(declined.waiting.is_empty());
+    })
+    .await;
 }
 
-async fn assert_viewer_goal_accept_and_decline(
-    f: &Fixture,
-    priya: &Caller,
-    other: &Caller,
-    (g1_key, g3_key): (&str, &str),
-) {
-    let accepted = f
-        .state
-        .run_write(async |w| {
-            let input = GoalAccept {
-                request: None,
-                quote: None,
-            };
-            accept_goal(w, priya, pursuit::at(g1_key), input).await
-        })
-        .await
-        .unwrap();
-    assert_eq!(accepted.owner.id, uid(priya.person_id()));
-    let declined = f
-        .state
-        .run_write(async |w| {
-            let input = GoalDecline {
-                from_step_up_page: false,
-                request: None,
-                version: None,
-                reason: "Capacity this week".into(),
-                quote: None,
-            };
-            decline_goal(w, other, pursuit::at(g3_key), input).await
-        })
-        .await
-        .unwrap();
-    assert_eq!(declined.owner.id, uid(f.person.person_id()));
-    assert!(declined.waiting.is_empty());
+#[tokio::test]
+async fn change_member_to_viewer_refuses_self_demotion_with_non_empty_goals() {
+    databases(async |f| {
+        let s = setup_viewer_change(f).await;
+        let leads_own = set(f, &s.lead, SPACE, input()).await.unwrap();
+        let self_goals = BTreeMap::from([(leads_own.key.clone(), s.priya.person_id().into())]);
+        for confirm in [false, true] {
+            let err = viewer_with_goals(f, &s.lead, "new-owner", self_goals.clone(), confirm)
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(
+                    err,
+                    SpaceMemberError::InvalidInput {
+                        field: "goals",
+                        ref detail,
+                        ..
+                    } if detail.english()
+                        == "You can't name goal takers when making yourself a Viewer."
+                ),
+                "{err:?}"
+            );
+        }
+        assert_eq!(
+            read_space_member(&f.state, &f.person, SPACE, s.lead.person_id())
+                .await
+                .unwrap()
+                .role,
+            SpaceRole::Owner
+        );
+        assert_eq!(
+            get_goal(&f.state, &s.lead, SPACE, &leads_own.key, None)
+                .await
+                .unwrap()
+                .goal
+                .owner
+                .id,
+            uid(s.lead.person_id())
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn change_member_to_viewer_allows_self_demotion_with_empty_goals() {
+    databases(async |f| {
+        f.space().await;
+        let lead = member(f, "new-owner", SpaceRole::Owner).await;
+        let leads_own = set(f, &lead, SPACE, input()).await.unwrap();
+        let preview_err = viewer_with_goals(f, &lead, "new-owner", BTreeMap::new(), false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(preview_err, SpaceMemberError::ConfirmViewerPreview(_)),
+            "{preview_err:?}"
+        );
+        viewer_with_goals(f, &lead, "new-owner", BTreeMap::new(), true)
+            .await
+            .unwrap();
+        assert_eq!(
+            get_goal(&f.state, &f.person, SPACE, &leads_own.key, None)
+                .await
+                .unwrap()
+                .goal
+                .owner
+                .id,
+            uid(f.person.person_id())
+        );
+    })
+    .await;
 }
 
 async fn assert_viewer_goal_validation(
@@ -749,7 +883,7 @@ async fn assert_viewer_goal_validation(
     for (pairs, expected_detail) in cases {
         let bad_goals: BTreeMap<String, String> = pairs.into_iter().collect();
         for confirm in [false, true] {
-            let err = viewer_with_goals(f, lead, "ana-viewer", bad_goals.clone(), confirm)
+            let err = viewer_with_goals(f, lead, "ana", bad_goals.clone(), confirm)
                 .await
                 .unwrap_err();
             assert!(
@@ -809,7 +943,7 @@ async fn assert_viewer_offer_refusals(
         let err = viewer_with_goals(
             f,
             lead,
-            "ana-viewer",
+            "ana",
             BTreeMap::from([(goal_key.to_owned(), priya.person_id().into())]),
             true,
         )
@@ -832,67 +966,6 @@ async fn assert_viewer_offer_refusals(
             .unwrap()
             .role,
         SpaceRole::Admin
-    );
-}
-
-async fn assert_viewer_self_demotion_goals(
-    f: &Fixture,
-    lead: &Caller,
-    priya: &Caller,
-    leads_own_key: &str,
-) {
-    let self_goals = BTreeMap::from([(leads_own_key.to_owned(), priya.person_id().into())]);
-    for confirm in [false, true] {
-        let err = viewer_with_goals(f, lead, "new-owner", self_goals.clone(), confirm)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(
-                err,
-                SpaceMemberError::InvalidInput {
-                    field: "goals",
-                    ref detail,
-                    ..
-                } if detail.english()
-                    == "You can't name goal takers when making yourself a Viewer."
-            ),
-            "{err:?}"
-        );
-    }
-    assert_eq!(
-        read_space_member(&f.state, &f.person, SPACE, lead.person_id())
-            .await
-            .unwrap()
-            .role,
-        SpaceRole::Owner
-    );
-    assert_eq!(
-        get_goal(&f.state, lead, SPACE, leads_own_key, None)
-            .await
-            .unwrap()
-            .goal
-            .owner
-            .id,
-        uid(lead.person_id())
-    );
-    let preview_err = viewer_with_goals(f, lead, "new-owner", BTreeMap::new(), false)
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(preview_err, SpaceMemberError::ConfirmViewerPreview(_)),
-        "{preview_err:?}"
-    );
-    viewer_with_goals(f, lead, "new-owner", BTreeMap::new(), true)
-        .await
-        .unwrap();
-    assert_eq!(
-        get_goal(&f.state, &f.person, SPACE, leads_own_key, None)
-            .await
-            .unwrap()
-            .goal
-            .owner
-            .id,
-        uid(f.person.person_id())
     );
 }
 

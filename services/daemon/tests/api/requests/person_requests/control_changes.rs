@@ -164,6 +164,22 @@ async fn remove_member_refuses_confirm_when_agent_sends_it() {
         )
         .await;
     }
+    let pending = list_page(&server, &owner, &requests_path(), &[("status", "pending")]).await;
+    assert!(
+        !pending["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "approval"),
+        "{pending}"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn change_member_refuses_goals_when_agent_sends_it() {
+    let (server, owner, agent) = setup_member(two_people().await).await;
+    let bob = format!("{}/members/bob", namespace_space_path("team"));
     for body in [
         json!({"role":"viewer", "goals":{}}),
         json!({"role":"viewer", "goals":{"G-1":"alice"}}),
