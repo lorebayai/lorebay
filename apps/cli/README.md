@@ -41,7 +41,7 @@ cargo run -p lorebay-cli -- task checkpoint T-1 --headline "Draft ready" --steps
 cargo run -p lorebay-cli -- comment add T-1 --body 'Looks good' --space acme/team
 cargo run -p lorebay-cli -- task change T-1 --title 'Refund letter v2' --goal G-1 --space acme/team # or: task cancel '<task-id>' --reason 'No longer needed' --yes --space acme/team
 cargo run -p lorebay-cli -- file delete F-1 --version 1 --reason 'No longer needed' --space acme/team --yes # or: file download F-1 --space acme/team --to ./downloads
-cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team when released
+cargo run -p lorebay-cli -- file list --space acme/team # or: file storage --space acme/team, or file search 'launch notes' --space acme/team
 cargo run -p lorebay-cli -- pin list --space acme/team --kind file
 cargo run -p lorebay-cli -- pin add 'acme/team#F-1' --version 1
 cargo run -p lorebay-cli -- pin move F-1 --space acme/team --to 1 # or: pin remove F-1 --space acme/team
