@@ -190,6 +190,7 @@
   padding-inline: 0;
   min-block-size: var(--space-target-touch);
   border-radius: 0;
+  --button-ghost-text-color: var(--color-on-surface);
   --button-typography: var(--type-label-button-touch);
 }
 
@@ -230,4 +231,12 @@
 [data-quick-tools] .more[data-variant="row"],
 [data-quick-tools] .goalRow {
   border: 0;
+}
+
+[data-quick-tools] .more[data-variant="row"] {
+  color: var(--color-on-surface-muted);
+}
+
+[data-quick-tools] .goal {
+  --button-ghost-text-color: var(--color-on-surface-muted);
 }
