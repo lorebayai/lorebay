@@ -95,6 +95,8 @@ server-org-owner-subject = Ownership of { $org }
 server-org-owner-target-body = The server's operator will add you to { $org } as an admin after { $wait }. Reason: { $reason }. Reply to this email if you object.
 server-org-owner-admin-body = The server's operator will give { $org } a new admin after { $wait }. Reason: { $reason }. Signing in or using your session stops this act. Reply to this email if you object.
 server-org-owner-done-body = The server's operator gave { $org } a new admin. Reason: { $reason }.
+server-org-delete-subject = Deletion of { $org }
+server-org-delete-body = The server's operator will delete { $org } after { $wait }. Reason: { $reason }. You have { $wait } left to export your account. Reply to this email if you object.
 
 server-email-test-subject = Your Lorebay email test arrived
 server-email-test-body = Your mail provider accepted this message from Lorebay.

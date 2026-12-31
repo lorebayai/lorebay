@@ -57,9 +57,10 @@ pub use domain::{
         release_operator_message, settle_operator_message_recipient, start_operator_message,
     },
     operator_org::{
-        FinishOrgInput, OperatorRecipient, OperatorRecipientState, OrgObjectorsHook, OrgOwnerHook,
-        OrgOwnerHookInput, StartOrgOwnerInput, StartedOrgOwner, finish_org_owner,
-        mark_recipient_mailed, org_owner_done_recipients, start_org_owner,
+        FinishOrgInput, OperatorRecipient, OperatorRecipientState, OrgDeletionHook,
+        OrgObjectorsHook, OrgOwnerHook, OrgOwnerHookInput, StartOrgDeleteInput, StartOrgOwnerInput,
+        StartedOrgDelete, StartedOrgOwner, finish_org_delete, finish_org_owner,
+        mark_recipient_mailed, org_owner_done_recipients, start_org_delete, start_org_owner,
     },
     password::hash_password,
     people_admin::{OrgPersonChange, change_org_person_checked_in, change_org_person_in},
@@ -72,6 +73,7 @@ pub use domain::{
     tenant_deletion::{
         DeletionCounts, OrgDeletion, TenantDeletionError, TenantDeletionPreview, delete_org_tenant,
         delete_org_tenant_checked_in_write, delete_org_tenant_in_write, preview_delete_tenant,
+        preview_delete_tenant_by_server,
     },
     token::rotate_signing_key,
     users::{UsersFileAccountMap, UsersFileAccounts},

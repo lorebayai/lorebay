@@ -1,8 +1,8 @@
 use crate::repository::personal_token::PersonalTokenRepository;
 use lorebay_core::{
-    Caller, CallerError, CliSignInEndReason, Preview, TenantError, TenantKind, Write, WriteAsk,
-    WriteOperation, WriteSubject, delete_tenant, lock_tenant_for_deletion, require_live_tenant,
-    tenant_content_counts_in, tenants_by_id,
+    Caller, CallerError, CliSignInEndReason, Preview, Tenant, TenantError, TenantKind, Write,
+    WriteAsk, WriteOperation, WriteSubject, delete_tenant, lock_tenant_for_deletion,
+    require_live_tenant, tenant_content_counts_in, tenants_by_id,
 };
 use lorebay_storage::{ErasureRecord, journal_entry};
 use lorebay_types::unix_millis;
@@ -120,10 +120,7 @@ pub async fn preview_delete_tenant(
     if caller.tenant_id != tenant_id {
         return Err(TenantError::NotFound.into());
     }
-    let tenant = tenants_by_id(transaction, &[tenant_id.to_owned()])
-        .await?
-        .remove(tenant_id)
-        .ok_or(TenantError::NotFound)?;
+    let tenant = live_tenant_for_preview(transaction, tenant_id).await?;
     caller.person().map_err(TenantError::from)?;
     let held = held_caller(transaction, caller).await?;
     require_org(transaction, tenant_id, tenant.name).await?;
@@ -132,6 +129,37 @@ pub async fn preview_delete_tenant(
         .allow_write_caller_policy(transaction, &held, WriteOperation::DeleteTenant)
         .await?
         .map_err(TenantError::from)?;
+    preview_org_deletion(state, transaction, Some(&held), tenant_id).await
+}
+
+/// Reads projected erasure counts and the host's preview without a caller or policy checks.
+pub async fn preview_delete_tenant_by_server(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+) -> Result<TenantDeletionPreview, TenantDeletionError> {
+    let tenant = live_tenant_for_preview(transaction, tenant_id).await?;
+    require_org(transaction, tenant_id, tenant.name).await?;
+    preview_org_deletion(state, transaction, None, tenant_id).await
+}
+
+async fn live_tenant_for_preview(
+    transaction: &DatabaseTransaction,
+    tenant_id: &str,
+) -> Result<Tenant, TenantDeletionError> {
+    tenants_by_id(transaction, &[tenant_id.to_owned()])
+        .await?
+        .remove(tenant_id)
+        .ok_or(TenantError::NotFound)
+        .map_err(Into::into)
+}
+
+async fn preview_org_deletion(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    caller: Option<&Caller>,
+    tenant_id: &str,
+) -> Result<TenantDeletionPreview, TenantDeletionError> {
     let counts = deletion_counts(state, transaction, tenant_id).await?;
     let host = state
         .library
@@ -139,7 +167,7 @@ pub async fn preview_delete_tenant(
             transaction,
             &WriteAsk {
                 operation: WriteOperation::DeleteTenant,
-                caller: Some(&held),
+                caller,
                 space_id: None,
                 subject: Some(WriteSubject::Tenant(tenant_id)),
             },
