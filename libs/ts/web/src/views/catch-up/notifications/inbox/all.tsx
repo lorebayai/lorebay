@@ -507,7 +507,10 @@ export function ActivityRow({
       : undefined,
   ].filter(Boolean) as string[];
   const extraNote =
-    !item.title && item.note && (item.kind === "Space" || item.kind === "Org")
+    !item.title &&
+    item.text &&
+    item.note &&
+    (item.kind === "Space" || item.kind === "Org")
       ? item.note.split(" · ")
       : [];
   const phoneContext = held

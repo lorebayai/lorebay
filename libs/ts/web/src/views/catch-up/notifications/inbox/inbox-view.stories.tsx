@@ -56,6 +56,9 @@ export const All: Story = {
       "Space · Dana Brooks left: Q4 customer stories and 2 requests passed to you · 1 d",
     ])
       await expect(canvas.getByRole("button", { name })).toBeInTheDocument();
+    await expect(
+      canvas.queryByText("Priya Nair added you", { exact: true }),
+    ).not.toBeInTheDocument();
   },
 };
 
