@@ -19,7 +19,7 @@ pub(super) async fn run(
     id: Option<String>,
     username: Option<String>,
 ) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in(store, PERSON_GROUP)?;
+    let session = addressing::resolve_sign_in(store, PERSON_GROUP).await?;
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace, PEOPLE])?;
     let mut request = Map::new();
     request.insert("name".to_owned(), json!(name));
@@ -30,7 +30,7 @@ pub(super) async fn run(
         request.insert("username".to_owned(), json!(username));
     }
     let write = WriteKey::begin(store, &session.sign_in, None).await?;
-    let result = Http::new()?
+    let result = Http::for_session(&session)?
         .authorized_keyed(
             &session,
             (Method::POST, &path),

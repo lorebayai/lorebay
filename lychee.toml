@@ -1,1 +1,1 @@
-exclude_path = ['(^|/)node_modules/', '(^|/)target/', '(^|/)\.worktrees/']
+exclude_path = ['(^|/)node_modules/', '(^|/)target/', '(^|/)\.worktrees/', '(^|/)apps/docs/build/']

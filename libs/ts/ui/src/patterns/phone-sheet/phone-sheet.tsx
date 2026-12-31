@@ -189,7 +189,7 @@ export function PhoneSheetContent({
       data-presentation={presentation}
     >
       <div className={styles.grip} aria-hidden="true" />
-      <header
+      <div
         ref={(node) => {
           headerRef.current = node;
           if (scrollable) measureHeaderOverflow(node);
@@ -218,7 +218,7 @@ export function PhoneSheetContent({
         {question && detail ? (
           <div className={styles.detail}>{detail}</div>
         ) : null}
-      </header>
+      </div>
       <div className={styles.actions}>{children}</div>
     </DrawerContent>
   );

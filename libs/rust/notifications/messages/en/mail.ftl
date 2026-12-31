@@ -198,6 +198,7 @@ notifications-org-added = You were added to { $org }
 notifications-org-added-by = You were added to { $org } by { $actor }
 notifications-org-rejoined-private-spaces = Owned a private space before? Its Owner can add you back.
 notifications-org-deleted = { $org } was deleted by { $actor }
+notifications-org-deleted-operator = { $org } was deleted by the server's operator
 notifications-org-left = You left { $org }
 notifications-org-removed = You were removed from { $org } by { $actor }
 # A removal that canceled tasks names them, or counts them where the reader can't open them.

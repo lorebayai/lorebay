@@ -22,4 +22,7 @@ async function MemberPage({
   );
 }
 
-export default withAreas(["agents", "people", "spaces"], MemberPage);
+export default withAreas(
+  ["agents", "people", "spaces", "web.passesOn"],
+  MemberPage,
+);

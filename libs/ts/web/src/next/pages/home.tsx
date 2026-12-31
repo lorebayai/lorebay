@@ -252,7 +252,7 @@ export default withAreas(
     "web.knowledge",
     "web.knowledgeReview",
     "web.requestReview",
-    "requests",
+    "web.requests",
     "ui.widgetPatterns",
     "ui.widgets",
   ],

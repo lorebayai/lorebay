@@ -3,7 +3,6 @@
 import { useTranslations } from "#translator";
 import { ChevronRight, LockKeyhole } from "lucide-react";
 import type { ReactNode } from "react";
-import { Skeleton } from "../../../primitives/skeleton";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import type { DirectorySpace } from "./space-directory-model";
 import {
@@ -13,6 +12,7 @@ import {
   SpaceTile,
   WaitingBadge,
 } from "./space-directory-parts";
+import { LoadingLedger } from "./loading-ledger";
 import css from "./space-ledger.module.css";
 
 export interface SpaceLedgerShownFacts {
@@ -33,39 +33,6 @@ export interface SpaceLedgerProps {
   trailingRow?: ReactNode;
   title: string;
   onOpen: (space: DirectorySpace) => void;
-}
-
-function LoadingLedger({
-  title,
-  hideTitle,
-  phone,
-}: Pick<SpaceLedgerProps, "title" | "hideTitle" | "phone">) {
-  return (
-    <div
-      className={css.layout}
-      data-phone={phone || undefined}
-      aria-busy="true"
-    >
-      <section className={css.section} aria-label={title}>
-        {hideTitle ? (
-          <VisuallyHidden render={<h2 />}>{title}</VisuallyHidden>
-        ) : (
-          <h2 className={css.title}>{title}</h2>
-        )}
-        <div className={css.list} aria-hidden="true">
-          {["first", "second", "third"].map((row) => (
-            <div className={css.row} key={row}>
-              <div className={css.main}>
-                <Skeleton className={css.loadingTile} shape="block" />
-                <Skeleton className={css.loadingName} />
-              </div>
-              <Skeleton className={css.loadingEnd} />
-            </div>
-          ))}
-        </div>
-      </section>
-    </div>
-  );
 }
 
 export function SpaceLedger({

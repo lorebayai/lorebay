@@ -142,7 +142,7 @@ pub(super) async fn compare_versions(
             .await;
     }
     let path = space.path(&[FILES, file, "compare"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,
@@ -214,7 +214,7 @@ async fn report_link(
     if let Credential::Agent(agent) = &space.session.sign_in.credential {
         return agent_shell::refuse_person_only(store, agent, &format!("file {route}"), None).await;
     }
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
         let path = report_target(&http, &space, store, &write, (&file, route)).await?;
@@ -292,7 +292,7 @@ pub(super) fn format_link_reports(reports: &Value) -> Option<String> {
 }
 
 async fn restore(space: &Space, store: &Store, file: &str, version: i64) -> Result<Outcome> {
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
         let path = if matches!(&space.session.sign_in.credential, Credential::Agent(_)) {
@@ -399,7 +399,7 @@ async fn search(
         }
     }
     let path = format!("{}?{}", space.path(&[FILES])?, query.finish());
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
     let groups = body["items"].as_array().ok_or_else(invalid_response)?;
@@ -553,7 +553,7 @@ async fn remove(
     file: &str,
     (yes, mode): (bool, OutputMode),
 ) -> Result<Outcome> {
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
         let target = resolve_remove_target(&http, space, store, &write, file).await?;
@@ -800,7 +800,9 @@ async fn download(
     if let Some(number) = version {
         path.push_str(&format!("?v={number}"));
     }
-    let response = Http::new()?.content(&space.session, &path).await?;
+    let response = Http::for_session(&space.session)?
+        .content(&space.session, &path)
+        .await?;
     let filename = response
         .headers()
         .get(CONTENT_DISPOSITION)
@@ -892,7 +894,7 @@ fn listed_field(item: &Value, field: &str) -> String {
 
 async fn storage(store: &Store, input: Option<&str>) -> Result<Outcome> {
     let space = Space::required(store, input, FILE_GROUP).await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,
@@ -935,7 +937,7 @@ pub(super) async fn read(space: &Space, file: &str, version: Option<i64>) -> Res
     if let Some(number) = version {
         path.push_str(&format!("?v={number}"));
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
     Ok(file_output(body))
@@ -993,7 +995,7 @@ async fn files_named_on_task(space: &Space, task: &str, name: &str) -> Result<Va
         .append_pair("name", &format!("{task}/{name}"))
         .finish();
     let path = format!("{}?{filter}", space.path(&[FILES])?);
-    Http::new()?
+    Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &path, None)
         .await
 }
@@ -1395,7 +1397,7 @@ async fn delete(
 ) -> Result<Outcome> {
     let (space, file, linked) = locate(store, space, file).await?;
     let version = required_version(linked, version)?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     if store.agent.is_some() {
         let path = space.path(&[FILES, &file, "versions", &version.to_string()])?;
         let body = http

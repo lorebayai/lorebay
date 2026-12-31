@@ -51,9 +51,9 @@ use uuid::Uuid;
 use super::agent_file_stores::erase_storage_scope;
 use super::helpers::messages as hold_messages;
 use super::helpers::{
-    FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, org_member, page,
-    spawn_tenant, uid, wait_for_events, with_postgres, with_sqlite,
+    FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, RefuseRead,
+    SECOND_TENANT_ID, SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid,
+    org_member, page, spawn_tenant, uid, wait_for_events, with_postgres, with_sqlite,
 };
 use super::isolation::other_tenant;
 use super::person_requests::archive_requests;
@@ -2052,6 +2052,7 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     let planned = agent_controls::returned_assignment(fixture).await?;
     let requests = archive_requests(fixture).await?;
     let state = &requests.state;
+    let goal = seed_archive_goal(state, owner).await?;
     let original = get_space_join_prompt(state, owner, SPACE).await?;
     let error = archive_space(state, owner, SPACE, false)
         .await
@@ -2060,10 +2061,7 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     let SpaceError::ArchiveConfirm(preview) = error else {
         anyhow::bail!("expected an archive preview, got {error}");
     };
-    assert_eq!(preview.agents_disconnected, 1);
-    assert_eq!(preview.planned_tasks_returned, 1);
-    assert_eq!(preview.requests_withdrawn, 2);
-    assert!(preview.tasks_canceled >= 1);
+    assert_archive_preview(fixture, &preview, &goal)?;
     assert_eq!(
         requests.host_effects(),
         0,
@@ -2097,6 +2095,75 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     assert_ne!(fresh.join_code, original.join_code);
     fixture.join_agent(&fixture.agent, SPACE).await;
     assert_eq!(read_space(state, owner, SPACE).await?.counts.agents, 1);
+    Ok(())
+}
+
+async fn seed_archive_goal(
+    state: &LibraryState,
+    owner: &Caller,
+) -> anyhow::Result<lorebay_core::Goal> {
+    Ok(state
+        .run_write(async |write| {
+            lorebay_core::set_goal(write, owner, SPACE, super::goals::input()).await
+        })
+        .await?)
+}
+
+fn assert_archive_preview(
+    fixture: &Fixture,
+    preview: &lorebay_core::ArchivePreview,
+    goal: &lorebay_core::Goal,
+) -> anyhow::Result<()> {
+    let agent = fixture.agent.agent.as_ref().context("fixture agent")?;
+    assert_eq!(preview.agents_disconnected, 1);
+    assert_eq!(preview.planned_tasks_returned, 1);
+    assert_eq!(preview.requests_withdrawn, 2);
+    assert_eq!(preview.goals_frozen, 1);
+    assert!(preview.tasks_canceled >= 1);
+    assert_eq!(
+        preview.agents,
+        vec![lorebay_core::ArchivedAgent {
+            id: agent.id.clone(),
+            name: agent.name.clone(),
+        }]
+    );
+    assert_eq!(
+        preview.goals,
+        vec![lorebay_core::FrozenGoal {
+            goal_id: goal.id.to_string(),
+            key: goal.key.clone(),
+            title: goal.title.clone(),
+        }]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn archive_preview_counts_frozen_goal_when_goal_read_refused() {
+    with_postgres(async |fixture| assert_hidden_archive_goal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_hidden_archive_goal(fixture).await.unwrap()).await;
+}
+
+async fn assert_hidden_archive_goal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    seed_archive_goal(&fixture.state, &fixture.person).await?;
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_goal",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let error = archive_space(&denied, &fixture.person, SPACE, false)
+        .await
+        .err()
+        .context("expected archive preview")?;
+    let SpaceError::ArchiveConfirm(preview) = error else {
+        anyhow::bail!("expected an archive preview, got {error}");
+    };
+    assert_eq!(preview.goals_frozen, 1);
+    assert!(preview.goals.is_empty());
+    assert_eq!(preview.agents.len(), 1);
     Ok(())
 }
 

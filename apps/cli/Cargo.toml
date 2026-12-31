@@ -17,6 +17,7 @@ base64.workspace = true
 chrono.workspace = true
 clap.workspace = true
 httpdate.workspace = true
+lorebay-config.workspace = true
 lorebay-types.workspace = true
 reqwest = { workspace = true, features = ["query", "rustls"] }
 rustix = { workspace = true, features = ["fs", "process"] }

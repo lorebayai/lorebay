@@ -141,6 +141,13 @@ async function GoalsPage({
 }
 
 export default withAreas(
-  ["web.goalPages", "web.goals", "ui.goals", "ui.charts", "web.spaces"],
+  [
+    "web.goalPages",
+    "web.goals",
+    "ui.goals",
+    "ui.charts",
+    "web.spaces",
+    "ui.spaces",
+  ],
   GoalsPage,
 );

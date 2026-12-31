@@ -41,20 +41,20 @@ export function Tombstone({
   const bdi = (value: ReactNode) => <bdi>{value}</bdi>;
   const words =
     variant === "file-version"
-      ? t.rich("ui.shared.tombstone.fileVersionDeleted", {
+      ? t.rich("ui.compositions.tombstone.fileVersionDeleted", {
           subject: subject ?? "",
           actor,
           v: bdi,
         })
       : variant === "proposal"
-        ? t.rich("ui.shared.tombstone.proposalErased", {
+        ? t.rich("ui.compositions.tombstone.proposalErased", {
             subject: subject ?? "",
             actor,
             v: bdi,
           })
         : variant === "comment"
-          ? t.rich("ui.shared.tombstone.removedBy", { actor, v: bdi })
-          : t.rich("ui.shared.tombstone.erasedBy", { actor, v: bdi });
+          ? t.rich("ui.compositions.tombstone.removedBy", { actor, v: bdi })
+          : t.rich("ui.compositions.tombstone.erasedBy", { actor, v: bdi });
   const own = {
     className: partClassName(styles.line, className),
     "data-variant": variant,

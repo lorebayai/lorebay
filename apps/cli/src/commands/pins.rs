@@ -149,7 +149,7 @@ async fn add(input: &PinInput, mode: OutputMode) -> Result<Outcome> {
             | Target::CheckFile,
         ) => return Err(wrong_kind()),
     };
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -207,7 +207,7 @@ async fn send_edit(space: &Space, edit: Edit, id: &str, write: Option<&WriteKey>
         ),
         Edit::Remove => (Method::DELETE, space.path(&[PINS_SURFACE, id])?, None),
     };
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     match write {
         Some(write) => {
             http.authorized_keyed(&space.session, (method, &path), body.as_ref(), write)
@@ -432,7 +432,7 @@ async fn find_edit_id(space: &Space, target: &EditTarget<'_>) -> Result<Uuid> {
             agent_files::exact_file_id_on_task(space, task, name).await?
         }
         EditTarget::FileId(id) => {
-            let file = Http::new()?
+            let file = Http::for_session(&space.session)?
                 .authorized(
                     &space.session,
                     Method::GET,
@@ -471,7 +471,7 @@ async fn find_edit_id(space: &Space, target: &EditTarget<'_>) -> Result<Uuid> {
 }
 
 async fn entry_id(space: &Space, path: &str) -> Result<String> {
-    let result = Http::new()?
+    let result = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,

@@ -258,6 +258,22 @@ export function DetailsTab({ view }: { view: TaskView }) {
         },
       ].filter(({ body }) => Boolean(body))
     : [];
+  if (view.tested.length) {
+    items.push({
+      id: "checks",
+      name: t("web.tasks.taskPage.sectionVerified"),
+      meta: format.number(view.tested.length),
+      body: (
+        <ul className={css.checkKeys}>
+          {view.tested.map(({ id, title }) => (
+            <li key={id}>
+              <bdi>{title}</bdi> · <bdi>{id}</bdi>
+            </li>
+          ))}
+        </ul>
+      ),
+    });
+  }
   return (
     <>
       {items.length > 0 && (
