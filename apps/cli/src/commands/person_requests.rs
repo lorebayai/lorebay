@@ -2296,10 +2296,10 @@ pub(super) fn goal_approval_subject(request: &Value) -> String {
     format!("{kind} {key}")
 }
 
-fn knowledge_approval_subject(request: &Value, proposal: &Value) -> String {
+fn knowledge_approval_subject(proposal: &Value) -> String {
     format!(
         "Knowledge {} revision {}",
-        display_value(&request["target"]["key"]),
+        display_value(&proposal["target"]["key"]),
         display_value(&proposal["revision"])
     )
 }
@@ -2311,7 +2311,7 @@ fn approval_receipt_subject(body: &Value) -> Option<String> {
             goal_approval_subject(body)
         ));
     }
-    single_proposal(body).map(|proposal| knowledge_approval_subject(body, proposal))
+    single_proposal(body).map(knowledge_approval_subject)
 }
 
 fn receipt_verb(body: &Value, action: &str) -> &'static str {
@@ -2394,7 +2394,7 @@ fn change_receipt(body: &Value, change: &Value) -> String {
     let named = request_label(body).or_else(|| body["id"].as_str());
     let mut line = format!("{} {verb}", named.unwrap_or("the request"));
     if verb == "approved" {
-        line.push_str(&format!(" · {}", knowledge_approval_subject(body, change)));
+        line.push_str(&format!(" · {}", knowledge_approval_subject(change)));
     }
     if let (Some(by), Some(at)) = (change["decided_by"].as_str(), change["decided_at"].as_str())
         && let Some(time) = utc_clock(at)
