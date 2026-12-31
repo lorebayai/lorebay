@@ -867,7 +867,7 @@ function KnowledgeLibrary(
         actionContent={
           canCreate ? (
             <Button
-              variant="primary"
+              variant={pendingReview ? "secondary" : "primary"}
               size={phone ? "touch" : "lg"}
               onClick={() => {
                 runAction("/new-entry");

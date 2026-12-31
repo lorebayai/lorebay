@@ -506,7 +506,7 @@ function ScopedGoalsList({
             none: () => t("web.goalPages.list.ownerFind.none"),
             failed: t("web.goalPages.list.ownerFind.failed"),
             load: (words) => {
-              const limit = 8;
+              const limit = 6;
               const matches = [...ownerById.entries()]
                 .filter(([, name]) => matchesFoldedText(name, words))
                 .sort((a, b) => format.compare(a[1], b[1]));
@@ -521,7 +521,6 @@ function ScopedGoalsList({
           },
         };
   const filterFields = [
-    ...(phone && ownerField.find ? [ownerField] : []),
     filterField("view", t("web.goalPages.list.fieldView"), presets, (value) =>
       t(presetKeys[value]),
     ),
@@ -537,7 +536,7 @@ function ScopedGoalsList({
       goalHealthOrder,
       (value) => healthLabel(t, value),
     ),
-    ...(!phone || !ownerField.find ? [ownerField] : []),
+    ownerField,
   ];
 
   const viewChoices = timelineReleased

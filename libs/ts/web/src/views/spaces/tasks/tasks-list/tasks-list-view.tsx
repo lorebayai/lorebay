@@ -1461,18 +1461,23 @@ function ScopedTasksList(props: TasksListViewProps) {
                     ? t("web.tasks.display.noMatchQueryLine")
                     : t("web.tasks.display.noMatchFilterLine")
                 }
-                action={{
-                  label: hasSearchQuery
-                    ? t("web.tasks.display.clearSearch")
-                    : t("web.tasks.display.clearFilters"),
-                  onClick: () => {
-                    onAddress({
-                      ...address,
-                      query: hasSearchQuery ? "" : address.query,
-                      filters: hasSearchQuery ? address.filters : {},
-                    });
-                  },
-                }}
+                actionContent={
+                  <Button
+                    variant="secondary"
+                    size={phone ? "touch" : "lg"}
+                    onClick={() => {
+                      onAddress({
+                        ...address,
+                        query: hasSearchQuery ? "" : address.query,
+                        filters: hasSearchQuery ? address.filters : {},
+                      });
+                    }}
+                  >
+                    {hasSearchQuery
+                      ? t("web.tasks.display.clearSearch")
+                      : t("web.tasks.display.clearFilters")}
+                  </Button>
+                }
               />
             </div>
           ) : effectiveView === "board" ? (

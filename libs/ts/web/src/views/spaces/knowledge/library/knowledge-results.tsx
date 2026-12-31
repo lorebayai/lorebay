@@ -118,7 +118,17 @@ function Found({
     list.current?.scrollIntoView({ block: phone ? "start" : "nearest" });
   }, [page, phone]);
   const entries = new Map(entriesIn(root).map((entry) => [entry.id, entry]));
-  if (!hits.length && page === 1)
+  if (!hits.length && page === 1) {
+    const clearSearch = (
+      <Button
+        className={styles.resultClear}
+        variant="secondary"
+        size={phone ? "touch" : "lg"}
+        onClick={onClear}
+      >
+        {t("web.library.view.clearSearch")}
+      </Button>
+    );
     return (
       <div className={styles.resultEmpty}>
         <PageListState
@@ -132,15 +142,9 @@ function Found({
           }
           line={t("web.library.view.noMatchLine")}
           actionContent={
-            <div className={styles.resultActions}>
-              <Button
-                variant="secondary"
-                size={phone ? "touch" : "lg"}
-                onClick={onClear}
-              >
-                {t("web.library.view.clearSearch")}
-              </Button>
-              {folder && onSearchAll && (
+            folder && onSearchAll ? (
+              <div className={styles.resultActions}>
+                {clearSearch}
                 <Button
                   variant="ghost"
                   size={phone ? "touch" : "md"}
@@ -148,12 +152,15 @@ function Found({
                 >
                   {t("web.library.view.searchAll")}
                 </Button>
-              )}
-            </div>
+              </div>
+            ) : (
+              clearSearch
+            )
           }
         />
       </div>
     );
+  }
   const paged = page > 1 || onNext !== undefined;
   return (
     <>
