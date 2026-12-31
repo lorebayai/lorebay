@@ -130,7 +130,7 @@ is viewed.
 Stories in Storybook
 
 - Phone, the end of a batch
-- R-34 · 3 of 3 viewed
+- R-34 · 3 of 3 seen
 - End Of Batch Phone
 
 ## Decided proposal

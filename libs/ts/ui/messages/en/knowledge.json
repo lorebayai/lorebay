@@ -63,7 +63,7 @@
     "linkBroken": "Link broken",
     "ruleInSpace": "Agents read this in full at the start of every session in <v>{space}</v>.",
     "ruleThisSpace": "Agents read this in full at the start of every session in this space.",
-    "changeWaiting": "A change is waiting for review. Agents read this version.",
+    "changeWaiting": "A change is waiting",
     "changeWaitingShort": "A change is waiting",
     "wantsToChange": "<name>{actor}</name> wants to change this",
     "agentsReadThisVersion": "Agents read this version.",
