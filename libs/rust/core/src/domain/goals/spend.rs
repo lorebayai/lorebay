@@ -21,6 +21,7 @@ use super::{GoalError, PursuitTarget};
 use crate::LibraryState;
 use crate::domain::id::primary_key;
 use crate::domain::stored::require_stored_id;
+use crate::domain::suggestions::next_unread_back_suggestion;
 use crate::entity::{space_goal, space_goal_spend_report, space_goal_terms};
 use crate::operation::object_refs;
 use crate::repository::{GoalSpendReportRepository, GoalTermsRepository, TaskRepository};
@@ -74,6 +75,10 @@ pub struct RecordedSpendReport {
     pub basis: String,
     /// The accepted time in RFC 3339 UTC.
     pub as_of: ApiTime,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -93,11 +98,11 @@ pub async fn add_spend_report(
     input: SpendInput,
 ) -> Result<RecordedSpendReport, GoalError> {
     let (_, row) = enter(write, caller, target, WriteOperation::AddSpendReport).await?;
-    Ok(
-        record(write, caller, (&row, None), input, SpendSource::Standalone)
-            .await?
-            .0,
-    )
+    let (mut report, updated) =
+        record(write, caller, (&row, None), input, SpendSource::Standalone).await?;
+    report.next =
+        next_unread_back_suggestion(write.state(), write.transaction(), caller, &updated).await?;
+    Ok(report)
 }
 
 /// Reads the original report when a keyed write is repeated.
@@ -121,7 +126,10 @@ pub async fn read_spend_report(
                     .await?
                     .filter(|row| row.goal_id == goal.id)
                     .ok_or(GoalError::NotFound)?;
-                Ok(recorded(report))
+                let mut report = recorded(report);
+                report.next =
+                    next_unread_back_suggestion(state, handle.transaction(), caller, &goal).await?;
+                Ok(report)
             },
         )
         .await
@@ -405,6 +413,7 @@ async fn insert(
 
 fn recorded(row: space_goal_spend_report::Model) -> RecordedSpendReport {
     RecordedSpendReport {
+        next: None,
         id: row.id,
         amount: row.amount,
         unit: row.unit,

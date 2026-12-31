@@ -468,6 +468,10 @@ pub struct RecordedFinding {
     pub check: GoalCheck,
     /// What the finding means, in a sentence for this caller.
     pub say: String,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// One round recorded by the agent pursuing a goal.
@@ -562,6 +566,10 @@ pub struct RecordedRound {
     pub number: i64,
     /// Each finding recorded in this round, in input order.
     pub findings: Vec<RecordedFinding>,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// A full plan revision submitted by the pursuing agent.
@@ -794,6 +802,10 @@ pub struct RecordedPlanRevision {
     pub diff: PlanRevisionDiff,
     /// Summary sentence for this revision.
     pub say: String,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// The answer to `pursue_goal`, carrying the goal, its plan and any handover instruction.
