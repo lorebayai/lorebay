@@ -190,7 +190,14 @@ async function SpaceFrontPage({
           />
         )}
         {asked && (
-          <Messages areas={["web.focusedRequest"]}>
+          <Messages
+            areas={[
+              "ui.diffView",
+              "web.knowledge",
+              "web.focusedRequest",
+              "web.requestReview",
+            ]}
+          >
             <FocusedRequestClient
               key={viewStateKey(page.namespace.id, page.space.id, asked.ref)}
               variant="drawer"
@@ -236,13 +243,10 @@ export default withAreas(
     "ui.agentWidgets",
     "ui.charts",
     "web.connectAi",
-    "ui.diffView",
     "ui.files",
     "ui.homeWidgets",
     "ui.goals",
-    "web.knowledge",
     "web.requestPages",
-    "web.requestReview",
     "requests",
     "spaceOverview",
     "spaces",

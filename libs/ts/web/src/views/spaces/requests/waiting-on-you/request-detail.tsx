@@ -1045,13 +1045,12 @@ export function RequestDetail({
       unified={isCard && !phone}
       wideCard={isCard && !isQuestionCard}
       footer={
-        closed ? undefined : recovery ? (
+        // Keep the batch attempt mounted while the retry notice comes and goes.
+        closed || (!recovered && !footer) ? undefined : (
           <>
             {recovered}
             {footer}
           </>
-        ) : (
-          footer
         )
       }
       flow={

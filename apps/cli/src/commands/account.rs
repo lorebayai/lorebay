@@ -21,7 +21,8 @@ const SHORT_LINK: &str = "short_link";
 
 async fn delete(store: &Store) -> Result<Outcome> {
     let session =
-        addressing::resolve_sign_in_for_surface(store, ACCOUNT_GROUP, ACCOUNT_DELETION_SURFACE)?;
+        addressing::resolve_sign_in_for_surface(store, ACCOUNT_GROUP, ACCOUNT_DELETION_SURFACE)
+            .await?;
     if let Some(agent) = &store.agent {
         return agent_shell::refuse_person_only(
             store,
@@ -31,7 +32,7 @@ async fn delete(store: &Store) -> Result<Outcome> {
         )
         .await;
     }
-    let body = Http::new()?
+    let body = Http::for_session(&session)?
         .authorized(&session, Method::DELETE, ACCOUNT_PATH, None)
         .await?;
     if body[OUTCOME] != OUTCOME_WAITING {

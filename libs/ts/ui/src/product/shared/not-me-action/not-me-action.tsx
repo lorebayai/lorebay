@@ -154,30 +154,33 @@ function NotMeActionView(props: NotMeActionProps) {
     presentation,
   } = props;
   const labels: NotMeActionLabels = {
-    notMe: t("ui.shared.notMeAction.notMe"),
-    notMeHistory: t("ui.shared.notMeAction.notMeHistory"),
-    takenBack: t("ui.shared.notMeAction.takenBack"),
-    undo: t("ui.shared.notMeAction.undo"),
+    notMe: t("ui.compositions.notMeAction.notMe"),
+    notMeHistory: t("ui.compositions.notMeAction.notMeHistory"),
+    takenBack: t("ui.compositions.notMeAction.takenBack"),
+    undo: t("ui.compositions.notMeAction.undo"),
     seconds: (seconds) =>
-      t("ui.shared.notMeAction.seconds", { seconds: formats.number(seconds) }),
-    undoHint: t("ui.shared.notMeAction.undoHint"),
-    reopened: t("ui.shared.notMeAction.reopened"),
-    decision: t("ui.shared.notMeAction.decision"),
-    takenBackOn: (date) => t("ui.shared.notMeAction.takenBackOn", { date }),
-    takenBackRecord: t("ui.shared.notMeAction.takenBackRecord"),
-    confirmTitle: t("ui.shared.notMeAction.confirmTitle"),
+      t("ui.compositions.notMeAction.seconds", {
+        seconds: formats.number(seconds),
+      }),
+    undoHint: t("ui.compositions.notMeAction.undoHint"),
+    reopened: t("ui.compositions.notMeAction.reopened"),
+    decision: t("ui.compositions.notMeAction.decision"),
+    takenBackOn: (date) =>
+      t("ui.compositions.notMeAction.takenBackOn", { date }),
+    takenBackRecord: t("ui.compositions.notMeAction.takenBackRecord"),
+    confirmTitle: t("ui.compositions.notMeAction.confirmTitle"),
     confirmDescription: ({ goal, previousDueDate, removedCheck }) =>
-      t("ui.shared.notMeAction.confirmDescription", {
+      t("ui.compositions.notMeAction.confirmDescription", {
         goal,
         previousDueDate,
         checkKey: removedCheck.key,
         checkTitle: removedCheck.title,
       }),
-    cancel: t("ui.shared.notMeAction.cancel"),
-    confirm: t("ui.shared.notMeAction.confirm"),
-    confirmFailed: t("ui.shared.notMeAction.confirmFailed"),
-    takeBackFailed: t("ui.shared.notMeAction.takeBackFailed"),
-    undoFailed: t("ui.shared.notMeAction.undoFailed"),
+    cancel: t("ui.compositions.notMeAction.cancel"),
+    confirm: t("ui.compositions.notMeAction.confirm"),
+    confirmFailed: t("ui.compositions.notMeAction.confirmFailed"),
+    takeBackFailed: t("ui.compositions.notMeAction.takeBackFailed"),
+    undoFailed: t("ui.compositions.notMeAction.undoFailed"),
     ...props.labels,
   };
   const {

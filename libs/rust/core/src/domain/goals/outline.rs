@@ -29,6 +29,7 @@ mod records;
 mod render;
 mod text;
 mod work;
+pub(in crate::domain::goals) use text::for_pursuit;
 pub use text::{
     GoalOutlineText, GoalOutlineTextChapter, GoalOutlineTextInput, read_goal_outline_text,
 };

@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::helpers::{SPACE, create, setup, space_member, tasks_path};
-use crate::helpers::{Server, assert_problem, list_page, login, namespace_space_path, request};
+use crate::helpers::{
+    Server, TEST_PASSWORD, assert_problem, call, list_page, login, namespace_space_path, request,
+};
 
 const WORDS: &str = "Could you check whether the draft is still running?";
 
@@ -183,4 +185,85 @@ async fn ask_sponsor_hides_task_from_nonmember() {
     )
     .await;
     server.stop().await;
+}
+
+#[tokio::test]
+async fn ask_sponsor_accepts_waiting_tasks_unpicked_suggestion_author() {
+    let (server, _, agent) = suggestion_sponsor_team().await;
+    let bob = login(&server, "bob").await;
+    let carol = login(&server, "carol").await;
+    let task = create(&server, &agent, SPACE, "Waiting for a route").await;
+    let waiting = call(
+        &server,
+        &agent,
+        "ask_question",
+        json!({"task_id":task["task_id"],"question":"Which route?","wait":true}),
+    )
+    .await;
+    assert_eq!(waiting["outcome"], "done");
+    let path = format!(
+        "{}/{}/suggestions",
+        tasks_path(),
+        task["key"].as_str().unwrap()
+    );
+    let response = request(
+        &server,
+        &bob,
+        Method::POST,
+        &path,
+        json!({"words":"Use the east route"}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_problem(
+        ask(&server, &carol, &task, "key").await,
+        StatusCode::CONFLICT,
+        "task.state_invalid",
+    )
+    .await;
+    let response = ask(&server, &bob, &task, "key").await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let question: Value = response.json().await.unwrap();
+    assert_eq!(question["waits_on"]["name"], "alice");
+    assert_eq!(question["asker"]["name"], "bob");
+    let picked = call(&server, &agent, "list_arrivals", json!({})).await;
+    assert!(
+        picked["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "suggestion")
+    );
+    assert_problem(
+        ask(&server, &bob, &task, "key").await,
+        StatusCode::CONFLICT,
+        "task.state_invalid",
+    )
+    .await;
+    server.stop().await;
+}
+
+async fn suggestion_sponsor_team() -> (Server, Value, Value) {
+    let server = Server::configured_with_users(
+        &[
+            ("alice", TEST_PASSWORD),
+            ("bob", TEST_PASSWORD),
+            ("carol", TEST_PASSWORD),
+        ],
+        |_| {},
+    )
+    .await;
+    let (server, sponsor, agent) = super::helpers::setup_on(server).await;
+    for person in ["bob", "carol"] {
+        let response = request(
+            &server,
+            &sponsor,
+            Method::POST,
+            &format!("{}/members", namespace_space_path(SPACE)),
+            json!({"person": person, "role":"contributor"}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+    (server, sponsor, agent)
 }

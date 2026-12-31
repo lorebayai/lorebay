@@ -2270,7 +2270,7 @@ pub(crate) enum TaskCommand {
         #[arg(long, value_name = "ID", help = "Checkpoint or result decision ID")]
         by: String,
     },
-    /// Ask the sponsor of a working or failed task's agent a question.
+    /// Ask the sponsor of a task's agent a question.
     AskSponsor {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,

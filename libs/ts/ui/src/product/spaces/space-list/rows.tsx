@@ -165,7 +165,7 @@ export function Agent({
           label
             ? undefined
             : tool
-              ? t("ui.spaces.rows.agentToolLabel", {
+              ? t("ui.spaceParts.rows.agentToolLabel", {
                   name: `\u2068${name}\u2069`,
                   tool: `\u2068${tool}\u2069`,
                 })

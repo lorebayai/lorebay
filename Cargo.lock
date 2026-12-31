@@ -3562,6 +3562,7 @@ dependencies = [
  "chrono",
  "clap",
  "httpdate",
+ "lorebay-config",
  "lorebay-testkit",
  "lorebay-types",
  "reqwest",

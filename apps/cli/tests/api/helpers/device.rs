@@ -603,6 +603,76 @@ async fn assert_write_timeout(server: &Server, listener: &TcpListener) {
     assert_eq!(saved["sign_ins"][0]["pending"].as_array().unwrap().len(), 1);
 }
 
+pub async fn assert_long_step_accepted(server: &Server) {
+    let original = server.credentials();
+    assert_eq!(original["limits"]["step"], "20m");
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}/api", listener.local_addr().unwrap());
+    let mut entry = original.clone();
+    entry["bases"]["api"] = json!(api);
+    restore_sign_in(server, entry.clone());
+    let (opener, _) = server.browser_opener();
+    let child = server
+        .cli(&["agent", "disconnect", "Retry", "--yes", "--json"])
+        .env("BROWSER", &opener)
+        .spawn()
+        .unwrap();
+    let output = timeout(WAIT, async {
+        serve_step_with_lifetime(&listener, &server.url, namespace_id(&entry), 1200).await;
+        child.wait_with_output().await.unwrap()
+    })
+    .await
+    .unwrap();
+    assert_success(&output);
+    restore_sign_in(server, original);
+}
+
+async fn serve_step_with_lifetime(
+    listener: &TcpListener,
+    web: &str,
+    namespace: &str,
+    expires_in: u64,
+) {
+    let command = format!("POST /api{}/Retry/disconnect ", agents_path(namespace));
+    let original = respond(
+        listener.accept().await.unwrap().0,
+        &command,
+        "403 Forbidden",
+        fresh_refusal("step-lifetime"),
+    )
+    .await;
+    let id = Uuid::now_v7();
+    respond(
+        listener.accept().await.unwrap().0,
+        "POST /api/v1/me/cli-steps ",
+        "200 OK",
+        json!({
+            "id": id, "user_code": "4KQ-7XM", "verification_uri": format!("{web}/sign-in/code"),
+            "verification_uri_complete": format!("{web}/sign-in/code?code=4KQ-7XM"),
+            "interval": 1, "expires_in": expires_in,
+        }),
+    )
+    .await;
+    respond(
+        listener.accept().await.unwrap().0,
+        &format!("GET /api/v1/me/cli-steps/{id} "),
+        "200 OK",
+        json!({"state": "confirmed"}),
+    )
+    .await;
+    let resent = respond(
+        listener.accept().await.unwrap().0,
+        &command,
+        "204 No Content",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(
+        request_header(&resent, "idempotency-key"),
+        request_header(&original, "idempotency-key")
+    );
+}
+
 fn restore_sign_in(server: &Server, original: Value) {
     let path = server.home().join(CREDENTIALS_FILE);
     let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();

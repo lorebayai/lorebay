@@ -39,11 +39,11 @@ import {
 import styles from "./suggest-composer.module.css";
 
 const kinds = [
-  ["first", "ui.requests.suggestComposer.kindFirst"],
-  ["reorder", "ui.requests.suggestComposer.kindReorder"],
-  ["add", "ui.requests.suggestComposer.kindAdd"],
-  ["drop", "ui.requests.suggestComposer.kindDrop"],
-  ["change", "ui.requests.suggestComposer.kindChange"],
+  ["first", "ui.compositions.suggestComposer.kindFirst"],
+  ["reorder", "ui.compositions.suggestComposer.kindReorder"],
+  ["add", "ui.compositions.suggestComposer.kindAdd"],
+  ["drop", "ui.compositions.suggestComposer.kindDrop"],
+  ["change", "ui.compositions.suggestComposer.kindChange"],
 ] as const;
 
 export type SuggestionKind = (typeof kinds)[number][0];
@@ -170,9 +170,9 @@ export function SuggestComposerViewerNotice({
       <Icon icon={Lock} />
       <span>
         <strong>
-          {heading ?? t("ui.requests.suggestComposer.viewerHeading")}
+          {heading ?? t("ui.compositions.suggestComposer.viewerHeading")}
         </strong>{" "}
-        {detail ?? t("ui.requests.suggestComposer.viewerDetail")}
+        {detail ?? t("ui.compositions.suggestComposer.viewerDetail")}
       </span>
     </p>
   );
@@ -198,26 +198,30 @@ function Composer({
 }: SuggestComposerProps) {
   const t = useTranslations();
   const labels: SuggestComposerLabels = {
-    suggest: t("ui.requests.suggestComposer.suggest"),
-    suggestTo: t("ui.requests.suggestComposer.suggestTo"),
-    suggestAgain: t("ui.requests.suggestComposer.suggestAgain"),
-    close: t("ui.requests.suggestComposer.close"),
-    done: t("ui.requests.suggestComposer.done"),
-    field: t("ui.requests.suggestComposer.field"),
+    suggest: t("ui.compositions.suggestComposer.suggest"),
+    suggestTo: t("ui.compositions.suggestComposer.suggestTo"),
+    suggestAgain: t("ui.compositions.suggestComposer.suggestAgain"),
+    close: t("ui.compositions.suggestComposer.close"),
+    done: t("ui.compositions.suggestComposer.done"),
+    field: t("ui.compositions.suggestComposer.field"),
     placeholder: (agent) =>
-      t("ui.requests.suggestComposer.placeholder", { agent }),
-    nextCall: (agent) => t("ui.requests.suggestComposer.nextCall", { agent }),
-    sent: (time) => t("ui.requests.suggestComposer.sent", { time }),
-    sendFailed: t("ui.requests.suggestComposer.sendFailed"),
-    withdrawFailed: t("ui.requests.suggestComposer.withdrawFailed"),
+      t("ui.compositions.suggestComposer.placeholder", { agent }),
+    nextCall: (agent) =>
+      t("ui.compositions.suggestComposer.nextCall", { agent }),
+    sent: (time) => t("ui.compositions.suggestComposer.sent", { time }),
+    sendFailed: t("ui.compositions.suggestComposer.sendFailed"),
+    withdrawFailed: t("ui.compositions.suggestComposer.withdrawFailed"),
     goalChange: (agent, decider) =>
       decider
-        ? t("ui.requests.suggestComposer.goalChangeOther", { agent, decider })
-        : t("ui.requests.suggestComposer.goalChangeSelf", { agent }),
-    on: t("ui.requests.suggestComposer.on"),
-    kinds: t("ui.requests.suggestComposer.kinds"),
-    send: t("ui.requests.suggestComposer.send"),
-    sending: t("ui.requests.suggestComposer.sending"),
+        ? t("ui.compositions.suggestComposer.goalChangeOther", {
+            agent,
+            decider,
+          })
+        : t("ui.compositions.suggestComposer.goalChangeSelf", { agent }),
+    on: t("ui.compositions.suggestComposer.on"),
+    kinds: t("ui.compositions.suggestComposer.kinds"),
+    send: t("ui.compositions.suggestComposer.send"),
+    sending: t("ui.compositions.suggestComposer.sending"),
     ...labelOverrides,
   };
   const phone = useSyncExternalStore(subscribeToPhone, isPhone, neverPhone);
@@ -378,7 +382,7 @@ function Composer({
           />
         </>
       ) : (
-        t.rich("ui.requests.suggestComposer.suggestToLine", {
+        t.rich("ui.compositions.suggestComposer.suggestToLine", {
           label: (chunks) => <span>{chunks}</span>,
           agent: () => (
             <AgentMark
@@ -624,7 +628,7 @@ function Composer({
                   {labelOverrides.suggestTo} <bdi>{agent.name}</bdi>
                 </>
               ) : (
-                t.rich("ui.requests.suggestComposer.suggestToName", {
+                t.rich("ui.compositions.suggestComposer.suggestToName", {
                   name: agent.name,
                   v: (value) => <bdi>{value}</bdi>,
                 })
@@ -665,7 +669,7 @@ function Composer({
                 {labelOverrides.suggestTo} <bdi>{agent.name}</bdi>
               </>
             ) : (
-              t.rich("ui.requests.suggestComposer.suggestToName", {
+              t.rich("ui.compositions.suggestComposer.suggestToName", {
                 name: agent.name,
                 v: (value) => <bdi>{value}</bdi>,
               })
