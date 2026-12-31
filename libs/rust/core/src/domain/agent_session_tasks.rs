@@ -19,7 +19,7 @@ use super::{
     NamespaceTaskSummary, SpacePart5, TaskClaim, TaskError, TaskReviewState, TaskState, TaskSummary,
 };
 use crate::repository::{
-    AgentArrivalRepository, NamespaceTaskQuery, TaskRepository, TaskResultRepository, TaskSnapshot,
+    AgentArrivalRepository, NamespaceTaskQuery, TaskRepository, TaskResultRepository,
 };
 use crate::{CallContext, CallTarget, Caller, LibraryState, OperationHandle};
 
@@ -137,7 +137,7 @@ async fn read_agent_session_start_tasks_unlocked(
     let spaces =
         namespace_task_spaces(state, handle, caller, SESSION_START_OPERATION, &query).await?;
     let now = state.now_millis()?;
-    let snapshot = TaskSnapshot::for_namespace(
+    let snapshot = super::task_snapshot::for_namespace(
         handle.transaction(),
         &query,
         &spaces,
@@ -215,7 +215,8 @@ async fn read_other_agent_tasks(
     }
     let lease = state.settings().core.tasks.claim_lease;
     let snapshot =
-        TaskSnapshot::for_namespace(handle.transaction(), &query, &[space], db_now, lease).await?;
+        super::task_snapshot::for_namespace(handle.transaction(), &query, &[space], db_now, lease)
+            .await?;
     let limit = state.settings().core.other_agent_tasks_named.get();
     let (records, total) = TaskRepository::builder()
         .connection(handle.transaction())

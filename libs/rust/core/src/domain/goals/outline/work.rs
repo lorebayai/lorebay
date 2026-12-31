@@ -25,12 +25,13 @@ use crate::domain::stored::wire_time;
 use crate::domain::task_list::summaries;
 use crate::domain::task_outline::records::{Target, linked_targets};
 use crate::domain::task_results::{filter_task_files, hydrate_results_for_tasks};
+use crate::domain::task_snapshot;
 use crate::domain::task_verdicts::{VerdictResultMeta, build_verdicts_by_result};
 use crate::domain::task_verified::derive_state;
 use crate::entity::{space_person_request, space_task, space_task_result};
 use crate::repository::{
     GoalUpdateResultRepository, PersonRequestRepository, TaskRepository, TaskResultRepository,
-    TaskSnapshot, TaskVerdictRepository,
+    TaskVerdictRepository,
 };
 use crate::{
     CallTarget, NewRoundUsed, PersonRequest, RequestAsker, RequestAudience, TaskResult,
@@ -47,7 +48,7 @@ pub(super) async fn records(
     let tx = c.handle.transaction();
     let db_now = live_database_now(tx).await?;
     let timers = &c.state.settings().core.tasks;
-    let snapshot = TaskSnapshot::for_goals(
+    let snapshot = task_snapshot::for_goals(
         tx,
         (read.goal.tenant_id, &[read.goal.id]),
         db_now,
