@@ -92,8 +92,10 @@ function clipToScalars(text: string, limit: number) {
 
 function preserveEdgesWithinLimit(prev: string, next: string, limit: number) {
   const nextScalars = Array.from(next);
-  if (nextScalars.length <= limit) return next;
   const prevScalars = Array.from(prev);
+  if (nextScalars.length <= limit || nextScalars.length < prevScalars.length) {
+    return next;
+  }
   let prefix = 0;
   while (
     prefix < prevScalars.length &&
@@ -881,12 +883,14 @@ export function EntryEditor({
             ? normalizeTitle(cleaned.value)
             : cleaned.value.replace(/\r\n?/g, "\n");
         const { selectionStart, selectionEnd, maxLength, value } = target;
+        const nextSummaryScalars =
+          scalarLength(value.slice(0, selectionStart)) +
+          scalarLength(text) +
+          scalarLength(value.slice(selectionEnd));
         const exceedsSummary =
           field === "summary" &&
-          scalarLength(value.slice(0, selectionStart)) +
-            scalarLength(text) +
-            scalarLength(value.slice(selectionEnd)) >
-            summaryMaxLength;
+          nextSummaryScalars > summaryMaxLength &&
+          nextSummaryScalars >= scalarLength(value);
         if (!cleaned.removed && !exceedsSummary) return;
         event.preventDefault();
         if (cleaned.removed) setSecrets((count) => count + cleaned.removed);
@@ -987,11 +991,16 @@ export function EntryEditor({
           update({ ...draft, name: name.value, summary: summary.value });
           return;
         }
-        if (scalarLength(draft.summary) > summaryMaxLength) {
+        if (
+          scalarLength(draft.summary) > summaryMaxLength &&
+          (composingSummary.current ||
+            (draft.summary !== initial.summary &&
+              scalarLength(initial.summary) <= summaryMaxLength))
+        ) {
           update({
             ...draft,
             summary: preserveEdgesWithinLimit(
-              beforeSummaryComposition.current,
+              composingSummary.current ? beforeSummaryComposition.current : "",
               draft.summary,
               summaryMaxLength,
             ),
