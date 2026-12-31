@@ -130,6 +130,7 @@ const owners = [
     /^views\/spaces\/requests\/focused-request\//,
     ["requests", "focusedRequest"],
   ],
+  [/^shell\/passes-on\./, "passesOn"],
   [/^next\/pages\/request-move\./, ["requests", "requestPages", "requestMove"]],
   [
     /^views\/spaces\/requests\/(waiting-on-people|hand-off)\//,

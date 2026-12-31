@@ -51,6 +51,7 @@ Where two rows match one path, the `owners` order in
 | `library` | `views/spaces/knowledge/{library,editor,health,personal-context}/`, `next/pages/knowledge*` |
 | `markdownEditor` | `@lorebay/ui`: `patterns/markdown-editor/` |
 | `pageServer` | exclusive server-only strings in `next/pages/{home,overview,overview-data,space-front,task}.*` and `next/actions/space-layout.ts` (sent to no page) |
+| `passesOn` | `shell/passes-on.tsx` |
 | `people` | `core-roles.ts` and by name `member*`, `people*` |
 | `requestMove` | `next/pages/request-move.ts` |
 | `requestPages` | `views/spaces/requests/{waiting-on-people,hand-off}/` and by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |
