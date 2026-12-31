@@ -38,7 +38,6 @@
 
 /* A press does nothing while the text is being checked, so the button must not answer one. */
 .pending {
-  color: transparent;
   pointer-events: none;
 }
 

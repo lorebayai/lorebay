@@ -740,7 +740,8 @@ export function InboxClient({
     ClosedQuestion & { id: string }
   >();
   const answeredHere = useRef(new Set<string>());
-  const refusedRows = useRef(new Set<string>());
+  // One batch sends every decision through the render it was pressed in, so state can't tell.
+  const settledProposalIds = useRef(new Set<string>());
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: ClientText;
@@ -984,12 +985,6 @@ export function InboxClient({
   }
   const pinClosedCard = useEffectEvent(pinClosed);
 
-  // A page reread updates the readable spaces; only once, or a deleted record rereads without end.
-  const rereadRefused = useEffectEvent((id: string) => {
-    if (refusedRows.current.has(id)) return;
-    refusedRows.current.add(id);
-    refreshPage();
-  });
   // A closed request's record can't be read, so it closes and the list says why.
   const closeRequest = useEffectEvent((id: string) => {
     evictRecord(id);
@@ -1115,7 +1110,6 @@ export function InboxClient({
               return;
             }
           }
-          if (missing && "row" in selected) rereadRefused(selected.row.id);
           setFocusError({
             source: selected,
             detail: {
@@ -1895,14 +1889,6 @@ export function InboxClient({
               intent.operation === "dismiss_knowledge"))
         )
           void refresh(latest.current.filters);
-        // Only a page reread updates the readable spaces, which decide whether a draft keeps its title.
-        if (
-          intent.kind === "decision" &&
-          (response.code === "access.denied" ||
-            response.code === "access.forbidden" ||
-            response.code.startsWith("not_found."))
-        )
-          refreshPage();
         return false;
       }
       acceptedWrites.current.delete(accepted);
@@ -2412,10 +2398,13 @@ export function InboxClient({
                 )
               : undefined;
           if (proposal && review?.kind === "knowledge") {
+            settledProposalIds.current.add(proposal.id);
             // The rest of a batch can still close under the reader, who must see it happen.
             if (
               review.proposals.some(
-                (other) => other.id !== proposal.id && other.state === "open",
+                (other) =>
+                  other.state === "open" &&
+                  !settledProposalIds.current.has(other.id),
               )
             )
               answeredHere.current.delete(subject.id);
@@ -3408,6 +3397,7 @@ export function InboxClient({
       receipt={shownReceipt}
       closed={closedCard}
       canReadSpace={canReadSpace}
+      onDraftLeft={refreshPage}
       onCloseClosed={(id) => {
         setClosedCard((before) => (before?.id === id ? undefined : before));
         select((before) => (before?.position.id === id ? undefined : before));

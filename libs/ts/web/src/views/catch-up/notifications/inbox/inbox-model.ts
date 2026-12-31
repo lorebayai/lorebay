@@ -180,6 +180,8 @@ interface InboxContentProps {
   /** Requests where a reply was lost: their written words may be recorded. */
   lostReplies?: ReadonlySet<string>;
   canReadSpace?: (space: { id: string }) => boolean;
+  /** Rereads the page, so `canReadSpace` answers from the reader's current spaces. */
+  onDraftLeft?: () => void;
   alsoDecide?: readonly Request[];
   chatHints?: Readonly<Record<string, string | undefined>>;
   management?: Readonly<

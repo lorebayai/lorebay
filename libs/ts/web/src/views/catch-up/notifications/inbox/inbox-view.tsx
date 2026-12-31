@@ -1764,6 +1764,18 @@ function InboxContent(projection: InboxViewProps) {
       allRows.flatMap(({ request }) => (request ? [request] : [])),
     ),
   ]);
+  const unlisted = Object.values(written).flatMap(
+    ({ requestId, spaceId, text }) =>
+      spaceId && text.trim() && !openIds.has(requestId) ? [requestId] : [],
+  );
+  // A reader who lost the space may see no live update; a reread leaves this key as it is.
+  const draftsLeft = unlisted.length
+    ? JSON.stringify([view.tab, view.filters, unlisted])
+    : "";
+  const rereadForDrafts = useEffectEvent(() => view.onDraftLeft?.());
+  useEffect(() => {
+    if (draftsLeft) rereadForDrafts();
+  }, [draftsLeft]);
   // An activity's record shows no words, so only the request's own record takes them off this list.
   const paneRequestId = paneRecordId && paneRequest?.id;
   const leftList = Object.entries(written).flatMap(
