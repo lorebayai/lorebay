@@ -134,6 +134,11 @@ const environment = z.object({
     MAX_LIST_PAGE,
     defaultWebSettings.lists.spacesAtOnce,
   ),
+  WEB__LISTS__PREVIEW_READS_AT_ONCE: wholeNumber(
+    1,
+    MAX_LIST_PAGE,
+    defaultWebSettings.lists.previewReadsAtOnce,
+  ),
   WEB__LISTS__SEARCH_AFTER: wholeNumber(
     1,
     MAX_LIST_PAGE,
@@ -169,6 +174,11 @@ const environment = z.object({
     1_000,
     300_000,
     defaultWebSettings.live.sessionCheckMs,
+  ),
+  WEB__LIVE__PREVIEW_RENEW: duration(
+    1_000,
+    300_000,
+    defaultWebSettings.live.previewRenewMs,
   ),
   WEB__LIVE__CLOCK: duration(1_000, 3_600_000, defaultWebSettings.live.clockMs),
   WEB__FORMS__SEARCH_DELAY: duration(
@@ -350,6 +360,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       largeRows: values.WEB__LISTS__LARGE_ROWS,
       auditRows: values.WEB__LISTS__AUDIT_ROWS,
       spacesAtOnce: values.WEB__LISTS__SPACES_AT_ONCE,
+      previewReadsAtOnce: values.WEB__LISTS__PREVIEW_READS_AT_ONCE,
       searchAfter: values.WEB__LISTS__SEARCH_AFTER,
       recentVisits: values.WEB__LISTS__RECENT_VISITS,
     }),
@@ -359,6 +370,7 @@ function buildConfig(values: z.output<typeof environment>): Config {
       hintGapMs: values.WEB__LIVE__HINT_GAP,
       recheckMs: values.WEB__LIVE__RECHECK,
       sessionCheckMs: values.WEB__LIVE__SESSION_CHECK,
+      previewRenewMs: values.WEB__LIVE__PREVIEW_RENEW,
       clockMs: values.WEB__LIVE__CLOCK,
     }),
     forms: Object.freeze({

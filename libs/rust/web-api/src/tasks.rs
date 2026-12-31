@@ -1502,6 +1502,8 @@ pub(crate) struct AgentFileResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    version_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     state: Option<ApiFileVersionState>,
@@ -2841,6 +2843,7 @@ impl TryFrom<AgentFile> for AgentFileResponse {
             .size(file.size)
             .scanned(file.scanned)
             .version(file.version)
+            .version_id(file.version_id)
             .hash(file.hash)
             .state(file.state.map(Into::into))
             .link(file.link.map(TryInto::try_into).transpose()?)

@@ -733,8 +733,7 @@ sixths of `capacity.request_timeout` when that is shorter. The web process does
 not read the server's request timeout, so the range of
 `WEB__API__UPLOAD_REPORT_TIMEOUT` fits its `30s` default.
 
-List sizes and `WEB__LISTS__SPACES_AT_ONCE` are capped at `100`, the smallest
-largest page a server allows.
+List sizes and parallel preview and space reads are capped at `100`.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
@@ -746,6 +745,7 @@ largest page a server allows.
 | `WEB__LISTS__LARGE_ROWS` | `50` | `1` to `100` | Files or search groups per page in Files, rows per page in Inbox (Waiting on you, New for you and All) and displayed rows per page in Audit log. The Feed unseen view caps at `50` even if set higher. |
 | `WEB__LISTS__AUDIT_ROWS` | `100` | `1` to `100` | Audit events read per API call. |
 | `WEB__LISTS__SPACES_AT_ONCE` | `8` | `1` to `100` | Spaces read at once when loading Feed actor filter menus. |
+| `WEB__LISTS__PREVIEW_READS_AT_ONCE` | `8` | `1` to `100` | Preview state reads at once for file tiles that cannot use a rendition grant. |
 | `WEB__LISTS__SEARCH_AFTER` | `20` | `1` to `100` | Row count above which a list shows search and filters alongside Display. |
 | `WEB__LISTS__RECENT_VISITS` | `5` | `1` to `100` | Recently opened records remembered per person and namespace in Search. |
 | `WEB__LIVE__RECONNECT_FIRST` | `1s` | `100ms` to `1h` | First retry delay after a dropped live stream or page read. |
@@ -753,6 +753,7 @@ largest page a server allows.
 | `WEB__LIVE__HINT_GAP` | `1s` | `1s` to `1m` | Minimum gap between refreshes per hint kind. Time-sensitive kinds (`inbox`, `display`, `feed`, `access`, `members`, `scope_lost`, `resync`, `open`) cap at `1s`. |
 | `WEB__LIVE__RECHECK` | `10s` | `1s` to `5m` | Deadline for rechecking access on a live outline. |
 | `WEB__LIVE__SESSION_CHECK` | `30s` | `1s` to `5m` | How often an open web page checks whether its sign-in still works. |
+| `WEB__LIVE__PREVIEW_RENEW` | `30s` | `1s` to `5m` | How often an active file viewer renews its preview grants. |
 | `WEB__LIVE__CLOCK` | `60s` | `1s` to `1h` | Interval between clock ticks on the live task view. |
 | `WEB__FORMS__SEARCH_DELAY` | `180ms` | `1ms` to `10s` | Delay before committing a search query on My agents, the Knowledge page, and the Files page. |
 | `WEB__FORMS__TOAST` | `10s` | `1s` to `10m` | Duration for the planned 10-second toast messages, including Undo toasts and ordinary long messages. Separate inline decision windows and default 5-second toasts stay unchanged. |
