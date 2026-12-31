@@ -22,7 +22,7 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Textarea } from "@lorebay/ui/textarea";
-import { useScalarLimit } from "@lorebay/ui/format";
+import { useScalarLimit } from "@lorebay/ui/input";
 import { ChevronDown } from "lucide-react";
 import { useId, useRef, useState, type RefObject } from "react";
 import { Who } from "./frame";

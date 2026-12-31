@@ -2,7 +2,7 @@
 
 import type { Translate } from "@lorebay/ui/messages";
 import { useTranslations } from "#translator";
-import { useFormats, useScalarLimit } from "@lorebay/ui/format";
+import { useFormats } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
 import {
   Dialog,
@@ -23,7 +23,7 @@ import {
 } from "@lorebay/ui/read-first";
 import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
-import { Input } from "@lorebay/ui/input";
+import { Input, useScalarLimit } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";

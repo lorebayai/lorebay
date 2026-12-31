@@ -23,4 +23,3 @@ export {
   preserveEdgesWithinLimit,
   scalarLength,
 } from "./text-length";
-export { useScalarLimit } from "./use-scalar-limit";

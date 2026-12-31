@@ -19,10 +19,9 @@ import {
   FieldError,
   FieldLabel,
 } from "@lorebay/ui/field";
-import { useScalarLimit } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
-import { Input } from "@lorebay/ui/input";
+import { Input, useScalarLimit } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import {

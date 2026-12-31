@@ -1,7 +1,5 @@
-"use client";
-
 import { useRef, type CompositionEvent } from "react";
-import { preserveEdgesWithinLimit } from "./text-length";
+import { preserveEdgesWithinLimit } from "../../format/text-length";
 
 /** Applies a scalar-value limit to a controlled field after IME composition. */
 export function useScalarLimit(

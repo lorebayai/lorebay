@@ -39,7 +39,8 @@ import {
   type ReactNode,
 } from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
-import { useFormats, useScalarLimit } from "@lorebay/ui/format";
+import { useFormats } from "@lorebay/ui/format";
+import { useScalarLimit } from "@lorebay/ui/input";
 import { Mark, Name, StepsLine, Who } from "./frame";
 import { isReleased } from "../../../../capabilities";
 import {

@@ -4,7 +4,7 @@ import { Textarea } from "@ui-sdk/react/textarea";
 import { Toggle } from "@ui-sdk/react/toggle";
 import { useId, useRef } from "react";
 import { useTranslations } from "#translator";
-import { useScalarLimit } from "../../format/use-scalar-limit";
+import { useScalarLimit } from "../../primitives/input/use-scalar-limit";
 import { cx } from "../../styles/cx";
 import styles from "./reason-field.module.css";
 
