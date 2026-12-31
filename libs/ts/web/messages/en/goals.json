@@ -65,6 +65,8 @@
     "seeProof": "See the proof",
     "earlierFindings": "Earlier findings",
     "checkThis": "Check this",
+    "checkAction": "Check",
+    "waitingOnYou": "Waiting on you",
     "passedCount": "{count, plural, other {# passed}}",
     "notCheckedYet": "Not checked yet",
     "notCheckedYetDetail": "Not checked yet.",

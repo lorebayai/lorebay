@@ -1,3 +1,64 @@
+.rows[data-inline] {
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+  overflow: clip;
+}
+.item[data-inline] + .item[data-inline] {
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+.row[data-inline] {
+  min-block-size: 52px;
+  padding-inline: var(--space-md);
+}
+.inlineRow {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  padding-inline-end: var(--space-md);
+  gap: var(--space-xs);
+}
+.inlineRow .row[data-inline] {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  padding-inline-end: 0;
+}
+.inlineCheckBtn {
+  flex: none;
+}
+.inlineDisclosureBtn {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--space-control-sm);
+  block-size: var(--space-control-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-on-surface-subtle);
+  cursor: pointer;
+}
+.inlineDisclosureBtn[aria-expanded="true"] .disclosure {
+  rotate: 180deg;
+}
+.inlineDisclosureBtn:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+@media (hover: hover) and (pointer: fine) {
+  .inlineDisclosureBtn:hover {
+    background: var(--color-surface-hover);
+  }
+}
+.meta[data-failed] {
+  color: var(--color-danger);
+  font-weight: 500;
+}
+.item[data-inline] .evidence {
+  padding: 0 var(--space-md) var(--space-md)
+    calc(var(--space-md) + 24px + var(--space-sm));
+}
 .rows,
 .history,
 .timeline,
@@ -144,7 +205,7 @@ button.row:hover {
 .timeline h2,
 .byline {
   margin: 0;
-  font: var(--type-label-lg);
+  font: var(--type-label-md);
 }
 .timeline time,
 .timeline p,
