@@ -95,7 +95,9 @@ export function useGoalDecision(
     wording_version,
   }));
   const lockId = activeRequestId ?? `goal:${goal.id}`;
-  const outcomeId = activeRequestId ? undefined : `${lockId}:${goal.revision}`;
+  const outcomeId = activeRequestId
+    ? undefined
+    : `${lockId}:${String(goal.revision)}`;
   const decisionStatus = decisions.outcome(outcomeId ?? lockId);
   const locked = decisions.locked(lockId);
   const canWrite =

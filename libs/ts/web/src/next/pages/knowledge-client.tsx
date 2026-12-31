@@ -279,7 +279,8 @@ type NotMeTarget =
   { kind: "version"; version: number } | { kind: "mark"; mark: string };
 
 function entryTakeBackOutcomeId(entryId: string, target: NotMeTarget) {
-  const targetId = target.kind === "mark" ? target.mark : target.version;
+  const targetId =
+    target.kind === "mark" ? target.mark : String(target.version);
   return `${entryTakeBackDecisionId(entryId)}:${target.kind}:${targetId}`;
 }
 

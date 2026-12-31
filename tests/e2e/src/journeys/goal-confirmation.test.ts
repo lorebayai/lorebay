@@ -265,6 +265,7 @@ test("web/spaces/goals: Confirmation stays in place while checking a lost reply"
   );
   const notYet = tab.getByRole("button", { name: "Not yet", exact: true });
   const confirm = tab.getByRole("button", { name: "Confirm", exact: true });
+  const decisionButtons = notYet.locator("..");
   const reason = "The final accessibility check is tomorrow.";
   const release = Promise.withResolvers<undefined>();
   let key: string | undefined;
@@ -289,9 +290,7 @@ test("web/spaces/goals: Confirmation stays in place while checking a lost reply"
     ).toBeVisible();
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(
-      tab
-        .locator("[data-outcome]")
-        .getByText(/Checking whether your decision reached/u),
+      decisionButtons.getByText(/Checking whether your decision reached/u),
     ).toBeVisible();
     await expect(tab.locator("[data-waiting-title]")).toBeVisible();
     await expect(notYet).toBeDisabled();
@@ -300,9 +299,7 @@ test("web/spaces/goals: Confirmation stays in place while checking a lost reply"
     release.resolve(undefined);
   }
   await expect(
-    tab
-      .locator("[data-outcome]")
-      .getByText("Your decision didn’t arrive. Choose again."),
+    decisionButtons.getByText("Your decision didn’t arrive. Choose again."),
   ).toBeVisible();
   await expect(notYet).toBeEnabled();
   await expect(confirm).toBeEnabled();

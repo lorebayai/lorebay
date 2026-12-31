@@ -367,7 +367,7 @@ export function useTaskReview(
             idempotencyKey: key,
             ...payload,
           }),
-        `${verdictId}:${submittedVersion}`,
+        `${verdictId}:${String(submittedVersion)}`,
       );
       if (activeTask.current !== callTask) {
         return { ok: false, error: verdictUnavailable };
@@ -472,7 +472,7 @@ export function useTaskReview(
     },
     onVerdict,
     pendingVerdict: verdictPending || decisions.locked(verdictId),
-    verdictStatus: decisions.outcome(`${verdictId}:${viewedVersion}`),
+    verdictStatus: decisions.outcome(`${verdictId}:${String(viewedVersion)}`),
     decidedNow: decidedVersion === viewedVersion,
     clearDecidedNow: () => {
       setDecidedVersion(undefined);
