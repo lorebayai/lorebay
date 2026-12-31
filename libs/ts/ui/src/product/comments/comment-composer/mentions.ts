@@ -166,20 +166,24 @@ export function selectedMentions(
 ) {
   const aliases = new Map<string, { spelling: string; id: string } | null>();
   const usernames = new Map<string, string>();
+  const serverUsernames = new Map<string, { exact: string; id: string }[]>();
   for (const member of members) {
     const spelling = firstName(member.name);
     const label = normalizedLabel(spelling);
     aliases.set(label, aliases.has(label) ? null : { spelling, id: member.id });
     if (member.username) {
-      usernames.set(
-        normalizedLabel(member.username.replace(/^@/u, "")),
-        member.id,
-      );
+      const raw = member.username.replace(/^@/u, "");
+      usernames.set(normalizedLabel(raw), member.id);
+      const key = raw.toLowerCase();
+      const group = serverUsernames.get(key) ?? [];
+      group.push({ exact: raw, id: member.id });
+      serverUsernames.set(key, group);
     }
   }
 
   const endsInWord = /[\p{L}\p{M}\p{N}_@]$/u;
   const extendsAlias = /^(?:[\p{L}\p{M}\p{N}_'’-]|\.[\p{L}\p{M}\p{N}_])/u;
+  const serverWordTail = /^(?:[\p{L}\p{M}\p{N}_-]|\.[\p{L}\p{M}\p{N}_])/u;
   const resolved = mentions.flatMap(({ id, start, end }) => {
     const preserved = Boolean(id && preservedIds?.has(id));
     return id &&
@@ -212,6 +216,34 @@ export function selectedMentions(
       usernames.get(label) ??
       (alias?.spelling === spelling ? alias.id : undefined);
     if (id && choices.has(id)) resolved.push({ id, start, end });
+  }
+
+  // An edited mention still tells a member when its text now matches a username the server resolves.
+  const invalidated = mentions.filter((mention) => mention.id === null);
+  if (invalidated.length) {
+    for (const match of text.matchAll(
+      /(?<![\p{L}\p{M}\p{N}_@])@([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)/gu,
+    )) {
+      const start = match.index;
+      const end = start + match[0].length;
+      if (
+        !invalidated.some(
+          (mention) => start >= mention.start && start < mention.end,
+        ) ||
+        resolved.some(
+          (mention) => start >= mention.start && start < mention.end,
+        ) ||
+        serverWordTail.test(text.slice(end))
+      )
+        continue;
+      const spelling = match[1] ?? "";
+      const group = serverUsernames.get(spelling.toLowerCase());
+      const id =
+        group?.length === 1
+          ? group[0]?.id
+          : group?.find(({ exact }) => exact === spelling)?.id;
+      if (id && choices.has(id)) resolved.push({ id, start, end });
+    }
   }
   return resolved;
 }

@@ -386,7 +386,10 @@ export function CommentsPanel({
         side={phone ? "bottom" : "end"}
         open={open}
         modal={phone}
-        onOpenChangeComplete={onOpenChangeComplete}
+        onOpenChangeComplete={(nextOpen) => {
+          if (!nextOpen) record.onDismissManualCopy?.();
+          onOpenChangeComplete?.(nextOpen);
+        }}
         onOpenChange={(next) => {
           if (!next) dismissAndClose?.();
         }}
