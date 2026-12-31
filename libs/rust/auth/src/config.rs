@@ -249,7 +249,7 @@ impl Default for Settings {
             browser_idle: Duration::from_secs(400 * 86_400),
             cli_idle: Duration::from_secs(90 * 86_400),
             access_token_lifetime: Duration::from_secs(900),
-            fresh_sign_in_for: Duration::ZERO,
+            fresh_sign_in_for: Duration::from_secs(3600),
             cli_code_sign_in_within: Duration::from_secs(12 * 3600),
             refresh_reuse: Duration::from_secs(10),
             authorization_code: Duration::from_secs(300),

@@ -110,6 +110,41 @@ impl<C: ConnectionTrait> SessionRepository<'_, C> {
         Ok(())
     }
 
+    pub async fn record_password_proof(
+        &self,
+        id: Uuid,
+        proved_at: DateTimeWithTimeZone,
+    ) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(Column::ProvedAt, Expr::value(proved_at))
+            .col_expr(Column::ProvedMethod, Expr::value("password"))
+            .filter(Column::Id.eq(id))
+            .filter(Column::EndedAt.is_null())
+            .filter(
+                Column::ProvedAt
+                    .is_null()
+                    .or(Column::ProvedAt.lt(proved_at)),
+            )
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn clear_proof(&self, account_id: Uuid, id: Uuid) -> Result<(), DbErr> {
+        Entity::update_many()
+            .col_expr(
+                Column::ProvedAt,
+                Expr::value(Option::<DateTimeWithTimeZone>::None),
+            )
+            .col_expr(Column::ProvedMethod, Expr::value(Option::<String>::None))
+            .filter(Column::Id.eq(id))
+            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::EndedAt.is_null())
+            .exec(self.connection)
+            .await?;
+        Ok(())
+    }
+
     pub async fn clear_request_link(
         &self,
         id: Uuid,

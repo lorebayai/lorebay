@@ -463,13 +463,21 @@ async fn insert_session(
         },
     )
     .await?;
-    let qualifying = sign_in.qualifying.as_ref().and_then(|(method, at)| {
-        if fresh_challenge.is_some() {
-            Some((method, (*at).min(now)))
-        } else {
-            (*at <= sign_in.now).then_some((method, *at))
-        }
-    });
+    let proof = sign_in
+        .qualifying
+        .as_ref()
+        .map(|(method, at)| (method, *at));
+    let reusable = proof.filter(|(_, at)| *at <= sign_in.now);
+    let qualifying = if fresh_challenge.is_some() {
+        proof.map(|(method, at)| (method, at.min(now)))
+    } else {
+        reusable
+    };
+    let last_used_at = stored_time(
+        state
+            .settings
+            .browser_use_at(sign_in.now.timestamp_millis()),
+    )?;
     SessionRepository::builder()
         .connection(transaction)
         .build()
@@ -480,17 +488,15 @@ async fn insert_session(
             device_hash: Set(device.0.clone()),
             new_device: Set(device.1),
             signed_in_at: Set(sign_in.signed_in_at),
-            last_used_at: Set(stored_time(
-                state
-                    .settings
-                    .browser_use_at(sign_in.now.timestamp_millis()),
-            )?),
+            last_used_at: Set(last_used_at),
             ended_at: Set(None),
             end_reason: Set(None),
             second_step_passed_at: Set(None),
             outside_session: Set(Some(sign_in.session_key.clone())),
             qualifying_signed_in_at: Set(qualifying.map(|(_, at)| at.fixed_offset())),
             qualifying_method: Set(qualifying.map(|(method, _)| method.clone())),
+            proved_at: Set(reusable.map(|(_, at)| at.fixed_offset())),
+            proved_method: Set(reusable.map(|(method, _)| method.clone())),
             fresh_challenge_hash: Set(fresh_challenge.as_deref().map(sha256_hex)),
             fresh_challenge: Set(fresh_challenge),
             refresh_token_hash: Set(None),

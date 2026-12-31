@@ -8,6 +8,7 @@ use lorebay_http::{
 };
 use lorebay_messages::Catalogs;
 use lorebay_types::{Clock, HashKey, Secret};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
 use serde_json::Value;
 use typed_builder::TypedBuilder;
@@ -232,7 +233,7 @@ impl FreshCaller {
                 Freshness::stale(Some(Secret::from(challenge.to_owned())))
             });
         }
-        Ok(if within_window(&row, now, window) {
+        Ok(if within_window(row.proved_at, now, window) {
             Freshness::Fresh
         } else {
             Freshness::stale(None)
@@ -256,13 +257,36 @@ impl FreshCaller {
             Some(row)
                 if session_is_live(&row, now.timestamp_millis(), parts.limits.browser_idle)? =>
             {
-                Ok(within_window(&row, now, parts.cli_code_window))
+                Ok(within_window(
+                    row.qualifying_signed_in_at,
+                    now,
+                    parts.cli_code_window,
+                ))
             }
             _ => Ok(false),
         }
     }
 
-    async fn browser_session(
+    pub(crate) async fn browser_session_is_fresh(
+        &self,
+        parts: FreshParts<'_>,
+        connection: &impl ConnectionTrait,
+        lock: bool,
+    ) -> anyhow::Result<bool> {
+        if parts.window.is_zero() {
+            return Ok(false);
+        }
+        let Some(row) = self.browser_session(connection, lock).await? else {
+            return Ok(false);
+        };
+        let now = DateTime::<Utc>::from(parts.clock.now());
+        Ok(
+            session_is_live(&row, now.timestamp_millis(), parts.limits.browser_idle)?
+                && within_window(row.proved_at, now, parts.window),
+        )
+    }
+
+    pub(crate) async fn browser_session(
         &self,
         connection: &impl ConnectionTrait,
         lock: bool,
@@ -336,7 +360,7 @@ pub(crate) async fn freshness(
         return Ok(Freshness::stale(None));
     }
     if !parts.window.is_zero() {
-        return Ok(if within_window(&row, now, parts.window) {
+        return Ok(if within_window(row.proved_at, now, parts.window) {
             Freshness::Fresh
         } else {
             Freshness::stale(None)
@@ -386,9 +410,8 @@ fn action_freshness(
     })
 }
 
-fn within_window(row: &session::Model, now: DateTime<Utc>, window: Duration) -> bool {
-    row.qualifying_signed_in_at
-        .is_some_and(|at| (now - at.to_utc()).to_std().is_ok_and(|age| age <= window))
+fn within_window(at: Option<DateTimeWithTimeZone>, now: DateTime<Utc>, window: Duration) -> bool {
+    at.is_some_and(|at| (now - at.to_utc()).to_std().is_ok_and(|age| age <= window))
 }
 
 /// Binds only while the caller holds the account lock during session creation.

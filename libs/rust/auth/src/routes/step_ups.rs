@@ -88,7 +88,7 @@ struct StepUpResponse {
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required, with a challenge bound to this one decision whatever sign_in.fresh_for allows elsewhere; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.browser_only; session.fresh_sign_in_required when browser proof is missing or expired, with a one-decision challenge at sign_in.fresh_for = 0s; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 409, description = "knowledge.proposal_changed; goal.version_changed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
@@ -105,13 +105,14 @@ struct StepUpResponse {
 /// Records a step-up for a Knowledge or goal change, or a goal confirmation.
 /// Goal changes take `request`, `version` and an optional `edit_hash`; Knowledge takes `proposal` and `hash`.
 ///
+/// A live browser's proof can cover decisions within `sign_in.fresh_for`. At `0s`, each decision requires its own proof.
 /// Accounts without a password must send an `Idempotency-Key` on the first call, or receive
 /// `422 validation.failed` before any challenge. On `403 session.fresh_sign_in_required`,
 /// request forced reauthentication where supported. `fresh_provider_round_trip` records the
 /// Host's acceptance of a round trip that can reuse an open issuer session. Binding still
 /// requires a qualifying sign-in time after the refusal.
-/// Register a new session with `fresh_challenge` on `POST /v1/me/sessions` (reusing a registered
-/// session returns it before binding).
+/// When the refusal includes a challenge, register a new session with `fresh_challenge` on
+/// `POST /v1/me/sessions` (reusing a registered session returns it before binding).
 /// List qualifying first-factor methods in `fresh_methods` (default empty).
 /// For string-only `amr`, list all methods and enable `fresh_auth_time` (default off).
 /// Enable `fresh_without_auth_time` (default off) to bind using a qualifying timed `amr` entry alone.

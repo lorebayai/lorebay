@@ -8,7 +8,7 @@ use lorebay_http::{
     Claim, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
     RouteCall, claim_write,
 };
-use sea_orm::{DatabaseTransaction, Set};
+use sea_orm::{DatabaseTransaction, DbErr, Set};
 use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use uuid::{Builder, Uuid};
@@ -226,11 +226,7 @@ impl AccountInbound {
             .ended_at(now.fixed_offset())
             .reason(end_reason)
             .build();
-        let ended = SessionRepository::builder()
-            .connection(transaction)
-            .build()
-            .end_others(&end)
-            .await?;
+        let ended = end_browser_sessions(transaction, &end, &input.reason).await?;
         let since = session_idle_cutoff(now.timestamp_millis(), self.state.settings.browser_idle)?;
         let live_sessions = ended
             .iter()
@@ -301,6 +297,25 @@ impl AccountInbound {
 
         Ok(account)
     }
+}
+
+async fn end_browser_sessions(
+    transaction: &DatabaseTransaction,
+    end: &EndOthers<'_>,
+    reason: &SessionsEnd,
+) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, DbErr> {
+    let repository = SessionRepository::builder().connection(transaction).build();
+    if let Some(kept) = end.except
+        && matches!(
+            reason,
+            SessionsEnd::PasswordChanged | SessionsEnd::PasswordRecovered
+        )
+    {
+        // Credential cleanup takes the same session locks in ID order.
+        repository.lock_open_for_account(end.account).await?;
+        repository.clear_proof(end.account, kept).await?;
+    }
+    repository.end_others(end).await
 }
 
 impl From<SessionError> for InboundError {
