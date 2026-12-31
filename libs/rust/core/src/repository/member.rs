@@ -154,6 +154,16 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
             .await
     }
 
+    pub async fn for_space(&self, tenant: Uuid, space: Uuid) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::SpaceId.eq(space))
+            .order_by_asc(Column::CreatedAt)
+            .order_by_asc(Column::AccountId)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn active_in_spaces(
         &self,
         tenant: &str,

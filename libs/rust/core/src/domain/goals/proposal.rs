@@ -4,6 +4,7 @@ use crate::messages;
 use sea_orm::{DatabaseTransaction, IntoActiveModel};
 use serde_json::json;
 use std::collections::HashMap;
+use std::slice::from_ref;
 use uuid::Uuid;
 
 use super::confirmation;
@@ -218,6 +219,39 @@ pub(super) async fn views_for_requests(
         .chain(goals.iter().map(|g| g.owner_person_id.to_string()))
         .collect();
     let names = people_with_former(tx, &caller.tenant_id, &people).await?;
+    assemble_proposal_views(goals, requests, &agents, &names, (state.read_time(), caller))
+}
+
+pub(super) fn views_from_cache(
+    cache: &super::cache::GoalCache,
+    caller: &Caller,
+    goal: &space_goal::Model,
+    requests: &[space_person_request::Model],
+) -> Result<HashMap<Uuid, super::GoalProposed>, GoalError> {
+    if goal.state != "proposed" {
+        return Ok(HashMap::new());
+    }
+    let agent_ids: Vec<_> = requests
+        .iter()
+        .filter_map(|r| r.requester_agent_id)
+        .collect();
+    let agents = cache.named_agents_in_memory(None, &agent_ids)?;
+    assemble_proposal_views(
+        from_ref(goal),
+        requests,
+        &agents,
+        &cache.people,
+        (cache.read_time, caller),
+    )
+}
+
+fn assemble_proposal_views(
+    goals: &[space_goal::Model],
+    requests: &[space_person_request::Model],
+    agents: &HashMap<Uuid, super::GoalAgent>,
+    names: &Names,
+    (now, caller): (chrono::DateTime<chrono::Utc>, &Caller),
+) -> Result<HashMap<Uuid, super::GoalProposed>, GoalError> {
     let mut views = HashMap::new();
     for request in requests.iter().rev().filter(|r| r.kind == "goal_proposal") {
         let Some(goal) = goals
@@ -233,7 +267,7 @@ pub(super) async fn views_for_requests(
         else {
             continue;
         };
-        let proposed = proposal_view(goal, request, agent, &names, (state.read_time(), caller))?;
+        let proposed = proposal_view(goal, request, agent, names, (now, caller))?;
         views.insert(goal.id, proposed);
     }
     Ok(views)

@@ -1,5 +1,5 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use sea_orm::{DatabaseTransaction, DbErr};
@@ -131,6 +131,55 @@ impl Board {
         })
     }
 
+    pub(super) async fn load_with_cache(
+        (tx, state, caller): (&DatabaseTransaction, &LibraryState, Option<&Caller>),
+        (row, space_name): (&space_goal::Model, &str),
+        (checks, version, mut deciders): (&[space_goal_term_check::Model], i64, Vec<Uuid>),
+        named: &[space_goal_finding::Model],
+        cache: &super::cache::GoalCache,
+    ) -> Result<Self, GoalError> {
+        let bound = cache.finding_bound_at(state.read_time());
+        let shown_limit = state.settings().core.check_findings_shown.get() as usize;
+        let (latest, recent, setters) = cached_findings(cache, version, bound, shown_limit);
+        let shown = || recent.iter().chain(setters.values()).chain(named);
+        let versions: HashSet<_> = shown().map(|f| f.wording_version).collect();
+        let worded: Vec<_> = cache
+            .term_checks
+            .iter()
+            .filter(|c| versions.contains(&c.version))
+            .cloned()
+            .collect();
+        let reopened = cache.reopened_versions(checks);
+        let agent_ids: Vec<_> = shown()
+            .flat_map(|f| f.agent_id.into_iter().chain(f.evidence_agent_id))
+            .collect();
+        let agents = cache.named_agents_in_memory(caller, &unique_uuids(&agent_ids))?;
+        for check in checks.iter().chain(&worded) {
+            deciders.extend(check.decider_person_id);
+        }
+        let absent = cache.absent_deciders(&deciders);
+        let file_ids: Vec<_> = shown().filter_map(|f| f.evidence_file_id).collect();
+        let evidence_files = if file_ids.is_empty() {
+            HashMap::new()
+        } else {
+            load_evidence_files(tx, state, &row.tenant_id.to_string(), &file_ids).await?
+        };
+        Ok(Self {
+            latest,
+            recent,
+            setters,
+            worded,
+            agents,
+            reopened,
+            absent,
+            evidence_files,
+            owner: row.owner_person_id,
+            space: space_name.to_owned(),
+            today: state.read_time().date_naive(),
+            as_of: None,
+        })
+    }
+
     pub(super) fn at(
         &self,
         rows: &[space_goal_finding::Model],
@@ -194,8 +243,15 @@ impl Board {
             return Ok(());
         }
         let names = agent_names_for(tx, tenant, &[space], reader_person).await?;
+        self.qualify_agents_with(&names)
+    }
+
+    pub(super) fn qualify_agents_with(
+        &mut self,
+        names: &HashMap<Uuid, String>,
+    ) -> Result<(), GoalError> {
         for (&id, agent) in &mut self.agents {
-            agent.name = agent_name(&names, id)?;
+            agent.name = agent_name(names, id)?;
         }
         Ok(())
     }
@@ -836,4 +892,55 @@ async fn reopened_versions(
         .filter(|terms| terms.reopened_from_achieved)
         .map(|terms| terms.version)
         .collect())
+}
+
+fn cached_findings(
+    cache: &super::cache::GoalCache,
+    version: i64,
+    bound: Option<(DateTime<FixedOffset>, DateTime<FixedOffset>)>,
+    shown_limit: usize,
+) -> (
+    Vec<space_goal_finding::Model>,
+    Vec<space_goal_finding::Model>,
+    HashMap<Uuid, space_goal_finding::Model>,
+) {
+    let mut latest_map = HashMap::<(Uuid, i64), &space_goal_finding::Model>::new();
+    for finding in &cache.findings {
+        if bound.is_none_or(|(from, through)| (from..=through).contains(&finding.created_at)) {
+            let slot = latest_map
+                .entry((finding.check_id, finding.wording_version))
+                .or_insert(finding);
+            if finding.number > slot.number {
+                *slot = finding;
+            }
+        }
+    }
+    let latest: Vec<_> = latest_map.into_values().cloned().collect();
+    let mut recent: Vec<_> = cache
+        .findings
+        .iter()
+        .filter(|f| {
+            f.wording_version <= version
+                && !cache.findings.iter().any(|next| {
+                    next.check_id == f.check_id && next.number == f.number + 1 && next.failures > 1
+                })
+        })
+        .cloned()
+        .collect();
+    recent.sort_by_key(|r| Reverse(r.number));
+    let mut per_check = HashMap::<Uuid, usize>::new();
+    recent.retain(|r| {
+        let count = per_check.entry(r.check_id).or_insert(0);
+        *count += 1;
+        *count <= shown_limit
+    });
+    recent.retain(|r| bound.is_none_or(|(from, through)| (from..=through).contains(&r.created_at)));
+    let setter_ids: HashSet<_> = latest.iter().filter_map(|f| f.state_finding_id).collect();
+    let setters: HashMap<_, _> = cache
+        .findings
+        .iter()
+        .filter(|f| setter_ids.contains(&f.id))
+        .map(|f| (f.id, f.clone()))
+        .collect();
+    (latest, recent, setters)
 }

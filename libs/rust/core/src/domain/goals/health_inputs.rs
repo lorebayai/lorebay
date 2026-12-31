@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::slice::from_ref;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -12,7 +13,7 @@ use crate::domain::request_reminders::question_wait_ms;
 use crate::domain::task_snapshot;
 use crate::entity::{
     space_goal, space_goal_pursuit, space_goal_spend_report, space_goal_terms,
-    space_person_request, space_task,
+    space_person_request, space_request_hold, space_task,
 };
 use crate::repository::{
     CheckStanding, GoalPlanRepository, GoalRepository, GoalSpendReportRepository,
@@ -60,6 +61,55 @@ impl RuleInputs {
         Self::load_with((tx, state), goals, now, true).await
     }
 
+    pub(super) async fn load_cached(
+        (tx, state): (&DatabaseTransaction, &LibraryState),
+        goal: &space_goal::Model,
+        cache: &super::cache::GoalCache,
+    ) -> Result<Self, DbErr> {
+        let now = cache.read_time;
+        let standing = cache.standing_clock_at(now);
+        let mut reports = latest_spend_reports(&cache.spend_reports);
+        if let Some(clock) = &standing {
+            reports.retain(|r| r.goal_id != goal.id);
+            reports.extend(super::spend::period_reports(
+                &cache.spend_reports,
+                goal.id,
+                clock.number(&clock.current),
+            ));
+        }
+        let questions: Vec<_> = cache
+            .effective_requests
+            .iter()
+            .filter(|r| r.kind == "question" && r.status == "pending")
+            .cloned()
+            .collect();
+        let goal_slice = from_ref(goal);
+        let waits = question_times((tx, state), goal_slice, &questions, (now, None)).await?;
+        let hold_due = hold_due_from(
+            cache.holds.iter().filter_map(|h| {
+                (h.state == "held")
+                    .then(|| cache.picks.get(&h.id).map(|e| (h, e.deadline())))
+                    .flatten()
+            }),
+            &cache.raw_requests,
+            &cache.tasks,
+            (now, cache.db_now),
+        );
+        let (serving, records) = goal_rule_metadata(tx, goal.tenant_id, goal_slice, None).await?;
+        let periods = standing.into_iter().map(|c| (goal.id, c)).collect();
+        Ok(Self {
+            as_of: None,
+            periods,
+            tasks: cache.tasks.clone(),
+            reports,
+            questions,
+            waits,
+            serving,
+            records,
+            hold_due,
+        })
+    }
+
     async fn load_with(
         (tx, state): (&DatabaseTransaction, &LibraryState),
         goals: &[space_goal::Model],
@@ -73,28 +123,13 @@ impl RuleInputs {
         let (tasks, reports) = spend_inputs_with((tx, state), goals, now, historical).await?;
         let (questions, waits, hold_due) =
             load_questions((tx, state), goals, &tasks, (now, historical.then_some(now))).await?;
-        let terms: Vec<_> = goals.iter().map(|g| (g.id, g.terms_version)).collect();
-        let serving = GoalPlanRepository::builder()
-            .connection(tx)
-            .build()
-            .serving_checks(
-                first.tenant_id,
-                &terms,
-                historical.then_some(now.fixed_offset()),
-            )
-            .await?;
-        let records = GoalRepository::builder()
-            .connection(tx)
-            .build()
-            .agent_records(
-                first.tenant_id,
-                &ids,
-                historical.then_some(now.fixed_offset()),
-            )
-            .await?
-            .into_iter()
-            .map(|(g, a, at)| ((g, a), at.to_utc()))
-            .collect();
+        let (serving, records) = goal_rule_metadata(
+            tx,
+            first.tenant_id,
+            goals,
+            historical.then_some(now.fixed_offset()),
+        )
+        .await?;
         Ok(Self {
             as_of: historical.then_some(now),
             periods: super::periods::standing_clocks(tx, &ids, now).await?,
@@ -488,19 +523,74 @@ async fn load_questions(
         }
     }
     let waits = question_times((tx, state), goals, &questions, (now, through)).await?;
-    let hold_due = resolved
-        .into_iter()
-        .filter_map(|p| {
-            let request = requests.iter().find(|r| r.id == p.hold.request_id)?;
+    let hold_due = hold_due_from(
+        resolved
+            .iter()
+            .map(|p| (&p.hold, p.effective.deadline())),
+        &requests,
+        tasks,
+        (state.read_time(), db_now),
+    );
+    Ok((questions, waits, hold_due))
+}
+
+fn hold_due_from<'a>(
+    holds: impl Iterator<Item = (&'a space_request_hold::Model, DateTime<Utc>)>,
+    requests: &[space_person_request::Model],
+    tasks: &[space_task::Model],
+    (read_time, db_now): (DateTime<Utc>, DateTime<Utc>),
+) -> Vec<(Uuid, DateTime<Utc>)> {
+    holds
+        .filter_map(|(hold, deadline)| {
+            let request = requests.iter().find(|r| r.id == hold.request_id)?;
             let goal = if let Some(task) = request.from_task_id {
                 tasks.iter().find(|t| t.id == task)?.goal_id
             } else {
                 request.goal_id
             };
-            Some((goal?, state.read_time() + (p.effective.deadline() - db_now)))
+            Some((goal?, read_time + (deadline - db_now)))
         })
+        .collect()
+}
+
+fn latest_spend_reports(
+    reports: &[space_goal_spend_report::Model],
+) -> Vec<space_goal_spend_report::Model> {
+    let mut latest = HashMap::<(Uuid, &str), &space_goal_spend_report::Model>::new();
+    for report in reports {
+        let key = (report.agent_id, report.unit_key.as_str());
+        let slot = latest.entry(key).or_insert(report);
+        if (report.as_of, report.created_at, report.id) > (slot.as_of, slot.created_at, slot.id) {
+            *slot = report;
+        }
+    }
+    let mut out: Vec<_> = latest.into_values().cloned().collect();
+    out.sort_by(|a, b| a.agent_id.cmp(&b.agent_id).then_with(|| a.unit.cmp(&b.unit)));
+    out
+}
+
+async fn goal_rule_metadata(
+    tx: &DatabaseTransaction,
+    tenant_id: Uuid,
+    goals: &[space_goal::Model],
+    as_of: Option<chrono::DateTime<chrono::FixedOffset>>,
+) -> Result<(Vec<(Uuid, Uuid, i64)>, HashMap<(Uuid, Uuid), DateTime<Utc>>), DbErr> {
+    let ids = unique_uuids(&goals.iter().map(|g| g.id).collect::<Vec<_>>());
+    let terms: Vec<_> = goals.iter().map(|g| (g.id, g.terms_version)).collect();
+    let serving = GoalPlanRepository::builder()
+        .connection(tx)
+        .build()
+        .serving_checks(tenant_id, &terms, as_of)
+        .await?;
+    let records = GoalRepository::builder()
+        .connection(tx)
+        .build()
+        .agent_records(tenant_id, &ids, as_of)
+        .await?
+        .into_iter()
+        .map(|(g, a, at)| ((g, a), at.to_utc()))
         .collect();
-    Ok((questions, waits, hold_due))
+    Ok((serving, records))
 }
 
 async fn question_times(

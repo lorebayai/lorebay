@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
 use std::iter::once;
-use std::slice::from_ref;
 
 use jiff::tz::TimeZone;
 use lorebay_messages::TimeStyle;
@@ -12,13 +11,12 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::super::{
-    GoalError, PursuitTarget, bearings, confirmation, health_inputs::RuleInputs, health_reads,
-    history, read, update_reads, words,
+    Goal, GoalError, GoalPlan, GoalRead, PursuitTarget, bearings, cache::GoalCache, confirmation,
+    health_reads, words,
 };
 use super::{
     GoalOutlineChapter, GoalOutlineHeader, Objects, Read, Records, from_task, records, work,
 };
-use crate::domain::agent_names::stored_agent_names;
 use crate::domain::outline_text::marked::Marked;
 use crate::domain::outline_text::render::{AgentForms, BOUNDED_TITLE_CHARS};
 use crate::domain::space_access::AuthorizedSpace;
@@ -131,27 +129,41 @@ pub async fn read_goal_outline_text(
         .run_read(caller, "get_goal_outline", target.into(), async |handle| {
             let (goal, space) = bearings::resolve(handle, caller, target).await?;
             let query = Query::parse(&input)?;
-            read_loaded(handle, state, caller, (&goal, &space), &query).await
+            let cache = GoalCache::load(
+                (handle.transaction(), state, caller),
+                &goal,
+            )
+            .await?;
+            read_loaded((handle, state, caller), &cache, (&goal, &space), &query, None).await
         })
         .await
 }
 
-pub(in crate::domain::goals) async fn for_pursuit(
+pub(in crate::domain::goals) async fn for_pursuit_cached(
     (tx, state, caller): (&DatabaseTransaction, &LibraryState, &Caller),
+    cache: &GoalCache,
     goal: &space_goal::Model,
     space: &AuthorizedSpace,
+    preloaded: (&Goal, Option<&GoalPlan>, &[String]),
 ) -> Result<GoalOutlineText, GoalError> {
     let handle = OperationHandle::Read(tx, &state.settings().catalogs);
     let query = Query::parse(&GoalOutlineTextInput::default())?;
-    read_loaded(handle, state, caller, (goal, space), &query).await
+    read_loaded(
+        (handle, state, caller),
+        cache,
+        (goal, space),
+        &query,
+        Some(preloaded),
+    )
+    .await
 }
 
 async fn read_loaded(
-    handle: OperationHandle<'_>,
-    state: &LibraryState,
-    caller: &Caller,
+    (handle, state, caller): (OperationHandle<'_>, &LibraryState, &Caller),
+    cache: &GoalCache,
     (goal, space): (&space_goal::Model, &AuthorizedSpace),
     query: &Query,
+    preloaded: Option<(&Goal, Option<&GoalPlan>, &[String])>,
 ) -> Result<GoalOutlineText, GoalError> {
     let read = Read {
         text: true,
@@ -164,32 +176,98 @@ async fn read_loaded(
         goal,
         space,
     };
-    let loaded = load(&read).await?;
+    let loaded = load(&read, cache, preloaded).await?;
     serve(&read, &loaded, query)
 }
 
-async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
+async fn load_header_subject(
+    read: &Read<'_>,
+    cache: &GoalCache,
+    preloaded: Option<(&Goal, Option<&GoalPlan>, &[String])>,
+) -> Result<(GoalOutlineHeader, Vec<String>), GoalError> {
     let c = &read.cursor;
     let tx = c.handle.transaction();
-    let (mut periods, terms) = history::load_chapters(tx, c.state, read.goal).await?;
+    let (goal, plan, dead_ends) = match preloaded {
+        Some((goal, plan, dead_ends)) => {
+            let plan = match plan {
+                Some(plan) => Some(plan.clone()),
+                None => {
+                    super::super::plan::outline_plan(
+                        (tx, c.state, c.caller),
+                        Some(cache),
+                        read.goal,
+                    )
+                    .await?
+                }
+            };
+            (goal.clone(), plan, dead_ends.to_vec())
+        }
+        None => {
+            let goal = super::super::read::render_with_cache(
+                (tx, c.state, c.caller),
+                Some(cache),
+                read.goal.clone(),
+                read.space,
+                None,
+            )
+            .await?;
+            let plan = super::super::plan::outline_plan(
+                (tx, c.state, c.caller),
+                Some(cache),
+                read.goal,
+            )
+            .await?;
+            let dead_ends = bearings::dead_ends(tx, read.goal.id).await?;
+            (goal, plan, dead_ends)
+        }
+    };
+    let header = GoalOutlineHeader {
+        goal: GoalRead {
+            checks: goal.terms.checks.clone(),
+            goal,
+            no_agent: None,
+            work: super::super::GoalWork {
+                counts: Default::default(),
+                questions: Vec::new(),
+                results: Vec::new(),
+            },
+            latest_update: None,
+            doing_now: None,
+            suggestions: Vec::new(),
+        },
+        plan,
+        requests: Vec::new(),
+        request_links: Vec::new(),
+    };
+    Ok((header, dead_ends))
+}
+
+async fn load(
+    read: &Read<'_>,
+    cache: &GoalCache,
+    preloaded: Option<(&Goal, Option<&GoalPlan>, &[String])>,
+) -> Result<Loaded, GoalError> {
+    let c = &read.cursor;
+    let tx = c.handle.transaction();
+    let mut periods = cache.chapters(read.goal)?;
     periods.reverse();
-    let records = Records::load(tx, (read.goal, terms), &periods, c.state.read_time()).await?;
-    let (mut objects, mut chapters) = records::load(read, &periods, &records).await?;
-    let mut header = super::header(read, None)
-        .await?
-        .ok_or(GoalError::NotFound)?;
-    let tasks = work::records(read, &periods, &mut objects, Some(&mut header)).await?;
+    let records = Records::load_with_cache(tx, read.goal, &periods, cache).await?;
+    let (mut objects, mut chapters) =
+        records::load_with_cache(read, &periods, &records, cache).await?;
+    let (mut header, dead_ends) = load_header_subject(read, cache, preloaded).await?;
+    let tasks =
+        work::records_with_cache(read, &periods, &mut objects, Some(&mut header), cache).await?;
     for (number, ch) in &mut chapters {
         ch.count = objects.keys().filter(|key| key.0 == *number).count();
     }
-    let agents = stored_agent_names(tx, &c.caller.tenant_id, &[read.goal.space_id]).await?;
-    canonical_header(read, &records, &agents, &mut header).await?;
+    let agents = cache.agent_names_for("");
+    canonical_header(read, cache, &agents, &mut header).await?;
     let readable = header
         .requests
         .iter()
         .filter_map(|r| Uuid::parse_str(&r.details.id).ok())
         .collect();
-    work::redact_header_requests(Some(&mut header), &readable, c.state.read_time());
+    work::redact_header_requests(Some(&mut header), &readable, cache.read_time);
     if let Some(chapter) = chapters.values().next_back() {
         header.goal.checks.clone_from(&chapter.checks);
     }
@@ -203,7 +281,7 @@ async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
         periods,
         records,
         suggestions,
-        dead_ends: bearings::dead_ends(tx, read.goal.id).await?,
+        dead_ends,
     })
 }
 
@@ -292,7 +370,7 @@ fn hash(newest: bool, parts: impl IntoIterator<Item = String>) -> String {
 
 async fn canonical_header(
     read: &Read<'_>,
-    records: &Records,
+    cache: &GoalCache,
     agents: &HashMap<Uuid, String>,
     header: &mut GoalOutlineHeader,
 ) -> Result<(), GoalError> {
@@ -304,22 +382,21 @@ async fn canonical_header(
     {
         p.agent.name.clone_from(name);
     }
-    let mut names = words::names(
-        tx,
-        &c.caller.tenant_id,
-        (from_ref(read.goal), records.findings.iter()),
-        &records.terms,
-        &[],
-    )
-    .await?;
-    let answers =
-        confirmation::answers(tx, &c.caller.tenant_id, &[read.goal.id], &mut names).await?;
-    let request_words = read::request_words((c.state, tx), c.caller).await?;
+    let mut names = cache.people.clone();
+    let answer = cache.latest_achievement();
+    if let Some(req) = answer {
+        let ids: Vec<_> = [req.decided_by, req.waits_on]
+            .into_iter()
+            .flatten()
+            .map(|id| id.to_string())
+            .collect();
+        names.extend(cache.people_with_former(tx, &c.caller.tenant_id, &ids).await?);
+    }
     let (confirmation, _) = confirmation::view(
         read.goal,
-        answers.get(&read.goal.id),
+        answer,
         (&names, ""),
-        (request_words.as_ref(), Some(&read.space.slug)),
+        (cache.request_words.as_ref(), Some(&read.space.slug)),
     )?;
     let instead = match confirmation {
         Some(super::super::GoalConfirmation::Label { label }) => Some(label),
@@ -329,15 +406,13 @@ async fn canonical_header(
             .filter(|_| read.goal.state == "achieved")
             .map(|f| f.words.clone()),
     };
-    let inputs = RuleInputs::load((tx, c.state), from_ref(read.goal)).await?;
-    let health_reads = health_reads::load_for_text(
-        (tx, c.state, c.caller),
-        from_ref(read.goal),
-        &inputs,
-        &records.terms,
-        c.state.read_time(),
-    )
-    .await?;
+    let health_reads = health_reads::load_from_cache(
+        (c.state, Some(c.caller)),
+        read.goal,
+        &cache.rule_inputs,
+        cache,
+        false,
+    )?;
     let health_read = health_reads.get(&read.goal.id).ok_or(GoalError::NotFound)?;
     rename_spend(&mut goal.spend, agents);
     let health = words::health(
@@ -346,13 +421,16 @@ async fn canonical_header(
         instead.clone(),
         health_read,
     )?;
-    (goal.health, goal.next_update_due) = update_reads::read_health(
-        (tx, c.state),
+    let updates = super::super::update_reads::from_cache(read.goal, cache);
+    goal.next_update_due = updates
+        .next_due(read.goal, cache.read_time, goal.pursuer.is_some())?
+        .map(words::api_time);
+    goal.health = updates.health(
         read.goal,
         goal.pursuer.as_ref(),
         (health, instead),
-    )
-    .await?;
+        cache.read_time,
+    )?;
     Ok(())
 }
 

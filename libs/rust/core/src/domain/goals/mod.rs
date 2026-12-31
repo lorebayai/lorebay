@@ -98,6 +98,7 @@ pub(in crate::domain) use revise::revise as revise_goal_request;
 mod ack;
 mod bearings;
 mod block;
+mod cache;
 mod change;
 pub(in crate::domain) use change::require_state as require_goal_state;
 mod outline;
