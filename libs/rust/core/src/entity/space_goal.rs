@@ -95,6 +95,8 @@ pub enum Relation {
     SpaceGoalUpdate,
     #[sea_orm(has_many = "super::space_goal_verifier::Entity")]
     SpaceGoalVerifier,
+    #[sea_orm(has_many = "super::space_member_suggestion::Entity")]
+    SpaceMemberSuggestion,
     #[sea_orm(
         belongs_to = "super::space_person::Entity",
         from = "(Column::TenantId, Column::FinishedByPersonId)",
@@ -133,6 +135,8 @@ pub enum Relation {
     SpaceStepUp,
     #[sea_orm(has_many = "super::space_task::Entity")]
     SpaceTask,
+    #[sea_orm(has_many = "super::space_task_goal_history::Entity")]
+    SpaceTaskGoalHistory,
 }
 
 impl Related<super::space::Entity> for Entity {
@@ -213,6 +217,12 @@ impl Related<super::space_goal_verifier::Entity> for Entity {
     }
 }
 
+impl Related<super::space_member_suggestion::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceMemberSuggestion.def()
+    }
+}
+
 impl Related<super::space_person_request::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpacePersonRequest.def()
@@ -228,6 +238,12 @@ impl Related<super::space_step_up::Entity> for Entity {
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
+    }
+}
+
+impl Related<super::space_task_goal_history::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTaskGoalHistory.def()
     }
 }
 

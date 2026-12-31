@@ -37,6 +37,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer",
     ),
     (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
+    ),
+    (
         "DELETE",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/text",
     ),
@@ -51,6 +55,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "GET",
         "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/history",
+    ),
+    (
+        "GET",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/outline",
     ),
     (
         "GET",
@@ -324,7 +332,19 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     (
         "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions",
+    ),
+    (
+        "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/withdraw",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/read-back",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/correct",
     ),
     (
         "POST",
@@ -488,6 +508,10 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     (
         "POST",
         "/v1/namespaces/{namespace}/spaces/{space}/knowledge",
+    ),
+    (
+        "POST",
+        "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}/attach",
     ),
     (
         "POST",
@@ -1128,6 +1152,10 @@ fn namespace_payload(
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())
+    } else if template.ends_with("/suggestions/{suggestion}/read-back") {
+        request.json(&json!({"as":"Restate the suggestion"}))
+    } else if template.ends_with("/suggestions/{suggestion}/correct") {
+        request.json(&json!({"words":"Clarify the first step"}))
     } else if *method == Method::POST && template.ends_with("/suggestions") {
         request.json(&json!({"words":"Consider a smaller change"}))
     } else if *method == Method::POST && template.ends_with("/exports") {
@@ -1142,6 +1170,8 @@ fn namespace_payload(
         && (template.ends_with("/ok") || template.ends_with("/decline"))
     {
         request.json(&json!({"space":target.space["id"]}))
+    } else if template.ends_with("/knowledge/{entry}/attach") {
+        request.json(&json!({"version":1,"name":"evidence.txt","size":1}))
     } else if template.ends_with("/knowledge/{entry}/not-me") {
         request.json(&json!({"version":1}))
     } else if template.ends_with("/not-me") {

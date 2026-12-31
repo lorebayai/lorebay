@@ -10,6 +10,7 @@ use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Error, Router};
 use http::header::CONTENT_LENGTH;
+use http::request::Parts;
 use http_body::{Body as HttpBody, Frame};
 use typed_builder::TypedBuilder;
 
@@ -81,9 +82,19 @@ pub fn apply_body_limit<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
     bytes: usize,
 ) -> Router<S> {
+    apply_body_limit_by(router, bytes, move |_| bytes)
+}
+
+/// [`apply_body_limit`] for a route whose size depends on the request. `bytes` returns at most
+/// `largest`.
+pub fn apply_body_limit_by<S, F>(router: Router<S>, largest: usize, bytes: F) -> Router<S>
+where
+    S: Clone + Send + Sync + 'static,
+    F: Fn(&Parts) -> usize + Clone + Send + Sync + 'static,
+{
     router.layer(from_fn_with_state(
-        (bytes, LargeBodies::new(bytes)),
-        limit_body,
+        (bytes, LargeBodies::new(largest)),
+        limit_body::<F>,
     ))
 }
 
@@ -180,12 +191,13 @@ impl CountedBody {
     }
 }
 
-async fn limit_body(
-    State((bytes, fallback)): State<(usize, LargeBodies)>,
+async fn limit_body<F: Fn(&Parts) -> usize>(
+    State((bytes, fallback)): State<(F, LargeBodies)>,
     request: Request,
     next: Next,
 ) -> Response {
     let (mut parts, body) = request.into_parts();
+    let bytes = bytes(&parts);
     let mut limits = HttpLimits::of(&parts.extensions);
     let room = BodyRoom(Arc::new(Mutex::new(Room {
         large: parts

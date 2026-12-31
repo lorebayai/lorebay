@@ -1,13 +1,17 @@
+use std::future::Future;
+use std::pin::Pin;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     ACHIEVEMENT_REQUESTS_SURFACE, CallTarget, Caller, CallerError, ConfirmGoalOutcome, Goal,
-    GoalAccept, GoalAnswer, GoalApproval, GoalBlock, GoalChanges, GoalCheckChange, GoalCheckKind,
-    GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges, GoalGateEdit, GoalNotYetAnswer,
-    GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal, PursuitTarget, StepUpWait, TargetKind,
-    Write, WriteCall, WriteOperation, Written, write_once_or_release_or_refuse,
+    GoalAccept, GoalAcknowledgement, GoalAnswer, GoalApproval, GoalBlock, GoalChanges,
+    GoalCheckChange, GoalCheckKind, GoalConfirm, GoalDecline, GoalDrop, GoalError, GoalGateChanges,
+    GoalGateEdit, GoalNotYetAnswer, GoalOffer, GoalStandingInput, OnceOutcome, PursuedGoal,
+    PursuitTarget, StepUpWait, TargetKind, Write, WriteCall, WriteOperation, Written, write_once,
+    write_once_or_release_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteResult, present};
 use lorebay_problem::ProblemDocument;
@@ -25,6 +29,7 @@ use crate::idempotency::{
 };
 use crate::person_requests::{WaitingApprovalResponse, is_step_up_channel};
 use crate::problems::ApiProblem;
+use crate::tasks::read_repeated_suggestion;
 
 const GOAL_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}";
 const GATES_ROUTE: &str = "/namespaces/{namespace}/spaces/{space}/goals/{goal}/gates";
@@ -216,6 +221,7 @@ impl From<GateChangesRequest> for GoalGateChanges {
 #[serde(untagged)]
 enum GoalAction {
     Accept(GoalAccept),
+    Ack(GoalAcknowledgement),
     Answer(GoalAnswer),
     Approve(GoalApproval),
     Block(GoalBlock),
@@ -253,6 +259,7 @@ impl GoalAction {
 
     const fn operation(&self) -> WriteOperation {
         match self {
+            Self::Ack(_) => WriteOperation::AckGoal,
             Self::Answer(_) => WriteOperation::AnswerGoal,
             Self::Accept(_) => WriteOperation::AcceptGoal,
             Self::Offer(_) => WriteOperation::OfferGoal,
@@ -280,6 +287,10 @@ impl GoalAction {
             Self::Decline(_) => (
                 "POST",
                 "/namespaces/{namespace}/spaces/{space}/goals/{goal}/decline",
+            ),
+            Self::Ack(_) => (
+                "POST",
+                "/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack",
             ),
             Self::Accept(_) => (
                 "POST",
@@ -651,6 +662,36 @@ pub(crate) async fn not_yet<S: WebApiState>(
     write_goal(&state, caller, path, key, action).await
 }
 
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/ack", operation_id = "ack_goal", request_body = GoalAcknowledgement,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses(
+        (status = 200, body = WriteResult<GoalDecisionResponse>),
+        (status = 202, body = WaitingApprovalResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json", headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 402, description = "A refusal's own code for a limit", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "caller.person_only; request.not_decider; access.role_not_allowed; request.relay_not_allowed; a refusal's own code for a rule", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "goal.state_invalid; request.already_decided; request.already_stale; request.already_withdrawn; space.held; space.archived", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 501, description = "server.feature_unsupported", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    )
+)]
+pub(crate) async fn ack<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    (key, _headers): (Option<IdempotencyKey>, HeaderMap),
+    ApiJson(request): ApiJson<GoalAcknowledgement>,
+) -> Result<Response, ApiProblem> {
+    let action = GoalAction::Ack(request);
+    write_goal(&state, caller, path, key, action).await
+}
+
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/answer", operation_id = "answer_goal", request_body = GoalAnswer,
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
     responses(
@@ -796,7 +837,7 @@ async fn write_goal<S: WebApiState>(
     };
     let written = match write_once_or_release_or_refuse(state.library(), call, refusal, apply).await
     {
-        Err(GoalWriteExit::NeedsClick(wait)) => return Ok(waiting_response(*wait)),
+        Err(GoalWriteExit::NeedsClick(wait)) => return Ok(needs_click_response(*wait)),
         Err(GoalWriteExit::Waiting(wait)) => {
             record_cli_opener(state, &caller, &wait, edit.as_ref()).await?;
             return applied_response(state, &caller, operation, Applied::Waiting(*wait)).await;
@@ -891,6 +932,14 @@ fn waiting_response(wait: StepUpWait) -> Response {
         .into_response()
 }
 
+fn needs_click_response(wait: StepUpWait) -> Response {
+    (
+        StatusCode::ACCEPTED,
+        Json(WaitingApprovalResponse::needs_click(wait)),
+    )
+        .into_response()
+}
+
 async fn applied_response<S: WebApiState>(
     state: &S,
     caller: &Caller,
@@ -903,7 +952,8 @@ async fn applied_response<S: WebApiState>(
     };
     if !matches!(
         operation,
-        WriteOperation::AnswerGoal
+        WriteOperation::AckGoal
+            | WriteOperation::AnswerGoal
             | WriteOperation::AcceptGoal
             | WriteOperation::OfferGoal
             | WriteOperation::ApproveGoal
@@ -993,68 +1043,72 @@ async fn recorded_goal<S: WebApiState>(
     Ok(Applied::Done(Box::new(read.goal)))
 }
 
-async fn apply_action(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    (space, goal): (&str, &str),
+type GoalFuture<'a> = Pin<Box<dyn Future<Output = Result<Applied, GoalError>> + Send + 'a>>;
+
+fn confirm_applied(outcome: ConfirmGoalOutcome) -> Applied {
+    match outcome {
+        ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
+        ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
+    }
+}
+
+fn done_applied(goal: Goal) -> Applied {
+    Applied::Done(Box::new(goal))
+}
+
+// Box each branch's future without constructing it on this dispatcher's stack.
+macro_rules! box_action {
+    (confirm: $f:ident($($arg:expr),+)) => {
+        Box::pin(async move { lorebay_core::$f($($arg),+).await.map(confirm_applied) })
+    };
+    ($f:ident($($arg:expr),+)) => {
+        Box::pin(async move { lorebay_core::$f($($arg),+).await.map(done_applied) })
+    };
+}
+
+fn apply_action<'a>(
+    write: &'a mut Write<'_>,
+    caller: &'a Caller,
+    (space, goal): (&'a str, &'a str),
     action: GoalAction,
-) -> Result<Applied, GoalError> {
+) -> GoalFuture<'a> {
     let pursuit = PursuitTarget {
         path_space: Some(space),
         goal_id: goal,
     };
-    let changed = match action {
+    match action {
         GoalAction::Approve(input) => {
-            return Ok(
-                match lorebay_core::approve_goal(write, caller, pursuit, input).await? {
-                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
-                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
-                },
-            );
+            box_action!(confirm: approve_goal(write, caller, pursuit, input))
         }
-        GoalAction::Decline(input) => {
-            lorebay_core::decline_goal(write, caller, pursuit, input).await
-        }
+        GoalAction::Decline(input) => box_action!(decline_goal(write, caller, pursuit, input)),
         GoalAction::Confirm(input) => {
-            return Ok(
-                match lorebay_core::confirm_goal(write, caller, pursuit, input).await? {
-                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
-                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
-                },
-            );
+            box_action!(confirm: confirm_goal(write, caller, pursuit, input))
         }
         GoalAction::NotYet(input) => {
-            return Ok(
-                match lorebay_core::not_yet_goal(write, caller, pursuit, input).await? {
-                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
-                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
-                },
-            );
+            box_action!(confirm: not_yet_goal(write, caller, pursuit, input))
         }
-        GoalAction::Accept(input) => lorebay_core::accept_goal(write, caller, pursuit, input).await,
-        GoalAction::Offer(input) => lorebay_core::offer_goal(write, caller, pursuit, input).await,
-        GoalAction::Answer(input) => lorebay_core::answer_goal(write, caller, pursuit, input).await,
-        GoalAction::Block(input) => lorebay_core::block_goal(write, caller, pursuit, input).await,
-        GoalAction::Change(input) => {
-            lorebay_core::change_goal(write, caller, space, goal, input).await
-        }
-        GoalAction::Drop(input) => lorebay_core::drop_goal(write, caller, space, goal, input).await,
+        GoalAction::Ack(input) => box_action!(ack_goal(write, caller, pursuit, input)),
+        GoalAction::Accept(input) => box_action!(accept_goal(write, caller, pursuit, input)),
+        GoalAction::Offer(input) => box_action!(offer_goal(write, caller, pursuit, input)),
+        GoalAction::Answer(input) => box_action!(answer_goal(write, caller, pursuit, input)),
+        GoalAction::Block(input) => box_action!(block_goal(write, caller, pursuit, input)),
+        GoalAction::Change(input) => box_action!(change_goal(write, caller, space, goal, input)),
+        GoalAction::Drop(input) => box_action!(drop_goal(write, caller, space, goal, input)),
         GoalAction::Gates(input) => {
-            lorebay_core::change_goal_gates(write, caller, space, goal, input).await
+            box_action!(change_goal_gates(write, caller, space, goal, input))
         }
-        GoalAction::Join => lorebay_core::join_goal(write, caller, pursuit).await,
+        GoalAction::Join => box_action!(join_goal(write, caller, pursuit)),
         GoalAction::Release(input) => {
-            lorebay_core::release_goal(write, caller, pursuit, &input.reason).await
+            box_action!(release_goal(write, caller, pursuit, &input.reason))
         }
-        GoalAction::Reopen => lorebay_core::reopen_goal(write, caller, space, goal).await,
+        GoalAction::Reopen => box_action!(reopen_goal(write, caller, space, goal)),
         GoalAction::MakeStanding(input) => {
-            lorebay_core::make_goal_standing(write, caller, space, goal, input).await
+            box_action!(make_goal_standing(write, caller, space, goal, input))
         }
         GoalAction::ProposeChange(input) => {
-            lorebay_core::propose_goal_change(write, caller, pursuit, input).await
+            box_action!(propose_goal_change(write, caller, pursuit, input))
         }
-    };
-    Ok(Applied::Done(Box::new(changed?)))
+    }
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve", operation_id = "approve_goal", request_body = GoalApproval,
@@ -1213,6 +1267,69 @@ pub(crate) async fn bind<S: WebApiState>(
     )
     .await?;
     Ok(Json(WriteResult::done(pursued)))
+}
+
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions", operation_id = "suggest_goal", request_body = lorebay_core::SuggestTaskInput,
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path, description = "Space slug or ID"), ("goal" = String, Path, description = "Goal key or ID"), ("Idempotency-Key" = Option<String>, Header, description = "A unique key for safe retries")),
+    responses((status = 201, body = WriteResult<lorebay_core::Suggestion>), (status = 403, description = "access.role_not_allowed; request.relay_not_allowed"), (status = 404, description = "not_found.generic"), (status = 409, description = "goal.state_invalid; space.held; space.archived"), (status = 422, description = "validation.failed"), (status = 429, description = "suggestion.too_many"), (status = 501, description = "server.feature_unsupported")))]
+pub(crate) async fn suggest<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<GoalPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(input): ApiJson<lorebay_core::SuggestTaskInput>,
+) -> Result<(StatusCode, Json<WriteResult<lorebay_core::Suggestion>>), ApiProblem> {
+    if !state
+        .library()
+        .settings()
+        .released
+        .contains(lorebay_core::SUGGESTIONS_SURFACE)
+    {
+        return Err(lorebay_core::SuggestionError::Unsupported.into());
+    }
+    let (space, goal, ids) = goal_write_target(&state, &caller, &path, key).await?;
+    let keyed = keyed_write(
+        &caller,
+        key,
+        (
+            "POST",
+            "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/suggestions",
+            ids,
+        ),
+        Some(&input),
+    )?;
+    let target = if keyed.is_some() {
+        CallTarget::Object(TargetKind::Goal, &goal)
+    } else {
+        CallTarget::Space(&space)
+    };
+    let call = WriteCall {
+        caller: &caller,
+        keyed: keyed.as_ref(),
+        operation: WriteOperation::SuggestGoal,
+        target,
+    };
+    let suggestion = match write_once(state.library(), call, async |write| {
+        let target = PursuitTarget {
+            path_space: Some(&space),
+            goal_id: &goal,
+        };
+        let sent = lorebay_core::suggest_goal(write, &caller, target, input).await?;
+        let outcome = RecordedOutcome {
+            status: 201,
+            result_ids: vec![Uuid::parse_str(&sent.id).map_err(anyhow::Error::from)?],
+            erasure_entry_id: None,
+        };
+        Ok::<_, ApiProblem>((sent, outcome))
+    })
+    .await?
+    {
+        Written::First(sent) => sent,
+        Written::Repeated(outcome) => {
+            read_repeated_suggestion(state.library(), &caller, &space, &outcome).await?
+        }
+    };
+    Ok((StatusCode::CREATED, Json(WriteResult::done(suggestion))))
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/changes", operation_id = "propose_goal_change", request_body = lorebay_core::ProposedGoalChange,

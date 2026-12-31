@@ -17,19 +17,19 @@ use lorebay_core::{
     AllowAll, Allowance, CallContext, CallOperation, CallTarget, Caller, CallerPolicy,
     DisplayNameChange, Event, FeedError, FeedFilters, FeedPosition, Hint, KnowledgeChanges,
     KnowledgeTarget, LibraryState, LiveBus, LiveBusCapabilities, LiveMessage, LogHandler,
-    NewKnowledgeEntry, Position, Presence, RESYNC_KIND, RecordRef, Refs, Refusal, RefusalKind,
-    RemovalConfirmation, Scope, SeenMark, SeenMutes, SeenRead, SpaceAccessError, States,
-    TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation, catch_up_purge_functions,
-    change_index_consumer, change_knowledge_entry, check_live_scopes, create_knowledge_entry,
-    delete_task, finish_task, get_since_you_looked, list_feed, mark_seen, read_events,
-    remove_space_member, resolve_live_open, resolve_task_viewer,
+    NewKnowledgeEntry, NewTask, Position, Presence, RESYNC_KIND, RecordRef, Refs, Refusal,
+    RefusalKind, RemovalConfirmation, Scope, SeenMark, SeenMutes, SeenRead, SpaceAccessError,
+    States, TargetKind, TaskError, VersionedKnowledgeTarget, WriteOperation,
+    catch_up_purge_functions, change_index_consumer, change_knowledge_entry, check_live_scopes,
+    create_knowledge_entry, create_task, delete_task, finish_task, get_since_you_looked, list_feed,
+    mark_seen, read_events, remove_space_member, resolve_live_open, resolve_task_viewer,
     resolve_viewer_scopes_in_namespace, space_of_target,
 };
 
 use lorebay_core::{
     FeedLine, Goal, GoalVerdict, NewFinding, NewGoal, NewPlanItem, NewPlanRevision, NewRound,
     NewRoundFinding, PursuitTarget, TaskTarget, add_finding, add_round, claim_task, get_goal,
-    pursue_goal, revise_plan, set_goal,
+    pursue_goal, release_goal, revise_plan, set_goal,
 };
 use lorebay_database::Database;
 use lorebay_jobs::{
@@ -3140,11 +3140,24 @@ async fn feed_goal_filter_reads_one_goals_changes_and_task_results() {
 }
 
 async fn check_goal_feed(f: &Fixture) {
+    use lorebay_core::{ReviewTaskInput, ReviewerRef, review_task};
+
     f.space().await;
     let goal = feed_goal(f, super::goals::input()).await;
     let other = feed_goal(f, super::goals::input()).await;
     feed_finding(f, &goal.key, "C-1", GoalVerdict::Fail).await;
     let task = feed_plan_result(f, &goal.key).await;
+    let target = TaskTarget {
+        path_space: Some(SPACE),
+        task_id: &task,
+    };
+    let review = ReviewTaskInput {
+        reviewer: Some(ReviewerRef::Id(f.person.person_id().to_owned())),
+    };
+    f.state
+        .run_write(async |w| review_task(w, &f.agent, target, review).await)
+        .await
+        .unwrap();
     feed_finding(f, &other.key, "C-1", GoalVerdict::Pass).await;
     index_goal_events(f, "finding.added", 2).await;
     let page = list_feed(
@@ -3164,6 +3177,21 @@ async fn check_goal_feed(f: &Fixture) {
     assert_eq!(card.record.key.as_deref(), Some("G-1"));
     assert!(card.record.short_link.as_deref().unwrap().contains("/g/"));
     let lines = flat_lines(&card.lines);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.text == "Asked for review of v1 of Release")
+    );
+    assert_goal_task_lines(&lines, &task);
+    let all = read_feed(f, &f.state, FeedFilters::default()).await;
+    assert!(
+        all.items
+            .iter()
+            .any(|card| card.record.id == goal.id.to_string())
+    );
+}
+
+fn assert_goal_task_lines(lines: &[&FeedLine], task: &str) {
     for subkind in [
         "goal_health_changed",
         "check_changed",
@@ -3185,12 +3213,6 @@ async fn check_goal_feed(f: &Fixture) {
         lines
             .iter()
             .any(|line| { line.records.iter().any(|record| record.id == task) })
-    );
-    let all = read_feed(f, &f.state, FeedFilters::default()).await;
-    assert!(
-        all.items
-            .iter()
-            .any(|card| card.record.id == goal.id.to_string())
     );
 }
 
@@ -3884,13 +3906,17 @@ fn find_line(cards: &[lorebay_core::FeedCard], pred: impl Fn(&FeedLine) -> bool)
 #[tokio::test]
 async fn departure_feed_marks_leaving_and_credits_no_owner() {
     with_sqlite(async |fixture, _| {
-        let canceled_key = seed_departure_feed(fixture).await;
+        let task = NewTask::builder()
+            .title(super::helpers::title("Sam working task"))
+            .goal(Some("G-1".into()))
+            .build();
+        let canceled_key = seed_departure_feed(fixture, task).await;
         assert_departure_feed(fixture, &canceled_key).await;
     })
     .await;
 }
 
-async fn seed_departure_feed(fixture: &Fixture) -> String {
+async fn seed_departure_feed(fixture: &Fixture, task: NewTask) -> String {
     fixture.space().await;
     let resolver = TestCallerResolver::default();
     let owner = &fixture.person;
@@ -3911,12 +3937,14 @@ async fn seed_departure_feed(fixture: &Fixture) -> String {
             .await
             .unwrap();
     }
-    let canceled = new_task(&fixture.state, &harbor, "Sam working task").await;
+    let canceled = fixture
+        .state
+        .run_write(async |w| create_task(w, &harbor, SPACE, task).await)
+        .await
+        .unwrap();
     fixture
         .state
-        .run_write(async |w| {
-            lorebay_core::release_goal(w, owner, feed_goal_at("G-2"), "Manual stop").await
-        })
+        .run_write(async |w| release_goal(w, owner, feed_goal_at("G-2"), "Manual stop").await)
         .await
         .unwrap();
     fixture
@@ -3989,7 +4017,7 @@ async fn assert_departure_feed(fixture: &Fixture, canceled_key: &str) {
     assert!(task_cancel.actor.is_none(), "{task_cancel:?}");
     assert_eq!(
         task_cancel.text,
-        "Canceled · sam was removed from Team by alice"
+        "Canceled Sam working task · sam was removed from Team by alice"
     );
     let filtered = list_feed(
         &fixture.state,

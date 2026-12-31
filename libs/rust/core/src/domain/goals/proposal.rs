@@ -92,6 +92,7 @@ pub(super) async fn requests(
 pub(super) fn waiting(row: &space_person_request::Model, owner: crate::PersonRef) -> GoalWaiting {
     GoalWaiting {
         needs: None,
+        seen: None,
         request: GoalRequest {
             id: row.id,
             key: row

@@ -472,7 +472,7 @@ mod control_agents;
     clippy::unwrap_used,
     reason = "integration scenario assertions fail on missing public outcomes"
 )]
-mod control_changes;
+pub(crate) mod control_changes;
 
 #[expect(
     clippy::expect_used,

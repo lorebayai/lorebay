@@ -97,7 +97,7 @@ function approvalScene(request: typeof alsoRequest, gated: boolean): Scene {
   const goal = target.objectKey;
   if (!payee || !amount || !approvalPeriod || !goal)
     throw new Error("Missing terms for task approval fixture");
-  const gate = gated ? octoberPrintGate : undefined;
+  const gate = gated ? `G-3 · Ask before: '${octoberPrintGate}'` : undefined;
   const viewer = gated ? "Elena Ortiz" : "Dana Brooks";
   const version = 1;
   const bound = { version };
@@ -590,6 +590,18 @@ const refundSteps: NowContent = {
       href:
         routePath("files", { namespace: world.org.slug, space: "ops" }) +
         "?task=T-41",
+    },
+    {
+      id: "d-2-link",
+      label: "Refund rules doc",
+      kind: "link",
+      host: "docs.rowanfield.example",
+      url: "https://docs.rowanfield.example/ops/refund-rules",
+      ...(world.people[0]
+        ? {
+            cantOpenNotice: `${world.people[0].name} can’t open this · Nov 18`,
+          }
+        : {}),
     },
   ],
 };

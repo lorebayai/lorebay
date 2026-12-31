@@ -307,10 +307,10 @@ async fn insert_owner_act(
             id: Set(Uuid::now_v7()),
             command: Set(OperatorCommand::OrgOwner.to_value()),
             tenant_id: Set(Some(input.tenant_id)),
-            account_id: Set(input.account_id),
+            account_id: Set(Some(input.account_id)),
             email_key: Set(Some(verified_email(account)?.1)),
-            proof_one: Set(input.proof_one),
-            proof_two: Set(input.proof_two),
+            proof_one: Set(Some(input.proof_one)),
+            proof_two: Set(Some(input.proof_two)),
             by_name: Set(input.by_name),
             reason: Set(input.reason),
             state: Set(OperatorActState::Waiting.to_value()),
@@ -319,6 +319,9 @@ async fn insert_owner_act(
             decided_by_name: Set(None),
             decided_reason: Set(None),
             decided_at: Set(None),
+            message_hash: Set(None),
+            lease_id: Set(None),
+            lease_until: Set(None),
             created_at: Set(now),
             updated_at: Set(now),
         })
@@ -501,7 +504,8 @@ async fn lock_owner_target(
     tx: &DatabaseTransaction,
     act: &OperatorAct,
 ) -> Result<(account::Model, Option<account_person::Model>, String)> {
-    let account = lock_target_account(tx, act.account_id).await?;
+    let account =
+        lock_target_account(tx, act.account_id.context("org owner act has no account")?).await?;
     let tenant = act.tenant_id.context("org owner act has no org")?;
     let tenant_id = tenant.to_string();
     lock_tenant_for_person_change(tx, &tenant_id).await?;

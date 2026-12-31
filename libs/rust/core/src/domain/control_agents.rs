@@ -22,8 +22,8 @@ use crate::{
     AgentMemberTarget, AgentMembershipError, CallTarget, Caller, CallerError, ControlOperation,
     ControlRequest, PersonRequestEntry, PersonRequestError, Refusal, RefusalKind, ResolveAsk,
     ResolvedAsk, ServerWordPlace, ServerWordsInput, SpaceRole, StoredReason, TextSanitizer,
-    Verdict, Write, WriteOperation, agent_departure_approval_values, find_agent_member,
-    lock_agent_control_departure, qualified_agent_name,
+    Verdict, Write, WriteOperation, agent_departure_approval_values, agent_departure_reading,
+    find_agent_member, lock_agent_control_departure, qualified_agent_name,
 };
 
 pub(super) struct RemoveAgent;
@@ -233,11 +233,24 @@ impl ControlOperation for RemoveAgent {
             let Some(target) = self.target(transaction, Some(approver), row).await? else {
                 return Ok(None);
             };
-            let space = current_space(transaction, row_space(row)?).await?.0.name;
+            let space = row_space(row)?;
+            let name = current_space(transaction, space).await?.0.name;
+            let departure = removal_input(
+                transaction,
+                approver,
+                &stored(row)?.agent_id.to_string(),
+                &space.to_string(),
+                write.state().settings().core.texts.reason,
+            )
+            .await
+            .map_err(agent_error)?;
+            let lines = agent_departure_reading(write, approver, &departure, Some(row.id))
+                .await
+                .map_err(agent_error)?;
             Ok(Some(
                 ChangeReading::builder()
-                    .action(format!("Remove {} from {space}", target.title))
-                    .lines(Vec::new())
+                    .action(format!("Remove {} from {name}", target.title))
+                    .lines(lines)
                     .build(),
             ))
         }

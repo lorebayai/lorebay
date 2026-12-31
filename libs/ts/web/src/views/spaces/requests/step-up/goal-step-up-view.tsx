@@ -166,7 +166,9 @@ export function GoalStepUpView({
                 }}
               />
             ) : model.status === "withdrawn" ? null : (
-              <Notice tone="stale" title={t("web.stepUp.decidedStale")} />
+              <Notice tone="stale" title={t("web.stepUp.decidedStale")}>
+                {model.reason || undefined}
+              </Notice>
             )
           ) : refreshFailed ? null : card.mode === "declining" ? (
             <ReasonForm

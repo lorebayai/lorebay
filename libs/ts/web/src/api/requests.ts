@@ -2,8 +2,11 @@ import { z } from "zod";
 
 import {
   goalText,
+  requestClosedGoalChange,
   requestGoalChange,
+  requestGoalProposal,
   requestKnowledgeReview,
+  stepUpEdit,
   vendor,
 } from "./decision-review";
 import type { Endpoint } from "./endpoint";
@@ -177,7 +180,7 @@ const descriptor = z.object({
 });
 const operations = {
   answer_request: version,
-  approve_request: version,
+  approve_request: version.extend({ preview: z.string().optional() }),
   decline_request: version,
   accept_task: task,
   return_task: task,
@@ -559,7 +562,12 @@ const detailWords = z
       z.object({
         erased_at: time.optional(),
         proposals: z.array(
-          z.union([requestKnowledgeReview, requestGoalChange]),
+          z.union([
+            requestKnowledgeReview,
+            requestGoalChange,
+            requestClosedGoalChange,
+            requestGoalProposal,
+          ]),
         ),
       }),
       words,
@@ -634,6 +642,7 @@ const stepUpDecision = requestDecision.extend({
 const requestStepUp = z.object({
   decisions: z.array(stepUpDecision),
   opener: stepUpOpener.nullable(),
+  edit: stepUpEdit.nullish(),
 });
 
 const requestKnowledgeProposal = z.object({
@@ -819,13 +828,21 @@ export const openPersonRequest = {
 export const createStepUp = {
   method: "POST",
   path: "/v1/namespaces/{namespace}/step-ups",
-  input: z.discriminatedUnion("decision", [
+  input: z.union([
     z.object({
       namespace: z.string().min(1),
       request: z.string().min(1),
       decision: z.literal("approve"),
       proposal: z.string().min(1),
       hash: z.string().min(1),
+      password: z.string().min(1).optional(),
+    }),
+    z.object({
+      namespace: z.string().min(1),
+      request: z.string().min(1),
+      decision: z.literal("approve"),
+      version: z.int().positive(),
+      edit_hash: z.string().min(1).optional(),
       password: z.string().min(1).optional(),
     }),
     z.object({

@@ -3,14 +3,17 @@ use axum::http::{Method, StatusCode};
 use lorebay_auth::{AuthState, delete_account};
 use lorebay_core::{
     ActorChannel, AgentIdentity, ApproveRequestOutcome, AskControlOperation, Caller, CallerError,
-    PersonDetails, PersonRequestError, PersonRequestStatus, RemovalConfirmation, RequestApproval,
-    SpaceRole, TaskState, TaskTitle, TenantKind, WriteOperation, add_space_member,
-    approve_request_in_namespace, ask_control_operation, create_task, read_person_request_by_id,
+    DecisionBound, PageOptions, PersonDetails, PersonRequestError, PersonRequestStatus,
+    RemovalConfirmation, RequestApproval, SpaceRole, TaskState, TaskTitle, TenantKind,
+    WaitingRequestFilters, WriteOperation, add_space_member, approve_request_in_namespace,
+    ask_control_operation, create_task, list_waiting_requests, read_person_request_by_id,
     read_task, remove_space_member,
 };
+use lorebay_http::PageSizes;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::account_deletion::seed_goal;
 use super::helpers::{
     AuthHarness, TestDatabase, auth_json, change_space_member_role, cli_sign_in, resolve_agent,
     token, with_database,
@@ -105,12 +108,51 @@ async fn ask(
 }
 
 async fn approve(auth: &AuthState, person: &Caller, id: &str) -> Result<ApproveRequestOutcome> {
+    let preview = read_preview(auth, person, id).await;
+    approve_as_read(auth, person, (id, preview)).await
+}
+
+/// Approves as a page that read `preview` earlier would.
+async fn approve_as_read(
+    auth: &AuthState,
+    person: &Caller,
+    (id, preview): (&str, Option<String>),
+) -> Result<ApproveRequestOutcome> {
+    let input = RequestApproval {
+        preview,
+        ..RequestApproval::default()
+    };
     Ok(auth
         .library
-        .run_write(async |write| {
-            approve_request_in_namespace(write, person, id, RequestApproval::default()).await
-        })
+        .run_write(async |write| approve_request_in_namespace(write, person, id, input).await)
         .await?)
+}
+
+/// The preview of the change as `person`'s waiting list words it now.
+async fn read_preview(auth: &AuthState, person: &Caller, id: &str) -> Option<String> {
+    let page = PageOptions::new(None, None, PageSizes::default()).ok()?;
+    let filters = WaitingRequestFilters::default();
+    let waiting = list_waiting_requests(&auth.library, person, page, filters, None)
+        .await
+        .ok()?;
+    let item = waiting.items.into_iter().find(|item| item.id == id)?;
+    item.decisions
+        .into_iter()
+        .find_map(|decision| match decision.bound {
+            DecisionBound::Reading { preview, .. } => Some(preview),
+            _ => None,
+        })
+}
+
+async fn take_ownerless_spaces(auth: &AuthState, admin: &Caller, person: &str) -> Result<()> {
+    let grants = lorebay_core::PersonGrantChanges::new(Some(Some("first".into())))?;
+    auth.library
+        .run_write(async |write| {
+            let org = (&admin.tenant_id, TenantKind::Org);
+            lorebay_core::change_person_grants(write, org.0, org.1, person, grants).await
+        })
+        .await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -279,6 +321,140 @@ async fn change_person_role_is_refused_while_account_is_deleted() -> Result<()> 
         ));
         let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
         assert_eq!(read.details.status, PersonRequestStatus::Withdrawn);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_removal_ends_more_sign_ins_than_read() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let arguments = json!({"person":target.person_id});
+        let request = ask(&auth, &agent, "remove_person", arguments).await?;
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
+        cli_sign_in(&auth, "bob").await?;
+        let error = approve_as_read(&auth, &person, (&request, preview))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
+        let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_removal_passes_a_goal_not_read() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let team = lorebay_core::read_space(&auth.library, &target, "team").await?;
+        change_space_member_role(&auth.library, &target, &team.id, "alice", SpaceRole::Owner)
+            .await?;
+        let arguments = json!({"person":target.person_id});
+        let request = ask(&auth, &agent, "remove_person", arguments).await?;
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
+        seed_goal(&auth, &target, &team.id).await?;
+        let error = approve_as_read(&auth, &person, (&request, preview))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_removal_gains_a_private_successor() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let charlie = Uuid::now_v7().to_string();
+        let details = PersonDetails::new("charlie".into(), "Charlie".into())?;
+        auth.library
+            .run_write(async |write| {
+                let org = (&person.tenant_id, TenantKind::Org);
+                lorebay_core::add_person(write, org.0, org.1, &charlie, details).await
+            })
+            .await?;
+        take_ownerless_spaces(&auth, &person, &person.person_id).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let team = lorebay_core::read_space(&auth.library, &target, "team").await?;
+        change_space_member_role(&auth.library, &target, &team.id, "alice", SpaceRole::Owner)
+            .await?;
+        let input = lorebay_core::NewSpace::new("Board".into(), None)?
+            .with_visibility(lorebay_core::SpaceVisibility::Private);
+        let board = lorebay_core::create_space_as_owner(&auth.library, &target, input).await?;
+        seed_goal(&auth, &target, &board.id).await?;
+        let arguments = json!({"person":target.person_id});
+        let request = ask(&auth, &agent, "remove_person", arguments).await?;
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
+        take_ownerless_spaces(&auth, &person, &charlie).await?;
+        let error = approve_as_read(&auth, &person, (&request, preview))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
+        let shown = format!("{refusal} {refusal:?}");
+        for hidden in ["Board", "Launch", board.id.as_str()] {
+            assert!(!shown.contains(hidden), "{shown}");
+        }
+        let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
+        assert_eq!(read.details.status, PersonRequestStatus::Pending);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_card_leaves_itself_out_when_agent_removes_its_sponsor() -> Result<()> {
+    with_database(async |db| {
+        let (_harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let arguments = json!({"person":person.person_id});
+        let request = ask(&auth, &agent, "remove_person", arguments).await?;
+        let (read, _) = read_person_request_by_id(&auth.library, &person, &request).await?;
+        let card = serde_json::to_string(&read.details)?;
+        assert!(card.contains("Agent Scout"), "{card}");
+        assert!(!card.contains("Organization requests"), "{card}");
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn approve_request_is_refused_when_role_it_sets_changed_since_read() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, person, agent, _, _) = sponsored(db).await?;
+        let bob = cli_sign_in(&auth, "bob").await?;
+        let target = token_caller(&auth, token(&bob)?, "org-a").await?;
+        let arguments = json!({"person":target.person_id, "name":"Robert", "role":"member"});
+        let request = ask(&auth, &agent, "change_person", arguments).await?;
+        let preview = read_preview(&auth, &person, &request).await;
+        assert!(preview.is_some());
+        seed_org_admin(&harness, &target.person_id).await?;
+        let error = approve_as_read(&auth, &person, (&request, preview))
+            .await
+            .unwrap_err();
+        let refusal = error
+            .downcast_ref::<PersonRequestError>()
+            .context("refusal")?;
+        assert_eq!(refusal.code(), "request.preview_changed");
         Ok(())
     })
     .await

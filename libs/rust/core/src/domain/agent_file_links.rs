@@ -705,6 +705,7 @@ async fn persist_link(
         link_status_at: Set(fields.status_at),
         link_audience: Set(fields.audience),
         link_audience_people: Set(fields.audience_people),
+        ..Default::default()
     };
     Ok((repo.insert(active).await?, true))
 }

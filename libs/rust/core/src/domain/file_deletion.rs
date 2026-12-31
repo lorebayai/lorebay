@@ -12,6 +12,7 @@ use super::agent_file_stores::{check_scopes, cleanup_file_versions, refresh_curr
 use super::agent_files::{agent_file_refs, deleted_file_names};
 use super::comments::lock_task_pins_and_comments;
 use super::file_gone::FILE_GONE_DELETED;
+use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::space_access::{READ_ROLES, check_space};
 use super::space_files::space_file_at;
@@ -120,7 +121,7 @@ pub(super) async fn delete_file_version_locked(
         .build();
     let mut lock_ids = vec![row.id];
     if let Some((next_id, _)) = versions
-        .latest_live_version_excluding(file.id, &[row.id])
+        .latest_live_version_excluding((file.tenant_id, file.id), &[row.id])
         .await?
     {
         lock_ids.push(next_id);
@@ -147,9 +148,9 @@ pub(super) async fn delete_versions_locked(
     rows: &[(file::Model, version::Model)],
     reason: &str,
 ) -> Result<(), AgentFileError> {
-    if rows.is_empty() {
+    let Some(tenant) = rows.first().map(|(_, row)| row.tenant_id) else {
         return Ok(());
-    }
+    };
     let now = stored_time(write.now_millis()?)?;
     record_version_erasures(write, rows).await?;
     let versions: Vec<_> = rows.iter().map(|(_, row)| row.clone()).collect();
@@ -179,7 +180,10 @@ pub(super) async fn delete_versions_locked(
         .connection(write.transaction())
         .build()
         .scrub_deleted(
-            &versions.iter().map(|row| row.id).collect::<Vec<_>>(),
+            (
+                tenant,
+                &versions.iter().map(|row| row.id).collect::<Vec<_>>(),
+            ),
             (now, FILE_GONE_DELETED),
             require_stored_id(caller.person_id())?,
             reason,
@@ -234,7 +238,9 @@ pub(super) async fn deletion_preview(
         .checks_for_version(row.tenant_id, row.id)
         .await?
         .into_iter()
-        .map(|(goal, check)| json!({"goal": format!("G-{goal}"), "check": format!("C-{check}")}))
+        .map(|(goal, check, id)| {
+            json!({"id": id, "goal": format!("G-{goal}"), "check": format!("C-{check}")})
+        })
         .collect();
     let results = TaskResultDeliverableRepository::builder()
         .connection(tx)
@@ -242,7 +248,10 @@ pub(super) async fn deletion_preview(
         .results_at_version(row.tenant_id, row.file_id, number)
         .await?
         .into_iter()
-        .map(|(task, version)| json!({"task": format!("T-{task}"), "version": version}))
+        .map(|(task, version, random_id)| {
+            let task_id = encode_task_id(random_id);
+            json!({"task_id": task_id, "task": format!("T-{task}"), "version": version})
+        })
         .collect();
     let pins = if write.state().settings().released.contains(PINS_SURFACE) {
         PinRepository(tx)

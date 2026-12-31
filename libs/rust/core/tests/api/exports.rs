@@ -2,6 +2,7 @@ use std::future::Future;
 use std::io::{Cursor, Read};
 use std::iter::repeat_with;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::time::SystemTime;
 
 use anyhow::Result;
@@ -12,26 +13,27 @@ use lorebay_core::{
     AcceptTaskInput, AllowAll, AskApproval, AskQuestion, AskQuestionOption, Caller, CallerPolicy,
     CallerResolver, ConfirmGoalOutcome, CreatedTask, DecisionInput, DeclineReason,
     DeclineTaskInput, DisplayNameChange, Export, ExportError, ExportRead, ExportScope,
-    ExportScopeKind, ExportState, FreshAsk, Goal, GoalDrop, GoalHealthValue, GoalNotYetAnswer,
-    GoalUpdateVerification, GoalVerdict, KnowledgeChanges, KnowledgeProposal, KnowledgeTarget,
-    KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText, NewAgentFileLink, NewFinding,
-    NewGoalBudget, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone,
-    NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed, NewTask, OrgRole,
-    PersonDetails, PersonRequest, PersonRequestContent, PersonRequestFilters,
-    PersonRequestRejection, PersonRequestSource, PersonRequestTarget, PursuitTarget, RequestAnswer,
-    RequestDecline, RequestRead, RequestWords, ReturnTaskInput, ReviewTaskInput, ReviewerRef,
-    SpaceRole, SpendInput, TaskDeclineReason, TaskEnding, TaskFailureInput, TaskFinishInput,
-    TaskNote, TaskReason, TaskResultDraft, TaskResultInput, TaskTitle, TenantKind,
-    VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget, accept_task, add_finding,
-    add_goal_update, add_person, add_round, add_space_member, add_spend_report, answer_request,
-    approve_person_request, ask_approval, ask_question, change_goal_health, change_knowledge_entry,
-    change_lapsed_claims, claim_task, create_export_in, create_knowledge_entry, create_task,
-    decline_request, decline_task, decode_task_id, delete_knowledge_entry, drop_goal,
-    export_location_owners, export_purge_functions, finish_task, get_export, leave_person,
-    link_agent_file, list_person_requests, not_yet_goal, plan_task, pursue_goal,
-    read_export_content, read_plan_revision, read_task, reject_person_request, release_goal,
-    remove_person, remove_person_as, return_task, review_task, revise_plan,
-    roll_back_knowledge_entry, savable_exports_in, set_goal, submit_person_requests,
+    ExportScopeKind, ExportState, FileStreams, FreshAsk, Goal, GoalDecline, GoalDrop,
+    GoalHealthValue, GoalNotYetAnswer, GoalUpdateVerification, GoalVerdict, KnowledgeChanges,
+    KnowledgeProposal, KnowledgeTarget, KnowledgeWriteOutcome, LibraryState, LinkAddress, LinkText,
+    NewAgentFileLink, NewFinding, NewGoalBudget, NewGoalUpdate, NewKnowledgeEntry, NewPlanItem,
+    NewPlanMilestone, NewPlanRevision, NewRound, NewRoundFinding, NewRoundFound, NewRoundUsed,
+    NewTask, OrgRole, PersonDetails, PersonRequest, PersonRequestContent, PersonRequestFilters,
+    PersonRequestRejection, PersonRequestSource, PersonRequestTarget, ProposedGoalChange,
+    PursuitTarget, RequestAnswer, RequestDecline, RequestRead, RequestWords, ReturnTaskInput,
+    ReviewTaskInput, ReviewerRef, SpaceRole, SpendInput, TaskDeclineReason, TaskEnding,
+    TaskFailureInput, TaskFinishInput, TaskNote, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskTitle, TenantKind, VerifiedAgentOutcome, VerifiedItemInput, VersionedKnowledgeTarget,
+    accept_task, add_finding, add_goal_update, add_person, add_round, add_space_member,
+    add_spend_report, answer_request, approve_person_request, ask_approval, ask_question,
+    bind_goal, change_goal_health, change_knowledge_entry, change_lapsed_claims, claim_task,
+    create_export_in, create_knowledge_entry, create_task, decline_goal, decline_request,
+    decline_task, decode_task_id, delete_knowledge_entry, deliver_ordinary_arrivals, drop_goal,
+    export_location_owners, export_purge_functions, finish_task, get_export, join_goal,
+    leave_person, link_agent_file, list_person_requests, not_yet_goal, plan_task,
+    propose_goal_change, pursue_goal, read_export_content, read_plan_revision, read_task,
+    reject_person_request, release_goal, remove_person, remove_person_as, return_task, review_task,
+    revise_plan, roll_back_knowledge_entry, savable_exports_in, set_goal, submit_person_requests,
     withdraw_person_request,
 };
 use lorebay_http::{
@@ -61,9 +63,11 @@ use super::helpers::RefuseRead;
 use crate::agent_file_stores::uploaded_as;
 use crate::goals::input as goal_input;
 use crate::helpers::delete;
+use crate::knowledge::{create as create_space_knowledge, files::attach_using_streams};
+use crate::person_requests::writes::{member, person};
 
-use super::agent_file_stores::run_jobs;
-use super::agent_file_stores::support::{StoreFixture, bytes, listing};
+use super::agent_file_stores::support::{LostPart, StoreFixture, bytes, listing};
+use super::agent_file_stores::{job_parts, run_jobs, run_jobs_with};
 use super::helpers::{
     Fixture, Gates, Pause, SPACE, TIMEOUT, TestCallerResolver, browser, change_space_member_role,
     new_task, org_member, page, space_uuid, target, uid, with_blob_stores, with_local_blob_stores,
@@ -75,7 +79,7 @@ use super::person_requests::relays::{
     decision, decline, relay_approval, relay_state, take_back_approval, void,
 };
 use super::person_requests::verdict_relays::{relay_return, void_decision};
-use super::person_requests::writes::{member, person};
+use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
 
 struct FreshResolver;
@@ -100,6 +104,78 @@ impl CallerResolver for FreshResolver {
 }
 
 #[tokio::test]
+async fn namespace_export_progress_excludes_waiting_knowledge_files() {
+    with_local_blob_stores(assert_waiting_file_stays_out_of_export_progress).await;
+}
+
+async fn assert_waiting_file_stays_out_of_export_progress(store: &StoreFixture) {
+    let admin = seed_waiting_file_export(store).await;
+    let state = fresh_state(store, Gates::default());
+    let pause = Pause::default();
+    let streams = FileStreams {
+        blobs: Arc::new(LostPart {
+            inner: store.blobs.clone(),
+            fail: AtomicBool::new(false),
+            calls: AtomicUsize::new(0),
+            aborts: AtomicUsize::new(0),
+            erase_on_create: None,
+            before_read: Some(pause.gate()),
+        }),
+        ..store.streams.clone()
+    };
+    let mut parts = job_parts(store, &state);
+    parts.insert(streams);
+    let jobs = run_jobs_with(store, parts, vec![core_job("core.build_exports")]).await;
+    let export = start_export(&state, &admin, ExportScope::Namespace).await;
+    let id = export.id.to_string();
+    let read = ExportRead::Id(&id);
+    if timeout(TIMEOUT, pause.reached()).await.is_err() {
+        let status = get_export(&state, &admin, read).await.unwrap();
+        panic!("export did not reach the task file: {status:?}");
+    }
+    let running = get_export(&state, &admin, read).await.unwrap();
+    assert_eq!(running.progress.unwrap().total, 4);
+    pause.release();
+    wait_ready(&state, &admin, export.id).await;
+    jobs.stop().await;
+}
+
+async fn seed_waiting_file_export(store: &StoreFixture) -> Caller {
+    let fixture = &store.fixture;
+    fixture.space().await;
+    let task = fixture.task("Exported task").await;
+    uploaded_as(
+        store,
+        (&fixture.agent, SPACE),
+        &task,
+        "exported.txt",
+        b"Exported file",
+    )
+    .await;
+    let entry = create_space_knowledge(
+        &fixture.state,
+        &fixture.person,
+        "Guide",
+        "Summary",
+        "Details",
+    )
+    .await
+    .unwrap();
+    let contributor = person(fixture, "editor").await.unwrap();
+    member(fixture, "editor", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let upload = attach_using_streams(fixture, &store.streams, contributor, (&entry.id, 1)).await;
+    assert!(matches!(upload.outcome, KnowledgeWriteOutcome::Proposed(_)));
+    let viewer = person(fixture, "viewer").await.unwrap();
+    member(fixture, "viewer", SpaceRole::Viewer).await.unwrap();
+    Caller {
+        org_role: Some(OrgRole::Admin),
+        ..browser(&viewer)
+    }
+}
+
+#[tokio::test]
 async fn space_export_keeps_goals() {
     with_local_blob_stores(async |store| {
         assert_exported_goals(store, ExportScope::Space(SPACE)).await;
@@ -113,6 +189,256 @@ async fn namespace_export_keeps_goals() {
         assert_exported_goals(store, ExportScope::Namespace).await;
     })
     .await;
+}
+
+#[tokio::test]
+async fn space_export_keeps_goal_proposals_passing_and_update_pursuits() {
+    with_local_blob_stores(async |store| {
+        store.fixture.space().await;
+        let clock = Arc::new(StepClock::at(SystemTime::from(
+            DateTime::parse_from_rfc3339("2026-12-01T12:00:00Z").unwrap(),
+        )));
+        let state = fresh_state(
+            store,
+            Gates {
+                clock: Some(clock.clone()),
+                ..Gates::default()
+            },
+        );
+        let owner = Caller {
+            org_role: Some(OrgRole::Admin),
+            ..browser(&store.fixture.person)
+        };
+        let bob = export_goal_owner(&state, &owner).await;
+        let goal = state
+            .run_write(async |w| set_goal(w, &bob, SPACE, goal_input()).await)
+            .await
+            .unwrap();
+        export_two_pursuits(&state, &store.fixture.agent, &goal.key, &clock).await;
+        let verifier = store.fixture.agent_named(&owner, "Scout").await;
+        let at = PursuitTarget {
+            path_space: Some(SPACE),
+            goal_id: &goal.key,
+        };
+        state
+            .run_write(async |w| join_goal(w, &verifier, at).await)
+            .await
+            .unwrap();
+        export_goal_proposals(&state, &store.fixture.agent, &bob, &goal.key).await;
+        state
+            .run_write(async |w| leave_person(w, &owner.tenant_id, &bob.person_id).await)
+            .await
+            .unwrap();
+
+        let export = build_export(store, &state, &owner, ExportScope::Space(SPACE)).await;
+        let content =
+            read_export_content(&state, &store.streams, &owner, &export.id.to_string(), None)
+                .await
+                .unwrap();
+        let mut zip = ZipArchive::new(Cursor::new(bytes(content).await)).unwrap();
+        let data = zip_json(&mut zip, &format!("goals/{}.json", goal.key));
+        let mut md = String::new();
+        zip.by_name(&format!("goals/{}.md", goal.key))
+            .unwrap()
+            .read_to_string(&mut md)
+            .unwrap();
+        assert_export_goal_history(&data, &md, &bob);
+        assert_export_goal_proposals(&data, &md, &bob);
+    })
+    .await;
+}
+
+async fn export_goal_owner(state: &LibraryState, owner: &Caller) -> Caller {
+    let id = Uuid::now_v7().to_string();
+    state
+        .run_write(async |w| {
+            add_person(
+                w,
+                &owner.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonDetails::new("bob".into(), "Bob".into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, owner, SPACE, "bob", SpaceRole::Owner)
+        .await
+        .unwrap();
+    Caller {
+        person_id: id,
+        ..owner.clone()
+    }
+}
+
+async fn export_two_pursuits(state: &LibraryState, agent: &Caller, key: &str, clock: &StepClock) {
+    let at = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: key,
+    };
+    for number in 1..=2 {
+        state
+            .run_write(async |w| pursue_goal(w, agent, at).await)
+            .await
+            .unwrap();
+        if number == 1 {
+            state
+                .run_write(async |w| bind_goal(w, agent, at, "Careful rollout").await)
+                .await
+                .unwrap();
+        }
+        let update = NewGoalUpdate {
+            headline: Some(format!("Pursuit {number} progress")),
+            health: Some(GoalHealthValue::OnTrack),
+            ..NewGoalUpdate::default()
+        };
+        state
+            .run_write(async |w| add_goal_update(w, agent, at, update).await)
+            .await
+            .unwrap();
+        if number == 1 {
+            state
+                .run_write(async |w| release_goal(w, agent, at, "Replan the rollout").await)
+                .await
+                .unwrap();
+            clock.advance(60);
+        }
+    }
+}
+
+async fn export_goal_proposals(state: &LibraryState, agent: &Caller, bob: &Caller, key: &str) {
+    let at = PursuitTarget {
+        path_space: Some(SPACE),
+        goal_id: key,
+    };
+    deliver_ordinary_arrivals(state, agent).await.unwrap();
+    let input: ProposedGoalChange = serde_json::from_value(json!({
+        "version": 1, "rationale": "Make the outcome measurable",
+        "outcome": {"parts": [{"inferred": "A reviewed release reaches the team"}]},
+        "checks": [{"kind": "judgment", "decider": bob.person_id,
+            "wording": {"parts": [{"inferred": "Bob reviews the release"}]}}]
+    }))
+    .unwrap();
+    let proposed = state
+        .run_write(async |w| propose_goal_change(w, agent, at, input).await)
+        .await
+        .unwrap();
+    let request = proposed.waiting[0].expect_full().request.key.clone();
+    let decline = GoalDecline {
+        from_step_up_page: false,
+        request: Some(request),
+        version: Some(1),
+        reason: "Keep the original outcome".into(),
+        quote: None,
+    };
+    state
+        .run_write(async |w| decline_goal(w, bob, at, decline).await)
+        .await
+        .unwrap();
+    deliver_ordinary_arrivals(state, agent).await.unwrap();
+    let drop = serde_json::from_value(json!({"version": 1,
+        "rationale": "The team has another launch", "drop": "Superseded by the new release"}))
+    .unwrap();
+    state
+        .run_write(async |w| propose_goal_change(w, agent, at, drop).await)
+        .await
+        .unwrap();
+}
+
+fn assert_export_goal_history(data: &Value, md: &str, bob: &Caller) {
+    let pursuits = data["pursuits"].as_array().unwrap();
+    assert_ne!(pursuits[0]["id"], pursuits[1]["id"]);
+    let updates = data["updates"].as_array().unwrap();
+    assert_eq!(updates.len(), 2);
+    for (update, pursuit) in updates.iter().zip(pursuits) {
+        assert_eq!(update["pursuit_id"], pursuit["id"]);
+        let started = DateTime::parse_from_rfc3339(pursuit["started_at"].as_str().unwrap())
+            .unwrap()
+            .to_rfc3339();
+        let headline = update["headline"].as_str().unwrap();
+        let after_heading = md.split(&format!("### {headline}\n\n")).nth(1).unwrap();
+        assert!(
+            after_heading
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with(&format!("· Pursuit started {started}"))
+        );
+    }
+    assert_eq!(data["goal"]["passed_from"], bob.person_id);
+    assert_eq!(data["goal"]["passed_cause"], "person_left");
+    assert!(data["goal"]["passed_at"].is_string());
+    assert!(md.contains("Passed to alice from Bob · former member at "));
+    assert!(md.contains("Bob · former member left the organization"));
+    assert!(
+        data["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["id"] == bob.person_id && p["former"] == true)
+    );
+    let bound = DateTime::parse_from_rfc3339(pursuits[0]["goal_mode_bound_at"].as_str().unwrap())
+        .unwrap()
+        .to_rfc3339();
+    assert!(md.contains(&format!("Mode: Careful rollout · set at {bound}")));
+    assert_eq!(data["verifiers"][0]["agent_name"], "Scout");
+    assert!(
+        md.split("## Verifiers")
+            .nth(1)
+            .unwrap()
+            .contains("Scout (for alice)")
+    );
+}
+
+fn assert_export_goal_proposals(data: &Value, md: &str, bob: &Caller) {
+    let proposals = data["proposals"].as_array().unwrap();
+    assert_eq!(proposals.len(), 2);
+    let change = proposals
+        .iter()
+        .find(|p| p["status"] == "resolved")
+        .unwrap();
+    let version = &change["versions"][0];
+    assert_eq!(version["rationale"], "Make the outcome measurable");
+    assert_eq!(
+        version["terms"]["outcome"]["parts"][0]["inferred"],
+        "A reviewed release reaches the team"
+    );
+    assert!(
+        version["terms"]
+            .as_object()
+            .unwrap()
+            .get("made_by")
+            .is_none()
+    );
+    assert!(
+        version["terms"]
+            .as_object()
+            .unwrap()
+            .get("version")
+            .is_none()
+    );
+    let check = version["terms"]["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["kind"] == "judgment")
+        .unwrap();
+    assert_eq!(check["decider_id"], bob.person_id);
+    let check_key = check["key"].as_str().unwrap();
+    let drop = proposals.iter().find(|p| p["status"] == "pending").unwrap();
+    assert_eq!(drop["versions"][0]["terms"], Value::Null);
+    assert_eq!(
+        drop["versions"][0]["drop_reason"],
+        "Superseded by the new release"
+    );
+    let proposed = md.split("## Proposed changes").nth(1).unwrap();
+    assert!(proposed.contains("Reason given: Make the outcome measurable"));
+    assert!(proposed.contains("A reviewed release reaches the team"));
+    assert!(proposed.contains(&format!("- {check_key} Bob reviews the release (Judgment)")));
+    assert!(proposed.contains("Decider: Bob · former member"));
+    assert!(proposed.contains("Proposed: drop the goal"));
+    assert!(proposed.contains("Reason for dropping: Superseded by the new release"));
 }
 
 async fn assert_exported_goals(store: &StoreFixture, scope: ExportScope<'_>) {
@@ -473,7 +799,13 @@ fn assert_goal_pursuits(data: &Value, markdown: &str, expect: PursuitExpect) {
         }
         PursuitExpect::CodedDrop => {
             let reason = pursuit["end_reason"].as_str().unwrap();
-            assert!(!reason.is_empty());
+            assert_eq!(
+                reason,
+                format!(
+                    "not needed: {} was dropped by alice",
+                    data["goal"]["key"].as_str().unwrap()
+                )
+            );
             assert_eq!(pursuit["end_reason_code"], "work_end.goal_dropped");
             assert!(pursuit["end_reason_values"].is_object());
             assert!(markdown.contains(" to "));
@@ -690,6 +1022,7 @@ async fn record_goal_evidence(
 
 async fn record_goal_plans(state: &LibraryState, agent: &Caller, target: PursuitTarget<'_>) {
     let rev1 = NewPlanRevision {
+        addresses: None,
         base: 0,
         reason: "Initial rollout plan".into(),
         round_cap: Some(4),
@@ -722,6 +1055,7 @@ async fn record_goal_plans(state: &LibraryState, agent: &Caller, target: Pursuit
         .unwrap();
     let kept = recorded.plan.items[0].key.clone();
     let rev2 = NewPlanRevision {
+        addresses: None,
         base: 1,
         reason: "Drop redundant check".into(),
         round_cap: Some(4),
@@ -1690,16 +2024,7 @@ async fn approved_proposal_erase_id(
         .await
         .unwrap();
     let id = asked.request.details.id;
-    state
-        .run_write(async |write| {
-            lorebay_core::approve_request_in_namespace(
-                write,
-                owner,
-                &id,
-                lorebay_core::RequestApproval::default(),
-            )
-            .await
-        })
+    super::person_requests::control_changes::approve(state, owner, &id)
         .await
         .unwrap();
     (id, pending.details.id)

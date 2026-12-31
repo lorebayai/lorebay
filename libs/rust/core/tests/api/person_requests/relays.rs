@@ -1,36 +1,452 @@
-use crate::catch_up::shared_channel_state;
-use crate::knowledge::erase_proposal::erase_text;
-use crate::request_reads::RequestReadExt;
 use std::collections::HashMap;
+use std::iter::once;
 use std::sync::Arc;
 use std::time::SystemTime;
 
 use lorebay_core::{
-    ActorChannel, Caller, DecisionTarget, Event, KnowledgeChanges, KnowledgeTarget,
-    KnowledgeVersionKind, LibraryState, NotMeKnowledgeInput, NotMeRead, NotMeRequestInput,
-    PageOptions, PersonRequest, PersonRequestContent, PersonRequestError, PersonRequestFilters,
-    PersonRequestRejection, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
-    Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceRole, TaskEnding, TaskFailureInput,
-    TaskFinishInput, TaskReason, TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters,
-    add_space_member, answer_request, answer_request_in_namespace, ask_task_sponsor,
-    delete_knowledge_entry, finish_task, list_agent_waiting_requests, list_person_requests,
-    not_me_knowledge, not_me_request, read_events, read_not_me_states, read_person_request,
-    reject_person_request, submit_person_request, withdraw_person_request,
+    ActorChannel, AllowAll, AskedRequest, AttachmentKind, Caller, DecisionTarget,
+    DisplayNameChange, Event, FileAt, FileDetailBody, FormAnswer, FormOffer, FormOutcome,
+    KnowledgeChanges, KnowledgeProposalEntryFile, KnowledgeTarget, KnowledgeVersionKind,
+    KnowledgeWriteOutcome, LibraryState, NewTask, NotMeKnowledgeInput, NotMeRead,
+    NotMeRequestInput, PageOptions, PersonRequest, PersonRequestContent, PersonRequestError,
+    PersonRequestFilters, PersonRequestRejection, PersonRequestSource, PersonRequestStatus,
+    PersonRequestTarget, Position, RelaySignIn, RelayVendor, RequestAnswer, SpaceHoldScope,
+    SpaceRole, SubmittedPersonRequest, TaskEnding, TaskFailureInput, TaskFinishInput, TaskReason,
+    TextSettings, VersionedKnowledgeTarget, WaitingRequestFilters, add_pin, add_space_member,
+    answer_request, answer_request_in_form, answer_request_in_namespace, approve_person_request,
+    ask_task_sponsor, change_knowledge_entry, change_space_hold, create_task,
+    delete_knowledge_entry, finish_task, get_goal, list_agent_waiting_requests,
+    list_person_requests, not_me_knowledge, not_me_request, read_decisions_in, read_events,
+    read_form_offer, read_knowledge_entry, read_not_me_states, read_person_request,
+    read_space_file_detail, reject_person_request, set_goal, submit_person_request,
+    withdraw_person_request,
 };
+use lorebay_database::begin_read;
 use lorebay_http::PageSizes;
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::catch_up::shared_channel_state;
+use crate::goals::input as goal_input;
+use crate::knowledge::erase_proposal::erase_text;
+use crate::request_reads::RequestReadExt;
+use crate::space_hold::hold_for_review;
+use crate::task_claims::StepClock;
+
 use super::super::catch_up::{flat_lines, index_feed, mark};
 use super::super::helpers::{
-    Fixture, Gates, RefuseRead, SPACE, TestCallerResolver, page, target as task_target,
-    wait_for_events, with_postgres, with_sqlite,
+    Fixture, Gates, JournalingBlobStore, RefuseRead, SPACE, TestCallerResolver, browser, page,
+    target as task_target, title, wait_for_events, with_postgres, with_sqlite,
 };
-use super::super::task_claims::StepClock;
 use super::{questions, writes};
-use crate::knowledge::create;
+use crate::knowledge::{create, files::attach_using_streams};
+use crate::pins::pin_targets;
 
 const WORDS: &str = "Please decline this change.";
+
+#[tokio::test]
+async fn answer_request_in_form_records_form_channel_with_not_me() {
+    with_sqlite(async |f, _| form_option(f).await).await;
+    with_postgres(form_option).await;
+}
+
+async fn form_option(fixture: &Fixture) {
+    let (state, agent, asked, handle) = form_question(fixture).await;
+    let words = serde_json::to_value(&asked.request.details.words).unwrap();
+    let input = FormAnswer {
+        option: Some(words["options"][0]["id"].as_str().unwrap().into()),
+        ..Default::default()
+    };
+    let result = submit_form(&state, &agent, &handle, input).await.unwrap();
+    assert!(matches!(result, FormOutcome::Recorded(_)));
+    let read = read_person_request(&state, &fixture.person, SPACE, &asked.request.details.id)
+        .await
+        .unwrap();
+    let resolution = read.details.resolution.as_ref().unwrap();
+    assert_eq!(resolution.channel, "in a form in Juno");
+    assert_eq!(resolution.channel_code.as_deref(), Some("form"));
+    assert_eq!(
+        resolution.channel_values,
+        json!({"tool":"Juno"}).as_object().unwrap().clone()
+    );
+    let relay = resolution.relay.as_ref().unwrap();
+    assert!(relay.quote.is_none());
+    assert!(relay.attribution.is_none());
+    assert_eq!(
+        serde_json::to_value(resolution).unwrap()["not_me"]["state"],
+        "available"
+    );
+    let page = lorebay_core::list_relayed_decisions(
+        &state,
+        &fixture.person,
+        page(),
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.total, 1);
+    assert_eq!(page.items[0].expect_full().channel_code, "form");
+    assert!(page.items[0].expect_full().relay.attribution.is_none());
+    assert_form_moment(fixture, &asked.request.details.id).await;
+    let repeated = submit_form(
+        &state,
+        &agent,
+        &handle,
+        FormAnswer {
+            option: Some(words["options"][0]["id"].as_str().unwrap().into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(matches!(repeated, FormOutcome::Outcome(_)));
+}
+
+async fn assert_form_moment(fixture: &Fixture, request: &str) {
+    let id = Uuid::parse_str(request).unwrap();
+    let events = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "request.resolved"
+            && event
+                .refs
+                .record
+                .as_ref()
+                .is_some_and(|record| record.id == id)
+    })
+    .await
+    .unwrap();
+    let event = events
+        .iter()
+        .find(|event| event.kind == "request.resolved")
+        .unwrap();
+    assert!(
+        event
+            .recipients
+            .contains(&Uuid::parse_str(fixture.person.person_id()).unwrap())
+    );
+    assert_eq!(event.metadata["recorded_for"], fixture.person.person_id());
+}
+
+#[tokio::test]
+async fn answer_request_in_form_records_only_written_words() {
+    with_sqlite(async |f, _| form_written(f).await).await;
+    with_postgres(form_written).await;
+}
+
+async fn form_written(fixture: &Fixture) {
+    let (state, agent, asked, handle) = form_question(fixture).await;
+    let blank = FormAnswer {
+        text: Some("  ".into()),
+        ..Default::default()
+    };
+    assert_eq!(
+        submit_form(&state, &agent, &handle, blank)
+            .await
+            .unwrap_err()
+            .code(),
+        "validation.failed"
+    );
+    let pending = read_person_request(&state, &fixture.person, SPACE, &asked.request.details.id)
+        .await
+        .unwrap();
+    assert_eq!(pending.details.status, PersonRequestStatus::Pending);
+    let answer = FormAnswer {
+        text: Some("Take the coastal route.".into()),
+        note: Some("  ".into()),
+        ..Default::default()
+    };
+    submit_form(&state, &agent, &handle, answer).await.unwrap();
+    let read = read_person_request(&state, &fixture.person, SPACE, &asked.request.details.id)
+        .await
+        .unwrap();
+    let resolution = serde_json::to_value(read.details.resolution.unwrap()).unwrap();
+    assert_eq!(resolution["outcome"], "Take the coastal route.");
+    assert!(resolution["relay"]["mapped_option"].is_null());
+    assert!(resolution["relay"]["quote"].is_null());
+}
+
+#[tokio::test]
+async fn answer_request_in_form_records_note_as_quote() {
+    with_sqlite(async |f, _| form_note(f).await).await;
+    with_postgres(form_note).await;
+}
+
+async fn form_note(fixture: &Fixture) {
+    let (state, agent, asked, handle) = form_question(fixture).await;
+    let answer = FormAnswer {
+        text: Some("Take the coastal route.".into()),
+        note: Some("It has fewer junctions.".into()),
+        ..Default::default()
+    };
+    let recorded = submit_form(&state, &agent, &handle, answer).await.unwrap();
+    let recorded = match recorded {
+        FormOutcome::Recorded(recorded) => Some(recorded),
+        _ => None,
+    }
+    .unwrap();
+    assert_eq!(
+        recorded
+            .request
+            .details
+            .resolution
+            .as_ref()
+            .unwrap()
+            .relay
+            .as_ref()
+            .unwrap()
+            .quote
+            .as_deref(),
+        Some("It has fewer junctions.")
+    );
+    assert_form_notification(fixture, Some("Take the coastal route.")).await;
+    let decision = decision(fixture, &asked.request.details.id).await;
+    let reopened = void(&state, &fixture.person, &asked.request.details.id, decision).await;
+    assert_eq!(reopened.details.status, PersonRequestStatus::Pending);
+    assert!(
+        !serde_json::to_string(&reopened.details.taken_back_decisions)
+            .unwrap()
+            .contains("It has fewer junctions.")
+    );
+    let page = lorebay_core::list_relayed_decisions(
+        &state,
+        &fixture.person,
+        page(),
+        WaitingRequestFilters::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(page.items[0].expect_full().outcome, "Answered");
+    assert_form_notification(fixture, None).await;
+}
+
+async fn assert_form_notification(fixture: &Fixture, answer: Option<&str>) {
+    let events = wait_for_events(&fixture.database, 1, |event| {
+        event.kind == "request.resolved"
+    })
+    .await
+    .unwrap();
+    let id = events
+        .iter()
+        .find(|event| event.kind == "request.resolved")
+        .unwrap()
+        .id;
+    let tx = begin_read(&fixture.database).await.unwrap();
+    let settings = fixture.state.settings();
+    let reads = read_decisions_in(
+        &tx,
+        &fixture.person,
+        &AllowAll,
+        (&settings.web_base.parse().unwrap(), settings),
+        &[id],
+    )
+    .await
+    .unwrap();
+    assert_eq!(reads[&id].words.as_deref(), answer);
+    assert_eq!(reads[&id].voided, answer.is_none());
+}
+
+#[tokio::test]
+async fn answer_request_in_form_refused_when_due_not_me_reopens() {
+    with_sqlite(async |f, _| form_reopened(f).await).await;
+    with_postgres(form_reopened).await;
+}
+
+async fn form_reopened(fixture: &Fixture) {
+    let (state, agent, asked, handle) = form_goal_question(fixture).await;
+    let answer = FormAnswer {
+        text: Some("Take the coastal route.".into()),
+        ..Default::default()
+    };
+    submit_form(&state, &agent, &handle, answer.clone())
+        .await
+        .unwrap();
+    assert_goal_waiting(&state, &fixture.person, false).await;
+    let decision = decision(fixture, &asked.request.details.id).await;
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let input = serde_json::from_value(json!({"decision":decision,"hold":true})).unwrap();
+    state
+        .run_write(async |write| {
+            not_me_request(
+                write,
+                &web,
+                PersonRequestTarget::Id(&asked.request.details.id),
+                input,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    questions::backdate(fixture, &asked.request.details.id)
+        .await
+        .unwrap();
+    assert_read_only_form(&state, &agent, &handle, answer.clone()).await;
+    let result = submit_form(&state, &agent, &handle, answer).await.unwrap();
+    assert_goal_waiting(&state, &fixture.person, true).await;
+    assert!(matches!(result, FormOutcome::Refused { page: Some(_), .. }));
+    let read = read_person_request(&state, &fixture.person, SPACE, &asked.request.details.id)
+        .await
+        .unwrap();
+    assert_eq!(read.details.status, PersonRequestStatus::Pending);
+    assert!(read.details.resolution.is_none());
+}
+
+#[tokio::test]
+async fn answer_request_in_form_gives_outcome_after_due_web_pick() {
+    with_sqlite(async |f, _| form_due_pick(f).await).await;
+    with_postgres(form_due_pick).await;
+}
+
+async fn form_due_pick(fixture: &Fixture) {
+    let (state, agent, asked, handle) = form_question(fixture).await;
+    let id = &asked.request.details.id;
+    let words = serde_json::to_value(&asked.request.details.words).unwrap();
+    let option = words["options"][0]["id"].as_str().unwrap().to_owned();
+    let web = Caller {
+        channel: Some(ActorChannel::Web),
+        ..fixture.person.clone()
+    };
+    let input = RequestAnswer {
+        option: Some(option.clone()),
+        hold: Some(true),
+        ..Default::default()
+    };
+    state
+        .run_write(async |write| answer_request(write, &web, SPACE, id, input).await)
+        .await
+        .unwrap();
+    questions::backdate(fixture, id).await.unwrap();
+    let offered = read_form_offer(&state, &agent, "ask_question", id)
+        .await
+        .unwrap();
+    let answer = FormAnswer {
+        option: Some(option),
+        ..Default::default()
+    };
+    assert_read_only_form(&state, &agent, &handle, answer.clone()).await;
+    let result = submit_form(&state, &agent, &handle, answer.clone())
+        .await
+        .unwrap();
+    assert!(matches!(result, FormOutcome::Outcome(_)), "{result:?}");
+    assert!(matches!(offered, FormOffer::Outcome), "{offered:?}");
+    let read = read_person_request(&state, &fixture.person, SPACE, id)
+        .await
+        .unwrap();
+    assert_eq!(
+        read.details.resolution.unwrap().channel_code.as_deref(),
+        Some("web")
+    );
+    hold_for_review(&state, &agent.tenant_id, SpaceHoldScope::Tenant)
+        .await
+        .unwrap();
+    let result = submit_form(&state, &agent, &handle, answer).await.unwrap();
+    assert!(matches!(result, FormOutcome::Outcome(_)), "{result:?}");
+}
+
+async fn assert_read_only_form(
+    state: &LibraryState,
+    agent: &Caller,
+    handle: &str,
+    answer: FormAnswer,
+) {
+    hold_for_review(state, &agent.tenant_id, SpaceHoldScope::Tenant)
+        .await
+        .unwrap();
+    let result = submit_form(state, agent, handle, answer).await.unwrap();
+    assert!(matches!(result, FormOutcome::ReadOnly(_)), "{result:?}");
+    change_space_hold(state, &agent.tenant_id, SpaceHoldScope::Tenant, None)
+        .await
+        .unwrap();
+}
+
+async fn form_goal_question(fixture: &Fixture) -> (LibraryState, Caller, AskedRequest, String) {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let (state, agent) = relay_state(
+        fixture,
+        Gates {
+            clock: Some(clock.clone()),
+            ..Gates::default()
+        },
+    );
+    state
+        .run_write(async |write| set_goal(write, &fixture.person, SPACE, goal_input()).await)
+        .await
+        .unwrap();
+    let task = NewTask::builder()
+        .title(title("Choose route"))
+        .goal(Some("G-1".into()))
+        .build();
+    let task = state
+        .run_write(async |write| create_task(write, &fixture.agent, SPACE, task).await)
+        .await
+        .unwrap();
+    let asked = questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Which route?", "task_id":task.task_id,"wait":true}),
+    )
+    .await
+    .unwrap();
+    let handle = form_handle(&state, &agent, &asked.request.details.id).await;
+    clock.advance(24 * 3600);
+    (state, agent, asked, handle)
+}
+
+async fn assert_goal_waiting(state: &LibraryState, person: &Caller, waiting: bool) {
+    let goal = get_goal(state, person, SPACE, "G-1", None)
+        .await
+        .unwrap()
+        .goal;
+    let mut reasons =
+        once(&goal.health.reason).chain(goal.health.fired.iter().map(|rule| &rule.reason));
+    assert_eq!(
+        reasons.any(|reason| reason.contains("R-1 waiting")),
+        waiting,
+        "{:?}",
+        goal.health
+    );
+}
+
+async fn form_question(fixture: &Fixture) -> (LibraryState, Caller, AskedRequest, String) {
+    let (state, agent) = setup(fixture).await;
+    let asked = questions::question(
+        fixture,
+        &fixture.agent,
+        &fixture.person,
+        json!({"question":"Which route?", "options":[{"label":"East"},{"label":"West"}]}),
+    )
+    .await
+    .unwrap();
+    let handle = form_handle(&state, &agent, &asked.request.details.id).await;
+    (state, agent, asked, handle)
+}
+
+async fn form_handle(state: &LibraryState, agent: &Caller, id: &str) -> String {
+    let offer = read_form_offer(state, agent, "ask_question", id)
+        .await
+        .unwrap();
+    match offer {
+        FormOffer::Form { request_state, .. } => Some(request_state),
+        _ => None,
+    }
+    .unwrap()
+}
+
+async fn submit_form(
+    state: &LibraryState,
+    agent: &Caller,
+    handle: &str,
+    answer: FormAnswer,
+) -> Result<FormOutcome, PersonRequestError> {
+    state
+        .run_write(async |write| {
+            answer_request_in_form(write, agent, "ask_question", handle, answer).await
+        })
+        .await
+}
 
 #[tokio::test]
 async fn list_relayed_decisions_uses_configured_agent_name_limit() {
@@ -1173,14 +1589,11 @@ async fn assert_answers_history_policy(fixture: &Fixture) {
         })
         .await
         .unwrap();
-    let request = pending.details.id.parse::<Uuid>().unwrap();
-    index_feed(fixture, 2, |record| record.id == request).await;
-
-    let allowed = feed_lines(fixture, &state, "answers").await;
+    let allowed = answer_feed_words(fixture, &state, &fixture.person, &pending.details.id, 1).await;
     assert!(
         allowed
             .iter()
-            .any(|line| line.kind == "answer" && line.text.starts_with("Approved Original title")),
+            .any(|line| line.starts_with("Approved Original title")),
         "{allowed:?}"
     );
     let denied = fixture.state_with(Gates {
@@ -1387,6 +1800,165 @@ async fn assert_taken_back_approval_notice(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn taking_back_attachment_approval_compacts_the_remaining_pin() {
+    with_sqlite(async |fixture, _| assert_reopened_attachment_unpins(fixture).await).await;
+    with_postgres(assert_reopened_attachment_unpins).await;
+}
+
+async fn assert_reopened_attachment_unpins(fixture: &Fixture) {
+    let (state, agent) = setup(fixture).await;
+    fixture.join_agent(&agent, SPACE).await;
+    let owner = &fixture.person;
+    let entry = create(&state, owner, "Guide", "Summary", "Details")
+        .await
+        .unwrap();
+    let (file, pending) = propose_attachment(fixture, &entry.id).await;
+    relay_approval(&state, &agent, &pending.person_request, 0).await;
+    for key in [&file.key, &entry.key] {
+        state
+            .run_write(async |write| add_pin(write, owner, SPACE, (key, None), None).await)
+            .await
+            .unwrap();
+    }
+    let entry_id = entry.id.parse().unwrap();
+    assert_eq!(
+        pin_targets(fixture).await,
+        vec![(1, file.id.parse().unwrap()), (2, entry_id)]
+    );
+    take_back_approval(&state, owner, &entry.id, 2).await;
+    assert_eq!(pin_targets(fixture).await, vec![(1, entry_id)]);
+}
+
+async fn propose_attachment(
+    fixture: &Fixture,
+    entry: &str,
+) -> (KnowledgeProposalEntryFile, Box<SubmittedPersonRequest>) {
+    let editor = writes::person(fixture, "editor").await.unwrap();
+    writes::member(fixture, "editor", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let attachment = attach_using_streams(fixture, &fixture.streams, editor, (entry, 1)).await;
+    let pending = match attachment.outcome {
+        KnowledgeWriteOutcome::Proposed(pending) => Some(pending),
+        KnowledgeWriteOutcome::Direct(_) => None,
+    }
+    .unwrap();
+    (attachment.file, pending)
+}
+
+#[tokio::test]
+async fn removal_approval_refuses_when_attachment_returns_to_waiting() {
+    with_sqlite(async |fixture, _| waiting_attachment_survives_removal(fixture).await).await;
+    with_postgres(waiting_attachment_survives_removal).await;
+}
+
+async fn waiting_attachment_survives_removal(fixture: &Fixture) {
+    let (state, agent) = setup_attachment_relay(fixture).await;
+    fixture.join_agent(&agent, SPACE).await;
+    let owner = &browser(&fixture.person);
+    let entry = create(&state, owner, "Guide", "Summary", "Details")
+        .await
+        .unwrap();
+    let (file, attachment) = propose_attachment(fixture, &entry.id).await;
+    relay_approval(&state, &agent, &attachment.person_request, 0).await;
+    let target = KnowledgeTarget::from_reference(entry.id.clone()).unwrap();
+    let removal = propose_attachment_removal(fixture, &state, target.clone()).await;
+    let reopened = take_back_approval(&state, owner, &entry.id, 2).await;
+    assert_removal_is_outdated(&state, owner, &removal.person_request.details.id).await;
+
+    let detail = read_space_file_detail(
+        &state,
+        owner,
+        FileAt {
+            space: SPACE,
+            file: &file.id,
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(detail, FileDetailBody::Live(detail)
+        if detail.attached_to.as_ref().is_some_and(|attachment| attachment.kind == AttachmentKind::Proposal)));
+    relay_approval(
+        &state,
+        owner,
+        reopened.request.as_ref().unwrap().expect_full(),
+        0,
+    )
+    .await;
+    let published = read_knowledge_entry(&state, owner, SPACE, target)
+        .await
+        .unwrap();
+    assert_eq!(
+        published.files.first().map(|file| file.id.to_string()),
+        Some(file.id)
+    );
+}
+
+async fn setup_attachment_relay(fixture: &Fixture) -> (LibraryState, Caller) {
+    fixture.space().await;
+    fixture.personal_context_erasure.attach_journal(
+        fixture.runtime.clone(),
+        Arc::new(JournalingBlobStore::default()),
+    );
+    relay_state(
+        fixture,
+        Gates {
+            personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+            ..Gates::default()
+        },
+    )
+}
+
+async fn assert_removal_is_outdated(state: &LibraryState, owner: &Caller, request: &str) {
+    let removal = read_person_request(state, owner, SPACE, request)
+        .await
+        .unwrap();
+    let child = &removal.details.proposals[0];
+    let approval = state
+        .run_write(async |write| {
+            approve_person_request(write, owner, SPACE, &child.id, (child.hash.clone(), None)).await
+        })
+        .await;
+    assert!(
+        matches!(
+            approval,
+            Err(PersonRequestError::Outdated {
+                written_for: Some(2)
+            })
+        ),
+        "{approval:?}"
+    );
+    assert_eq!(child.outdated, Some(true));
+}
+
+async fn propose_attachment_removal(
+    fixture: &Fixture,
+    state: &LibraryState,
+    target: KnowledgeTarget,
+) -> Box<SubmittedPersonRequest> {
+    let remover = writes::person(fixture, "remover").await.unwrap();
+    writes::member(fixture, "remover", SpaceRole::Contributor)
+        .await
+        .unwrap();
+    let changes =
+        KnowledgeChanges::edit_with_files(DisplayNameChange::Keep, None, None, Some(vec![]))
+            .unwrap();
+    let target = VersionedKnowledgeTarget::new(target, 2).unwrap();
+    let outcome = state
+        .run_write(async |write| {
+            change_knowledge_entry(write, &remover, SPACE, target, changes).await
+        })
+        .await
+        .unwrap();
+    match outcome {
+        KnowledgeWriteOutcome::Proposed(pending) => Some(pending),
+        KnowledgeWriteOutcome::Direct(_) => None,
+    }
+    .unwrap()
+}
+
+#[tokio::test]
 async fn relayed_approval_records_moment_and_not_me_records_taken_back() {
     with_sqlite(async |fixture, _| approval_events(fixture).await).await;
     with_postgres(approval_events).await;
@@ -1448,6 +2020,7 @@ async fn approval_events(fixture: &Fixture) {
 async fn assert_dismissal_events(fixture: &Fixture, state: &LibraryState, agent: &Caller) {
     let reversal = reversing_approval(fixture, state, agent).await;
     let reversal_request = reversal.request.as_ref().unwrap().expect_full();
+    assert_eq!(reversal_request.details.proposals[0].new_summary, None);
     let request_id = &reversal_request.details.id;
     let outsider = writes::person(fixture, "outsider").await.unwrap();
     let error = state
@@ -1547,17 +2120,23 @@ async fn reversing_approval(
     state: &LibraryState,
     agent: &Caller,
 ) -> lorebay_core::KnowledgeTakenBack {
-    let pending = super::submit(state, &fixture.person, "Reversing create")
-        .await
-        .unwrap()
-        .person_request;
-    relay_approval(state, agent, &pending, 0).await;
-    let entry = &pending.details.proposals[0].target.id;
-    edit_approved_entry(state, &fixture.person, entry).await;
-    take_back_approval(state, &fixture.person, entry, 1).await
+    fixture.join_agent(agent, SPACE).await;
+    let entry = create(
+        state,
+        &fixture.person,
+        "Reversing attachment",
+        "Summary",
+        "Body",
+    )
+    .await
+    .unwrap();
+    let (_, pending) = propose_attachment(fixture, &entry.id).await;
+    relay_approval(state, agent, &pending.person_request, 0).await;
+    edit_approved_entry(state, &fixture.person, &entry.id, 2).await;
+    take_back_approval(state, &fixture.person, &entry.id, 2).await
 }
 
-async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str) {
+async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str, version: i64) {
     let changes = lorebay_core::KnowledgeChanges::new(
         None,
         lorebay_core::DisplayNameChange::Keep,
@@ -1574,7 +2153,7 @@ async fn edit_approved_entry(state: &LibraryState, person: &Caller, entry: &str)
                 SPACE,
                 lorebay_core::VersionedKnowledgeTarget::new(
                     lorebay_core::KnowledgeTarget::from_reference(entry.to_owned()).unwrap(),
-                    1,
+                    version,
                 )
                 .unwrap(),
                 changes,
@@ -1621,7 +2200,7 @@ async fn assert_batch_summary_take_back(fixture: &Fixture) {
     let (request, proposer) = approval_batch(fixture, &state).await;
     relay_approval(&state, &relayer, &request, 0).await;
     let entry = &request.details.proposals[0].target.id;
-    edit_approved_entry(&state, &fixture.person, entry).await;
+    edit_approved_entry(&state, &fixture.person, entry, 1).await;
     take_back_approval(&state, &fixture.person, entry, 1).await;
     assert_take_back_readback(fixture, entry, &request.details.id).await;
 

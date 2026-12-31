@@ -1,4 +1,5 @@
 # The mail lorebay-notifications words.
+notifications-recorded-answer = [qaa] Answered
 
 # The IDs tests read in the fixture language.
 notifications-kind-security = [qaa] Security
@@ -20,6 +21,7 @@ notifications-confirm-link-join = [qaa] Join { $org }
 
 notifications-relayed-decision = [qaa]
     { $agent } recorded your { $operation ->
+        [ack_goal] acknowledgment
         [offer_goal] offer
         [accept_goal] acceptance
         [answer_goal] answer
@@ -45,6 +47,7 @@ notifications-relayed-decision = [qaa]
 
 notifications-relay-entry-decision = [qaa]
     Your { $operation ->
+        [ack_goal] acknowledgment
         [offer_goal] offer
         [accept_goal] acceptance
         [answer_goal] answer
@@ -69,3 +72,6 @@ notifications-relay-entry-decision = [qaa]
     }.
 
 notifications-request-passed-goal-owner = [qaa] It was waiting on { $from }, who no longer owns the goal.
+notifications-always-operator-message = [qaa] Lorebay always sends messages from the server's operator.
+notifications-why-operator-message = [qaa] You're receiving this email because you have an account with a verified address on this server.
+

@@ -434,6 +434,23 @@ async fn knowledge_list_prints_entries_and_prefixes() {
     assert_eq!(entry["summary"], "Summary\n\t\u{1b}[31m");
     assert_knowledge_prefix_pages(server, &space, &identity).await;
     assert_rule_continuation(&proxy, &space, &[knowledge_key(1), knowledge_key(4)]).await;
+    let args = [
+        "knowledge",
+        "list",
+        "--space",
+        &space,
+        "--keyword",
+        "zzzqqq",
+    ];
+    let empty = server.run(&args).await;
+    assert_success(&empty);
+    assert_eq!(
+        String::from_utf8_lossy(&empty.stdout),
+        "No entries match 'zzzqqq' in Team.\n"
+    );
+    let json = server.run(&output_args("json", &args)).await;
+    assert_success(&json);
+    assert!(json.stdout.is_empty());
 }
 
 #[tokio::test]
