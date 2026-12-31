@@ -189,12 +189,7 @@ export class KnowledgePage {
   async openReview(org: string, space: string): Promise<void> {
     await this.page.goto(this.reviewAddress(org, space).href);
     await expect(
-      this.page
-        .getByRole("heading", {
-          name: /^(Knowledge|To review|Nothing waits on you)$/,
-          exact: false,
-        })
-        .first(),
+      this.page.getByRole("heading", { name: "Review", exact: true }),
     ).toBeVisible();
   }
 
@@ -244,9 +239,9 @@ export class KnowledgePage {
 
   async restoreFromHistory(entryName: string, version: number): Promise<void> {
     await this.openHistory(entryName);
-    const url = new URL(this.page.url());
-    url.searchParams.set("r", String(version));
-    await this.page.goto(url.href);
+    await this.page
+      .getByRole("button", { name: new RegExp(`^v${String(version)}\\b`) })
+      .click();
     await this.page
       .getByRole("button", { name: /^(Use this version again|Restore)$/ })
       .click();

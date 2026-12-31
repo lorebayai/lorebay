@@ -333,6 +333,7 @@ export function EntryHistory({
     else if (selectedChanged && initialStep === "detail")
       setPhoneStep("detail");
     if (selectedChanged) {
+      setComparePrevious(false);
       setCopiedLink(null);
       setManualCopy(undefined);
     }
@@ -443,7 +444,10 @@ export function EntryHistory({
   );
   const showDiffVsNow = canCompareNow && compareNow && !comparePrevious;
   const showDiffVsPrior = Boolean(
-    chosenDraft && prior?.draft && comparePrevious,
+    chosenDraft &&
+    chosen?.kind !== "removed" &&
+    prior?.draft &&
+    comparePrevious,
   );
   const diffBefore = showDiffVsNow
     ? chosenDraft
@@ -607,144 +611,183 @@ export function EntryHistory({
               version: chosen.n,
             })}
           >
-            <div className={css.versionByline}>
-              <div className={css.versionIdentity}>
-                {renderBylineAvatar(chosen)}
-                <div>
-                  <strong>{chosen.person}</strong>
-                  <p>{versionWords(t, chosen)}</p>
+            <div className={css.historyMain}>
+              <div className={css.versionByline}>
+                <div className={css.versionIdentity}>
+                  {renderBylineAvatar(chosen)}
+                  <div>
+                    <strong>{chosen.person}</strong>
+                    <p>{versionWords(t, chosen)}</p>
+                  </div>
                 </div>
               </div>
-            </div>
-            {copiedLink && (
-              <>
-                <Notice
-                  tone={copiedLink === "copied" ? "success" : "warning"}
-                  role="status"
-                >
-                  {copiedLink === "copied"
-                    ? t("web.library.view.linkCopied")
-                    : t("web.library.view.copyLinkManually")}
-                </Notice>
-                {manualCopy && (
-                  <ManualCopy
-                    value={manualCopy}
-                    label={t("web.library.view.linkLabel")}
-                  />
-                )}
-              </>
-            )}
-            {entry.removed && (
-              <p className={css.byline}>
-                {t.rich("web.library.history.removedBy", {
-                  name: entry.removed.name,
-                  date: entry.removed.date,
-                  person: (chunks) => (
-                    <>
-                      <Face name={entry.removed?.name ?? ""} />{" "}
-                      <bdi>{chunks}</bdi>
-                    </>
-                  ),
-                  when: (chunks) => <span>{chunks}</span>,
-                })}
-              </p>
-            )}
-            {chosen.kind !== "erased" && chosen.ownParty && (
-              <p>{chosen.ownParty}</p>
-            )}
-            {chosen.kind !== "erased" && chosen.relayedBy && chosen.reply && (
-              <div className={css.relayProof}>
-                <Agent
-                  name={chosen.relayedBy}
-                  label
-                  labelContent={
-                    relayTool
-                      ? t.rich("web.library.history.relayedReplyFrom", {
-                          agent: chosen.relayedBy,
-                          tool: relayTool,
-                          who: (chunks) => <bdi>{chunks}</bdi>,
-                          from: (chunks) => <bdi>{chunks}</bdi>,
-                        })
-                      : t.rich("web.library.history.relayedReply", {
-                          agent: chosen.relayedBy,
-                          who: (chunks) => <bdi>{chunks}</bdi>,
-                        })
-                  }
-                />
-                <q>{chosen.reply}</q>
-              </div>
-            )}
-            {phone && (showDiffVsNow || showDiffVsPrior) ? (
-              <SheetBand>{diffContent}</SheetBand>
-            ) : (
-              diffContent
-            )}
-            <EntryFold title={t("web.library.history.details")}>
-              <div className={css.historyDetails}>
-                <p>
-                  {t("web.library.history.versionShort", { version: chosen.n })}{" "}
-                  · {versionRowWords(t, chosen)} · <span>{chosen.date}</span>
+              {copiedLink && (
+                <>
+                  <Notice
+                    tone={copiedLink === "copied" ? "success" : "warning"}
+                    role="status"
+                  >
+                    {copiedLink === "copied"
+                      ? t("web.library.view.linkCopied")
+                      : t("web.library.view.copyLinkManually")}
+                  </Notice>
+                  {manualCopy && (
+                    <ManualCopy
+                      value={manualCopy}
+                      label={t("web.library.view.linkLabel")}
+                    />
+                  )}
+                </>
+              )}
+              {entry.removed && (
+                <p className={css.byline}>
+                  {t.rich("web.library.history.removedBy", {
+                    name: entry.removed.name,
+                    date: entry.removed.date,
+                    person: (chunks) => (
+                      <>
+                        <Face name={entry.removed?.name ?? ""} />{" "}
+                        <bdi>{chunks}</bdi>
+                      </>
+                    ),
+                    when: (chunks) => <span>{chunks}</span>,
+                  })}
                 </p>
-                {phone && canCompareNow && (
-                  <label className={css.compareToggleInline}>
-                    <Switch
-                      checked={compareNow && !comparePrevious}
-                      onCheckedChange={(checked) => {
-                        setCompareNow(checked);
-                        if (checked) setComparePrevious(false);
+              )}
+              {chosen.kind !== "erased" && chosen.ownParty && (
+                <p>{chosen.ownParty}</p>
+              )}
+              {chosen.kind !== "erased" && chosen.relayedBy && chosen.reply && (
+                <div className={css.relayProof}>
+                  <Agent
+                    name={chosen.relayedBy}
+                    label
+                    labelContent={
+                      relayTool
+                        ? t.rich("web.library.history.relayedReplyFrom", {
+                            agent: chosen.relayedBy,
+                            tool: relayTool,
+                            who: (chunks) => <bdi>{chunks}</bdi>,
+                            from: (chunks) => <bdi>{chunks}</bdi>,
+                          })
+                        : t.rich("web.library.history.relayedReply", {
+                            agent: chosen.relayedBy,
+                            who: (chunks) => <bdi>{chunks}</bdi>,
+                          })
+                    }
+                  />
+                  <q>{chosen.reply}</q>
+                </div>
+              )}
+              {phone && (showDiffVsNow || showDiffVsPrior) ? (
+                <SheetBand>{diffContent}</SheetBand>
+              ) : (
+                diffContent
+              )}
+              {actions && !phone && (
+                <div className={css.restoreRow}>
+                  {actions.restore && (
+                    <Button
+                      size="lg"
+                      variant="secondary"
+                      data-confirm="restore"
+                      disabled={disabled}
+                      onClick={() => {
+                        onDialog("restore");
                       }}
                     >
-                      <SwitchThumb />
-                    </Switch>
-                    <span>{t("web.library.history.showDiffNow")}</span>
-                  </label>
-                )}
-                {chosenDraft && prior?.draft && (
-                  <label className={css.compareToggleInline}>
-                    <Switch
-                      checked={comparePrevious}
-                      onCheckedChange={(checked) => {
-                        setComparePrevious(checked);
+                      {asProposal
+                        ? t("web.library.history.proposeRestore")
+                        : t("web.library.history.useVersionAgain")}
+                    </Button>
+                  )}
+                  {actions.takeBack && (
+                    <Button
+                      size="lg"
+                      variant="secondary"
+                      data-confirm="not-me"
+                      onClick={() => {
+                        onDialog("not-me");
                       }}
                     >
-                      <SwitchThumb />
-                    </Switch>
-                    <span>{t("web.library.history.comparePrevious")}</span>
-                  </label>
-                )}
+                      {t("web.library.history.notMe")}
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+            <aside className={css.historySide}>
+              <div className={css.historyDetailsFold}>
+                <EntryFold title={t("web.library.history.details")}>
+                  <div className={css.historyDetails}>
+                    <p>
+                      {t("web.library.history.versionShort", {
+                        version: chosen.n,
+                      })}{" "}
+                      · {versionRowWords(t, chosen)} ·{" "}
+                      <span>{chosen.date}</span>
+                    </p>
+                    {phone && canCompareNow && (
+                      <label className={css.compareToggleInline}>
+                        <Switch
+                          checked={compareNow && !comparePrevious}
+                          onCheckedChange={(checked) => {
+                            setCompareNow(checked);
+                            if (checked) setComparePrevious(false);
+                          }}
+                        >
+                          <SwitchThumb />
+                        </Switch>
+                        <span>{t("web.library.history.showDiffNow")}</span>
+                      </label>
+                    )}
+                    {chosenDraft &&
+                      chosen.kind !== "removed" &&
+                      prior?.draft && (
+                        <label className={css.compareToggleInline}>
+                          <Switch
+                            checked={comparePrevious}
+                            onCheckedChange={(checked) => {
+                              setComparePrevious(checked);
+                            }}
+                          >
+                            <SwitchThumb />
+                          </Switch>
+                          <span>
+                            {t("web.library.history.comparePrevious")}
+                          </span>
+                        </label>
+                      )}
+                  </div>
+                </EntryFold>
               </div>
-            </EntryFold>
-            {actions && !phone && (
-              <div className={css.restoreRow}>
-                {actions.restore && (
-                  <Button
-                    size="lg"
-                    variant="secondary"
-                    data-confirm="restore"
-                    disabled={disabled}
-                    onClick={() => {
-                      onDialog("restore");
-                    }}
-                  >
-                    {asProposal
-                      ? t("web.library.history.proposeRestore")
-                      : t("web.library.history.useVersionAgain")}
-                  </Button>
-                )}
-                {actions.takeBack && (
-                  <Button
-                    size="lg"
-                    variant="secondary"
-                    data-confirm="not-me"
-                    onClick={() => {
-                      onDialog("not-me");
-                    }}
-                  >
-                    {t("web.library.history.notMe")}
-                  </Button>
-                )}
+              <div className={css.historyDetailsOpen}>
+                <h2 className={css.historySideTitle}>
+                  {t("web.library.history.details")}
+                </h2>
+                <div className={css.historyDetails}>
+                  <p>
+                    {t("web.library.history.versionShort", {
+                      version: chosen.n,
+                    })}{" "}
+                    · {versionRowWords(t, chosen)} · <span>{chosen.date}</span>
+                  </p>
+                  {chosenDraft && chosen.kind !== "removed" && prior?.draft && (
+                    <label className={css.compareToggleInline}>
+                      <Switch
+                        checked={comparePrevious}
+                        onCheckedChange={(checked) => {
+                          setComparePrevious(checked);
+                        }}
+                      >
+                        <SwitchThumb />
+                      </Switch>
+                      <span>{t("web.library.history.comparePrevious")}</span>
+                    </label>
+                  )}
+                </div>
               </div>
-            )}
+            </aside>
           </section>
           {actions && phone && (
             <EntryHistoryActions

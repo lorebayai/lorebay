@@ -3178,7 +3178,7 @@ function KnowledgeWorkspace({
                 onSelect={(version) => {
                   const base = `${entryHref}/history`;
                   navigate(
-                    version === resolved.currentVersion
+                    !phone && version === resolved.currentVersion
                       ? base
                       : `${base}?r=${String(version)}`,
                   );

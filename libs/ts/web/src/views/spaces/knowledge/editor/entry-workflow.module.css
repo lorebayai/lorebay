@@ -308,17 +308,56 @@
   background: var(--color-surface-raised);
 }
 
+.historyMain {
+  display: grid;
+  align-content: start;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.historySide {
+  min-inline-size: 0;
+}
+
+.historyDetailsOpen {
+  display: none;
+}
+
+.historySideTitle {
+  margin: 0;
+  font: var(--type-label-md);
+}
+
 @container knowledge-pane (width >= 1000px) {
   .historyPaper {
     max-inline-size: var(--knowledge-pane-width);
-    padding-inline-start: var(--space-2xl);
-    padding-inline-end: max(
-      var(--space-2xl),
-      calc(
-        min(100cqi, var(--knowledge-pane-width)) -
-          var(--knowledge-pane-reading-width) - var(--space-2xl)
-      )
-    );
+    grid-template-columns: minmax(0, var(--knowledge-pane-reading-width)) var(
+        --knowledge-pane-side-width
+      );
+    align-items: start;
+    column-gap: var(--space-3xl);
+    padding-inline: var(--space-2xl);
+  }
+
+  .historyMain {
+    grid-column: 1;
+  }
+
+  .historySide {
+    position: sticky;
+    inset-block-start: var(--space-lg);
+    grid-column: 2;
+    padding-inline-start: var(--space-xl);
+    border-inline-start: var(--space-border) solid var(--color-outline-subtle);
+  }
+
+  .historyDetailsFold {
+    display: none;
+  }
+
+  .historyDetailsOpen {
+    display: grid;
+    gap: var(--space-sm);
   }
 }
 
@@ -407,7 +446,7 @@
 
 .phoneDockActions {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
 }
 
