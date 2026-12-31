@@ -1932,6 +1932,166 @@ async fn goal_outline_prints_the_same_text_and_chapter_as_the_web_api() {
     }
 }
 
+#[tokio::test]
+async fn goal_suggestions_withdraw_read_back_correct_address_and_decline_work_from_cli() {
+    let (server, space, agent_id, env, agent) = setup_cli_goal_suggestions().await;
+    let s1 = server
+        .run(&[
+            "goal",
+            "suggest",
+            "G-1",
+            "--space",
+            &space,
+            "--on",
+            "G-1",
+            "--words",
+            "Withdraw me",
+            "--json",
+        ])
+        .await;
+    assert_success(&s1);
+    let withdrawn = server
+        .run(&[
+            "goal",
+            "withdraw",
+            body(&s1)["short_link"].as_str().unwrap(),
+        ])
+        .await;
+    assert_success(&withdrawn);
+    assert!(String::from_utf8_lossy(&withdrawn.stdout).contains("withdrawn"));
+
+    for words in ["Check readiness", "Include docs", "Keep plan"] {
+        assert_success(
+            &server
+                .run(&[
+                    "goal", "suggest", "G-1", "--space", &space, "--on", "D-1", "--words", words,
+                ])
+                .await,
+        );
+    }
+
+    let arrivals = server
+        .json(
+            Method::GET,
+            &format!("/v1/namespaces/team/agents/{agent_id}/arrivals"),
+            Value::Null,
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let keys: Vec<_> = arrivals["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "suggestion")
+        .map(|item| item["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["S-2", "S-3", "S-4"]);
+    assert_cli_goal_suggestion_responses(&server, &space, &env).await;
+}
+
+async fn setup_cli_goal_suggestions() -> (Server, String, String, Vec<(String, String)>, Value) {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let agent = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&agent),
+        (Some(&agent_id), Some(&space)),
+        "goal-suggest",
+    )
+    .await;
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+
+    let round_body = json!({"decisions": [{"choice": "Keep scope"}]}).to_string();
+    let round_file = server.directory.path().join("goal-round.json");
+    assert!(fs::write(&round_file, round_body).is_ok());
+    let round_out = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "round",
+            "G-1",
+            "--headline",
+            "First round",
+            "--body-file",
+            round_file.to_string_lossy().as_ref(),
+        ],
+    )
+    .await;
+    assert_success(&round_out);
+    (server, space, agent_id, env, agent)
+}
+
+async fn assert_cli_goal_suggestion_responses(
+    server: &Server,
+    space: &str,
+    env: &[(String, String)],
+) {
+    let read_back = run_shell(
+        server,
+        env,
+        &[
+            "goal",
+            "read-back",
+            "S-2",
+            "--as",
+            "Restated readiness check",
+        ],
+    )
+    .await;
+    assert_success(&read_back);
+    let corrected = server
+        .run(&[
+            "goal",
+            "correct",
+            "S-2",
+            "--space",
+            space,
+            "--words",
+            "Also include smoke",
+        ])
+        .await;
+    assert_success(&corrected);
+    let corrected_out = String::from_utf8_lossy(&corrected.stdout);
+    assert!(corrected_out.contains("corrects S-2"), "{corrected_out}");
+
+    let addressed = run_shell(server, env, &["goal", "address", "S-2", "--by", "D-1"]).await;
+    assert_success(&addressed);
+    let declined = run_shell(
+        server,
+        env,
+        &[
+            "goal",
+            "decline-suggestion",
+            "S-3",
+            "--reason",
+            "Out of scope",
+        ],
+    )
+    .await;
+    assert_success(&declined);
+
+    let not_restated = run_shell(server, env, &["goal", "address", "S-4", "--by", "D-1"]).await;
+    assert_success(&not_restated);
+    let addressed_text = String::from_utf8_lossy(&not_restated.stdout);
+    assert!(
+        addressed_text.contains("didn't restate it first"),
+        "{addressed_text}"
+    );
+
+    let shown = server.run(&["goal", "show", "G-1", "--space", space]).await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        text.contains("restated: Restated readiness check"),
+        "{text}"
+    );
+    assert!(text.contains("corrects S-2"), "{text}");
+    assert!(text.contains("didn't restate it first"), "{text}");
+}
+
 async fn complete_goal_approve_step_up(
     server: &Server,
     space: &str,
