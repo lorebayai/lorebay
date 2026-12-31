@@ -60,17 +60,10 @@ export function deletionAlwaysVisible(
                 const href =
                   basedRouteHref(webBase, route, params) ??
                   routePath(route, params);
-                const label = t(
-                  org.only_member
-                    ? "web.account.profile.delete.settingsLabel"
-                    : "web.account.profile.delete.membersLabel",
-                  { name: org.name },
-                );
                 return (
                   <li key={org.id}>
                     <Link
                       href={href}
-                      aria-label={label}
                       onClick={(event) => {
                         onFollow(event, href);
                       }}
