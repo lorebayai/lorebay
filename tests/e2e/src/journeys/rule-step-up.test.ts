@@ -240,32 +240,37 @@ test.describe.serial("core/spaces/knowledge: Rule step-up page", () => {
       await session.page.goto(new URL(proposed.short_link ?? "", web).href);
       await expect(
         session.page.getByText("Rule changes can't be approved here yet."),
-      ).toHaveCount(2);
+      ).toHaveCount(1);
       return;
     }
     const page = session.page;
     await page.goto(
       new URL(`${proposed.short_link ?? ""}?from=Anything`, web).href,
     );
-    const first = page.getByRole("group", { name: /\bfirst\b/i });
-    const second = page.getByRole("group", { name: /\bsecond\b/i });
-    await first.getByRole("button", { name: "Approve", exact: true }).click();
-    const password = first.getByLabel("Your password", { exact: true });
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
+    const password = page.getByLabel("Your password", { exact: true });
     await expect(password).toBeVisible();
-    await expect(first.getByText("Updated for review.")).toBeVisible();
+    await expect(page.getByText("Updated for review.")).toBeVisible();
     await password.fill("definitely-wrong-password");
-    await first.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(
-      first.getByText("Nothing was sent. This request is still open."),
+      page.getByText("Nothing was sent. This request is still open."),
     ).toBeVisible();
 
     await password.fill(lead.password);
-    await first.getByRole("button", { name: "Approve", exact: true }).click();
+    await page.getByRole("button", { name: "Approve", exact: true }).click();
     await expect(page.getByText("Approved", { exact: true })).toBeVisible();
     await expect(page.getByText(/on the step-up page/)).toHaveCount(0);
 
-    await second.getByRole("button", { name: "Decline", exact: true }).click();
-    await second.getByRole("button", { name: "Decline", exact: true }).click();
+    await page
+      .getByRole("button", { name: "Next change", exact: true })
+      .click();
+    await expect(page.getByText("Second rule text.")).toBeVisible();
+    await page.getByRole("button", { name: "Decline", exact: true }).click();
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "Decline", exact: true })
+      .click();
     await expect(page.getByText("Declined", { exact: true })).toBeVisible();
     await expect(page.getByText(/Anything/)).toHaveCount(0);
   });

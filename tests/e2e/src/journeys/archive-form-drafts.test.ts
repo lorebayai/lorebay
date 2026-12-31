@@ -235,7 +235,7 @@ test("web/spaces/knowledge: Keep a decline reason when archive withdraws the cha
   const queue = new KnowledgePage(owner.page, web);
   const focused = await owner.page.context().newPage();
   await queue.openReview(org.slug, space.slug);
-  await queue.openReviewRow("1 change to");
+  await queue.openReviewRow("Checklist.md");
   await focused.goto(
     queue.requestAddress(org.slug, space.slug, proposal.key).href,
   );
