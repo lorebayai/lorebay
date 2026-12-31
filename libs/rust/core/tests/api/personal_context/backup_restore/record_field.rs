@@ -104,15 +104,11 @@ async fn draft_decision(
         .unwrap();
 }
 
-async fn scenario_replaced_draft_children(store: &StoreFixture) {
-    let f = &store.fixture;
-    f.space().await;
-    let (h, mut snaps) = Snaps::setup(f);
-    admit(&h.state, &f.agent, SPACE).await;
-    let task = new_task(&h.state, &f.agent, "Task with draft").await;
-    draft_decision(&h.state, f, &task, None).await;
-    let (before_replace, restored) = snaps.take(&f.database).await;
-    draft_decision(&h.state, f, &task, Some("Follow up")).await;
+async fn finish_replaced_draft(
+    state: &lorebay_core::LibraryState,
+    f: &crate::helpers::Fixture,
+    task: &lorebay_core::CreatedTask,
+) -> String {
     let done = TaskResultInput::try_new(
         TaskResultDraft::builder()
             .headline(Some("Finished".to_owned()))
@@ -124,12 +120,12 @@ async fn scenario_replaced_draft_children(store: &StoreFixture) {
             .build(),
     )
     .unwrap();
-    h.state
+    state
         .run_write(async |w| {
             finish_task(
                 w,
                 &f.agent,
-                target(&task),
+                target(task),
                 TaskFinishInput::builder()
                     .result(done)
                     .ending(TaskEnding::Done)
@@ -140,7 +136,7 @@ async fn scenario_replaced_draft_children(store: &StoreFixture) {
         .await
         .unwrap();
     let outline = read_task_outline(
-        &h.state,
+        state,
         &f.person,
         SPACE,
         &task.key,
@@ -148,12 +144,24 @@ async fn scenario_replaced_draft_children(store: &StoreFixture) {
     )
     .await
     .unwrap();
-    let result_id = outline
+    outline
         .objects
-        .iter()
-        .find_map(|o| matches!(o.content, TaskOutlineContent::Result(_)).then_some(o.id.as_str()))
-        .unwrap();
-    let record = resolve_operator_record(&f.database, result_id)
+        .into_iter()
+        .find_map(|o| matches!(o.content, TaskOutlineContent::Result(_)).then_some(o.id))
+        .unwrap()
+}
+
+async fn scenario_replaced_draft_children(store: &StoreFixture) {
+    let f = &store.fixture;
+    f.space().await;
+    let (h, mut snaps) = Snaps::setup(f);
+    admit(&h.state, &f.agent, SPACE).await;
+    let task = new_task(&h.state, &f.agent, "Task with draft").await;
+    draft_decision(&h.state, f, &task, None).await;
+    let (before_replace, restored) = snaps.take(&f.database).await;
+    draft_decision(&h.state, f, &task, Some("Follow up")).await;
+    let result_id = finish_replaced_draft(&h.state, f, &task).await;
+    let record = resolve_operator_record(&f.database, &result_id)
         .await
         .unwrap();
     h.state

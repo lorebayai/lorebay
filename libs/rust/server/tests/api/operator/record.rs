@@ -445,9 +445,22 @@ async fn operator_erase_resumes_pending_notices_after_target_deletion() -> Resul
     let stub = MailStub::start().await?;
     let t = Test::new(&["alice", "bob"], Some(&stub)).await?;
     let (agent, space) = agent_in_space((t.public, t.internal), &t.alice, "Team").await?;
+    resume_deleted_checkpoint(&t, &agent, &space).await?;
+    resume_deleted_space(&t, &agent, &space).await?;
+    let mails: Vec<_> = stub
+        .messages()
+        .into_iter()
+        .filter(|m| m.text.as_deref().is_some_and(|s| s.contains("erased text")))
+        .collect();
+    assert_eq!(mails.len(), 2, "{mails:?}");
+    t.close().await;
+    Ok(())
+}
+
+async fn resume_deleted_checkpoint(t: &Test, agent: &str, space: &str) -> Result<()> {
     let task = tool(
         t.public,
-        &agent,
+        agent,
         "start_task",
         json!({"space_id":space,"title":"Secret words"}),
     )
@@ -459,13 +472,13 @@ async fn operator_erase_resumes_pending_notices_after_target_deletion() -> Resul
             "POST",
             &format!("/api/v1/namespaces/team/spaces/team/tasks/{id}/checkpoints"),
         ),
-        &agent,
+        agent,
         json!({"headline":"Step","body":"Secret checkpoint body"}),
         201,
     )
     .await;
     let cp_id = cp["checkpoint"]["id"].as_str().context("checkpoint")?;
-    seed_pending_erase(&t, cp_id, "body").await?;
+    seed_pending_erase(t, cp_id, "body").await?;
     let caller = session_caller(&t.auth, &t.alice, "team").await?;
     t.auth
         .library
@@ -485,16 +498,19 @@ async fn operator_erase_resumes_pending_notices_after_target_deletion() -> Resul
     assert!(cp_preview.contains("previous_act="), "{cp_preview}");
     let cp_resumed = t.cli(cp_id, "body", Some(cp_id)).await?;
     assert!(cp_resumed.contains("resumed"), "{cp_resumed}");
+    Ok(())
+}
 
-    let task2 = tool(
+async fn resume_deleted_space(t: &Test, agent: &str, space: &str) -> Result<()> {
+    let task = tool(
         t.public,
-        &agent,
+        agent,
         "start_task",
         json!({"space_id":space,"title":"Space delete words"}),
     )
     .await?;
-    let id2 = task2["task_id"].as_str().context("task2")?;
-    seed_pending_erase(&t, id2, "title").await?;
+    let id = task["task_id"].as_str().context("task2")?;
+    seed_pending_erase(t, id, "title").await?;
     t.api(
         ("POST", "/v1/namespaces/team/spaces/team/archive"),
         json!({"confirm":true}),
@@ -507,16 +523,8 @@ async fn operator_erase_resumes_pending_notices_after_target_deletion() -> Resul
         200,
     )
     .await;
-    let resumed2 = t.cli(id2, "title", Some(id2)).await?;
-    assert!(resumed2.contains("resumed"), "{resumed2}");
-
-    let mails: Vec<_> = stub
-        .messages()
-        .into_iter()
-        .filter(|m| m.text.as_deref().is_some_and(|s| s.contains("erased text")))
-        .collect();
-    assert_eq!(mails.len(), 2, "{mails:?}");
-    t.close().await;
+    let resumed = t.cli(id, "title", Some(id)).await?;
+    assert!(resumed.contains("resumed"), "{resumed}");
     Ok(())
 }
 

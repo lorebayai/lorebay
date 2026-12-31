@@ -1902,15 +1902,10 @@ async fn erase_declined_suggestion_notifies_declining_agent() {
         let record = lorebay_core::resolve_operator_record(&f.database, task.task_id.expose())
             .await
             .unwrap();
+        let now = (Uuid::now_v7(), lorebay_types::now_millis().unwrap());
         let erased = state
             .run_write(async |write| {
-                lorebay_core::erase_record_field(
-                    write,
-                    &record,
-                    "suggestions.1.reason",
-                    (Uuid::now_v7(), lorebay_types::now_millis()?),
-                )
-                .await
+                lorebay_core::erase_record_field(write, &record, "suggestions.1.reason", now).await
             })
             .await
             .unwrap();
