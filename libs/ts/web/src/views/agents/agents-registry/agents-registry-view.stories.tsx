@@ -478,14 +478,20 @@ export const FullRegistry: Story = {
 
 export const FilterOpen: Story = {
   name: "Filter open",
-  args: FullRegistry.args,
+  args: {
+    items: registryFull
+      .filter(({ disconnected }) => !disconnected)
+      .slice(0, 20),
+  },
   play: async ({ canvas, canvasElement, userEvent }) => {
     await userEvent.click(canvas.getByRole("button", { name: /^Filter$/u }));
-    await expect(
-      await within(canvasElement.ownerDocument.body).findByRole("menu", {
-        name: "Filter",
-      }),
-    ).toBeVisible();
+    const menu = await within(canvasElement.ownerDocument.body).findByRole(
+      "menu",
+      {
+        name: "Filters",
+      },
+    );
+    await waitFor(() => expect(menu).toBeVisible());
   },
 };
 
@@ -530,7 +536,9 @@ export const ConfirmSelectedDisconnection: Story = {
     );
     await waitFor(async () => {
       await expect(
-        context.canvas.getByText(/2 agents disconnected/i),
+        within(context.canvas.getByRole("toolbar")).getByText(
+          /2 agents disconnected/i,
+        ),
       ).toBeVisible();
     });
   },
