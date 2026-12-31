@@ -60,6 +60,11 @@ pub(crate) struct AddMemberRequest {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RoleRequest {
     role: String,
+    /// Person ID or username to take each goal, keyed by goal ID or key, when making a person a Viewer.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    goals: Option<BTreeMap<String, String>>,
     /// False previews making a member a Viewer. True confirms it. Omission applies a change to an agent member. An agent caller leaves it out.
     #[builder(default = None)]
     #[serde(
@@ -476,7 +481,7 @@ async fn add_attempt(
         (status = 402, description = "A refusal's own code, for a limit", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 403, description = "access.role_not_allowed; caller.person_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "space.last_owner; goal.owner_required; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "space.last_owner; goal.owner_required; goal.offer_not_allowed; goal.state_invalid; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "validation.failed, with the effects in `preview` when making a person a Viewer requires confirmation or when making an agent a Viewer with `confirm: false`; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -494,14 +499,7 @@ pub(crate) async fn change<S: WebApiState>(
     ApiJson(request): ApiJson<RoleRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
-        return member_as_agent(
-            &state,
-            &caller,
-            (&path, key),
-            ("PATCH", "change_member"),
-            &request,
-        )
-        .await;
+        return change_as_agent(&state, &caller, (&path, key), &request).await;
     }
     if let Some(sponsor) = request.sponsor.as_deref() {
         let target = AgentMemberTarget {
@@ -513,21 +511,57 @@ pub(crate) async fn change<S: WebApiState>(
         let member = change_agent(state.library(), &caller, place, key, &request).await?;
         return Ok(member_response(member));
     }
+    change_person(&state, &caller, &path, key, request).await
+}
+
+async fn change_as_agent<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, key): (&MemberPath, Option<IdempotencyKey>),
+    request: &RoleRequest,
+) -> Result<Response, ApiProblem> {
+    if request.goals.is_some() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "only an agent reads this refusal"
+        )]
+        let detail = Message::verbatim("Agents cannot send goals.");
+        return Err(ApiProblem::invalid("goals", "unsupported", detail));
+    }
+    member_as_agent(
+        state,
+        caller,
+        (path, key),
+        ("PATCH", "change_member"),
+        request,
+    )
+    .await
+}
+
+async fn change_person<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    path: &MemberPath,
+    key: Option<IdempotencyKey>,
+    request: RoleRequest,
+) -> Result<Response, ApiProblem> {
     let role = parse_role(&request.role)?;
-    let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
+    let (space, person, ids) = resolve_member_write(state, caller, path, key).await?;
     let person_target = (person.as_str(), ids.get(1).copied());
     let call = ("PATCH", MEMBER_ROUTE, ids.clone());
-    let keyed = keyed_write(&caller, key, call, Some(&request))?;
+    let keyed = keyed_write(caller, key, call, Some(&request))?;
+    let goals = request.goals.unwrap_or_default();
+    let confirm = request.confirm.unwrap_or_default();
     let call = WriteCall {
-        caller: &caller,
+        caller,
         keyed: keyed.as_ref(),
         operation: WriteOperation::ChangeMember,
         target: CallTarget::Space(&space),
     };
     let member = match write_once(state.library(), call, async |write| {
-        let change = (role, request.confirm.unwrap_or_default());
+        let change = (role, confirm, &goals);
         let member =
-            change_space_member_role_in(write, &caller, &space, person_target, change).await?;
+            change_space_member_role_in(write, caller, &space, person_target, change).await?;
         Ok::<_, ApiProblem>((
             member,
             RecordedOutcome {
@@ -543,7 +577,7 @@ pub(crate) async fn change<S: WebApiState>(
         Written::Repeated(outcome) => {
             read_space_member(
                 state.library(),
-                &caller,
+                caller,
                 &outcome.result_ids[0].to_string(),
                 &outcome.result_ids[1].to_string(),
             )

@@ -190,6 +190,7 @@ export function FocusedReview({
   outcome,
   formOutcome,
   writesClosed = false,
+  decisionsSuspended = false,
   onDeclineDraftChange,
 }: {
   proposal: Proposal;
@@ -230,6 +231,7 @@ export function FocusedReview({
   /** The last write's outcome, for a form that covers the page's own line. */
   formOutcome?: WriteOutcome;
   writesClosed?: boolean;
+  decisionsSuspended?: boolean;
   onDeclineDraftChange?: (written: boolean) => void;
 }) {
   const t = useTranslations();
@@ -559,8 +561,9 @@ export function FocusedReview({
   const viewedCount = reviewable.filter(({ id }) => isViewed(id)).length;
   const hasPendingRule = pending.some(({ id }) => ruleIds.has(id));
   const approvable = changes.some((change) => !change.unapprovable);
+  const decisionLocked = held || decisionsSuspended;
   const batchReady =
-    !held &&
+    !decisionLocked &&
     !ownParty &&
     !viewer &&
     !reversalBlocked &&
@@ -632,7 +635,12 @@ export function FocusedReview({
       batchReady,
       pending,
       approvalAllowed: !ownParty && !reversalBlocked,
-      decisionAllowed: !held && !writesClosed && !viewer && !decidedElsewhere,
+      decisionAllowed:
+        !held &&
+        !decisionsSuspended &&
+        !writesClosed &&
+        !viewer &&
+        !decidedElsewhere,
     };
     if (lostViewed) onViewedChange?.([...seen.keys()]);
   });
@@ -833,7 +841,7 @@ export function FocusedReview({
   }
 
   const actions = {
-    held,
+    held: decisionLocked,
     decisions,
     phone,
     ownParty,
@@ -1397,7 +1405,7 @@ export function FocusedReview({
               decision={change.decision}
               proposalId={change.id}
               phone={phone}
-              control={writesClosed || held ? undefined : onNotMe}
+              control={writesClosed || decisionLocked ? undefined : onNotMe}
             />
           )
         )}
@@ -1561,6 +1569,7 @@ export function FocusedReview({
       </>,
       <div className={css.outcomes}>
         {current.unapprovable && <UnapprovableRule />}
+        {outcome && <OutcomeLine outcome={outcome} />}
         <ActionRow>
           {clean && !current.unapprovable && (
             <ReadFirstButton
@@ -1568,7 +1577,7 @@ export function FocusedReview({
               size={actionSize}
               variant="primary"
               data-dialog-submit=""
-              disabled={held}
+              disabled={decisionLocked}
               onClick={() => {
                 if (!isTextRead(changeKeys[current.id])) return;
                 if (rule) openStepUp(current);
@@ -1599,7 +1608,7 @@ export function FocusedReview({
           )}
           <Button
             size={actionSize}
-            disabled={held}
+            disabled={decisionLocked}
             onClick={() => {
               finish(current, { kind: "declined" });
             }}
@@ -1643,7 +1652,9 @@ export function FocusedReview({
         <Button
           size={actionSize}
           variant="primary"
-          disabled={!impact || Boolean(impact.restriction)}
+          disabled={
+            decisionsSuspended || !impact || Boolean(impact.restriction)
+          }
           data-agent-confirm={`${operation}-rule`}
           render={<a href={handoff} />}
           onClick={(event) => {
@@ -1658,7 +1669,7 @@ export function FocusedReview({
           textKey={confirmKey}
           size={actionSize}
           variant="primary"
-          disabled={held || !impact || Boolean(impact.restriction)}
+          disabled={decisionLocked || !impact || Boolean(impact.restriction)}
           data-agent-confirm={`${operation}-rule`}
           onClick={() => {
             if (!impact || impact.restriction || !isTextRead(confirmKey))
@@ -1897,7 +1908,7 @@ export function FocusedReview({
                 needsRest={Boolean(firstUnread)}
                 variant="primary"
                 size="touch"
-                disabled={held || (!firstUnread && !batchReady)}
+                disabled={decisionLocked || (!firstUnread && !batchReady)}
                 onShowRest={() => {
                   if (firstUnread) revealChange(firstUnread.id);
                 }}
@@ -1966,9 +1977,9 @@ export function FocusedReview({
           )}
         </>
       )}
-      {outcome && <OutcomeLine outcome={outcome} />}
     </>,
     <>
+      {outcome && <OutcomeLine outcome={outcome} />}
       {changeFoot(current)}
       {changeAction && (
         <div className={css.changeEraseAction}>{changeAction}</div>

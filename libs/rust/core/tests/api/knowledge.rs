@@ -371,6 +371,7 @@ async fn erase_comment_scope(
     cause: ErasureCause,
 ) {
     let erasure = Erasure {
+        covers_record: None,
         scope: *scope,
         tenant_id: Some(fixture.person.tenant_id.parse().unwrap()),
         space_id: Some(space_id),

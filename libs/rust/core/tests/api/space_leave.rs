@@ -411,12 +411,13 @@ async fn lead_raises_role(fixture: &Fixture) -> anyhow::Result<()> {
     fixture
         .state
         .run_write(async |write| {
+            let empty = BTreeMap::new();
             change_space_member_role_in(
                 write,
                 &fixture.person,
                 SPACE,
                 ("bob", None),
-                (SpaceRole::Contributor, false),
+                (SpaceRole::Contributor, false, &empty),
             )
             .await
         })
@@ -462,12 +463,13 @@ async fn lowered_member(fixture: &Fixture) -> anyhow::Result<Caller> {
     fixture
         .state
         .run_write(async |write| {
+            let empty = BTreeMap::new();
             change_space_member_role_in(
                 write,
                 &fixture.person,
                 SPACE,
                 ("bob", None),
-                (SpaceRole::Viewer, true),
+                (SpaceRole::Viewer, true, &empty),
             )
             .await
         })

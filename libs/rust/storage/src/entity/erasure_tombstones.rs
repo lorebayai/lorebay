@@ -9,6 +9,7 @@ pub struct Model {
     pub id: Uuid,
     pub entry_id: Uuid,
     pub tenant_id: Option<Uuid>,
+    pub covers_record_id: Option<Uuid>,
     #[sea_orm(
         column_type = "Text",
         unique_key = "erasure_tombstones_cause_scope_kind_scope_id_key"

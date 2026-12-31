@@ -671,6 +671,7 @@ async fn erase_on(
         &tx,
         &registry(),
         &[Erasure {
+            covers_record: None,
             scope,
             tenant_id: Some(TENANT_ID.parse().unwrap()),
             space_id: None,

@@ -2,6 +2,7 @@
 
 import { useTranslations } from "#translator";
 import { WaitingRequestBar, type RoadActor } from "@lorebay/ui/goal-live-road";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useState } from "react";
 import type { GoalOutline, GoalReadCheck } from "../../api/goals";
@@ -48,6 +49,7 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
   const navigate = useAppNavigate();
   const { goal, requests } = outline.header;
   const decision = useGoalDecision({ ...props, goal }, phone);
+  const decisionStatus = decision.dialog ? undefined : decision.decisionStatus;
   const canConfirm =
     decision.canAct && decision.currentHasWait && goalCanConfirm(goal);
   const scene = projectGoalLive(
@@ -171,6 +173,7 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
                   layout={layout}
                   position={1}
                   total={1}
+                  disabled={decision.decisionLocked}
                   onPrevious={noAction}
                   onNext={noAction}
                   onOpen={() => {
@@ -182,7 +185,14 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
             : undefined
         }
         spaceBanner={
-          decision.notice && <Notice role="status">{decision.notice}</Notice>
+          (decisionStatus || decision.notice) && (
+            <>
+              <OutcomeLine outcome={decisionStatus} />
+              {decision.notice && (
+                <Notice role="status">{decision.notice}</Notice>
+              )}
+            </>
+          )
         }
       />
       {decision.decisionDialog}

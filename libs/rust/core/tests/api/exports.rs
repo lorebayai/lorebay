@@ -3077,6 +3077,7 @@ async fn stage_erasure(
         tx,
         &export_registry(),
         &[Erasure {
+            covers_record: None,
             scope: Scope { kind, id },
             tenant_id: Some(tenant_id),
             space_id,
@@ -3149,6 +3150,7 @@ async fn seed_revocation_exports(
             "retain_until",
             "caught_up_at",
             "revocation_since",
+            "record_erasure_since",
         ]
         .map(Alias::new),
     );
@@ -3163,6 +3165,7 @@ async fn seed_revocation_exports(
             Expr::val(Some(built.expires_at.unwrap().0.fixed_offset())),
             Expr::val(ready + TimeDelta::days(8)),
             Expr::val(Some(now)),
+            Expr::val(DateTime::UNIX_EPOCH.fixed_offset()),
             Expr::val(DateTime::UNIX_EPOCH.fixed_offset()),
         ]);
     }
@@ -3674,6 +3677,7 @@ async fn seed_erased_goal_offer(
         &tx,
         &export_registry(),
         &[Erasure {
+            covers_record: None,
             scope: Scope {
                 kind: ScopeKind::Record,
                 id: goal.id,

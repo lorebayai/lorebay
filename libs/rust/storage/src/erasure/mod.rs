@@ -17,9 +17,10 @@ pub use purge_rows::{queue_erased_bytes, record_bytes, record_bytes_many, take_b
 pub use registry::*;
 pub use tombstones::{
     StoredTombstone, TombstoneCols, TombstoneCursor, TombstoneWindow, advance_tombstone_cutoff,
-    covering_tombstones, erase, erase_export_keys, guard_tombstones, lock_scope_for_publish,
-    matching_tombstone_exists, matching_tombstone_up_to, next_tombstone_before,
-    non_removal_tombstones, read_tombstone_window, scope_has_tombstone, tombstone_window_start,
+    covering_tombstones, erase, erase_export_keys, fence_tombstones, guard_tombstones,
+    lock_scope_for_publish, matching_tombstone_exists, matching_tombstone_up_to,
+    next_tombstone_before, non_removal_tombstones, read_tombstone_window, scope_has_tombstone,
+    tombstone_window_start,
 };
 pub(crate) use tombstones::{key_tombstones, refuse_tombstones};
 
@@ -80,6 +81,9 @@ pub struct Erasure {
     pub tenant_id: Option<Uuid>,
     /// The containing space, when the erased scope belongs to one.
     pub space_id: Option<Uuid>,
+    /// Record whose contents this removal invalidates in earlier exports.
+    #[builder(default = None)]
+    pub covers_record: Option<Uuid>,
     pub cause: ErasureCause,
     pub class: PurgeClass,
 }

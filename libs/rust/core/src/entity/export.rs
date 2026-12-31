@@ -35,6 +35,7 @@ pub struct Model {
     pub revoked_by_tombstone_id: Option<Uuid>,
     pub caught_up_at: Option<DateTimeWithTimeZone>,
     pub revocation_since: DateTimeWithTimeZone,
+    pub record_erasure_since: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

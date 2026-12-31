@@ -6,9 +6,10 @@ use chrono::{DateTime, Utc};
 use lorebay_http::{ApiTime, KeyedWrite, RouteCall};
 use lorebay_messages::{Catalogs, Message, TimeStyle, Value, message};
 use lorebay_storage::{
-    ErasureCause, Scope, ScopeChain, ScopeKind, StorageError, covering_tombstones, sealed_len,
+    ErasureCause, Scope, ScopeChain, ScopeKind, StorageError, covering_tombstones,
+    fence_tombstones, sealed_len,
 };
-use sea_orm::{DatabaseTransaction, DbErr};
+use sea_orm::{ActiveModelTrait, DatabaseTransaction, DbErr, Set};
 use serde::Serialize;
 use serde_json::json;
 use thiserror::Error;
@@ -317,6 +318,9 @@ async fn insert_export(
     let now = live_database_now(write.transaction()).await?;
     // Tombstones ahead of the durable cursor can still be in flight when an export starts.
     let position = super::export_revocation::load_position(write.transaction(), None).await?;
+    let revocation_since = position
+        .tombstone_created_at
+        .unwrap_or(DateTime::UNIX_EPOCH.fixed_offset());
     let row = Model {
         id: Uuid::now_v7(),
         tenant_id: tenant,
@@ -335,9 +339,8 @@ async fn insert_export(
         revoked_at: None,
         revoked_by_tombstone_id: None,
         caught_up_at: None,
-        revocation_since: position
-            .tombstone_created_at
-            .unwrap_or(DateTime::UNIX_EPOCH.fixed_offset()),
+        revocation_since,
+        record_erasure_since: revocation_since,
     };
     let repository = ExportRepository::builder()
         .connection(write.transaction())
@@ -352,6 +355,7 @@ async fn insert_export(
             name: access.name,
         });
     }
+    let row = fence_export(write.transaction(), row).await?;
     let answer = access.answer(row, false, now);
     write.record_export_created(
         &caller.tenant_id,
@@ -362,6 +366,20 @@ async fn insert_export(
         ),
     );
     Ok(answer)
+}
+
+async fn fence_export(tx: &DatabaseTransaction, row: Model) -> Result<Model, ExportError> {
+    let Some(sample) = fence_tombstones(tx).await? else {
+        return Ok(row);
+    };
+    // The try-lock follows all shared row locks; only this new row is updated afterwards.
+    Ok(ActiveModel {
+        id: Set(row.id),
+        record_erasure_since: Set(Ord::max(row.revocation_since, sample)),
+        ..Default::default()
+    }
+    .update(tx)
+    .await?)
 }
 
 /// The export already running in the row's scope, or none once the row is saved.

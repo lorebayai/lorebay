@@ -13,3 +13,5 @@ inbox-security-token = Token { $name } can't read security notices. Run it from 
 token-waiting = Token { $name } waits for an OK from { $whom }, so this call was refused.
 
 token-held = Token { $name } is held: { $reason }, so this call was refused.
+
+record-field-erased = [qaa] Erased by the server's operator · { $date }

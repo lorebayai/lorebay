@@ -495,6 +495,7 @@ async fn erase_account(server: &Server, account_id: &str) {
         &tx,
         &registry,
         &[Erasure {
+            covers_record: None,
             scope: Scope {
                 kind: ScopeKind::Account,
                 id: account_id.parse().unwrap(),
