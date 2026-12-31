@@ -355,7 +355,7 @@ async fn apply_rebuilt(
     // A chapter and part 1 show the task and its children as they stand; later parts list waiting records alone.
     let shows_task = query.chapter.is_some() || query.part == 1;
     if (shows_task && changes.task_changed)
-        || (changes.task_ended && !loaded.suggestions.is_empty())
+        || (changes.task_waiting_changed && !loaded.suggestions.is_empty())
     {
         return Err(reset_revision());
     }

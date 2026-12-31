@@ -49,8 +49,8 @@ pub(super) struct RebuiltChanges {
     pub restored_state: Option<TaskState>,
     /// The state, title, holder or draft of the task or of an existing child changed.
     pub task_changed: bool,
-    /// This task ended after the revision was issued.
-    pub task_ended: bool,
+    /// This task's state crossed the working/waiting boundary after the revision was issued.
+    pub task_waiting_changed: bool,
     /// An existing child recorded other work, which the live chapter's line for it shows.
     pub child_worked: bool,
 }
@@ -190,8 +190,8 @@ async fn analyze_events(
             changed.insert(task_id);
         }
         if task_id == read.task.id {
-            if event.kind == TASK_FINISHED.name || event.kind == TASK_CANCELED.name {
-                rebuilt.task_ended = true;
+            if is_waiting_state_change(event) {
+                rebuilt.task_waiting_changed = true;
             }
             let kind_id = if record.kind == "task" {
                 ("task", record.id)
@@ -280,9 +280,12 @@ async fn apply_child_and_draft_checks(
 
 /// Whether the event changes a task's state, title, holder or draft.
 fn changes_task(event: &Event) -> bool {
+    is_waiting_state_change(event) || event.kind == TASK_CHANGED.name
+}
+
+fn is_waiting_state_change(event: &Event) -> bool {
     [
         TASK_CANCELED,
-        TASK_CHANGED,
         TASK_CLAIMED,
         TASK_FINISHED,
         TASK_RETURNED,

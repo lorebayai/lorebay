@@ -5,19 +5,22 @@ use chrono::DateTime;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     AddressSuggestionInput, AskQuestion, Caller, CheckpointBody, CheckpointHeadline, CreatedTask,
-    LibraryState, NewCheckpoint, NewKnowledgeEntry, PageArgument, PersonRequestContent,
+    LibraryState, NewCheckpoint, NewKnowledgeEntry, OfferTask, PageArgument, PersonRequestContent,
     PersonRequestSource, PersonRequestTarget, PersonTimeZones, REQUEST_CREATED, REQUEST_RESOLVED,
     REQUEST_WITHDRAWN, RequestAnswer, SUGGESTION_SENT, SUGGESTIONS_SURFACE, SuggestTaskInput,
-    SuggestionAnchorInput, SuggestionTarget, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TaskChanges,
-    TaskError, TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput, TaskResultDraft,
-    TaskResultInput, TaskTarget, TaskTitle, VerifiedAgentOutcome, VerifiedItemInput,
-    add_checkpoint, address_suggestion, answer_request, approve_person_request, ask_question,
-    change_task, deliver_ordinary_arrivals, read_person_request_by_proposal_id,
-    read_task_outline_text, record_agent_call, submit_person_request, suggest_task,
-    withdraw_person_request,
+    SuggestionAnchorInput, SuggestionTarget, TASK_CHANGED, TASK_CHECKPOINT_ADDED, TASK_UNCLAIMED,
+    TaskChanges, TaskError, TaskOutlineChapterState, TaskOutlineText, TaskOutlineTextInput,
+    TaskResultDraft, TaskResultInput, TaskTarget, TaskTitle, VerifiedAgentOutcome,
+    VerifiedItemInput, add_checkpoint, address_suggestion, answer_request, approve_person_request,
+    ask_question, change_task, deliver_ordinary_arrivals, offer_task,
+    read_person_request_by_proposal_id, read_task_outline_text, record_agent_call,
+    submit_person_request, suggest_task, withdraw_person_request,
 };
+use lorebay_types::Secret;
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
+
+use super::super::helpers::{TestCallerResolver, org_member};
 
 use super::{
     FixedClock, Fixture, Gates, SPACE, new_task, wait_for_events, with_postgres, with_sqlite,
@@ -755,6 +758,46 @@ async fn assert_parted_suggestions(fixture: &Fixture) {
         &state,
         &fixture.agent,
         key_target(&task),
+        part_input(2, Some(&rev)),
+    )
+    .await
+    .unwrap_err();
+    assert_revision_reset(err);
+
+    assert_unclaim_resets_suggestion_parts(fixture, &state, &task).await;
+}
+
+async fn assert_unclaim_resets_suggestion_parts(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+) {
+    let resolver = TestCallerResolver::default();
+    let (_, sam_id) = org_member(state, &resolver, &fixture.person, "sam", &[SPACE]).await;
+    let rev = read_parts_as(state, &fixture.agent, task, (None, None)).await[0]
+        .revision
+        .clone();
+    state
+        .run_write(async |write| {
+            offer_task(
+                write,
+                &fixture.agent,
+                SPACE,
+                OfferTask::builder()
+                    .task_id(Secret::from(task.task_id.expose().to_owned()))
+                    .to(sam_id)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    wait_kind(fixture, 1, TASK_UNCLAIMED.name).await;
+
+    let err = read_task_outline_text(
+        state,
+        &fixture.agent,
+        key_target(task),
         part_input(2, Some(&rev)),
     )
     .await
