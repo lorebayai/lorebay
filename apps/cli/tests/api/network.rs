@@ -18,11 +18,10 @@ use url::{Url, form_urlencoded};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
-    agents_path, api, approve_on_step_up_page, ask_question_request, assert_json_error,
-    assert_signed_out, assert_success, assert_usage, body, create, create_entry,
-    create_person_request, create_task, expected_device_name, knowledge_json, list_items,
-    next_command, oauth, output_args, path_commands, run_list_hint, show_entry,
-    show_person_request, space_path,
+    agents_path, api, approve_on_step_up_page, ask_request, assert_json_error, assert_signed_out,
+    assert_success, assert_usage, body, create, create_entry, create_person_request, create_task,
+    expected_device_name, knowledge_json, list_items, next_command, oauth, output_args,
+    path_commands, run_list_hint, show_entry, show_person_request, space_path,
 };
 
 #[tokio::test]
@@ -399,7 +398,7 @@ const ANSWER_HELD_CHANGED: u8 = 91;
 const LOSE_REFUSED_ANSWER: u8 = 92;
 const REFUSED_ANSWER_OUTCOME: u8 = 93;
 const LOSE_AGENT_DECLINE: u8 = 94;
-const HELD_CHANGED_DETAIL: &str = "Someone picked a newer answer. The request is still pending.";
+const HELD_CHANGED_DETAIL: &str = "Nothing was changed. Another answer is held on R-1: 'Stable'.";
 
 #[derive(Debug, Default)]
 struct DiscoveryOverride {
@@ -1581,7 +1580,16 @@ async fn request_answer_explains_a_changed_hold_and_a_refused_outcome() {
     let server = &proxy.server;
     let space = create(server, "Release team").await;
     let agent = server.agent("Release agent").await;
-    let request = ask_question_request(server, &space, &agent).await;
+    let request = ask_request(
+        server,
+        &space,
+        &agent,
+        (
+            "ask",
+            json!({"question":"Which release?", "options":[{"label":"Stable"}]}),
+        ),
+    )
+    .await;
     let key = request["key"].as_str().unwrap();
     let args = [
         "request",
