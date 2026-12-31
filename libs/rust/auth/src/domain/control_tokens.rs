@@ -783,17 +783,7 @@ fn create_approval_values(
     place: &str,
     days: i64,
 ) -> Vec<ApprovalValue> {
-    let change = message!(
-        messages,
-        "control-approval-create-token-change",
-        name = MessageValue::Text(stored.name.clone())
-    )
-    .english();
     vec![
-        ApprovalValue::builder()
-            .name(message!(messages, "control-approval-label-change").english())
-            .value(change)
-            .build(),
         ApprovalValue::builder()
             .name(message!(messages, "control-approval-label-name").english())
             .value(stored.name.clone())

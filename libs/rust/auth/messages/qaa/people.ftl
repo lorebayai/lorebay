@@ -21,11 +21,9 @@ personal-token-viewer-read-only = You can only read here, so your token can only
 
 personal-token-expiry-too-long = The requested token life exceeds this server’s longest token life.
 personal-token-waiting = waiting for an OK from { $whom }
-control-approval-label-change = [qaa] Change
 control-approval-label-where = [qaa] Where
 control-approval-label-can = [qaa] Can
 control-approval-label-expires = [qaa] Expires
-control-approval-create-token-change = [qaa] Create personal token { $name }
 control-approval-can-read = [qaa] Read
 control-approval-can-read-write = [qaa] Read and write
 control-approval-expires-days = [qaa] { $days } days
