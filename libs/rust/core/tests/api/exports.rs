@@ -3860,7 +3860,54 @@ async fn seed_export_stepped_in(
         })
         .await
         .unwrap();
+    let proposed = state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &f.agent,
+                PersonRequestSource::Task(super::helpers::target(&task)),
+                vec![PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "Erased export guide".into(),
+                        None,
+                        "Summary".into(),
+                        "Body".into(),
+                    )
+                    .unwrap(),
+                    rationale: Some("Improve the guide".into()),
+                }],
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .remove(0)
+        .person_request;
+    let proposal = &proposed.details.proposals[0];
+    let approved =
+        super::person_requests::approve(state, owner, &proposal.id, proposal.hash.clone())
+            .await
+            .unwrap();
+    let entry_key = approved.details.proposals[0].target.key.clone().unwrap();
     let answer = super::suggestions::finish_with_person_answer(f, state, &task, &f.agent).await;
+    state
+        .run_write(async |write| {
+            lorebay_core::erase_knowledge(
+                write,
+                owner,
+                SPACE,
+                lorebay_core::EraseKnowledgeInput {
+                    version: None,
+                    target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
+                    proposal: None,
+                    confirm: true,
+                    name: Some(proposal.proposed_title.clone()),
+                },
+            )
+            .await
+        })
+        .await
+        .unwrap();
     (task, sent.id, answer)
 }
 
@@ -3869,6 +3916,7 @@ async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
         store,
         Gates {
             surfaces: vec![lorebay_core::SUGGESTIONS_SURFACE],
+            personal_context_erasure: Some(store.fixture.personal_context_erasure.clone()),
             ..Gates::default()
         },
     );

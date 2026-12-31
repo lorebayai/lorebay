@@ -1,8 +1,9 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use lorebay_http::ApiTime;
+use lorebay_storage::{ErasureCause, Scope, ScopeKind, covering_tombstones};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -12,10 +13,10 @@ use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::person_requests::decided;
 use crate::entity::space_person_request;
-use crate::repository::PersonRequestRepository;
+use crate::repository::{PersonRequestRepository, RESULT_BATCH};
 use crate::{
-    Caller, LibraryState, OperationHandle, PersonRequestStatus, RequestRead, RequestResolution,
-    Suggestion,
+    Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState, OperationHandle,
+    PersonRequestStatus, RequestRead, RequestResolution, Suggestion, TargetKind,
 };
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -71,7 +72,7 @@ pub(super) async fn task_answers(
         .build()
         .for_tasks(tenant, tasks)
         .await?;
-    let rows: Vec<_> = rows
+    let mut rows: Vec<_> = rows
         .into_iter()
         .filter(|row| {
             row.kind != "result"
@@ -82,6 +83,52 @@ pub(super) async fn task_answers(
                 )
         })
         .collect();
+    if rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let scopes: Vec<_> = rows
+        .iter()
+        .map(|row| Scope {
+            kind: ScopeKind::Record,
+            id: row.id,
+        })
+        .collect();
+    let erased: HashSet<_> = covering_tombstones(handle.transaction(), &scopes)
+        .await?
+        .into_iter()
+        .filter(|row| row.cause != ErasureCause::Removal)
+        .map(|row| row.scope.id)
+        .collect();
+    rows.retain(|row| !erased.contains(&row.id));
+    if rows.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if let Some(caller) = caller {
+        let mut allowed = HashSet::new();
+        for batch in rows.chunks(RESULT_BATCH) {
+            let ids: Vec<_> = batch.iter().map(|row| row.id.to_string()).collect();
+            let calls: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    CallContext::builder()
+                        .caller(caller)
+                        .operation(CallOperation::Read("get_request"))
+                        .target(CallTarget::Object(TargetKind::Request, id))
+                        .build()
+                })
+                .collect();
+            let decisions = state
+                .allow_caller_policy_batch(handle.transaction(), &calls)
+                .await?;
+            allowed.extend(batch.iter().zip(decisions).filter_map(|(row, decision)| {
+                matches!(decision, Allowance::Allowed).then_some(row.id)
+            }));
+        }
+        rows.retain(|row| allowed.contains(&row.id));
+        if rows.is_empty() {
+            return Ok(HashMap::new());
+        }
+    }
     let ids = rows
         .iter()
         .filter_map(|row| row.decided_by)
