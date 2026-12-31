@@ -17,9 +17,9 @@ use crate::args::{
     OutputMode, Page, PersonRequestCommand, PersonRequestStatus,
 };
 use crate::constants::{
-    AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
-    REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
-    USAGE_EXIT,
+    AGENT_NOT_WAITING, CLI_CANCELLED, CLI_DECISION_REFUSED, CLI_USAGE, CODE, DESTINATION,
+    NAMESPACES, OUTCOME_WAITING, REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE,
+    REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP, USAGE_EXIT,
 };
 use crate::credentials::{
     ReviewedProposal, Session, StateAccess, Store, WriteTarget, WriteTargetKind,
@@ -1782,7 +1782,7 @@ async fn approve_with_edits(
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    let body = result.map_err(outdated_guidance)?;
+    let body = decision_result(place, key, result).await?;
     approval_outcome(session, target, body, wait).await
 }
 
@@ -2169,8 +2169,12 @@ async fn send_decision(
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
+    decision_result(place, key, result).await
+}
+
+async fn decision_result<T>(place: &RequestPlace, key: &str, result: Result<T>) -> Result<T> {
     match result.map_err(outdated_guidance) {
-        Err(error) if error.body()["code"] == "cli.decision_refused" => {
+        Err(error) if error.body()["code"] == CLI_DECISION_REFUSED => {
             let Ok(current) = place.read(key).await else {
                 return Err(error);
             };

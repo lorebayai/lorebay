@@ -24,10 +24,10 @@ use crate::cli_env::{
 };
 use crate::constants::{
     ACCESS_DENIED, AGENT_HEADER, AUTH_UNAUTHORIZED, CLI_CONNECTION, CLI_CREDENTIALS,
-    CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, CONNECTION_EXIT, DETAIL, DEVICE_CODE,
-    DISCOVERY_PATH, ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_IN_PROGRESS,
-    IDEMPOTENCY_KEY, INVALID_GRANT, LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SESSION_HEADER,
-    SIGN_IN_PATH,
+    CLI_DECISION_NOT_RECEIVED, CLI_DECISION_REFUSED, CLI_LOGIN_REQUIRED, CLI_USAGE,
+    CLIENT_ID_FIELD, CODE, CONNECTION_EXIT, DETAIL, DEVICE_CODE, DISCOVERY_PATH, ERROR, EXIT_CODE,
+    FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY, INVALID_GRANT,
+    LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SESSION_HEADER, SIGN_IN_PATH,
 };
 
 use crate::credentials::{
@@ -476,11 +476,11 @@ impl Http {
         match body["state"].as_str() {
             Some("accepted") => Ok(body),
             Some("refused") => Err(Failure::local(
-                "cli.decision_refused",
+                CLI_DECISION_REFUSED,
                 "That didn’t go through.",
             )),
             Some("not_received") => Err(Failure::local(
-                "cli.decision_not_received",
+                CLI_DECISION_NOT_RECEIVED,
                 "Your decision didn’t arrive. Choose again.",
             )),
             _ => Err(invalid_response()),
