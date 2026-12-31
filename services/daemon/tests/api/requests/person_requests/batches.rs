@@ -6,7 +6,7 @@ use crate::helpers::{
     namespace_space_path, request,
 };
 use crate::idempotency;
-use crate::knowledge::helpers::seed;
+use crate::knowledge::helpers::{by_key as knowledge_by_key, seed};
 use crate::tasks::helpers::space_member;
 
 use super::helpers::{
@@ -324,7 +324,7 @@ async fn view_knowledge_refuses_agent_and_non_approver() {
 
 #[tokio::test]
 async fn get_request_counts_proposals_viewed() {
-    let (server, owner, bob, carol, _, _, batch) = setup_team_batch_for_view(false).await;
+    let (server, owner, bob, carol, _, agent, batch) = setup_team_batch_for_view(false).await;
     let req_key = batch["requests"][0]["key"].as_str().unwrap();
 
     let viewer_read = read(&server, &carol, req_key).await;
@@ -365,6 +365,28 @@ async fn get_request_counts_proposals_viewed() {
     )
     .await;
     assert_eq!(owner_list["items"][0]["viewed_count"], "2 of 2 viewed");
+
+    let attached = seed(&server, &owner, "With file").await;
+    let attach = request(
+        &server,
+        &owner,
+        Method::POST,
+        &format!(
+            "{}/attach",
+            knowledge_by_key(attached["key"].as_str().unwrap())
+        ),
+        json!({"version": 1, "name": "note.txt", "encoding": "utf-8", "content": "hello"}),
+    )
+    .await;
+    assert_eq!(attach.status(), StatusCode::CREATED);
+    let delete_request = submit(
+        &server,
+        &agent,
+        json!({"action": "delete", "version": 2, "target_key": attached["key"], "rationale": "Obsolete"}),
+    )
+    .await;
+    let delete_read = read(&server, &owner, delete_request["key"].as_str().unwrap()).await;
+    assert_eq!(delete_read["proposals"][0]["viewed"], true);
     server.stop().await;
 }
 

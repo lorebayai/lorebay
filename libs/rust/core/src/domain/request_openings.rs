@@ -186,9 +186,7 @@ async fn matching_proposal_views<'a>(
         if !proposal_viewable(role, person_id, &seen, entry, reverses_decision) {
             continue;
         }
-        if seen.action != "delete"
-            && let Some(version) = seen.base_version
-        {
+        if let Some(version) = seen.base_version {
             pairs.insert((seen.knowledge_id, version));
         }
         eligible.push((seen, entry, hash.as_str()));
@@ -204,9 +202,7 @@ async fn matching_proposal_views<'a>(
     };
     let mut views = Vec::new();
     for (seen, entry, hash) in eligible {
-        let base_version = (seen.action != "delete")
-            .then(|| find_content_version(&versions, seen.knowledge_id, seen.base_version))
-            .flatten();
+        let base_version = find_content_version(&versions, seen.knowledge_id, seen.base_version);
         if proposal_hash(&seen, entry, base_version)? != hash {
             continue;
         }
