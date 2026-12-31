@@ -146,11 +146,13 @@ mod knowledge;
 mod knowledge_mark;
 mod knowledge_proposal;
 mod knowledge_proposal_revision;
+mod knowledge_proposal_view;
 mod knowledge_read;
 pub(crate) use knowledge_proposal::{
     KnowledgeProposalRepository, OpenProposalMeta, ProposalRequester,
 };
 pub(crate) use knowledge_proposal_revision::KnowledgeProposalRevisionRepository;
+pub(crate) use knowledge_proposal_view::KnowledgeProposalViewRepository;
 mod knowledge_version;
 mod member;
 mod person;
