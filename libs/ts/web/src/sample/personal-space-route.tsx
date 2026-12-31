@@ -1,3 +1,4 @@
+import { agentServer, joinTools } from "./people";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
 import { routePath } from "../routes";
@@ -454,7 +455,8 @@ function PersonalSpacePage({
                         namespace: session.personalNamespace.slug,
                         space: record.slug,
                       }),
-                      onConnect: () => {
+                      tools: joinTools(agentServer),
+                      onSelectTool: () => {
                         session.setSetupConnected((current) => ({
                           ...current,
                           [setupKey]: true,

@@ -812,6 +812,12 @@ a:is(.area, .tab, .section) {
     );
   }
 
+  .frame[data-scroll-phone-workspace]
+    .workspace[data-footer]
+    > .content:has([data-staged-sheet]) {
+    padding-block-end: 0;
+  }
+
   .workspaceFooter {
     flex: none;
     min-inline-size: 0;

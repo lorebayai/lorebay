@@ -149,6 +149,11 @@ and through which channel. For a decision made in the person's name, the pane
 shows Not me. On a computer, a one-step take-back puts "Taken back · Undo" on
 the row for ten seconds; on a phone it sits in the opened record.
 
+In a batch, each decided change shows its own channel. Where an agent relayed
+a reply, the quote and any **Not me** or **Undo** action sit with that change.
+This also applies while another change is waiting. A taken-back change names
+who took it back. An opened record keeps long replies in full.
+
 With no matching relayed decisions, the band shows "Nothing was recorded in
 your name in <name>." (with Clear filter when a filter is set).
 
@@ -161,6 +166,10 @@ Stories in Storybook
 
 - Resolved
 - Resolved on a phone
+- A pending batch with a relayed approval
+- A pending batch with a relayed approval on a phone
+- A resolved batch with decisions made in chat
+- A resolved batch with decisions made in chat on a phone
 - Recorded by agents
 - Recorded by agents on a phone
 - Recorded by agents · empty
@@ -217,9 +226,10 @@ The card offers Claude, Claude Code and Codex, with Cursor, Copilot CLI,
 Antigravity (with Google's one-color mark) and Another tool under More. More
 stays open once the person opens it to pick a tool. A choice
 opens that tool's [connect steps](../../../agents/join-prompt/wireframes.md)
-over the page. On a phone the card first says to set this up on the computer,
-with an address short enough to type there, and to copy. It shows no
-`https://` and holds no ID.
+over the page. On a phone the card says setup is easiest on a computer.
+More tools holds the copyable page address in the empty Inbox. When the
+card is embedded with other content, the address stands beside the hint.
+It shows no `https://` and holds no ID.
 
 The card reads the connection again when the page is focused and when the
 steps close. With a tool signed in and no agent in a space it says the next

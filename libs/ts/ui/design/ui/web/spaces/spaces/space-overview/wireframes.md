@@ -48,7 +48,8 @@ forcing an off or empty At work now row). Otherwise At work now shows "N
 failed" with a red dot, or "N working" with a green dot when tasks are running
 (including below a leading `Failed tasks` row when nothing waits). Waiting on
 people shows its muted total count,
-opening the panel. Latest results omits any count the page does not read.
+opening the panel. Knowledge health shows the count of flags visible to the
+reader (omitted when zero or empty), opening the Health view. Latest results omits any count the page does not read.
 Tapping a row retries a failed card or opens the card's panel or destination
 route.
 
@@ -57,17 +58,16 @@ route.
 Story: A new space's Overview.
 
 A new space opens with the setup card, here for a reader in an
-org who sponsors no agent, as [Get started](../get-started/wireframes.md#get-started-1) draws its states.
+org who sponsors no agent, as [First steps](../get-started/wireframes.md#first-steps-1) draws its states.
 It stays until the reader's agent joins this space, the reader hides it or a
 lead dismisses it for everyone, and it stands across the page above the
 widgets. While requests in this space wait on the reader, the line "1 waiting
 on you · Open" or "3 waiting on you · Open" sits directly above the card,
 whether or not a widget holds them. One request opens on its own; several
 open Waiting on people beside the Overview. The Inbox count of 3 comes from
-other spaces, so no line shows here. Goals reads "No goals · New goal ›", and "No goals" for
-Viewers; each other empty widget shows its own one-line empty copy. Each
-shows its records as soon as the first exists. The setup card and the
-marked sample leave all six Balanced widgets in their saved order.
+other spaces, so no line shows here. Empty widgets are omitted. Invite your
+team stays reachable, and Hide and Edit layout are in the space menu when
+the centered first steps take the place of the title row.
 
 ## A new space's Overview on a phone
 

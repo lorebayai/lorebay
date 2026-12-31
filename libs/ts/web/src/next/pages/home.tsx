@@ -160,7 +160,7 @@ async function readPage(address: string) {
   const inboxBanner =
     banner.ok && filled(banner.value) ? banner.value : undefined;
   // An unread banner may hold an invitation, which the card alone would pass over.
-  // With a space, a shown invitation keeps Get started in the card's place.
+  // With a space, a shown invitation keeps the First steps widget.
   const start = !banner.ok
     ? offersCard
       ? { connectUnread: true }
@@ -243,6 +243,7 @@ export default withAreas(
     "ui.charts",
     "comments",
     "web.connectAi",
+    "ui.spaces",
     "ui.diffView",
     "ui.files",
     "web.home",
@@ -251,7 +252,7 @@ export default withAreas(
     "web.knowledge",
     "web.knowledgeReview",
     "web.requestReview",
-    "requests",
+    "web.requests",
     "ui.widgetPatterns",
     "ui.widgets",
   ],

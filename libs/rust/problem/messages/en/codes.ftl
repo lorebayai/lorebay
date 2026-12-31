@@ -10,6 +10,10 @@ export-running =
     .title = Export running
 export-voided =
     .title = Export voided
+knowledge-batch-not-viewed =
+    .title = Batch not viewed
+knowledge-step-up-required =
+    .title = Step-up required
 
 # Titles of the codes lorebay-types names.
 

@@ -298,6 +298,7 @@ fn member() -> TableCreateStatement {
         .col(text_null(Member::RemovedCause))
         .col(text_null(Member::RemovedActorName))
         .col(timestamp_with_time_zone_null(Member::RemovedActorAt))
+        .col(timestamp_with_time_zone_null(Member::OwnerTransferredAt))
         .col(boolean(Member::ReturnNeedsOk).default(false))
         .col(timestamp_with_time_zone(Member::CreatedAt))
         .col(timestamp_with_time_zone(Member::UpdatedAt))
@@ -328,6 +329,14 @@ fn member() -> TableCreateStatement {
 
 fn member_checks_and_keys(table: &mut TableCreateStatement) {
     table
+        .check((
+            "member_owner_transferred_at_check",
+            Expr::col(Member::OwnerTransferredAt)
+                .is_null()
+                .or(Expr::col(Member::AgentId)
+                    .is_null()
+                    .and(Expr::col(Member::State).eq("removed"))),
+        ))
         .check((
             "member_agent_name_check",
             Expr::col(Member::AgentName)
@@ -367,7 +376,12 @@ fn member_checks_and_keys(table: &mut TableCreateStatement) {
                 .or(Expr::col(Member::AgentId)
                     .is_not_null()
                     .and(Expr::col(Member::ContextRevision).is_null())),
-        ))
+        ));
+    member_role_checks(table);
+}
+
+fn member_role_checks(table: &mut TableCreateStatement) {
+    table
         .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
         .check(Expr::col(Member::OwnRole).is_in(["owner", "admin", "contributor", "viewer"]))
         .check(

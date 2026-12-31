@@ -108,6 +108,19 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         entry: Uuid,
         version: Option<i64>,
     ) -> Result<Vec<Uuid>, DbErr> {
+        self.held_void_parent_ids_for_entries(&BTreeSet::from([entry]), version)
+            .await
+    }
+
+    /// Requests of any status whose held Not me would put a proposal back on these entries.
+    pub async fn held_void_parent_ids_for_entries(
+        &self,
+        entries: &BTreeSet<Uuid>,
+        version: Option<i64>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
         // Joins by primary key from the live holds, whatever the size of the history.
         let decision = Entity::belongs_to(relay::Entity)
             .from(Column::DecisionId)
@@ -116,6 +129,7 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         Entity::find()
             .select_only()
             .column(Column::RequestId)
+            .distinct()
             .join(JoinType::InnerJoin, decision)
             .join(
                 JoinType::InnerJoin,
@@ -123,7 +137,7 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
             )
             .filter(Column::State.eq("held"))
             .filter(Column::Kind.eq("not_me"))
-            .filter(proposal::Column::KnowledgeId.eq(entry))
+            .filter(proposal::Column::KnowledgeId.is_in(entries.iter().copied()))
             .apply_if(version, |query, number| {
                 query.filter(proposal::Column::BaseVersion.eq(number))
             })

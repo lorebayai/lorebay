@@ -92,7 +92,11 @@ export function EntryMenu({
     ...(activity && !proposed
       ? [{ id: "/entry-reads", label: t("ui.knowledge.reading.agentReads") }]
       : []),
-  ].sort((a, b) => Number(a.id === "/remove") - Number(b.id === "/remove"));
+  ].sort((a, b) => {
+    const rank = (id: string) =>
+      id === "/erase" ? 2 : id === "/remove" ? 1 : 0;
+    return rank(a.id) - rank(b.id);
+  });
 
   if (phone && pin) {
     return (

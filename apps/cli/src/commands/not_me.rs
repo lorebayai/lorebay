@@ -85,14 +85,14 @@ pub(super) async fn task(
     }
     let named = records::named(store, supplied, task, RecordKind::Task).await?;
     let (space, current) = if named.space.is_none() && records::is_task_id(&named.item) {
-        let session = resolve_sign_in(&named.store, TASK_GROUP)?;
+        let session = resolve_sign_in(&named.store, TASK_GROUP).await?;
         if let Some(saved) =
             WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
         {
             return retry_task(&session, saved, (yes, mode)).await;
         }
         let path = api_path(&[NAMESPACES, &session.sign_in.namespace, TASKS, &named.item])?;
-        let current = Http::new()?
+        let current = Http::for_session(&session)?
             .authorized(&session, Method::GET, &path, None)
             .await?;
         let slug = required_text(&current["space"], "slug")?.to_owned();
@@ -107,7 +107,7 @@ pub(super) async fn task(
             return retry_task(&session, saved, (yes, mode)).await;
         }
         let path = space.path(&[TASKS, &item])?;
-        let current = Http::new()?
+        let current = Http::for_session(&session)?
             .authorized(&session, Method::GET, &path, None)
             .await?;
         (space, current)
@@ -150,7 +150,7 @@ async fn named_knowledge(
     (version, mark): (Option<i64>, Option<String>),
 ) -> Result<Choice> {
     let path = space.knowledge_path(entry, None)?;
-    let current = Http::new()?
+    let current = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &path, None)
         .await?;
     let key = required_text(&current, "key")?;
@@ -282,7 +282,8 @@ async fn approval(
 /// The namespace and space by their IDs, so a resend keeps its path after a slug changes.
 async fn by_id(space: Space, record: &Value) -> Result<Space> {
     let space_id = required_text(&record["space"], "id")?;
-    super::knowledge_health::space_by_ids(&Http::new()?, &space, space_id).await
+    super::knowledge_health::space_by_ids(&Http::for_session(&space.session)?, &space, space_id)
+        .await
 }
 
 fn noun(request: &Value) -> &'static str {
@@ -360,7 +361,7 @@ async fn send(
         }
         (None, None, None) => json!({"decision": target.id}),
     };
-    let http = Http::new()?;
+    let http = Http::for_session(session)?;
     match write {
         Some(write) => {
             http.authorized_write(session, (Method::POST, path), &input, write)

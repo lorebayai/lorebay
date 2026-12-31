@@ -50,7 +50,8 @@ enum AttachOutcome {
 
 #[derive(Serialize, ToSchema)]
 pub(crate) struct KnowledgeAttachResponse {
-    file: KnowledgeProposalEntryFileResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<KnowledgeProposalEntryFileResponse>,
     #[serde(flatten)]
     result: AttachOutcome,
 }
@@ -76,7 +77,7 @@ impl TryFrom<KnowledgeUpload> for KnowledgeAttachResponse {
                 )),
             };
         Ok(Self {
-            file: upload.file.into(),
+            file: upload.file.map(Into::into),
             result,
         })
     }
@@ -151,7 +152,13 @@ pub(crate) async fn attach<S: WebApiState>(
             read_started_agent_file(state.library(), &caller, &id.to_string()).await?
         }
     };
-    let answer = finish_start(&state, &caller, started, content).await?;
+    let answer = match finish_store(&state, &caller, started, content).await? {
+        StartedAgentFile::Knowledge(upload) => {
+            AttachAnswer::Attached(Box::new((*upload).try_into()?))
+        }
+        StartedAgentFile::Open(store) => AttachAnswer::Store(Box::new(store.try_into()?)),
+        _ => return Err(anyhow::anyhow!("Expected a Knowledge attachment store").into()),
+    };
     Ok((StatusCode::CREATED, Json(answer)).into_response())
 }
 
@@ -185,21 +192,19 @@ fn attachment_input<S: WebApiState>(
     Ok((AttachKnowledgeInput { target, name, size }, content))
 }
 
-async fn finish_start<S: WebApiState>(
+pub(super) async fn finish_store<S: WebApiState>(
     state: &S,
     caller: &Caller,
     started: StartedAgentFile,
     content: Option<Vec<u8>>,
-) -> Result<AttachAnswer, ApiProblem> {
+) -> Result<StartedAgentFile, ApiProblem> {
     let store = match started {
-        StartedAgentFile::Knowledge(upload) => {
-            return Ok(AttachAnswer::Attached(Box::new((*upload).try_into()?)));
-        }
+        done @ (StartedAgentFile::Knowledge(_) | StartedAgentFile::Staged(_)) => return Ok(done),
         StartedAgentFile::Open(store) => store,
         _ => return Err(anyhow::anyhow!("Expected a Knowledge attachment store").into()),
     };
     let Some(content) = content else {
-        return Ok(AttachAnswer::Store(Box::new(store.try_into()?)));
+        return Ok(StartedAgentFile::Open(store));
     };
     let at = FileAt {
         space: &store.space_id,
@@ -231,9 +236,8 @@ async fn finish_start<S: WebApiState>(
     )
     .await?;
     match complete_upload(state.library(), caller, report).await? {
-        CompletedUpload::Knowledge(upload) => {
-            Ok(AttachAnswer::Attached(Box::new((*upload).try_into()?)))
-        }
+        CompletedUpload::Knowledge(upload) => Ok(StartedAgentFile::Knowledge(upload)),
+        CompletedUpload::Staged(store) => Ok(StartedAgentFile::Staged(store)),
         _ => Err(anyhow::anyhow!("Expected a Knowledge attachment").into()),
     }
 }

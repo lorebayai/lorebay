@@ -2,6 +2,9 @@
 
 import { erasedKnowledgeName } from "../../../../tables/request-name";
 
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
+import { ProposalDecisionReceipt } from "../../requests/proposal-decision-receipt";
+
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import {
@@ -113,7 +116,6 @@ import {
   type ReviewEntryIntent,
   type ReviewEdits,
   type ReviewOpening,
-  type StartReviewNotMe,
 } from "./review-model";
 import {
   RuleConfirmation,
@@ -144,78 +146,6 @@ function RecordedOutcome({ decision }: { decision: Decision }) {
         </span>
       )}
     </p>
-  );
-}
-
-function ApprovalRelay({
-  relay,
-  phone,
-  closingApproval = false,
-  startNotMe,
-}: {
-  relay: NonNullable<Proposal["approvalRelay"]>;
-  phone: boolean;
-  closingApproval?: boolean;
-  startNotMe?: StartReviewNotMe;
-}) {
-  const t = useTranslations();
-  const words = useNotMeMessages();
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<string>();
-  const target = relay.notMe;
-  return (
-    <div className={css.outcomes}>
-      <ProvenanceLine
-        segments={[
-          ...(closingApproval
-            ? [
-                {
-                  kind: "text" as const,
-                  text: t("web.knowledgeReview.focusedReview.closingApproval"),
-                },
-              ]
-            : []),
-          { kind: "channel", text: relay.channel },
-          ...(relay.takenBackBy !== undefined
-            ? [
-                {
-                  kind: "text" as const,
-                  text: words.takenBackBy(relay.takenBackBy),
-                },
-              ]
-            : []),
-          ...(relay.quote
-            ? [
-                {
-                  kind: "text" as const,
-                  text: words.said(relay.sponsor, relay.quote),
-                },
-              ]
-            : []),
-        ]}
-      />
-      {target && startNotMe && (
-        <div className={phone ? css.phoneStack : css.outcome}>
-          <Button
-            data-confirm="review-not-me"
-            size={phone ? "touch" : "sm"}
-            variant="ghost"
-            loading={pending}
-            onClick={async () => {
-              setFailure(undefined);
-              setPending(true);
-              setFailure(await startNotMe(target));
-              setPending(false);
-            }}
-          >
-            {words.notMe}
-          </Button>
-        </div>
-      )}
-      {failure && (
-        <OutcomeLine outcome={{ kind: "failed", message: failure }} />
-      )}
-    </div>
   );
 }
 
@@ -259,6 +189,7 @@ export function FocusedReview({
   focusOnOpen,
   ruleSnapshot,
   completedAction,
+  renderChangeAction,
   paneRef,
   comments: recordComments,
   editOnApprove = true,
@@ -276,13 +207,14 @@ export function FocusedReview({
   onDecision: (id: string, decision: Decision) => void;
   onApproveAll: (decisions: Decisions) => void;
   onTakeBack?: TakeBackChange;
-  onNotMe?: StartReviewNotMe;
+  onNotMe?: ProposalNotMeControl;
   onEntry?: (id: string, intent?: ReviewEntryIntent) => void;
   onBack?: () => void;
   backHref?: string;
   focusOnOpen: boolean;
   ruleSnapshot?: Omit<RuleConfirmationSnapshot, "proposal" | "agent">;
   completedAction?: ReactNode;
+  renderChangeAction?: (change: Change) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
   editOnApprove?: boolean;
@@ -1000,8 +932,10 @@ export function FocusedReview({
   function renderPane(body: ReactNode, foot?: ReactNode) {
     const completed =
       !proposal.erasure &&
+      !proposal.erasedAt &&
+      !proposal.changes.every((change) => change.erasure) &&
       pending.length === 0 &&
-      stale.length === 0 &&
+      stale.every((change) => change.staleReason === "removed") &&
       completedAction;
     const pinned = (held || foot || completed) && (
       <>
@@ -1027,7 +961,7 @@ export function FocusedReview({
           </Notice>
         )}
         {foot}
-        {completed}
+        {completed && <div className={css.completedAction}>{completed}</div>}
       </>
     );
     const pane = (
@@ -1311,47 +1245,36 @@ export function FocusedReview({
 
   function changeFoot(change: Change) {
     const foot = changeActions(change);
-    const shownInRelay =
-      relay &&
-      proposal.approvalRelay?.changeId === change.id &&
-      proposal.approvalRelay.takenBackBy === change.takenBackBy;
-    return change.takenBackBy && !shownInRelay ? (
+    if (!change.takenBackBy && !change.decision) return foot;
+    return (
       <div className={css.outcomes}>
-        <ProvenanceLine
-          segments={[
-            { kind: "text", text: notMeWords.takenBackBy(change.takenBackBy) },
-          ]}
-        />
         {foot}
+        {change.takenBackBy ? (
+          <ProvenanceLine
+            segments={[
+              {
+                kind: "text",
+                text: notMeWords.takenBackBy(change.takenBackBy),
+              },
+            ]}
+          />
+        ) : (
+          change.decision && (
+            <ProposalDecisionReceipt
+              decision={change.decision}
+              proposalId={change.id}
+              phone={phone}
+              control={writesClosed || held ? undefined : onNotMe}
+            />
+          )
+        )}
       </div>
-    ) : (
-      foot
     );
   }
 
   function changeActions(change: Change) {
-    if (change.takenBackBy && decisions[change.id])
-      return proposal.approvalRelay?.changeId === change.id ? relay : undefined;
+    if (change.takenBackBy && decisions[change.id]) return;
     const textKey = changeKeys[change.id];
-    if (relay && (single || proposal.approvalRelay?.changeId === change.id)) {
-      return (
-        <div className={css.outcomes}>
-          <ReviewChangeActions
-            change={change}
-            textKey={textKey}
-            onShowRest={
-              commentsOpen
-                ? () => {
-                    showRestFromComments(change.id);
-                  }
-                : undefined
-            }
-            {...actions}
-          />
-          {relay}
-        </div>
-      );
-    }
     return viewer &&
       !decisions[change.id] &&
       !change.stale &&
@@ -1649,20 +1572,6 @@ export function FocusedReview({
   const rationale = quoted(proposal.rationale);
   const whyOf = (change: Change) =>
     change.rationale || proposal.rationale || undefined;
-  const closingApproval = !single && !proposal.approvalRelay?.changeId;
-  const relay = proposal.approvalRelay && (
-    <ApprovalRelay
-      key={viewStateKey(
-        proposal.approvalRelay.channel,
-        proposal.approvalRelay.sponsor,
-        proposal.approvalRelay.quote,
-      )}
-      relay={proposal.approvalRelay}
-      phone={phone}
-      closingApproval={closingApproval}
-      startNotMe={onNotMe}
-    />
-  );
   const header = (
     <header className={css.requestHead}>
       <Heading {...headingProps}>
@@ -1674,7 +1583,6 @@ export function FocusedReview({
       </Heading>
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
       {secondLine(!single)}
-      {closingApproval && relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
       {!single && rationale}
@@ -1762,6 +1670,9 @@ export function FocusedReview({
           {changes.map((change) => {
             const summary = summaryRevision(change);
             const decision = decisions[change.id];
+            const changeAction = !single
+              ? renderChangeAction?.(change)
+              : undefined;
             return (
               <Fragment key={change.id}>
                 {withdrawal && (
@@ -1825,6 +1736,9 @@ export function FocusedReview({
                   </p>
                 ) : null}
                 {!proposal.rationale && quoted(change.rationale)}
+                {changeAction && (
+                  <div className={css.changeEraseAction}>{changeAction}</div>
+                )}
               </Fragment>
             );
           })}
@@ -1972,6 +1886,7 @@ export function FocusedReview({
       ) : (
         <div className={css.phoneStack}>
           {changeFoot(phoneChange)}
+          {renderChangeAction?.(phoneChange)}
           <Button
             variant="ghost"
             size="touch"
@@ -2063,45 +1978,56 @@ export function FocusedReview({
             setForm(null);
           }}
         >
-          {changes.map((change) => (
-            <AccordionItem key={change.id} value={change.id}>
-              <AccordionHeader>
-                <AccordionTrigger
-                  className={css.changeTrigger}
-                  ref={(button) => {
-                    if (button) itemTriggers.current.set(change.id, button);
-                    else itemTriggers.current.delete(change.id);
-                  }}
-                >
-                  <ChangeRowLabel change={change} status={statusFor(change)} />
-                </AccordionTrigger>
-              </AccordionHeader>
-              <AccordionPanel className={css.changePanel}>
-                {open === change.id && (
-                  <div className={css.article}>
-                    <ChangeEvidence
-                      context={context}
-                      proposal={proposal}
+          {changes.map((change) => {
+            const changeAction = renderChangeAction?.(change);
+            return (
+              <AccordionItem key={change.id} value={change.id}>
+                <AccordionHeader>
+                  <AccordionTrigger
+                    className={css.changeTrigger}
+                    ref={(button) => {
+                      if (button) itemTriggers.current.set(change.id, button);
+                      else itemTriggers.current.delete(change.id);
+                    }}
+                  >
+                    <ChangeRowLabel
                       change={change}
-                      kindLine={kindLineFor(change)}
-                      impact={impactFor(change)}
-                      pending={pendingIds.has(change.id)}
-                      textKey={changeKeys[change.id]}
-                      markRule
-                      layout={phone ? "inline" : layout}
-                      why={proposal.rationale ? undefined : change.rationale}
-                      detailsOpen={opening.preview}
-                      decisions={decisions}
-                      drafts={ruleDrafts}
-                      links={links}
-                      onViewed={markViewed}
+                      status={statusFor(change)}
                     />
-                    {changeFoot(change)}
-                  </div>
-                )}
-              </AccordionPanel>
-            </AccordionItem>
-          ))}
+                  </AccordionTrigger>
+                </AccordionHeader>
+                <AccordionPanel className={css.changePanel}>
+                  {open === change.id && (
+                    <div className={css.article}>
+                      <ChangeEvidence
+                        context={context}
+                        proposal={proposal}
+                        change={change}
+                        kindLine={kindLineFor(change)}
+                        impact={impactFor(change)}
+                        pending={pendingIds.has(change.id)}
+                        textKey={changeKeys[change.id]}
+                        markRule
+                        layout={phone ? "inline" : layout}
+                        why={proposal.rationale ? undefined : change.rationale}
+                        detailsOpen={opening.preview}
+                        decisions={decisions}
+                        drafts={ruleDrafts}
+                        links={links}
+                        onViewed={markViewed}
+                      />
+                      {changeFoot(change)}
+                      {changeAction && (
+                        <div className={css.changeEraseAction}>
+                          {changeAction}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </AccordionPanel>
+              </AccordionItem>
+            );
+          })}
         </Accordion>
       </>
     </>,

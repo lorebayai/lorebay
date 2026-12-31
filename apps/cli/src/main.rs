@@ -12,6 +12,7 @@ use crate::personal_token::TOKEN_ENV;
 mod addressing;
 mod agent_shell;
 mod args;
+mod cli_env;
 mod commands;
 mod constants;
 mod credentials;

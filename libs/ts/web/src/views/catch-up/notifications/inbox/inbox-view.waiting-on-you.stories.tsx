@@ -1,3 +1,8 @@
+import {
+  focusedPendingRelayBatch,
+  focusedRelayBatchOutcome,
+} from "../../../../sample/focused-request";
+import { approvalQuote } from "../../../../sample/proposal-decisions";
 import { EnlargedText, world } from "@lorebay/ui/story-data";
 import { routePath } from "../../../../routes";
 import { expect, fn, waitFor, within } from "storybook/test";
@@ -7,6 +12,8 @@ import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
+import type { Outcome } from "../../../spaces/requests/request";
+import { readToEnd } from "../../../../sample/story-read-first";
 import { everySurface } from "../../../../sample/frame";
 import { claimedChecks } from "../../../../sample/goal-words";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
@@ -807,8 +814,9 @@ export const FoldedRequestAnswer: Story = {
 export const ConfirmResearchGoal: Story = {
   ...scenario("goal-achieved", false, "Confirm the Research goal from Inbox"),
   play: async ({ canvas, userEvent }) => {
+    await readToEnd(canvas);
     await userEvent.click(
-      await canvas.findByRole("button", { name: /Confirm/i }),
+      await canvas.findByRole("button", { name: "Confirm" }),
     );
     await expect(
       await canvas.findByText(
@@ -1047,48 +1055,6 @@ export const NextSkipsHeldQuestion: Story = {
   },
 };
 
-export const NextExhaustedHidesOnDesktop: Story = {
-  ...scenario(
-    "two-questions",
-    false,
-    "Next hidden when no waiting row remains",
-  ),
-  play: async ({ canvas, userEvent }) => {
-    const selectedPane = async () =>
-      within(await canvas.findByRole("region", { name: "Selected record" }));
-    const rows = () =>
-      canvas
-        .getAllByRole("button")
-        .filter((el) => el.hasAttribute("data-queue-row"));
-    const second = rows()[1];
-    const first = rows()[0];
-    if (!second || !first) throw new Error("Expected two queue rows");
-
-    await userEvent.click(second);
-    const paneB = await selectedPane();
-    const optionB = paneB
-      .getAllByRole("button")
-      .find((el) => el.hasAttribute("data-answer-option"));
-    if (!optionB) throw new Error("Expected answer option on second row");
-    await userEvent.click(optionB);
-    await expect(paneB.getByRole("button", { name: "Undo" })).toBeVisible();
-
-    await userEvent.click(first);
-    const paneA = await selectedPane();
-    const optionA = paneA
-      .getAllByRole("button")
-      .find((el) => el.hasAttribute("data-answer-option"));
-    if (!optionA) throw new Error("Expected answer option on first row");
-    await userEvent.click(optionA);
-    await expect(paneA.getByRole("button", { name: "Undo" })).toBeVisible();
-
-    await expect(
-      paneA.getByRole("button", { name: "Next request" }),
-    ).toBeEnabled();
-    await expect(paneA.queryByRole("button", { name: "Next" })).toBeNull();
-  },
-};
-
 const fiveNewWork = manyNewWork.slice(0, 5);
 const threeChoiceOptions = [
   { id: "o1", label: "Use the Rule as written", recommended: true },
@@ -1144,5 +1110,104 @@ export const DrawnLongQuestion: Story = {
         "Which city should host the first customer evening, now that Hamburg can’t take us on December 12?",
       options: tenChoiceOptions,
     },
+  },
+};
+
+export const RelayBatchPending: Story = {
+  ...scenario(
+    "knowledge-review",
+    false,
+    "A pending batch with a relayed approval",
+  ),
+  tags: ["rtl"],
+  args: {
+    state: "knowledge-review",
+    request: {
+      question: focusedPendingRelayBatch.question,
+      changes: focusedPendingRelayBatch.changes,
+      review: focusedPendingRelayBatch.review,
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(approvalQuote, { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Not me$/u })).toBeVisible();
+  },
+};
+
+export const RelayBatchPendingPhone: Story = {
+  ...RelayBatchPending,
+  ...scenario(
+    "knowledge-review",
+    true,
+    "A pending batch with a relayed approval on a phone",
+  ),
+  tags: ["rtl"],
+  args: { ...RelayBatchPending.args, phone: true },
+};
+
+export const RelayBatchResolved: Story = {
+  ...RelayBatchPending,
+  tags: ["rtl"],
+  name: "A resolved batch with decisions made in chat",
+  args: {
+    ...RelayBatchPending.args,
+    proposalOutcome: focusedRelayBatchOutcome,
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(approvalQuote, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      page.getAllByRole("button", { name: /^Not me$/u }),
+    ).toHaveLength(2);
+  },
+};
+
+export const RelayBatchResolvedPhone: Story = {
+  ...RelayBatchResolved,
+  tags: ["rtl"],
+  name: "A resolved batch with decisions made in chat on a phone",
+  args: { ...RelayBatchResolved.args, phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+function DecidedStepInbox() {
+  const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
+  const noop = () => undefined;
+  return (
+    <InboxStory
+      state="default"
+      linkedQueue={{
+        requests: [requests[0], requests[1], requests[2], requests[4]],
+        outcomes,
+        heldPicks: {},
+        chatHint: noop,
+        onUndo: noop,
+        onDecision: (s, _b, answer) => {
+          const outcome = { verb: "Approved", answer };
+          setOutcomes((p) => ({ ...p, [s.id]: outcome }));
+          return { outcome };
+        },
+      }}
+    />
+  );
+}
+
+export const DecidedStepWithJ: Story = {
+  ...scenario("default", false, "j steps after a decided request"),
+  render: () => <DecidedStepInbox />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const q = () => canvasElement.querySelectorAll("[data-queue-row]");
+    await userEvent.keyboard("jj{Enter}");
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Approve" }),
+    );
+    await waitFor(() => expect(q()).toHaveLength(3));
+    await userEvent.keyboard("j");
+    await waitFor(() => expect(q()[2]).toHaveFocus());
   },
 };

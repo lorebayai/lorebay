@@ -559,6 +559,20 @@ pub(super) enum SpaceKnowledgeProposalRevision {
 }
 
 #[derive(Clone, Copy, DeriveIden)]
+pub(super) enum SpaceKnowledgeApprovalOutcome {
+    CreatedAt,
+    Id,
+    Position,
+    ProposalId,
+    RefusalCode,
+    RefusalMessage,
+    RunId,
+    SpaceId,
+    Table,
+    TenantId,
+}
+
+#[derive(Clone, Copy, DeriveIden)]
 pub(super) enum SpaceKnowledgeProposalView {
     CreatedAt,
     Id,
@@ -872,6 +886,7 @@ pub(super) enum Member {
     LoweredAt,
     LoweredRole,
     OwnRole,
+    OwnerTransferredAt,
     RemovedActorAt,
     RemovedActorName,
     RemovedAt,

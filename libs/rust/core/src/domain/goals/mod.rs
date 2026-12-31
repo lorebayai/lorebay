@@ -820,6 +820,8 @@ pub struct PursuedGoal {
     /// The goal record as it stands now.
     #[serde(flatten)]
     pub goal: Goal,
+    /// The goal's outline as it stands now, as `get_goal_outline` gives it.
+    pub outline: GoalOutlineText,
     /// The goal's current plan, or null while none exists.
     #[schema(required = true)]
     pub plan: Option<GoalPlan>,

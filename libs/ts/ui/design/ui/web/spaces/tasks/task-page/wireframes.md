@@ -69,7 +69,9 @@ Story: Task page, a result waiting for review.
 
 ## Check a Verified item
 
-The checks line (pips and how many items were checked) opens the checks inline above the decision buttons on desktop and phone, and opens by itself when a check fails. It shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and `No checks were agreed` when empty. Check this opens from the row with its V-key shown on focus, on the latest version only. Pass can reuse the item’s own usable evidence link or send a new link or note; Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and item so V-1 never carries across attempts.
+The checks line (pips and how many items were checked) opens the checks inline above the decision buttons on desktop and phone, and opens by itself when a check fails. It shows Checked, Claimed pass, Not run, or Failed for each row, with every saved check outcome, its actor, time, link, and note underneath, and `No checks were agreed` when empty. Check this opens from the row on the latest version only. Check keys are listed in Details under Verified. Pass can reuse the item’s own usable evidence link or send a new link or note. Fail sends that link explicitly or requires typed evidence or a note. Open state and draft notes stay scoped to task, version, and check.
+
+The verdict field aligns with the evidence above it. On desktop, the two framed actions share a row with **Cancel** first. On a phone, the form previews up to three lines of the deciding evidence or note above **Show all**. **Record pass** or **Record failure** sits above **Cancel**. The actions share a width, and the keyboard order follows their placement.
 
 Story: Check a Verified item.
 
@@ -156,7 +158,7 @@ On the Goal row of a Working, Waiting or Done task, the task's person, Owner or 
 
 ## Phone, a result waiting for review
 
-Crew FAQ opens under one sticky 56px head line: icon-only Back arrow (`Back to Tasks`), single-line 22px serif title, and the task menu, with no shell header, space section tabs, or bottom tab bar. The identity row, headline, open file name with `1 of N`, and clipped fading paper preview fill the middle; an overflowing preview exposes `Read the rest` in the foot independently of acceptance rights. Directly below sit the centered checks line (expanded checks scroll inside the sheet above the actions), stacked full-width 48px buttons (`Read the rest` → `Looks good` over `Ask for changes`), and `See details` underneath.
+Crew FAQ opens under one sticky 56px head line: icon-only Back arrow (`Back to Tasks`), single-line 22px serif title, and the task menu, with no shell header, space section tabs, or bottom tab bar. The identity row, headline, open file name with `1 of N`, and clipped fading paper preview fill the middle; an overflowing preview exposes `Read the rest` in the foot independently of acceptance rights. Directly below sit the centered checks line, stacked full-width 48px buttons (`Read the rest` → `Looks good` over `Ask for changes`), and `See details` underneath. Expanded checks scroll with the result page.
 
 Story: Phone, a result waiting for review.
 
@@ -168,7 +170,7 @@ Story: Phone · Tested.
 
 ## Phone, the review sheet
 
-A tall phone sheet headed with the task’s reference and name, then `Review version N`. The pips line opens Tested, the verdicts are choice rows sized for touch, a chosen verdict opens its fields in place, and the submit sits full width at the sheet’s foot. The title stays in view above the sheet.
+A tall phone sheet headed with the task’s reference and name, then `Review version N`. Tested opens on its pips line. A check's verdict form opens inside its row and scrolls with the sheet body. The result verdicts are choice rows sized for touch, and the chosen result verdict opens its fields in place with a full-width submit at the sheet’s foot. The title stays in view above the sheet.
 
 Story: Phone · the review sheet.
 

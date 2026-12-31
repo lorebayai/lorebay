@@ -110,13 +110,13 @@ export function FilterChip({
   const active = value !== undefined || onClear !== undefined;
   const clearText =
     clearLabel ??
-    t("ui.primitives.toggleChips.removeFilter", {
+    t("ui.compositions.toggleChips.removeFilter", {
       label: `\u2068${label}\u2069`,
     });
   const name =
     value === undefined
       ? label
-      : t("ui.primitives.toggleChips.labelValue", {
+      : t("ui.compositions.toggleChips.labelValue", {
           label: `\u2068${label}\u2069`,
           value: `\u2068${value}\u2069`,
         });
@@ -137,10 +137,10 @@ export function FilterChip({
             disabled,
             className: partClassName(styles.trigger, className),
             "aria-label": active
-              ? t("ui.primitives.toggleChips.change", {
+              ? t("ui.compositions.toggleChips.change", {
                   name: `\u2068${name}\u2069`,
                 })
-              : t("ui.primitives.toggleChips.filterBy", {
+              : t("ui.compositions.toggleChips.filterBy", {
                   label: `\u2068${filterLabel}\u2069`,
                 }),
             title: active ? name : undefined,
@@ -148,7 +148,7 @@ export function FilterChip({
               <>
                 <span className={styles.field}>
                   {value !== undefined
-                    ? t("ui.primitives.toggleChips.fieldLabel", { label })
+                    ? t("ui.compositions.toggleChips.fieldLabel", { label })
                     : label}
                 </span>
                 {leading && (

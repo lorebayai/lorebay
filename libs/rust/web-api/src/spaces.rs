@@ -1,15 +1,17 @@
 use std::sync::OnceLock;
 
+use axum::Extension;
 use axum::Json;
 use axum::Router;
 use axum::extract::State;
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::routing::{delete, post};
 use lorebay_core::{
-    ActorChannel, AgentDeparture, AgentDepartureKey, AgentMembershipError, CallTarget, Caller,
-    ToolNaming, WriteCall, WriteOperation, Written, write_once,
+    ActorChannel, AgentDeparture, AgentDepartureKey, AgentMembershipError, ArchivePreview,
+    ArchivedAgent, CallTarget, Caller, FrozenGoal, ToolNaming, WriteCall, WriteOperation, Written,
+    write_once,
 };
 use lorebay_core::{
     ConnectStep, FoundSpace, JoinPromptRequest, ListedSpace, NamespaceIdentity, NewSpace,
@@ -18,11 +20,11 @@ use lorebay_core::{
     change_space, create_space_as_owner_in, get_space_with_reach, join_space_as_owner_in,
     list_spaces_filtered, read_space, resolve_reach_space,
 };
-use lorebay_http::{ApiTime, Page, PageQuery, present};
+use lorebay_http::{ApiTime, Page, PageQuery, RequestLanguage, present};
 use lorebay_http::{IdempotencyKey, KeyedWrite, OutcomeResponse, RecordedOutcome};
 use lorebay_http::{WriteResult, validation_failed};
-use lorebay_messages::{Message, message};
-use lorebay_problem::{InvalidField, ProblemDocument};
+use lorebay_messages::{Locale, Message, message};
+use lorebay_problem::{InvalidField, InvalidFieldDocument, ProblemDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
@@ -600,14 +602,16 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<SpacePath>,
-) -> Result<Json<JoinPromptResponse>, ApiProblem> {
+    language: Option<Extension<RequestLanguage>>,
+) -> Result<(HeaderMap, Json<JoinPromptResponse>), ApiProblem> {
     caller.person()?;
+    let language = join_prompt_language(language);
     let live_tools = live_tools(&state, &caller).await?;
     let named = lorebay_core::get_space_join_prompt_for_tool(
         state.library(),
         &caller,
         &path.space,
-        query.request(),
+        query.request(language.locale()),
         &live_tools,
     )
     .await;
@@ -633,7 +637,9 @@ pub(crate) async fn join_prompt<S: WebApiState>(
     .await?;
     prompt.plugin_request = plugin_request;
     prompt.recent_plugin_request = recent_plugin_request;
-    Ok(Json(prompt))
+    let mut headers = HeaderMap::new();
+    language.apply(&mut headers);
+    Ok((headers, Json(prompt)))
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -688,9 +694,10 @@ impl From<lorebay_core::AccountJoinPrompt> for AccountJoinPromptResponse {
 }
 
 impl JoinPromptQuery {
-    fn request(&self) -> JoinPromptRequest<'_> {
+    fn request(&self, locale: Locale) -> JoinPromptRequest<'_> {
         JoinPromptRequest::builder()
             .tool(self.tool.as_deref())
+            .locale(locale)
             .connect_step(if self.connect_step {
                 ConnectStep::Always
             } else {
@@ -710,7 +717,9 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiQuery(query): ApiQuery<JoinPromptQuery>,
-) -> Result<Json<AccountJoinPromptResponse>, ApiProblem> {
+    language: Option<Extension<RequestLanguage>>,
+) -> Result<(HeaderMap, Json<AccountJoinPromptResponse>), ApiProblem> {
+    let language = join_prompt_language(language);
     let is_web = caller.channel == Some(ActorChannel::Web);
     let seen = OnceLock::new();
     let live_tools = async {
@@ -725,7 +734,7 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     let mut prompt: AccountJoinPromptResponse = lorebay_core::get_account_join_prompt(
         state.library(),
         &caller,
-        query.request(),
+        query.request(language.locale()),
         live_tools,
     )
     .await?
@@ -740,7 +749,18 @@ pub(crate) async fn account_join_prompt<S: WebApiState>(
     .await?;
     prompt.plugin_request = plugin_request;
     prompt.recent_plugin_request = recent_plugin_request;
-    Ok(Json(prompt))
+    let mut headers = HeaderMap::new();
+    language.apply(&mut headers);
+    Ok((headers, Json(prompt)))
+}
+
+pub(crate) fn join_prompt_language(
+    language: Option<Extension<RequestLanguage>>,
+) -> RequestLanguage {
+    language.map_or_else(
+        || RequestLanguage::builder().asked(None).build(),
+        |Extension(language)| language,
+    )
 }
 
 async fn offered_plugin_requests<S: WebApiState>(
@@ -1232,6 +1252,65 @@ pub(crate) struct ArchiveSpaceRequest {
     confirm: bool,
 }
 
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ArchivePreviewRecord {
+    agents_disconnected: u64,
+    tasks_canceled: u64,
+    planned_tasks_returned: u64,
+    requests_withdrawn: u64,
+    goals_frozen: u64,
+    agents: Vec<ArchivedAgent>,
+    goals: Vec<FrozenGoal>,
+}
+
+impl From<ArchivePreview> for ArchivePreviewRecord {
+    fn from(preview: ArchivePreview) -> Self {
+        Self {
+            agents_disconnected: preview.agents_disconnected,
+            tasks_canceled: preview.tasks_canceled,
+            planned_tasks_returned: preview.planned_tasks_returned,
+            requests_withdrawn: preview.requests_withdrawn,
+            goals_frozen: preview.goals_frozen,
+            agents: preview.agents,
+            goals: preview.goals,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ArchiveHostLine {
+    kind: String,
+    line: String,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "OpenAPI schema only; Host emits host_line")]
+pub(crate) enum ArchivePreviewItem {
+    HostLine(ArchiveHostLine),
+    Record(ArchivePreviewRecord),
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct ArchiveConfirmProblem {
+    #[serde(rename = "type")]
+    kind: String,
+    title: String,
+    status: u16,
+    code: String,
+    detail: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    errors: Vec<InvalidFieldDocument>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    exit_code: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    preview: Option<Vec<ArchivePreviewItem>>,
+}
+
 async fn ask_space_change(
     library: &lorebay_core::LibraryState,
     caller: &Caller,
@@ -1264,7 +1343,8 @@ async fn ask_space_change(
     responses((status = 200, body = WriteResult<SpaceResponse>),
         (status = 202, description = "An agent's call asks its person to archive the space; confirm is ignored", body = ControlWaitingResponse),
         (status = 403, description = "access.role_not_allowed: an agent's person isn't an Owner", body = ProblemDocument), (status = 404, body = ProblemDocument),
-        (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument), (status = 422, body = ProblemDocument),
+        (status = 409, description = "space.archived: an agent's ask for an archived space", body = ProblemDocument),
+        (status = 422, description = "validation.failed, with the preview when confirm is false; idempotency.key_reused; idempotency.key_expired", body = ArchiveConfirmProblem, content_type = "application/problem+json"),
         (status = 429, description = "agent.too_many_writes", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
         (status = 501, description = "server.feature_unsupported: no approval page for an agent's ask", body = ProblemDocument),
         (status = 503, body = ProblemDocument, headers(("Retry-After" = u64, description = "Seconds before retrying"))))) ]

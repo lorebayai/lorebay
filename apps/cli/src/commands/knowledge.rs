@@ -305,7 +305,7 @@ async fn versioned_request(
     (operation, mut body): (&str, Value),
 ) -> Result<Outcome> {
     let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
     let result = async {
         let target = match write.target(store).await? {
@@ -487,7 +487,7 @@ async fn request(
     body: Option<&Value>,
     digest: Option<&str>,
 ) -> Result<Outcome> {
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized_input(&space.session, (method, &path), body, digest)
         .await?;
     Ok(entry_outcome(body))
@@ -643,7 +643,7 @@ async fn approve_proposal(
     let path = space.path(&["knowledge", "proposals", &key, "approve"])?;
     let (mut body, digest) = content::approval_edit(changes)?;
     body["hash"] = json!(hash);
-    let response = Http::new()?
+    let response = Http::for_session(&space.session)?
         .authorized_input(
             &space.session,
             (Method::POST, &path),

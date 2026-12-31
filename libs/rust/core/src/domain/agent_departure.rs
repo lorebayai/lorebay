@@ -47,11 +47,11 @@ use crate::repository::{
     SpaceRepository, TaskRepository,
 };
 use crate::{
-    AGENT_REMOVED, AgentIdentity, ArchivePreview, CallContext, CallOperation, CallTarget, Caller,
-    CallerError, EventKind, FactName, LibraryState, OperationHandle, OrgRole, Refs, Refusal,
-    RefusalKind, ServerWordPlace, ServerWordsInput, SpaceAccessError, SpaceEntry, SpaceReference,
-    States, TARGET_PUBLIC_ID, TenantError, WorkTransition, Write, WriteOperation,
-    lock_tenant_for_write, read_role,
+    AGENT_REMOVED, AgentIdentity, ArchivePreview, ArchivedAgent, CallContext, CallOperation,
+    CallTarget, Caller, CallerError, EventKind, FactName, FrozenGoal, LibraryState,
+    OperationHandle, OrgRole, PersonWordPlace, Refs, Refusal, RefusalKind, ServerWordsInput,
+    SpaceAccessError, SpaceEntry, SpaceReference, States, TARGET_PUBLIC_ID, TenantError,
+    WorkTransition, Write, WriteOperation, lock_tenant_for_write, read_role,
 };
 
 pub(super) const SPACE_ARCHIVED_REASON: &str = "work_end.space_archived";
@@ -1806,7 +1806,12 @@ impl SpaceDeparture {
         Ok(())
     }
 
-    pub async fn preview(&self, write: &Write<'_>, space: Uuid) -> anyhow::Result<ArchivePreview> {
+    pub async fn preview(
+        &self,
+        write: &Write<'_>,
+        caller: &Caller,
+        space: Uuid,
+    ) -> anyhow::Result<ArchivePreview> {
         let now = write.pick_now().await?;
         let counts = self.rows.counts();
         let mut requests = self
@@ -1838,17 +1843,27 @@ impl SpaceDeparture {
                 }
             }
         }
-        let goals_frozen = GoalRepository::builder()
-            .connection(write.transaction())
-            .build()
-            .count_active_in_space(space)
-            .await?;
+        let mut agents = self
+            .rows
+            .members
+            .iter()
+            .filter_map(|row| {
+                Some(ArchivedAgent {
+                    id: row.agent_id?.to_string(),
+                    name: row.agent_name.clone().unwrap_or_default(),
+                })
+            })
+            .collect::<Vec<_>>();
+        agents.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        let (goals_frozen, goals) = archive_goals(write, caller, space).await?;
         Ok(ArchivePreview {
             agents_disconnected: self.rows.members.len() as u64,
             tasks_canceled: counts.working_tasks,
             planned_tasks_returned: counts.planned_assignments,
             requests_withdrawn: requests,
             goals_frozen,
+            agents,
+            goals,
         })
     }
 
@@ -2902,11 +2917,6 @@ async fn require_sponsored_removal_permission(
     }
     let sentence =
         sponsored_removal_words(write, caller, member, sponsor, space.to_owned()).await?;
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "TODO(#1415): catalog the server's removal words"
-    )]
-    let sentence = Message::verbatim(sentence);
     Err(CallerError::Refused(
         Refusal::builder()
             .kind(RefusalKind::Rule)
@@ -2923,23 +2933,48 @@ async fn sponsored_removal_words(
     member: &member::Model,
     sponsor: String,
     space: String,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<Message> {
     let tenant = crate::tenants_by_id(write.transaction(), from_ref(&caller.tenant_id))
         .await?
         .remove(&caller.tenant_id)
         .ok_or_else(|| anyhow::anyhow!("Missing removal tenant"))?;
     let id = member.space_id.to_string();
     let member_role = read_role(write.transaction(), caller.person_id(), &id).await?;
-    Ok(write.state().settings().server_words.render(
-        ServerWordPlace::SponsorOnlyAgentControl,
-        &ServerWordsInput::builder()
-            .agent(member.agent_name.clone().unwrap_or_default())
-            .sponsor(sponsor)
-            .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
-            .space(member_role.map(|_| space))
-            .action("remove")
-            .build(),
-    ))
+    let input = ServerWordsInput::builder()
+        .agent(member.agent_name.clone().unwrap_or_default())
+        .sponsor(sponsor)
+        .tenant(namespace_name(caller.tenant_kind, tenant.name).name)
+        .space(member_role.map(|_| space))
+        .action("remove")
+        .build();
+    Ok(write
+        .state()
+        .settings()
+        .server_words
+        .render_message(PersonWordPlace::SponsorOnlyAgentControl, &input, || {
+            sponsored_removal_message(&input)
+        })
+        .unwrap_or_default())
+}
+
+fn sponsored_removal_message(input: &ServerWordsInput) -> Message {
+    let agent = MessageValue::Text(input.agent.clone());
+    let sponsor = MessageValue::Text(input.sponsor.clone());
+    match &input.space {
+        Some(space) => message!(
+            messages,
+            "core-sponsor-only-agent-control-in-space",
+            sponsor = sponsor,
+            agent = agent,
+            space = MessageValue::Text(space.clone()),
+        ),
+        None => message!(
+            messages,
+            "core-sponsor-only-agent-control",
+            sponsor = sponsor,
+            agent = agent
+        ),
+    }
 }
 
 async fn end_memberships(
@@ -3226,6 +3261,50 @@ fn task_transition(row: &space_task::Model, returned: bool, cause: &str) -> Work
         },
     );
     transition
+}
+
+async fn archive_goals(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: Uuid,
+) -> anyhow::Result<(u64, Vec<FrozenGoal>)> {
+    let active = GoalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_space(space)
+        .await?;
+    let frozen = active.len() as u64;
+    if active.is_empty() {
+        return Ok((0, Vec::new()));
+    }
+    let id = space.to_string();
+    let call = CallContext {
+        caller,
+        operation: CallOperation::Read("get_goal"),
+        target: CallTarget::Space(&id),
+        space: None,
+        person_add: None,
+        new_agent: false,
+        host_kind: None,
+    };
+    let goals = if write
+        .state()
+        .allow_call(write.transaction(), &call)
+        .await?
+        .is_ok()
+    {
+        active
+            .into_iter()
+            .map(|(goal_id, number, title)| FrozenGoal {
+                goal_id: goal_id.to_string(),
+                key: format_key(KeyKind::Goal, number),
+                title,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok((frozen, goals))
 }
 
 async fn readable_work_spaces(

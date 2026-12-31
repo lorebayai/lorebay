@@ -1,5 +1,7 @@
 "use client";
 
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
+
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { isReleased } from "../../../../capabilities";
@@ -43,11 +45,11 @@ import {
   proposalRevision,
   reviewChangeKey,
   type Decisions,
+  type ReviewChange,
   type ReviewContext,
   type ReviewEntryIntent,
   type ReviewOpening,
   type ReviewProposal,
-  type StartReviewNotMe,
 } from "./review-model";
 import { refusalText, thrownWrite } from "../../../../shell/action-result";
 import css from "./review-view.module.css";
@@ -73,8 +75,10 @@ export interface ReviewViewProps extends SceneNavigation {
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   onTakeBack?: TakeBackChange;
-  onNotMe?: StartReviewNotMe;
+  onNotMe?: ProposalNotMeControl;
   completedAction?: ReactNode;
+  proposalActions?: (proposal: ReviewProposal) => ReactNode;
+  renderChangeAction?: (change: ReviewChange) => ReactNode;
   spaceBanner?: ReactNode;
   /** Rendered while `proposal` is the one on screen. */
   signal?: (proposal: ReviewProposal) => ReactNode;
@@ -175,6 +179,8 @@ function KnowledgeReview({
   onTakeBack,
   onNotMe,
   completedAction,
+  proposalActions,
+  renderChangeAction,
   spaceBanner,
   signal,
   paneRef,
@@ -592,7 +598,10 @@ function KnowledgeReview({
               });
             }}
             decisions={decisions}
-            completedAction={completedAction}
+            completedAction={
+              proposalActions ? proposalActions(current) : completedAction
+            }
+            renderChangeAction={renderChangeAction}
             paneRef={paneRef}
             comments={currentComments}
             phone={phone}

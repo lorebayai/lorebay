@@ -469,7 +469,10 @@ async fn keeps_attached_file(f: &Fixture) {
         .unwrap();
     assert_eq!(current.version, Some(1));
     assert_eq!(current.files.len(), 1);
-    assert_eq!(current.files[0].id.to_string(), attached.file.id);
+    assert_eq!(
+        current.files[0].id.to_string(),
+        attached.file.as_ref().unwrap().id
+    );
     let next = change(&f.state, &f.person, Some("Next"), None, 1)
         .await
         .unwrap();

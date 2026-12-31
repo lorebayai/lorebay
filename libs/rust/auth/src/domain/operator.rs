@@ -698,9 +698,16 @@ pub(crate) async fn mark_waiting_acts_used_in(
     let acts = OperatorActRepository::builder().connection(tx).build();
     acts.mark_waiting_close_used(account_id, now).await?;
     for act in acts.unmarked_org_acts(account_id).await? {
+        let command = if act.command == OperatorCommand::OrgOwner.to_value() {
+            OperatorCommand::OrgOwner
+        } else if act.command == OperatorCommand::OrgDelete.to_value() {
+            OperatorCommand::OrgDelete
+        } else {
+            continue;
+        };
         if let Some(tenant) = act.tenant_id {
             // Host objectors depend on its own role rows, so each act needs its hook read.
-            let objectors = org_objectors_in(hook, tx, OperatorCommand::OrgOwner, tenant)
+            let objectors = org_objectors_in(hook, tx, command, tenant)
                 .await
                 .map_err(|error| DbErr::Custom(error.to_string()))?;
             if objectors.contains(&account_id) {

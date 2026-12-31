@@ -172,10 +172,10 @@ export function PassesOn({
       {ordered.length > 0 && (
         <section
           className={styles.group}
-          aria-label={t("web.shell.passesOn.heading")}
+          aria-label={t("web.passesOn.heading")}
         >
           <Heading className={styles.heading}>
-            {t("web.shell.passesOn.heading")}
+            {t("web.passesOn.heading")}
           </Heading>
           <ul className={styles.list}>
             {visible.map((row) => {
@@ -189,7 +189,7 @@ export function PassesOn({
                   .map((owner) => {
                     const name = isolate(resolveName(owner));
                     return owner.gainsAccess
-                      ? t("web.shell.passesOn.canReadNow", { name })
+                      ? t("web.passesOn.canReadNow", { name })
                       : name;
                   })
                   .join(", ");
@@ -206,7 +206,7 @@ export function PassesOn({
                             />
                           </span>
                           <VisuallyHidden>
-                            {t("web.shell.passesOn.privateSpaceLabel", {
+                            {t("web.passesOn.privateSpaceLabel", {
                               name: isolate(row.name),
                             })}
                           </VisuallyHidden>
@@ -244,7 +244,7 @@ export function PassesOn({
                 return (
                   <li key={key} className={styles.row} {...rowProps}>
                     <span className={styles.item}>
-                      {t("web.shell.passesOn.requests", { count: row.count })}
+                      {t("web.passesOn.requests", { count: row.count })}
                     </span>
                     <span className={styles.target}>{recipients}</span>
                   </li>
@@ -254,15 +254,15 @@ export function PassesOn({
                 return (
                   <li key={key} className={styles.row} {...rowProps}>
                     <span className={styles.item}>
-                      {t("web.shell.passesOn.hiddenSpaces", {
+                      {t("web.passesOn.hiddenSpaces", {
                         count: row.count,
                       })}
                     </span>
                     <span className={styles.target}>
                       {t(
                         row.toYou
-                          ? "web.shell.passesOn.toYou"
-                          : "web.shell.passesOn.toAnOwner",
+                          ? "web.passesOn.toYou"
+                          : "web.passesOn.toAnOwner",
                       )}
                     </span>
                   </li>
@@ -272,12 +272,12 @@ export function PassesOn({
                 return (
                   <li key={key} className={styles.row} {...rowProps}>
                     <span className={styles.item}>
-                      {t("web.shell.passesOn.hiddenGoals", {
+                      {t("web.passesOn.hiddenGoals", {
                         count: row.count,
                       })}
                     </span>
                     <span className={styles.target}>
-                      {t("web.shell.passesOn.toAnOwner")}
+                      {t("web.passesOn.toAnOwner")}
                     </span>
                   </li>
                 );
@@ -285,12 +285,12 @@ export function PassesOn({
               return (
                 <li key={key} className={styles.row} {...rowProps}>
                   <span className={styles.item}>
-                    {t("web.shell.passesOn.hiddenRequests", {
+                    {t("web.passesOn.hiddenRequests", {
                       count: row.count,
                     })}
                   </span>
                   <span className={styles.target}>
-                    {t("web.shell.passesOn.toSomeoneElse")}
+                    {t("web.passesOn.toSomeoneElse")}
                   </span>
                 </li>
               );
@@ -301,10 +301,10 @@ export function PassesOn({
       {expanded && alsoEnds.length > 0 && (
         <section
           className={styles.group}
-          aria-label={t("web.shell.passesOn.alsoEndsHeading")}
+          aria-label={t("web.passesOn.alsoEndsHeading")}
         >
           <Heading className={styles.heading}>
-            {t("web.shell.passesOn.alsoEndsHeading")}
+            {t("web.passesOn.alsoEndsHeading")}
           </Heading>
           <ul className={styles.list}>
             {alsoEnds.map((item) => {
@@ -338,7 +338,7 @@ export function PassesOn({
             setExpanded(true);
           }}
         >
-          {t("web.shell.passesOn.showMore", { count: hiddenCount })}
+          {t("web.passesOn.showMore", { count: hiddenCount })}
         </Button>
       )}
     </div>

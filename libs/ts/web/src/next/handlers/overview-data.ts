@@ -1,17 +1,16 @@
 import { host } from "@host";
-import { getTranslations } from "next-intl/server";
+import { getLocale, getTranslations } from "next-intl/server";
 import { z } from "zod";
 
 import { getNamespace } from "../../api/namespaces";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
-import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
+import { readFrameTimeZone } from "../../server/frame";
 import {
   personalFrameMode,
   spaceModeEntries,
   visibleModeEntries,
 } from "../../server/frame-counts";
-import { requestLocale } from "../../server/request-locale";
 import { sessionRefusalAddress } from "../../server/session";
 import { readSpace } from "../../server/space";
 import { routeIsVisible } from "../../shell/route-navigation";
@@ -34,33 +33,35 @@ export function GET(request: Request) {
   return browserRead(
     request,
     query,
-    async ({ namespace, space, source }, userId) => {
+    async ({ namespace, space, source }, userId, { discovery, released }) => {
       try {
-        const [found, discovery, released, locale, t] = await Promise.all([
-          call(getNamespace, { namespace }),
-          readDiscovery(),
-          readReleasedSurfaces(),
-          requestLocale(request.headers),
-          getTranslations(),
-        ]);
-        const reader = { ...found, permissions: new Set(found.permissions) };
         const served = Object.values(overviewWidgets).some(
           (widget) =>
             widget.sources.includes(source) &&
             overviewWidgetReleased(widget, released),
         );
-        if (!served || !reader.permissions.has("read_content"))
-          return emptyResponse(404);
-        const record = await readSpace(namespace, space);
+        if (!served) return emptyResponse(404);
+        const [found, locale] = await Promise.all([
+          call(getNamespace, { namespace }),
+          getLocale(),
+        ]);
+        const reader = { ...found, permissions: new Set(found.permissions) };
+        if (!reader.permissions.has("read_content")) return emptyResponse(404);
+        const record = await readSpace(found.id, space);
         // As the page does: space pages released, and the host's limit for this very space.
-        const language = locale ?? "en";
         const restrictedTo = spaceModeEntries(
           discovery,
-          { namespace: reader, space: record, released, locale: language },
-          visibleModeEntries(personalFrameMode(discovery, reader, language)),
+          { namespace: reader, space: record, released, locale },
+          visibleModeEntries(personalFrameMode(discovery, reader, locale)),
         );
         if (!routeIsVisible({ released, restrictedTo }, "space"))
           return emptyResponse(404);
+        const [timeZone, t] = await Promise.all([
+          source === "waiting" || source === "results"
+            ? readFrameTimeZone(released)
+            : "UTC",
+          getTranslations(),
+        ]);
         return await readOverviewSource(source, {
           namespace: found.slug,
           namespaceId: found.id,
@@ -68,7 +69,8 @@ export function GET(request: Request) {
           personId: found.person_id ?? userId,
           readerPersonId: found.person_id,
           space: { id: record.id, slug: record.slug, name: record.name },
-          locale: language,
+          locale,
+          timeZone,
           webBase: host.bases.web,
           nowMs: Date.now(),
           t,

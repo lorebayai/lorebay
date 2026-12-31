@@ -57,9 +57,28 @@
 
 /* Room inside the scroll area for a focus ring at its edge, which it would otherwise clip. */
 .footScroll {
+  display: grid;
+  gap: var(--space-xs);
   max-block-size: calc(60dvh - 2 * var(--space-md));
   margin: calc(-1 * var(--space-2xs));
   padding: var(--space-2xs);
+}
+
+.changeEraseAction {
+  justify-self: start;
+}
+
+.review[data-phone] .changeEraseAction {
+  justify-self: stretch;
+}
+
+.review[data-phone] .changeEraseAction > button {
+  inline-size: 100%;
+}
+
+.review[data-phone] .completedAction > button,
+.sheetFoot .completedAction > button {
+  inline-size: 100%;
 }
 
 .head {
@@ -268,6 +287,8 @@
 }
 
 .sheetFoot {
+  display: grid;
+  gap: var(--space-xs);
   min-inline-size: 0;
   overflow-wrap: anywhere;
 }

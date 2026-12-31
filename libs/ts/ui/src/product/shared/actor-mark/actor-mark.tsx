@@ -184,12 +184,12 @@ export function ActorStack({
   );
   const label = hasExtra
     ? names
-      ? t("ui.shared.actorStack.namesAndExtra", {
+      ? t("ui.compositions.actorStack.namesAndExtra", {
           names,
           number: extraCount,
           count: formats.number(extraCount),
         })
-      : t("ui.shared.actorStack.extra", {
+      : t("ui.compositions.actorStack.extra", {
           number: extraCount,
           count: formats.number(extraCount),
         })
