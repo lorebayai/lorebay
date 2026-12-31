@@ -398,7 +398,6 @@ export function ReadFirstButton({
       {...(pending && {
         "aria-busy": true,
         "aria-disabled": true,
-        "data-read-pending": "",
       })}
       className={cx(className, pending && css.pending)}
       type={unread ? "button" : type}
