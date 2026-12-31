@@ -1,6 +1,6 @@
 use std::mem;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{self, Duration};
 
 use anyhow::{Context, Result, ensure};
 use chrono::{DateTime, Utc};
@@ -22,6 +22,7 @@ use tracing::warn;
 
 use crate::Settings;
 use crate::in_process::{bus_capacity, message_stream};
+use crate::metrics::LiveMetrics;
 use crate::outbox::{drain_cutoff, oldest_row, take_rows, write_hints};
 use crate::payload::{WAKE_PAYLOAD, pack, pack_presence, unpack};
 
@@ -44,6 +45,7 @@ impl PostgresLiveBus {
 
     /// Holds ten times `queued_changes` messages for a subscriber that falls behind.
     pub fn new(database: Database, url: Secret<String>, queued_changes: usize) -> Self {
+        let metrics = LiveMetrics::new();
         Self {
             database,
             listener: Arc::new(Listener {
@@ -51,8 +53,9 @@ impl PostgresLiveBus {
                 local: broadcast::channel(bus_capacity(queued_changes)).0,
                 task: OnceCell::new(),
                 reconnect: Settings::default().bus_reconnect,
+                metrics: metrics.clone(),
             }),
-            drains: DrainPace::default(),
+            drains: DrainPace::new(metrics),
         }
     }
 }
@@ -96,9 +99,13 @@ impl LiveBus for PostgresLiveBus {
                 // Reconnect changes readiness. Only the worker dropping its sender ends the stream.
                 let _ = readiness.wait_for(|_| false).await;
             };
-            Ok(message_stream(receiver, self.listener.clone())
-                .take_until(stopped)
-                .boxed())
+            Ok(message_stream(
+                receiver,
+                self.listener.clone(),
+                self.listener.metrics.clone(),
+            )
+            .take_until(stopped)
+            .boxed())
         })
     }
 
@@ -114,19 +121,18 @@ struct DrainPace {
     every: Duration,
     last_claim: Arc<AsyncMutex<Option<Instant>>>,
     pending: Mutex<Vec<DrainRequest>>,
+    metrics: LiveMetrics,
 }
 
-impl Default for DrainPace {
-    fn default() -> Self {
+impl DrainPace {
+    fn new(metrics: LiveMetrics) -> Self {
         Self {
             every: Settings::default().outbox_drain,
             last_claim: Arc::default(),
             pending: Mutex::default(),
+            metrics,
         }
     }
-}
-
-impl DrainPace {
     async fn drain(&self, database: &Database, cutoff: DateTime<Utc>) -> Result<()> {
         loop {
             let mut receipt = self.request(cutoff);
@@ -162,10 +168,16 @@ impl DrainPace {
         let Some(cutoff) = requests.iter().map(|request| request.cutoff).max() else {
             return;
         };
+        let metrics = self.metrics.clone();
         // A started claim owns the pace through commit and handoff even if its caller is cancelled.
         tokio::spawn(async move {
             *guard = Some(Instant::now());
+            let started = time::Instant::now();
             let outcome = claim_page(&database, cutoff).await;
+            if matches!(outcome, Ok((true, _))) {
+                metrics.outbox_drain_duration(started.elapsed());
+            }
+            let outcome = outcome.map(|(_, oldest)| oldest);
             for request in requests {
                 request.finish(&outcome);
             }
@@ -211,6 +223,7 @@ struct Listener {
     url: Secret<String>,
     local: broadcast::Sender<LiveMessage>,
     task: OnceCell<ListenerTask>,
+    metrics: LiveMetrics,
 }
 
 impl Listener {
@@ -222,10 +235,10 @@ impl Listener {
                 let (ready, readiness) = watch::channel(true);
                 let handle = tokio::spawn(listen(
                     listener,
-                    self.url.clone(),
+                    (self.url.clone(), self.reconnect),
                     self.local.clone(),
                     ready,
-                    self.reconnect,
+                    self.metrics.clone(),
                 ));
                 Ok::<_, anyhow::Error>(ListenerTask { handle, readiness })
             })
@@ -256,16 +269,18 @@ impl Drop for ListenerTask {
 async fn claim_page(
     database: &Database,
     cutoff: DateTime<Utc>,
-) -> Result<Option<DateTime<Utc>>, WriteError<DbErr>> {
+) -> Result<(bool, Option<DateTime<Utc>>), WriteError<DbErr>> {
     database
         .write(async |transaction| {
             let hints = take_rows(transaction, cutoff).await?;
-            if !hints.is_empty() {
+            let took_rows = !hints.is_empty();
+            if took_rows {
                 // NOTIFY is delivered at commit, so a rolled-back drain publishes nothing and a row is published once.
                 notify(transaction, &pack(hints)).await?;
             }
             // SKIP LOCKED can miss a row that a concurrent transaction later rolls back.
-            oldest_row(transaction, cutoff).await
+            let oldest = oldest_row(transaction, cutoff).await?;
+            Ok((took_rows, oldest))
         })
         .await
 }
@@ -286,20 +301,22 @@ async fn connect_listener(url: &Secret<String>) -> Result<PgListener> {
 
 async fn listen(
     mut listener: PgListener,
-    url: Secret<String>,
+    (url, reconnect_delay): (Secret<String>, Duration),
     local: broadcast::Sender<LiveMessage>,
     ready: watch::Sender<bool>,
-    reconnect_delay: Duration,
+    metrics: LiveMetrics,
 ) {
     loop {
         // A dropped listening connection may have lost notifications, so every stream resyncs.
-        let disconnected = receive(&mut listener, &local).await;
+        let disconnected = receive(&mut listener, &local, &metrics).await;
+        metrics.bus_disconnect();
         ready.send_replace(false);
         drop(listener);
         if let Err(error) = disconnected {
             warn!(%error, "PostgreSQL live listener disconnected");
         }
         listener = reconnect(&url, reconnect_delay).await;
+        metrics.resync("gap");
         let _ = local.send(LiveMessage::Resync(Resync::All));
         ready.send_replace(true);
     }
@@ -323,6 +340,7 @@ async fn notify_at_commit(database: &Database, payload: &str) -> Result<()> {
 async fn receive(
     listener: &mut PgListener,
     local: &broadcast::Sender<LiveMessage>,
+    metrics: &LiveMetrics,
 ) -> Result<(), sqlx::Error> {
     while let Some(notification) = listener.try_recv().await? {
         match unpack(notification.payload()) {
@@ -331,6 +349,7 @@ async fn receive(
             }
             Err(error) => {
                 warn!(%error, "invalid PostgreSQL live notification");
+                metrics.resync("gap");
                 let _ = local.send(LiveMessage::Resync(Resync::All));
             }
         }
