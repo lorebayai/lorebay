@@ -107,6 +107,20 @@ import {
 function comparisonFiles(state: string): FileViewRecord[] {
   const files = fileFixtures(state);
   const first = requiredFixture(files[0], "file view");
+  if (state === "one-version")
+    return [{ ...first, versions: first.versions.slice(0, 1) }];
+  if (state === "long-name") {
+    return [
+      {
+        ...first,
+        title: [
+          first.title,
+          ...world.tasks.slice(0, 5).map((task) => task.title),
+        ].join(" · "),
+      },
+      ...files.slice(1),
+    ];
+  }
   if (state === "restored-list" || state === "restore-deleted-latest") {
     const earlier = requiredFixture(
       first.versions.find(({ number }) => number === 1),

@@ -13,7 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::departure::{assign_owners, planned_owner_promotions};
-use super::leave::{eligible_recipients, find_recipient};
+use super::leave::{LeaveRecipients, resolve_leave_recipients};
 use super::person_roles::returning_role;
 use super::{MemberFacts, PersonMemberRoles, parse_role};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -24,12 +24,13 @@ use crate::domain::request_routing::{
 use crate::domain::space_state::{open_spaces, space_hold_at};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::domain::{
+    GoalError, offer_goals_in, pass_ineligible_goals, pass_ineligible_goals_with_targets,
+    preview_passing_goals_with_targets,
+};
+use crate::domain::{
     PersonalContextScope, check_active_person, delete_revision_private_rows,
     erase_personal_context, has_revision_private_rows, role_in_space, stored_adders,
     stored_joining_role, stored_visibility, tenant_space, valid_host_reason_code,
-};
-use crate::domain::{
-    pass_ineligible_goals, pass_ineligible_goals_with_targets, preview_passing_goals_with_targets,
 };
 use crate::entity::{member, space, space_person};
 use crate::events::{ALREADY_OWNER, ALREADY_VIEWER};
@@ -207,6 +208,10 @@ pub enum SpaceMemberError {
     ConfirmViewerPreview(Box<MemberRemovalPreview>),
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("{}", .0.english())]
+    GoalOfferNotAllowed(Message),
+    #[error("{}", .0.english())]
+    GoalStateInvalid(Message),
     #[error(transparent)]
     Internal(#[from] anyhow::Error),
     #[error("{}", self.message().english())]
@@ -250,6 +255,8 @@ impl SpaceMemberError {
             | Self::InvalidInput { .. }
             | Self::JoinPreview { .. } => "validation.failed",
             Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::GoalOfferNotAllowed(_) => "goal.offer_not_allowed",
+            Self::GoalStateInvalid(_) => "goal.state_invalid",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
             Self::LastOwner => "space.last_owner",
             Self::NotFound => "space.not_found",
@@ -290,6 +297,7 @@ impl SpaceMemberError {
                 space = MessageValue::Text(space.clone())
             ),
             Self::UserNotFound => message!(messages, "member-not-in-tenant"),
+            Self::GoalOfferNotAllowed(detail) | Self::GoalStateInvalid(detail) => detail.clone(),
             Self::InvalidInput { detail, .. } => detail.clone(),
         }
     }
@@ -1527,6 +1535,18 @@ fn agent_member_error(error: AgentMembershipError) -> SpaceMemberError {
     }
 }
 
+fn goal_offer_error(error: GoalError) -> SpaceMemberError {
+    match error {
+        GoalError::Access(error) => error.into(),
+        GoalError::Caller(error) => error.into(),
+        GoalError::Database(error) => error.into(),
+        GoalError::Internal(error) => error.into(),
+        GoalError::OfferNotAllowed(detail) => SpaceMemberError::GoalOfferNotAllowed(detail),
+        GoalError::StateInvalid(detail) => SpaceMemberError::GoalStateInvalid(detail),
+        error => SpaceMemberError::Internal(error.into()),
+    }
+}
+
 fn agent_member(
     sponsor: space_person::Model,
     agent_id: Uuid,
@@ -1552,10 +1572,17 @@ pub async fn remove_space_member(
     username: &str,
     confirmation: RemovalConfirmation,
 ) -> Result<(), SpaceMemberError> {
+    let recipients = LeaveRecipients::default();
     state
         .run_retrying_write(async |write| {
-            remove_space_member_in(write, caller, slug, (username, None), (confirmation, None))
-                .await
+            remove_space_member_in(
+                write,
+                caller,
+                slug,
+                (username, None),
+                (confirmation, &recipients),
+            )
+            .await
         })
         .await
 }
@@ -1565,7 +1592,7 @@ pub async fn remove_space_member_in(
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
-    (confirmation, requests): (RemovalConfirmation, Option<&str>),
+    (confirmation, recipients): (RemovalConfirmation, &LeaveRecipients),
 ) -> Result<(), SpaceMemberError> {
     caller.person()?;
     write
@@ -1575,7 +1602,7 @@ pub async fn remove_space_member_in(
             CallTarget::Space(slug),
         )
         .await??;
-    remove_member(write, caller, slug, person, (confirmation, requests)).await
+    remove_member(write, caller, slug, person, (confirmation, recipients)).await
 }
 
 /// The removal in the current write, shared as `change_member_role` is.
@@ -1584,25 +1611,26 @@ pub(crate) async fn remove_member(
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
-    (confirmation, requests): (RemovalConfirmation, Option<&str>),
+    (confirmation, recipients): (RemovalConfirmation, &LeaveRecipients),
 ) -> Result<(), SpaceMemberError> {
     let (target, account, space_name) = mutation_target(write, caller, slug, person, None).await?;
-    let resolved_requests =
-        resolve_removal_recipient(write.transaction(), caller, &target, requests).await?;
+    let resolved =
+        resolve_leave_recipients(write.transaction(), caller, &target, recipients).await?;
     let removing_lead = (target.account_id.to_string() != caller.person_id)
         .then(|| require_stored_id(&caller.person_id))
         .transpose()?;
-    let remover = removing_lead.map_or(
-        Remover::Themself {
-            operation: WriteOperation::RemoveMember,
-            goals: BTreeMap::new(),
-            requests: resolved_requests,
-        },
-        |lead| Remover::Lead {
+    let remover = match removing_lead {
+        Some(lead) => Remover::Lead {
             lead,
-            requests: resolved_requests,
+            goals: resolved.goals,
+            requests: resolved.requests,
         },
-    );
+        None => Remover::Themself {
+            operation: WriteOperation::RemoveMember,
+            goals: resolved.goals,
+            requests: resolved.requests,
+        },
+    };
     let token = match confirmation {
         RemovalConfirmation::Approved => None,
         RemovalConfirmation::Preview => Some(None),
@@ -1629,7 +1657,7 @@ pub(crate) async fn remove_member(
                 membership: AgentMembershipEffect::Remove,
                 passing: plan.passing,
                 goal_default: removing_lead,
-                goal_targets: &empty,
+                goal_targets: plan.goal_targets,
                 approval: None,
             },
         )
@@ -1785,24 +1813,6 @@ pub(super) fn verify_member_preview(
     }
 }
 
-async fn resolve_removal_recipient(
-    transaction: &DatabaseTransaction,
-    caller: &Caller,
-    target: &member::Model,
-    requests: Option<&str>,
-) -> Result<Option<Uuid>, SpaceMemberError> {
-    let Some(reference) = requests else {
-        return Ok(None);
-    };
-    let roster = MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .active_in_space(&caller.tenant_id, &target.space_id.to_string())
-        .await?;
-    let eligible = eligible_recipients(transaction, &caller.tenant_id, &roster, target).await?;
-    find_recipient(&eligible, reference, "requests").map(Some)
-}
-
 /// A Host removes a person from one space as the server, in its own write, with its reason.
 /// Changes nothing if the person isn't in the space; `LastOwner` if no one can take the space.
 pub async fn remove_space_member_for_host(
@@ -1918,6 +1928,7 @@ pub(super) enum Remover {
     Host(HostReason),
     Lead {
         lead: Uuid,
+        goals: BTreeMap<Uuid, Uuid>,
         requests: Option<Uuid>,
     },
     Themself {
@@ -1951,7 +1962,11 @@ fn remover_plan<'a>(remover: &'a Remover, empty: &'a BTreeMap<Uuid, Uuid>) -> Re
             goal_targets: empty,
             operation: WriteOperation::RemoveMember,
         },
-        Remover::Lead { lead, requests } => RemoverPlan {
+        Remover::Lead {
+            lead,
+            goals: _,
+            requests,
+        } => RemoverPlan {
             actor: MemberRemovalActor::Lead,
             sponsor_cause: "sponsor_removed",
             member_cause: "member_removed",
@@ -2001,6 +2016,10 @@ pub(super) async fn apply_member_removal(
     let plan = remover_plan(&remover, &empty_goals);
     let passing = plan.passing;
     let operation = plan.operation;
+    let offers = match &remover {
+        Remover::Lead { lead, goals, .. } => Some((*lead, goals.clone())),
+        Remover::Host(_) | Remover::Themself { .. } => None,
+    };
     retire_removed_member(write, &target, plan.actor).await?;
     pass_ineligible_goals_with_targets(
         write,
@@ -2019,6 +2038,9 @@ pub(super) async fn apply_member_removal(
     )
     .await?;
     pass_member_requests(write, tenant, &[affected_space], changed_person, passing).await?;
+    if let Some((lead, goals)) = offers {
+        offer_lead_removed_goals(write, affected_space, lead, &goals).await?;
+    }
     record_removal(
         write,
         tenant,
@@ -2027,6 +2049,29 @@ pub(super) async fn apply_member_removal(
     );
     write.record_departure(&effects)?;
     Ok(())
+}
+
+async fn offer_lead_removed_goals(
+    write: &mut Write<'_>,
+    space_id: Uuid,
+    lead: Uuid,
+    goals: &BTreeMap<Uuid, Uuid>,
+) -> Result<(), SpaceMemberError> {
+    let offers: Vec<(Uuid, Uuid)> = goals
+        .iter()
+        .filter(|&(_, &recipient)| recipient != lead)
+        .map(|(&goal_id, &recipient)| (goal_id, recipient))
+        .collect();
+    if offers.is_empty() {
+        return Ok(());
+    }
+    let caller = write
+        .caller()
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("Missing removing lead caller"))?;
+    offer_goals_in(write, &caller, space_id, &offers)
+        .await
+        .map_err(goal_offer_error)
 }
 
 fn record_removal(

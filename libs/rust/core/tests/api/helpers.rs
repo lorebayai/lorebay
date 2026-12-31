@@ -927,13 +927,13 @@ impl<'a> Pc<'a> {
         pc_rw!(self.0, |w| delete_personal_context(w, c, self.1, i))
     }
     pub async fn rm(&self, by: &Caller, who: (&str, Option<Uuid>), c: RemovalConfirmation) -> SmR {
-        let (s, sp) = (self.0, self.1);
-        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, (c, None))).map(|_| ())
+        let (s, sp, r) = (self.0, self.1, LeaveRecipients::default());
+        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, (c, &r))).map(|_| ())
     }
     pub async fn rm_confirmed(&self, by: &Caller, who: (&str, Option<Uuid>)) -> SmR {
-        let (s, sp) = (self.0, self.1);
+        let (s, sp, r) = (self.0, self.1, LeaveRecipients::default());
         let confirmation = match pc_rw!(s, |w| {
-            remove_space_member_in(w, by, sp, who, (RemovalConfirmation::Preview, None))
+            remove_space_member_in(w, by, sp, who, (RemovalConfirmation::Preview, &r))
         }) {
             Err(SpaceMemberError::ConfirmPreview(preview)) => {
                 RemovalConfirmation::Confirmed(preview.confirmation)
@@ -946,7 +946,7 @@ impl<'a> Pc<'a> {
             by,
             sp,
             who,
-            (confirmation, None)
+            (confirmation, &r)
         ))
         .map(|_| ())
     }

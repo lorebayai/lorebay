@@ -32,10 +32,12 @@ function inPage(canvasElement: HTMLElement) {
 
 async function openComments(canvasElement: HTMLElement) {
   await canvasElement.ownerDocument.fonts.ready;
+  const page = inPage(canvasElement);
   await userEvent.click(
-    await inPage(canvasElement).findByRole("button", {
-      name: /^Comments · \d+$/u,
-    }),
+    await page.findByRole("button", { name: /^More for this change/u }),
+  );
+  await userEvent.click(
+    await page.findByRole("menuitem", { name: /^Comments/u }),
   );
   await waitFor(() => {
     if (!canvasElement.ownerDocument.querySelector("[data-comments-panel]"))

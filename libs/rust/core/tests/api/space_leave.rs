@@ -306,6 +306,10 @@ async fn withdrawn_offer_preview(fixture: &Fixture) -> anyhow::Result<()> {
     let to_admin = leave_preview_for(state, &bob, Some("carol")).await?;
     assert_eq!(to_admin.requests_withdrawn, 0);
     assert_eq!(to_admin.requests[0].recipient.id, carol.person_id());
+    let self_removal_recipients = LeaveRecipients {
+        goals: BTreeMap::new(),
+        requests: Some("carol".to_owned()),
+    };
     let self_removal = state
         .run_write(async |write| {
             remove_space_member_in(
@@ -313,7 +317,7 @@ async fn withdrawn_offer_preview(fixture: &Fixture) -> anyhow::Result<()> {
                 &bob,
                 SPACE,
                 ("bob", None),
-                (RemovalConfirmation::Preview, Some("carol")),
+                (RemovalConfirmation::Preview, &self_removal_recipients),
             )
             .await
         })

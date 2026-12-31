@@ -699,7 +699,113 @@ async fn get_task_outline_shows_only_generic_links_for_shared_channel_sign_in() 
     assert!(ch2_text.contains(&format!("/requests/{}", waiting["id"].as_str().unwrap())));
     assert!(!ch2_text.contains(&format!("/requests/{}", answered["key"].as_str().unwrap())));
     assert!(!ch2_text.contains("Which lane?"));
+    assert_outline_suggestions_mcp(&server, &owner, &creator, &shared_agent, &task).await;
     server.stop().await;
+}
+
+async fn seed_outline_suggestions_mcp(
+    server: &Server,
+    owner: &Value,
+    creator: &Value,
+    task: &Value,
+) {
+    let suggest_path = format!(
+        "{}/{}/suggestions",
+        tasks_path(),
+        task["key"].as_str().unwrap()
+    );
+    let first = request(
+        server,
+        owner,
+        Method::POST,
+        &suggest_path,
+        json!({"words": "Picked up suggestion words"}),
+    )
+    .await;
+    assert_eq!(first.status(), StatusCode::CREATED);
+    let first: Value = first.json().await.unwrap();
+    let _ = call(server, creator, "list_arrivals", json!({})).await;
+    let cp = call(
+        server,
+        creator,
+        "add_checkpoint",
+        json!({"task_id": task["task_id"], "headline": "Applied first"}),
+    )
+    .await;
+    call(
+        server,
+        creator,
+        "address_suggestion",
+        json!({"suggestion_id": first["id"], "by": cp["checkpoint"]["id"]}),
+    )
+    .await;
+    let second = request(
+        server,
+        owner,
+        Method::POST,
+        &suggest_path,
+        json!({"words": "Still waiting suggestion words"}),
+    )
+    .await;
+    assert_eq!(second.status(), StatusCode::CREATED);
+}
+
+async fn assert_outline_suggestions_mcp(
+    server: &Server,
+    owner: &Value,
+    creator: &Value,
+    shared_agent: &Value,
+    task: &Value,
+) {
+    seed_outline_suggestions_mcp(server, owner, creator, task).await;
+    let shared_outline = call(
+        server,
+        shared_agent,
+        "get_task_outline",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    let shared_text = shared_outline["text"].as_str().unwrap();
+    assert!(
+        shared_text.contains("A suggestion is waiting"),
+        "{shared_text}"
+    );
+    assert!(
+        shared_text.contains("A suggestion has ended"),
+        "{shared_text}"
+    );
+    for secret in [
+        "Picked up suggestion words",
+        "Still waiting suggestion words",
+        "S-1",
+        "S-2",
+    ] {
+        assert!(
+            !shared_text.contains(secret),
+            "{secret} leaked in {shared_text}"
+        );
+    }
+
+    let creator_outline = call(
+        server,
+        creator,
+        "get_task_outline",
+        json!({"task_id": task["task_id"]}),
+    )
+    .await;
+    let creator_text = creator_outline["text"].as_str().unwrap();
+    assert!(
+        creator_text.contains("Suggestion S-1 picked up from alice: Picked up suggestion words"),
+        "{creator_text}"
+    );
+    assert!(
+        creator_text.contains("Suggestion S-2 from alice, waiting for "),
+        "{creator_text}"
+    );
+    assert!(
+        creator_text.contains("Still waiting suggestion words"),
+        "{creator_text}"
+    );
 }
 
 #[tokio::test]

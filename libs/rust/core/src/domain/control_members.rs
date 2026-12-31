@@ -996,12 +996,13 @@ async fn approve_removal(
     let person = stored_row(row)?.person;
     let (space, id) = (row_space(row)?.to_string(), person.to_string());
     let target = (id.as_str(), Some(person));
+    let recipients = LeaveRecipients::default();
     remove_member(
         write,
         approver,
         &space,
         target,
-        (RemovalConfirmation::Approved, None),
+        (RemovalConfirmation::Approved, &recipients),
     )
     .await?;
     Ok(())

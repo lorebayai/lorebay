@@ -1065,29 +1065,63 @@ async fn remove_member_refuses_viewer_or_non_member_recipient() {
     let asked = ask_question(&server, &agent, &bob_id, "Stay put?").await;
     let req_id = asked["id"].as_str().unwrap().to_owned();
     let rule_req_id = propose_rule_request(&server, &alice, &agent, &erin_id).await;
+    assert_removal_validation_refusals(&server, (&alice, &agent), (&carol_id, &dave_id)).await;
+    let pending = list_page(&server, &alice, &requests_path(), &[("status", "pending")]).await;
+    assert!(
+        !pending["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["kind"] == "approval"),
+        "{pending}"
+    );
+    assert_unchanged_after_removal_refusal(
+        &server,
+        &alice,
+        (&req_id, &bob_id),
+        (&rule_req_id, &erin_id),
+    )
+    .await;
+    server.stop().await;
+}
 
-    for (caller, target, payload) in [
-        (&alice, "bob", json!({"confirm": true, "requests": dave_id})),
+async fn assert_removal_validation_refusals(
+    server: &Server,
+    (alice, agent): (&Value, &Value),
+    (carol_id, dave_id): (&str, &str),
+) {
+    for (caller, target, payload, expected_field) in [
         (
-            &alice,
+            alice,
+            "bob",
+            json!({"confirm": true, "requests": dave_id}),
+            "requests",
+        ),
+        (
+            alice,
             "bob",
             json!({"confirm": true, "requests": "outsider"}),
+            "requests",
         ),
         (
-            &alice,
+            alice,
             "erin",
             json!({"confirm": true, "requests": carol_id}),
+            "requests",
         ),
         (
-            &alice,
+            alice,
             "erin",
             json!({"confirm": false, "requests": carol_id}),
+            "requests",
         ),
-        (&agent, "bob", json!({"requests": carol_id})),
+        (agent, "bob", json!({"requests": carol_id}), "requests"),
+        (agent, "bob", json!({"goals": {}}), "goals"),
+        (agent, "bob", json!({"goals": {"G-1": carol_id}}), "goals"),
     ] {
         let problem = assert_problem(
             request(
-                &server,
+                server,
                 caller,
                 Method::DELETE,
                 &format!("{}/members/{target}", namespace_space_path("team")),
@@ -1098,16 +1132,8 @@ async fn remove_member_refuses_viewer_or_non_member_recipient() {
             "validation.failed",
         )
         .await;
-        assert_eq!(problem["errors"][0]["field"], "requests", "{problem}");
+        assert_eq!(problem["errors"][0]["field"], expected_field, "{problem}");
     }
-    assert_unchanged_after_removal_refusal(
-        &server,
-        &alice,
-        (&req_id, &bob_id),
-        (&rule_req_id, &erin_id),
-    )
-    .await;
-    server.stop().await;
 }
 
 async fn propose_rule_request(

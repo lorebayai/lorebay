@@ -592,24 +592,13 @@ impl From<SpaceMemberError> for ApiProblem {
             SpaceMemberError::Access(error) => error.into(),
             SpaceMemberError::Caller(error) => error.into(),
             SpaceMemberError::ConfirmLeavePreview(preview) => {
-                let confirmation = preview.confirmation.clone();
-                confirm_member_change(
-                    detail,
-                    render_member_leave_preview(*preview),
-                    Some(confirmation),
-                )
+                confirm_member_preview_problem(MemberPreviewKind::Leave, *preview, detail)
             }
             SpaceMemberError::ConfirmPreview(preview) => {
-                let confirmation = preview.confirmation.clone();
-                confirm_member_change(
-                    detail,
-                    render_member_removal_preview(*preview),
-                    Some(confirmation),
-                )
+                confirm_member_preview_problem(MemberPreviewKind::Removal, *preview, detail)
             }
             SpaceMemberError::ConfirmViewerPreview(preview) => {
-                let confirmation = preview.confirmation.clone();
-                confirm_member_change(detail, render_member_effects(*preview), Some(confirmation))
+                confirm_member_preview_problem(MemberPreviewKind::Viewer, *preview, detail)
             }
             SpaceMemberError::PreviewChanged { kind, preview } => {
                 preview_changed_member_problem(kind, *preview, detail)
@@ -637,6 +626,12 @@ impl From<SpaceMemberError> for ApiProblem {
                 ))]);
                 problem.into()
             }
+            SpaceMemberError::GoalOfferNotAllowed(detail) => {
+                lorebay_core::GoalError::OfferNotAllowed(detail).into()
+            }
+            SpaceMemberError::GoalStateInvalid(detail) => {
+                lorebay_core::GoalError::StateInvalid(detail).into()
+            }
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, detail),
             SpaceMemberError::NotFound => Self::not_found(),
             SpaceMemberError::RemovedByLead { .. } => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
@@ -646,17 +641,34 @@ impl From<SpaceMemberError> for ApiProblem {
     }
 }
 
-fn preview_changed_member_problem(
+fn render_member_preview_items(
     kind: MemberPreviewKind,
     preview: lorebay_core::MemberRemovalPreview,
-    detail: Message,
-) -> ApiProblem {
+) -> (Vec<PreviewItem>, String) {
     let confirmation = preview.confirmation.clone();
     let items = match kind {
         MemberPreviewKind::Leave => render_member_leave_preview(preview),
         MemberPreviewKind::Removal => render_member_removal_preview(preview),
         MemberPreviewKind::Viewer => render_member_effects(preview),
     };
+    (items, confirmation)
+}
+
+fn confirm_member_preview_problem(
+    kind: MemberPreviewKind,
+    preview: lorebay_core::MemberRemovalPreview,
+    detail: Message,
+) -> ApiProblem {
+    let (items, confirmation) = render_member_preview_items(kind, preview);
+    confirm_member_change(detail, items, Some(confirmation))
+}
+
+fn preview_changed_member_problem(
+    kind: MemberPreviewKind,
+    preview: lorebay_core::MemberRemovalPreview,
+    detail: Message,
+) -> ApiProblem {
+    let (items, confirmation) = render_member_preview_items(kind, preview);
     let mut problem = Problem::builder()
         .code(REQUEST_PREVIEW_CHANGED)
         .detail(detail)

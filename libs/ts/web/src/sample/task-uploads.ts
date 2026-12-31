@@ -72,6 +72,24 @@ export const taskUploadFailed: TaskFileAdding = {
       received: 5_242_880,
       code: "network",
     },
+    {
+      key: "row-unavailable",
+      name: "launch-venue-floorplan.jpg",
+      size: 2_400_000,
+      phase: "failed",
+      received: 0,
+      status: 503,
+      code: "http_503",
+    },
+    {
+      key: "row-too-big",
+      name: "launch-film.mov",
+      size: 128_000_000,
+      phase: "refused",
+      received: 0,
+      status: 413,
+      code: "http_413",
+    },
   ],
 };
 
