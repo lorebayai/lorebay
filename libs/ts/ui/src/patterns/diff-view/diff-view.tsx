@@ -46,7 +46,7 @@ export interface DiffViewProps {
   notice?: ReactNode;
   entries?: Readonly<Record<string, MarkdownEntryLink>>;
   layout?: "inline" | "side-by-side" | "stacked";
-  context?: "folded" | "full";
+  context?: "folded" | "full" | "changedOnly";
   surface?: "card" | "embedded";
   headingLevel?: 1 | 2 | 3;
   /** `legend` leaves the path, title and byline to the text around the diff. */
@@ -312,6 +312,7 @@ export function DiffView({
           key={index}
           className={styles.body}
           data-variant={layout}
+          data-context={context}
           data-prose=""
         >
           {layout === "stacked" ? (
