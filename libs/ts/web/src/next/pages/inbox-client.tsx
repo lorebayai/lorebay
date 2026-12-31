@@ -1270,11 +1270,21 @@ export function InboxClient({
             !entry.target &&
             entry.requestId === prevId,
         );
+        // A live refresh for one's own decision can land before its reply does.
+        const deciding =
+          prevItem.row.kind === "proposal" &&
+          [...acceptedWrites.current].some(
+            (entry) =>
+              entry.pending &&
+              entry.row === prevId &&
+              entry.intent.kind === "decision",
+          );
         if (
           (!nextRow || nextRow.state !== "open") &&
           !answeredHere.current.has(prevId) &&
           !heldNotes.lost.has(prevId) &&
-          !heldNow
+          !heldNow &&
+          !deciding
         ) {
           select((before) =>
             before?.position.id === prevId
