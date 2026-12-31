@@ -3,10 +3,14 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use anyhow::{Context, Result, ensure};
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_core::{OrgRole, TenantKind, Write, lock_tenant_for_person_change, person_by_id};
+use lorebay_core::{
+    OrgRole, TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, lock_tenant_for_deletion,
+    lock_tenant_for_person_change, person_by_id, require_live_tenant, tenants_without_creator,
+};
 use lorebay_messages::{AccountLanguage, Locale};
+use lorebay_storage::{ErasureRecord, journal_entry};
 use sea_orm::{ActiveEnum, DatabaseTransaction, IntoActiveModel, Set};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -18,6 +22,10 @@ use super::operator::{
     OperatorAct, OperatorActState, OperatorCommand, account_language, check_eligibility,
     find_operator_act, map_act, refuse_deleting_account_in, verified_email,
 };
+use super::tenant_deletion::{
+    TenantDeletionError, TenantDeletionPreview, delete_org_tenant_in_write,
+    preview_delete_tenant_by_server,
+};
 use super::write::{PreparedWrite, finish_write};
 use crate::AuthState;
 use crate::entity::{account, account_person, operator_act, operator_act_recipient};
@@ -26,6 +34,16 @@ use crate::repository::account_person::{AccountPersonRepository, OrgAccountRow};
 use crate::repository::operator_act::OperatorActRepository;
 use crate::repository::operator_act_recipient::OperatorActRecipientRepository;
 pub use crate::repository::operator_act_recipient::OperatorRecipientState;
+
+/// Deletes the org with no caller; expected to call `delete_org_tenant_checked_in_write`.
+pub type OrgDeletionHook = Arc<
+    dyn for<'a, 'w> Fn(
+            &'a mut Write<'w>,
+            Uuid,
+        ) -> BoxFuture<'a, Result<ErasureRecord, TenantDeletionError>>
+        + Send
+        + Sync,
+>;
 
 /// Returns objecting accounts using reads only, without locks: also runs inside sign-in writes.
 pub type OrgObjectorsHook = Arc<
@@ -52,6 +70,27 @@ pub struct OrgOwnerHookInput {
     pub account_id: Uuid,
     pub person_id: Uuid,
     pub act_id: Uuid,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StartOrgDeleteInput {
+    pub tenant_id: Uuid,
+    pub bootstrap_org: bool,
+    pub by_name: String,
+    pub reason: String,
+    pub now: SystemTime,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StartedOrgDelete {
+    pub act: OperatorAct,
+    pub created: bool,
+    pub org_name: String,
+    pub preview: TenantDeletionPreview,
+    pub recipients: Vec<OperatorRecipient>,
+    pub unmailed: Vec<Uuid>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -93,7 +132,7 @@ pub struct FinishOrgInput {
     pub reason: String,
 }
 
-/// Records the act and its distinct recipients under account, tenant and account-change locks.
+/// Records the `org_owner` act and its distinct recipients under account, tenant and account-change locks.
 pub async fn start_org_owner(
     state: &AuthState,
     input: StartOrgOwnerInput,
@@ -103,6 +142,18 @@ pub async fn start_org_owner(
         .await
         .map(PreparedWrite::empty);
     finish_write(&state.library, tx, outcome, "operator org owner start").await
+}
+
+/// Previews org deletion, records the `org_delete` act, and fixes its recipients under the tenant lock.
+pub async fn start_org_delete(
+    state: &AuthState,
+    input: StartOrgDeleteInput,
+) -> Result<StartedOrgDelete> {
+    let tx = state.database.begin_write().await?;
+    let outcome = start_org_delete_in(state, &tx, input)
+        .await
+        .map(PreparedWrite::empty);
+    finish_write(&state.library, tx, outcome, "operator org delete start").await
 }
 
 /// Settles each notifier answer; the wait begins only after all answers and at least one acceptance.
@@ -167,6 +218,34 @@ pub async fn finish_org_owner(
     finish_write(&state.library, tx, outcome, "operator org owner finish").await
 }
 
+/// Deletes the org (or runs the Host deletion hook) and finishes the act in one write, then journals the erasure.
+pub async fn finish_org_delete(
+    state: &AuthState,
+    hook: Option<&OrgDeletionHook>,
+    bootstrap_org: bool,
+    input: FinishOrgInput,
+) -> Result<OperatorAct> {
+    let act = find_operator_act(&state.database, input.act_id)
+        .await?
+        .context("operator act does not exist")?;
+    ensure!(
+        act.command == OperatorCommand::OrgDelete.to_value(),
+        "operator act is not an org delete act"
+    );
+    let tx = state.database.begin_write().await?;
+    let outcome = finish_org_delete_in(state, &tx, (hook, bootstrap_org), &input, &act).await;
+    let (finished, record) =
+        finish_write(&state.library, tx, outcome, "operator org delete finish").await?;
+    journal_entry(
+        &state.database,
+        state.blobs.as_ref(),
+        state.settings.storage_timeout,
+        &record,
+    )
+    .await?;
+    Ok(finished)
+}
+
 /// Current admins other than the promoted account receive the done notice after commit.
 pub async fn org_owner_done_recipients(
     state: &AuthState,
@@ -211,6 +290,62 @@ async fn start_org_owner_in(
     tx: &DatabaseTransaction,
     input: StartOrgOwnerInput,
 ) -> Result<StartedOrgOwner> {
+    let (account, tenant_name) = lock_owner_start(tx, &input).await?;
+    let acts = OperatorActRepository::builder().connection(tx).build();
+    if let Some(existing) = acts
+        .waiting_org_act(
+            input.tenant_id,
+            OperatorCommand::OrgOwner,
+            Some(input.account_id),
+        )
+        .await?
+    {
+        return Ok(StartedOrgOwner {
+            act: map_act(existing),
+            created: false,
+            org_name: tenant_name,
+            recipients: vec![],
+            unmailed: vec![],
+        });
+    }
+    let collected = collect_org_recipients(
+        state,
+        tx,
+        OperatorCommand::OrgOwner,
+        input.tenant_id,
+        Some(&account),
+    )
+    .await?;
+    let row = record_org_act(
+        tx,
+        NewOrgAct {
+            command: OperatorCommand::OrgOwner,
+            tenant_id: input.tenant_id,
+            account_id: Some(account.id),
+            email_key: Some(verified_email(&account)?.1),
+            proof_one: Some(input.proof_one),
+            proof_two: Some(input.proof_two),
+            by_name: input.by_name,
+            reason: input.reason,
+            start_wait: false,
+        },
+        &collected.recipients,
+        input.now,
+    )
+    .await?;
+    Ok(StartedOrgOwner {
+        act: map_act(row),
+        created: true,
+        org_name: tenant_name,
+        recipients: collected.recipients,
+        unmailed: collected.unmailed,
+    })
+}
+
+async fn lock_owner_start(
+    tx: &DatabaseTransaction,
+    input: &StartOrgOwnerInput,
+) -> Result<(account::Model, String)> {
     let account = lock_target_account(tx, input.account_id).await?;
     let tenant_id = input.tenant_id.to_string();
     let tenant = lock_tenant_for_person_change(tx, &tenant_id).await?;
@@ -225,23 +360,141 @@ async fn start_org_owner_in(
         input.expected_email_key.as_deref(),
         None,
     )?;
+    Ok((account, tenant.name))
+}
+
+async fn start_org_delete_in(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    input: StartOrgDeleteInput,
+) -> Result<StartedOrgDelete> {
+    let tenant_id = input.tenant_id.to_string();
+    let tenant = lock_tenant_for_deletion(tx, &tenant_id).await?;
+    require_live_tenant(tx, &tenant_id).await?;
+    let preview = preview_org_delete_or_refuse(state, tx, &tenant_id).await?;
+    refuse_bootstrap_org(tx, input.bootstrap_org, &tenant_id).await?;
     let acts = OperatorActRepository::builder().connection(tx).build();
     if let Some(existing) = acts
-        .waiting_org_owner(input.tenant_id, input.account_id)
+        .waiting_org_act(input.tenant_id, OperatorCommand::OrgDelete, None)
         .await?
     {
-        return Ok(StartedOrgOwner {
+        return Ok(StartedOrgDelete {
             act: map_act(existing),
             created: false,
             org_name: tenant.name,
+            preview,
             recipients: vec![],
             unmailed: vec![],
         });
     }
-    let (recipients, unmailed) =
-        owner_start_recipients(state, tx, &account, input.tenant_id).await?;
-    let now = DateTime::<Utc>::from(input.now).fixed_offset();
-    let row = insert_owner_act(&acts, &account, input, now).await?;
+    let collected =
+        collect_org_recipients(state, tx, OperatorCommand::OrgDelete, input.tenant_id, None)
+            .await?;
+    let start_wait = collected.recipients.is_empty() && !collected.has_objectors;
+    let row = record_org_act(
+        tx,
+        NewOrgAct {
+            command: OperatorCommand::OrgDelete,
+            tenant_id: input.tenant_id,
+            account_id: None,
+            email_key: None,
+            proof_one: None,
+            proof_two: None,
+            by_name: input.by_name,
+            reason: input.reason,
+            start_wait,
+        },
+        &collected.recipients,
+        input.now,
+    )
+    .await?;
+    Ok(StartedOrgDelete {
+        act: map_act(row),
+        created: true,
+        org_name: tenant.name,
+        preview,
+        recipients: collected.recipients,
+        unmailed: collected.unmailed,
+    })
+}
+
+async fn preview_org_delete_or_refuse(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    tenant_id: &str,
+) -> Result<TenantDeletionPreview> {
+    let preview = preview_delete_tenant_by_server(state, tx, tenant_id).await?;
+    if let Some(refusal) = &preview.host.refusal {
+        anyhow::bail!(
+            "org deletion refused by host preview ({}): {}",
+            refusal.code,
+            refusal.sentence.english()
+        );
+    }
+    Ok(preview)
+}
+
+async fn refuse_bootstrap_org(
+    tx: &DatabaseTransaction,
+    bootstrap_org: bool,
+    tenant_id: &str,
+) -> Result<()> {
+    if bootstrap_org
+        && tenants_without_creator(tx)
+            .await?
+            .iter()
+            .any(|tenant| tenant.id == tenant_id)
+    {
+        anyhow::bail!("the configured organization cannot be deleted");
+    }
+    Ok(())
+}
+
+struct NewOrgAct {
+    command: OperatorCommand,
+    tenant_id: Uuid,
+    account_id: Option<Uuid>,
+    email_key: Option<String>,
+    proof_one: Option<String>,
+    proof_two: Option<String>,
+    by_name: String,
+    reason: String,
+    start_wait: bool,
+}
+
+async fn record_org_act(
+    tx: &DatabaseTransaction,
+    new_act: NewOrgAct,
+    recipients: &[OperatorRecipient],
+    now: SystemTime,
+) -> Result<operator_act::Model> {
+    let now = DateTime::<Utc>::from(now).fixed_offset();
+    let row = OperatorActRepository::builder()
+        .connection(tx)
+        .build()
+        .insert(operator_act::ActiveModel {
+            id: Set(Uuid::now_v7()),
+            command: Set(new_act.command.to_value()),
+            tenant_id: Set(Some(new_act.tenant_id)),
+            account_id: Set(new_act.account_id),
+            email_key: Set(new_act.email_key),
+            proof_one: Set(new_act.proof_one),
+            proof_two: Set(new_act.proof_two),
+            by_name: Set(new_act.by_name),
+            reason: Set(new_act.reason),
+            state: Set(OperatorActState::Waiting.to_value()),
+            wait_started_at: Set(new_act.start_wait.then_some(now)),
+            used_at: Set(None),
+            decided_by_name: Set(None),
+            decided_reason: Set(None),
+            decided_at: Set(None),
+            message_hash: Set(None),
+            lease_id: Set(None),
+            lease_until: Set(None),
+            created_at: Set(now),
+            updated_at: Set(now),
+        })
+        .await?;
     OperatorActRecipientRepository::builder()
         .connection(tx)
         .build()
@@ -258,13 +511,7 @@ async fn start_org_owner_in(
                 .collect(),
         )
         .await?;
-    Ok(StartedOrgOwner {
-        act: map_act(row),
-        created: true,
-        org_name: tenant.name,
-        recipients,
-        unmailed,
-    })
+    Ok(row)
 }
 
 fn pick_recipients(
@@ -296,38 +543,6 @@ fn pick_recipients(
     (recipients, unmailed)
 }
 
-async fn insert_owner_act(
-    acts: &OperatorActRepository<'_, DatabaseTransaction>,
-    account: &account::Model,
-    input: StartOrgOwnerInput,
-    now: DateTime<FixedOffset>,
-) -> Result<operator_act::Model> {
-    Ok(acts
-        .insert(operator_act::ActiveModel {
-            id: Set(Uuid::now_v7()),
-            command: Set(OperatorCommand::OrgOwner.to_value()),
-            tenant_id: Set(Some(input.tenant_id)),
-            account_id: Set(Some(input.account_id)),
-            email_key: Set(Some(verified_email(account)?.1)),
-            proof_one: Set(Some(input.proof_one)),
-            proof_two: Set(Some(input.proof_two)),
-            by_name: Set(input.by_name),
-            reason: Set(input.reason),
-            state: Set(OperatorActState::Waiting.to_value()),
-            wait_started_at: Set(None),
-            used_at: Set(None),
-            decided_by_name: Set(None),
-            decided_reason: Set(None),
-            decided_at: Set(None),
-            message_hash: Set(None),
-            lease_id: Set(None),
-            lease_until: Set(None),
-            created_at: Set(now),
-            updated_at: Set(now),
-        })
-        .await?)
-}
-
 async fn lock_target_account(tx: &DatabaseTransaction, account: Uuid) -> Result<account::Model> {
     AccountRepository::builder()
         .connection(tx)
@@ -352,7 +567,7 @@ async fn finish_org_owner_in(
         .await?
         .context("operator act does not exist")?;
     check_owner_ready(state, tx, &row, &account).await?;
-    let finished = mark_owner_finished(state, &acts, row, input).await?;
+    let finished = mark_act_finished(state, &acts, row, input).await?;
     let person = match &link {
         Some(link) => person_by_id(tx, &tenant_id, &link.person_id.to_string()).await?,
         None => None,
@@ -398,11 +613,68 @@ async fn finish_org_owner_in(
     Ok(PreparedWrite::from(outcome))
 }
 
+async fn finish_org_delete_in(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    (hook, bootstrap_org): (Option<&OrgDeletionHook>, bool),
+    input: &FinishOrgInput,
+    act: &OperatorAct,
+) -> Result<PreparedWrite<(OperatorAct, ErasureRecord)>> {
+    let tenant = act.tenant_id.context("org delete act has no org")?;
+    let tenant_id = tenant.to_string();
+    lock_tenant_for_deletion(tx, &tenant_id).await?;
+    require_live_tenant(tx, &tenant_id).await?;
+    let acts = OperatorActRepository::builder().connection(tx).build();
+    let row = acts
+        .lock_for_update(act.id)
+        .await?
+        .context("operator act does not exist")?;
+    check_org_act_ready(state, tx, &row, OperatorCommand::OrgDelete).await?;
+    preview_org_delete_or_refuse(state, tx, &tenant_id).await?;
+    refuse_bootstrap_org(tx, bootstrap_org, &tenant_id).await?;
+    let mut outcome = state
+        .library
+        .run_write_in_transaction(tx, async |write| {
+            write
+                .allow_server_write(&WriteAsk {
+                    operation: WriteOperation::DeleteTenant,
+                    caller: None,
+                    space_id: None,
+                    subject: Some(WriteSubject::Tenant(&tenant_id)),
+                })
+                .await??;
+            let finished = mark_act_finished(state, &acts, row, input).await?;
+            let record = match hook {
+                Some(hook) => hook(write, tenant).await?,
+                None => delete_org_tenant_in_write(state, write, None, &tenant_id).await?,
+            };
+            Ok::<_, anyhow::Error>((finished, record))
+        })
+        .await?;
+    stamp_operator_act(&mut outcome.records, act.id);
+    Ok(PreparedWrite::from(outcome))
+}
+
 async fn check_owner_ready(
     state: &AuthState,
     tx: &DatabaseTransaction,
     row: &operator_act::Model,
     account: &account::Model,
+) -> Result<()> {
+    check_org_act_ready(state, tx, row, OperatorCommand::OrgOwner).await?;
+    check_eligibility(
+        account,
+        OperatorCommand::OrgOwner,
+        row.email_key.as_deref(),
+        None,
+    )
+}
+
+async fn check_org_act_ready(
+    state: &AuthState,
+    tx: &DatabaseTransaction,
+    row: &operator_act::Model,
+    command: OperatorCommand,
 ) -> Result<()> {
     ensure!(
         row.state == OperatorActState::Waiting.to_value(),
@@ -424,20 +696,8 @@ async fn check_owner_ready(
         row.used_at.is_none(),
         "an objector used their account since the act started"
     );
-    check_eligibility(
-        account,
-        OperatorCommand::OrgOwner,
-        row.email_key.as_deref(),
-        None,
-    )?;
-    let tenant = row.tenant_id.context("org owner act has no org")?;
-    let objectors = org_objectors_in(
-        state.org_objectors.as_ref(),
-        tx,
-        OperatorCommand::OrgOwner,
-        tenant,
-    )
-    .await?;
+    let tenant = row.tenant_id.context("org act has no org")?;
+    let objectors = org_objectors_in(state.org_objectors.as_ref(), tx, command, tenant).await?;
     require_objectors_mailed(tx, row.id, &objectors).await
 }
 
@@ -462,42 +722,54 @@ pub(super) async fn require_objectors_mailed(
     Ok(())
 }
 
-async fn owner_start_recipients(
+struct CollectedRecipients {
+    recipients: Vec<OperatorRecipient>,
+    unmailed: Vec<Uuid>,
+    has_objectors: bool,
+}
+
+async fn collect_org_recipients(
     state: &AuthState,
     tx: &DatabaseTransaction,
-    account: &account::Model,
+    command: OperatorCommand,
     tenant: Uuid,
-) -> Result<(Vec<OperatorRecipient>, Vec<Uuid>)> {
+    target: Option<&account::Model>,
+) -> Result<CollectedRecipients> {
     let members = AccountPersonRepository::builder()
         .connection(tx)
         .build()
         .active_org_accounts(tenant, None)
         .await?;
-    let objectors = org_objectors_in(
-        state.org_objectors.as_ref(),
-        tx,
-        OperatorCommand::OrgOwner,
-        tenant,
-    )
-    .await?;
+    let objectors = org_objectors_in(state.org_objectors.as_ref(), tx, command, tenant).await?;
+    let has_objectors = !objectors.is_empty();
     let missing: Vec<_> = objectors
         .iter()
         .filter(|id| !members.iter().any(|r| &r.account_id == *id && !r.deleting))
         .copied()
         .collect();
-    let (mut recipients, mut unmailed) = pick_recipients(members.into_iter().filter(|r| {
-        r.account_id != account.id
-            && (r.role.as_deref() == Some("admin") || objectors.contains(&r.account_id))
-    }));
-    recipients.push(OperatorRecipient {
-        account_id: account.id,
-        address: verified_email(account)?.0,
-        language: account_language(account),
-    });
+    let (mut recipients, mut unmailed) =
+        pick_recipients(members.into_iter().filter(|r| match target {
+            Some(target) => {
+                r.account_id != target.id
+                    && (r.role.as_deref() == Some("admin") || objectors.contains(&r.account_id))
+            }
+            None => true,
+        }));
+    if let Some(target) = target {
+        recipients.push(OperatorRecipient {
+            account_id: target.id,
+            address: verified_email(target)?.0,
+            language: account_language(target),
+        });
+    }
     unmailed.extend(missing);
     unmailed.sort_unstable();
     unmailed.dedup();
-    Ok((recipients, unmailed))
+    Ok(CollectedRecipients {
+        recipients,
+        unmailed,
+        has_objectors,
+    })
 }
 
 async fn lock_owner_target(
@@ -518,7 +790,7 @@ async fn lock_owner_target(
     Ok((account, link, tenant_id))
 }
 
-async fn mark_owner_finished(
+async fn mark_act_finished(
     state: &AuthState,
     acts: &OperatorActRepository<'_, DatabaseTransaction>,
     row: operator_act::Model,

@@ -63,6 +63,7 @@ const NOTIFICATIONS_HANDLER_CHANGES: &[&str] = &[
     "knowledge-proposal-ended-on-removal",
     "knowledge-review-wait-and-redo",
     "named-agents-apart-from-tool-connections",
+    "operator-org-deleted-notice",
     "previous-verified-addresses-kept",
     "proposal-and-demotion-outcomes",
     "queued-email-and-scheduled-copies",

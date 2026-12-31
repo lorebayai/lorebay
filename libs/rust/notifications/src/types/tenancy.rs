@@ -63,7 +63,9 @@ pub(super) fn types() -> [NotificationType; 3] {
 
 const TENANT_ID: &str = "tenant_id";
 const ACTOR_PERSON_ID: &str = "actor_person_id";
+const BY_OPERATOR: &str = "by_operator";
 const LEFT: &str = "left";
+const OPERATOR_ACT: &str = "operator_act";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum TenancyNotice {
@@ -83,6 +85,12 @@ impl TypeHandler for TenancyNotice {
             (TENANT_ID.into(), json!(event.tenant_id?)),
             (ACTOR_PERSON_ID.into(), json!(actor)),
         ]);
+        if *self == Self::Deleted {
+            fields.insert(
+                BY_OPERATOR.into(),
+                json!(event.metadata.contains_key(OPERATOR_ACT)),
+            );
+        }
         if *self == Self::Removed {
             let left = event.metadata.get(LEFT).and_then(Value::as_bool) == Some(true);
             fields.insert(LEFT.into(), json!(left));
@@ -160,6 +168,9 @@ impl TenancyNotice {
                 ),
                 None => message!(messages, "notifications-org-added", org = org),
             },
+            Self::Deleted if fields.0.get(BY_OPERATOR).and_then(Value::as_bool) == Some(true) => {
+                message!(messages, "notifications-org-deleted-operator", org = org)
+            }
             Self::Deleted => message!(
                 messages,
                 "notifications-org-deleted",
