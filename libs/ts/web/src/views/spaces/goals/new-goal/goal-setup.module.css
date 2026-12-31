@@ -1,5 +1,6 @@
 .dialog[data-layout="divided"][data-presentation] {
   --dialog-width: var(--confirm-dialog-width);
+  --button-touch-height: var(--space-control-lg);
 }
 
 .dialog > .header[data-slot] {
@@ -47,19 +48,23 @@
   color: var(--color-on-surface);
 }
 
-.addCheck,
-.dateTrigger {
-  justify-self: start;
-}
-
 .addCheck {
+  justify-self: start;
   margin-inline-start: calc(-1 * var(--button-padding));
 }
 
 .dateTrigger {
   inline-size: 100%;
-  justify-content: start;
+  justify-items: stretch;
   text-align: start;
+}
+
+.dateValue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  inline-size: 100%;
 }
 
 .checkFields {
@@ -94,13 +99,6 @@
   font: var(--type-body-sm);
 }
 
-.formDates {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: start;
-  gap: var(--space-xs);
-}
-
 .optional {
   color: var(--color-on-surface-muted);
 }
@@ -112,6 +110,7 @@
 
 .dialog[data-layout="full"] {
   border: 0;
+  background: var(--color-surface);
 }
 
 .dialog[data-layout="full"] .titleRow {
@@ -121,8 +120,11 @@
 }
 
 .dialog[data-layout="full"] .title {
-  font: var(--type-headline-sm);
-  text-align: center;
+  display: -webkit-box;
+  overflow: hidden;
+  text-align: start;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .dialog[data-layout="full"] .question {
@@ -132,7 +134,8 @@
 }
 
 .dialog[data-layout="full"] .dateHeading {
-  font: var(--type-headline-sm);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
 }
 
 .dialog[data-layout="full"] [data-slot="input"] {

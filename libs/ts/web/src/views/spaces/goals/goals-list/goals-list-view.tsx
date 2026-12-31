@@ -221,7 +221,6 @@ function ScopedGoalsList({
   webBase = "",
   navigation,
   phone,
-  space,
   reader,
   readerId,
   goals,

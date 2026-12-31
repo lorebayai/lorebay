@@ -12,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@lorebay/ui/dialog";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { isReleased } from "../../../../capabilities";
 import { DatePicker, type DatePickerProps } from "@lorebay/ui/date-picker";
@@ -32,7 +33,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
-import { ArrowLeft, Calendar, Pencil, Plus, Repeat } from "lucide-react";
+import { ArrowLeft, ChevronDown, Pencil, Repeat } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { GoalGate, GoalListCheck } from "../goals-list/goals-list-model";
 import type { GoalCheck } from "../goal-page/goal-model";
@@ -1118,7 +1119,7 @@ export function GoalSetupView({
                 <Textarea
                   id={`${id}-outcome`}
                   rows={phone ? 5 : 2}
-                  size={phone ? "lg" : "md"}
+                  size="lg"
                   value={outcome}
                   onValueChange={(value) => {
                     setOutcome(value);
@@ -1185,7 +1186,6 @@ export function GoalSetupView({
                   <Button
                     className={layout.addCheck}
                     variant="ghost"
-                    leadingIcon={Plus}
                     type="button"
                     onClick={() => {
                       const key = checkCounter.current++;
@@ -1207,7 +1207,7 @@ export function GoalSetupView({
                 <div className={css.field}>
                   <span className={layout.dateHeading}>{dateLabel}</span>
                   {repeating ? (
-                    <div className={layout.formDates}>
+                    <div className={css.field}>
                       <Picker
                         phone={phone}
                         label={t("web.goals.setup.repeats")}
@@ -1250,14 +1250,18 @@ export function GoalSetupView({
                             })
                           : dateText(value)
                       }
-                      triggerChildren={dateText}
+                      triggerChildren={(value) => (
+                        <span className={layout.dateValue}>
+                          {dateText(value)}
+                          <Icon icon={ChevronDown} />
+                        </span>
+                      )}
                       renderTrigger={
                         <Button
                           id={`${id}-due`}
                           type="button"
                           className={layout.dateTrigger}
                           size={phone ? "touch" : "md"}
-                          leadingIcon={Calendar}
                           {...errorProps("due")}
                         />
                       }
