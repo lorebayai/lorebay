@@ -78,6 +78,7 @@
     "declineSubmit": "Decline",
     "decline": "Decline",
     "continueToApproval": "Continue to approval",
-    "approve": "Approve"
+    "approve": "Approve",
+    "heldEdit": "This is your edit of the proposal. Approving puts your text in force."
   }
 }

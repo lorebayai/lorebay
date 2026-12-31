@@ -156,7 +156,7 @@ pub(crate) async fn create(
     Ok((status, no_store_headers(), Json(response)).into_response())
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens/{token}/revoke",operation_id="revoke_token",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=WriteResult<PersonalTokenRecord>),(status=202,description="An agent asks its person to approve; nothing changes yet"),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=404,body=ProblemDocument),(status=501,body=ProblemDocument)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens/{token}/revoke",operation_id="revoke_token",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=WriteResult<PersonalTokenRecord>),(status=202,description="An agent asks its person to approve; nothing changes yet"),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=404,body=ProblemDocument),(status=409,body=ProblemDocument),(status=501,body=ProblemDocument)))]
 pub(crate) async fn revoke(
     State(state): State<AuthState>,
     caller: VerifiedCaller,

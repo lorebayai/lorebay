@@ -158,7 +158,8 @@ async function readKnowledgePage(params: Params, search: Search) {
   // A request opens here only in the focused view.
   const opensRequest = isReleased("focused_view", page.navigation.released);
   const requestKey = opensRequest ? singleQuery(search.request) : undefined;
-  const startEditing = singleQuery(search.edit) === "1";
+  const editQuery = singleQuery(search.edit);
+  const startEditing = editQuery === "1";
   const scope = { namespace: page.namespace.slug, space: page.space.slug };
   const resolvedBase = await resolveKnowledgeAddress({
     ...scope,
@@ -306,6 +307,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     healthSummary,
     startEditing,
     reviewMode: reviewView && resolved?.mode === "landing",
+    openEdit: reviewView && !startEditing ? editQuery : undefined,
     focusedRequestKey: review?.focusedKey ?? requestKey,
     viewer: {
       name: frame.viewer.name,
@@ -394,6 +396,7 @@ async function KnowledgePage({
     healthSummary,
     startEditing,
     reviewMode,
+    openEdit,
     focusedRequestKey,
     viewer,
     webBase,
@@ -491,6 +494,7 @@ async function KnowledgePage({
           healthSummary={healthSummary}
           startEditing={startEditing}
           reviewMode={reviewMode}
+          openEdit={openEdit}
           focusedRequestKey={focusedRequestKey}
           today={today}
           needsTool={needsTool}

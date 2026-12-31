@@ -365,9 +365,12 @@
   resize: none;
 }
 
-.root[data-variant="inline"] .text:focus-visible {
+/* The text starts at the column's edge, so the ring stands outside the column. */
+.root[data-variant="inline"] .editor:has(.text:focus-visible) {
+  border-radius: var(--radius-md);
+  box-shadow: none;
   outline: var(--space-focus-ring) solid var(--color-primary);
-  outline-offset: calc(-1 * var(--space-focus-ring));
+  outline-offset: var(--space-xs);
 }
 
 .root[data-variant="inline"] .preview {

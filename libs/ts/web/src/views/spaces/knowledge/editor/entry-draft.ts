@@ -133,8 +133,8 @@ export function sameFolderPaths(
 
 export function hasDraftChanges(draft: Draft, original: Draft): boolean {
   return (
-    draft.name !== original.name ||
-    draft.summary !== original.summary ||
+    draft.name.trim() !== original.name.trim() ||
+    draft.summary.trim() !== original.summary.trim() ||
     draft.body !== original.body ||
     draft.folder !== original.folder ||
     !sameFolderPaths(draft.folderPath, original.folderPath) ||

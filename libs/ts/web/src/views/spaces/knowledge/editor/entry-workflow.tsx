@@ -41,6 +41,7 @@ import {
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { ReadFirstButton, TextEnd } from "@lorebay/ui/read-first";
 import { Notice, type NoticeProps } from "@lorebay/ui/notice";
 import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
 import { SheetBand } from "@lorebay/ui/sheet-band";
@@ -69,15 +70,15 @@ import {
   type Entry,
   type KnowledgeFolderOption,
 } from "../library/model";
+import { shownWhole } from "../review/review-model";
 import {
   attachmentKey,
   draftChanges,
   hasDraftChanges,
   ruleImpact,
   type Draft,
-  type EntryParts,
 } from "./entry-draft";
-import { EntryEditor } from "./entry-editor";
+import { EntryEditor, type EntryConflict } from "./entry-editor";
 import css from "./entry-workflow.module.css";
 
 export interface EntryVersion {
@@ -94,6 +95,7 @@ export interface EntryVersion {
   /** How an approval was given; unset when unknown. */
   channel?: ProvenanceChannel;
   ownParty?: string;
+  editedBy?: string;
   relayedBy?: string;
   reply?: string;
 }
@@ -681,6 +683,9 @@ export function EntryHistory({
               {chosen.kind !== "erased" && chosen.ownParty && (
                 <p>{chosen.ownParty}</p>
               )}
+              {chosen.kind !== "erased" && chosen.editedBy && (
+                <p>{chosen.editedBy}</p>
+              )}
               {chosen.kind !== "erased" && chosen.relayedBy && chosen.reply && (
                 <div className={css.relayProof}>
                   <Agent
@@ -848,7 +853,8 @@ export type EntryEditorPageProps = SceneNavigation & {
   blocked?: string;
   today: string;
   removedSecrets?: number;
-  conflict?: { latest: EntryParts; who?: string; date: string };
+  conflict?: EntryConflict;
+  allowUnchanged?: boolean;
   onResolveConflict?: (keep: boolean) => void;
   onUndoUseLatest?: () => void;
   mergedBy?: string;
@@ -864,6 +870,7 @@ export type EntryEditorPageProps = SceneNavigation & {
   spaceBanner?: ReactNode;
   onBack: () => void;
   onDialog: (dialog: EntryDialog) => void;
+  focusTitle?: boolean;
 };
 
 export function EntryEditorPage({
@@ -886,6 +893,7 @@ export function EntryEditorPage({
   today,
   removedSecrets,
   conflict,
+  allowUnchanged,
   onResolveConflict,
   onUndoUseLatest,
   mergedBy,
@@ -901,10 +909,17 @@ export function EntryEditorPage({
   spaceBanner,
   onBack,
   onDialog,
+  focusTitle,
   ...scope
 }: EntryEditorPageProps) {
   const t = useTranslations();
   const frameBase = useContext(FrameWebBase);
+  const page = useRef<HTMLElement>(null);
+  // The control that opened the editor is gone, so focus would fall to the document.
+  useLayoutEffect(() => {
+    if (focusTitle)
+      page.current?.querySelector<HTMLElement>("[data-draft-title]")?.focus();
+  }, [focusTitle]);
   const webBase = scope.webBase ?? frameBase;
   const { navigation, spaceId } = scope;
   const allowed =
@@ -913,6 +928,14 @@ export function EntryEditorPage({
       navigation.permissions?.has("read_content") === true);
   if (!knowledgeAddress({ ...scope, webBase }) || !allowed)
     return <AddressStateView state="unknown" phone={phone} />;
+  // The editor says why it is closed above the text, where it is read first.
+  const blockedNotice = blocked && (
+    <div className={css.editorNotes} data-blocked>
+      <Notice tone="warning" role="status">
+        {blocked}
+      </Notice>
+    </div>
+  );
   const editor = (
     <EntryEditor
       draft={draft}
@@ -950,6 +973,7 @@ export function EntryEditorPage({
       canMarkRule={canMarkRule}
       namesFolder={namesFolder}
       skipDuplicateCheck={skipDuplicateCheck}
+      allowUnchanged={allowUnchanged}
       removedSecrets={removedSecrets}
       conflict={conflict}
       onResolveConflict={onResolveConflict}
@@ -981,6 +1005,7 @@ export function EntryEditorPage({
         onDismiss={onBack}
       >
         {spaceBanner}
+        {blockedNotice}
         {/* A scrolling sheet body is a region, where a bare cover header reads as a page banner. */}
         <section>{editor}</section>
         <div className={css.editorNotes}>
@@ -989,15 +1014,16 @@ export function EntryEditorPage({
             base={base}
             draft={draft}
             contributor={contributor}
-            restriction={blocked ?? impact.restriction}
+            restriction={impact.restriction}
           />
         </div>
         {overlay}
       </FullScreenView>
     );
   return (
-    <section className={css.page} data-workflow="editor">
+    <section ref={page} className={css.page} data-workflow="editor">
       {spaceBanner}
+      {blockedNotice}
       {editor}
       <div className={css.editorNotes}>
         <EntryEditorNotes
@@ -1005,7 +1031,7 @@ export function EntryEditorPage({
           base={base}
           draft={draft}
           contributor={contributor}
-          restriction={blocked ?? impact.restriction}
+          restriction={impact.restriction}
         />
       </div>
     </section>
@@ -1022,6 +1048,8 @@ export type EntryEditorActionsProps = {
   restriction?: string;
   conflict?: boolean;
   removed?: boolean;
+  submitLabel?: string;
+  allowUnchanged?: boolean;
   onClose: (dirty: boolean) => void;
 };
 
@@ -1072,6 +1100,8 @@ export function EntryEditorActions({
   restriction,
   conflict,
   removed,
+  submitLabel,
+  allowUnchanged = false,
   onClose,
 }: EntryEditorActionsProps) {
   const t = useTranslations();
@@ -1097,7 +1127,7 @@ export function EntryEditorActions({
       form={formId}
       data-confirm="publish"
       disabled={
-        !dirty ||
+        !(dirty || allowUnchanged) ||
         !draft.name.trim() ||
         !draft.summary.trim() ||
         !draft.body.trim() ||
@@ -1108,9 +1138,10 @@ export function EntryEditorActions({
       }
       focusableWhenDisabled
     >
-      {contributor
-        ? t("web.library.history.sendForApproval")
-        : t("web.library.history.publish")}
+      {submitLabel ??
+        (contributor
+          ? t("web.library.history.sendForApproval")
+          : t("web.library.history.publish"))}
     </Button>
   );
   if (phone) return publish;
@@ -1201,6 +1232,12 @@ export type EntryConfirmationProps = SceneNavigation & {
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   incoming?: readonly { id: string; title: string; folder: string }[];
   container?: HTMLElement;
+  /** Approving an edited proposal: the button waits until the difference was on screen. */
+  review?: {
+    textKey: string;
+    verb: string;
+    limit?: { text: string; restriction?: string };
+  };
 };
 
 export function EntryConfirmation({
@@ -1231,6 +1268,7 @@ export function EntryConfirmation({
   onConfirm,
   incoming,
   container,
+  review,
   recordId,
   revision,
   ...scope
@@ -1510,14 +1548,16 @@ export function EntryConfirmation({
   const restoring = dialog === "restore";
   const target = restoring ? (version?.draft ?? draft) : draft;
   const moving = publishing && !creating && draftChanges(target, base).folder;
-  const impact = ruleImpact(
-    t,
-    format,
-    ruleLimit.used,
-    ruleLimit.max,
-    base.rule ? base.body : "",
-    target.rule ? target.body : "",
-  );
+  const impact =
+    review?.limit ??
+    ruleImpact(
+      t,
+      format,
+      ruleLimit.used,
+      ruleLimit.max,
+      base.rule ? base.body : "",
+      target.rule ? target.body : "",
+    );
   const normalizedPath = path.trim();
   const collision = Boolean(pathTaken && pathConflict?.(normalizedPath));
   let title = t("web.library.confirm.publishTitle");
@@ -1556,10 +1596,16 @@ export function EntryConfirmation({
       : t("web.library.confirm.restore");
   }
 
-  const size = phone ? "touch" : "answer";
+  if (review) {
+    title = t("web.library.confirm.reviewEdits");
+    description = undefined;
+    verb = review.verb;
+  }
+
+  const size = review || !phone ? "answer" : "touch";
   const cancel = (
     <Button
-      variant={phone ? "ghost" : "secondary"}
+      variant={review || !phone ? "secondary" : "ghost"}
       size={size}
       disabled={sendingPublish}
       onClick={onClose}
@@ -1568,7 +1614,8 @@ export function EntryConfirmation({
     </Button>
   );
   const decide = (
-    <Button
+    <ReadFirstButton
+      textKey={review?.textKey}
       variant="primary"
       data-decision=""
       size={size}
@@ -1585,7 +1632,7 @@ export function EntryConfirmation({
       form={formId}
     >
       {verb}
-    </Button>
+    </ReadFirstButton>
   );
   const action = (
     <>
@@ -1654,6 +1701,13 @@ export function EntryConfirmation({
           )}
         </Field>
       )}
+      {review && Boolean(base.rule) !== Boolean(target.rule) && (
+        <p>
+          {t("web.library.confirm.ruleChange", {
+            rule: target.rule ? "becomes" : "stops",
+          })}
+        </p>
+      )}
       {(publishing || (restoring && contributor)) && (
         <DiffView
           path={target.folder}
@@ -1661,10 +1715,26 @@ export function EntryConfirmation({
           entries={entryLinks}
           header="legend"
           surface="embedded"
-          context={base.rule || target.rule ? "full" : "folded"}
+          context={
+            base.rule ||
+            target.rule ||
+            (review && shownWhole(base.body, target.body))
+              ? "full"
+              : "folded"
+          }
           changes={[
             {
               byline: null,
+              fields:
+                review && !creating && base.name !== target.name
+                  ? [
+                      {
+                        label: t("web.library.editor.fieldTitle"),
+                        before: base.name,
+                        after: target.name,
+                      },
+                    ]
+                  : undefined,
               summary:
                 base.summary !== target.summary
                   ? { before: base.summary, after: target.summary }
@@ -1674,8 +1744,14 @@ export function EntryConfirmation({
           ]}
         />
       )}
-      {ruleLimit.max > 0 && (base.rule || target.rule) && (
+      {review && <TextEnd textKey={review.textKey} />}
+      {(review?.limit || ruleLimit.max > 0) && (base.rule || target.rule) && (
         <p dir="auto">{impact.text}</p>
+      )}
+      {review?.limit?.restriction && (
+        <Notice tone="warning" role="status">
+          {review.limit.restriction}
+        </Notice>
       )}
       {target.attachmentFile && (
         <p>
@@ -1784,7 +1860,7 @@ function InlineConfirmation({
           onClick={onClose}
         />
       </div>
-      <p>{description}</p>
+      {description && <p>{description}</p>}
       {children}
       <div className={css.confirmationActions}>{action}</div>
     </section>

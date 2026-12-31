@@ -51,6 +51,22 @@
   display: none;
 }
 
+.editorNotes[data-blocked] {
+  padding-block: var(--space-md) var(--space-sm);
+}
+
+/* Above the cover, the notice clears the safe area in the cover's place. */
+.phoneEditor .editorNotes[data-blocked] {
+  padding-block-start: calc(var(--space-md) + env(safe-area-inset-top));
+}
+
+.phoneEditor
+  .editorNotes[data-blocked]
+  + section
+  [data-slot="knowledge-cover"] {
+  padding-block-start: 0;
+}
+
 @container knowledge-pane (width >= 1000px) {
   .editorNotes {
     padding-inline: var(--space-2xl);

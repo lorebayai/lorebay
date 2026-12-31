@@ -986,6 +986,21 @@ pub async fn live_space_exists(tx: &DatabaseTransaction, space_id: Uuid) -> Resu
         .is_some())
 }
 
+/// Reads whether an agent holds an active membership sponsored by `person_id` in a space.
+pub async fn agent_active_in_space(
+    tx: &DatabaseTransaction,
+    space_id: Uuid,
+    person_id: Uuid,
+    agent_id: Uuid,
+) -> Result<bool, DbErr> {
+    Ok(MemberRepository::builder()
+        .connection(tx)
+        .build()
+        .by_agent(space_id, agent_id)
+        .await?
+        .is_some_and(|row| row.account_id == person_id && row.state == "active"))
+}
+
 /// Reads a live space's current display name without taking locks.
 pub async fn live_personal_token_space_name(
     tx: &DatabaseTransaction,

@@ -401,6 +401,11 @@ function entryCredit(
           former: approved_by.former,
           date,
           note: approvalNote(t, provenance),
+          edited: provenance.edited_by
+            ? t("web.knowledgeServer.server.editedBy", {
+                name: provenance.edited_by.name,
+              })
+            : undefined,
         }
       : undefined,
     markedUpToDateBy: marked_up_to_date
@@ -785,6 +790,11 @@ async function resolveEntryAddress(
             reads,
             item === chosenItem ? deletionFallback : undefined,
           );
+          const editor = item.erased ? undefined : item.provenance.edited_by;
+          if (editor)
+            mapped.editedBy = t("web.knowledgeServer.server.editedBy", {
+              name: editor.name,
+            });
           const info = versionDates[idx];
           if (info && (dateCounts.get(info.day) ?? 0) > 1) {
             const fmt = formats(locale, timeZone);

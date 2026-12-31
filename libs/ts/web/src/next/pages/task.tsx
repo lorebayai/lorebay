@@ -205,6 +205,7 @@ async function readTaskPage(
           page.space,
           focusedRaw,
           page.namespace.person_id,
+          { includeHeldEdits: true },
         )
           .then((review) =>
             withUnlisted(
