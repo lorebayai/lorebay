@@ -10,7 +10,6 @@ import {
   Bot,
   Coins,
   Flag,
-  Hand,
   History,
   Hourglass,
   Image,
@@ -19,6 +18,7 @@ import {
   Tag,
   Target,
   Undo2,
+  Users,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import {
@@ -641,7 +641,7 @@ export function OverviewClient(props: OverviewClientProps) {
     }),
     waiting: widget(["waiting"], {
       title: t("web.spaceOverview.client.waitingOnPeople"),
-      icon: Hand,
+      icon: Users,
       content: waitingBody(t, waiting, viewer),
       empty: !waiting.length,
       panel: "waiting",

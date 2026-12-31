@@ -39,17 +39,27 @@ export function WidgetOptions({
   onPrefs,
   orders = [],
   filters = [],
+  spaces,
+  selectedSpaceIds,
+  onScopeChange,
+  phone = false,
 }: {
   title: string;
   prefs: Preferences;
   onPrefs: (prefs: Preferences) => void;
   orders?: readonly Option[];
   filters?: readonly Filter[];
+  spaces?: readonly HomeSpace[];
+  selectedSpaceIds?: readonly string[];
+  onScopeChange?: (spaceIds: readonly string[]) => void;
+  phone?: boolean;
 }) {
   const t = useTranslations();
-  if (!orders.length && !filters.length) return null;
+  const hasSpaces = Boolean(spaces?.length && onScopeChange);
+  if (!orders.length && !filters.length && !hasSpaces) return null;
+  const scopeValue = selectedSpaceIds?.length === 1 ? selectedSpaceIds[0] : "";
   return (
-    <Menu presentation="popover">
+    <Menu presentation={phone ? "sheet" : "popover"}>
       <MenuTrigger
         render={
           <IconButton
@@ -101,6 +111,29 @@ export function WidgetOptions({
             </MenuRadioGroup>
           </MenuGroup>
         ))}
+        {hasSpaces && spaces && onScopeChange && (
+          <MenuGroup>
+            {(orders.length > 0 || filters.length > 0) && <MenuSeparator />}
+            <MenuGroupLabel>
+              {t("ui.widgetPatterns.widgetGallery.spaces")}
+            </MenuGroupLabel>
+            <MenuRadioGroup
+              value={scopeValue}
+              onValueChange={(nextSpace) => {
+                onScopeChange(nextSpace ? [nextSpace] : []);
+              }}
+            >
+              <MenuRadioItem value="">
+                {t("ui.widgetPatterns.widgetGrid.allSpaces")}
+              </MenuRadioItem>
+              {spaces.map((space) => (
+                <MenuRadioItem key={space.id} value={space.id}>
+                  {space.name}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+        )}
       </MenuContent>
     </Menu>
   );
@@ -532,7 +565,6 @@ export function WaitingContents({
       ]
     : [];
   const primaryOption = options[0];
-  const secondaryOptions = phone ? [] : options.slice(1, 4);
   const busy = Boolean(
     first && (sendingId === first.id || refreshing?.has(first.id)),
   );
@@ -627,36 +659,64 @@ export function WaitingContents({
             <div className={css.decisionAnswers}>
               {phone && primaryOption.recommended && (
                 <p className={css.recommendsHint}>
-                  {t("web.home.widgets.recommends", {
-                    name: first.who ?? first.askerLabel ?? first.asker,
-                  })}
+                  <Tile
+                    aria-hidden="true"
+                    className={css.recommendsTile}
+                    size="sm"
+                    letter={
+                      Array.from(
+                        first.who ?? first.askerLabel ?? first.asker,
+                      )[0] ?? ""
+                    }
+                    tone={widgetTint[actor?.tint ?? 1]}
+                  />
+                  <span>
+                    {t("web.home.widgets.recommends", {
+                      name: first.who ?? first.askerLabel ?? first.asker,
+                    })}
+                  </span>
                 </p>
               )}
               <Button
                 type="button"
                 variant={quiet ? "secondary" : "primary"}
                 size={phone ? "touch" : "md"}
+                className={
+                  !phone && primaryOption.recommended
+                    ? css.primaryRecommendButton
+                    : undefined
+                }
                 disabled={busy}
                 onClick={() => {
                   pickOption(primaryOption);
                 }}
               >
-                {primaryOption.label}
+                {!phone && primaryOption.recommended ? (
+                  <span className={css.primaryRecommendRow}>
+                    <span>{primaryOption.label}</span>
+                    <span className={css.recommendsChip}>
+                      <Tile
+                        aria-hidden="true"
+                        className={css.recommendsTile}
+                        size="sm"
+                        letter={
+                          Array.from(
+                            first.who ?? first.askerLabel ?? first.asker,
+                          )[0] ?? ""
+                        }
+                        tone={widgetTint[actor?.tint ?? 1]}
+                      />
+                      <span>
+                        {t("web.home.widgets.recommends", {
+                          name: first.who ?? first.askerLabel ?? first.asker,
+                        })}
+                      </span>
+                    </span>
+                  </span>
+                ) : (
+                  primaryOption.label
+                )}
               </Button>
-              {secondaryOptions.map((option) => (
-                <Button
-                  key={option.id}
-                  type="button"
-                  variant="secondary"
-                  size="md"
-                  disabled={busy}
-                  onClick={() => {
-                    pickOption(option);
-                  }}
-                >
-                  {option.label}
-                </Button>
-              ))}
               {requestInboxHref &&
                 (phone ? (
                   <Button

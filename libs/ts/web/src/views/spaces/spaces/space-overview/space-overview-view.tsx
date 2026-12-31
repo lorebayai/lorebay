@@ -1146,9 +1146,14 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   factTone = "success";
                 }
               } else if (content.type === "agents") {
-                if (!showLeadingFailed && hasFailed && props.failedTasks) {
+                const failedCount =
+                  props.failedTasks?.count ??
+                  content.data.records.filter(
+                    (record) => record.state === "failed",
+                  ).length;
+                if (!showLeadingFailed && failedCount > 0) {
                   fact = t("web.spaceOverview.overview.failedCount", {
-                    count: props.failedTasks.count,
+                    count: failedCount,
                   });
                   factTone = "danger";
                 } else {

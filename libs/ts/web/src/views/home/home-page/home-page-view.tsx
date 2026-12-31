@@ -1665,7 +1665,7 @@ function HomePageContent({
         spaceName={
           waitingLead ? spaceName(waitingLead.target.spaceId) : undefined
         }
-        hideMore={phone && waitingTotal > 1 && Boolean(inboxHref)}
+        hideMore={Boolean(inboxHref) && waitingTotal > 1}
         actor={agentEntry(contributors, waitingLead?.askerId)}
         first={waitingLead}
         refreshing={queue.refreshing}
@@ -2436,51 +2436,65 @@ function HomePageContent({
           !item.subjectSpaceId &&
           takesSpaces(item.kind) &&
           spaces.length > 0;
+        const applyScope = (id: string, nextSpaces: readonly string[]) => {
+          changeDraft(
+            draftItems.map((other) =>
+              other.id === id
+                ? {
+                    ...other,
+                    scope: nextSpaces.length ? [...nextSpaces] : undefined,
+                    space: nextSpaces[0],
+                  }
+                : other,
+            ),
+          );
+        };
+        const itemOptions = widgetKind(item.kind)
+          ? widgetOptions(t, item.kind, optionData, format.compare, {
+              fullList: true,
+              agentScope: item.subjectSpaceId
+                ? [item.subjectSpaceId]
+                : scopeIds,
+            })
+          : { orders: [], filters: [] };
+        const hasOptions =
+          widgetKind(item.kind) &&
+          !leftItems?.has(item.id) &&
+          !widgetActionsUnavailable(item.kind) &&
+          (itemOptions.orders.length > 0 ||
+            itemOptions.filters.length > 0 ||
+            canScope);
         return {
           id: item.id,
           kind: item.kind,
           label,
           on: true,
           lockedOn: item.kind === "waiting" && hadWaiting,
-          options:
-            widgetKind(item.kind) &&
-            !leftItems?.has(item.id) &&
-            !widgetActionsUnavailable(item.kind) ? (
-              <WidgetOptions
-                title={label}
-                prefs={prefs[item.id] ?? defaultPreferences}
-                onPrefs={(next) => {
-                  changePreferences(item.id, next);
-                }}
-                {...widgetOptions(t, item.kind, optionData, format.compare, {
-                  fullList: true,
-                  agentScope: item.subjectSpaceId
-                    ? [item.subjectSpaceId]
-                    : scopeIds,
-                })}
-              />
-            ) : undefined,
+          options: hasOptions ? (
+            <WidgetOptions
+              title={label}
+              prefs={prefs[item.id] ?? defaultPreferences}
+              onPrefs={(next) => {
+                changePreferences(item.id, next);
+              }}
+              {...itemOptions}
+              spaces={canScope ? spaces : undefined}
+              selectedSpaceIds={scopeIds}
+              onScopeChange={
+                canScope
+                  ? (nextSpaces) => {
+                      applyScope(item.id, nextSpaces);
+                    }
+                  : undefined
+              }
+              phone={isPhone}
+            />
+          ) : undefined,
           spaces: canScope
             ? spaces.map(({ id, name }) => ({ id, name }))
             : undefined,
           selectedSpaceIds: scopeIds,
-          onScopeChange: canScope
-            ? (id, nextSpaces) => {
-                changeDraft(
-                  draftItems.map((other) =>
-                    other.id === id
-                      ? {
-                          ...other,
-                          scope: nextSpaces.length
-                            ? [...nextSpaces]
-                            : undefined,
-                          space: nextSpaces[0],
-                        }
-                      : other,
-                  ),
-                );
-              }
-            : undefined,
+          onScopeChange: canScope ? applyScope : undefined,
         };
       });
     const onKinds = new Set(draftItems.map(({ kind }) => kind));
@@ -2655,16 +2669,20 @@ function HomePageContent({
   const phoneMoreInbox =
     phone && waitingTotal > 1 && inboxHref ? (
       <p className={css.phoneMore}>
-        <Link
+        <a
+          className={css.phoneMoreLink}
           href={inboxHref}
           onClick={(event) => {
             followRouteLink(event, inboxHref, navigation.onNavigate);
           }}
         >
-          {t("web.home.sentence.phoneMoreInInbox", {
-            count: waitingTotal - 1,
-          })}
-        </Link>
+          <span>
+            {t("web.home.sentence.phoneMoreInInbox", {
+              count: waitingTotal - 1,
+            })}
+          </span>
+          <Icon icon={ChevronRight} />
+        </a>
       </p>
     ) : undefined;
   const failedAgentsNotice =

@@ -3,7 +3,6 @@ import {
   Bot,
   Coins,
   Flag,
-  Hand,
   Hourglass,
   Image,
   Newspaper,
@@ -11,6 +10,7 @@ import {
   Radio,
   Target,
   Undo2,
+  Users,
 } from "lucide-react";
 import type {
   AtWorkNowAgent,
@@ -36,7 +36,7 @@ export const widgets = {
     "Waiting on people",
     "Attention",
     "Open requests by the person who can answer.",
-    Hand,
+    Users,
   ],
   agents: [
     "At work now",
@@ -176,6 +176,7 @@ export type Goal = {
   owner: string;
   status: string;
   detail: string;
+  due?: string;
   pips: string[];
 };
 export const goals: Goal[] = [
@@ -184,6 +185,7 @@ export const goals: Goal[] = [
     owner: "Elena Ortiz",
     status: "Off track",
     detail: "A check failed Nov 20",
+    due: "2026-12-10",
     pips: ["failed", "claimed", "unchecked"],
   },
   {
@@ -191,6 +193,7 @@ export const goals: Goal[] = [
     owner: "Miles Carter",
     status: "At risk",
     detail: "Review requested Nov 24",
+    due: "2026-12-16",
     pips: ["passed", "passed", "claimed", "unchecked", "unchecked"],
   },
   {
@@ -198,6 +201,7 @@ export const goals: Goal[] = [
     owner: "Miles Carter",
     status: "On track",
     detail: "Speakers confirmed Nov 12",
+    due: "2026-12-20",
     pips: ["passed", "passed", "claimed"],
   },
 ];

@@ -1141,6 +1141,7 @@ function OverviewStory({
           checks: goal.pips.map((state) => ({
             state: state === "claimed" ? "says" : state,
           })),
+          due: "due" in goal ? goal.due : undefined,
           reason: goal.detail.replace(/\b(Nov|Dec) (?=\d)/gu, "$1\u00a0"),
         })),
       create: mayAct
@@ -1483,15 +1484,7 @@ function OverviewStory({
         </Link>
       </span>
     ),
-    headline: spaceContext?.archived
-      ? "This space is archived."
-      : !fresh &&
-          !worldSpace &&
-          state !== "loading" &&
-          reviewRequest &&
-          !savedSpaceRequest(linkSession, reviewRequest)
-        ? "The launch FAQ is ready to review."
-        : undefined,
+    headline: spaceContext?.archived ? "This space is archived." : undefined,
     notice: sampleSpaceNotice(offline ? "offline" : state, {
       retry: () => {
         setRecovered(true);
@@ -1558,13 +1551,11 @@ function OverviewStory({
             setReceipt("Setup steps hidden.");
           },
           defaultBringYourOwnOpen:
-            state === "new-space" ||
-            state === "setup-personal" ||
-            state === "setup-join",
+            state === "setup-personal" || state === "setup-join",
         }
       : undefined,
     waitingLine:
-      requestStates.includes(state) && !answer && ownRequests.length > 0
+      hasRequest && !answer && ownRequests.length > 0
         ? {
             count: ownRequests.length,
             onOpen: () => {
@@ -1597,7 +1588,16 @@ function OverviewStory({
     failedTasks:
       state === "answerable"
         ? { count: 2, href: href + "/tasks?state=failed" }
-        : undefined,
+        : !fresh && !offline && state !== "loading"
+          ? (() => {
+              const failedCount = work.records.filter(
+                ({ state: workState }) => workState === "failed",
+              ).length;
+              return failedCount > 0
+                ? { count: failedCount, href: href + "/tasks?state=failed" }
+                : undefined;
+            })()
+          : undefined,
     waiting:
       hasRequest &&
       request &&

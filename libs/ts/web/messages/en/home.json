@@ -133,7 +133,7 @@
   },
   "widgetOptions": {
     "orders": {
-      "waitingBlocking": "Blocking first",
+      "waitingBlocking": "Holds up work first",
       "waitingOldest": "Oldest waiting",
       "waitingKind": "By kind",
       "bySpace": "By space",

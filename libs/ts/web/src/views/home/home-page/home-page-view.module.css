@@ -93,6 +93,25 @@
   text-align: center;
 }
 
+.phoneMoreLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  text-decoration: none;
+}
+
+.phoneMoreLink:hover {
+  color: var(--color-on-surface);
+  text-decoration: underline;
+}
+
+.phoneMoreLink > svg {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}
+
 .failedAgents {
   display: grid;
   gap: var(--space-xs);
@@ -770,9 +789,41 @@ button.requestLine:hover {
 }
 
 .recommendsHint {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
   margin: 0;
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
+}
+
+.primaryRecommendButton {
+  justify-content: stretch;
+}
+
+.primaryRecommendRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-sm);
+  inline-size: 100%;
+  text-align: start;
+}
+
+.recommendsChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font: var(--type-body-sm);
+  font-weight: 400;
+  opacity: 0.92;
+}
+
+.recommendsTile.recommendsTile {
+  --tile-edge: 18px;
+  --tile-type: 600 0.625rem/1 var(--font-instrument-sans);
+  --tile-radius: var(--radius-xs);
 }
 
 .heldAnswer {
@@ -851,7 +902,7 @@ button.requestLine:hover {
   margin-inline-end: 0.18em;
 }
 
-.page[data-phone] .sentenceClause + .sentenceClause {
+.page[data-phone] :is(.sentenceGreeting, .sentenceClause) ~ .sentenceClause {
   display: none;
 }
 

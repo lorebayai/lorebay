@@ -612,6 +612,15 @@ const recentResults: readonly ResultCard[] = [
     spaceId: "crew",
     href: `${spaceHref("crew")}/files?view=all&task=T-19`,
     cover: "letter",
+    preview: {
+      kind: "md",
+      head: "Crew FAQ",
+      lines: [
+        "Does Crew include phone support?",
+        "Plans with 25 users stay on Crew; 26 or more move to Fleet.",
+        "Replies go out from support@rowanfield.example.",
+      ],
+    },
     state: "to-review",
     age: formats("en").age(delivery.minutes),
     ageMinutes: 0,
@@ -634,6 +643,7 @@ const recentResults: readonly ResultCard[] = [
       age: record.age,
       ageMinutes: record.ageMinutes,
       cover: coverFor(record.file.kind),
+      preview: record.file.preview,
       goal: record.goal,
       file: record.file.name,
     })),
