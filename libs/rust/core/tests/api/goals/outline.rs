@@ -718,7 +718,7 @@ async fn outline_keeps_missed_chapter_task_counts_at_boundary() {
     .await;
 }
 
-async fn upload_goal_file(
+pub(super) async fn upload_goal_file(
     f: &Fixture,
     (state, agent): (&LibraryState, &Caller),
     task: &CreatedTask,
