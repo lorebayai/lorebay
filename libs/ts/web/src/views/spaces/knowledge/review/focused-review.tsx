@@ -1031,7 +1031,7 @@ export function FocusedReview({
           </Notice>
         )}
         {foot}
-        {completed}
+        {completed && <div className={css.completedAction}>{completed}</div>}
       </>
     );
     const pane = (
@@ -1829,7 +1829,11 @@ export function FocusedReview({
                   </p>
                 ) : null}
                 {!proposal.rationale && quoted(change.rationale)}
-                {!single && renderChangeAction?.(change)}
+                {!single && renderChangeAction && (
+                  <div className={css.changeEraseAction}>
+                    {renderChangeAction(change)}
+                  </div>
+                )}
               </Fragment>
             );
           })}
@@ -1863,7 +1867,6 @@ export function FocusedReview({
           >
             {changes.map((change) => {
               const status = statusFor(change);
-              const changeAction = renderChangeAction?.(change);
               return (
                 <li key={change.id}>
                   <Button
@@ -1878,7 +1881,6 @@ export function FocusedReview({
                       {status && <span>{status}</span>}
                     </span>
                   </Button>
-                  {changeAction}
                 </li>
               );
             })}
@@ -2105,7 +2107,11 @@ export function FocusedReview({
                       onViewed={markViewed}
                     />
                     {changeFoot(change)}
-                    {renderChangeAction?.(change)}
+                    {renderChangeAction && (
+                      <div className={css.changeEraseAction}>
+                        {renderChangeAction(change)}
+                      </div>
+                    )}
                   </div>
                 )}
               </AccordionPanel>

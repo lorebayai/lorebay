@@ -673,6 +673,19 @@ function KnowledgeScenario({
             proposals={queue}
             decisions={decisions}
             approveAll={state === "review-withdrawn" ? false : undefined}
+            renderChangeAction={
+              state === "review-withdrawn"
+                ? () => (
+                    <Button
+                      variant="secondary"
+                      size={phone ? "touch" : "md"}
+                      onClick={() => {}}
+                    >
+                      Erase for good…
+                    </Button>
+                  )
+                : undefined
+            }
             initial={target}
             otherWaits={review.others.map(({ hours }) => hours)}
             phone={phone}

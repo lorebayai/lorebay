@@ -1168,6 +1168,8 @@ export type EntryConfirmationProps = SceneNavigation & {
   emailOffered?: boolean;
   /** Whether the selected version is the only remaining content version. */
   onlyVersion?: boolean;
+  /** Whether the entry is already removed (adjusts non-last version erase copy). */
+  entryRemoved?: boolean;
   contributor: boolean;
   pathTaken?: boolean;
   pathConflict?: (name: string) => boolean;
@@ -1210,6 +1212,7 @@ export function EntryConfirmation({
   canErase,
   emailOffered = false,
   onlyVersion = false,
+  entryRemoved = false,
   contributor,
   pathTaken,
   pathConflict,
@@ -1232,6 +1235,7 @@ export function EntryConfirmation({
     dialog,
     revision,
     version?.n,
+    onlyVersion,
   );
   const submission = useGoalDecisionSubmission(key, { retryOnUnknown: true });
   const formId = useId();
@@ -1360,7 +1364,9 @@ export function EntryConfirmation({
                 versionOnly && onlyVersion
                   ? "onlyVersion"
                   : versionOnly
-                    ? "version"
+                    ? entryRemoved
+                      ? "removedVersion"
+                      : "version"
                     : proposal
                       ? "proposal"
                       : "entry",

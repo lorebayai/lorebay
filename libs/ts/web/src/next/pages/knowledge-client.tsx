@@ -7,7 +7,11 @@ import type { Translate } from "@lorebay/ui/messages";
 import Link from "next/link";
 import { notFound, useRouter } from "next/navigation";
 import { OpenedSignal, Opening } from "../../shell/opening";
-import { ForgetRecentVisit, RecentVisit } from "../../shell/recent-visits";
+import {
+  forgetRecentVisits,
+  ForgetRecentVisit,
+  RecentVisit,
+} from "../../shell/recent-visits";
 import {
   cloneElement,
   startTransition,
@@ -213,7 +217,12 @@ type EraseTarget =
       name: string;
       onlyVersion: boolean;
     }
-  | { kind: "proposal"; proposalUuid: string; name: string };
+  | {
+      kind: "proposal";
+      proposalUuid: string;
+      name: string;
+      requestKey?: string;
+    };
 
 const emptyDraft: Draft = {
   folder: "",
@@ -291,6 +300,10 @@ type BannerReceipt = {
   /** Holds the page while its address is empty. */
   keeps?: boolean;
   removal?: true;
+  /** Shown inside the desktop review drawer after erasing a proposal. */
+  forProposal?: true;
+  /** Entry ID whose non-last version was just erased (handles concurrent last-version erase). */
+  versionErasedEntryId?: string;
   /** Goes when the editor closes or the next publish is answered. */
   refusal?: boolean;
 };
@@ -841,6 +854,12 @@ function KnowledgeWorkspace({
     resolved.versions.filter(
       (item) => item.kind !== "erased" && item.kind !== "removed",
     ).length === 1;
+  const liveOnlyVersion =
+    eraseTarget?.kind === "version"
+      ? resolved.mode === "history"
+        ? onlyVersion
+        : eraseTarget.onlyVersion
+      : false;
   const removeStillMatches = removeTargetMatches(
     removeTarget,
     resolved,
@@ -1790,9 +1809,13 @@ function KnowledgeWorkspace({
     setDialog(next);
   }
 
-  function openProposalErase(proposalUuid: string, name: string) {
+  function openProposalErase(
+    proposalUuid: string,
+    name: string,
+    requestKey?: string,
+  ) {
     if (!hasEraseAuthority) return;
-    setEraseTarget({ kind: "proposal", proposalUuid, name });
+    setEraseTarget({ kind: "proposal", proposalUuid, name, requestKey });
     setEraseWrite(undefined);
     setDialog("erase-proposal");
   }
@@ -1810,7 +1833,7 @@ function KnowledgeWorkspace({
         variant="secondary"
         size={phone ? "touch" : "lg"}
         onClick={() => {
-          openProposalErase(proposalUuid, eraseTargetName);
+          openProposalErase(proposalUuid, eraseTargetName, proposal.id);
         }}
       >
         {t("web.library.client.eraseForGoodAction")}
@@ -1834,7 +1857,10 @@ function KnowledgeWorkspace({
         variant="secondary"
         size={phone ? "touch" : "md"}
         onClick={() => {
-          openProposalErase(proposalUuid, eraseTargetName);
+          const ownerId = mergedProposals.find((p) =>
+            p.changes.some((item) => item.id === change.id),
+          )?.id;
+          openProposalErase(proposalUuid, eraseTargetName, ownerId);
         }}
       >
         {t("web.library.client.eraseForGoodAction")}
@@ -1907,11 +1933,8 @@ function KnowledgeWorkspace({
         dialog={dialog}
         canErase={hasEraseAuthority}
         emailOffered={emailOffered}
-        onlyVersion={
-          isErasing && eraseTarget?.kind === "version"
-            ? eraseTarget.onlyVersion
-            : false
-        }
+        onlyVersion={liveOnlyVersion}
+        entryRemoved={Boolean(currentEntry?.removed)}
         waitingChanges={waitingChanges?.count}
         waitingAuthors={waitingChanges?.authors}
         disabled={isErasing ? false : !canWrite && dialog !== "discard"}
@@ -2022,6 +2045,17 @@ function KnowledgeWorkspace({
           if (isErasing) {
             if (!eraseTarget || !hasEraseAuthority || erasingRef.current)
               return undefined;
+            if (
+              eraseTarget.kind === "version" &&
+              eraseTarget.onlyVersion !== liveOnlyVersion
+            ) {
+              attemptRef.current = undefined;
+              setEraseTarget({
+                ...eraseTarget,
+                onlyVersion: liveOnlyVersion,
+              });
+              return undefined;
+            }
             const targetKey =
               eraseTarget.kind === "entry"
                 ? `erase|entry|${eraseTarget.entryId}|${eraseTarget.name}`
@@ -2063,9 +2097,16 @@ function KnowledgeWorkspace({
                         idempotencyKey: key,
                       });
               if (!result.ok) {
+                const fallbackKey =
+                  eraseTarget.kind === "entry"
+                    ? "web.library.client.eraseEntryFailed"
+                    : eraseTarget.kind === "version"
+                      ? "web.library.client.eraseVersionFailed"
+                      : "web.library.client.eraseProposalFailed";
                 const failure = finishWriteFailure(
                   result,
-                  t("web.library.client.saveFailed", { brand: t("brand") }),
+                  t(fallbackKey, { brand: t("brand") }),
+                  true,
                 );
                 if (unconfirmed) attemptRef.current = attempt;
                 setEraseWrite(
@@ -2081,8 +2122,11 @@ function KnowledgeWorkspace({
               setEraseTarget(undefined);
               if (
                 eraseTarget.kind === "entry" ||
-                (eraseTarget.kind === "version" && eraseTarget.onlyVersion)
+                (eraseTarget.kind === "version" && liveOnlyVersion)
               ) {
+                forgetRecentVisits(reader, scene.namespaceId, [
+                  eraseTarget.entryId,
+                ]);
                 setLeaving("away");
                 showReceipt(
                   knowledgeBase,
@@ -2094,17 +2138,38 @@ function KnowledgeWorkspace({
                   },
                   undefined,
                 );
-                navigate(knowledgeBase);
-                router.refresh();
+                if (
+                  receiptPathKey(knowledgeBase) ===
+                  receiptPathKey(currentUrlPath)
+                ) {
+                  router.refresh();
+                } else {
+                  navigate(knowledgeBase);
+                }
+                return undefined;
+              }
+              if (eraseTarget.kind === "proposal") {
+                const proposalReceipt: BannerReceipt = {
+                  tone: "success",
+                  title: t("web.library.client.proposalErased"),
+                  detail: result.value.notice || undefined,
+                  forProposal: true,
+                };
+                if (!focusedRequestKey && eraseTarget.requestKey) {
+                  const targetHref = `${knowledgeBase}?view=review&request=${encodeURIComponent(eraseTarget.requestKey)}`;
+                  showReceipt(targetHref, proposalReceipt, undefined);
+                  navigate(targetHref);
+                } else {
+                  setReceipt(proposalReceipt);
+                  router.refresh();
+                }
                 return undefined;
               }
               setReceipt({
                 tone: "success",
-                title:
-                  eraseTarget.kind === "version"
-                    ? t("web.library.client.versionErased")
-                    : t("web.library.client.proposalErased"),
+                title: t("web.library.client.versionErased"),
                 detail: result.value.notice || undefined,
+                versionErasedEntryId: eraseTarget.entryId,
               });
               router.refresh();
               return undefined;
@@ -2750,11 +2815,22 @@ function KnowledgeWorkspace({
       ),
       ...Object.values(settledProposals).filter((p) => !live.has(p.id)),
     ].map((p) => {
-      const changes = p.changes.map((change) =>
-        !p.withdrawal && localDecisions[change.id]
-          ? { ...change, takenBackBy: undefined }
-          : change,
-      );
+      const settledLocally = !live.has(p.id);
+      const changes = p.changes.map((change) => {
+        const updated =
+          !p.withdrawal && localDecisions[change.id]
+            ? { ...change, takenBackBy: undefined }
+            : change;
+        const canEraseSettled =
+          !updated.erasure &&
+          !p.erasure &&
+          !p.erasedAt &&
+          (settledLocally ||
+            Boolean(localDecisions[updated.id]) ||
+            Boolean(updated.takenBackBy) ||
+            takenBack.has(updated.id));
+        return canEraseSettled ? { ...updated, erasable: true } : updated;
+      });
       return withTakenBack({ ...p, changes }, takenBack, viewer.name);
     });
   }, [
@@ -2772,12 +2848,47 @@ function KnowledgeWorkspace({
   if (kept && !editor) setKept(false);
   if (receipt?.refusal && !editor) setReceipt(undefined);
   if (leaving === "back" && !gone) setLeaving(undefined);
+  const versionErasedGone = Boolean(gone && receipt?.versionErasedEntryId);
+  useEffect(() => {
+    if (!versionErasedGone || !receipt?.versionErasedEntryId) return;
+    forgetRecentVisits(reader, scene.namespaceId, [
+      receipt.versionErasedEntryId,
+    ]);
+    pendingReceipt = {
+      target: viewStateKey(
+        reader,
+        scene.namespaceId,
+        scene.spaceId,
+        null,
+        receiptPathKey(knowledgeBase),
+      ),
+      value: {
+        tone: "success",
+        title: t("web.library.client.entryErased"),
+        detail: receipt.detail,
+        keeps: true,
+      },
+    };
+    navigate(knowledgeBase);
+  }, [
+    versionErasedGone,
+    receipt,
+    reader,
+    scene.namespaceId,
+    scene.spaceId,
+    knowledgeBase,
+    navigate,
+    t,
+  ]);
   const keep =
     leaving !== undefined ||
     Boolean(receipt?.keeps) ||
     keepDraft ||
     sendingRemove ||
     sendingErase ||
+    Boolean(eraseTarget) ||
+    Boolean(eraseWrite) ||
+    versionErasedGone ||
     Boolean(removalNotice);
   if (gone && !keep) notFound();
 
@@ -3105,7 +3216,13 @@ function KnowledgeWorkspace({
 
   if (
     gone &&
-    (sendingRemove || sendingErase || removalNotice || receipt?.removal)
+    (sendingRemove ||
+      sendingErase ||
+      Boolean(eraseTarget) ||
+      eraseWrite === "unknown" ||
+      versionErasedGone ||
+      removalNotice ||
+      receipt?.removal)
   ) {
     const message =
       removalNotice ?? (receipt?.removal ? receipt.title : undefined);
@@ -3515,6 +3632,12 @@ function KnowledgeWorkspace({
                 />
               </header>
               <div className={css.focusBody}>
+                {receipt?.forProposal && (
+                  <Notice role="status" tone={receipt.tone}>
+                    {receipt.title}
+                    {receipt.detail ? ` · ${receipt.detail}` : ""}
+                  </Notice>
+                )}
                 <OutcomeLine outcome={focusOutcome} />
                 {focusNode}
               </div>

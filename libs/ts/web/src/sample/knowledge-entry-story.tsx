@@ -2641,7 +2641,7 @@ function KnowledgeRecordStory({
               completedAction={
                 state === "erase-proposal" && canErase ? (
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size={phone ? "touch" : "lg"}
                     onClick={() => {
                       setDialog("erase-proposal");
