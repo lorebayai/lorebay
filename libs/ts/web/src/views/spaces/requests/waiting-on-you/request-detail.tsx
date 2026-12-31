@@ -817,6 +817,13 @@ export function RequestDetail({
       {isolateValues(request.why)}
     </p>
   );
+  const showOfferNote = Boolean(
+    isQuestionCard &&
+    !closed &&
+    !(phone && isTrueAnswer && outcome) &&
+    request.optionOnly &&
+    request.why,
+  );
   const secondaryDetails = (
     <div className={css.detailsBody}>
       <div className={css.metaChips}>
@@ -838,7 +845,7 @@ export function RequestDetail({
         <LtrValue>{currentReceipt?.when ?? request.age}</LtrValue>
         {request.note && ` · ${request.note}`}
       </p>
-      {why}
+      {!showOfferNote && why}
       {isQuestionCard && !receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
           {request.ifNoAnswerBy
@@ -1114,6 +1121,7 @@ export function RequestDetail({
           ) : (
             <>
               {request.movedReason && <Notice>{request.movedReason}</Notice>}
+              {showOfferNote && why}
               {isQuestionCard && detailsDisclosure}
               {inlineDesktopQuestionActions && (
                 <div className={css.inlineQuestionActions}>
