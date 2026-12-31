@@ -31,7 +31,7 @@ use lorebay_core::{
     render_job_location_owners, render_job_purge_functions, space_layout_purge_functions,
     view_choice_purge_functions,
 };
-use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
+use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{
     DatabaseRateLimitStore, HttpSettings, MemoryRateLimitStore, ProblemSettings, RateLimitStore,
     default_rate_limit_store,
@@ -40,7 +40,7 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobLimits, JobRunner, LeaseBackend, PostgresLeases,
     ProcessRole, RunnerSettings, RunningJobs,
 };
-use lorebay_live::{Hub, LiveOutboxJob, default_live_bus};
+use lorebay_live::{Hub, LiveBusBackend, LiveOutboxJob, default_live_bus};
 use lorebay_mcp::McpTool;
 use lorebay_messages::{Catalogs, HostCatalogs, Value, message};
 use lorebay_notifications::{
@@ -50,9 +50,9 @@ use lorebay_notifications::{
 use lorebay_problem::{ErrorCode, ExitCodes};
 use lorebay_renderer::default_preview_renderer;
 use lorebay_storage::{
-    BlobStore, DeletionLate, ErasureRegistry, KeyProvider, LocalKeyFile, PurgeFunction, Root,
-    ScopeKeys, Settings as StorageSettings, StorageError, check_restore, default_blob_store,
-    purge_functions, reapply_journal,
+    BlobStore, BlobStoreKind, DeletionLate, ErasureRegistry, KeyProvider, LocalKeyFile,
+    PurgeFunction, Root, ScopeKeys, Settings as StorageSettings, StorageError, check_restore,
+    default_blob_store, purge_functions, reapply_journal,
 };
 use lorebay_telemetry::LogFormat;
 use lorebay_types::{Bases, Clock, HashKey, Parts, Released, Surface, SystemClock};
@@ -1029,6 +1029,7 @@ impl ServerBuilder {
             tracing::info!("bases.web is not set; using the default http://127.0.0.1:8080");
         }
         self.log_numbers_set();
+        self.log_startup_summary();
         self.load_bot_check()?;
         self.load_email()?;
         self.parts
@@ -1251,6 +1252,49 @@ impl ServerBuilder {
             .collect::<Vec<_>>()
             .join(", ");
         tracing::info!("numbers set in the configuration: {numbers}");
+    }
+
+    fn log_startup_summary(&self) {
+        let roles = self
+            .config
+            .roles
+            .iter()
+            .map(|role| match role {
+                ProcessRole::Serve => "serve",
+                ProcessRole::Work => "work",
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let database = self
+            .parts
+            .get::<DatabaseOptions>()
+            .map(|options| match options.backend() {
+                Backend::Postgres => "postgres",
+                Backend::Sqlite => "sqlite",
+            });
+        let blob_store = match self.config.storage.blob_store {
+            BlobStoreKind::Local => "local",
+            BlobStoreKind::S3 => "s3",
+        };
+        let live_bus = match self.config.live.bus {
+            LiveBusBackend::InProcess => "in_process",
+            LiveBusBackend::Postgres => "postgres",
+        };
+        let leases = match self.config.jobs.leases {
+            LeaseBackend::InProcess => "in_process",
+            LeaseBackend::Postgres => "postgres",
+        };
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            roles,
+            database,
+            blob_store,
+            live_bus,
+            leases,
+            otlp = self.config.telemetry.otlp_endpoint.is_some(),
+            renderer = self.config.previews.renderer_url.is_some(),
+            "starting"
+        );
     }
 
     fn register_erasure(&mut self) -> Result<()> {
@@ -2197,8 +2241,9 @@ async fn serve_until_shutdown(
         },
     };
     ready.store(false, Ordering::Release);
+    let shutdown_started = Instant::now();
     tracing::info!("shutdown begun; readiness disabled");
-    let deadline = Instant::now() + limits.shutdown_time;
+    let deadline = shutdown_started + limits.shutdown_time;
     let drain_server = async {
         tokio::select! {
             result = &mut server => {
@@ -2216,11 +2261,13 @@ async fn serve_until_shutdown(
         timeout_at(deadline, drain_server),
         timeout_at(deadline, finish_jobs(jobs)),
     );
-    if drained.is_err() || stopped.is_err() {
+    let deadline_reached = drained.is_err() || stopped.is_err();
+    if deadline_reached {
         tracing::warn!("shutdown deadline reached; closing remaining connections and jobs");
     }
     drained.unwrap_or(Ok(()))?;
-    tracing::info!("stopped");
+    let drain_ms = shutdown_started.elapsed().as_millis();
+    tracing::info!(drain_ms, deadline_reached, "stopped");
     shutdown_outcome
 }
 

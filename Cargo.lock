@@ -3684,6 +3684,8 @@ dependencies = [
  "lorebay-telemetry",
  "lorebay-testkit",
  "lorebay-types",
+ "opentelemetry-proto",
+ "prost",
  "reqwest",
  "sea-orm",
  "sea-orm-migration",
@@ -3694,6 +3696,7 @@ dependencies = [
  "typed-builder",
  "url",
  "uuid",
+ "wiremock",
  "zip",
 ]
 
