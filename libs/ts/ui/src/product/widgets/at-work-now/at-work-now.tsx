@@ -5,6 +5,7 @@ import { Activity, ChevronRight, FileText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { Translate } from "../../../../messages";
 import { useFormats, type Formats } from "../../../format";
+import { Icon } from "../../../icon";
 import { CountStrip } from "../../../patterns/count-strip";
 import {
   WidgetFrame,
@@ -550,10 +551,7 @@ export function AtWorkNow({
                   count: failedRows.length,
                 })}
               </span>
-              <ChevronRight
-                className={styles.failedChevron}
-                aria-hidden="true"
-              />
+              <Icon icon={ChevronRight} className={styles.failedChevron} />
             </a>
           ) : (
             <p className={styles.failedCount}>

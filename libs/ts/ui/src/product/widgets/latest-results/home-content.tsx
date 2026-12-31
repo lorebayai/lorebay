@@ -253,6 +253,15 @@ export function HomeLatestResults({
                   </span>
                 </>
               )}
+              {!fullList &&
+                !phone &&
+                (state === "to-review" || state === "returned") && (
+                  <span className={css.resultStateRow}>
+                    <span className={css.resultState} data-review={state}>
+                      {stateLabel(state)}
+                    </span>
+                  </span>
+                )}
               {!fullList && !phone && record.cantOpenNotice && (
                 <span
                   className={[css.resultCantOpenNotice, css.resultCantOpenWrap]

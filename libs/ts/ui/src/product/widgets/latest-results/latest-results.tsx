@@ -223,7 +223,7 @@ function ResultCard({
       <b className={styles.resultTitle} dir="auto" aria-hidden="true">
         {title}
       </b>
-      {!compact && (
+      {!compact ? (
         <>
           <span className={styles.facts}>
             {file.kind} · {file.facts}
@@ -255,6 +255,16 @@ function ResultCard({
             )}
           </span>
         </>
+      ) : (
+        (review === "to-review" || review === "returned") && (
+          <span className={styles.tags}>
+            <StatusLabel
+              className={styles.review}
+              object="review"
+              state={review}
+            />
+          </span>
+        )
       )}
       {cantOpenNotice && (
         <span className={styles.cantOpenNotice}>

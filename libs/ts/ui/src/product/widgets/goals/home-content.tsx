@@ -267,9 +267,15 @@ export function HomeGoals({
         );
         const shortDue = goal.due
           ? Number.isFinite(Date.parse(goal.due))
-            ? format.monthDay(new Date(Date.parse(goal.due)))
+            ? format.monthDay(goal.due)
             : goal.due
           : undefined;
+        const hasFailure =
+          goal.state === "off" ||
+          goal.state === "blocked" ||
+          Boolean(states?.includes("failed"));
+        const needsAttention =
+          hasFailure || goal.state === "risk" || goal.state === "missing";
         const isFeatured = featureFirst && index === 0 && !phone;
         const isCompactSecondary = featureFirst && index > 0 && !phone;
         const isHomeSummary = !phone && !detail && variant !== "check-progress";
@@ -341,7 +347,7 @@ export function HomeGoals({
                   </span>
                 </span>
               ))}
-            {goal.reason && (
+            {hasFailure && goal.reason && (
               <span className={css.goalFailedLine} dir="auto">
                 <i aria-hidden="true" />
                 <span>{goal.reason}</span>
@@ -350,7 +356,12 @@ export function HomeGoals({
           </>
         ) : isCompactSecondary ? (
           <span className={css.goalSecondaryRow}>
-            <strong dir="auto">{goal.name}</strong>
+            <span className={css.goalSecondaryLead}>
+              <strong dir="auto">{goal.name}</strong>
+              {needsAttention && word && (
+                <DotWord state={goal.state}>{word}</DotWord>
+              )}
+            </span>
             {showChecks &&
               (states ? (
                 <span
@@ -507,22 +518,18 @@ export function HomeGoals({
                           })}
                         </bdi>
                       </span>
-                      {featureFirst && index === 0 ? (
-                        <CheckPipsBar states={states} aria-hidden />
-                      ) : (
-                        <CheckPipsTrack
-                          variant="pips"
-                          name={t("ui.homeWidgets.homeGoals.checksLabel")}
-                          items={states.map((state, index) => ({
-                            key: String(index + 1),
-                            label: t("ui.homeWidgets.homeGoals.checkState", {
-                              number: index + 1,
-                              state: pipWord(t, state),
-                            }),
-                            state,
-                          }))}
-                        />
-                      )}
+                      <CheckPipsTrack
+                        variant="pips"
+                        name={t("ui.homeWidgets.homeGoals.checksLabel")}
+                        items={states.map((state, index) => ({
+                          key: String(index + 1),
+                          label: t("ui.homeWidgets.homeGoals.checkState", {
+                            number: index + 1,
+                            state: pipWord(t, state),
+                          }),
+                          state,
+                        }))}
+                      />
                     </span>
                   ) : (
                     <span className={css.checkFigure}>

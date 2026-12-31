@@ -1311,23 +1311,38 @@ function HomePageContent({
             ...layout.items,
           ]
       : layout.items;
-  const items =
-    !activeEdit &&
-    !waitingFirst &&
-    waitingState === "ready" &&
-    widgetAllowed("done") &&
-    !baseItems.some(({ kind }) => kind === "done") &&
-    !secondaryHidden(widgets, undefined, layout.id === "follow", resultReview)
-      ? [
-          ...baseItems.filter(
-            ({ kind }) =>
-              layout.id !== "balanced" ||
-              baseItems[0]?.kind !== "changes" ||
-              kind !== "results",
-          ),
-          { id: "done-fallback", kind: "done", size: "M" as const },
-        ]
-      : baseItems;
+  const items = (() => {
+    if (
+      activeEdit ||
+      waitingFirst ||
+      waitingState !== "ready" ||
+      !widgetAllowed("done") ||
+      baseItems.some(({ kind }) => kind === "done") ||
+      secondaryHidden(widgets, undefined, layout.id === "follow", resultReview)
+    ) {
+      return baseItems;
+    }
+    const replaceDefaultResult =
+      layout.id === "balanced" && baseItems[0]?.kind === "changes";
+    let droppedDefaultResult = false;
+    return [
+      ...baseItems.filter((item) => {
+        if (
+          replaceDefaultResult &&
+          !droppedDefaultResult &&
+          item.kind === "results" &&
+          !item.subjectSpaceId &&
+          !item.scope?.length &&
+          !item.space
+        ) {
+          droppedDefaultResult = true;
+          return false;
+        }
+        return true;
+      }),
+      { id: "done-fallback", kind: "done", size: "M" as const },
+    ];
+  })();
   const storageSpaces = canSeeStorage
     ? (navigation.spaces ?? []).filter(({ lead }) => lead)
     : [];
@@ -1518,6 +1533,25 @@ function HomePageContent({
   }
 
   const firstGoalWidget = renderItems.find(({ kind }) => kind === "goals")?.id;
+  function widgetDestination(
+    kind: WidgetKind,
+    scopes: readonly string[],
+    subjectSpaceId: string | undefined,
+    current: string | undefined,
+  ): string | undefined {
+    if (kind === "waiting") return inboxHref;
+    if (kind === "agents" || kind === "tools") return agentsHref;
+    if (kind === "results" && subjectSpaceId)
+      return spaceRoute(subjectSpaceId, "files");
+    if (kind === "feed" || (kind === "changes" && !current))
+      return scopes.length === 1
+        ? (activityHref(scopes[0]) ?? feedHref)
+        : feedHref;
+    if (kind === "cant-open") return spaceRoute(scopes[0], "files");
+    if (current) return spaceRoute(current, "goals", undefined, "?sort=health");
+    return undefined;
+  }
+
   function renderWidget(item: LayoutItem, preview = false) {
     const spaceWidget = spaceWidgets?.[item.kind];
     if (spaceWidget)
@@ -1762,22 +1796,7 @@ function HomePageContent({
 
     if (preview) return body;
 
-    const headerHref =
-      kind === "waiting"
-        ? inboxHref
-        : kind === "agents" || kind === "tools"
-          ? agentsHref
-          : kind === "results" && subjectSpaceId
-            ? spaceRoute(subjectSpaceId, "files")
-            : kind === "feed" || (kind === "changes" && !current)
-              ? scopes.length === 1
-                ? (activityHref(scopes[0]) ?? feedHref)
-                : feedHref
-              : kind === "cant-open"
-                ? spaceRoute(scopes[0], "files")
-                : current
-                  ? spaceRoute(current, "goals", undefined, "?sort=health")
-                  : undefined;
+    const headerHref = widgetDestination(kind, scopes, subjectSpaceId, current);
     const agentFailedCount =
       kind === "agents"
         ? sortedAgents.filter((agent) => agent.state === "Failed").length
@@ -2005,16 +2024,7 @@ function HomePageContent({
       }
     }
 
-    const headerHref =
-      kind === "feed"
-        ? scopes.length === 1
-          ? (activityHref(scopes[0]) ?? feedHref)
-          : feedHref
-        : kind === "cant-open"
-          ? spaceRoute(scopes[0], "files")
-          : current
-            ? spaceRoute(current, "goals", undefined, "?sort=health")
-            : undefined;
+    const headerHref = widgetDestination(kind, scopes, subjectSpaceId, current);
 
     if (availability === "failed") {
       return (

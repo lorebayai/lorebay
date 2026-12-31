@@ -39,6 +39,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { Dock } from "@lorebay/ui/dock";
 import { EmptyState } from "@lorebay/ui/empty-state";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
 import { Link } from "@lorebay/ui/link";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
@@ -539,7 +540,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               count: props.failedTasks.count,
             })}
           </span>
-          <ChevronRight className={css.failedChevron} aria-hidden="true" />
+          <Icon icon={ChevronRight} className={css.failedChevron} />
         </Link>
       </p>
     ) : null;
