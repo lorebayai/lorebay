@@ -497,7 +497,7 @@ async fn cap(f: &Fixture, person: &Caller, role: SpaceRole) {
     let (tenant, id) = (&person.tenant_id, person.person_id());
     f.state
         .run_write(async |write| {
-            change_space_role_cap(write, tenant, TenantKind::Org, id, input, true).await
+            change_space_role_cap(write, tenant, TenantKind::Org, id, None, input, true).await
         })
         .await
         .unwrap();
