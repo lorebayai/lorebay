@@ -23,7 +23,6 @@ import {
 const agentsPageResponse = z.object({
   page: listAgents.answer,
   facts: agentPageFactsSchema.optional(),
-  disconnectedCount: z.number().int().nonnegative().optional(),
   nowMs: z.number(),
 });
 
@@ -67,7 +66,6 @@ type RosterState = {
   facts: AgentPageFacts;
   counts: AgentCounts | undefined;
   total: number | undefined;
-  disconnectedCount: number | undefined;
   resolvedRequests: AgentListPage["resolved_requests"];
   nextCursor: string | null;
   nowMs: number;
@@ -80,7 +78,6 @@ function makeState(
   page: AgentListPage,
   nowMs: number,
   facts: AgentPageFacts = emptyAgentPageFacts(),
-  disconnectedCount?: number,
 ): RosterState {
   return {
     generation: {},
@@ -90,7 +87,6 @@ function makeState(
     facts,
     counts: page.counts,
     total: page.total,
-    disconnectedCount,
     resolvedRequests: page.resolved_requests,
     nextCursor: page.next_cursor,
     nowMs,
@@ -127,7 +123,6 @@ export function useAgentRoster({
   source,
   initialPage,
   initialFacts,
-  initialDisconnectedCount,
   initialNowMs,
   namespace,
   query,
@@ -137,7 +132,6 @@ export function useAgentRoster({
   source: string;
   initialPage: AgentListPage;
   initialFacts?: AgentPageFacts;
-  initialDisconnectedCount?: number;
   initialNowMs: number;
   namespace: string;
   query: AgentsQuery | RegistryQuery;
@@ -146,24 +140,10 @@ export function useAgentRoster({
 }) {
   const seedFacts = initialFacts ?? emptyAgentPageFacts();
   const [state, setState] = useState<RosterState>(() =>
-    makeState(
-      source,
-      initialPage,
-      initialNowMs,
-      seedFacts,
-      initialDisconnectedCount,
-    ),
+    makeState(source, initialPage, initialNowMs, seedFacts),
   );
   if (state.source !== source || state.seed !== initialPage) {
-    setState(
-      makeState(
-        source,
-        initialPage,
-        initialNowMs,
-        seedFacts,
-        initialDisconnectedCount,
-      ),
-    );
+    setState(makeState(source, initialPage, initialNowMs, seedFacts));
   }
 
   const activeGeneration = useRef(state.generation);
@@ -326,8 +306,6 @@ export function useAgentRoster({
               facts: payload.facts ?? emptyAgentPageFacts(),
               counts: payload.page.counts,
               total: payload.page.total,
-              disconnectedCount:
-                payload.disconnectedCount ?? current.disconnectedCount,
               resolvedRequests: payload.page.resolved_requests,
               nextCursor: payload.page.next_cursor,
               nowMs: payload.nowMs,
@@ -360,7 +338,6 @@ export function useAgentRoster({
     facts: state.facts,
     counts: state.counts,
     total: state.total ?? liveItems.length,
-    disconnectedCount: state.disconnectedCount,
     resolvedRequests: state.resolvedRequests,
     nowMs: state.nowMs,
     continuationKind: state.nextCursor

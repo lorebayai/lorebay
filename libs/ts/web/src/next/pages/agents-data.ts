@@ -40,7 +40,6 @@ import {
   registryStatusOrder,
   type RegistryAgentRecord,
   type RegistryChoices,
-  type RegistryCounts,
   type RegistryDisconnectActor,
   type RegistryDisconnection,
   type RegistryPastRequest,
@@ -512,19 +511,17 @@ export function registryQuery(
     memberSpaces: readonly Pick<AgentMemberSpace, "id" | "slug">[];
   },
 ): RegistryQuery {
-  const spaceLookup = new Map<string, string>();
-  for (const space of options.memberSpaces) {
-    spaceLookup.set(space.slug, space.slug);
-    spaceLookup.set(space.id, space.slug);
-  }
   const spaceRaw = typeof search.space === "string" ? search.space : undefined;
+  const space =
+    options.memberSpaces.find(({ id }) => id === spaceRaw) ??
+    options.memberSpaces.find(({ slug }) => slug === spaceRaw);
   const qRaw = typeof search.q === "string" ? search.q : search.q?.[0];
   return {
     sponsor: oneOf(search.sponsor, options.sponsorIds),
     status: oneOf(search.status, agentStatus.options),
     connection: oneOf(search.connection, agentConnection.options),
     vendor: oneOf(search.vendor, agentVendorCode.options),
-    space: spaceRaw ? spaceLookup.get(spaceRaw) : undefined,
+    space: space?.id,
     q: typeof qRaw === "string" ? qRaw.replaceAll("\0", "") : "",
   };
 }
@@ -542,17 +539,6 @@ export function toRegistrySearch(
   if (query.space) params.set("space", query.space);
   if (query.q.trim()) params.set("q", query.q);
   return params;
-}
-
-export function isRegistryQueryNarrowed(query: RegistryQuery): boolean {
-  return Boolean(
-    query.sponsor ||
-    query.status ||
-    query.connection ||
-    query.vendor ||
-    query.space ||
-    query.q.trim(),
-  );
 }
 
 export function registryApiInput(
@@ -594,11 +580,17 @@ export function registryRow(
     peopleById.get(item.sponsor)?.name.trim() ||
     item.sponsor_name?.trim() ||
     t("web.agents.registry.formerMember");
+  const task = item.current_task;
   return {
     id: item.id,
     name: item.name,
+    tone: toneFor(item.id),
+    work: task
+      ? facts?.taskTitles[taskTitleKey(task.space.id, task.key)]
+      : undefined,
     vendor: {
-      code: harnessFor(item),
+      code: item.vendor.code,
+      harness: harnessFor(item),
       name: item.vendor.name,
     },
     sponsor: { id: item.sponsor, name: sponsorName },
@@ -612,36 +604,6 @@ export function registryRow(
     disconnected: item.disconnected
       ? registryDisconnection(item.disconnected, viewerId, facts, peopleById)
       : null,
-  };
-}
-
-export function registryCountsFromPage(
-  counts: AgentCounts | undefined,
-  disconnected?: number,
-): RegistryCounts {
-  if (!counts) return disconnected !== undefined ? { disconnected } : {};
-  const sponsors = counts.sponsor ? Object.keys(counts.sponsor).length : 0;
-  const knownVendors = new Map<string, string>(
-    agentVendors.map(({ code, name }) => [code, name]),
-  );
-  const vendors = [
-    ...agentVendors.flatMap(({ code, name }) => {
-      const count = counts.vendor[code] ?? 0;
-      return count > 0 ? [{ label: name, count }] : [];
-    }),
-    ...Object.entries(counts.vendor).flatMap(([code, count]) =>
-      count > 0 && !knownVendors.has(code) ? [{ label: code, count }] : [],
-    ),
-  ];
-  const statuses = registryStatusOrder.flatMap((state) => {
-    const count = counts.status[state];
-    return count > 0 ? [{ status: state, count }] : [];
-  });
-  return {
-    sponsors,
-    vendors,
-    statuses,
-    ...(disconnected !== undefined ? { disconnected } : {}),
   };
 }
 
@@ -703,13 +665,15 @@ export function registryPageChoices({
     sponsor: Array.from(sponsorMap, ([value, label]) => ({
       value,
       label,
+      count: counts?.sponsor?.[value] || undefined,
     })).sort((a, b) => compare(a.label, b.label)),
     vendor: Array.from(vendorMap, ([value, label]) => ({
       value,
       label,
+      count: counts?.vendor[value] || undefined,
     })).sort((a, b) => compare(a.label, b.label)),
     space: [...spaces]
-      .map(({ slug, name }) => ({ value: slug, label: name }))
+      .map(({ id, name }) => ({ value: id, label: name }))
       .sort((a, b) => compare(a.label, b.label)),
     status: registryStatusOrder
       .filter(
@@ -718,6 +682,7 @@ export function registryPageChoices({
       .map((state) => ({
         value: state,
         label: t("web.agents.registry.statusLabel", { status: state }),
+        count: counts?.status[state] || undefined,
       })),
     connection: Object.keys(registryConnectionLabels).map((value) => ({
       value,

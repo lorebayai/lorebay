@@ -284,6 +284,7 @@ export function AuditLogView({
   const entryHeading = useRef<HTMLHeadingElement>(null);
   const focusEntryOnOpen = useRef(false);
   const [filtersOpen, setFiltersOpen] = useState(initialFiltersOpen);
+  const [requestedMore, setRequestedMore] = useState(false);
   const [selectedEntryId, setSelectedEntryId] = useState<string | undefined>(
     initialEntryId,
   );
@@ -759,15 +760,20 @@ export function AuditLogView({
   const after =
     visible.length > 0 ? (
       <>
-        {effectiveLoadMore && onLoadMore && (
-          <LoadMore
-            state={effectiveLoadMore}
-            onLoad={onLoadMore}
-            label={t("web.audit.auditLogView.loadMoreEvents")}
-            loadingLabel={t("web.audit.auditLogView.loadingMoreEvents")}
-            failedLabel={t("web.audit.auditLogView.couldntLoadMoreEvents")}
-          />
-        )}
+        {effectiveLoadMore &&
+          (effectiveLoadMore !== "end" || requestedMore) &&
+          onLoadMore && (
+            <LoadMore
+              state={effectiveLoadMore}
+              onLoad={() => {
+                setRequestedMore(true);
+                onLoadMore();
+              }}
+              label={t("web.audit.auditLogView.loadMoreEvents")}
+              loadingLabel={t("web.audit.auditLogView.loadingMoreEvents")}
+              failedLabel={t("web.audit.auditLogView.couldntLoadMoreEvents")}
+            />
+          )}
         {privateCount}
       </>
     ) : privateCount ? (
