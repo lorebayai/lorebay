@@ -2,7 +2,8 @@
   "profile": {
     "delete": {
       "members": "[qaa] Members ›",
-      "membersLabel": "[qaa] Members of {name}",
+      "settings": "[qaa] Settings ›",
+      "deleteOrgFirst": "[qaa] Delete this organization first.",
       "inspectAction": "[qaa] See details…",
       "close": "[qaa] Close",
       "confirmUsernameLabel": "[qaa] Type your username",

@@ -32,10 +32,10 @@ import { activeWork } from "./people";
 import { sampleBases } from "./ways-in";
 import {
   changedEmail,
+  deletionRefusalSample,
   deletionSample,
   offeredZone,
   onlyOwnerOf,
-  onlyOwnerOrgs,
   ownerProfile,
   pendingEmail,
   profileAccount,
@@ -653,11 +653,11 @@ export function ProfileStory({
             downloadRefusal={downloadRefusal}
             deletionRefusal={
               scenario === "only-owner"
-                ? "The server’s rule holds back account deletion."
+                ? deletionRefusalSample.sentence
                 : undefined
             }
             deletionRefusalOrgs={
-              scenario === "only-owner" ? onlyOwnerOrgs : undefined
+              scenario === "only-owner" ? deletionRefusalSample.orgs : undefined
             }
             deletion={deletion}
             deleting={deleting}
