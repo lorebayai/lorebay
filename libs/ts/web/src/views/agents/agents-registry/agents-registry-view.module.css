@@ -85,6 +85,7 @@
 
 .disconnected {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
 }
 
@@ -125,6 +126,10 @@
 .history ul {
   display: grid;
   gap: var(--space-2xs);
+}
+
+.historyCount {
+  margin-inline-start: var(--space-xs);
 }
 
 .workspaceDock {

@@ -490,6 +490,36 @@ export const FullRegistry: Story = {
   },
 };
 
+export const FullRegistryOnAPhone: Story = {
+  args: { ...FullRegistry.args, phone: true },
+  globals: RegistryOnAPhone.globals,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "More agent actions" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Display" }),
+    );
+    const sheet = within(await page.findByRole("dialog", { name: "Display" }));
+    await userEvent.click(sheet.getByRole("switch", { name: "Disconnected" }));
+    await userEvent.click(sheet.getByRole("button", { name: "Done" }));
+
+    const heading = await canvas.findByRole("heading", {
+      name: "Disconnected",
+    });
+    const group = heading.closest("section");
+    if (!group) throw new Error("Disconnected agents have no section.");
+    const list = within(group).getByRole("list");
+    await waitFor(() => {
+      expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+      expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(
+        canvasElement.ownerDocument.documentElement.clientWidth,
+      );
+    });
+  },
+};
+
 export const FilterOpen: Story = {
   name: "Filter open",
   args: {

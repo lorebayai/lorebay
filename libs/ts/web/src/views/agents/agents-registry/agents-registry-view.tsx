@@ -949,7 +949,7 @@ function RegistryScope({
             <DisclosureTrigger variant="row">
               {t("web.agents.registry.pastRequestsAndOks")}
               {past?.length ? (
-                <span>
+                <span className={styles.historyCount}>
                   {format.number(past.length)}
                   {pastRequestsContinuation?.kind !== "end" &&
                   pastRequestsContinuation
