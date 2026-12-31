@@ -313,8 +313,7 @@ fn classify(code: u16, reply: &str) -> SmtpRefusal {
     let enhanced = enhanced_status(reply);
     if matches!(code, 530 | 534 | 535) || matches!(enhanced, Some((5, 7, 8 | 9))) {
         SmtpRefusal::Credentials { code }
-    } else if code == 553
-        || matches!(code, 550 | 551) && (matches!(enhanced, Some((5, 1, 7 | 8) | (5, 7, _))))
+    } else if matches!(code, 550 | 551 | 553) && matches!(enhanced, Some((5, 1, 7 | 8) | (5, 7, _)))
     {
         SmtpRefusal::Sender { code }
     } else if (400..500).contains(&code) {
@@ -344,9 +343,9 @@ mod tests {
     #[test]
     fn smtp_reply_codes_classify_refusals_and_delivery() {
         use SmtpRefusal::{Credentials, Rejected, Sender, Temporary};
-        let failed = Delivery::Failed {
+        let failed = |code| Delivery::Failed {
             reason: "provider_rejected".into(),
-            status: Some(550),
+            status: Some(code),
         };
         for (code, reply, refusal, delivery) in [
             (530, "", Credentials { code: 530 }, retry(530)),
@@ -364,12 +363,24 @@ mod tests {
                 Credentials { code: 550 },
                 retry(550),
             ),
-            (553, "", Sender { code: 553 }, retry(553)),
+            (553, "", Rejected { code: 553 }, failed(553)),
+            (
+                553,
+                "5.1.3 bad recipient",
+                Rejected { code: 553 },
+                failed(553),
+            ),
+            (553, "5.1.7 bad sender", Sender { code: 553 }, retry(553)),
             (550, "5.1.7 bad sender", Sender { code: 550 }, retry(550)),
             (551, "5.1.8 bad domain", Sender { code: 551 }, retry(551)),
             (550, "5.7.1 policy", Sender { code: 550 }, retry(550)),
             (421, "4.3.0 later", Temporary { code: 421 }, retry(421)),
-            (550, "5.1.1 no recipient", Rejected { code: 550 }, failed),
+            (
+                550,
+                "5.1.1 no recipient",
+                Rejected { code: 550 },
+                failed(550),
+            ),
         ] {
             let classified = classify(code, reply);
             assert_eq!(classified, refusal);
