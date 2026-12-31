@@ -380,6 +380,15 @@
     "browseSpaces": "Browse <spaceMark>{space}</spaceMark>’s spaces",
     "loading": "Loading Home",
     "waitingHeading": "Waiting on you",
-    "close": "Close"
+    "close": "Close",
+    "phoneFailedTasks": "Failed tasks",
+    "phoneFailedCount": "{count, plural, one {# failed} other {# failed}}",
+    "phoneWorkingCount": "{count, plural, one {# working} other {# working}}",
+    "phoneOffTrackCount": "{count, plural, one {# off track} other {# off track}}",
+    "phoneBlockedCount": "{count, plural, one {# blocked} other {# blocked}}",
+    "phoneAtRiskCount": "{count, plural, one {# at risk} other {# at risk}}",
+    "phoneMissingCount": "{count, plural, one {# update missing} other {# update missing}}",
+    "phoneOnTrack": "On track",
+    "phoneLoadFailed": "Couldn’t load"
   }
 }

@@ -20,7 +20,12 @@ import { AddressStateView } from "../../../../shell/not-found/address-state-view
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
-import { requestAddress, Rows } from "@lorebay/ui/widget-content";
+import { useFormats } from "@lorebay/ui/format";
+import {
+  healthWords,
+  requestAddress,
+  Rows,
+} from "@lorebay/ui/widget-content";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
 import {
@@ -47,8 +52,11 @@ import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import {
   CardGrid,
   CardGridItem,
+  CardSummaryList,
+  CardSummaryRow,
   LayoutList,
   templateChanges,
+  type CardSummaryFactTone,
   type LayoutListEntry,
   type PageWidget,
 } from "@lorebay/ui/widget-grid";
@@ -62,7 +70,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
-import { Ellipsis, LayoutGrid, Tag } from "lucide-react";
+import { Bot, Ellipsis, LayoutGrid, Tag } from "lucide-react";
 import { SpaceNotice, type SpaceNoticeData } from "../space-notice";
 import css from "./space-overview-view.module.css";
 
@@ -263,6 +271,7 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
 
 function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   const t = useTranslations();
+  const format = useFormats();
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
   const lead = props.spaceRole
@@ -525,13 +534,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             followRouteLink(event, failedHref, navigation.onNavigate);
           }}
         >
-          {props.phone
-            ? t("web.spaceOverview.overview.atWorkNowFailedPhone", {
-                count: props.failedTasks.count,
-              })
-            : t("web.spaceOverview.overview.failedCount", {
-                count: props.failedTasks.count,
-              })}
+          {t("web.spaceOverview.overview.failedCount", {
+            count: props.failedTasks.count,
+          })}
         </Link>
       </p>
     ) : null;
@@ -867,7 +872,6 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
           )}
         </>
       )}
-      {!editing && props.phone && failedBanner}
       {!editing && setup}
       {props.sample && (
         <WidgetFrame
@@ -905,32 +909,197 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         </WidgetFrame>
       )}
       {props.receipt && <p role="status">{props.receipt}</p>}
-      <CardGrid count={displayedItems.length} phone={props.phone}>
-        {displayedItems.map((item) => {
-          const widget = widgets[item.kind];
-          if (!widget) return null;
-          const frame = {
-            size: props.phone ? ("phone" as const) : undefined,
-            headingLevel: 2 as const,
-          };
-          const node = (
-            <OverviewWidgetFrame
-              widget={
-                item.kind === "agents" &&
-                !props.phone &&
-                !editing &&
-                failedBanner
-                  ? { ...widget, headerNotice: failedBanner }
-                  : widget
-              }
-              frame={frame}
-              phone={props.phone}
-              navigation={navigation}
-            />
+      {props.phone && !editing ? (
+        (() => {
+          const hasAgentsRow = displayedItems.some(
+            ({ kind }) => kind === "agents",
           );
-          return <CardGridItem key={item.id}>{node}</CardGridItem>;
-        })}
-      </CardGrid>
+          const leadingFailedRow =
+            hasFailed && failedHref && props.failedTasks && !hasAgentsRow ? (
+              <CardSummaryRow
+                key="agents-failed"
+                icon={Bot}
+                label={t("web.spaceOverview.client.atWorkNow")}
+                fact={t("web.spaceOverview.overview.failedCount", {
+                  count: props.failedTasks.count,
+                })}
+                factTone="danger"
+                href={failedHref}
+                onClick={(event) => {
+                  followRouteLink(event, failedHref, navigation.onNavigate);
+                }}
+                data-layout-kind="agents-failed"
+              />
+            ) : null;
+          const words = healthWords(t);
+          const troubleRank: Readonly<Record<string, number>> = {
+            off: 0,
+            blocked: 1,
+            risk: 2,
+            missing: 3,
+          };
+          const rows = displayedItems.map((item) => {
+            const widget = widgets[item.kind];
+            if (!widget) return null;
+            const content = widget.content;
+            let label = widget.title;
+            let fact: string | undefined;
+            let factTone: CardSummaryFactTone = "muted";
+            if (widget.retry) {
+              fact = t("web.spaceOverview.overview.phoneLoadFailed");
+              factTone = "danger";
+            } else if (!widget.loading) {
+              if (content.type === "goals") {
+                const troubled = content.goals
+                  .filter((goal) => Object.hasOwn(troubleRank, goal.state))
+                  .sort(
+                    (a, b) =>
+                      (troubleRank[a.state] ?? 9) - (troubleRank[b.state] ?? 9),
+                  )[0];
+                if (troubled) {
+                  label = troubled.name;
+                  fact = words[troubled.state];
+                  factTone =
+                    troubled.state === "off" || troubled.state === "blocked"
+                      ? "danger"
+                      : "muted";
+                } else if (
+                  content.goals.length > 0 &&
+                  content.goals.every((goal) => goal.state === "on")
+                ) {
+                  fact = t("web.spaceOverview.overview.phoneGoalsOnTrack");
+                  factTone = "muted";
+                }
+              } else if (content.type === "agents") {
+                if (hasFailed && props.failedTasks) {
+                  fact = t("web.spaceOverview.overview.failedCount", {
+                    count: props.failedTasks.count,
+                  });
+                  factTone = "danger";
+                } else {
+                  const workingCount =
+                    content.data.counts?.working ??
+                    content.data.records.filter(
+                      (record) => record.state === "working",
+                    ).length;
+                  if (workingCount > 0) {
+                    fact = t("web.spaceOverview.overview.phoneWorkingCount", {
+                      count: workingCount,
+                    });
+                    factTone = "muted";
+                  }
+                }
+              } else if (content.type === "waiting") {
+                if (content.waitCount > 0) {
+                  fact = format.number(content.waitCount);
+                  factTone = "default";
+                }
+              }
+            }
+
+            const target = (() => {
+              if (widget.retry)
+                return { kind: "action" as const, onClick: widget.retry };
+              if (content.type === "agents" && hasFailed && failedHref)
+                return { kind: "href" as const, href: failedHref };
+              if (widget.open)
+                return { kind: "action" as const, onClick: widget.open };
+              if (content.type === "goals" && content.listHref)
+                return { kind: "href" as const, href: content.listHref };
+              if (content.type === "rows" && content.seeAll) {
+                return content.seeAll.href
+                  ? { kind: "href" as const, href: content.seeAll.href }
+                  : { kind: "action" as const, onClick: content.seeAll.onClick };
+              }
+              if (
+                (content.type === "agents" ||
+                  content.type === "results" ||
+                  content.type === "since" ||
+                  content.type === "live" ||
+                  content.type === "returned" ||
+                  content.type === "spend" ||
+                  content.type === "pinned") &&
+                content.data.seeAll
+              ) {
+                return content.data.seeAll.href
+                  ? { kind: "href" as const, href: content.data.seeAll.href }
+                  : {
+                      kind: "action" as const,
+                      onClick: content.data.seeAll.onClick,
+                    };
+              }
+              return undefined;
+            })();
+
+            if (target?.kind === "href") {
+              return (
+                <CardSummaryRow
+                  key={item.id}
+                  icon={widget.icon}
+                  label={label}
+                  fact={fact}
+                  factTone={factTone}
+                  href={target.href}
+                  onClick={(event) => {
+                    followRouteLink(event, target.href, navigation.onNavigate);
+                  }}
+                  data-layout-kind={item.kind}
+                />
+              );
+            }
+            return (
+              <CardSummaryRow
+                key={item.id}
+                icon={widget.icon}
+                label={label}
+                fact={fact}
+                factTone={factTone}
+                onClick={target?.onClick}
+                data-layout-kind={item.kind}
+              />
+            );
+          });
+          if (!leadingFailedRow && rows.every((row) => row === null)) {
+            return null;
+          }
+          return (
+            <CardSummaryList
+              className={css.phoneSummaryList}
+              aria-label={t("web.spaceOverview.overview.overviewLabel")}
+            >
+              {leadingFailedRow}
+              {rows}
+            </CardSummaryList>
+          );
+        })()
+      ) : (
+        <CardGrid count={displayedItems.length} phone={props.phone}>
+          {displayedItems.map((item) => {
+            const widget = widgets[item.kind];
+            if (!widget) return null;
+            const frame = {
+              size: props.phone ? ("phone" as const) : undefined,
+              headingLevel: 2 as const,
+            };
+            const node = (
+              <OverviewWidgetFrame
+                widget={
+                  item.kind === "agents" &&
+                  !props.phone &&
+                  !editing &&
+                  failedBanner
+                    ? { ...widget, headerNotice: failedBanner }
+                    : widget
+                }
+                frame={frame}
+                phone={props.phone}
+                navigation={navigation}
+              />
+            );
+            return <CardGridItem key={item.id}>{node}</CardGridItem>;
+          })}
+        </CardGrid>
+      )}
       {props.phone && layoutEditorNode}
       {conflictDialog}
     </div>

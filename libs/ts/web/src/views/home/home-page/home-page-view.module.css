@@ -73,6 +73,16 @@
   min-inline-size: 0;
 }
 
+.phoneContent {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.phoneSummaryList {
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+}
+
 .slot {
   display: flex;
   flex: 1 1 auto;

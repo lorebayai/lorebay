@@ -567,15 +567,25 @@ async function attemptHomePin({
   userEvent,
 }: Parameters<NonNullable<Story["play"]>>[0]) {
   const page = within(canvasElement.ownerDocument.body);
+  const existingGoal = canvas
+    .queryAllByRole("link")
+    .find((link) => link.getAttribute("href")?.endsWith("/goals/G-1"));
+  if (!existingGoal) {
+    const goalsRow = requiredFixture(
+      canvasElement.querySelector<HTMLElement>('[data-layout-kind="goals"]'),
+      "Phone Goals summary row",
+    );
+    await userEvent.click(goalsRow);
+  }
   const goal = requiredFixture(
-    canvas
-      .getAllByRole("link")
-      .find((link) => link.getAttribute("href")?.endsWith("/goals/G-1")),
+    (await page.findAllByRole("link")).find((link) =>
+      link.getAttribute("href")?.endsWith("/goals/G-1"),
+    ),
     "Pinned Crew launch goal",
   );
   await userEvent.click(goal);
   await userEvent.click(
-    await canvas.findByRole("button", {
+    await page.findByRole("button", {
       name: "Goal actions",
     }),
   );

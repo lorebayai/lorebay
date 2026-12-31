@@ -165,13 +165,16 @@ Stories in Storybook
 
 ## Phone, Home
 
-The heading and compact widgets follow the single ordered layout under
-the phone header, which holds the namespace menu and Search. Waiting on
-you leads while a request waits. The question names its asker, space, and
-blocking state when applicable, presents the recommended option and compact
-choices under More answers, and shows one Inbox link below. Any failed agents
-follow after that link. A goal's row is its title, what happened last and its
-health.
+The heading sits under the phone header, which holds the namespace menu and
+Search. Waiting on you stays a card while a request waits: asker, space,
+blocking state when applicable, recommended answer, More answers, and one
+Inbox link below. Below it (or from the top when nothing waits), each active
+card becomes one flat 56 px row: icon, name, one short fact, arrow. Failed
+tasks stay visible as a red row at the top even when the agents card is off.
+Facts are omitted when the page does not read them or while loading (Latest
+results omits a new count until read); at-risk stays muted and off-track,
+blocked, failed, and load-failed rows use red. Tapping a row opens the same
+panel or route as the card header on desktop (or retries a failed read).
 
 Story: Phone, Home.
 

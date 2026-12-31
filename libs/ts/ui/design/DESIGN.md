@@ -1362,6 +1362,17 @@ here.
   (`LayoutList` in a popover or phone sheet): toggle a card on or off, drag or
   use arrow keys to reorder, optionally limit Home cards by space, and preview
   ready-made sets before applying. Files has no page of cards before its list.
+- **Phone card rows.** On phones, Home and Space Overview keep only the
+  waiting card raised; every other active card becomes a flat single-line row
+  (`CardSummaryRow` inside `CardSummaryList`) at 56px minimum height
+  (`card-summary-row-height`): icon, one-line label with `dir="auto"` and
+  `unicode-bidi: plaintext`, optional short fact, and navigation chevron
+  mirrored once by `Icon` in RTL. Hover applies only on fine hover pointers;
+  press shows opacity without tap highlight. Omit facts the page does not
+  read (and while loading); show red only for failed, off-track, blocked, or
+  load-failed facts, keeping at-risk muted. Failed tasks stay visible at the
+  top even when At work now is off. At 200% text on narrow viewports, the fact
+  and chevron wrap to inline-end with no sideways scroll.
 - **Since you looked.** Figure card showing counts by space (Home) or by goal
   (Overview), ordered worst health first on first visit.
 - **Latest results.** Result previews with file cover, agent (with tool mark)
@@ -2080,6 +2091,7 @@ components:
   overview-page: {width: 1080px}
   card-grid: {height: 272px}
   card-grid-gap: {size: 20px}
+  card-summary-row: {height: 56px}
   layout-list: {width: 348px}
   layout-list-scope: {width: 136px}
   layout-list-space-menu: {width: 240px}

@@ -1,5 +1,11 @@
 export { CardGrid, CardGridItem, type CardGridProps } from "./card-grid";
 export {
+  CardSummaryList,
+  CardSummaryRow,
+  type CardSummaryFactTone,
+  type CardSummaryRowProps,
+} from "./card-summary-row";
+export {
   LayoutList,
   type LayoutListEntry,
   type LayoutListProps,

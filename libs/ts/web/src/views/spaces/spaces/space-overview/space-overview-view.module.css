@@ -255,3 +255,7 @@
   gap: var(--space-xs);
   min-inline-size: 0;
 }
+
+.phoneSummaryList {
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+}
