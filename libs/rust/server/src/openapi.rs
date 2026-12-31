@@ -414,7 +414,7 @@ fn me_surfaces(path: &str, method: &str) -> &'static [&'static str] {
             }
         }
         "/v1/me/bot-checks" => &["sign_in", "sign_up", "recovery"],
-        "/v1/me/recovery-links" => &["recovery"],
+        "/v1/me/recovery-links" | "/v1/me/recovery-links/state" => &["recovery"],
         "/v1/me/account/confirmation-links" => &["sign_in", "sign_up"],
         "/v1/me/password" => &["sign_in", "recovery", "sign_in_security"],
         "/v1/me/identities" | "/v1/me/identities/{identity}" => identity_surfaces(path, method),
