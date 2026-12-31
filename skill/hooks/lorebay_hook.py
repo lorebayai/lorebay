@@ -974,7 +974,10 @@ def _parse_duration_seconds(text: Any) -> float | None:
     match = _DURATION_RE.fullmatch(text)
     if not match:
         return None
-    millis = int(match.group(1)) * _DURATION_UNITS[match.group(2)]
+    digits = match.group(1).lstrip("0") or "0"
+    if len(digits) > 20:
+        return None
+    millis = int(digits) * _DURATION_UNITS[match.group(2)]
     if millis > _U64_MAX:
         return None
     return millis / 1000.0

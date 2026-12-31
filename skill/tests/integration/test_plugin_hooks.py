@@ -7246,7 +7246,13 @@ class HookLimitsTest(unittest.TestCase):
             if mode[0] == "none":
                 return 200, {"bases": {"api": api}}
             if mode[0] == "zero":
-                return 200, {"bases": {"api": api}, "limits": {"claim_lease": "0s", "hook": {"refresh_every": "18446744073709551615d"}}}
+                return 200, {
+                    "bases": {"api": api},
+                    "limits": {
+                        "claim_lease": "0s",
+                        "hook": {"refresh_every": "18446744073709551615d", "pause_after_failure": "9" * 5000 + "s"},
+                    },
+                }
             return 404, {}
 
         with _fake_server_ctx(lambda *_: (200, {}), renewal_token_responder=mint, claim_renewals_responder=renew, discovery_responder=disc) as server, _hook_tmpdir() as tmp:
@@ -7275,6 +7281,7 @@ class HookLimitsTest(unittest.TestCase):
             zero_cached = json.loads(_state_file("claude", state_dir, "discovery").read_text(encoding="utf-8"))["servers"][url]
             self.assertEqual(zero_cached["limits"]["renewal_every"], 300.0)
             self.assertEqual(zero_cached["limits"]["refresh_every"], 3600.0)
+            self.assertEqual(zero_cached["limits"]["pause_after_failure"], 60.0)
 
             mode[0] = "404"
             set_clock(t0 + 7202.0)
