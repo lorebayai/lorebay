@@ -198,6 +198,44 @@ test("core/spaces/tasks: Read the rest before Looks good on two files", async ({
     await reviewerSession.cli.run("task", "show", key, "--space", space.slug),
   );
   expect(before.review).not.toBe("accepted");
+
+  await test.step("the verdict bar shows the check and its outcome", async () => {
+    const tab = reviewerSession.page;
+    const release = Promise.withResolvers<undefined>();
+    let lostKey: string | undefined;
+    let writes = 0;
+    await tab.route("**/*", async (route) => {
+      const request = route.request();
+      const body = request.headers()["next-action"] && request.postData();
+      if (body?.includes('"verdict":"accepted"')) {
+        writes++;
+        if (writes === 1) {
+          lostKey = /"idempotencyKey":"([^"]+)"/u.exec(body)?.[1];
+          await route.abort("connectionreset");
+          return;
+        }
+      }
+      if (lostKey && body?.includes(`"key":"${lostKey}"`))
+        await release.promise;
+      await route.fallback();
+    });
+    try {
+      await looksGood.press("Enter");
+      await expect(
+        bar.getByText("Checking whether your decision reached Lorebay."),
+      ).toBeVisible();
+      await expect(looksGood).toBeDisabled();
+    } finally {
+      release.resolve(undefined);
+    }
+    await expect(
+      bar.getByText("Your decision didn’t arrive. Choose again."),
+    ).toBeVisible();
+    await expect(looksGood).toBeEnabled();
+    expect(writes).toBe(1);
+    await tab.unrouteAll({ behavior: "wait" });
+  });
+
   await looksGood.press("Enter");
   await expect(
     bar.getByRole("button", {

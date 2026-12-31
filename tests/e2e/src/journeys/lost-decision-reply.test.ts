@@ -83,4 +83,35 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
   );
   expect(sends).toBe(1);
   expect(outcomeChecks).toBe(2);
+
+  await tab.unrouteAll({ behavior: "wait" });
+  let undoKey: string | undefined;
+  let undoWrites = 0;
+  let undoChecks = 0;
+  await tab.route("**/*", async (route) => {
+    const request = route.request();
+    const body = request.headers()["next-action"] && request.postData();
+    if (body?.includes('"undo":true')) {
+      undoWrites++;
+      if (undoWrites === 1) {
+        undoKey = /"idempotencyKey":"([^"]+)"/u.exec(body)?.[1];
+        await route.fetch();
+        await route.abort("connectionreset");
+        return;
+      }
+    }
+    if (undoKey && body?.includes(`"key":"${undoKey}"`)) undoChecks++;
+    await route.fallback();
+  });
+  await record.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect.poll(() => undoChecks).toBe(1);
+  await record.getByRole("button", { name: /Write another answer/u }).click();
+  const draft = "Tag the release after the smoke test passes.";
+  const answer = record.getByRole("textbox");
+  await answer.fill(draft);
+  await expect(answer).toHaveValue(draft);
+  await expect(
+    record.getByRole("button", { name: "Send", exact: true }),
+  ).toBeEnabled();
+  expect(undoWrites).toBe(1);
 });
