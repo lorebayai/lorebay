@@ -582,6 +582,7 @@ export function ComposerForm({
 
   return (
     <form
+      noValidate
       ref={form}
       className={cx(styles.composer, className)}
       data-variant={variant}

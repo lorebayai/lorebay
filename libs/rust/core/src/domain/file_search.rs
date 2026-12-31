@@ -37,7 +37,7 @@ use crate::search_text::{fold, fold_letters, folded_words};
 use crate::{
     AgentFileError, CallTarget, Caller, CallerError, FileTaskIdentity, FileVersionState,
     LibraryState, OperationHandle, PageOptions, SearchError, SpaceFileFilters, SpaceFileSummary,
-    SpaceIdentity, TargetKind,
+    SpaceIdentity, TargetKind, grapheme_prefix,
 };
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, ToSchema)]
@@ -801,7 +801,7 @@ fn score_content(candidate: Candidate) -> Option<RankedHit> {
 
 fn file_snippet(content: &str, word: &str, characters: usize) -> String {
     matching_snippet(content, word, characters)
-        .unwrap_or_else(|| content.trim().chars().take(characters).collect())
+        .unwrap_or_else(|| grapheme_prefix(content.trim(), characters).to_owned())
 }
 
 fn name_match(

@@ -1,5 +1,6 @@
 "use client";
 
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import type { Translate } from "@lorebay/ui/messages";
 import {
@@ -501,7 +502,7 @@ function displayScene(
         verdictReason ||
         (verdict === "accepted" && (props.ownAgentWork ?? props.isSponsor)
           ? t("web.tasks.taskReview.youJustNowOwnAgent", {
-              first: base.viewer.split(" ")[0] ?? base.viewer,
+              first: personFirstName(base.viewer),
             })
           : t("web.tasks.taskPage.youJustNow")),
       statusBy: base.viewer,

@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import { useTranslations } from "#translator";
 import { useReadFirstVersion } from "@lorebay/ui/read-first";
 import { resultReadKey } from "../../requests/read-first-keys";
@@ -359,7 +360,7 @@ export function Foot({ view }: { view: TaskView }) {
   const forReader = shownAsk
     ? isAskForReader(shownAsk, view.scene.viewer)
     : false;
-  const first = shownAsk?.answerer?.split(" ")[0];
+  const first = personFirstName(shownAsk?.answerer ?? "") || undefined;
   return (
     <section
       className={css.foot}

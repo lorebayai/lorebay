@@ -484,6 +484,7 @@ function Roster(props: MemberRosterProps) {
                 <label className={styles.search}>
                   <Icon icon={Search} className={styles.smallIcon} />
                   <Input
+                    dir="auto"
                     ref={searchInput}
                     type="search"
                     size="sm"

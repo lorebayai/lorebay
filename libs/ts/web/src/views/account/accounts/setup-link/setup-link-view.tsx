@@ -182,6 +182,7 @@ function JoinOffer({
       }
     >
       <form
+        noValidate
         className={styles.offer}
         id={formId}
         action={controls.action}

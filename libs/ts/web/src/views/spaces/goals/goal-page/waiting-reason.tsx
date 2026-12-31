@@ -30,6 +30,7 @@ export function WaitingReason({
   const size = phone ? "touch" : "lg";
   return (
     <form
+      noValidate
       className={css.form}
       ref={form}
       onSubmit={(event) => {

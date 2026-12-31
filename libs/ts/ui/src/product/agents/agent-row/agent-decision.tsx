@@ -227,6 +227,7 @@ function DecisionAsk({
               >
                 {writing ? (
                   <form
+                    noValidate
                     className={styles.custom}
                     onSubmit={(event) => {
                       event.preventDefault();
@@ -235,13 +236,18 @@ function DecisionAsk({
                       else input.current?.focus();
                     }}
                     onKeyDown={(event) => {
-                      if (event.key !== "Escape") return;
+                      if (
+                        event.key !== "Escape" ||
+                        event.nativeEvent.isComposing
+                      )
+                        return;
                       event.stopPropagation();
                       restoreFocus.current = "custom";
                       setWriting(false);
                     }}
                   >
                     <Input
+                      dir="auto"
                       ref={input}
                       autoComplete="off"
                       aria-label={t("ui.agents.agentDecision.tell", {

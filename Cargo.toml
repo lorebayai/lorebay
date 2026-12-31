@@ -41,6 +41,7 @@ icu_decimal = { version = "2.4.0", default-features = false, features = ["compil
 icu_list = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 icu_locale = { version = "2.4.1", default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_segmenter = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 image = { version = "0.25.10", default-features = false }
 imara-diff = { version = "0.2.0", default-features = false }
 ipnet = { version = "2.12.2", features = ["serde"] }

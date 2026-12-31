@@ -310,7 +310,7 @@ export function ProfileEditor({
               <Input
                 {...inputProps}
                 type={field === "email" ? "email" : "text"}
-                dir={field === "name" ? "auto" : undefined}
+                dir={field === "name" ? "auto" : "ltr"}
                 autoCapitalize={field === "name" ? "words" : "off"}
                 spellCheck={field === "name"}
               />
@@ -349,6 +349,7 @@ export function ProfileEditor({
       onKeyDown={(event) => {
         if (
           event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
           saving ||
           zoneOpen ||
           event.defaultPrevented

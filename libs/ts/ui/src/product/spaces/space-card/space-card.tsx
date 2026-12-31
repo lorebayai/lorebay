@@ -163,7 +163,7 @@ function SpacePeople({
                   key={id}
                   size="xs"
                   tone={tone}
-                  letter={letter ?? Array.from(name)[0] ?? ""}
+                  letter={letter ?? personInitials(name, 1)}
                 />
               ))}
             </span>
@@ -396,8 +396,7 @@ export function SpaceCard({
                 tone={access.request.agent.tone}
                 letter={
                   access.request.agent.letter ??
-                  Array.from(access.request.agent.name)[0] ??
-                  ""
+                  personInitials(access.request.agent.name, 1)
                 }
               />
               <span>

@@ -158,6 +158,7 @@ export function SearchField({
             >
               <Icon icon={Search} className={styles.searchIcon} />
               <Input
+                dir="auto"
                 ref={input}
                 className={styles.input}
                 type="search"

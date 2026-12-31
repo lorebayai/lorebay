@@ -176,6 +176,7 @@ export function SuggestPanel({
         </div>
       ) : canSend ? (
         <form
+          noValidate
           className={css.editor}
           id={form}
           onSubmit={(event) => {
@@ -189,7 +190,7 @@ export function SuggestPanel({
             {t("web.outlines.suggest.yourSuggestion")}
             <Textarea
               rows={4}
-              required
+              aria-required
               value={draft}
               aria-invalid={tooLong || undefined}
               aria-describedby={tooLong ? error : undefined}

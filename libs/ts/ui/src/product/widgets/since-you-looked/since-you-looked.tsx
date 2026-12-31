@@ -1,5 +1,6 @@
 "use client";
 
+import { personInitials } from "../../shared/person-initials";
 import { useTranslations } from "#translator";
 import type { Translate } from "../../../../messages";
 import { History } from "lucide-react";
@@ -160,9 +161,7 @@ function updateDetail(
     content: (
       <span className={styles.update}>
         <Tile
-          letter={
-            update.author.letter ?? Array.from(update.author.name)[0] ?? ""
-          }
+          letter={update.author.letter ?? personInitials(update.author.name, 1)}
           tone={update.author.tone}
           size="sm"
           className={styles.updateMark}

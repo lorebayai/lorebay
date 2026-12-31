@@ -1,3 +1,4 @@
+import { personFirstName } from "@lorebay/ui/person-initials";
 import type { CheckPipState } from "@lorebay/ui/check-pips";
 import type { Translate } from "@lorebay/ui/messages";
 import type { Tone } from "@lorebay/ui/space-list";
@@ -28,11 +29,7 @@ export function healthTone(health?: string): Tone {
   return "quiet";
 }
 
-export function shortName(name: string): string {
-  const trimmed = name.trim();
-  if (!/^[\p{Script=Latin}\s'’.-]+$/u.test(trimmed)) return name;
-  return trimmed.split(/\s+/u)[0] ?? name;
-}
+export const shortName = personFirstName;
 
 const periodCodes = new Map([
   ["day", "day"],

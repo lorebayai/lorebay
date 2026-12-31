@@ -1,7 +1,13 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { foldLetters, useFormats } from "@lorebay/ui/format";
+import {
+  clipToScalars,
+  foldLetters,
+  preserveEdgesWithinLimit,
+  scalarLength,
+  useFormats,
+} from "@lorebay/ui/format";
 import type { Translate } from "@lorebay/ui/messages";
 import { Button } from "@lorebay/ui/button";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -16,7 +22,7 @@ import { Ellipsis } from "lucide-react";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { Input } from "@lorebay/ui/input";
+import { Input, useScalarLimit } from "@lorebay/ui/input";
 import { MarkdownEditor } from "@lorebay/ui/markdown-editor";
 import { DatePicker } from "@lorebay/ui/date-picker";
 import { DiffView, diffMarkdown } from "@lorebay/ui/diff-view";
@@ -69,62 +75,6 @@ import css from "./entry-editor.module.css";
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
 const summaryMaxLength = 120;
 const summaryWarnLength = 100;
-const graphemeSegmenter = new Intl.Segmenter(undefined, {
-  granularity: "grapheme",
-});
-
-function scalarLength(value: string) {
-  return Array.from(value).length;
-}
-
-function clipToScalars(text: string, limit: number) {
-  if (limit <= 0) return "";
-  let used = 0;
-  let clipped = "";
-  for (const { segment } of graphemeSegmenter.segment(text)) {
-    const size = scalarLength(segment);
-    if (used + size > limit) break;
-    clipped += segment;
-    used += size;
-  }
-  return clipped;
-}
-
-function preserveEdgesWithinLimit(prev: string, next: string, limit: number) {
-  const nextScalars = Array.from(next);
-  const prevScalars = Array.from(prev);
-  if (nextScalars.length <= limit || nextScalars.length < prevScalars.length) {
-    return next;
-  }
-  let prefix = 0;
-  while (
-    prefix < prevScalars.length &&
-    prefix < nextScalars.length &&
-    prevScalars[prefix] === nextScalars[prefix]
-  ) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < prevScalars.length - prefix &&
-    suffix < nextScalars.length - prefix &&
-    prevScalars[prevScalars.length - 1 - suffix] ===
-      nextScalars[nextScalars.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  const remaining = limit - prefix - suffix;
-  if (remaining <= 0) return prev;
-  const inserted = nextScalars
-    .slice(prefix, nextScalars.length - suffix)
-    .join("");
-  return (
-    nextScalars.slice(0, prefix).join("") +
-    clipToScalars(inserted, remaining) +
-    nextScalars.slice(nextScalars.length - suffix).join("")
-  );
-}
-
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
 }
@@ -469,8 +419,13 @@ export function EntryEditor({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const newFolderInput = useRef<HTMLInputElement>(null);
   const focusNewFolder = useRef(false);
-  const composingSummary = useRef(false);
-  const beforeSummaryComposition = useRef("");
+  const summaryLimit = useScalarLimit(
+    draft.summary,
+    summaryMaxLength,
+    (summary) => {
+      update({ ...draft, summary });
+    },
+  );
   const folderInBody = !header || !phone || creating;
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
@@ -598,7 +553,7 @@ export function EntryEditor({
         data-draft-title=""
         rows={1}
         maxRows={6}
-        required
+        aria-required
         value={draft.name}
         placeholder={t("web.library.editor.titlePlaceholder")}
         onChange={(event) => {
@@ -859,6 +814,7 @@ export function EntryEditor({
 
   return (
     <form
+      noValidate
       id={formId}
       className={css.editor}
       onPasteCapture={(event) => {
@@ -991,16 +947,17 @@ export function EntryEditor({
           update({ ...draft, name: name.value, summary: summary.value });
           return;
         }
+        const composingFrom = summaryLimit.compositionBaseline();
         if (
           scalarLength(draft.summary) > summaryMaxLength &&
-          (composingSummary.current ||
+          (composingFrom !== null ||
             (draft.summary !== initial.summary &&
               scalarLength(initial.summary) <= summaryMaxLength))
         ) {
           update({
             ...draft,
             summary: preserveEdgesWithinLimit(
-              composingSummary.current ? beforeSummaryComposition.current : "",
+              composingFrom ?? "",
               draft.summary,
               summaryMaxLength,
             ),
@@ -1020,36 +977,15 @@ export function EntryEditor({
             data-draft-summary=""
             rows={1}
             maxRows={5}
-            required
+            aria-required
             value={draft.summary}
             placeholder={t("web.library.editor.summaryPlaceholder")}
-            onCompositionStart={() => {
-              composingSummary.current = true;
-              beforeSummaryComposition.current = draft.summary;
-            }}
-            onCompositionEnd={(event) => {
-              composingSummary.current = false;
-              const next = preserveEdgesWithinLimit(
-                beforeSummaryComposition.current,
-                event.currentTarget.value,
-                summaryMaxLength,
-              );
-              if (next !== draft.summary) update({ ...draft, summary: next });
-            }}
+            {...summaryLimit.composition}
             onChange={(event) => {
-              const raw = event.target.value;
-              const composing =
-                composingSummary.current ||
-                ("isComposing" in event.nativeEvent &&
-                  event.nativeEvent.isComposing);
-              const next = composing
-                ? raw
-                : preserveEdgesWithinLimit(
-                    draft.summary,
-                    raw,
-                    summaryMaxLength,
-                  );
-              update({ ...draft, summary: next });
+              update({
+                ...draft,
+                summary: summaryLimit.limitChange(event.currentTarget.value),
+              });
             }}
           />
         </label>
@@ -1110,6 +1046,7 @@ export function EntryEditor({
             <label className={css.editField}>
               {t("web.library.editor.newFolderName")}
               <Input
+                dir="auto"
                 ref={newFolderInput}
                 value={newFolder}
                 onChange={(event) => {

@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
@@ -15,7 +16,7 @@ export function CheckBadge({ check }: { check: GoalCheck }) {
         : badge.tint === 2
           ? "tint-2"
           : undefined;
-  const letter = Array.from(badge.name)[0] ?? "";
+  const letter = personInitials(badge.name, 1);
   return check.by?.kind === "agent" ? (
     <Tile size="sm" letter={letter} tone={tone} />
   ) : (

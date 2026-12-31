@@ -16,7 +16,6 @@ import {
 import { formats, useFormats } from "../../../format";
 import css from "../widget-content/widget-content.module.css";
 
-const weekdayOptions = { weekday: "short", timeZone: "UTC" } as const;
 type Deadline = {
   id: string;
   kind: "goal" | "request";
@@ -56,8 +55,8 @@ export function HomeThisWeek({
   const due = dueWords(t);
   const dayFormat = date(useLocale());
   const format = useFormats();
-  const weekday = (at: number) =>
-    formats(format.locale, "UTC").dateTime(at, weekdayOptions);
+  const utcFormat = formats(format.locale, "UTC");
+  const weekday = (at: number) => utcFormat.dateTime(at, { weekday: "short" });
   const asOfDay = Date.parse(data.today);
   const subjectGoals = followAlong
     ? [
@@ -247,7 +246,10 @@ export function HomeThisWeek({
                 data-today={index === 0 || undefined}
                 aria-hidden="true"
               >
-                <span className={css.dayName} data-short={dayWord.slice(0, 2)}>
+                <span
+                  className={css.dayName}
+                  data-short={utcFormat.dateTime(at, { weekday: "narrow" })}
+                >
                   {dayWord}
                 </span>
                 <strong>{format.number(new Date(at).getUTCDate())}</strong>

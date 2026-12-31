@@ -1,3 +1,4 @@
+import { personInitials } from "@lorebay/ui/person-initials";
 import { agentName } from "../../agent-name";
 import { relayProvenance } from "../../relay-provenance";
 import type { Translate } from "@lorebay/ui/messages";
@@ -792,7 +793,7 @@ export function requestRowActivity(
     if (!outcome && row.asker.kind === "agent" && row.asker.name) {
       item.actor = asker;
       item.actorType = "agent";
-      item.actorInitial = Array.from(row.asker.name)[0];
+      item.actorInitial = personInitials(row.asker.name, 1);
     }
     return item;
   }
@@ -862,7 +863,7 @@ export function updateRowActivity(
   if (!update.agent) return item;
   const { name, sponsor } = update.agent;
   const actor = agentName(t, name, sponsor, reader);
-  return { ...item, actor, by: actor, actorInitial: Array.from(name)[0] };
+  return { ...item, actor, by: actor, actorInitial: personInitials(name, 1) };
 }
 
 export function updateActivity(
@@ -1131,7 +1132,7 @@ export function relayedDecisionActivity(
     id: current.id,
     actor: relayAgent,
     actorType: "agent",
-    actorInitial: Array.from(current.relay.agent.name)[0],
+    actorInitial: personInitials(current.relay.agent.name, 1),
     by: relayAgent,
     text: words,
     title: words,

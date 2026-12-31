@@ -708,6 +708,7 @@ function ConfirmDialogBody(
             </span>
           )}
           <Input
+            dir={confirmation.inputMode === "email" ? "ltr" : "auto"}
             id={id}
             data-confirm-input=""
             className={styles.input}
