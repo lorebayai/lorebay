@@ -32,6 +32,7 @@ use crate::person_requests::approve;
 use crate::saved_outline;
 
 mod changes;
+mod listing;
 
 #[tokio::test]
 async fn lead_attachment_is_on_the_new_knowledge_version() {

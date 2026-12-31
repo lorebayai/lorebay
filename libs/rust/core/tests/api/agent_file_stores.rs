@@ -28,7 +28,8 @@ use lorebay_core::{
     space_storage_in, tenant_storage_in,
 };
 use lorebay_core::{
-    FILE_SEARCH_SURFACE, FileSearchPage, FileSearchQuery, FileSearchSort, search_space_files,
+    FILE_SEARCH_SURFACE, FileGroup, FileGroupHeading, FileSearchPage, FileSearchQuery,
+    FileSearchSort, search_space_files,
 };
 use lorebay_http::PageSizes;
 use lorebay_jobs::{InProcessLeases, Job, JobLimits, JobRunner, ProcessRole, RunnerSettings};
@@ -2041,7 +2042,7 @@ async fn file_lists_page_and_count_only_visible_files() {
         )
         .await
         .unwrap();
-        assert_eq!(page.items[0].task.key, b.key);
+        assert_eq!(group_task_key(&page.items[0]), Some(b.key.as_str()));
         assert!(page.next_cursor.is_some());
         let space = read_space(&fixture.state, &fixture.person, SPACE)
             .await
@@ -2633,6 +2634,13 @@ async fn put_agent_file_part_refuses_other_store() {
     .await;
 }
 
+fn group_task_key(group: &FileGroup) -> Option<&str> {
+    match &group.heading {
+        FileGroupHeading::Task { task } => Some(&task.key),
+        _ => None,
+    }
+}
+
 async fn assert_space_file_record(
     store_fixture: &StoreFixture,
     task: &CreatedTask,
@@ -2671,7 +2679,7 @@ async fn assert_space_file_record(
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].files.len(), 1);
     assert_eq!(page.items[0].files[0].file.id, store.file_id);
-    assert_eq!(page.items[0].task.key, task.key);
+    assert_eq!(group_task_key(&page.items[0]), Some(task.key.as_str()));
     let other = assert_file_read_policy(store_fixture, &store.file_id, &detail.space.id).await?;
     let state = fixture.state_with(Gates {
         caller_policy: Some(Arc::new(RefuseRead {
