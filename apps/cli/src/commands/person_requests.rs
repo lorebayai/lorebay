@@ -1768,7 +1768,8 @@ async fn approve_with_edits(
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    approval_outcome(session, target, result.map_err(outdated_guidance)?, wait).await
+    let body = result.map_err(outdated_guidance)?;
+    approval_outcome(session, target, body, wait).await
 }
 
 fn editable_review(
@@ -1798,6 +1799,9 @@ async fn approval_outcome(
     body: Value,
     wait: (bool, OutputMode),
 ) -> Result<Outcome> {
+    if let Some(receipt) = Outcome::recovered_decision(&body) {
+        return Ok(receipt);
+    }
     // A plain Approval waits with a destination too, and must open nothing.
     if matches!(target.kind, WriteTargetKind::Proposal) && body[DESTINATION].is_string() {
         return hand_off_step_up(session, body, target.id, wait).await;
@@ -2111,6 +2115,9 @@ async fn decide_request(
     prefetched: Option<Value>,
 ) -> Result<Outcome> {
     let (_, body) = send_decision(store, (place, key), action, input, prefetched).await?;
+    if let Some(receipt) = Outcome::recovered_decision(&body) {
+        return Ok(receipt);
+    }
     let text = receipt_line(&body, action);
     Ok(Outcome::sentence(body, text))
 }
@@ -2148,7 +2155,19 @@ async fn send_decision(
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    result.map_err(outdated_guidance)
+    match result.map_err(outdated_guidance) {
+        Err(error) if error.body()["code"] == "cli.decision_refused" => {
+            let Ok(current) = place.read(key).await else {
+                return Err(error);
+            };
+            Err(error.context(&format!(
+                "{} is {}.",
+                request_label(&current).unwrap_or(key),
+                person_request_field(&current, "status")
+            )))
+        }
+        result => result,
+    }
 }
 
 async fn post_decision(
@@ -2160,7 +2179,7 @@ async fn post_decision(
 ) -> Result<Value> {
     let (path, body) = decision_call(place, target, action, input)?;
     Http::new()?
-        .authorized_write(place.session(), (Method::POST, &path), &body, write)
+        .keyed_decision(place.session(), &path, &body, write)
         .await
 }
 
@@ -2197,7 +2216,15 @@ fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
         .find(|decision| decision["operation"] == operation)
         .and_then(|decision| decision["bound"]["version"].as_i64())
         .filter(|version| *version > 0);
-    Ok(WriteTarget::builder().id(id).version(version).build())
+    let hold = &current["hold"];
+    let held = (hold["kind"] == "pick" && hold["state"] == "held")
+        .then(|| hold["id"].as_str().map(str::to_owned))
+        .flatten();
+    Ok(WriteTarget::builder()
+        .id(id)
+        .version(version)
+        .held(held)
+        .build())
 }
 
 async fn answer(
@@ -2267,6 +2294,9 @@ fn decision_call(
             }
             if let Some(version) = target.version {
                 body["version"] = json!(version);
+            }
+            if let Some(held) = &target.held {
+                body["held"] = json!(held);
             }
             place.path(&[&id, action])?
         }

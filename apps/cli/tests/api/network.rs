@@ -17,9 +17,8 @@ use url::{Url, form_urlencoded};
 use crate::helpers::{
     AGENT_FILE_BYTES, CREDENTIALS_FILE, DeviceSigningIn, SECOND_USERNAME, Server, WAIT,
     agents_path, api, assert_json_error, assert_signed_out, assert_success, assert_usage, body,
-    create, create_person_request, create_task, done_body, knowledge_json, list_items,
-    next_command, oauth, output_args, path_commands, run_list_hint, show_entry,
-    show_person_request,
+    create, create_person_request, create_task, knowledge_json, list_items, next_command, oauth,
+    output_args, path_commands, run_list_hint, show_entry, show_person_request,
 };
 
 #[tokio::test]
@@ -1264,7 +1263,7 @@ async fn space_member_writes_send_keys_and_replay_lost_removal() {
 }
 
 #[tokio::test]
-async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
+async fn request_approve_checks_an_edited_write_after_a_lost_reply() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let server = &proxy.server;
@@ -1288,19 +1287,15 @@ async fn request_approve_replays_an_edited_write_after_a_lost_reply() {
     ];
     proxy.fault.store(LOSE_PROPOSAL_APPROVAL, Ordering::SeqCst);
     let lost = server.run(&command).await;
-    assert_eq!(lost.status.code(), Some(8));
-
-    let replay = server.run(&command).await;
-    assert_success(&replay);
-    let applied = done_body(&replay);
-    assert_eq!(applied["applied"]["edited_by"]["name"], server.username);
+    assert_success(&lost);
+    assert_eq!(body(&lost)["state"], "accepted");
     let entry = show_entry(server, &space, "guide.md").await;
     assert_eq!(entry["content"], "Final draft");
     assert_eq!(entry["version"], 1);
 }
 
 #[tokio::test]
-async fn goal_approve_replays_the_reviewed_request_after_a_lost_reply() {
+async fn goal_approve_checks_the_reviewed_request_after_a_lost_reply() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let server = &proxy.server;
@@ -1321,10 +1316,9 @@ async fn goal_approve_replays_the_reviewed_request_after_a_lost_reply() {
     );
     let command = ["goal", "approve", "G-1", "--space", &space, "--json"];
     proxy.fault.store(LOSE_GOAL_APPROVAL, Ordering::SeqCst);
-    assert_eq!(server.run(&command).await.status.code(), Some(8));
-    let replay = server.run(&command).await;
-    assert_success(&replay);
-    assert_eq!(body(&replay)["terms"]["version"], 2);
+    let checked = server.run(&command).await;
+    assert_success(&checked);
+    assert_eq!(body(&checked)["state"], "accepted");
     let current = server
         .run(&["goal", "show", "G-1", "--space", &space, "--json"])
         .await;

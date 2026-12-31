@@ -20,9 +20,10 @@ use uuid::Uuid;
 use crate::agent_shell::AgentShell;
 use crate::constants::{
     ACCESS_DENIED, AGENT_HEADER, AUTH_UNAUTHORIZED, CLI_CONNECTION, CLI_CREDENTIALS,
-    CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, DETAIL, DEVICE_CODE, DISCOVERY_PATH,
-    ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_IN_PROGRESS, IDEMPOTENCY_KEY,
-    INVALID_GRANT, LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SESSION_HEADER, SIGN_IN_PATH,
+    CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, CONNECTION_EXIT, DETAIL, DEVICE_CODE,
+    DISCOVERY_PATH, ERROR, EXIT_CODE, FAILURE_EXIT, GRANT_TYPE, IDEMPOTENCY_IN_PROGRESS,
+    IDEMPOTENCY_KEY, INVALID_GRANT, LOGIN_REQUIRED_EXIT, REFRESH_TOKEN, RESOURCE, SESSION_HEADER,
+    SIGN_IN_PATH,
 };
 
 use crate::credentials::{
@@ -356,6 +357,92 @@ impl Http {
         .map(|(_, body)| body)
     }
 
+    pub async fn decision(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &Value,
+        input_digest: Option<&str>,
+    ) -> Result<Value> {
+        let write = WriteKey::begin(&session.store, &session.sign_in, input_digest).await?;
+        let result = self.keyed_decision(session, path, body, &write).await;
+        write
+            .finish(
+                &session.store,
+                result.as_ref().err().map_or(0, Failure::exit_code),
+            )
+            .await?;
+        result
+    }
+
+    pub async fn keyed_decision(
+        &self,
+        session: &Session,
+        path: &str,
+        body: &Value,
+        write: &WriteKey,
+    ) -> Result<Value> {
+        if session.store.agent.is_some() {
+            return self
+                .authorized_write(session, (Method::POST, path), body, write)
+                .await;
+        }
+        if !write.reused {
+            let result = self
+                .execute(
+                    session,
+                    ApiRequest::builder()
+                        .method(Method::POST)
+                        .path(path)
+                        .body(Some(body))
+                        .write(Some(write))
+                        .in_progress(InProgress::Return)
+                        .build(),
+                )
+                .await;
+            match result {
+                Err(error) if error.exit_code() == CONNECTION_EXIT => {}
+                result => return result.map(|(_, body)| body),
+            }
+        }
+        self.decision_outcome(session, write).await
+    }
+
+    pub async fn decision_outcome(&self, session: &Session, write: &WriteKey) -> Result<Value> {
+        let namespace = session
+            .sign_in
+            .namespace_id()
+            .ok_or_else(invalid_response)?;
+        let path = format!(
+            "/v1/namespaces/{namespace}/write-keys/{}/outcome",
+            write.key
+        );
+        let (_, body) = self
+            .execute(
+                session,
+                ApiRequest::builder()
+                    .method(Method::POST)
+                    .path(path.as_str())
+                    .body(None)
+                    .write(None)
+                    .in_progress(InProgress::Poll)
+                    .build(),
+            )
+            .await?;
+        match body["state"].as_str() {
+            Some("accepted") => Ok(body),
+            Some("refused") => Err(Failure::local(
+                "cli.decision_refused",
+                "That didn’t go through.",
+            )),
+            Some("not_received") => Err(Failure::local(
+                "cli.decision_not_received",
+                "Your decision didn’t arrive. Choose again.",
+            )),
+            _ => Err(invalid_response()),
+        }
+    }
+
     async fn execute(
         &self,
         session: &Session,
@@ -644,7 +731,12 @@ impl Http {
                 Err(error) => error,
                 Ok(_) => return Err(invalid_response()),
             };
-            if request.write.is_none()
+            let poll = match request.in_progress {
+                InProgress::Poll => true,
+                InProgress::Return => false,
+                InProgress::Replay => request.write.is_some(),
+            };
+            if !poll
                 || status != StatusCode::SERVICE_UNAVAILABLE
                 || error.body()[CODE] != IDEMPOTENCY_IN_PROGRESS
             {
@@ -904,6 +996,14 @@ impl<'a> CallAuth<'a> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+enum InProgress {
+    Poll,
+    #[default]
+    Replay,
+    Return,
+}
+
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct ApiRequest<'a> {
@@ -915,6 +1015,8 @@ struct ApiRequest<'a> {
     path: &'a str,
     body: Option<&'a Value>,
     write: Option<&'a WriteKey>,
+    #[builder(default)]
+    in_progress: InProgress,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

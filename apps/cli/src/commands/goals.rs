@@ -1212,8 +1212,11 @@ async fn confirm_bound(
         let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
         let input = confirm_body(request, target.version, true, quote);
         let body = http
-            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .keyed_decision(&space.session, &path, &input, &write)
             .await?;
+        if let Some(receipt) = Outcome::recovered_decision(&body) {
+            return Ok(receipt);
+        }
         let mut lines = vec![record_line(&body)];
         if let Some(words) = body["finished"]["words"].as_str() {
             lines.push(words.to_owned());
@@ -1412,8 +1415,11 @@ async fn send_not_yet(
             input["quote"] = json!(quote);
         }
         let body = http
-            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .keyed_decision(&space.session, &path, &input, &write)
             .await?;
+        if let Some(receipt) = Outcome::recovered_decision(&body) {
+            return Ok(receipt);
+        }
         if body["outcome"] == OUTCOME_WAITING {
             let line = body["detail"]
                 .as_str()
@@ -2395,8 +2401,11 @@ pub(super) async fn decide_proposal(
         }
         let path = space.path(&[GOALS, &target.id.to_string(), action])?;
         let answer = Http::new()?
-            .authorized_write(&space.session, (Method::POST, &path), &body, &write)
+            .keyed_decision(&space.session, &path, &body, &write)
             .await?;
+        if let Some(receipt) = Outcome::recovered_decision(&answer) {
+            return Ok(receipt);
+        }
         if answer["outcome"] == OUTCOME_WAITING {
             return Ok(Outcome::sentence(answer, String::new()));
         }
@@ -2860,9 +2869,16 @@ pub(super) async fn block_action(
     input: Value,
 ) -> Result<Outcome> {
     let path = space.path(&[GOALS, goal, action])?;
-    let body = Http::new()?
-        .authorized(&space.session, Method::POST, &path, Some(&input))
-        .await?;
+    let http = Http::new()?;
+    let body = if action == "ack" {
+        http.authorized(&space.session, Method::POST, &path, Some(&input))
+            .await?
+    } else {
+        http.decision(&space.session, &path, &input, None).await?
+    };
+    if let Some(receipt) = Outcome::recovered_decision(&body) {
+        return Ok(receipt);
+    }
     if body["outcome"] == OUTCOME_WAITING {
         let line = body["detail"]
             .as_str()
