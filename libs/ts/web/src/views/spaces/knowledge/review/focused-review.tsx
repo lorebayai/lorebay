@@ -164,6 +164,7 @@ export function FocusedReview({
   onSelectChange,
   queued,
   batchSlot,
+  footnote,
   phone,
   onDecision,
   onApproveAll,
@@ -196,8 +197,10 @@ export function FocusedReview({
   queued?: boolean;
   /** Where a controlling queue shows this batch's approval. */
   batchSlot?: HTMLElement | null;
+  /** Shown after the actions on a computer. */
+  footnote?: ReactNode;
   phone: boolean;
-  onDecision: (id: string, decision: Decision) => void;
+  onDecision: (id: string, decision: Decision, commentsOpen?: boolean) => void;
   onApproveAll: (decisions: Decisions) => void;
   onTakeBack?: TakeBackChange;
   onNotMe?: ProposalNotMeControl;
@@ -327,8 +330,6 @@ export function FocusedReview({
       : null,
   );
   const availableKeys = new Set(revisions.values());
-  if (confirmation !== null && !availableKeys.has(confirmation))
-    setConfirmation(null);
   const [ruleDraftsByRevision, setRuleDrafts] = useState(
     () => new Map<string, ReviewEdits>(),
   );
@@ -381,6 +382,12 @@ export function FocusedReview({
   const single = changes.length === 1;
   const rule = single ? ruleChanges[0] : undefined;
   const current = changes.find(({ id }) => id === open) ?? changes[0];
+  // A confirmation belongs to the change on screen; picking another closes it.
+  if (
+    confirmation !== null &&
+    (!current || revisions.get(current.id) !== confirmation)
+  )
+    setConfirmation(null);
   const formChange = current;
   const formRevision =
     formChange &&
@@ -722,7 +729,11 @@ export function FocusedReview({
       focusNext.current = true;
       setAwaiting({ decided: change.id, next: following.id });
     } else lastFocus.current = true;
-    onDecision(change.id, { ...decision, revision: changeRevision(change) });
+    onDecision(
+      change.id,
+      { ...decision, revision: changeRevision(change) },
+      commentsOpen,
+    );
   }
 
   function openStepUp(change: Change) {
@@ -1112,7 +1123,12 @@ export function FocusedReview({
             <div className={css.column}>
               <div className={css.main}>{body}</div>
               {aside && <div className={css.aside}>{aside}</div>}
-              {!phone && pinned && <div className={css.actions}>{pinned}</div>}
+              {!phone && (pinned || footnote) && (
+                <div className={css.actions}>
+                  {pinned}
+                  {footnote}
+                </div>
+              )}
             </div>
           </div>
           {atFoot && (

@@ -38,6 +38,10 @@
   min-inline-size: 0;
 }
 
+.pane .note {
+  padding-inline: 0;
+}
+
 .queueHead {
   display: flex;
   flex-wrap: wrap;

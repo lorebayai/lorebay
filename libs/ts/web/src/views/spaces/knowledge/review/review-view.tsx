@@ -530,7 +530,26 @@ function KnowledgeReview({
   );
   const alsoCount = also.length + otherWaits.length;
   const bare = empty && !alsoCount && !hiddenRules;
-  const noQueue = erasedOnly || (!rows.length && !alsoCount && !hiddenRules);
+  // Notes alone don't earn a column; they follow the pane.
+  const noQueue = erasedOnly || !rows.length;
+  const notes = (
+    <>
+      {!also.length && otherWaits.length > 0 && (
+        <p className={css.note}>
+          {t("web.knowledgeReview.queue.waitingOnOthers", {
+            count: otherWaits.length,
+          })}
+        </p>
+      )}
+      {!!hiddenRules && (
+        <p className={css.note}>
+          {t("web.knowledgeReview.reviewView.hiddenRules", {
+            count: hiddenRules,
+          })}
+        </p>
+      )}
+    </>
+  );
   const list = (
     <div className={css.queue}>
       {you.length > 0 && (
@@ -555,7 +574,7 @@ function KnowledgeReview({
           {section(own)}
         </section>
       )}
-      {also.length > 0 ? (
+      {also.length > 0 && (
         <Disclosure defaultOpen={first?.proposal.group === "also"}>
           <DisclosureTrigger className={css.also} variant="detail">
             {t("web.knowledgeReview.queue.waitingOnOthers", {
@@ -573,22 +592,8 @@ function KnowledgeReview({
             )}
           </DisclosurePanel>
         </Disclosure>
-      ) : (
-        alsoCount > 0 && (
-          <p className={css.note}>
-            {t("web.knowledgeReview.queue.waitingOnOthers", {
-              count: alsoCount,
-            })}
-          </p>
-        )
       )}
-      {!!hiddenRules && (
-        <p className={css.note}>
-          {t("web.knowledgeReview.reviewView.hiddenRules", {
-            count: hiddenRules,
-          })}
-        </p>
-      )}
+      {notes}
     </div>
   );
   const pane = current && revision && (
@@ -608,6 +613,9 @@ function KnowledgeReview({
         setSelected({ proposal: current.id, change });
       }}
       batchSlot={batchSlot}
+      footnote={
+        noQueue && (otherWaits.length || hiddenRules) ? notes : undefined
+      }
       writesClosed={paneReadOnly}
       onDeclineDraftChange={(written) => {
         setDeclineDraft((previous) => {
@@ -648,9 +656,10 @@ function KnowledgeReview({
       onEntry={onEntry}
       onBack={backFromReview}
       focusOnOpen={focusPane}
-      onDecision={(id, decision) => {
+      onDecision={(id, decision, commentsOpen) => {
         setSelected({ proposal: current.id, change: id });
-        advanceAfter(current.id, [id]);
+        // Leaving the proposal would close its open thread.
+        if (!commentsOpen) advanceAfter(current.id, [id]);
         settle(current, { [id]: decision });
       }}
       onTakeBack={onTakeBack && takeBack}
