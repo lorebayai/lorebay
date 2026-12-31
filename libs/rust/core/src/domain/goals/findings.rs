@@ -99,6 +99,7 @@ pub async fn add_finding(
             input,
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_file_id: None,
             has_file: false,
         }],
@@ -131,6 +132,7 @@ pub(super) struct FindingInput<'a> {
     pub input: NewFinding,
     pub round_id: Option<Uuid>,
     pub evidence_agent_id: Option<Uuid>,
+    pub evidence_token: Option<(Uuid, String, Uuid)>,
     pub evidence_version_id: Option<Uuid>,
     pub evidence_file_id: Option<Uuid>,
     pub has_file: bool,
@@ -152,6 +154,7 @@ struct ValidatedFinding<'a> {
     check: &'a space_goal_term_check::Model,
     round_id: Option<Uuid>,
     evidence_agent_id: Option<Uuid>,
+    evidence_token: Option<(Uuid, String, Uuid)>,
     evidence_version_id: Option<Uuid>,
     evidence_file_id: Option<Uuid>,
     verdict: &'static str,
@@ -236,6 +239,7 @@ fn validate_finding<'a>(
         check: item.check,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        evidence_token: item.evidence_token,
         evidence_version_id: item.evidence_version_id,
         evidence_file_id: item.evidence_file_id,
         verdict,
@@ -329,7 +333,7 @@ fn build_finding_row(
 ) -> (space_goal_finding::Model, String) {
     let sets_state = match item.check.decider_person_id {
         None => true,
-        Some(_) if caller.is_agent() => false,
+        Some(_) if caller.is_agent() || caller.token.is_some() => false,
         Some(named) => {
             Some(deciding(named, row.owner_person_id, &context.absent))
                 == stored_id(caller.person_id())
@@ -360,6 +364,11 @@ fn build_finding_row(
         failing_since: None,
         round_id: item.round_id,
         evidence_agent_id: item.evidence_agent_id,
+        token_id: caller.token.as_ref().and_then(|token| stored_id(&token.id)),
+        token_name: caller.token.as_ref().map(|token| token.name.clone()),
+        evidence_token_id: item.evidence_token.as_ref().map(|token| token.0),
+        evidence_token_name: item.evidence_token.as_ref().map(|token| token.1.clone()),
+        evidence_token_person_id: item.evidence_token.as_ref().map(|token| token.2),
         evidence_version_id: item.evidence_version_id,
         created_at: context.now,
     };
@@ -586,6 +595,9 @@ async fn require_role(
 
 /// A person's finding is independent; an agent's only outside every pursuer's party.
 async fn independent(write: &Write<'_>, caller: &Caller, goal: Uuid) -> Result<bool, GoalError> {
+    if caller.token.is_some() {
+        return Ok(false);
+    }
     let Some(agent) = caller.agent_id() else {
         return Ok(true);
     };
@@ -1405,6 +1417,7 @@ async fn validate_attach_start(
             input: finding.clone(),
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_version_id: None,
             evidence_file_id: None,
             has_file: true,
@@ -1482,6 +1495,7 @@ fn preflight_finding_input(
         },
         round_id: None,
         evidence_agent_id: None,
+        evidence_token: None,
         evidence_version_id: None,
         evidence_file_id: Some(file_id),
         has_file: true,
@@ -1796,6 +1810,7 @@ async fn commit_goal_finding(
             },
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_version_id: evidence_version(write, caller, space, call.evidence.as_deref())
                 .await?,
             evidence_file_id: Some(parent.id),
@@ -1841,6 +1856,7 @@ async fn check_goal_commit_ready(
             },
             round_id: None,
             evidence_agent_id: None,
+            evidence_token: None,
             evidence_version_id: None,
             evidence_file_id: None,
             has_file: true,

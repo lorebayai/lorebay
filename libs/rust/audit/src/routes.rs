@@ -263,7 +263,11 @@ async fn read_authorized_page(
 ) -> Result<AuditEventsPage, Response> {
     let binding = cursor_binding(context, query).map_err(IntoResponse::into_response)?;
     let after = decode_cursor(page, &binding).map_err(IntoResponse::into_response)?;
-    let visible = active_member_space_subquery(context.tenant_id, context.caller_person_id);
+    let visible = active_member_space_subquery(
+        context.tenant_id,
+        context.caller_person_id,
+        context.token_space,
+    );
     let audit_query = AuditQuery {
         tenant_id: context.tenant_id,
         actor_kind: query.actor_kind(),
@@ -291,13 +295,20 @@ async fn read_json_page(
         .await
         .map_err(|error| internal(&error, "list audit entries"))?;
     let hidden = if query.after.is_none() {
-        let counts = count_hidden_audit_entries(tx, query)
-            .await
-            .map_err(|error| internal(&error, "count hidden audit entries"))?;
-        Some(HiddenAuditEvents {
-            events: counts.events,
-            private_spaces: counts.private_spaces,
-        })
+        if context.token_space.is_some() {
+            Some(HiddenAuditEvents {
+                events: 0,
+                private_spaces: 0,
+            })
+        } else {
+            let counts = count_hidden_audit_entries(tx, query)
+                .await
+                .map_err(|error| internal(&error, "count hidden audit entries"))?;
+            Some(HiddenAuditEvents {
+                events: counts.events,
+                private_spaces: counts.private_spaces,
+            })
+        }
     } else {
         None
     };

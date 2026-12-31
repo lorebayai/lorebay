@@ -523,6 +523,8 @@ fn creates_space(operation: WriteOperation) -> bool {
         | WriteOperation::RemoveFile
         | WriteOperation::RestoreFile
         | WriteOperation::CreateAccount
+        | WriteOperation::CreateToken
+        | WriteOperation::RevokeToken
         | WriteOperation::CreateCliSignIn
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::AddComment

@@ -1,3 +1,4 @@
+use crate::token_policy;
 use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -28,7 +29,7 @@ use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
 
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{OnceCell, Semaphore};
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
@@ -181,6 +182,8 @@ pub struct PersonSignInLookup {
 #[builder(field_defaults(setter(into)))]
 pub struct Caller {
     #[builder(default = None)]
+    pub token: Option<TokenIdentity>,
+    #[builder(default = None)]
     pub sign_in_device: Option<String>,
     #[builder(default = None)]
     pub account_id: Option<String>,
@@ -199,6 +202,22 @@ pub struct Caller {
     pub channel: Option<crate::ActorChannel>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TokenIdentity {
+    pub id: String,
+    pub name: String,
+    pub space: Option<Uuid>,
+    pub can: TokenGrant,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum TokenGrant {
+    Read,
+    ReadWrite,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize, utoipa::ToSchema)]
 #[builder(field_defaults(setter(into)))]
 pub struct AgentIdentity {
@@ -207,6 +226,10 @@ pub struct AgentIdentity {
 }
 
 impl Caller {
+    pub fn token_space(&self) -> Option<Uuid> {
+        self.token.as_ref().and_then(|token| token.space)
+    }
+
     pub fn person_id(&self) -> &str {
         &self.person_id
     }
@@ -1731,6 +1754,9 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         call: &CallContext<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {
+        if let Some(refusal) = token_policy::single(transaction, call).await? {
+            return Ok(Err(CallerError::Refused(refusal)));
+        }
         Ok(allowed(self.caller_policy.allow(transaction, call).await?))
     }
 
@@ -1739,7 +1765,7 @@ impl LibraryState {
         transaction: &DatabaseTransaction,
         calls: &[CallContext<'_>],
     ) -> InterfaceResult<Vec<Allowance>> {
-        let answers = self.caller_policy.allow_batch(transaction, calls).await?;
+        let answers = token_policy::batch(self.caller_policy.as_ref(), transaction, calls).await?;
         anyhow::ensure!(
             answers.len() == calls.len(),
             "Unexpected caller policy batch size"
@@ -1865,6 +1891,8 @@ pub struct MembershipPosition<'a> {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct MembershipPage<'a> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub person_id: &'a str,
     pub tenant_id: &'a str,
     /// Memberships after this one, ordered by `fold_letters` of the space name (byte order), then
@@ -3897,6 +3925,7 @@ pub enum WriteOperation {
     CreateStepUp,
     CreateTask,
     CreateTenant,
+    CreateToken,
     DeclineAgent,
     DeclineGoal,
     DeclinePersonalContextProposal,
@@ -3986,6 +4015,7 @@ pub enum WriteOperation {
     RevisePersonRequest,
     RevisePlan,
     RevokeExports,
+    RevokeToken,
     RollBackKnowledgeEntry,
     RotateJoinCode,
     RuleKnowledge,

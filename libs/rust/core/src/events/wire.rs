@@ -20,7 +20,7 @@ use super::{
 use crate::domain::display_name_or_derived;
 use crate::domain::id::encode_task_id;
 use crate::domain::require_live_tenant;
-use crate::domain::stored::require_stored_id;
+use crate::domain::stored::{require_stored_id, stored_id};
 use crate::entity::{
     member, space, space_agent_file, space_goal, space_knowledge, space_person, space_task,
     space_tenant,
@@ -684,7 +684,13 @@ pub const KNOWLEDGE_VIEWED: EventKind = EventKind {
     version: 1,
 };
 
+pub const TOKEN_STOPPED: EventKind = EventKind {
+    name: "token.stopped",
+    version: 1,
+};
+
 const CORE_KINDS: &[EventKind] = &[
+    TOKEN_STOPPED,
     GOAL_TERMS_CHANGED,
     GOAL_DROPPED,
     GOAL_ACHIEVED,
@@ -931,6 +937,8 @@ const fn operation_name(operation: WriteOperation) -> &'static str {
         WriteOperation::AddRun => "AddRun",
         WriteOperation::CreateAgentSignIn => "CreateAgentSignIn",
         WriteOperation::CreateCliSignIn => "CreateCliSignIn",
+        WriteOperation::CreateToken => "CreateToken",
+        WriteOperation::RevokeToken => "RevokeToken",
         WriteOperation::DeleteCliSignIn => "DeleteCliSignIn",
         WriteOperation::CreateExport => "CreateExport",
         WriteOperation::CreateKnowledgeEntry => "CreateKnowledgeEntry",
@@ -1123,6 +1131,7 @@ const fn event_kind(operation: WriteOperation) -> Option<EventKind> {
         WriteOperation::AddRun => None,
         WriteOperation::CreateAgentSignIn => None,
         WriteOperation::CreateCliSignIn => None,
+        WriteOperation::CreateToken | WriteOperation::RevokeToken => None,
         WriteOperation::DeleteCliSignIn => None,
         WriteOperation::CreateKnowledgeEntry => Some(KNOWLEDGE_WRITTEN),
         WriteOperation::CreateSession
@@ -1307,8 +1316,13 @@ async fn complete_events(
     let names = moments.map(|(event, source)| match source {
         Source::Record(record, _) => event
             .tenant_id
-            .map(|_| keep_names(rows, event, &record.fact_names)),
-        Source::Membership(record) => Some(keep_names(rows, event, &record.fact_names)),
+            .map(|_| keep_names(rows, event, &record.fact_names, record.caller.as_ref())),
+        Source::Membership(record) => Some(keep_names(
+            rows,
+            event,
+            &record.fact_names,
+            record.caller.as_ref(),
+        )),
         // A current name replaces the one a transition carries.
         Source::Transition(carried) => {
             let mut names = (*carried).clone();
@@ -1411,6 +1425,8 @@ fn membership_transition(record: &OperationWriteRecord) -> Option<EventKind> {
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
+        | WriteOperation::CreateToken
+        | WriteOperation::RevokeToken
         | WriteOperation::CreateCliSignIn
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::CreateKnowledgeEntry
@@ -1555,6 +1571,13 @@ fn actor(caller: &Caller) -> Result<Actor> {
         .person_id(require_stored_id(caller.person_id())?)
         .channel(channel)
         .agent_id(caller.agent_id())
+        .token_id(
+            caller
+                .token
+                .as_ref()
+                .map(|token| require_stored_id(&token.id))
+                .transpose()?,
+        )
         .sign_in_id(
             caller
                 .agent_sign_in_id
@@ -1574,6 +1597,7 @@ async fn complete(
     request_moment(kind, event)?;
     recorded_for_moment(kind, event)?;
     match kind {
+        TOKEN_STOPPED => token_stopped_recipients(event),
         COMMENT_ADDED
         | COMMENT_EDITED
         | EXPORT_READY
@@ -1866,9 +1890,21 @@ fn keep_names(
     rows: (&Names, &Members),
     event: &Event,
     fact_names: &BTreeMap<Uuid, FactName>,
+    caller: Option<&Caller>,
 ) -> BTreeMap<Uuid, FactName> {
     let mut names = BTreeMap::new();
     keep_scope_names(rows, event, &mut names);
+    if let Some(token) = caller.and_then(|c| c.token.as_ref())
+        && let Some(id) = stored_id(&token.id)
+    {
+        names.insert(
+            id,
+            FactName {
+                name: token.name.clone(),
+                scopes: Vec::new(),
+            },
+        );
+    }
     if let Some(outermost) = &event.refs.outermost {
         let scopes = reference_scopes(event, outermost, None);
         keep_reference_name(rows.0, (event.tenant_id, outermost), scopes, &mut names);
@@ -2418,6 +2454,16 @@ fn cancellation_recipients(event: &Event, recipients: &[Uuid]) -> Vec<Uuid> {
         .collect()
 }
 
+fn token_stopped_recipients(event: &mut Event) -> Result<()> {
+    event.recipients = event
+        .metadata
+        .get("person_id")
+        .and_then(Value::as_str)
+        .and_then(stored_id)
+        .into_iter()
+        .collect();
+    Ok(())
+}
 /// A pursuing agent posted a periodic goal update.
 pub const GOAL_UPDATE_ADDED: EventKind = EventKind {
     name: "goal_update.added",

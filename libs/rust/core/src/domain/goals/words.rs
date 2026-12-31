@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::iter::once;
 
 use lorebay_http::ApiTime;
 use lorebay_messages::{Value as MessageValue, message};
@@ -33,7 +34,10 @@ pub(super) async fn names<'a, C: ConnectionTrait>(
     checks: &[term_check::Model],
 ) -> Result<Names, GoalError> {
     let mut ids: HashSet<_> = findings
-        .map(|finding| finding.person_id.to_string())
+        .flat_map(|finding| {
+            once(finding.person_id.to_string())
+                .chain(finding.evidence_token_person_id.map(|id| id.to_string()))
+        })
         .collect();
     for row in rows {
         ids.insert(row.owner_person_id.to_string());

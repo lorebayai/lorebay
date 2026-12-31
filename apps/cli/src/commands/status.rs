@@ -5,6 +5,7 @@ use typed_builder::TypedBuilder;
 use url::Url;
 
 use crate::agent_shell::{self, AgentShell, Source};
+use crate::args::Page;
 use crate::constants::{
     AGENT_DISCONNECTED, AGENT_NO_SPACE, CODE, DEFAULT_DEVICE_NAME, DETAIL, NAMESPACES,
     SPACE_SPONSOR_REMOVED,
@@ -21,6 +22,14 @@ use super::api_path;
 pub(super) async fn run(store: &Store) -> Result<Outcome> {
     if let Some(agent) = &store.agent {
         return agent_status(store, agent).await;
+    }
+    if let Some(sign_in) = &store.token {
+        let Credential::Token(token) = &sign_in.credential else {
+            return Err(invalid_response());
+        };
+        let server = ServerSummary::read(token.discovery.clone())?;
+        let session = store.session()?;
+        return signed_in(&Http::new()?, &session, server).await;
     }
     let saved = store.read()?;
     let Some(current) = &saved.current else {
@@ -132,6 +141,14 @@ async fn signed_in(http: &Http, session: &Session, server: ServerSummary) -> Res
     let used = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
     let person = required_text(&person, "name")?;
     let namespace_name = required_text(&namespace, "name")?;
+    if matches!(&session.sign_in.credential, Credential::Token(_)) {
+        return token_signed_in(
+            session,
+            server,
+            (&namespace, &person.to_owned(), person_id, namespace_name),
+        )
+        .await;
+    }
     let Credential::Person(cli_sign_in) = &session.sign_in.credential else {
         return Err(invalid_response());
     };
@@ -150,6 +167,40 @@ async fn signed_in(http: &Http, session: &Session, server: ServerSummary) -> Res
         "last_used_at": used,
     }});
     Ok(Outcome::sentence(body, line).with_human_header(server.line))
+}
+
+async fn token_signed_in(
+    session: &Session,
+    server: ServerSummary,
+    (namespace, person, person_id, namespace_name): (&Value, &String, &str, &str),
+) -> Result<Outcome> {
+    let listing = super::pages::Listing::builder()
+        .path(api_path(&[
+            NAMESPACES,
+            &session.sign_in.namespace,
+            "tokens",
+        ])?)
+        .command(String::new())
+        .columns(Vec::new())
+        .fields(Vec::new())
+        .build();
+    let mut page = Page { after: None };
+    loop {
+        let body = super::pages::read_page(session, &page, &listing).await?;
+        let token = body["items"]
+            .as_array()
+            .ok_or_else(invalid_response)?
+            .iter()
+            .find(|row| row["kind"] == "token" && row["current"] == true);
+        if let Some(token) = token {
+            let name = required_text(token, "name")?;
+            let line =
+                format!("Signed in as {person} in {namespace_name} · token {name} · used now");
+            let body = json!({"server":server.record,"sign_in":{"kind":"token","person":{"id":person_id,"name":person},"namespace":namespace_record(namespace)?,"token":{"id":token["id"],"name":name},"last_used_at":token["last_used_at"]}});
+            return Ok(Outcome::sentence(body, line).with_human_header(server.line));
+        }
+        page.after = Some(required_text(&body, "next_cursor")?.to_owned());
+    }
 }
 
 fn namespace_record(namespace: &Value) -> Result<Value> {

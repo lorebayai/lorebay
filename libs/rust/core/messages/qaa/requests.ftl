@@ -45,6 +45,7 @@ request-already-withdrawn-reason-period = [qaa] Nothing was recorded. { $request
 work-end-task-ended = [qaa] { $task } ended
 request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }
 
+request-channel-cli-token = CLI, token { $token }
 core-validation-failed-kind-blocked-goal = [qaa] { $request } asks for an answer on a blocked goal. Use lorebay request answer.
 
 request-stale-goal-ended = { $goal } was { $state }

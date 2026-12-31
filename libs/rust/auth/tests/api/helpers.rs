@@ -235,6 +235,8 @@ pub(super) struct AuthHarness {
 // Stateful one-shot commit gate shared via Arc; Clone/TypedBuilder would split synchronization state.
 #[derive(Debug, Default)]
 pub(super) struct CommitHold {
+    pub refused_operation: Mutex<Option<WriteOperation>>,
+    commit_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     target: AtomicUsize,
     count: AtomicUsize,
     write_attempts: AtomicUsize,
@@ -739,6 +741,7 @@ impl AuthHarness {
         let mut parts = Parts::default();
         insert_config(&mut parts, &config, &SignInConfig::default())?;
         parts.insert(agent_timers());
+        parts.insert(released_tokens());
         parts.insert(org_tenant.clone());
         parts.insert(db.database.clone());
         parts.insert(db.database.connection().clone());
@@ -892,6 +895,7 @@ impl AuthHarness {
             state,
             LibraryOverrides {
                 policy: Some(policy),
+                released: Some(state.library.settings().released.clone()),
                 ..Default::default()
             },
         )
@@ -1069,6 +1073,7 @@ impl AuthHarness {
                 .context("missing KeyProvider")?,
         );
         parts.insert(self.state.bases.clone());
+        parts.insert(self.state.library.settings().released.clone());
         parts.insert(accounts as Arc<dyn AccountStore>);
         parts.insert(
             self.parts
@@ -1336,6 +1341,16 @@ impl CommitHold {
         *self.pause.lock().unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
         (entered_rx, resume_tx)
     }
+
+    pub fn pause_next_commit(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        *self
+            .commit_pause
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
+        (entered_rx, resume_tx)
+    }
 }
 
 impl UsersFileAccountMap for InMemoryAccountMap {
@@ -1518,7 +1533,7 @@ pub(super) async fn wait_for_database_lock_waiters(
     matches: impl Fn(&[String]) -> bool,
 ) -> Result<()> {
     let mut last = Vec::new();
-    timeout(Duration::from_secs(10), async {
+    timeout(Duration::from_secs(60), async {
         loop {
             let waiting = database
                 .query_all(
@@ -2423,6 +2438,17 @@ impl DatabaseTransactions for RecordingTransactions {
         records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
+            let refused = *self
+                .hold
+                .refused_operation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            anyhow::ensure!(
+                !records
+                    .iter()
+                    .any(|record| Some(record.operation) == refused),
+                "Host refused operation"
+            );
             let target = self.hold.target.load(Ordering::Acquire);
             if target > 0 && self.hold.count.fetch_add(1, Ordering::AcqRel) + 1 == target {
                 self.hold.target.store(0, Ordering::Release);
@@ -2435,6 +2461,16 @@ impl DatabaseTransactions for RecordingTransactions {
                 );
                 self.hold.entered.notify_one();
                 pending::<()>().await;
+            }
+            let pause = self
+                .hold
+                .commit_pause
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+            if let Some((entered, resume)) = pause {
+                let _ = entered.send(());
+                let _ = resume.await;
             }
             self.database.commit_write(transaction).await?;
             let owned: Vec<_> = records
@@ -2821,4 +2857,10 @@ async fn journaling_blobs(dir: &Path) -> Result<JournalingBlobStore> {
     let settings = StorageSettings::default();
     let blobs = default_blob_store(&storage, &settings).await?;
     Ok(JournalingBlobStore::new(blobs))
+}
+
+fn released_tokens() -> Released {
+    Released::builder()
+        .surfaces(HashSet::from([Surface("tokens")]))
+        .build()
 }

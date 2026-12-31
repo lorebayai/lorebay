@@ -1,3 +1,6 @@
+use std::future::Future;
+use std::pin::Pin;
+
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -1040,69 +1043,72 @@ async fn recorded_goal<S: WebApiState>(
     Ok(Applied::Done(Box::new(read.goal)))
 }
 
-async fn apply_action(
-    write: &mut Write<'_>,
-    caller: &Caller,
-    (space, goal): (&str, &str),
+type GoalFuture<'a> = Pin<Box<dyn Future<Output = Result<Applied, GoalError>> + Send + 'a>>;
+
+fn confirm_applied(outcome: ConfirmGoalOutcome) -> Applied {
+    match outcome {
+        ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
+        ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
+    }
+}
+
+fn done_applied(goal: Goal) -> Applied {
+    Applied::Done(Box::new(goal))
+}
+
+// Box each branch's future without constructing it on this dispatcher's stack.
+macro_rules! box_action {
+    (confirm: $f:ident($($arg:expr),+)) => {
+        Box::pin(async move { lorebay_core::$f($($arg),+).await.map(confirm_applied) })
+    };
+    ($f:ident($($arg:expr),+)) => {
+        Box::pin(async move { lorebay_core::$f($($arg),+).await.map(done_applied) })
+    };
+}
+
+fn apply_action<'a>(
+    write: &'a mut Write<'_>,
+    caller: &'a Caller,
+    (space, goal): (&'a str, &'a str),
     action: GoalAction,
-) -> Result<Applied, GoalError> {
+) -> GoalFuture<'a> {
     let pursuit = PursuitTarget {
         path_space: Some(space),
         goal_id: goal,
     };
-    let changed = match action {
+    match action {
         GoalAction::Approve(input) => {
-            return Ok(
-                match lorebay_core::approve_goal(write, caller, pursuit, input).await? {
-                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
-                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
-                },
-            );
+            box_action!(confirm: approve_goal(write, caller, pursuit, input))
         }
-        GoalAction::Decline(input) => {
-            lorebay_core::decline_goal(write, caller, pursuit, input).await
-        }
+        GoalAction::Decline(input) => box_action!(decline_goal(write, caller, pursuit, input)),
         GoalAction::Confirm(input) => {
-            return Ok(
-                match lorebay_core::confirm_goal(write, caller, pursuit, input).await? {
-                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
-                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
-                },
-            );
+            box_action!(confirm: confirm_goal(write, caller, pursuit, input))
         }
         GoalAction::NotYet(input) => {
-            return Ok(
-                match lorebay_core::not_yet_goal(write, caller, pursuit, input).await? {
-                    ConfirmGoalOutcome::Done(goal) => Applied::Done(goal),
-                    ConfirmGoalOutcome::Waiting(wait) => Applied::Waiting(wait),
-                },
-            );
+            box_action!(confirm: not_yet_goal(write, caller, pursuit, input))
         }
-        GoalAction::Ack(input) => lorebay_core::ack_goal(write, caller, pursuit, input).await,
-        GoalAction::Accept(input) => lorebay_core::accept_goal(write, caller, pursuit, input).await,
-        GoalAction::Offer(input) => lorebay_core::offer_goal(write, caller, pursuit, input).await,
-        GoalAction::Answer(input) => lorebay_core::answer_goal(write, caller, pursuit, input).await,
-        GoalAction::Block(input) => lorebay_core::block_goal(write, caller, pursuit, input).await,
-        GoalAction::Change(input) => {
-            lorebay_core::change_goal(write, caller, space, goal, input).await
-        }
-        GoalAction::Drop(input) => lorebay_core::drop_goal(write, caller, space, goal, input).await,
+        GoalAction::Ack(input) => box_action!(ack_goal(write, caller, pursuit, input)),
+        GoalAction::Accept(input) => box_action!(accept_goal(write, caller, pursuit, input)),
+        GoalAction::Offer(input) => box_action!(offer_goal(write, caller, pursuit, input)),
+        GoalAction::Answer(input) => box_action!(answer_goal(write, caller, pursuit, input)),
+        GoalAction::Block(input) => box_action!(block_goal(write, caller, pursuit, input)),
+        GoalAction::Change(input) => box_action!(change_goal(write, caller, space, goal, input)),
+        GoalAction::Drop(input) => box_action!(drop_goal(write, caller, space, goal, input)),
         GoalAction::Gates(input) => {
-            lorebay_core::change_goal_gates(write, caller, space, goal, input).await
+            box_action!(change_goal_gates(write, caller, space, goal, input))
         }
-        GoalAction::Join => lorebay_core::join_goal(write, caller, pursuit).await,
+        GoalAction::Join => box_action!(join_goal(write, caller, pursuit)),
         GoalAction::Release(input) => {
-            lorebay_core::release_goal(write, caller, pursuit, &input.reason).await
+            box_action!(release_goal(write, caller, pursuit, &input.reason))
         }
-        GoalAction::Reopen => lorebay_core::reopen_goal(write, caller, space, goal).await,
+        GoalAction::Reopen => box_action!(reopen_goal(write, caller, space, goal)),
         GoalAction::MakeStanding(input) => {
-            lorebay_core::make_goal_standing(write, caller, space, goal, input).await
+            box_action!(make_goal_standing(write, caller, space, goal, input))
         }
         GoalAction::ProposeChange(input) => {
-            lorebay_core::propose_goal_change(write, caller, pursuit, input).await
+            box_action!(propose_goal_change(write, caller, pursuit, input))
         }
-    };
-    Ok(Applied::Done(Box::new(changed?)))
+    }
 }
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}/approve", operation_id = "approve_goal", request_body = GoalApproval,

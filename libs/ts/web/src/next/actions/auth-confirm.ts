@@ -49,10 +49,13 @@ export async function confirmAuthAction(
   if (!hostedSignUpLink(input.data.kind, read.discovery)) {
     const languages =
       input.data.kind === "email_change" ? undefined : await signInLanguages();
-    return localAuthAction(
+    const result = await localAuthAction(
       () => host.auth.recover({ ...confirm, ...(languages && { languages }) }),
       { device: true },
     );
+    return input.data.kind === "email_change"
+      ? { ...result, signedIn: Boolean(read.access.viewer) }
+      : result;
   }
 
   const email = emailInput.safeParse(link.email);

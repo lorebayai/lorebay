@@ -12,7 +12,7 @@ use super::{
     GoalFindingSource, GoalInPlace, GoalReading,
 };
 use crate::domain::agent_file_stores::file_scopes;
-use crate::domain::agent_names::{agent_name, agent_names_for};
+use crate::domain::agent_names::{agent_name, agent_names_for, qualified_token_name};
 use crate::domain::file_gone::{erased_values_with_by, gone_line};
 use crate::domain::key::{KeyKind, format_key};
 use crate::domain::notification_reads::format_month_day;
@@ -219,6 +219,41 @@ impl Board {
         })
     }
 
+    fn finding_evidence_by(
+        &self,
+        row: &space_goal_finding::Model,
+        names: &Names,
+        source: &GoalFindingSource,
+    ) -> Result<PersonRef, GoalError> {
+        let evidence_by = row
+            .evidence_agent_id
+            .map(|id| {
+                self.agent(id)
+                    .map(|agent| PersonRef::builder().id(id).name(agent.name.clone()).build())
+            })
+            .transpose()?
+            .unwrap_or_else(|| source.by.clone());
+        Ok(
+            if let Some((id, (name, person_id))) = row.evidence_token_id.zip(
+                row.evidence_token_name
+                    .as_deref()
+                    .zip(row.evidence_token_person_id),
+            ) {
+                PersonRef::builder()
+                    .id(id)
+                    .name(qualified_token_name(name, &person(names, person_id)?.name))
+                    .build()
+            } else if let Some(token) = &source.token {
+                PersonRef::builder()
+                    .id(token.id)
+                    .name(qualified_token_name(&token.name, &source.by.name))
+                    .build()
+            } else {
+                evidence_by
+            },
+        )
+    }
+
     /// Every finding whose author the board may name.
     pub(super) fn findings(&self) -> impl Iterator<Item = &space_goal_finding::Model> {
         self.recent.iter().chain(self.setters.values())
@@ -268,7 +303,7 @@ impl Board {
                     setter,
                     self.worded(setter)?,
                     (&author, &checker),
-                    self.evidence_agent_name(setter)?,
+                    self.evidence_name(setter, names)?.as_deref(),
                 )?
             }
             None => match &check.reset {
@@ -288,12 +323,23 @@ impl Board {
         Ok(())
     }
 
-    fn evidence_agent_name(
+    fn evidence_name(
         &self,
         row: &space_goal_finding::Model,
-    ) -> Result<Option<&str>, GoalError> {
+        names: &Names,
+    ) -> Result<Option<String>, GoalError> {
+        if let Some((token, person_id)) = row
+            .evidence_token_name
+            .as_deref()
+            .zip(row.evidence_token_person_id)
+        {
+            return Ok(Some(qualified_token_name(
+                token,
+                &person(names, person_id)?.name,
+            )));
+        }
         row.evidence_agent_id
-            .map(|id| self.agent(id).map(|agent| agent.name.as_str()))
+            .map(|id| self.agent(id).map(|agent| agent.name.clone()))
             .transpose()
     }
 
@@ -307,25 +353,23 @@ impl Board {
             Some(id) => {
                 let agent = self.agent(id)?;
                 GoalFindingSource {
+                    token: None,
                     by: PersonRef::builder().id(id).name(agent.name.clone()).build(),
                     vendor: (!agent.vendor.is_empty()).then(|| agent.vendor.clone()),
                     sponsor: Some(attributed),
                 }
             }
             None => GoalFindingSource {
+                token: row
+                    .token_id
+                    .zip(row.token_name.as_ref())
+                    .map(|(id, name)| PersonRef::builder().id(id).name(name.clone()).build()),
                 by: attributed,
                 vendor: None,
                 sponsor: None,
             },
         };
-        let evidence_by = row
-            .evidence_agent_id
-            .map(|id| {
-                self.agent(id)
-                    .map(|agent| PersonRef::builder().id(id).name(agent.name.clone()).build())
-            })
-            .transpose()?
-            .unwrap_or_else(|| source.by.clone());
+        let evidence_by = self.finding_evidence_by(row, names, &source)?;
         let file = row
             .evidence_file_id
             .and_then(|id| self.evidence_files.get(&id).cloned());
@@ -409,7 +453,7 @@ impl Board {
                 row,
                 worded,
                 (&author, &self.checker(row, names)?),
-                self.evidence_agent_name(row)?,
+                self.evidence_name(row, names)?.as_deref(),
             )?
         })
     }
@@ -432,7 +476,13 @@ impl Board {
     ) -> Result<String, GoalError> {
         Ok(match finding.agent_id {
             Some(id) => self.agent(id)?.name.clone(),
-            None => person(names, finding.person_id)?.name,
+            None => {
+                let person = person(names, finding.person_id)?.name;
+                finding.token_name.as_deref().map_or_else(
+                    || person.clone(),
+                    |token| qualified_token_name(token, &person),
+                )
+            }
         })
     }
 
@@ -444,7 +494,13 @@ impl Board {
     ) -> Result<String, GoalError> {
         Ok(match finding.agent_id {
             Some(id) => self.agent(id)?.label(),
-            None => person(names, finding.person_id)?.name,
+            None => {
+                let person = person(names, finding.person_id)?.name;
+                finding.token_name.as_deref().map_or_else(
+                    || person.clone(),
+                    |token| qualified_token_name(token, &person),
+                )
+            }
         })
     }
 
@@ -553,7 +609,8 @@ pub(super) fn advance(
         counts
             && previous.sets_state
             && previous.verdict == FAILED
-            && (previous.agent_id, previous.person_id) == (row.agent_id, row.person_id)
+            && (previous.agent_id, previous.person_id, previous.token_id)
+                == (row.agent_id, row.person_id, row.token_id)
     });
     row.failures = if counts {
         run.map_or(0, |run| run.failures) + 1

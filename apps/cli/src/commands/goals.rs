@@ -345,7 +345,7 @@ async fn decline_named(
         .await?;
     let person = match &space.session.sign_in.credential {
         Credential::Person(person) if person.person_id.is_some() => person.person_id.clone(),
-        Credential::Person(_) => {
+        Credential::Person(_) | Credential::Token(_) => {
             super::status::run(&space.session.store).await?.body["sign_in"]["person"]["id"]
                 .as_str()
                 .map(str::to_owned)

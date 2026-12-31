@@ -816,6 +816,7 @@ async fn request_page(
     .await?;
     let now = live_database_now(handle.transaction()).await?;
     let mut rows = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(handle.transaction())
         .build()
         .list(PersonRequestListRequest {
@@ -902,6 +903,7 @@ async fn request_list_position(
             return Err(PersonRequestError::InvalidCursor);
         }
         let row = PersonRequestRepository::builder()
+            .token_space(caller.token_space())
             .connection(tx)
             .build()
             .read(space, ItemRef::Id(&position.id.to_string()))
@@ -1853,6 +1855,7 @@ async fn projection_relays(
         .chain(child_decisions)
         .collect::<BTreeSet<_>>();
     let repository = RequestRelayRepository::builder()
+        .token_space(reader.and_then(Caller::token_space))
         .connection(handle.transaction())
         .build();
     let tenant = stored_id(tenant).ok_or(PersonRequestError::NotFound)?;
@@ -1875,12 +1878,12 @@ async fn projection_relays(
     history.extend(repository.voided_for_requests(tenant, &requests).await?);
     let relays: HashMap<_, _> = history.into_iter().map(|relay| (relay.id, relay)).collect();
     let not_me = if let Some(reader) = reader.filter(|reader| !reader.is_agent()) {
+        let token_space = reader.token_space();
         let reader = stored_id(reader.person_id()).ok_or(PersonRequestError::NotFound)?;
         let targets = relay_not_me_targets(rows, children, &relays, reader);
-        super::read_not_me_states(
+        super::read_not_me_states_within(
             handle.transaction(),
-            tenant,
-            reader,
+            (tenant, reader, token_space),
             &targets,
             state.settings(),
         )
@@ -4247,6 +4250,7 @@ async fn request_agent_counts(
         return Ok(HashMap::new());
     }
     Ok(WaitingRequestRepository::builder()
+        .token_space(caller.token_space())
         .now(now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())

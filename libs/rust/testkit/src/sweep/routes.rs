@@ -310,6 +310,8 @@ pub const NAMESPACE_ROUTES: &[(&str, &str)] = &[
     ),
     ("GET", "/v1/namespaces/{namespace}/agents/{agent}/sign-ins"),
     ("GET", "/v1/namespaces/{namespace}/tokens"),
+    ("POST", "/v1/namespaces/{namespace}/tokens"),
+    ("POST", "/v1/namespaces/{namespace}/tokens/{token}/revoke"),
     (
         "DELETE",
         "/v1/namespaces/{namespace}/cli-sign-ins/{cli_sign_in}",
@@ -1161,6 +1163,8 @@ fn namespace_payload(
         request
             .header("content-type", "application/octet-stream")
             .body(Vec::new())
+    } else if *method == Method::POST && template.ends_with("/tokens") {
+        request.json(&json!({"name":"foreign-token"}))
     } else if template.ends_with("/suggestions/{suggestion}/read-back") {
         request.json(&json!({"as":"Restate the suggestion"}))
     } else if template.ends_with("/suggestions/{suggestion}/correct") {

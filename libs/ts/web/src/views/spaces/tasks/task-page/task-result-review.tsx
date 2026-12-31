@@ -337,8 +337,10 @@ function TaskReviewEvidence({
   const hiddenFiles = view.files.filter(({ id }) => hiddenIds.has(id));
   const full = view.result;
   const readKey =
-    unreadResultPart(view)?.key ??
-    resultReadKey(view.spaceId, view.scene.id, view.version);
+    view.layout === "sheet"
+      ? undefined
+      : (unreadResultPart(view)?.key ??
+        resultReadKey(view.spaceId, view.scene.id, view.version));
   if (full && !view.embedded) {
     const review = (
       <ResultReview
@@ -403,7 +405,7 @@ function TaskReviewEvidence({
           <Icon icon={ChevronRight} />
         </button>
       ))}
-      <TextEnd textKey={readKey} />
+      {readKey && <TextEnd textKey={readKey} />}
     </div>
   );
 }
