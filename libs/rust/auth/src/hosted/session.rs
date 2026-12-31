@@ -450,19 +450,8 @@ async fn insert_session(
 ) -> Result<Uuid, DbErr> {
     let id = primary_key();
     let now = DateTime::<Utc>::from(state.clock.now());
-    let fresh_challenge = bind_challenge(
-        transaction,
-        &state.identity.hash_key,
-        account_id,
-        sign_in.fresh_challenge.as_ref(),
-        FreshProof::Hosted {
-            now: now.timestamp(),
-            qualifying_at: sign_in.qualifying.as_ref().map(|(_, at)| at.timestamp()),
-            auth_time: sign_in.auth_time,
-            step_skew: state.settings.clock.step_skew,
-        },
-    )
-    .await?;
+    let fresh_challenge =
+        bind_hosted_challenge(state, transaction, account_id, sign_in, now).await?;
     let proof = sign_in
         .qualifying
         .as_ref()
@@ -510,4 +499,26 @@ async fn insert_session(
         })
         .await?;
     Ok(id)
+}
+
+async fn bind_hosted_challenge(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    account_id: Uuid,
+    sign_in: &HostedSignIn<'_>,
+    now: DateTime<Utc>,
+) -> Result<Option<String>, DbErr> {
+    bind_challenge(
+        transaction,
+        &state.identity.hash_key,
+        account_id,
+        sign_in.fresh_challenge.as_ref(),
+        FreshProof::Hosted {
+            now: now.timestamp(),
+            qualifying_at: sign_in.qualifying.as_ref().map(|(_, at)| at.timestamp()),
+            auth_time: sign_in.auth_time,
+            step_skew: state.settings.clock.step_skew,
+        },
+    )
+    .await
 }

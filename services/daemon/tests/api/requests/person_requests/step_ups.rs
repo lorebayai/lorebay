@@ -478,7 +478,7 @@ async fn step_up_decision_reports_expired_browser_proof() {
 }
 
 #[tokio::test]
-async fn step_up_password_covers_export_on_same_browser() {
+async fn step_up_password_covers_token_creation_on_same_browser() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
     let req = propose_rule_via_mcp(&team, "Release checklist").await;
     let web = create_password_session_ok(&team.server, DEVICE_A).await;
@@ -491,20 +491,23 @@ async fn step_up_password_covers_export_on_same_browser() {
         StatusCode::OK,
     )
     .await;
-    let path = namespace_path("/exports");
-    let export = async |session: &Value| {
+    let path = namespace_path("/tokens");
+    let create_token = async |session: &Value, name: &str| {
         let key = Uuid::now_v7().to_string();
         send_keyed(
             &team.server,
             session,
             (Method::POST, &path, &key),
-            json!({"org":true}),
+            json!({"name":name}),
         )
         .await
     };
-    assert_eq!(export(&web).await.status(), StatusCode::CREATED);
+    assert_eq!(
+        create_token(&web, "release reviewer").await.status(),
+        StatusCode::CREATED,
+    );
     assert_problem(
-        export(&other).await,
+        create_token(&other, "second reviewer").await,
         StatusCode::FORBIDDEN,
         "session.fresh_sign_in_required",
     )
