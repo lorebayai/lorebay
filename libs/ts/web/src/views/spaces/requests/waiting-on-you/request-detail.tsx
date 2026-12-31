@@ -493,29 +493,42 @@ export function RequestDetail({
     !request.ownAgentApproval &&
     isDecisionAllowed("Approved");
   const evidence = useRef<HTMLDivElement>(null);
+  const nextButton = showNextButton ? (
+    <Button
+      variant="primary"
+      size={phone ? "touch" : "md"}
+      leadingIcon={phone ? undefined : ArrowRight}
+      className={phone ? css.nextButtonPhone : css.nextButton}
+      onClick={advance}
+    >
+      {nextLabel}
+    </Button>
+  ) : null;
   const resolved = currentReceipt ? (
-    <OutcomeLine
-      words={currentReceipt.words}
-      detail={currentReceipt.detail}
-      action={currentReceipt.action}
-    />
+    !notice && nextButton ? (
+      <div className={css.answeredStack}>
+        <OutcomeLine
+          words={currentReceipt.words}
+          detail={currentReceipt.detail}
+          action={currentReceipt.action}
+        />
+        {nextButton}
+      </div>
+    ) : (
+      <OutcomeLine
+        words={currentReceipt.words}
+        detail={currentReceipt.detail}
+        action={currentReceipt.action}
+      />
+    )
   ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
-    showNextButton || (held && onUndo) ? (
+    nextButton || (held && onUndo) ? (
       <div
         className={css.phoneAnsweredFoot}
         data-request-held={held ? "" : undefined}
         data-phone-answered-foot=""
       >
-        {showNextButton && (
-          <Button
-            variant="primary"
-            size="touch"
-            className={css.nextButtonPhone}
-            onClick={advance}
-          >
-            {nextLabel}
-          </Button>
-        )}
+        {nextButton}
         {held && onUndo && (
           <Button
             variant="ghost"
@@ -549,17 +562,7 @@ export function RequestDetail({
           {t("web.requests.inlineDecision.undo")}
         </Button>
       </div>
-      {showNextButton && (
-        <Button
-          variant="primary"
-          size="md"
-          leadingIcon={ArrowRight}
-          className={css.nextButton}
-          onClick={advance}
-        >
-          {nextLabel}
-        </Button>
-      )}
+      {nextButton}
     </div>
   ) : outcome ? (
     <div className={css.answeredStack}>
@@ -585,17 +588,7 @@ export function RequestDetail({
           }
         }
       />
-      {showNextButton && (
-        <Button
-          variant="primary"
-          size={phone ? "touch" : "md"}
-          leadingIcon={phone ? undefined : ArrowRight}
-          className={phone ? css.nextButtonPhone : css.nextButton}
-          onClick={advance}
-        >
-          {nextLabel}
-        </Button>
-      )}
+      {nextButton}
     </div>
   ) : undefined;
   if (request.ownAgentApproval && !closed)

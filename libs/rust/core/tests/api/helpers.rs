@@ -926,7 +926,7 @@ impl<'a> Pc<'a> {
     }
     pub async fn rm(&self, by: &Caller, who: (&str, Option<Uuid>), c: RemovalConfirmation) -> SmR {
         let (s, sp) = (self.0, self.1);
-        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, c)).map(|_| ())
+        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, (c, None))).map(|_| ())
     }
 }
 
@@ -1567,6 +1567,7 @@ async fn fixture(database: DatabaseConnection, url: &str) -> Fixture {
             .unwrap();
     let (streams, directory, _service) = blob_streams(&runtime, "local").await;
     let person = Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         person_id: PERSON_ID.to_owned(),

@@ -14,7 +14,7 @@ import {
   widgetKind,
   type WidgetKind,
 } from "../../views/home/home-page/catalog";
-import type { LayoutItem } from "../../views/home/home-page/edit";
+import type { LayoutItem } from "../../views/home/home-page/layout";
 import {
   HomePageView,
   SaveRefused,
@@ -278,8 +278,10 @@ export function HomeClient({
     setHeld({ connect, inboxEmpty });
   const [hadCard, setHadCard] = useState(() => connect?.state.kind === "card");
   if (!hadCard && held.connect?.state.kind === "card") setHadCard(true);
-  // With a space, a tool signed in earlier leaves Home to Get started.
-  const start = mode !== "ready" || hadCard ? held.connect : undefined;
+  const start =
+    mode !== "ready" || hadCard || held.connect?.state.kind === "next"
+      ? held.connect
+      : undefined;
   if (served !== layout) {
     setServed(layout);
     if (layout.revision > saved.revision) setSaved(layout);
@@ -778,6 +780,34 @@ export function HomeClient({
       (lostBanner ?? inboxBanner)
     );
 
+  function connectCard(presentation?: {
+    title: ReactNode;
+    description: ReactNode;
+    phone: boolean;
+  }) {
+    return (
+      start && (
+        <ConnectAi
+          data={start}
+          webBase={webBase}
+          released={frame.released}
+          restrictedTo={frame.restrictedTo}
+          phone={presentation?.phone ?? phone}
+          solo={presentation !== undefined}
+          headingLevel={presentation ? 1 : undefined}
+          title={presentation?.title}
+          description={presentation?.description}
+          route="home"
+          line={held.inboxEmpty}
+          onSteps={setStepsOpen}
+          secondary={
+            hasOpenBanner || (mode === "ready" && reads.queue.length > 0)
+          }
+        />
+      )
+    );
+  }
+
   return (
     <HomePageView
       frame={frame}
@@ -809,22 +839,13 @@ export function HomeClient({
           : undefined
       }
       homeEmpty={homeEmpty}
-      emptyCard={
-        start && (
-          <ConnectAi
-            data={start}
-            webBase={webBase}
-            released={frame.released}
-            restrictedTo={frame.restrictedTo}
-            phone={phone}
-            route="home"
-            line={held.inboxEmpty}
-            onSteps={setStepsOpen}
-            secondary={
-              hasOpenBanner || (mode === "ready" && reads.queue.length > 0)
-            }
-          />
-        )
+      emptyCard={connectCard()}
+      firstSteps={
+        start &&
+        (start.state.kind === "card" || start.state.kind === "next") &&
+        attention !== "changes"
+          ? connectCard
+          : undefined
       }
       personal={{
         state: "ready",

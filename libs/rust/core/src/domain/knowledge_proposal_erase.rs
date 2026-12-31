@@ -1,3 +1,5 @@
+use std::slice::from_ref;
+
 use chrono::{DateTime, FixedOffset};
 use lorebay_storage::{Erasure, ErasureCause, ErasureParts, PurgeClass, Scope, ScopeKind, erase};
 use sea_orm::sea_query::Expr;
@@ -11,7 +13,7 @@ use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::resolved_display_name;
-use super::knowledge_files::scrub_proposal_file_names;
+use super::knowledge_files::{end_replayed_proposal_files, scrub_proposal_file_names};
 use super::knowledge_hash::resolved_proposal_title;
 use super::person_request_apply::{
     lock_batch_tasks, lock_proposal_parent, observed_rows, reload_entry, reload_proposal,
@@ -19,15 +21,16 @@ use super::person_request_apply::{
 use super::request_decide::{HoldAction, settle_held_voids};
 use crate::entity::{
     space_comment as comment, space_knowledge as entry, space_knowledge_proposal as proposal,
-    space_knowledge_proposal_revision as revision, space_person_request as request,
-    space_pin as pin, space_request_hold as hold, space_request_relay as relay,
+    space_knowledge_proposal_revision as revision, space_knowledge_proposal_view as proposal_view,
+    space_person_request as request, space_pin as pin, space_request_hold as hold,
+    space_request_relay as relay,
 };
 use crate::events::KNOWLEDGE_PROPOSAL_ERASED;
 use crate::operation::object_refs;
 use crate::repository::{KnowledgeProposalRepository, NameKind, SearchNameRepository};
 use crate::{
-    Caller, EraseKnowledgeInput, EraseKnowledgePreview, KnowledgeError, KnowledgeInputError,
-    PersonRequestError, TargetKind, Write, WriteOperation,
+    Caller, Entitlements, EraseKnowledgeInput, EraseKnowledgePreview, KnowledgeError,
+    KnowledgeInputError, PersonRequestError, TargetKind, Write, WriteOperation,
 };
 
 pub(super) const PART: &str = "core.knowledge_proposal_erasure";
@@ -68,7 +71,11 @@ impl ProposalTextErasure {
         }
     }
 
-    pub(super) async fn apply(&self, tx: &DatabaseTransaction) -> anyhow::Result<()> {
+    pub(super) async fn apply(
+        &self,
+        tx: &DatabaseTransaction,
+        entitlements: &dyn Entitlements,
+    ) -> anyhow::Result<()> {
         let Some(child) = proposal::Entity::find_by_id(self.proposal)
             .filter(proposal::Column::TenantId.eq(self.tenant))
             .one(tx)
@@ -79,6 +86,10 @@ impl ProposalTextErasure {
         let parent = child.request_id;
         self.take_back_holds(tx).await?;
         scrub_placeholder(tx, self.tenant, child.knowledge_id).await?;
+        if child.status == "pending" {
+            end_replayed_proposal_files(tx, entitlements, from_ref(&child), (self.by, self.at))
+                .await?;
+        }
         scrub_proposal_file_names(tx, &child).await?;
         let mut model = child.into_active_model();
         model.rationale = Set(None);
@@ -102,6 +113,11 @@ impl ProposalTextErasure {
         revision::Entity::delete_many()
             .filter(revision::Column::TenantId.eq(self.tenant))
             .filter(revision::Column::ProposalId.eq(self.proposal))
+            .exec(tx)
+            .await?;
+        proposal_view::Entity::delete_many()
+            .filter(proposal_view::Column::TenantId.eq(self.tenant))
+            .filter(proposal_view::Column::ProposalId.eq(self.proposal))
             .exec(tx)
             .await?;
         self.settle_parent(tx, parent).await
@@ -286,7 +302,8 @@ pub(super) async fn erase_proposal(
         by: super::stored::require_stored_id(caller.person_id())?,
         at: super::stored::stored_time(write.now_millis()?)?,
     };
-    rows.apply(write.transaction()).await?;
+    rows.apply(write.transaction(), write.entitlements())
+        .await?;
     let id = rows.record(write).await?;
     write.record_kind_metadata(
         WriteOperation::EraseKnowledge,

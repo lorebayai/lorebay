@@ -1,11 +1,12 @@
 use lorebay_types::INDEXED_LINE_CEILING;
-
-use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
+use sea_orm_migration::prelude::Table as TableBuilder;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     big_integer, boolean, json_binary, text, text_null, text_uniq, timestamp_with_time_zone,
     timestamp_with_time_zone_null, uuid, uuid_null,
 };
+
+use crate::fresh_sign_in::MAX_CHALLENGE_BYTES;
 
 use super::identifiers::*;
 use super::{index, length};
@@ -29,6 +30,7 @@ impl MigrationTrait for Migration {
         manager.create_table(account_identity()).await?;
         manager.create_table(account_person()).await?;
         manager.create_table(person_sign_in()).await?;
+        create_personal_token_table(manager).await?;
         manager
             .create_index(index(
                 "person_sign_in_tenant_id_idx",
@@ -537,6 +539,8 @@ fn session() -> TableCreateStatement {
         .col(text_null(Session::OutsideSession))
         .col(timestamp_with_time_zone_null(Session::QualifyingSignedInAt))
         .col(text_null(Session::QualifyingMethod))
+        .col(timestamp_with_time_zone_null(Session::ProvedAt))
+        .col(text_null(Session::ProvedMethod))
         .col(text_null(Session::FreshChallenge))
         .col(text_null(Session::FreshChallengeHash))
         .col(text_null(Session::RefreshTokenHash))
@@ -606,6 +610,16 @@ fn add_session_checks(table: &mut TableCreateStatement) {
         .check((
             "session_qualifying_method_check",
             length(Session::QualifyingMethod).between(1, 64),
+        ))
+        .check((
+            "session_proved_method_check",
+            length(Session::ProvedMethod).between(1, 64),
+        ))
+        .check((
+            "session_proved_pair_check",
+            Expr::col(Session::ProvedAt)
+                .is_null()
+                .eq(Expr::col(Session::ProvedMethod).is_null()),
         ))
         .check((
             "session_request_link_check",
@@ -782,4 +796,93 @@ fn add_account_link_checks(table: &mut TableCreateStatement) {
                     .eq("sign_up")
                     .and(Expr::col(AccountLink::SignUpHash).is_not_null())),
         ));
+}
+
+async fn create_personal_token_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(personal_token()).await?;
+    manager
+        .create_index(index(
+            "personal_token_tenant_id_request_id_idx",
+            PersonalToken::Table,
+            [PersonalToken::TenantId, PersonalToken::RequestId],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "personal_token_expires_at_idx",
+            PersonalToken::Table,
+            [PersonalToken::ExpiresAt],
+        ))
+        .await?;
+    Ok(())
+}
+
+fn personal_token() -> TableCreateStatement {
+    use PersonalToken::*;
+    let mut table = TableBuilder::create()
+        .table(PersonalToken::Table)
+        .col(uuid(Id).primary_key())
+        .col(uuid(AccountId))
+        .col(uuid(TenantId))
+        .col(uuid(PersonId))
+        .col(text(Name))
+        .col(uuid_null(SpaceId))
+        .col(text(Can))
+        .col(text_uniq(SecretHash))
+        .col(timestamp_with_time_zone(ExpiresAt))
+        .col(timestamp_with_time_zone(LastUsedAt))
+        .col(timestamp_with_time_zone_null(EndedAt))
+        .col(text_null(EndState))
+        .col(text_null(ReasonCode))
+        .col(text_null(ReasonName))
+        .col(uuid_null(RequestId))
+        .col(timestamp_with_time_zone(CreatedAt))
+        .col(timestamp_with_time_zone(UpdatedAt))
+        .index(
+            Index::create()
+                .name("personal_token_account_id_tenant_id_name_key")
+                .unique()
+                .col(AccountId)
+                .col(TenantId)
+                .col(Name),
+        )
+        .check(("personal_token_name_check", length(Name).between(1, 64)))
+        .check((
+            "personal_token_can_check",
+            Expr::col(Can).is_in(["read", "read-write"]),
+        ))
+        .check((
+            "personal_token_end_state_check",
+            Expr::col(EndState)
+                .is_null()
+                .or(Expr::col(EndState).is_in(["revoked", "stopped"])),
+        ))
+        .check((
+            "personal_token_ended_at_check",
+            Expr::col(EndedAt)
+                .is_null()
+                .eq(Expr::col(EndState).is_null()),
+        ))
+        .to_owned();
+    personal_token_foreign_keys(&mut table);
+    table
+}
+
+fn personal_token_foreign_keys(table: &mut TableCreateStatement) {
+    use PersonalToken::*;
+    table
+        .foreign_key(
+            ForeignKey::create()
+                .name("personal_token_account_id_fkey")
+                .from(PersonalToken::Table, AccountId)
+                .to(Account::Table, Account::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .name("personal_token_person_id_fkey")
+                .from(PersonalToken::Table, PersonId)
+                .to(AccountPerson::Table, AccountPerson::PersonId)
+                .on_delete(ForeignKeyAction::NoAction),
+        );
 }

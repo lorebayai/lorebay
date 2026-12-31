@@ -370,6 +370,7 @@ function AgentSetup({
     ) : (
       empty?.createSpaceHref && (
         <Link
+          className={styles.createSpace}
           href={empty.createSpaceHref}
           onClick={(event) => {
             if (empty.createSpaceHref)
@@ -392,7 +393,8 @@ function AgentSetup({
       </section>
     );
   }
-  if (hasSpaces) {
+  const connect = !viewerOnly && empty?.connect;
+  if (hasSpaces && !connect) {
     return (
       <EmptyState
         reason="seal"
@@ -421,15 +423,15 @@ function AgentSetup({
       </EmptyState>
     );
   }
-  if (empty?.connect && !empty.accountJoin) {
+  if (connect) {
     return (
       <section
         className={styles.setup}
         aria-label={t("web.agents.myAgents.setUpAgent")}
         tabIndex={-1}
       >
-        {empty.connect}
-        {createSpace}
+        {connect}
+        {hasSpaces ? setupCardLine : createSpace}
       </section>
     );
   }
@@ -741,6 +743,13 @@ function WaitingAttentionCard({
   );
 }
 
+function hasAgentOutcomes(widget: Omit<ReturnedAndFailedAgentProps, "size">) {
+  if (widget.state != null && widget.state.kind !== "ready") return true;
+  return widget.records.some(
+    (record) => record.current > 0 || (record.previous ?? 0) > 0,
+  );
+}
+
 export function MyAgentsView({
   frame,
   namespace,
@@ -918,7 +927,9 @@ export function MyAgentsView({
   const myAgentsHref = basedRouteHref(webBase, "my_agents");
   const returnedWidget =
     isReleased("figures", frame.released) &&
-    isReleased("returned_failed", frame.released)
+    isReleased("returned_failed", frame.released) &&
+    returnedAndFailed &&
+    hasAgentOutcomes(returnedAndFailed)
       ? returnedAndFailed
       : undefined;
   const inboxHref = allowedRouteHref(

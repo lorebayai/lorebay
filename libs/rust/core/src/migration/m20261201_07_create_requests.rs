@@ -78,6 +78,7 @@ impl MigrationTrait for Migration {
                 ],
             ))
             .await?;
+        create_knowledge_proposal_views(manager).await?;
         create_request_relay(manager).await?;
         manager.create_table(agent_approval()).await?;
         manager.create_table(assignment()).await?;
@@ -363,6 +364,7 @@ fn assignment() -> TableCreateStatement {
             "person_removed",
             "person_left",
             "handed_off",
+            "reassigned",
         ]))
         .check((
             "space_request_assignment_reason_check",
@@ -381,6 +383,11 @@ fn assignment() -> TableCreateStatement {
             (SpacePersonRequest::TenantId, SpacePersonRequest::Id),
         ))
         .to_owned();
+    assignment_people(&mut table);
+    table
+}
+
+fn assignment_people(table: &mut TableCreateStatement) {
     for (name, col) in [
         (
             "space_request_assignment_tenant_id_from_person_id_fkey",
@@ -403,7 +410,6 @@ fn assignment() -> TableCreateStatement {
             (SpacePerson::TenantId, SpacePerson::Id),
         ));
     }
-    table
 }
 
 fn rotation() -> TableCreateStatement {
@@ -836,6 +842,64 @@ fn knowledge_proposal_revision_checks(table: &mut TableCreateStatement) {
     }
 }
 
+async fn create_knowledge_proposal_views(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(knowledge_proposal_view()).await?;
+    manager
+        .create_index(index(
+            "space_knowledge_proposal_view_tenant_id_person_id_idx",
+            SpaceKnowledgeProposalView::Table,
+            [
+                SpaceKnowledgeProposalView::TenantId,
+                SpaceKnowledgeProposalView::PersonId,
+            ],
+        ))
+        .await?;
+    manager
+        .create_index(
+            Index::create()
+                .name("space_knowledge_proposal_view_tenant_proposal_person_key")
+                .table(SpaceKnowledgeProposalView::Table)
+                .col(SpaceKnowledgeProposalView::TenantId)
+                .col(SpaceKnowledgeProposalView::ProposalId)
+                .col(SpaceKnowledgeProposalView::PersonId)
+                .unique()
+                .to_owned(),
+        )
+        .await
+}
+
+fn knowledge_proposal_view() -> TableCreateStatement {
+    use SpaceKnowledgeProposalView as V;
+    Table::create()
+        .table(V::Table)
+        .col(uuid(V::Id).primary_key())
+        .col(uuid(V::TenantId))
+        .col(uuid(V::ProposalId))
+        .col(uuid(V::PersonId))
+        .col(text(V::ProposalHash))
+        .col(timestamp_with_time_zone(V::CreatedAt))
+        .col(timestamp_with_time_zone(V::UpdatedAt))
+        .check((
+            "space_knowledge_proposal_view_proposal_hash_check",
+            length(V::ProposalHash).between(1, INDEXED_LINE_CEILING),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_view_tenant_id_proposal_id_fkey",
+            V::Table,
+            (V::TenantId, V::ProposalId),
+            SpaceKnowledgeProposal::Table,
+            (SpaceKnowledgeProposal::TenantId, SpaceKnowledgeProposal::Id),
+        ))
+        .foreign_key(&mut composite_fk(
+            "space_knowledge_proposal_view_tenant_id_person_id_fkey",
+            V::Table,
+            (V::TenantId, V::PersonId),
+            SpacePerson::Table,
+            (SpacePerson::TenantId, SpacePerson::Id),
+        ))
+        .to_owned()
+}
+
 fn knowledge_version() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceKnowledgeVersion::Table)
@@ -1140,7 +1204,13 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::DecidedChannel))
         .check((
             "space_person_request_decided_channel_check",
-            Expr::col(SpacePersonRequest::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
+            Expr::col(SpacePersonRequest::DecidedChannel).is_in([
+                "web",
+                "cli",
+                "cli_token",
+                "relay",
+                "step_up",
+            ]),
         ))
         .col(text_null(SpacePersonRequest::ResolutionDecision))
         .check((
@@ -1170,38 +1240,40 @@ fn request_resolution_text(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::ResolutionText))
         .check((
             "space_person_request_resolution_text_check",
-            Cond::any()
-                .add(Expr::col(SpacePersonRequest::ResolutionText).is_null())
-                .add(
-                    Cond::all()
-                        .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision)
-                                .is_in(["decline_request", "decline_goal"]),
-                        )
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision)
-                                .is_in(["not_yet_goal", "answer_goal"]),
-                        )
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision).eq("approve_request"),
-                        )
-                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_null())
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                ),
+            request_resolution_text_check(),
         ));
+}
+
+fn request_resolution_text_check() -> Cond {
+    Cond::any()
+        .add(Expr::col(SpacePersonRequest::ResolutionText).is_null())
+        .add(
+            Cond::all()
+                .add(
+                    Expr::col(SpacePersonRequest::ResolutionDecision)
+                        .is_in(["decline_request", "decline_goal"]),
+                )
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(
+                    Expr::col(SpacePersonRequest::ResolutionDecision)
+                        .is_in(["not_yet_goal", "answer_goal"]),
+                )
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("approve_request"))
+                .add(Expr::col(SpacePersonRequest::DecidedBy).is_null())
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
 }
 
 fn request_hold() -> TableCreateStatement {
@@ -1234,7 +1306,7 @@ fn request_hold() -> TableCreateStatement {
         .col(text_null(SpaceRequestHold::BeatenChannel))
         .check((
             "space_request_hold_beaten_channel_check",
-            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli", "relay"]),
+            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli", "cli_token", "relay"]),
         ))
         .col(timestamp_with_time_zone_null(SpaceRequestHold::BeatenAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::CreatedAt))
@@ -1916,7 +1988,13 @@ fn knowledge_proposal_decision_columns(table: &mut TableCreateStatement) {
         .col(text_null(Proposal::DecidedChannel))
         .check((
             "space_knowledge_proposal_decided_channel_check",
-            Expr::col(Proposal::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
+            Expr::col(Proposal::DecidedChannel).is_in([
+                "web",
+                "cli",
+                "cli_token",
+                "relay",
+                "step_up",
+            ]),
         ))
         .col(text_null(Proposal::DecidedDevice))
         .check((

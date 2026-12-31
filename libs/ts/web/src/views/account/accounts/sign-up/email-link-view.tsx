@@ -421,17 +421,19 @@ export function ConfirmEmailLinkView({
 export type EmailChangeConfirmedViewProps = {
   confirmBoth?: boolean;
   continueHref?: string;
+  /** Chooses "Profile" when signed in, and "Sign in" otherwise. */
+  signedIn?: boolean;
 };
 
 export function EmailChangeConfirmedView({
   confirmBoth,
   continueHref,
+  signedIn,
 }: EmailChangeConfirmedViewProps = {}) {
   const t = useTranslations();
-  const showContinue = Boolean(!confirmBoth && continueHref);
   return (
     <AccountFocused
-      pinPhoneActions={showContinue}
+      align="center"
       title={t(
         confirmBoth
           ? "web.account.emailLink.confirmEmailChangeTitle"
@@ -447,18 +449,24 @@ export function EmailChangeConfirmedView({
           )}
         </FocusedPageLead>
       }
-      actionLayout="stack"
-      primaryAction={
-        !confirmBoth &&
-        continueHref && (
-          <Button
-            size="lg"
-            variant="primary"
-            render={<a href={continueHref} />}
+      footer={
+        continueHref ? (
+          <div
+            className={[styles.lines, styles.confirmedLink]
+              .filter(Boolean)
+              .join(" ")}
           >
-            {t("web.account.emailLink.continue")}
-          </Button>
-        )
+            <p>
+              <AccountLink href={continueHref}>
+                {t(
+                  signedIn
+                    ? "web.account.emailLink.profile"
+                    : "web.account.emailLink.signIn",
+                )}
+              </AccountLink>
+            </p>
+          </div>
+        ) : undefined
       }
     />
   );
@@ -485,6 +493,7 @@ export function ExpiredEmailLinkView({
 }: ExpiredEmailLinkViewProps) {
   const t = useTranslations();
   const lines = [
+    t("web.account.emailLink.expiredLead"),
     newerEmail && t("web.account.emailLink.newerEmail"),
     setupLink && t("web.account.emailLink.setupLinkAgain"),
   ].filter(Boolean) as string[];

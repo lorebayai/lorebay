@@ -27,7 +27,7 @@ use super::id::encode_task_id;
 use super::key::{KeyKind, format_key};
 use super::knowledge::display_name_or_derived;
 use super::proposal_notices::{ProposalSource, ProposalWords, load_proposal_words};
-use super::short_links::{LinkKind, short_link};
+use super::short_links::{LinkKind, request_short_link, short_link};
 use super::space_access::{SpaceAccessError, check_caller_namespace};
 use super::stored::require_stored_id;
 use crate::entity::{
@@ -171,6 +171,14 @@ macro_rules! fetch {
         }
         out
     }};
+    ($c:expr, $e:ident, $ids:expr) => {{
+        let mut out = Vec::new();
+        for ch in unique_ids($ids).chunks(READ_BATCH) {
+            out.extend($e::Entity::find().filter($e::Column::Id.is_in(ch.iter().copied())).all($c).await?);
+        }
+        out
+    }};
+
 }
 
 /// Verifies namespace access once and returns the caller's person ID, namespace info, and
@@ -212,7 +220,11 @@ pub async fn inbox_scope_in(
     if !person_ok || is_tombstoned(tx, Tenant, tenant_id).await? {
         return Err(TenantError::NotFound.into());
     }
-    let (spaces, retained_slugs) = readable_inbox_spaces(tx, tenant_id, person_id).await?;
+    let (mut spaces, mut retained_slugs) = readable_inbox_spaces(tx, tenant_id, person_id).await?;
+    if let Some(id) = caller.token_space() {
+        spaces.retain(|space, _| *space == id);
+        retained_slugs.retain(|_, space| *space == id);
+    }
     Ok(InboxScope {
         person_id,
         retained_slugs,
@@ -261,6 +273,46 @@ pub async fn read_authorized_inbox_record(
         }
         _ => Ok(target.key.clone().map(key_only_fact)),
     }
+}
+
+/// Reads first-record links in batches under the same access and removal rules as Inbox detail.
+pub async fn read_inbox_record_links(
+    c: &impl ConnectionTrait,
+    settings: &crate::LibrarySettings,
+    scope: &InboxScope,
+    refs: &[InboxRecordRef],
+    records: &InboxRecords,
+) -> Result<HashMap<Uuid, String>, DbErr> {
+    let candidates = inbox_link_candidates(c, scope, refs, records).await?;
+    let scopes: Vec<_> = candidates
+        .iter()
+        .flat_map(|(_, _, _, scopes)| scopes)
+        .copied()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mut removed = HashSet::new();
+    for chunk in scopes.chunks(TOMBSTONE_BATCH) {
+        removed.extend(
+            covering_tombstones(c, chunk)
+                .await
+                .map_err(tombstone_read_error)?
+                .into_iter()
+                .map(|t| t.scope),
+        );
+    }
+    Ok(candidates
+        .into_iter()
+        .filter(|(_, _, _, scopes)| scopes.iter().all(|scope| !removed.contains(scope)))
+        .filter_map(|(id, kind, token, _)| {
+            let link = if kind == LinkKind::Request {
+                request_short_link(settings, &token)
+            } else {
+                short_link(settings, kind, &token)
+            };
+            link.map(|link| (id, link))
+        })
+        .collect())
 }
 
 /// Retains only `(tenant_id, person_id)` pairs whose tenant is not deleted and whose person is active in it.
@@ -517,7 +569,7 @@ impl BatchState {
         }
         if matches!(
             c.type_key.as_str(),
-            "tenancy.removed_from_org" | "tenancy.org_deleted"
+            "tenancy.removed_from_org" | "tenancy.org_deleted" | "tokens.stopped"
         ) {
             return true;
         }
@@ -731,6 +783,100 @@ async fn retained_space_slugs(
         slugs.extend(rows);
     }
     Ok(slugs)
+}
+
+type InboxLinkCandidate = (Uuid, LinkKind, String, Vec<Scope>);
+type ScopedLinkRow = (Uuid, Uuid, Uuid, String);
+
+fn inbox_link_ids(refs: &[InboxRecordRef], kind: &str) -> Vec<Uuid> {
+    refs.iter()
+        .filter(|r| r.kind == kind)
+        .map(|r| r.id)
+        .collect()
+}
+
+async fn inbox_link_candidates(
+    c: &impl ConnectionTrait,
+    scope: &InboxScope,
+    refs: &[InboxRecordRef],
+    records: &InboxRecords,
+) -> Result<Vec<InboxLinkCandidate>, DbErr> {
+    let mut candidates = scoped_inbox_links(c, scope, refs).await?;
+    let tasks = inbox_link_ids(refs, "task");
+    for (id, token) in fetch!(c, stask, &tasks, Id, [Id, LinkToken], NameRow) {
+        if records.tasks.contains_key(&id) {
+            candidates.push((id, LinkKind::Task, token, Vec::new()));
+        }
+    }
+    let requests: Vec<_> = refs
+        .iter()
+        .filter(|r| r.kind == "request" && r.key.is_some())
+        .map(|r| r.id)
+        .collect();
+    for (id, tenant, space, token) in fetch!(
+        c,
+        spr,
+        &requests,
+        Id,
+        [Id, TenantId, SpaceId, LinkToken],
+        (Uuid, Uuid, Option<Uuid>, String)
+    ) {
+        if space.is_some_and(|space| visible_space(scope, tenant, space).is_some()) {
+            candidates.push((id, LinkKind::Request, token, Vec::new()));
+        }
+    }
+    let files = inbox_link_ids(refs, "file");
+    for file in fetch!(c, saf, &files) {
+        if visible_space(scope, file.tenant_id, file.space_id).is_some() {
+            candidates.push((
+                file.id,
+                LinkKind::File,
+                file.link_token.clone(),
+                file_scopes(file.tenant_id, &file),
+            ));
+        }
+    }
+    Ok(candidates)
+}
+
+async fn scoped_inbox_links(
+    c: &impl ConnectionTrait,
+    scope: &InboxScope,
+    refs: &[InboxRecordRef],
+) -> Result<Vec<InboxLinkCandidate>, DbErr> {
+    let goals = inbox_link_ids(refs, "goal");
+    let knowledge = inbox_link_ids(refs, "knowledge");
+    let goals = fetch!(
+        c,
+        sgoal,
+        &goals,
+        Id,
+        [Id, TenantId, SpaceId, LinkToken],
+        ScopedLinkRow
+    );
+    let knowledge = fetch!(
+        c,
+        sk,
+        &knowledge,
+        Id,
+        [Id, TenantId, SpaceId, LinkToken],
+        ScopedLinkRow,
+        sk::Column::DeletedAt.is_null()
+    );
+    Ok(goals
+        .into_iter()
+        .map(|row| (LinkKind::Goal, row))
+        .chain(knowledge.into_iter().map(|row| (LinkKind::Knowledge, row)))
+        .filter(|(_, (_, tenant, space, _))| visible_space(scope, *tenant, *space).is_some())
+        .map(|(kind, (id, _, _, token))| {
+            (
+                id,
+                kind,
+                token,
+                vec![Scope::builder().kind(Record).id(id).build()],
+            )
+        })
+        .collect())
 }
 
 async fn read_inbox_goal(

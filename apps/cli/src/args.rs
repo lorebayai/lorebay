@@ -310,6 +310,20 @@ pub(crate) struct FeedList {
 }
 
 #[derive(Clone, Debug, Subcommand)]
+pub(crate) enum InboxCommand {
+    /// List your updates, newest first.
+    List {
+        #[command(flatten)]
+        page: Page,
+    },
+    /// Read one update and the records it names.
+    Show {
+        #[arg(help = "Update code, such as up_7kd2")]
+        update: String,
+    },
+}
+
+#[derive(Clone, Debug, Subcommand)]
 pub(crate) enum GoalCommand {
     /// Accept an ownership offer waiting on you.
     Accept {
@@ -498,6 +512,15 @@ pub(crate) enum GoalCommand {
         to: String,
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
+    },
+    /// Read a goal's outline as text, or one chapter or round in full.
+    Outline {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        round: Option<u64>,
+        #[command(flatten)]
+        options: OutlineOptions,
     },
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
@@ -918,6 +941,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: GoalCommand,
     },
+    /// Read your Inbox in the namespace the CLI acts in.
+    Inbox {
+        #[command(subcommand)]
+        command: InboxCommand,
+    },
     /// Read and change a space's Knowledge.
     Knowledge {
         #[command(subcommand)]
@@ -956,7 +984,7 @@ pub(crate) enum Command {
     /// Print what a short link, an address or a text reference names.
     Open {
         #[arg(
-            help = "Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#T-1"
+            help = "Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#S-4"
         )]
         link: String,
         #[arg(long, help = "Space of a #key reference, as a slug or namespace/space")]
@@ -1009,6 +1037,11 @@ pub(crate) enum Command {
     Task {
         #[command(subcommand)]
         command: TaskCommand,
+    },
+    /// Create, list and revoke your personal tokens.
+    Token {
+        #[command(subcommand)]
+        command: TokenCommand,
     },
     #[command(external_subcommand)]
     Unsupported(Vec<String>),
@@ -1313,6 +1346,11 @@ pub(crate) enum KnowledgeCommand {
     },
     /// List open Knowledge proposals with full review details.
     Proposals(ProposalListOptions),
+    /// Show agents' reads per day of each entry over the reads window.
+    Reads {
+        #[arg(long, help = "Space to inspect")]
+        space: Option<String>,
+    },
     /// Remove an entry directly or open a removal proposal as a Contributor.
     Remove {
         #[arg(long, help = "Space containing the entry")]
@@ -1548,10 +1586,7 @@ pub(crate) enum PersonRequestCommand {
     Approve {
         #[command(flatten)]
         edit: GoalEditOptions,
-        #[arg(
-            long,
-            help = "Approval version printed by request show for a Knowledge proposal"
-        )]
+        #[arg(long, help = "Approval version printed by request show for a proposal")]
         version: Option<String>,
         #[arg(long, conflicts_with = "version", help = "Proposal hash you read")]
         hash: Option<String>,
@@ -2856,6 +2891,24 @@ pub(crate) struct TaskFinishOptions {
     pub body_file: Option<PathBuf>,
     #[command(flatten)]
     pub spend: SpendOptions,
+}
+
+#[derive(Clone, Debug, Subcommand)]
+pub(crate) enum TokenCommand {
+    /// Create a named personal token and show its secret once.
+    Create {
+        name: String,
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(long,default_value="read",value_parser=["read","read-write"])]
+        can: String,
+        #[arg(long,default_value="30d",value_parser=["7d","30d","90d","365d"])]
+        expires: String,
+    },
+    /// List your tokens and CLI sign-ins in this namespace.
+    List(Page),
+    /// Revoke a personal token by ID or name.
+    Revoke { token: String },
 }
 
 #[derive(Clone, Debug, Args, TypedBuilder)]

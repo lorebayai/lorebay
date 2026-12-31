@@ -1254,7 +1254,8 @@ async fn task_suggestion_withdraw_address_and_decline_print_receipts() {
     for words in ["Skip canary", "Check metrics"] {
         let sent = server
             .run(&[
-                "task", "suggest", "T-1", "--space", &space, "--words", words, "--json",
+                "task", "suggest", "T-1", "--space", &space, "--on", "T-1", "--words", words,
+                "--json",
             ])
             .await;
         assert_success(&sent);
@@ -1350,7 +1351,8 @@ async fn task_suggestion_actions_accept_short_link_and_address() {
     for words in ["First link", "Second link", "Third link"] {
         let sent = server
             .run(&[
-                "task", "suggest", "T-1", "--space", &space, "--words", words, "--json",
+                "task", "suggest", "T-1", "--space", &space, "--on", "T-1", "--words", words,
+                "--json",
             ])
             .await;
         assert_success(&sent);
@@ -1361,6 +1363,8 @@ async fn task_suggestion_actions_accept_short_link_and_address() {
         assert!(!link.is_empty());
         short_links.push(link);
     }
+
+    assert_cli_suggestion_open(&server, &space, &short_links[0]).await;
 
     let withdrawn = server.run(&["task", "withdraw", &short_links[0]]).await;
     assert_success(&withdrawn);
@@ -1380,6 +1384,47 @@ async fn task_suggestion_actions_accept_short_link_and_address() {
         .await;
     assert!(arrivals["items"].is_array(), "{arrivals}");
     assert_cli_link_decline_and_address(&server, &agent, &agent_id, &space, &short_links[2]).await;
+}
+
+async fn assert_cli_suggestion_open(server: &Server, space: &str, link: &str) {
+    for reference in [link, "S-1"] {
+        let args = if reference == "S-1" {
+            vec!["open", reference, "--space", &space]
+        } else {
+            vec!["open", reference]
+        };
+        let opened = server.run(&args).await;
+        assert_success(&opened);
+        let text = String::from_utf8_lossy(&opened.stdout);
+        assert!(
+            text.starts_with("S-1") && text.contains("First link") && text.contains("sent"),
+            "{text}"
+        );
+        assert!(
+            text.split_once("First link")
+                .is_some_and(|(_, rest)| rest.contains("Resolve suggestion links")),
+            "{text}"
+        );
+    }
+    let shown = server
+        .run(&["task", "show", "T-1", "--space", space, "--json"])
+        .await;
+    assert_success(&shown);
+    assert_eq!(
+        body(&shown)["suggestions"][0]["receipts"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+    let unknown = server
+        .run(&["open", "S-999", "--space", space, "--json"])
+        .await;
+    super::helpers::assert_json_error(&unknown, 4, "not_found.generic");
+    server.seed_cli_sign_in(SECOND_USERNAME).await;
+    let forbidden = server
+        .run_as(SECOND_USERNAME, &["open", link, "--json"])
+        .await;
+    super::helpers::assert_json_error(&forbidden, 4, "not_found.generic");
 }
 
 async fn assert_cli_link_decline_and_address(
@@ -1432,5 +1477,18 @@ async fn assert_cli_link_decline_and_address(
     assert!(
         addressed_text.contains("S-3") && addressed_text.contains("addressed"),
         "{addressed_text}"
+    );
+    let opened = server.run(&["open", s3_short]).await;
+    assert_success(&opened);
+    let text = String::from_utf8_lossy(&opened.stdout);
+    let receipts = (
+        text.find("sent "),
+        text.find("picked_up "),
+        text.find("addressed "),
+    );
+    assert!(
+        matches!(receipts, (Some(sent), Some(picked), Some(addressed)) if sent < picked && picked < addressed)
+            && text.contains("On T-1@1:"),
+        "{text}"
     );
 }

@@ -38,6 +38,8 @@ pub(crate) struct SessionDeviceRecord {
     #[schema(required = true)]
     system: Option<String>,
     last_signed_in_at: ApiTime,
+    #[schema(required = true)]
+    last_used_at: Option<ApiTime>,
     current: bool,
     #[schema(required = true)]
     #[schema(value_type = Option<String>)]
@@ -220,7 +222,7 @@ async fn delete_named(
         })
         .transpose()
         .map_err(|error| internal_problem(error.as_ref(), "session claim"))?;
-    let (browsers, cli_sign_ins, committed) = end_sessions_keyed(
+    let (browsers, cli_sign_ins, tokens, committed) = end_sessions_keyed(
         state,
         EndSessionInput {
             account_id: caller.account_id,
@@ -244,7 +246,7 @@ async fn delete_named(
         ended: EndedCounts {
             browsers,
             cli_sign_ins,
-            tokens: 0,
+            tokens,
         },
     };
     Ok((no_store_headers(), Json(WriteResult::done(body))).into_response())
@@ -314,6 +316,7 @@ impl SessionDeviceRecord {
             browser: row.browser,
             system: row.system,
             last_signed_in_at: ApiTime(row.last_signed_in_at.to_utc()),
+            last_used_at: session.map(|session| ApiTime(session.last_used_at.to_utc())),
             current: is_current,
             session: session.map(|session| session.id),
             method: session.map(|session| session.method.clone()),

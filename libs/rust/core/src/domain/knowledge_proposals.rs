@@ -40,8 +40,8 @@ use crate::messages;
 use crate::operation::OperationAccess;
 use crate::repository::active_space_holds;
 use crate::repository::{
-    KnowledgeProposalRepository, KnowledgeRepository, KnowledgeVersionRepository, OpenProposalMeta,
-    PersonRequestRepository, PublishedFolderEntryRow,
+    KnowledgeProposalRepository, KnowledgeProposalViewRepository, KnowledgeRepository,
+    KnowledgeVersionRepository, OpenProposalMeta, PersonRequestRepository, PublishedFolderEntryRow,
 };
 use crate::{
     AgentVendorMark, CallTarget, Caller, LibrarySettings, LibraryState, Page, PageOptions,
@@ -383,7 +383,6 @@ pub async fn list_knowledge_proposals(
 struct ClassifiedRow {
     meta: OpenProposalMeta,
     section: KnowledgeProposalSection,
-    can_approve: bool,
     dest_folder_key: String,
     dest_folder_display: Option<String>,
     dest_path_key: String,
@@ -418,6 +417,9 @@ struct HydrateLookups {
     people: HashMap<String, String>,
     agents: HashMap<Uuid, String>,
     marks: HashMap<Uuid, AgentVendorMark>,
+    viewed: HashMap<Uuid, String>,
+    reader_id: Uuid,
+    role: SpaceRole,
     current_rule_chars: u64,
     held: bool,
 }
@@ -558,13 +560,9 @@ fn classify_rows(
                 *hidden_rules_by_folder.entry(dest_folder_key).or_default() += 1;
             }
             RowVisibility::HiddenRule => {}
-            RowVisibility::Visible {
-                section,
-                can_approve,
-            } => visible.push(ClassifiedRow {
+            RowVisibility::Visible { section } => visible.push(ClassifiedRow {
                 meta,
                 section,
-                can_approve,
                 dest_folder_key,
                 dest_folder_display,
                 dest_path_key,
@@ -590,10 +588,38 @@ struct RoleFlags {
 enum RowVisibility {
     HiddenOtherPeople,
     HiddenRule,
-    Visible {
-        section: KnowledgeProposalSection,
-        can_approve: bool,
-    },
+    Visible { section: KnowledgeProposalSection },
+}
+
+/// Whether `role` acting as `reader_id` meets the role and own-party rules for `child`.
+pub(super) fn proposal_allowed(
+    role: SpaceRole,
+    reader_id: Uuid,
+    child: &proposal::Model,
+    entry: &entry::Model,
+    reverses_decision: Option<Uuid>,
+) -> bool {
+    match role {
+        SpaceRole::Owner | SpaceRole::Admin => true,
+        SpaceRole::Contributor => {
+            !super::knowledge_rules::is_rule_change(entry, child)
+                && (reverses_decision.is_some() || child.requested_by != reader_id)
+        }
+        SpaceRole::Viewer => false,
+    }
+}
+
+/// Whether `child` counts toward `reader_id`'s viewed gate and batch viewed counts.
+pub(super) fn proposal_viewable(
+    role: SpaceRole,
+    reader_id: Uuid,
+    child: &proposal::Model,
+    entry: &entry::Model,
+    reverses_decision: Option<Uuid>,
+) -> bool {
+    child.status == "pending"
+        && proposal_allowed(role, reader_id, child, entry, reverses_decision)
+        && !proposal_outdated(child, entry)
 }
 
 pub(super) fn proposal_visible(role: SpaceRole, rule_change: bool) -> bool {
@@ -615,7 +641,6 @@ fn classify_role(role: SpaceRole, flags: RoleFlags) -> RowVisibility {
     match role {
         SpaceRole::Contributor if flags.own_party => RowVisibility::Visible {
             section: KnowledgeProposalSection::OwnParty,
-            can_approve: false,
         },
         _ => RowVisibility::Visible {
             section: if flags.waits_on_reader {
@@ -625,7 +650,6 @@ fn classify_role(role: SpaceRole, flags: RoleFlags) -> RowVisibility {
             } else {
                 KnowledgeProposalSection::OwnParty
             },
-            can_approve: true,
         },
     }
 }
@@ -739,7 +763,6 @@ fn group_by_batch(summary: &ClassifiedSummary) -> Vec<PendingGroup> {
             .push(ClassifiedRow {
                 meta: row.meta.clone(),
                 section: row.section,
-                can_approve: row.can_approve,
                 dest_folder_key: row.dest_folder_key.clone(),
                 dest_folder_display: row.dest_folder_display.clone(),
                 dest_path_key: row.dest_path_key.clone(),
@@ -790,7 +813,6 @@ fn group_by_folder(summary: &ClassifiedSummary) -> Vec<PendingGroup> {
             .push(ClassifiedRow {
                 meta: row.meta.clone(),
                 section: row.section,
-                can_approve: row.can_approve,
                 dest_folder_key: row.dest_folder_key.clone(),
                 dest_folder_display: row.dest_folder_display.clone(),
                 dest_path_key: row.dest_path_key.clone(),
@@ -840,7 +862,7 @@ async fn hydrate_groups(
     }
     let lookups = load_lookups(
         (transaction, state),
-        (caller, space_id, now),
+        (caller, space_id, role, now),
         (&mut groups, held_edits),
     )
     .await?;
@@ -895,14 +917,12 @@ fn collect_lookup_ids(groups: &[PendingGroup]) -> LookupIds {
 
 async fn load_lookups(
     (transaction, state): (&DatabaseTransaction, &LibraryState),
-    (caller, space_id, now): (&Caller, Uuid, DateTime<Utc>),
+    (caller, space_id, role, now): (&Caller, Uuid, SpaceRole, DateTime<Utc>),
     (groups, held_edits): (&mut [PendingGroup], HeldEdits),
 ) -> Result<HydrateLookups, PersonRequestError> {
     let tenant_id = caller.tenant_id.as_str();
+    let tenant_uuid = require_stored_id(tenant_id)?;
     let ids = collect_lookup_ids(groups);
-    let proposal_repo = KnowledgeProposalRepository::builder()
-        .connection(transaction)
-        .build();
     let knowledge_repo = KnowledgeRepository::builder()
         .connection(transaction)
         .build();
@@ -912,13 +932,9 @@ async fn load_lookups(
         .into_iter()
         .map(|model| (model.id, model))
         .collect();
-    let proposals = load_effective_proposals(
-        &proposal_repo,
-        &ids.proposals,
-        caller,
-        (&entries, held_edits),
-    )
-    .await?;
+    let proposals =
+        load_effective_proposals(transaction, &ids.proposals, caller, (&entries, held_edits))
+            .await?;
     let folder_list = effective_folders(groups, (&proposals, &entries), &ids.folders, held_edits);
     let linkable_entries =
         review_entry_links((transaction, state), Some(caller), entries.values()).await?;
@@ -935,11 +951,12 @@ async fn load_lookups(
     let people = people_names(transaction, tenant_id, &ids.people).await?;
     let agents = agent_names_for_caller(transaction, &[space_id], caller).await?;
     let marks = state
-        .agent_vendor_marks(transaction, require_stored_id(tenant_id)?, &ids.agents, now)
+        .agent_vendor_marks(transaction, tenant_uuid, &ids.agents, now)
         .await?;
-    let held = !active_space_holds(transaction, [(require_stored_id(tenant_id)?, space_id)])
+    let held = !active_space_holds(transaction, [(tenant_uuid, space_id)])
         .await?
         .is_empty();
+    let viewed = load_viewed_hashes(transaction, caller, &ids.proposals).await?;
     Ok(HydrateLookups {
         held,
         proposals,
@@ -951,8 +968,30 @@ async fn load_lookups(
         people,
         agents,
         marks,
+        viewed,
+        reader_id: require_stored_id(caller.person_id())?,
+        role,
         current_rule_chars,
     })
+}
+
+async fn load_viewed_hashes(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    proposal_ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, PersonRequestError> {
+    if caller.is_agent() {
+        return Ok(HashMap::new());
+    }
+    Ok(KnowledgeProposalViewRepository::builder()
+        .connection(transaction)
+        .build()
+        .viewed_for(
+            require_stored_id(&caller.tenant_id)?,
+            require_stored_id(caller.person_id())?,
+            proposal_ids,
+        )
+        .await?)
 }
 
 async fn load_comparison_material(
@@ -977,12 +1016,16 @@ async fn load_comparison_material(
 }
 
 async fn load_effective_proposals(
-    repo: &KnowledgeProposalRepository<'_, DatabaseTransaction>,
+    transaction: &DatabaseTransaction,
     ids: &[Uuid],
     caller: &Caller,
     (entries, held_edits): (&HashMap<Uuid, entry::Model>, HeldEdits),
 ) -> Result<HashMap<Uuid, proposal::Model>, PersonRequestError> {
-    let rows = repo.by_ids(ids).await?;
+    let rows = KnowledgeProposalRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(ids)
+        .await?;
     Ok(rows
         .into_iter()
         .map(|mut model| {
@@ -1269,52 +1312,86 @@ fn build_review(
         &row.dest_path_key,
         (&siblings, settings.core.spaces.neighbors_shown),
     );
-    let served = super::step_ups::step_up_served(settings);
-    let effects = proposal_effects(
-        (child, entry),
-        latest_version,
-        resolved.after_body,
-        (
-            lookups.current_rule_chars,
-            !served && !unfit_reversal(row, child, entry),
-            settings.core.texts.rules as u64,
-        ),
-    );
+    let rights = approval_rights(row, lookups, (child, entry), rule_change);
+    let viewed = review_viewed(lookups, &rights, child.id, &hash);
+    let reverses = row.meta.reverses_decision;
     let change_extra = (
         resolved.after_summary,
         resolved.after_body,
         hash.clone(),
         folder,
     );
-    let change = build_change(
-        (child, entry, resolved.dest_path, resolved.after_name),
-        change_extra,
-        (&lookups.versions, settings.core.spaces, &lookups.files),
-    );
-    let rights = approval_rights(row, child, entry, rule_change);
-    let reverses = row.meta.reverses_decision;
     let parts = ReviewParts {
         title: resolved.title,
         rule_change,
         before: proposal_before(child, entry, &lookups.versions),
         placement,
-        effects,
-        change,
-        viewed: matches!(rights, ApprovalRights::Approvable { .. }),
+        effects: review_effects(
+            row,
+            (child, entry),
+            latest_version,
+            resolved.after_body,
+            (lookups, settings),
+        ),
+        change: build_change(
+            (child, entry, resolved.dest_path, resolved.after_name),
+            change_extra,
+            (&lookups.versions, settings.core.spaces, &lookups.files),
+        ),
+        viewed,
         proposed_by: build_proposer(child, lookups, reverses)?,
         decisions: build_decisions(child, &hash, rights, lookups.held, reverses),
     };
     assemble_review(row, child, entry, parts, (settings, lookups))
 }
 
-// Approving a reversal that no longer fits or an outdated proposal is refused.
+fn review_effects(
+    row: &ClassifiedRow,
+    (child, entry): (&proposal::Model, &entry::Model),
+    latest_version: Option<&version::Model>,
+    after_body: &str,
+    (lookups, settings): (&HydrateLookups, &LibrarySettings),
+) -> Vec<String> {
+    let served = super::step_ups::step_up_served(settings);
+    proposal_effects(
+        (child, entry),
+        latest_version,
+        after_body,
+        (
+            lookups.current_rule_chars,
+            !served && !unfit_reversal(row, child, entry),
+            settings.core.texts.rules as u64,
+        ),
+    )
+}
+
+fn review_viewed(
+    lookups: &HydrateLookups,
+    rights: &ApprovalRights,
+    proposal_id: Uuid,
+    hash: &str,
+) -> bool {
+    matches!(rights, ApprovalRights::Approvable { .. })
+        && lookups
+            .viewed
+            .get(&proposal_id)
+            .is_some_and(|stored| stored == hash)
+}
+
 fn approval_rights(
     row: &ClassifiedRow,
-    child: &proposal::Model,
-    entry: &entry::Model,
+    lookups: &HydrateLookups,
+    (child, entry): (&proposal::Model, &entry::Model),
     rule_change: bool,
 ) -> ApprovalRights {
-    if row.can_approve && !unfit_reversal(row, child, entry) && !open_proposal_outdated(&row.meta) {
+    let reverses = row.meta.reverses_decision;
+    let viewable = if row.meta.status == "approved" && reverses.is_none() {
+        // An effectively reopened approval resets its base when the due hold settles.
+        proposal_allowed(lookups.role, lookups.reader_id, child, entry, reverses)
+    } else {
+        proposal_viewable(lookups.role, lookups.reader_id, child, entry, reverses)
+    };
+    if viewable {
         ApprovalRights::Approvable { rule_change }
     } else {
         ApprovalRights::DeclineOnly

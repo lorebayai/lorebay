@@ -18,7 +18,7 @@ pub struct SignInConfig {
     pub browser_idle: Option<DurationText>,
     /// How long a command-line sign-in stays signed in unused, `2s` to `3650d`; `90d` by default.
     pub cli_idle: Option<DurationText>,
-    /// Maximum age of a qualifying sign-in for a write that asks for one, `0s` to `3650d`; `0s`, the default, disables the time window.
+    /// Maximum age of a browser's proof for a sensitive action, `0s` to `3650d`; `1h` by default, `0s` for a proof per action.
     pub fresh_for: Option<DurationText>,
     /// The fewest characters a password takes, 8 to 64; 12 by default.
     pub password_min_length: Option<i64>,

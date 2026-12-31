@@ -580,22 +580,62 @@ export const ResendChallengeChecking: Story = {
 };
 
 export const BothAddressesConfirmed: Story = {
-  name: "Email change confirmed",
-  render: () => <EmailChangeConfirmedView confirmBoth />,
+  name: "Email change confirmed · Profile",
+  render: () => (
+    <EmailChangeConfirmedView
+      confirmBoth
+      continueHref={routePath("settings_profile")}
+      signedIn
+    />
+  ),
 };
 
 export const EmailChangeConfirmed: Story = {
-  name: "Email change confirmed · Continue",
+  name: "Email change confirmed · Saved",
   render: () => (
-    <EmailChangeConfirmedView continueHref={routePath("settings_profile")} />
+    <EmailChangeConfirmedView
+      continueHref={routePath("settings_profile")}
+      signedIn
+    />
   ),
 };
 
 export const EmailChangeConfirmedPhone: Story = {
-  name: "Email change confirmed · Continue on a phone",
+  name: "Email change confirmed · Saved on a phone",
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => (
-    <EmailChangeConfirmedView continueHref={routePath("settings_profile")} />
+    <EmailChangeConfirmedView
+      continueHref={routePath("settings_profile")}
+      signedIn
+    />
+  ),
+};
+
+export const EmailChangeConfirmedSignedOut: Story = {
+  name: "Email change confirmed · Sign in",
+  render: () => (
+    <EmailChangeConfirmedView
+      continueHref={
+        routePath("sign_in") +
+        "?next=" +
+        encodeURIComponent(routePath("settings_profile"))
+      }
+    />
+  ),
+};
+
+export const ExpiredEmailChange: Story = {
+  name: "Expired email-change link",
+  render: () => (
+    <ExpiredEmailLinkView continueHref={routePath("settings_profile")} />
+  ),
+};
+
+export const ExpiredEmailChangePhone: Story = {
+  name: "Expired email-change link on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <ExpiredEmailLinkView continueHref={routePath("settings_profile")} />
   ),
 };
 
@@ -664,6 +704,9 @@ export const FirstSpaceForANewAccount: Story = {
       "href",
       routePath("home") + "?namespace=mira-lane",
     );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Open End this space" }),
+    );
     const archive = await canvas.findByRole("button", { name: "Archive…" });
     await expect(archive).toBeEnabled();
     await userEvent.click(archive);
@@ -679,12 +722,19 @@ export const FirstSpaceForANewAccount: Story = {
     await userEvent.click(
       within(confirmation).getByRole("button", { name: "Keep the space" }),
     );
-    const guidanceHref =
-      routePath("knowledge", { namespace, space }) + "?view=rules";
-    const guidance = (
-      await canvas.findAllByRole("link", { name: "Knowledge" })
-    ).find((candidate) => candidate.getAttribute("href") === guidanceHref);
-    await expect(guidance).toBeVisible();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Settings" }),
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Open Advanced" }),
+    );
+    const settingsMain = within(canvas.getByRole("main"));
+    await expect(
+      await settingsMain.findByRole("link", { name: "Knowledge" }),
+    ).toHaveAttribute(
+      "href",
+      routePath("knowledge", { namespace, space }) + "?view=rules",
+    );
   },
 };
 

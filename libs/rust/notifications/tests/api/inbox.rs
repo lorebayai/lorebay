@@ -11,8 +11,9 @@ use futures_util::{FutureExt, StreamExt};
 use lorebay_auth::display_revisions_in;
 use lorebay_core::{
     Applied, Caller, Event, KnowledgeTarget, LiveBus, LiveMessage, LogHandler, NewKnowledgeEntry,
-    OrgRole, RecordRef, Scope, TenantKind, VersionedKnowledgeTarget, create_knowledge_entry,
-    delete_knowledge_entry,
+    OrgRole, PersonRequestContent, PersonRequestSource, RecordRef, Scope, TenantKind,
+    VersionedKnowledgeTarget, create_knowledge_entry, delete_knowledge_entry, people_in_tenant,
+    submit_person_request,
 };
 use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
@@ -306,7 +307,8 @@ async fn seed_inbox_list_cases(
         anyhow::bail!("expected direct knowledge entry");
     };
     let entry = written.entry;
-    let (producer, events, acct) = inbox_seed_events(harness, visible, hidden, &entry)?;
+    let (producer, mut events, acct) = inbox_seed_events(harness, visible, hidden, &entry)?;
+    events.push(held_answer_event(harness, hidden).await?);
     project(db, &producer, &events).await?;
     Ok((visible, alice_caller, entry, producer, acct))
 }
@@ -320,6 +322,61 @@ fn alice_admin_caller(harness: &InboxHarness) -> Caller {
         .tenant_kind(TenantKind::Org)
         .org_role(Some(OrgRole::Admin))
         .build()
+}
+
+async fn held_answer_event(harness: &InboxHarness, hidden: Uuid) -> Result<Event> {
+    let bob = people_in_tenant(
+        harness.auth.database.connection(),
+        &harness.tenant.to_string(),
+    )
+    .await?
+    .into_iter()
+    .find(|p| p.username == "bob")
+    .context("Bob")?;
+    let caller = Caller::builder()
+        .tenant_id(harness.tenant.to_string())
+        .person_id(bob.id)
+        .agent(None)
+        .agent_sign_in_id(None)
+        .tenant_kind(TenantKind::Org)
+        .org_role(Some(OrgRole::Member))
+        .build();
+    let request = harness
+        .auth
+        .library
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                &caller,
+                PersonRequestSource::Space(&hidden.to_string()),
+                PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "handoff.md".into(),
+                        None,
+                        "Handoff guide".into(),
+                        "Pending handoff".into(),
+                    )?,
+                    rationale: None,
+                },
+            )
+            .await
+        })
+        .await?;
+    let (mut event, _) = fan_out(1)?;
+    event.tenant_id = Some(harness.tenant);
+    event.recipients = vec![harness.person];
+    event.kind = "request.answer_not_sent".into();
+    event.refs.space_id = Some(hidden);
+    event.refs.record = Some(
+        RecordRef::builder()
+            .kind("request")
+            .id(request.person_request.details.id.parse::<Uuid>()?)
+            .key(request.person_request.details.key.clone())
+            .build(),
+    );
+    event.metadata =
+        serde_json::from_value(json!({"reason": "removed", "holder_account_id": harness.account}))?;
+    Ok(event)
 }
 
 fn inbox_seed_events(
@@ -380,12 +437,12 @@ async fn assert_inbox_paging(
     producer: &Arc<NotificationConsumer>,
     acct: Event,
 ) -> Result<Value> {
-    // List returns 3 visible items (knowledge, removed, account), omitting hidden space.
+    // Removal and held-answer notices remain visible after space access is lost.
     let (status, page) = harness
         .get_uri("/namespaces/team/inbox?limit=2", "password:alice")
         .await?;
     assert_eq!(status, StatusCode::OK, "list failed: {page}");
-    assert_eq!(page["total"], 3);
+    assert_eq!(page["total"], 4);
     assert_eq!(page["namespace"]["slug"], "team");
     assert_eq!(page["items"].as_array().map(Vec::len), Some(2));
     let cursor = page["next_cursor"].as_str().context("next_cursor")?;
@@ -415,7 +472,7 @@ async fn assert_inbox_paging(
         )
         .await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(page2["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page2["items"].as_array().map(Vec::len), Some(2));
     assert_eq!(page2["next_cursor"], Value::Null);
 
     // Live knowledge record -> shows title/state and leaves update unread; delete -> tombstone.
@@ -447,6 +504,13 @@ async fn assert_inbox_show_and_errors(
         )
         .await?;
     assert_eq!(status, StatusCode::OK);
+    let listed = items
+        .iter()
+        .find(|item| item["id"] == k_code)
+        .context("listed knowledge")?;
+    assert!(listed["short_link"].is_string());
+    assert_eq!(listed["short_link"], shown["short_link"]);
+    assert_eq!(shown["short_link"], shown["records"][0]["short_link"]);
     assert_eq!(shown["not_me"], Value::Null);
     assert_eq!(shown["not_me_command"], Value::Null);
     let space_slug = shown["space"]["slug"].as_str().context("space slug")?;
@@ -521,12 +585,53 @@ async fn assert_removed_and_error_cases(
     assert_eq!(status, StatusCode::OK);
     assert_eq!(lost["records"], json!([{"key": "T-91"}]));
 
+    assert_removed_and_held_links(harness, k_code, &tombstone, items).await?;
+
     // Showing left counts untouched.
     let (status, counts) = harness.get("team", "password:alice").await?;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(counts["unread"], 4);
+    assert_eq!(counts["unread"], 5);
 
     assert_inbox_error_uris(harness).await
+}
+
+async fn assert_removed_and_held_links(
+    harness: &InboxHarness,
+    k_code: &str,
+    tombstone: &Value,
+    items: &[Value],
+) -> Result<()> {
+    let (status, page) = harness
+        .get_uri("/namespaces/team/inbox", "password:alice")
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    let live_items = page["items"].as_array().context("items")?;
+    assert_eq!(
+        live_items
+            .iter()
+            .find(|item| item["id"] == k_code)
+            .context("removed knowledge")?["short_link"],
+        Value::Null
+    );
+    assert_eq!(tombstone["short_link"], Value::Null);
+    let held = items
+        .iter()
+        .find(|item| item["kind"] == "answer")
+        .context("held answer")?;
+    assert_eq!(held["short_link"], Value::Null);
+    let code = held["id"].as_str().context("held answer code")?;
+    let (status, shown) = harness
+        .get_uri(&format!("/namespaces/team/inbox/{code}"), "password:alice")
+        .await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(shown["short_link"], Value::Null);
+    assert_eq!(
+        shown["records"].as_array().context("held records")?.len(),
+        1
+    );
+    assert!(shown["records"][0].get("short_link").is_none());
+
+    Ok(())
 }
 
 async fn assert_inbox_error_uris(harness: &InboxHarness) -> Result<()> {

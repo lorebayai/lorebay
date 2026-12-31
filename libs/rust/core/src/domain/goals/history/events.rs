@@ -43,7 +43,7 @@ pub(in crate::domain::goals) struct Records {
     pub(in crate::domain::goals) updates: Vec<space_goal_update::Model>,
     spend: Vec<space_goal_spend_report::Model>,
     pub(in crate::domain::goals) rounds: Vec<space_goal_round::Model>,
-    checks: HashMap<Uuid, i64>,
+    pub(in crate::domain::goals) checks: HashMap<Uuid, i64>,
     standing: Option<StandingClock>,
     requests: Vec<space_person_request::Model>,
     task_failures: Vec<DateTime<FixedOffset>>,

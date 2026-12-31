@@ -1,12 +1,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { ListChecks, Pin } from "lucide-react";
+import { Pin } from "lucide-react";
 import { useState } from "react";
 import { fn } from "storybook/test";
 import { WidgetFrame } from "../../../patterns/widget-frame";
-import {
-  WidgetGrid,
-  type WidgetGridValue,
-} from "../../../patterns/widget-grid";
+import { CardGrid, CardGridItem } from "../../../patterns/widget-grid";
 import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import { GetStartedCopyExample } from "./get-started-copy.example";
@@ -94,7 +91,7 @@ export const Hidden: Story = {
       <GetStarted {...args} step="complete" />
       <GetStarted {...args} viewer />
       <p className={styles.hidden}>
-        Once both required steps are done, Get started leaves Home. A Viewer
+        Once both required steps are done, First steps leaves Home. A Viewer
         never sees it.
       </p>
     </div>
@@ -134,46 +131,29 @@ export const FailedThenRetry: Story = { args: { size: "S" }, render: Retry };
 export const GalleryPreview: Story = { args: storyGetStartedGallery };
 
 function HomeBoard(args: GetStartedProps) {
-  const [value, setValue] = useState<WidgetGridValue>({
-    items: [
-      { key: "setup", id: "get-started", size: "S" },
-      { key: "pinned", id: "pinned", size: "M" },
-    ],
-  });
   const visibility = useGetStartedVisibility({
     eligible: !isGetStartedHidden(args),
   });
+  const showSetup = !isGetStartedHidden({
+    ...args,
+    hidden: visibility.hidden,
+  });
   return (
-    <WidgetGrid
-      title="Home"
-      value={value}
-      onChange={setValue}
-      feedback={visibility.boardFeedback}
-      widgets={{
-        "get-started": {
-          title: "Get started",
-          icon: ListChecks,
-          scopeable: false,
-          isHidden: () =>
-            isGetStartedHidden({ ...args, hidden: visibility.hidden }),
-          render: (_item, { frameProps, editing }) => (
-            <GetStartedCopyExample
-              {...args}
-              {...frameProps}
-              editing={editing}
-              visibility={visibility}
-            />
-          ),
-        },
-        pinned: {
-          title: "Pinned",
-          icon: Pin,
-          render: (_item, { frameProps }) => (
-            <WidgetFrame {...frameProps}>Refund policy</WidgetFrame>
-          ),
-        },
-      }}
-    />
+    <>
+      <CardGrid count={showSetup ? 2 : 1}>
+        {showSetup && (
+          <CardGridItem>
+            <GetStartedCopyExample {...args} size="S" visibility={visibility} />
+          </CardGridItem>
+        )}
+        <CardGridItem>
+          <WidgetFrame title="Pinned" icon={Pin} size="M">
+            Refund policy
+          </WidgetFrame>
+        </CardGridItem>
+      </CardGrid>
+      {visibility.feedback}
+    </>
   );
 }
 

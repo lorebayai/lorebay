@@ -376,12 +376,6 @@ test("core/spaces/goals: Confirm a goal on claimed passes through the step-up pa
     await session.page
       .getByRole("button", { name: "Confirm", exact: true })
       .click();
-    await session.page
-      .getByLabel("Password", { exact: true })
-      .fill(ctx.person.password);
-    await session.page
-      .getByRole("button", { name: "Confirm", exact: true })
-      .click();
     await expect(
       session.page.getByText("Goal confirmed achieved"),
     ).toBeVisible();
@@ -425,7 +419,7 @@ test("core/spaces/goals: Approve a check-rewording goal change from Inbox hand-o
       ...inSpace,
     ),
   );
-  toolRecord(
+  const proposed = toolRecord<Goal>(
     await toolWrite(agent, "propose_goal_change", {
       goal_id: goal.id,
       version: 1,
@@ -451,6 +445,9 @@ test("core/spaces/goals: Approve a check-rewording goal change from Inbox hand-o
   await expect(
     pane.getByRole("button", { name: "Decline", exact: true }),
   ).toBeVisible();
+  const request = proposed.waiting[0]?.request;
+  if (!request) throw new Error("Expected a goal change request");
+  await session.cli.run("request", "show", request.key, ...inSpace);
   const waiting = await session.cli.spawnWithBrowser(
     "goal",
     "approve",
@@ -463,14 +460,13 @@ test("core/spaces/goals: Approve a check-rewording goal change from Inbox hand-o
       session.page.getByText(/Name the verification check explicitly/),
     ).toBeVisible();
     await session.page.getByRole("button", { name: "Approve" }).click();
-    await session.page
-      .getByLabel("Password", { exact: true })
-      .fill(ctx.person.password);
-    await session.page.getByRole("button", { name: "Approve" }).click();
     await expect(session.page.getByText("Goal change approved")).toBeVisible();
     const decided = await waiting.wait();
     expect(decided.exitCode).toBe(0);
-    expect(decided.stdout).toMatch(/approved by .+ on the step-up page/);
+    expect(decided.stdout).toContain(
+      `approved · change of ${goal.key} at version 1 by `,
+    );
+    expect(decided.stdout).toContain(" on the step-up page");
     expect((await show(goal.key)).state).toBe("active");
   } finally {
     waiting.kill();

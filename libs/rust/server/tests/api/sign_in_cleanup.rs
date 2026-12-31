@@ -648,6 +648,7 @@ fn team_caller(
     org_role: lorebay_core::OrgRole,
 ) -> lorebay_core::Caller {
     lorebay_core::Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         person_id: person_id.to_owned(),

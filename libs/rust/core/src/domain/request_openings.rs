@@ -1,8 +1,17 @@
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::slice::from_ref;
+
 use lorebay_types::Surface;
-use sea_orm::{IntoActiveModel, Set};
+use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use uuid::Uuid;
 
-use super::person_request_list::PersonRequestListItem;
+use super::knowledge_diff::find_content_version;
+use super::knowledge_hash::proposal_hash;
+use super::knowledge_held_edit as held_edit;
+use super::knowledge_proposals::proposal_viewable;
+use super::person_request_list::{
+    PersonRequestListItem, computed_requests, project_picks, reopen_voided_proposals,
+};
 use super::request_decide::{ReaderWrite, event_parts, lock_for_reader, open_request_spaces};
 use super::space_state::open_spaces_for;
 use super::stored::{require_stored_id, stored_id, stored_time};
@@ -10,8 +19,12 @@ use super::{
     PersonRequest, PersonRequestError, PersonRequestStatus, SpaceAccessError, TaskAccessError,
     TaskError, TaskRead, TaskState, TenantError,
 };
-use crate::repository::{PersonRequestRepository, TaskRepository};
-use crate::{ActorChannel, Caller, LibraryState, SpaceEntry, Write, WriteOperation};
+use crate::entity::{space_knowledge as entry, space_knowledge_proposal as proposal};
+use crate::repository::{
+    KnowledgeProposalRepository, KnowledgeProposalViewRepository, KnowledgeVersionRepository,
+    PersonRequestRepository, TaskRepository,
+};
+use crate::{ActorChannel, Caller, LibraryState, SpaceEntry, SpaceRole, Write, WriteOperation};
 
 /// The web's opened signal: a read may carry `opening` only where this is released.
 pub const OPENED_SIGNAL_SURFACE: Surface = Surface("opened_signal");
@@ -37,6 +50,165 @@ pub async fn record_request_opening_if_needed(
         Err(PersonRequestError::Access(error)) if ends_quietly(&error) => Ok(()),
         result => result,
     }
+}
+
+/// Records views for each viewable proposal in an open Knowledge request read by a person.
+pub async fn record_proposal_views_if_needed(
+    state: &LibraryState,
+    caller: &Caller,
+    request: &mut PersonRequest,
+) -> Result<(), PersonRequestError> {
+    if caller.is_agent()
+        || request.details.kind != "proposal"
+        || request.details.status != PersonRequestStatus::Pending
+        || request.details.proposals.is_empty()
+    {
+        return Ok(());
+    }
+    let candidates: HashMap<Uuid, String> = request
+        .details
+        .proposals
+        .iter()
+        .filter(|proposal| {
+            proposal.viewed != Some(true)
+                && proposal
+                    .decisions
+                    .iter()
+                    .any(|decision| decision.operation == "approve_knowledge")
+        })
+        .filter_map(|proposal| {
+            Uuid::parse_str(&proposal.id)
+                .ok()
+                .map(|id| (id, proposal.hash.clone()))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Ok(());
+    }
+    let id = request.details.id.as_str();
+    let upserted = match state
+        .run_retrying_write(async move |write| {
+            record_proposal_views(write, caller, id, &candidates).await
+        })
+        .await
+    {
+        Err(PersonRequestError::NotFound) => return Ok(()),
+        Err(PersonRequestError::Access(error)) if ends_quietly(&error) => return Ok(()),
+        result => result?,
+    };
+    for proposal in &mut request.details.proposals {
+        if Uuid::parse_str(&proposal.id).is_ok_and(|id| upserted.contains(&id)) {
+            proposal.viewed = Some(true);
+        }
+    }
+    Ok(())
+}
+
+async fn record_proposal_views(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    request: &str,
+    candidates: &HashMap<Uuid, String>,
+) -> Result<HashSet<Uuid>, PersonRequestError> {
+    write.begin_side_write(caller, WriteOperation::ViewKnowledge)?;
+    let discovered = PersonRequestRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .read_in_tenant(&caller.tenant_id, request)
+        .await?
+        .ok_or(PersonRequestError::NotFound)?;
+    let (row, role) =
+        lock_for_reader(write, caller, (&discovered, request), ReaderWrite::Opening).await?;
+    let entry = role.map_or(SpaceEntry::Other, SpaceEntry::Target);
+    open_request_spaces(write, &row, entry, None).await?;
+    let Some(role) = role else {
+        write.finish_without_record();
+        return Ok(HashSet::new());
+    };
+    let now = stored_time(write.now_millis()?)?;
+    let (holds, picks) = project_picks(
+        write.transaction(),
+        &[row.id],
+        now.with_timezone(&chrono::Utc),
+    )
+    .await?;
+    let Some(row) = computed_requests(write.transaction(), from_ref(&row), &holds, &picks)
+        .await?
+        .pop()
+        .filter(|row| row.status == "pending" && row.kind == "knowledge")
+    else {
+        write.finish_without_record();
+        return Ok(HashSet::new());
+    };
+    let person_id = require_stored_id(caller.person_id())?;
+    let mut children = KnowledgeProposalRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .children(&[row.id])
+        .await?;
+    reopen_voided_proposals(&mut children, &holds, &picks)?;
+    let views = matching_proposal_views(
+        write.transaction(),
+        caller,
+        (role, person_id, row.reverses_decision),
+        candidates,
+        &children,
+    )
+    .await?;
+    if !views.is_empty() {
+        KnowledgeProposalViewRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .upsert((row.tenant_id, person_id), &views, now)
+            .await?;
+    }
+    write.finish_without_record();
+    Ok(views.into_iter().map(|(id, _)| id).collect())
+}
+
+async fn matching_proposal_views<'a>(
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    (role, person_id, reverses_decision): (SpaceRole, Uuid, Option<Uuid>),
+    candidates: &'a HashMap<Uuid, String>,
+    children: &[(proposal::Model, Option<entry::Model>)],
+) -> Result<Vec<(Uuid, &'a str)>, PersonRequestError> {
+    let mut eligible = Vec::new();
+    let mut pairs = BTreeSet::new();
+    for (child, entry) in children {
+        let Some(entry) = entry.as_ref() else {
+            continue;
+        };
+        let Some(hash) = candidates.get(&child.id) else {
+            continue;
+        };
+        let seen = held_edit::seen(child, Some(caller), Some(entry));
+        if !proposal_viewable(role, person_id, &seen, entry, reverses_decision) {
+            continue;
+        }
+        if let Some(version) = seen.base_version {
+            pairs.insert((seen.knowledge_id, version));
+        }
+        eligible.push((seen, entry, hash.as_str()));
+    }
+    let versions = if pairs.is_empty() {
+        Vec::new()
+    } else {
+        KnowledgeVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .by_pairs(&pairs.into_iter().collect::<Vec<_>>())
+            .await?
+    };
+    let mut views = Vec::new();
+    for (seen, entry, hash) in eligible {
+        let base_version = find_content_version(&versions, seen.knowledge_id, seen.base_version);
+        if proposal_hash(&seen, entry, base_version)? != hash {
+            continue;
+        }
+        views.push((seen.id, hash));
+    }
+    Ok(views)
 }
 
 /// Records that a failed task's sponsor opened it. Only the first opening is stored.
@@ -97,7 +269,7 @@ fn counts_as_opening(caller: &Caller, opening: Option<Uuid>) -> bool {
         && match caller.channel {
             Some(ActorChannel::Cli) => true,
             Some(ActorChannel::Web) => opening.is_some(),
-            Some(ActorChannel::Mcp | ActorChannel::WebApi) | None => false,
+            Some(ActorChannel::Mcp | ActorChannel::WebApi) | None => caller.token.is_some(),
         }
 }
 

@@ -20,7 +20,12 @@ import {
   blockingAgentTask,
   failedAgentTask,
 } from "../../../sample/agent-status";
-import { agentServer, joinTools } from "../../../sample/people";
+import {
+  agentServer,
+  firstSpace,
+  joinTargets,
+  joinTools,
+} from "../../../sample/people";
 import { ConnectAiCard } from "../connect-ai/connect-ai";
 import { routePath } from "../../../routes";
 
@@ -298,10 +303,6 @@ export const MyAgentsWithNoAgentsYetPhone: Story = {
   ...story("no-agents", true),
   name: "No agents yet on a phone",
 };
-export const NoAgentsJoinCard: Story = {
-  ...story("no-agents"),
-  name: "No agents yet, join card",
-};
 export const FirstAgentJoined: Story = {
   ...story("first-agent"),
   name: "First agent joined",
@@ -322,15 +323,34 @@ export const MyAgentsInAnEmptyAccountPhone: Story = {
   ...story("empty-account", true),
   name: "Empty account on a phone",
 };
-const connectCard = (phone: boolean) => (
+const connectCard = (phone: boolean, prompt = firstSpace.prompt) => (
   <ConnectAiCard
+    solo
     organization={world.org.name}
     tools={joinTools(agentServer)}
     phone={phone}
     address={`${agentServer}${routePath("my_agents")}?namespace=${world.org.slug}`}
+    prompt={prompt}
     onChoose={() => undefined}
   />
 );
+export const NoAgentsJoinCard: Story = {
+  ...story("no-agents"),
+  name: "No agents yet, join card",
+  args: {
+    mode: "no-agents",
+    connect: connectCard(
+      false,
+      joinTargets().find(({ id }) => id === "crew")?.prompt,
+    ),
+    setupCardLine: <SlotPlaceholder name="setupCardLine" />,
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(canvas.getByText("‹setupCardLine›")).toBeVisible();
+    await expect(canvas.queryByText("or create a space yourself")).toBeNull();
+  },
+};
 export const ConnectYourAi: Story = {
   ...story("empty-account"),
   args: { mode: "empty-account", connect: connectCard(false) },
@@ -453,6 +473,9 @@ export const WidgetBandEmpty: Story = {
   ...story("no-agents"),
   name: "Widget band with nothing reported",
   args: { mode: "no-agents", widgets: emptyMyAgentsWidgets },
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByText("Returned and failed")).toBeNull();
+  },
 };
 export const WidgetBandEmptyPhone: Story = {
   ...story("no-agents", true),

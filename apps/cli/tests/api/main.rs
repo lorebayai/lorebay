@@ -20,6 +20,11 @@ mod device;
 mod exports;
 mod feed;
 mod goals;
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenario requires the server's records and CLI output fields."
+)]
+mod inbox;
 mod login;
 mod namespaces;
 mod network;
@@ -58,3 +63,9 @@ mod person_requests;
 mod pins;
 mod revisions;
 mod search;
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "The scenarios require the daemon's token responses and CLI output."
+)]
+mod tokens;

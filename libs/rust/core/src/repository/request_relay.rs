@@ -9,7 +9,7 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use super::member::reader_active_spaces;
+use super::member::reader_spaces_within;
 use crate::domain::stored::stored_time;
 use crate::entity::space_request_relay::{ActiveModel, Column, Entity, Model};
 use crate::entity::{space_person_request as request, space_task_verdict};
@@ -17,6 +17,8 @@ use crate::entity::{space_person_request as request, space_task_verdict};
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct RequestRelayRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -169,7 +171,10 @@ impl<C: ConnectionTrait> RequestRelayRepository<'_, C> {
         let visible = request::Entity::find()
             .select_only()
             .column(request::Column::Id)
-            .filter(request::Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+            .filter(
+                request::Column::SpaceId
+                    .in_subquery(reader_spaces_within(reader, self.token_space)),
+            )
             .into_query();
         let mut rows = Vec::new();
         for chunk in targets.chunks(super::RESULT_BATCH) {

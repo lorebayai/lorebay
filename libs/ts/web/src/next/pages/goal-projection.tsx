@@ -25,7 +25,7 @@ import type { UpdatesTabProps } from "../../views/spaces/goals/goal-page/updates
 import type { WorkTabProps } from "../../views/spaces/goals/goal-page/work-tab";
 import { TermWords } from "../../views/spaces/requests/waiting-on-you/review-evidence";
 
-const plain = (value: GoalText) =>
+export const plain = (value: GoalText) =>
   value.parts.map((p) => ("quoted" in p ? p.quoted : p.inferred)).join(" ");
 const isFull = (item: GoalRead["waiting"][number]): item is GoalReadWaiting =>
   "request" in item;
@@ -514,6 +514,34 @@ export function projectGoalWork(
   };
 }
 
+export function projectGoalSpendLines(t: Translate, goal: GoalRead): string[] {
+  if (
+    goal.spend.budget === null &&
+    goal.spend.total === null &&
+    goal.spend.figures.length === 0 &&
+    goal.spend.other_units.length === 0 &&
+    goal.spend.stopped.length === 0
+  ) {
+    return [];
+  }
+  const otherUnits =
+    goal.spend.budget !== null
+      ? goal.spend.other_units.map((u) => u.words)
+      : [];
+  const coverageLines =
+    goal.spend.coverage === false
+      ? goal.spend.stopped.length > 0
+        ? goal.spend.stopped.map((s) => s.words)
+        : [t("web.goalPages.page.spendCoverageMissing")]
+      : [];
+  return [
+    goal.spend.words,
+    ...otherUnits,
+    ...goal.spend.figures.map((f) => `${f.by.name}: ${f.words}`),
+    ...coverageLines,
+  ].filter(Boolean);
+}
+
 export function projectGoalDetails(
   t: Translate,
   goal: GoalRead,
@@ -525,22 +553,6 @@ export function projectGoalDetails(
   const isProposed = goal.state === "proposed";
   const proposed =
     goal.proposed && "by" in goal.proposed ? goal.proposed : undefined;
-  const otherUnits =
-    goal.spend.budget !== null
-      ? goal.spend.other_units.map((u) => u.words)
-      : [];
-  const coverageLines =
-    goal.spend.coverage === false
-      ? goal.spend.stopped.length > 0
-        ? goal.spend.stopped.map((s) => s.words)
-        : [t("web.goalPages.page.spendCoverageMissing")]
-      : [];
-  const spendLines = [
-    goal.spend.words,
-    ...otherUnits,
-    ...goal.spend.figures.map((f) => `${f.by.name}: ${f.words}`),
-    ...coverageLines,
-  ].filter(Boolean);
   const gatesRow =
     goal.terms.gates.length > 0
       ? [
@@ -691,20 +703,6 @@ export function projectGoalDetails(
         ...constraintsRow,
         ...gatesRow,
         ...recordedMeta,
-        ...(spendLines.length > 0
-          ? [
-              {
-                label: t("web.goalPages.page.spendLabel"),
-                value: (
-                  <ul>
-                    {spendLines.map((line, i) => (
-                      <li key={i}>{line}</li>
-                    ))}
-                  </ul>
-                ),
-              },
-            ]
-          : []),
       ];
   return {
     outcome: <TermWords value={goal.terms.outcome} />,
@@ -713,7 +711,11 @@ export function projectGoalDetails(
   };
 }
 
-export function projectGoalWorking(t: Translate, goal: GoalRead) {
+export function projectGoalWorking(
+  t: Translate,
+  goal: GoalRead,
+  liveHref?: string,
+) {
   if (!goal.pursuer) return undefined;
   const mark = (
     <AgentMark
@@ -725,11 +727,13 @@ export function projectGoalWorking(t: Translate, goal: GoalRead) {
   if (!goal.doing_now) {
     return {
       label: t("web.goalPages.updates.now"),
+      liveHref,
       value: mark,
     };
   }
   return {
     label: t("web.goalPages.updates.now"),
+    liveHref,
     value: goal.doing_now.headline,
     detail: goal.doing_now.age,
     figure: mark,

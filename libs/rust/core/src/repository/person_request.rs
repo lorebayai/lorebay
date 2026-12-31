@@ -21,10 +21,10 @@ use uuid::Uuid;
 
 use super::DepartureSpaces;
 use super::knowledge::folded_condition;
-use super::member::{active_writer_ids, readable_spaces_subquery, reader_active_spaces};
+use super::member::{active_writer_ids, readable_spaces_subquery, reader_spaces_within};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
-    expired_holds, held_not_me_by, held_void_scope,
+    expired_holds, held_not_me_by, held_not_me_requests, held_void_scope,
 };
 use super::space::addressable_space;
 use super::task_snapshot::not_superseded_not_me;
@@ -49,6 +49,8 @@ pub(crate) enum OutsideAsker {
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct PersonRequestRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -61,6 +63,7 @@ pub(crate) struct PersonRequestListRequest<'a> {
     pub keyword: Option<&'a str>,
     pub after: Option<PersonRequestAfter>,
     pub limit: u64,
+    pub reopened_gates: &'a BTreeMap<Uuid, Option<Uuid>>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
@@ -92,6 +95,18 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .await
     }
 
+    async fn picks_with_gates(
+        &self,
+        scope: &sea_orm::Select<Entity>,
+        now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
+    ) -> Result<PickDeadlines, DbErr> {
+        Ok(self
+            .picks(scope, now)
+            .await?
+            .with_reopened_gates(reopened_gates.clone()))
+    }
+
     async fn status(
         &self,
         scope: &sea_orm::Select<Entity>,
@@ -101,16 +116,27 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         Ok(effective_request_status(now, &picks))
     }
 
+    async fn status_with_gates(
+        &self,
+        scope: &sea_orm::Select<Entity>,
+        now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
+    ) -> Result<SimpleExpr, DbErr> {
+        let picks = self.picks_with_gates(scope, now, reopened_gates).await?;
+        Ok(effective_request_status(now, &picks))
+    }
+
     pub async fn effective_holding(
         &self,
         task_ids: &[Uuid],
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<Vec<Model>, DbErr> {
         if task_ids.is_empty() {
             return Ok(Vec::new());
         }
         let query = self.holding_query(task_ids);
-        let status = self.status(&query, now).await?;
+        let status = self.status_with_gates(&query, now, reopened_gates).await?;
         query
             .filter(status.eq("pending"))
             .all(self.connection)
@@ -121,12 +147,13 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         task_ids: &[Uuid],
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<Vec<(Uuid, Uuid, Uuid)>, DbErr> {
         if task_ids.is_empty() {
             return Ok(Vec::new());
         }
         let query = self.holding_query(task_ids);
-        let picks = self.picks(&query, now).await?;
+        let picks = self.picks_with_gates(&query, now, reopened_gates).await?;
         let recipient = effective_waits_on(now, &picks);
         query
             .filter(effective_request_status(now, &picks).eq("pending"))
@@ -145,6 +172,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         task_ids: &[Uuid],
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<Vec<Model>, DbErr> {
         if task_ids.is_empty() {
             return Ok(Vec::new());
@@ -156,7 +184,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .order_by_desc(Column::Blocking)
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id);
-        let status = self.status(&query, now).await?;
+        let status = self.status_with_gates(&query, now, reopened_gates).await?;
         query
             .filter(status.eq("pending"))
             .all(self.connection)
@@ -167,6 +195,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         task_ids: &[Uuid],
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<Vec<Model>, DbErr> {
         if task_ids.is_empty() {
             return Ok(Vec::new());
@@ -185,7 +214,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(not_superseded_not_me())
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id);
-        let picks = self.picks(&query, now).await?;
+        let picks = self.picks_with_gates(&query, now, reopened_gates).await?;
         let waits_on = effective_waits_on(now, &picks);
         query
             .filter(effective_request_status(now, &picks).eq("pending"))
@@ -290,6 +319,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         goals: &[Uuid],
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<Vec<Model>, DbErr> {
         if goals.is_empty() {
             return Ok(Vec::new());
@@ -299,19 +329,24 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             .filter(Column::FromTaskId.is_null())
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id);
-        let status = self.status(&query, now).await?;
+        let status = self.status_with_gates(&query, now, reopened_gates).await?;
         query
             .filter(status.eq("pending"))
             .all(self.connection)
             .await
     }
 
-    pub async fn open_on_goal(&self, goal: Uuid, now: DateTime<Utc>) -> Result<Vec<Model>, DbErr> {
+    pub async fn open_on_goal(
+        &self,
+        goal: Uuid,
+        now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
+    ) -> Result<Vec<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::GoalId.eq(goal))
             .filter(Column::FromTaskId.is_null())
             .order_by_asc(Column::Number);
-        let status = self.status(&query, now).await?;
+        let status = self.status_with_gates(&query, now, reopened_gates).await?;
         query
             .filter(status.eq("pending"))
             .all(self.connection)
@@ -391,12 +426,13 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         goal: Uuid,
         person: Uuid,
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<Vec<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::GoalId.eq(goal))
             .filter(Column::FromTaskId.is_null())
             .order_by_asc(Column::Number);
-        self.effectively_waiting(query, person, now)
+        self.effectively_waiting(query, person, now, reopened_gates)
             .await?
             .all(self.connection)
             .await
@@ -890,8 +926,9 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if stored_id(person).is_none() {
             return Ok(Vec::new());
         }
-        let mut readable = Condition::any()
-            .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent)));
+        let mut readable = Condition::any().add(
+            Column::SpaceId.in_subquery(readable_spaces_subquery(person, agent, self.token_space)),
+        );
         if let Some(agent) = agent.filter(|_| archive_receipts) {
             readable = readable.add(
                 Condition::all()
@@ -899,7 +936,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
                     .add(Column::RequestedBy.eq(stored_id(person)))
                     .add(Column::Operation.eq("archive_space"))
                     .add(Column::ResolutionDecision.eq("approve_request"))
-                    .add(Column::SpaceId.in_subquery(readable_spaces_subquery(person, None))),
+                    .add(Column::SpaceId.in_subquery(readable_spaces_subquery(
+                        person,
+                        None,
+                        self.token_space,
+                    ))),
             );
         }
         Entity::find()
@@ -916,12 +957,13 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         (tenant, reader): (Uuid, Uuid),
         (agent, sponsor): (Uuid, Uuid),
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<Vec<Model>, DbErr> {
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(reader)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(reader, self.token_space)))
             .filter(Column::RequesterAgentId.eq(agent));
-        self.effectively_waiting(query, sponsor, now)
+        self.effectively_waiting(query, sponsor, now, reopened_gates)
             .await?
             .order_by_asc(Column::CreatedAt)
             .order_by_asc(Column::Id)
@@ -1107,9 +1149,10 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         &self,
         ids: &[Uuid],
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<Vec<(Uuid, Option<Uuid>)>, DbErr> {
         let query = Entity::find().filter(Column::Id.is_in(ids.iter().copied()));
-        let picks = self.picks(&query, now).await?;
+        let picks = self.picks_with_gates(&query, now, reopened_gates).await?;
         query
             .filter(effective_request_status(now, &picks).eq("pending"))
             .select_only()
@@ -1330,14 +1373,20 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         query: sea_orm::Select<Entity>,
         person: Uuid,
         now: DateTime<Utc>,
+        reopened_gates: &BTreeMap<Uuid, Option<Uuid>>,
     ) -> Result<sea_orm::Select<Entity>, DbErr> {
         let query = query.filter(
             Condition::any()
                 .add(Column::WaitsOn.eq(person))
                 .add(Column::Id.in_subquery(pending_approvals(person)))
-                .add(Column::Id.in_subquery(held_not_me_by(Some(person)))),
+                .add(Column::Id.in_subquery(held_not_me_by(Some(person))))
+                .add(
+                    Condition::all()
+                        .add(Column::Gate.is_not_null())
+                        .add(Column::Id.in_subquery(held_not_me_requests())),
+                ),
         );
-        let picks = self.picks(&query, now).await?;
+        let picks = self.picks_with_gates(&query, now, reopened_gates).await?;
         Ok(query
             .filter(effective_request_status(now, &picks).eq("pending"))
             .filter(
@@ -1356,10 +1405,14 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if limit == 0 {
             return Ok((Vec::new(), None));
         }
-        let visible = reader_active_spaces(reader);
+        let visible = reader_spaces_within(reader, self.token_space);
         let mut query = resolved_agent_requests_query(tenant).filter(
             Condition::any()
-                .add(Column::SpaceId.is_null())
+                .add(
+                    Column::SpaceId
+                        .is_null()
+                        .and(Expr::val(self.token_space.is_none())),
+                )
                 .add(Column::SpaceId.in_subquery(visible)),
         );
         if let Some(after) = after {
@@ -1434,9 +1487,11 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             ));
         }
         if let Some(status) = request.status {
-            query = query
-                .clone()
-                .filter(self.status(&query, request.now).await?.eq(status));
+            query = query.clone().filter(
+                self.status_with_gates(&query, request.now, request.reopened_gates)
+                    .await?
+                    .eq(status),
+            );
         }
         query
             .order_by_desc(Column::CreatedAt)

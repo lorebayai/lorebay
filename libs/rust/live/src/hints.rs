@@ -21,7 +21,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub const LIVE_HINTS_CONSUMER: &str = "live_hints";
-pub const LIVE_HINTS_HANDLER_VERSION: i32 = 4;
+pub const LIVE_HINTS_HANDLER_VERSION: i32 = 5;
 pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
 /// Hints the pages that read Core: each event's space, live view, tenant or account scope, by the object's kind.
 pub struct LiveHintConsumer {
@@ -184,7 +184,7 @@ fn hint_kind(object: &str) -> &str {
         "agent" | "agent_sign_in" => "agents",
         "comment" => "comments",
         "figure" => "figures",
-        "file" => "files",
+        "file" | "file_version" => "files",
         "goal" => "goals",
         "member" | "person" => "members",
         "pin" => "pins",
@@ -199,10 +199,14 @@ fn hint_kinds(event: &Event) -> BTreeSet<String> {
     let mut kinds = BTreeSet::from([hint_kind(event.object()).to_owned()]);
     if matches!(
         event.kind.as_str(),
-        "knowledge.out_of_date"
-            | "knowledge.taken_back"
-            | "knowledge.version_erased"
-            | "knowledge.proposal_erased"
+        "knowledge.erased" | "knowledge.version_erased" | "knowledge.proposal_erased"
+    ) {
+        kinds.insert("feed".to_owned());
+        kinds.insert("pins".to_owned());
+        kinds.insert("requests".to_owned());
+    } else if matches!(
+        event.kind.as_str(),
+        "knowledge.out_of_date" | "knowledge.taken_back"
     ) || (event.kind == TASK_VERDICT_VOIDED.name
         && (event.metadata.contains_key("request")
             || event.metadata.contains_key("request_people")))

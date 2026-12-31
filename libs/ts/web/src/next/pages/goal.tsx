@@ -2,10 +2,8 @@ import { host } from "@host";
 import { getLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 import { getGoalPage } from "../../api/goals";
-import { getPersonRequest } from "../../api/requests";
 import { isReleased } from "../../capabilities";
-import { matchRoute, routePath } from "../../routes";
-import { withinBasePath } from "../../routes/web-address";
+import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call } from "../../server/caller";
 import { readFrameTimeZone } from "../../server/frame";
@@ -17,10 +15,8 @@ import { DrawnNamespace } from "../layouts/current-namespace";
 import { withAreas } from "../messages";
 import { pageTitleMetadata } from "../page-metadata";
 import { GoalClient } from "./goal-client";
-import {
-  achievementRequestFor,
-  otherWaitingRequestFor,
-} from "./goal-projection";
+import { otherWaitingRequestFor } from "./goal-projection";
+import { readGoalStepUpToken } from "./goal-step-up-token";
 import LinkNoticePage from "./link-notice";
 import { inboxAddress } from "./notice-namespace";
 import { guardedRead } from "./read-guard";
@@ -28,18 +24,6 @@ import { noteMovedSpace, readSpacePage, SpacePageFailure } from "./space-page";
 
 export const generateMetadata = pageTitleMetadata("goal");
 export type GoalParams = { namespace: string; space: string; key: string };
-
-function requestLinkToken(shortLink: string | null | undefined) {
-  if (!shortLink) return undefined;
-  const configured = new URL(host.bases.web);
-  const parsed = URL.parse(shortLink);
-  if (!parsed || parsed.origin !== configured.origin) return undefined;
-  const prefix = configured.pathname.replace(/\/+$/u, "");
-  if (!withinBasePath(parsed.pathname, prefix)) return undefined;
-  const relative = parsed.pathname.slice(prefix.length) || "/";
-  const matched = matchRoute(relative);
-  return matched?.id === "request_link" ? matched.params.token : undefined;
-}
 
 async function readGoalRoute({ namespace, space, key }: GoalParams) {
   const [page, goal, timeZone, viewer, locale] = await Promise.all([
@@ -50,21 +34,7 @@ async function readGoalRoute({ namespace, space, key }: GoalParams) {
     getLocale(),
   ]);
   if (goal.space.id !== page.space.id) notFound();
-  const achievement = achievementRequestFor(goal, page.namespace.person_id);
   const otherWaiting = otherWaitingRequestFor(goal, page.namespace.person_id);
-  const hasClaimed = goal.checks.some((c) => c.state === "claimed_pass");
-  const ids = { namespace: page.namespace.id, space: page.space.id };
-  const [stepUpRequest] = await Promise.all([
-    achievement &&
-    hasClaimed &&
-    isReleased("step_up", page.navigation.released) &&
-    isReleased("short_links", page.navigation.released)
-      ? call(getPersonRequest, {
-          ...ids,
-          request: achievement.request.id,
-        }).catch(() => undefined)
-      : undefined,
-  ]);
   const inboxNoticeHref =
     otherWaiting && isReleased("inbox", page.navigation.released)
       ? inboxAddress(page.namespace.id, otherWaiting.request.id).href
@@ -73,7 +43,11 @@ async function readGoalRoute({ namespace, space, key }: GoalParams) {
     kind: "open" as const,
     ...page,
     goal,
-    stepUpToken: requestLinkToken(stepUpRequest?.short_link),
+    stepUpToken: await readGoalStepUpToken(
+      goal,
+      page.namespace.person_id,
+      page,
+    ),
     inboxNoticeHref,
     accountId: viewer?.userId,
     clock: { locale, now: Date.now(), timeZone },
@@ -130,6 +104,7 @@ async function GoalPage({ params }: { params: Promise<GoalParams> }) {
         webBase={host.bases.web}
         reader={namespace.person_id}
         space={{ role: space.role, closed }}
+        spaceName={space.name}
         goal={goal}
         stepUpToken={stepUpToken}
         inboxNoticeHref={inboxNoticeHref}
@@ -144,6 +119,7 @@ export default withAreas(
     "web.goalPages",
     "web.goals",
     "web.requestReview",
+    "ui.goals",
     "ui.goalChecks",
     "ui.charts",
     "ui.agentWidgets",

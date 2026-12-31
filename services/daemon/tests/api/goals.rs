@@ -458,13 +458,77 @@ async fn goal_outline_reads_typed_records_through_web_api() {
     assert_eq!(outline["kind"], "goal");
     assert_eq!(outline["key"], "G-1");
     assert_eq!(outline["chapters"][0]["name"], "Drafting launch email");
-    assert!(
-        outline["objects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|o| o["kind"] == "round")
-    );
+    assert_eq!(outline["objects"][0]["kind"], "round");
+    for query in ["round=1", "part=1", "revision=x", "text=true&since=x"] {
+        let response = request(
+            &server,
+            &agent,
+            Method::GET,
+            &format!("{GOALS}/G-1/outline?{query}"),
+            Value::Null,
+        )
+        .await;
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_outline_text_matches_mcp_and_defers_arguments() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"],"headline":"Drafting launch email"}),
+    )
+    .await;
+    for chapter in [None, Some("1")] {
+        let mut query = vec![("text", "true")];
+        if let Some(chapter) = chapter {
+            query.push(("chapter", chapter));
+        }
+        let text = list_page(&server, &agent, &format!("{GOALS}/G-1/outline"), &query).await;
+        assert!(
+            text["text"]
+                .as_str()
+                .is_some_and(|s| s.contains("Drafting launch email")),
+            "{text}"
+        );
+        let mut args = json!({"goal_id":goal["id"]});
+        if chapter.is_some() {
+            args["chapter"] = json!(1);
+        }
+        let mcp = call(&server, &agent, "get_goal_outline", args).await;
+        assert_eq!(text, mcp);
+    }
+    let error = call_error(
+        &server,
+        &agent,
+        "get_goal_outline",
+        json!({"goal_id":Uuid::now_v7(), "round":{}, "part":0}),
+    )
+    .await;
+    assert_eq!(error["code"], "not_found.generic");
     server.stop().await;
 }
 
@@ -640,8 +704,35 @@ async fn goal_suggestions_round_read_backs_and_plan_addresses_parity() {
     assert!(words.contains(&goal_id), "{words}");
     assert!(words.contains(s2_id), "{words}");
 
+    assert_goal_next_reminder(&server, &agent, &goal_id).await;
     assert_daemon_goal_suggestion_cycle(&server, &person, &agent, &goal_id, (s1_id, s2_id)).await;
     server.stop().await;
+}
+
+async fn assert_goal_next_reminder(server: &Server, agent: &Value, goal_id: &str) {
+    let read = call(server, agent, "get_goal", json!({"goal_id": goal_id})).await;
+    let check = &read["terms"]["checks"][0]["id"];
+    let round = call(
+        server,
+        agent,
+        "add_round",
+        json!({"goal_id": goal_id, "headline": "Check suggestions", "findings": [{"check_id": check, "verdict": "fail", "evidence": "https://ci.example.com/checks/1"}]}),
+    )
+    .await;
+    assert_eq!(round["outcome"], "done");
+    let next = round["next"].as_str().unwrap_or_default();
+    assert!(
+        next.starts_with("S-1 from ") && next.ends_with(" is picked up and not yet read back."),
+        "{round}"
+    );
+    assert_eq!(round["findings"].as_array().unwrap().len(), 1);
+    assert!(
+        round["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|finding| finding.get("next").is_none())
+    );
 }
 
 async fn seed_daemon_goal_for_suggestions(
@@ -703,6 +794,18 @@ async fn seed_daemon_goal_for_suggestions(
     goal_id
 }
 
+async fn assert_goal_read_back_clears_next(server: &Server, agent: &Value, goal_id: &str) {
+    let round = call(
+        server,
+        agent,
+        "add_round",
+        json!({"goal_id": goal_id, "headline": "Suggestions read back"}),
+    )
+    .await;
+    assert_eq!(round["outcome"], "done");
+    assert!(round.get("next").is_none(), "{round}");
+}
+
 async fn assert_daemon_goal_suggestion_cycle(
     server: &Server,
     person: &Value,
@@ -732,6 +835,7 @@ async fn assert_daemon_goal_suggestion_cycle(
     )
     .await;
     assert_eq!(read_back_http.status(), StatusCode::OK);
+    assert_goal_read_back_clears_next(server, agent, goal_id).await;
 
     let corrected_http = request(
         server,

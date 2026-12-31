@@ -25,6 +25,12 @@
   margin: 0;
 }
 
+.firstSteps {
+  display: grid;
+  min-block-size: var(--setup-card-solo-height);
+  align-content: center;
+}
+
 .workspace {
   display: grid;
   align-content: start;

@@ -20,6 +20,7 @@
     "answered": "Answered",
     "decides": "{name} decides",
     "personDecides": "<person></person> decides",
+    "waitingFor": "Waiting on <person></person> for {age}",
     "remaining": "What remains?",
     "keepOpen": "Keep goal open",
     "checks": "Goal checks",

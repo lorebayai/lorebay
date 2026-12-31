@@ -1,11 +1,22 @@
 # The refusals lorebay-core words for goals.
 
+goal-token-source = [qaa] { $token } ({ $person }'s token)
+
 goal-mode-no-pursuer = [qaa] Only { $goal }'s pursuer can run a goal mode toward { $goal }. Take up { $goal }'s pursuit first.
 goal-mode-other-pursuer = [qaa] Only { $goal }'s pursuer can run a goal mode toward { $goal }. { $agent } has been working on { $goal } since { $date }. Ask { $sponsor }.
 goal-mode-one-line = [qaa] Send a nonblank goal mode on one line.
 goal-dead-ends-part = [qaa] Choose a part from 1 to { $parts }.
 
 core-feed-removed = [qaa] Removed
+core-feed-goal-set = [qaa] Set this goal
+core-feed-goal-passed-on = [qaa] { $goal } passed to { $owner } · { $cause ->
+    [accepted] handed over by { $previous }
+    [member_left] { $previous } left the space
+    [member_removed] { $previous } was removed from the space
+    [person_left] { $previous } left the organization
+    [person_removed] { $previous } was removed from the organization
+   *[role_changed] { $previous } became a Viewer
+}
 core-feed-goal-achieved = [qaa] Achieved
 core-feed-goal-dropped = [qaa] Dropped
 core-feed-goal-reopened = [qaa] Reopened
@@ -60,6 +71,11 @@ goal-spend-stop-task = [qaa] Finish { $task }, then stop.
 goal-spend-stop-current = [qaa] Finish your current work, then stop.
 goal-spend-passed-budget = [qaa] Spend passed the budget
 
+goal-confirm-claimed-many = [qaa] Only { $count } { $kind ->
+    [sources] [qaa] sources
+   *[agents] [qaa] agents
+} report { $keys } pass
+goal-confirm-wait = [qaa] { $statement }, so check { $keys } yourself, then confirm { $goal }.
 goal-change-agent-only = Only the pursuing agent or an agent of the goal's owner can propose a change.
 goal-gates-owner-only = Only { $owner } can edit or remove this goal's ask-first gates.
 goal-change-stale = Nothing was recorded. { $goal } is at terms v{ $version }. Read it and propose the change again.

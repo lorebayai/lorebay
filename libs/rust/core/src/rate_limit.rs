@@ -53,6 +53,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::ApproveRequest
         | WriteOperation::DeclineRequest
         | WriteOperation::HandOffRequest
+        | WriteOperation::ReassignRequest
+        | WriteOperation::ViewKnowledge
         | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordSuggestionPickup
         | WriteOperation::RecordRequestPickup
@@ -88,6 +90,8 @@ pub(crate) const fn counts_toward_agent_write_limit(operation: WriteOperation) -
         | WriteOperation::CreateAccount
         | WriteOperation::AddRun
         | WriteOperation::CreateAgentSignIn
+        | WriteOperation::CreateToken
+        | WriteOperation::RevokeToken
         | WriteOperation::CreateCliSignIn
         | WriteOperation::DeleteCliSignIn
         | WriteOperation::AddComment

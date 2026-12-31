@@ -158,17 +158,24 @@ function peopleFor(host: CommentHost, state: CommentScenario) {
             ? elena
             : speaker,
     members: [
-      { id: dana.id, name: dana.name, role: "Owner", handle: "dana" },
-      { id: speaker.id, name: speaker.name, role: "Member", handle: "maya" },
-      { id: priya.id, name: priya.name, role: "Member", handle: "priya" },
+      { id: dana.id, name: dana.name, role: "Owner", username: "dana" },
+      { id: speaker.id, name: speaker.name, role: "Member", username: "maya" },
+      { id: priya.id, name: priya.name, role: "Member", username: "priya" },
       ...(reviewer
-        ? [{ id: elena.id, name: elena.name, role: "Member", handle: "elena" }]
+        ? [
+            {
+              id: elena.id,
+              name: elena.name,
+              role: "Member",
+              username: "elena",
+            },
+          ]
         : []),
       {
         id: viewerOnly.id,
         name: viewerOnly.name,
         role: "Viewer",
-        handle: viewerOnly.id,
+        username: viewerOnly.id,
       },
     ] satisfies readonly CommentComposerMember[],
   };
@@ -564,11 +571,7 @@ export function useCommentsStory(
     const message = messages(canonical.current.comments).find(
       (item) => item.id === id,
     );
-    if (
-      !message ||
-      message.deleted ||
-      (message.removedText && action !== "delete")
-    )
+    if (!message || message.deleted || message.removedText)
       throw new Error("Comment unavailable");
     if (
       action === "remove"

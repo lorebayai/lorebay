@@ -14,6 +14,7 @@ use super::agent_list::{
 use super::key::{ItemRef, KeyKind, format_key};
 use super::short_links::request_short_link;
 use super::stored::{require_stored_id, stored_time};
+use crate::entity::{space, space_task};
 use crate::repository::{
     CheckpointRepository, MemberRepository, PersonRequestRepository, SpaceSlugRepository,
     TaskRepository, TaskResultOpenNoteRepository, TaskResultRepository,
@@ -188,7 +189,7 @@ where
         .unwrap_or_default();
     let waiting = load_agent_waiting_requests(
         tx,
-        (&caller.tenant_id, caller.person_id()),
+        (&caller.tenant_id, caller.person_id(), caller.token_space()),
         (agent_id, sponsor_id),
         (db_now, state.settings()),
     )
@@ -198,16 +199,20 @@ where
 
 async fn load_agent_waiting_requests(
     tx: &DatabaseTransaction,
-    (tenant_id, reader_person_id): (&str, &str),
+    (tenant_id, reader_person_id, token_space): (&str, &str, Option<Uuid>),
     (agent_id, sponsor_id): (Uuid, Uuid),
     (now, settings): (DateTime<Utc>, &LibrarySettings),
 ) -> Result<Vec<WaitingProposal>, AgentListError> {
     let tenant = require_stored_id(tenant_id)?;
     let reader = require_stored_id(reader_person_id)?;
+    let reopened =
+        super::goals::reopened_gates(tx, super::goals::GateScope::Agent(tenant, agent_id), now)
+            .await?;
     let rows = PersonRequestRepository::builder()
         .connection(tx)
+        .token_space(token_space)
         .build()
-        .waiting_for_agent((tenant, reader), (agent_id, sponsor_id), now)
+        .waiting_for_agent((tenant, reader), (agent_id, sponsor_id), now, &reopened)
         .await?;
     Ok(rows
         .into_iter()
@@ -230,22 +235,27 @@ async fn build_agent_prompt(
 ) -> Result<String, AgentPromptError> {
     let tenant = require_stored_id(&caller.tenant_id)?;
     let reader = require_stored_id(caller.person_id())?;
+    let token_space = caller.token_space();
     match input.kind {
-        PromptKind::Stop => build_stop_prompt(tx, tenant, reader, input).await,
-        PromptKind::FollowUp => build_follow_up_prompt(tx, tenant, reader, input).await,
-        PromptKind::Retry => build_retry_prompt(tx, tenant, reader, catalogs, input).await,
-        PromptKind::Rename => build_rename_prompt(tx, tenant, reader, input).await,
+        PromptKind::Stop => build_stop_prompt(tx, (tenant, reader, token_space), input).await,
+        PromptKind::FollowUp => {
+            build_follow_up_prompt(tx, (tenant, reader, token_space), input).await
+        }
+        PromptKind::Retry => {
+            build_retry_prompt(tx, (tenant, reader, token_space), catalogs, input).await
+        }
+        PromptKind::Rename => build_rename_prompt(tx, (tenant, reader, token_space), input).await,
     }
 }
 
 async fn build_stop_prompt(
     tx: &DatabaseTransaction,
-    tenant: Uuid,
-    reader: Uuid,
+    (tenant, reader, token_space): (Uuid, Uuid, Option<Uuid>),
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let latest = TaskRepository::builder()
         .connection(tx)
+        .token_space(token_space)
         .build()
         .latest_live_for_agent(tenant, reader, input.agent_id)
         .await?;
@@ -258,12 +268,12 @@ async fn build_stop_prompt(
 
 async fn build_follow_up_prompt(
     tx: &DatabaseTransaction,
-    tenant: Uuid,
-    reader: Uuid,
+    (tenant, reader, token_space): (Uuid, Uuid, Option<Uuid>),
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let latest = TaskRepository::builder()
         .connection(tx)
+        .token_space(token_space)
         .build()
         .latest_for_follow_up(tenant, reader, input.agent_id)
         .await?;
@@ -287,38 +297,46 @@ async fn build_follow_up_prompt(
     })
 }
 
+async fn retry_task(
+    repo: &TaskRepository<'_, DatabaseTransaction>,
+    (tenant, reader): (Uuid, Uuid),
+    raw_task: &str,
+) -> Result<(space_task::Model, space::Model), AgentPromptError> {
+    match ItemRef::parse(KeyKind::Task, raw_task) {
+        ItemRef::Id(id) => repo
+            .visible_by_random_id(tenant, reader, id)
+            .await?
+            .ok_or(AgentPromptError::NotFound),
+        ItemRef::Key(number) => {
+            let mut rows = repo.visible_by_key_number(tenant, reader, number).await?;
+            match rows.len() {
+                0 => Err(AgentPromptError::NotFound),
+                1 => Ok(rows.remove(0)),
+                _ => Err(AgentPromptError::Validation {
+                    field: "task",
+                    code: "ambiguous",
+                    detail: message!(
+                        messages,
+                        "core-validation-failed-agent-prompt-task-ambiguous"
+                    ),
+                }),
+            }
+        }
+    }
+}
+
 async fn build_retry_prompt(
     tx: &DatabaseTransaction,
-    tenant: Uuid,
-    reader: Uuid,
+    (tenant, reader, token_space): (Uuid, Uuid, Option<Uuid>),
     catalogs: &Catalogs,
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let raw_task = input.task.as_deref().unwrap_or_default();
-    let repo = TaskRepository::builder().connection(tx).build();
-    let (task, space) = match ItemRef::parse(KeyKind::Task, raw_task) {
-        ItemRef::Id(id) => repo
-            .visible_by_random_id(tenant, reader, id)
-            .await?
-            .ok_or(AgentPromptError::NotFound)?,
-        ItemRef::Key(number) => {
-            let mut rows = repo.visible_by_key_number(tenant, reader, number).await?;
-            match rows.len() {
-                0 => return Err(AgentPromptError::NotFound),
-                1 => rows.remove(0),
-                _ => {
-                    return Err(AgentPromptError::Validation {
-                        field: "task",
-                        code: "ambiguous",
-                        detail: message!(
-                            messages,
-                            "core-validation-failed-agent-prompt-task-ambiguous"
-                        ),
-                    });
-                }
-            }
-        }
-    };
+    let repo = TaskRepository::builder()
+        .connection(tx)
+        .token_space(token_space)
+        .build();
+    let (task, space) = retry_task(&repo, (tenant, reader), raw_task).await?;
     let owns_task = task.holder == Some(input.agent_id) || task.agent_id == Some(input.agent_id);
     if !owns_task || task.state != "failed" {
         return Err(AgentPromptError::Validation {
@@ -369,14 +387,14 @@ async fn prompt_space_slug(
 
 async fn build_rename_prompt(
     tx: &DatabaseTransaction,
-    tenant: Uuid,
-    sponsor: Uuid,
+    (tenant, sponsor, token_space): (Uuid, Uuid, Option<Uuid>),
     input: &AgentPromptInput,
 ) -> Result<String, AgentPromptError> {
     let space = MemberRepository::builder()
         .connection(tx)
+        .token_space(token_space)
         .build()
-        .latest_agent_spaces(tenant, sponsor, input.agent_id, 1)
+        .latest_agent_spaces((tenant, sponsor), input.agent_id, 1)
         .await?
         .into_iter()
         .next();

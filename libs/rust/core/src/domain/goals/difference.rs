@@ -1,19 +1,54 @@
-use lorebay_messages::{Value, message};
+use std::collections::HashMap;
 
-use super::change::{Draft, text_words};
+use lorebay_messages::{Value, message};
+use sea_orm::DatabaseTransaction;
+
+use super::GoalError;
+use super::change::{Draft, check_meaning_changed, text_words};
 use crate::entity::{space_goal_term_check, space_goal_terms};
 use crate::messages;
 
 pub(super) fn reworded(base: &Draft, draft: &Draft) -> bool {
     draft.checks.iter().any(|check| {
-        base.checks.iter().any(|old| {
-            old.check_id == check.check_id
-                && words(Some(&old.wording)) != words(Some(&check.wording))
-        })
+        base.checks
+            .iter()
+            .any(|old| old.check_id == check.check_id && check_meaning_changed(old, check))
     })
 }
 
-pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
+pub(super) async fn named_lines(
+    tx: &DatabaseTransaction,
+    tenant: &str,
+    base: &Draft,
+    draft: &Draft,
+) -> Result<Vec<String>, GoalError> {
+    let mut ids = Vec::new();
+    for value in [base, draft] {
+        ids.extend(
+            value
+                .terms
+                .gates
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|gate| gate["person_id"].as_str().map(str::to_owned)),
+        );
+        ids.extend(
+            value
+                .checks
+                .iter()
+                .filter_map(|check| check.decider_person_id.map(|id| id.to_string())),
+        );
+    }
+    let names = crate::people_names(tx, tenant, &ids).await?;
+    lines(base, draft, &names)
+}
+
+fn lines(
+    base: &Draft,
+    draft: &Draft,
+    names: &HashMap<String, String>,
+) -> Result<Vec<String>, GoalError> {
     let mut lines = terms_lines(&base.terms, &draft.terms);
     for check in &draft.checks {
         let key = check_key(draft, check);
@@ -22,9 +57,9 @@ pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
             .iter()
             .find(|old| old.check_id == check.check_id)
         {
-            check_lines(&mut lines, &key, (old, check));
+            check_lines(&mut lines, &key, (old, check), names)?;
         } else {
-            added_check_lines(&mut lines, &key, check);
+            added_check_lines(&mut lines, &key, check, names)?;
         }
     }
     for old in base
@@ -38,8 +73,8 @@ pub(super) fn lines(base: &Draft, draft: &Draft) -> Vec<String> {
             false,
         ));
     }
-    gates_lines(&mut lines, &base.terms.gates, &draft.terms.gates);
-    lines
+    gates_lines(&mut lines, &base.terms.gates, &draft.terms.gates, names)?;
+    Ok(lines)
 }
 
 #[derive(PartialEq, Eq)]
@@ -165,7 +200,12 @@ fn budget_tag(a: &space_goal_terms::Model, b: &space_goal_terms::Model) -> Tag {
     }
 }
 
-fn added_check_lines(lines: &mut Vec<String>, key: &str, check: &space_goal_term_check::Model) {
+fn added_check_lines(
+    lines: &mut Vec<String>,
+    key: &str,
+    check: &space_goal_term_check::Model,
+    names: &HashMap<String, String>,
+) -> Result<(), GoalError> {
     lines.push(add_remove(
         key,
         &attributed_words(Some(&check.wording)),
@@ -189,7 +229,10 @@ fn added_check_lines(lines: &mut Vec<String>, key: &str, check: &space_goal_term
         changed(
             lines,
             &format!("{key} {}", label("decider")),
-            ("", &decider.to_string()),
+            (
+                "",
+                names.get(&decider.to_string()).ok_or(GoalError::NotFound)?,
+            ),
             Tag::Neutral,
         );
     }
@@ -201,13 +244,15 @@ fn added_check_lines(lines: &mut Vec<String>, key: &str, check: &space_goal_term
             Tag::Neutral,
         );
     }
+    Ok(())
 }
 
 fn check_lines(
     lines: &mut Vec<String>,
     key: &str,
     (a, b): (&space_goal_term_check::Model, &space_goal_term_check::Model),
-) {
+    names: &HashMap<String, String>,
+) -> Result<(), GoalError> {
     changed_attributed(
         lines,
         key,
@@ -222,27 +267,42 @@ fn check_lines(
     );
     for (field, before, after) in [
         ("kind", a.kind.clone(), b.kind.clone()),
-        (
-            "decider",
-            a.decider_person_id
-                .map(|id| id.to_string())
-                .unwrap_or_default(),
-            b.decider_person_id
-                .map(|id| id.to_string())
-                .unwrap_or_default(),
-        ),
         ("target", target(a), target(b)),
     ] {
         changed(
             lines,
             &format!("{key} {}", label(field)),
             (&before, &after),
-            Tag::Neutral,
+            Tag::Reworded,
         );
     }
+    if a.decider_person_id != b.decider_person_id {
+        let name = |id: Option<uuid::Uuid>| -> Result<&str, GoalError> {
+            id.map(|id| {
+                names
+                    .get(&id.to_string())
+                    .map(String::as_str)
+                    .ok_or(GoalError::NotFound)
+            })
+            .transpose()
+            .map(Option::unwrap_or_default)
+        };
+        lines.push(difference_line(
+            &format!("{key} {}", label("decider")),
+            name(a.decider_person_id)?,
+            name(b.decider_person_id)?,
+            Tag::Reworded,
+        ));
+    }
+    Ok(())
 }
 
-fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serde_json::Value) {
+fn gates_lines(
+    lines: &mut Vec<String>,
+    before: &serde_json::Value,
+    after: &serde_json::Value,
+    names: &HashMap<String, String>,
+) -> Result<(), GoalError> {
     for (index, gate) in after.as_array().into_iter().flatten().enumerate() {
         let Some(old) = before
             .as_array()
@@ -257,15 +317,20 @@ fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serd
             (old.get("wording"), gate.get("wording")),
             Tag::Neutral,
         );
-        changed(
-            lines,
-            &format!("{key} {}", label("decider")),
-            (
-                old["person_id"].as_str().unwrap_or_default(),
-                gate["person_id"].as_str().unwrap_or_default(),
-            ),
-            Tag::Neutral,
-        );
+        if old["person_id"] != gate["person_id"] {
+            let name = |gate: &serde_json::Value| {
+                gate["person_id"]
+                    .as_str()
+                    .and_then(|id| names.get(id))
+                    .ok_or(GoalError::NotFound)
+            };
+            lines.push(difference_line(
+                &format!("{key} {}", label("decider")),
+                name(old)?,
+                name(gate)?,
+                Tag::Neutral,
+            ));
+        }
     }
     for (from, to, adding) in [(before, after, true), (after, before, false)] {
         for gate in to.as_array().into_iter().flatten().filter(|g| {
@@ -281,12 +346,13 @@ fn gates_lines(lines: &mut Vec<String>, before: &serde_json::Value, after: &serd
                 changed(
                     lines,
                     &format!("{} {}", label("gate"), label("decider")),
-                    ("", person),
+                    ("", names.get(person).ok_or(GoalError::NotFound)?),
                     Tag::Neutral,
                 );
             }
         }
     }
+    Ok(())
 }
 
 fn check_key(draft: &Draft, check: &space_goal_term_check::Model) -> String {
@@ -513,6 +579,8 @@ fn label(field: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use chrono::DateTime;
     use serde_json::json;
     use uuid::Uuid;
@@ -623,14 +691,14 @@ mod tests {
     }
 
     #[test]
-    fn check_attribution_only_edit_does_not_warn_as_reworded() {
-        let make = |wording| space_goal_term_check::Model {
+    fn check_lines_tag_meaning_changes_as_reworded() {
+        let before = space_goal_term_check::Model {
             goal_id: Uuid::nil(),
             version: 1,
             check_id: Uuid::nil(),
             tenant_id: Uuid::nil(),
             position: 0,
-            wording,
+            wording: json!({"parts":[{"quoted":"Ready"}]}),
             wording_version: 1,
             evidence_needed: None,
             kind: "pass_fail".into(),
@@ -641,22 +709,48 @@ mod tests {
             target_value: None,
             decider_person_id: None,
         };
+        let names = HashMap::from([
+            (Uuid::from_u128(1).to_string(), "Dana".into()),
+            (Uuid::from_u128(2).to_string(), "Dana".into()),
+        ]);
+        let reworded = " · reworded · review it as making it easier";
         let cases = [
+            ("attribution", "C-1: Ready → [inferred: Ready]"),
+            ("wording", reworded),
+            ("kind", reworded),
+            ("decider", reworded),
+            ("target", reworded),
+            ("evidence", "C-1 evidence:  → Release notes"),
             (
-                json!({"parts":[{"quoted":"Ready"}]}),
-                json!({"parts":[{"inferred":"Ready"}]}),
-                "C-1: Ready → [inferred: Ready]",
-            ),
-            (
-                json!({"parts":[{"quoted":"Ready"}]}),
-                json!({"parts":[{"quoted":"Ready to ship"}]}),
-                "C-1: Ready → Ready to ship · reworded · review it as making it easier",
+                "same_name",
+                "Dana → Dana · reworded · review it as making it easier",
             ),
         ];
-        for (before, after, expected) in cases {
+        for (field, expected) in cases {
+            let mut before = before.clone();
+            let mut after = before.clone();
+            match field {
+                "attribution" => after.wording = json!({"parts":[{"inferred":"Ready"}]}),
+                "wording" => after.wording = json!({"parts":[{"quoted":"Ready to ship"}]}),
+                "kind" => after.kind = "judgment".into(),
+                "decider" => after.decider_person_id = Some(Uuid::from_u128(1)),
+                "target" => {
+                    before.kind = "target".into();
+                    after.kind = "target".into();
+                    after.target_value = Some(100.0);
+                }
+                "evidence" => {
+                    after.evidence_needed = Some(json!({"parts":[{"quoted":"Release notes"}]}))
+                }
+                "same_name" => {
+                    before.decider_person_id = Some(Uuid::from_u128(1));
+                    after.decider_person_id = Some(Uuid::from_u128(2));
+                }
+                _ => panic!("unknown case"),
+            }
             let mut lines = Vec::new();
-            check_lines(&mut lines, "C-1", (&make(before), &make(after)));
-            assert_eq!(lines, vec![expected]);
+            check_lines(&mut lines, "C-1", (&before, &after), &names).unwrap();
+            assert!(lines[0].ends_with(expected), "{lines:?}");
         }
     }
 }

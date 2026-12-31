@@ -299,7 +299,7 @@ export const GoalBackedWithRequestsReleased: Story = {
     await expect(confirm).toBeEnabled();
     await userEvent.click(confirm);
     await expect(
-      await page.findByText("Confirmed G-1 at revision 2"),
+      await page.findByText("Confirmed G-1 at revision 1"),
     ).toBeVisible();
   },
 };

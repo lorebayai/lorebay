@@ -1,11 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use chrono::{DateTime, Utc};
 use lorebay_messages::{Value as MessageValue, message};
-use sea_orm::DatabaseTransaction;
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, Select,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::change::{goal_key, text_words};
+use super::check_state::{absent_deciders, deciding};
 use super::{
     Goal, GoalError, GoalGateApproval, GoalRequest, GoalWaiting, confirmation, health, words,
 };
@@ -14,12 +19,15 @@ use crate::domain::people::people_with_former;
 use crate::domain::person_request_list::{approval_values, effective_requests};
 use crate::domain::request_ask::invalid;
 use crate::domain::request_decide::{HoldAction, queue_answer_arrival, settle_held_voids};
+use crate::domain::request_not_me::closing_voids;
 use crate::domain::request_reads::waiting_notice;
 use crate::domain::space_access::AuthorizedSpace;
+use crate::domain::stored::stored_id;
 use crate::domain::task_leases;
-use crate::entity::{space_goal, space_person_request};
+use crate::entity::{member, space_goal, space_goal_terms, space_person_request};
 use crate::repository::{
-    GoalRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository, TaskRepository,
+    GoalRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository, PickDeadlines,
+    RequestHoldRepository, TaskRepository,
 };
 use crate::{AskApproval, Caller, PersonRequestError, StoredReason, Write, messages};
 use crate::{LibraryState, PersonRequestStatus, RequestRead, ServerWordsInput};
@@ -106,6 +114,26 @@ pub(in crate::domain) async fn approval_gate(
     Ok(Some(gates[index].clone()))
 }
 
+fn gate_recipient_in(
+    members: &[member::Model],
+    goal: &space_goal::Model,
+    gate: &Value,
+) -> Result<Uuid, serde_json::Error> {
+    let person: Uuid = serde_json::from_value(gate["person_id"].clone())?;
+    Ok(
+        if members.iter().any(|member| {
+            member.space_id == goal.space_id
+                && member.account_id == person
+                && member.agent_id.is_none()
+                && member.role != "viewer"
+        }) {
+            person
+        } else {
+            goal.owner_person_id
+        },
+    )
+}
+
 pub(in crate::domain) async fn gate_recipient(
     tx: &DatabaseTransaction,
     goal: &space_goal::Model,
@@ -113,20 +141,26 @@ pub(in crate::domain) async fn gate_recipient(
 ) -> Result<Uuid, PersonRequestError> {
     let person: Uuid =
         serde_json::from_value(gate["person_id"].clone()).map_err(anyhow::Error::from)?;
-    let members = MemberRepository::builder()
+    let absent = absent_deciders(tx, goal.space_id, &[person]).await?;
+    Ok(deciding(person, goal.owner_person_id, &absent))
+}
+
+pub(in crate::domain) async fn lock_gate_approval_tasks(
+    tx: &DatabaseTransaction,
+    goal: Uuid,
+) -> Result<(), DbErr> {
+    let rows = PersonRequestRepository::builder()
         .connection(tx)
         .build()
-        .active_in_space(&goal.tenant_id.to_string(), &goal.space_id.to_string())
+        .gate_approvals_to_stale(goal)
         .await?;
-    Ok(
-        if members.iter().any(|member| {
-            member.account_id == person && member.agent_id.is_none() && member.role != "viewer"
-        }) {
-            person
-        } else {
-            goal.owner_person_id
-        },
-    )
+    let ids: Vec<_> = rows.iter().filter_map(|row| row.from_task_id).collect();
+    // Task maintenance can reopen a gate without holding its goal lock.
+    TaskRepository::builder()
+        .connection(tx)
+        .build()
+        .lock_ids(&ids)
+        .await
 }
 
 pub(super) async fn stale_gate_approvals(
@@ -204,6 +238,24 @@ async fn refresh_reconciled_goals(
     Ok(())
 }
 
+fn apply_reopened_gate(
+    row: &mut space_person_request::Model,
+    goal: &space_goal::Model,
+    terms: &space_goal_terms::Model,
+    members: &[member::Model],
+    at: impl FnOnce() -> Result<DateTimeWithTimeZone, GoalError>,
+) -> Result<(), anyhow::Error> {
+    if let Some(reason) = changed_gate_reason(&terms.gates, row)? {
+        row.status = "stale".into();
+        row.waits_on = None;
+        row.decided_at = Some(at()?);
+        StoredReason::set_request(&reason, row);
+    } else if let Some(gate) = &row.gate {
+        row.waits_on = Some(gate_recipient_in(members, goal, gate)?);
+    }
+    Ok(())
+}
+
 pub(in crate::domain) async fn stale_reopened_gate(
     write: &Write<'_>,
     row: &mut space_person_request::Model,
@@ -223,17 +275,236 @@ pub(in crate::domain) async fn stale_reopened_gate(
         .at_version(goal.id, goal.terms_version)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if let Some(reason) = changed_gate_reason(&terms.gates, row).map_err(anyhow::Error::from)? {
-        row.status = "stale".into();
-        row.waits_on = None;
-        row.decided_at = Some(
-            health::now(write)
-                .map_err(anyhow::Error::from)?
-                .fixed_offset(),
-        );
-        StoredReason::set_request(&reason, row);
+    let members = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_in_space(&goal.tenant_id.to_string(), &goal.space_id.to_string())
+        .await?;
+    apply_reopened_gate(row, &goal, &terms, &members, || {
+        Ok(health::now(write)?.fixed_offset())
+    })?;
+    Ok(())
+}
+
+struct ReopenedGateContext {
+    goals: HashMap<Uuid, space_goal::Model>,
+    terms: HashMap<Uuid, space_goal_terms::Model>,
+    members: HashMap<Uuid, Vec<member::Model>>,
+}
+
+async fn load_reopened_gate_context<C: ConnectionTrait>(
+    connection: &C,
+    goal_ids: &[Uuid],
+) -> Result<ReopenedGateContext, DbErr> {
+    let goals: HashMap<Uuid, space_goal::Model> = GoalRepository::builder()
+        .connection(connection)
+        .build()
+        .by_ids(goal_ids)
+        .await?
+        .into_iter()
+        .map(|goal| (goal.id, goal))
+        .collect();
+    let pairs: Vec<_> = goals
+        .values()
+        .map(|goal| (goal.id, goal.terms_version))
+        .collect();
+    let terms: HashMap<Uuid, space_goal_terms::Model> = if pairs.is_empty() {
+        HashMap::new()
+    } else {
+        GoalTermsRepository::builder()
+            .connection(connection)
+            .build()
+            .current_for(&pairs)
+            .await?
+            .into_iter()
+            .map(|row| (row.goal_id, row))
+            .collect()
+    };
+    let mut spaces_by_tenant: BTreeMap<Uuid, BTreeSet<Uuid>> = BTreeMap::new();
+    for goal in goals.values() {
+        spaces_by_tenant
+            .entry(goal.tenant_id)
+            .or_default()
+            .insert(goal.space_id);
+    }
+    let mut members: HashMap<Uuid, Vec<member::Model>> = HashMap::new();
+    for (tenant_id, space_ids) in spaces_by_tenant {
+        let spaces: Vec<_> = space_ids.into_iter().collect();
+        for member in MemberRepository::builder()
+            .connection(connection)
+            .build()
+            .active_in_spaces(&tenant_id.to_string(), &spaces)
+            .await?
+        {
+            members.entry(member.space_id).or_default().push(member);
+        }
+    }
+    Ok(ReopenedGateContext {
+        goals,
+        terms,
+        members,
+    })
+}
+
+pub(in crate::domain) async fn project_reopened_gates<C: ConnectionTrait>(
+    connection: &C,
+    rows: &mut [(&mut space_person_request::Model, DateTime<Utc>)],
+) -> Result<(), DbErr> {
+    let mut goal_ids = BTreeSet::new();
+    for (row, _) in rows.iter() {
+        if row.kind == "approval" && row.gate.is_some() && row.status == "pending" {
+            let goal_id = row
+                .goal_id
+                .ok_or_else(|| DbErr::Custom("Gate approval is missing goal_id".into()))?;
+            goal_ids.insert(goal_id);
+        }
+    }
+    if goal_ids.is_empty() {
+        return Ok(());
+    }
+    let goal_ids: Vec<_> = goal_ids.into_iter().collect();
+    let context = load_reopened_gate_context(connection, &goal_ids).await?;
+    for (row, deadline) in rows.iter_mut() {
+        if row.kind != "approval" || row.gate.is_none() || row.status != "pending" {
+            continue;
+        }
+        let goal_id = row
+            .goal_id
+            .ok_or_else(|| DbErr::Custom("Gate approval is missing goal_id".into()))?;
+        let goal = context
+            .goals
+            .get(&goal_id)
+            .ok_or_else(|| DbErr::RecordNotFound(format!("Goal {goal_id} not found")))?;
+        let term = context
+            .terms
+            .get(&goal_id)
+            .ok_or_else(|| DbErr::RecordNotFound(format!("Goal terms {goal_id} not found")))?;
+        let space_members = context
+            .members
+            .get(&goal.space_id)
+            .map_or(&[][..], Vec::as_slice);
+        apply_reopened_gate(row, goal, term, space_members, || {
+            Ok(deadline.fixed_offset())
+        })
+        .map_err(|err| DbErr::Custom(err.to_string()))?;
     }
     Ok(())
+}
+
+pub(in crate::domain) enum GateScope<'a> {
+    Agent(Uuid, Uuid),
+    Goals(&'a [Uuid]),
+    Ids(&'a [Uuid]),
+    Space(Uuid),
+    Tasks(&'a [Uuid]),
+    Tenant(&'a str, Option<Uuid>),
+}
+
+async fn reopened_gate_projections<C: ConnectionTrait>(
+    connection: &C,
+    gate_rows: &mut Vec<space_person_request::Model>,
+    now: DateTime<Utc>,
+) -> Result<BTreeMap<Uuid, Option<Uuid>>, DbErr> {
+    if gate_rows.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let refs: Vec<_> = gate_rows.iter().collect();
+    let closing = closing_voids(connection, &refs).await?;
+    gate_rows.retain(|row| !closing.contains(&row.id));
+    if gate_rows.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    for row in gate_rows.iter_mut() {
+        row.status = "pending".into();
+        row.waits_on = None;
+    }
+    let mut paired: Vec<_> = gate_rows.iter_mut().map(|row| (row, now)).collect();
+    project_reopened_gates(connection, &mut paired).await?;
+    Ok(gate_rows
+        .iter()
+        .map(|row| {
+            let recipient = (row.status == "pending").then_some(row.waits_on).flatten();
+            (row.id, recipient)
+        })
+        .collect())
+}
+
+pub(in crate::domain) async fn request_picks<C: ConnectionTrait>(
+    connection: &C,
+    scope: Select<space_person_request::Entity>,
+    now: DateTime<Utc>,
+) -> Result<PickDeadlines, DbErr> {
+    let holds = RequestHoldRepository::builder()
+        .connection(connection)
+        .build();
+    let picks = holds.deadlines(scope.clone(), now).await?;
+    let mut gate_rows = holds
+        .expired_not_me_gate_approvals(scope, &picks, now)
+        .await?;
+    let reopened = reopened_gate_projections(connection, &mut gate_rows, now).await?;
+    Ok(picks.with_reopened_gates(reopened))
+}
+
+pub(in crate::domain) async fn reopened_gates<C: ConnectionTrait>(
+    connection: &C,
+    scope: GateScope<'_>,
+    now: DateTime<Utc>,
+) -> Result<BTreeMap<Uuid, Option<Uuid>>, DbErr> {
+    let query = match scope {
+        GateScope::Tenant(tenant, space) => {
+            let Some(tenant_id) = stored_id(tenant) else {
+                return Ok(BTreeMap::new());
+            };
+            let mut q = space_person_request::Entity::find()
+                .filter(space_person_request::Column::TenantId.eq(tenant_id));
+            if let Some(space_id) = space {
+                q = q.filter(space_person_request::Column::SpaceId.eq(space_id));
+            }
+            q
+        }
+        GateScope::Space(space) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::SpaceId.eq(space)),
+        GateScope::Goals([]) | GateScope::Tasks([]) | GateScope::Ids([]) => {
+            return Ok(BTreeMap::new());
+        }
+        GateScope::Goals(goals) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::GoalId.is_in(goals.iter().copied())),
+        GateScope::Tasks(tasks) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::FromTaskId.is_in(tasks.iter().copied())),
+        GateScope::Ids(ids) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::Id.is_in(ids.iter().copied())),
+        GateScope::Agent(tenant, agent) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::TenantId.eq(tenant))
+            .filter(space_person_request::Column::RequesterAgentId.eq(agent)),
+    };
+    let holds = RequestHoldRepository::builder()
+        .connection(connection)
+        .build();
+    let candidates = holds.held_gate_approval_rows(query).await?;
+    if candidates.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let ids: Vec<_> = candidates.iter().map(|row| row.id).collect();
+    let narrow =
+        space_person_request::Entity::find().filter(space_person_request::Column::Id.is_in(ids));
+    let picks = holds.deadlines(narrow.clone(), now).await?;
+    let mut gate_rows = holds
+        .expired_not_me_gate_approvals(narrow, &picks, now)
+        .await?;
+    reopened_gate_projections(connection, &mut gate_rows, now).await
+}
+
+pub(in crate::domain) async fn reopened_gates_for_rows<C: ConnectionTrait>(
+    connection: &C,
+    rows: &[space_person_request::Model],
+    now: DateTime<Utc>,
+) -> Result<BTreeMap<Uuid, Option<Uuid>>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "approval" && row.gate.is_some() && row.status == "resolved")
+        .map(|row| row.id)
+        .collect();
+    reopened_gates(connection, GateScope::Ids(&ids), now).await
 }
 
 pub(super) async fn waiting(

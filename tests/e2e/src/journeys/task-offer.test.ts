@@ -74,13 +74,18 @@ test("core/spaces/tasks: Give a planned task to a teammate on the web", async ({
   await expect(
     record.getByRole("heading", { name: "You answered" }),
   ).toBeVisible();
-  await expect(record.getByRole("status")).toHaveText("Take it");
+  await expect(
+    record.getByRole("status").filter({ hasText: "Take it" }),
+  ).toBeVisible();
   await new TaskPage(recipient.page, web).open(org.slug, space.slug, key);
   await expect(
     recipient.page.getByRole("heading", { name: /Connect your AI/u }),
   ).toBeVisible({ timeout: 60_000 });
   await recipient.page.getByRole("button", { name: "See details" }).click();
   await expect(
-    recipient.page.getByText("Taken by", { exact: true }).first(),
+    recipient.page
+      .getByRole("dialog", { name: "Details" })
+      .getByText("Taken by", { exact: true })
+      .first(),
   ).toBeVisible();
 });

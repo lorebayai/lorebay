@@ -284,6 +284,7 @@ const sharedRoutes = {
       "display",
       "agents",
       "tasks",
+      "files",
     ],
   },
   inbox: {
@@ -480,7 +481,7 @@ const sharedRoutes = {
   goals: {
     path: "/[namespace]/[space]/goals",
     surface: "space_pages",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
     nav: "spaces",
@@ -505,10 +506,10 @@ const sharedRoutes = {
   goal_live: {
     path: "/[namespace]/[space]/goals/[key]/live",
     surface: "live_view",
-    built: false,
+    built: true,
     audience: { permission: "read_content" },
     frame: "shell",
-    hints: ["goals", "requests", "comments", "pins", "presence", "files"],
+    hints: [],
   },
   goal_check_file: {
     path: "/[namespace]/[space]/goals/[key]/checks/[check]/files/[...name]",

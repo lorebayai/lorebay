@@ -1117,6 +1117,7 @@ async fn clears_person_access(fixture: &Fixture) -> anyhow::Result<()> {
                     &person.tenant_id,
                     TenantKind::Org,
                     &person.person_id,
+                    None,
                     SpaceRoleCapInput::new(Some(SpaceRole::Owner), "Team policies")?,
                     true,
                 )
@@ -1261,6 +1262,7 @@ async fn cap_member_role(
                 &person.tenant_id,
                 TenantKind::Org,
                 &person.person_id,
+                None,
                 cap,
                 true,
             )

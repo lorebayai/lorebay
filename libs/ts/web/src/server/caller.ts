@@ -261,7 +261,7 @@ async function send(
   if (streamBody) requestHeaders.set("Content-Type", streamBody.contentType);
   else if (body !== undefined)
     requestHeaders.set("Content-Type", "application/json");
-  if (endpoint.method !== "GET") {
+  if (endpoint.method !== "GET" && !endpoint.noIdempotencyKey) {
     const key = idempotencyKey.safeParse(options.idempotencyKey);
     if (!key.success) invalidInput();
     requestHeaders.set("Idempotency-Key", key.data);
@@ -362,6 +362,11 @@ export function call<In extends z.ZodType, Out extends z.ZodType>(
   endpoint: ReadEndpoint<In, Out>,
   input: z.input<In>,
   options?: CallOptions,
+): Promise<z.output<Out>>;
+export function call<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: WriteEndpoint<In, Out> & { readonly noIdempotencyKey: true },
+  input: z.input<In>,
+  options?: Omit<CallOptions, "idempotencyKey">,
 ): Promise<z.output<Out>>;
 export function call<In extends z.ZodType, Out extends z.ZodType>(
   endpoint: WriteEndpoint<In, Out>,

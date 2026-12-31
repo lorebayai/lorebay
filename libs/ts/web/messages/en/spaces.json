@@ -6,7 +6,7 @@
     "viewer": "Viewer"
   },
   "getStarted": {
-    "dismissFailed": "Couldn't dismiss Get started. Try again."
+    "dismissFailed": "Couldn't dismiss Setup steps. Try again."
   },
   "joinSpace": {
     "offer": "You can join this space.",
@@ -50,16 +50,17 @@
     "nameLabel": "Name",
     "nameRequired": "Enter a space name.",
     "addressLabel": "Address",
-    "editAddress": "Edit address",
-    "visibilityLabel": "Who can find it?",
+    "editAddress": "Change address",
+    "nonLatinAddress": "Choose a web address. This name has no Latin letters or numbers.",
+    "visibilityLabel": "Who can find it",
     "visibilityOpen": "Open",
     "visibilityPrivate": "Private"
   },
   "spaceLayout": {
     "unavailableOnServer": "This isn’t available on this server.",
     "saveFailed": "Couldn't save the layout. Try again.",
-    "showGetStartedFailed": "Couldn't show Get started. Try again.",
-    "hideGetStartedFailed": "Couldn't hide Get started. Try again."
+    "showGetStartedFailed": "Couldn't show Setup steps. Try again.",
+    "hideGetStartedFailed": "Couldn't hide Setup steps. Try again."
   },
   "unpin": {
     "stillPinned": "{name} is still pinned. {reason}",
@@ -85,7 +86,7 @@
     "unavailable": "{brand} couldn’t get the result of this change. Try again."
   },
   "settingsLoading": {
-    "title": "Space settings",
+    "title": "Settings",
     "ariaLabel": "Loading space settings"
   },
   "spaceAction": {
@@ -111,30 +112,32 @@
     "namedSettingsTitle": "{name} settings"
   },
   "orgSpaces": {
-    "allVisibility": "All visibility",
     "open": "Open",
     "private": "Private",
     "archived": "Archived",
-    "openVisibility": "Open visibility",
-    "privateVisibility": "Private visibility",
-    "archivedVisibility": "Archived visibility",
+    "display": "Display",
+    "visibilityFilter": "Visibility",
+    "showPeopleAndAgents": "People and agents",
+    "showAbout": "About",
+    "clear": "Clear",
     "previous": "Previous",
     "previousPage": "Previous page of spaces",
     "next": "Next",
     "nextPage": "Next page of spaces",
     "pageLabel": "Spaces page {page}",
     "pageRange": "<range></range> of <total></total> spaces",
-    "moreIn": "More in <bdi>{organization}</bdi>",
-    "morePagesLabel": "More in {organization} pages",
+    "youCanJoin": "You can join",
+    "youCanJoinPages": "You can join pages",
+    "joinOrCreate": "Join or create a space",
+    "browseJoinable": "Browse joinable spaces",
     "joinAsOwnerLabel": "Join as Space owner… {space}",
     "joinLabel": "Join {space}",
     "joinAsOwner": "Join as Space owner…",
     "join": "Join",
     "createSpace": "Create a space",
     "searchSpaces": "Search spaces",
-    "spaceVisibility": "Space visibility",
     "noMatch": "No match",
-    "allSpaces": "All spaces",
+    "allSpaces": "Spaces",
     "back": "Back",
     "loadErrorTitle": "Couldn’t load spaces",
     "loadErrorLine": "The server couldn’t load your spaces right now. Try again or reload the page.",

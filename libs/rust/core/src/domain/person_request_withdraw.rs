@@ -749,6 +749,12 @@ async fn check_withdrawal_access(
                     error
                 }
             })?;
+        if let Some(error) =
+            super::space_access::token_outside_space(access.handle().transaction(), caller, None)
+                .await?
+        {
+            return Err(error.into());
+        }
         if caller.is_agent() && !is_asking_agent(caller, parent) {
             return Err(SpaceAccessError::NotFound);
         }

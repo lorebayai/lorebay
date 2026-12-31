@@ -14,9 +14,9 @@ Durations are whole numbers with `ms`, `s`, `m`, `h` or `d` (`1s` is `1000ms`,
 invalid values refuse startup together, reporting every problem at once without
 revealing secret values (`release.<surface>` warns on unknown names and starts;
 invalid `bot_check` settings log an error and disable bot checks; with
-`notifier.adapter` set to `mailgun`, invalid or missing class settings and
-non-HTTPS or non-loopback `notifier.mailgun_api_url` values log an error and
-disable that email class or all email delivery, and invalid
+`notifier.adapter` set to `mailgun` or `smtp`, invalid or missing sender
+settings log an error and disable that email class; invalid provider settings
+turn all email off, and invalid
 `notifications.unsubscribe_keys` log an error and disable category
 unsubscribes).
 Startup logs the numbers explicitly set.
@@ -98,7 +98,7 @@ alone changes nothing:
 | --- | --- | --- | --- |
 | `sign_in.browser_idle` | `400d` | `1h` to `400d` | Browser sign-ins end after going unused this long. |
 | `sign_in.cli_idle` | `90d` | `2s` to `3650d` | CLI sign-ins end after going unused this long. |
-| `sign_in.fresh_for` | `0s` | `0s` to `3650d` | Maximum age of a qualifying sign-in for a sensitive write (`0s` disables the time window). |
+| `sign_in.fresh_for` | `1h` | `0s` to `3650d` | Maximum age of a qualifying browser sign-in or password confirmation for actions that ask for proof, including step-up approvals. At `0s`, each action requires its own proof. |
 | `sign_in.password_min_length` | `12` | `8` to `64` | Fewest characters accepted in a new password. |
 | `sign_in.setup_link` | `72h` | `1s` to `365d` | How long an invitation or password reset link works by default. |
 | `agents.writes_per_minute` | `60` | `1` to `10000` | Writes one agent can make in a minute before waiting. |
@@ -200,6 +200,9 @@ alone changes nothing:
 | `agents.advanced.feed.cards` | `25` | `1` to `100` | Feed cards returned per `list_feed` MCP call. |
 | `agents.advanced.feed.changes` | `5` | `1` to `50` | Newest changes kept per card before merging in `list_feed`. |
 | `agents.advanced.feed.text` | `200` | `50` to `2000` | Characters kept per change text before ellipsis truncation in `list_feed`. |
+| `agents.advanced.hook.reminder_every` | `30m` | `1m` to `24h` | Time between plugin stop reminders, delivered through discovery. |
+| `agents.advanced.hook.pause_after_failure` | `60s` | `1s` to `1h` | Pause after a failed plugin call before trying again, delivered through discovery. |
+| `agents.advanced.hook.refresh_every` | `1h` | `1m` to `24h` | Time between plugin discovery refreshes, delivered through discovery. |
 
 ### tasks
 
@@ -560,6 +563,7 @@ text is measured; lowering a limit leaves already stored text whole.
 | `identity.hash_key` | Required | `64` lowercase hex characters | Shared HMAC key for token and email hashes; must match across processes. |
 | `identity.sign_up` | `invite_only` | `open`, `invite_only`, `allowlist`, `closed` | Who may create an account without an existing invite. |
 | `identity.client_metadata_documents` | `true` | `true` or `false` | Allows OAuth apps to use an HTTPS client metadata document URL as their client ID. |
+| `identity.token_name_length` | `64` | `1` to `64` | Maximum personal token name length in bytes. |
 | `identity.issuers[].issuer` | Required when listed | Unique HTTPS or loopback HTTP URL without query or fragment | Exact `iss` claim accepted from an external OIDC issuer. |
 | `identity.issuers[].jwks_uri` | Required when listed | HTTPS or loopback HTTP URL | JWKS endpoint URL for verifying the issuer's signing keys. |
 | `identity.issuers[].audience` | Required when listed | Nonempty string | Required `aud` claim on tokens from this issuer. |
@@ -593,22 +597,36 @@ text is measured; lowering a limit leaves already stored text whole.
 
 ### Email
 
-With `notifier.adapter` set to `mailgun`, invalid or missing class settings log
-an error and disable that email class, and a `notifier.mailgun_api_url` that
-breaks the HTTPS or loopback rule logs an error and turns all email off (a
-malformed URL refuses startup); an invalid `notifications.unsubscribe_keys`
-entry logs an error and disables category unsubscribes.
+With `notifier.adapter` set to `mailgun` or `smtp`, an invalid or missing
+class From address logs an error naming the key and disables that class.
+Mailgun also requires each class's API key. An invalid provider setting
+turns all email off: a Mailgun API URL that breaks the HTTPS or loopback rule
+(a malformed URL refuses startup), a missing or invalid SMTP server, or an
+incomplete or invalid SMTP credential pair. An invalid
+`notifications.unsubscribe_keys` entry disables category unsubscribes.
+
+SMTP requires TLS: port 465 uses implicit TLS; other ports require STARTTLS
+(587 by default). A loopback host may use plain text on ports other than 465.
+Leave both credentials unset for a server without SMTP authentication. When
+set, credentials must be nonempty and contain no control characters; spaces
+are allowed. Passwords come from configuration or environment variables, never
+command flags. `lorebayd email test --to you@example.com` sends one test
+message without opening the database or saving settings. It reports whether
+the provider accepted the message, which does not guarantee inbox delivery.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `notifier.adapter` | `none` | `none` or `mailgun` | Outgoing email adapter (`none` leaves notifications Inbox-only). |
+| `notifier.adapter` | `none` | `none`, `mailgun` or `smtp` | Outgoing email adapter (`none` leaves notifications Inbox-only). |
 | `notifier.security_from` | unset | Email address | Sender address for security emails (password resets, confirmation links). |
-| `notifier.security_key` | unset | Mailgun domain API key | Secret API key used when sending `security_from` mail. |
+| `notifier.security_key` | unset | Mailgun domain API key | Mailgun only: secret API key used when sending `security_from` mail. |
 | `notifier.transactional_from` | unset | Email address | Sender address for transactional emails. |
-| `notifier.transactional_key` | unset | Mailgun domain API key | Secret API key used when sending `transactional_from` mail. |
+| `notifier.transactional_key` | unset | Mailgun domain API key | Mailgun only: secret API key used when sending `transactional_from` mail. |
 | `notifier.activity_from` | unset | Email address | Sender address for activity digests and summaries. |
-| `notifier.activity_key` | unset | Mailgun domain API key | Secret API key used when sending `activity_from` mail. |
+| `notifier.activity_key` | unset | Mailgun domain API key | Mailgun only: secret API key used when sending `activity_from` mail. |
 | `notifier.mailgun_api_url` | `https://api.mailgun.net` | HTTPS or loopback HTTP URL | Mailgun API base URL. |
+| `notifier.smtp_server` | unset | `host[:port]` | SMTP server; IPv6 addresses use brackets. Default port 587. |
+| `notifier.smtp_username` | unset | Secret string | SMTP login name; set together with `smtp_password`. |
+| `notifier.smtp_password` | unset | Secret string | SMTP password; set together with `smtp_username`. |
 | `notifications.unsubscribe_keys` | `{}` | Map of `0..=255` to base64url keys (`>= 32` bytes) | Unsubscribe signing keys by ID; the highest ID signs new links while all verify. |
 
 ### Previews
@@ -640,7 +658,7 @@ entry logs an error and disables category unsubscribes.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
-| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `file_search`, `comments`, `personal_spaces`). |
+| `release` | `{}` | Map of surface name to `true` or `false` | Overrides release gates for Core and Host surfaces (unknown surface names warn and start; Core defaults off: `comments`, `personal_spaces`; disabling `tokens` disables token creation, revocation and token list items and pauses existing personal tokens). |
 
 ### TLS
 
@@ -729,8 +747,7 @@ sixths of `capacity.request_timeout` when that is shorter. The web process does
 not read the server's request timeout, so the range of
 `WEB__API__UPLOAD_REPORT_TIMEOUT` fits its `30s` default.
 
-List sizes and `WEB__LISTS__SPACES_AT_ONCE` are capped at `100`, the smallest
-largest page a server allows.
+List sizes and parallel preview and space reads are capped at `100`.
 
 | Key | Default | Range | Meaning |
 | --- | --- | --- | --- |
@@ -742,6 +759,7 @@ largest page a server allows.
 | `WEB__LISTS__LARGE_ROWS` | `50` | `1` to `100` | Files or search groups per page in Files, rows per page in Inbox (Waiting on you, New for you and All) and displayed rows per page in Audit log. The Feed unseen view caps at `50` even if set higher. |
 | `WEB__LISTS__AUDIT_ROWS` | `100` | `1` to `100` | Audit events read per API call. |
 | `WEB__LISTS__SPACES_AT_ONCE` | `8` | `1` to `100` | Spaces read at once when loading Feed actor filter menus. |
+| `WEB__LISTS__PREVIEW_READS_AT_ONCE` | `8` | `1` to `100` | Preview state reads at once for file tiles that cannot use a rendition grant. |
 | `WEB__LISTS__SEARCH_AFTER` | `20` | `1` to `100` | Row count above which a list shows search and filters alongside Display. |
 | `WEB__LISTS__RECENT_VISITS` | `5` | `1` to `100` | Recently opened records remembered per person and namespace in Search. |
 | `WEB__LIVE__RECONNECT_FIRST` | `1s` | `100ms` to `1h` | First retry delay after a dropped live stream or page read. |
@@ -749,6 +767,7 @@ largest page a server allows.
 | `WEB__LIVE__HINT_GAP` | `1s` | `1s` to `1m` | Minimum gap between refreshes per hint kind. Time-sensitive kinds (`inbox`, `display`, `feed`, `access`, `members`, `scope_lost`, `resync`, `open`) cap at `1s`. |
 | `WEB__LIVE__RECHECK` | `10s` | `1s` to `5m` | Deadline for rechecking access on a live outline. |
 | `WEB__LIVE__SESSION_CHECK` | `30s` | `1s` to `5m` | How often an open web page checks whether its sign-in still works. |
+| `WEB__LIVE__PREVIEW_RENEW` | `30s` | `1s` to `5m` | How often an active file viewer renews its preview grants. |
 | `WEB__LIVE__CLOCK` | `60s` | `1s` to `1h` | Interval between clock ticks on the live task view. |
 | `WEB__FORMS__SEARCH_DELAY` | `180ms` | `1ms` to `10s` | Delay before committing a search query on My agents, the Knowledge page, and the Files page. |
 | `WEB__FORMS__TOAST` | `10s` | `1s` to `10m` | Duration for the planned 10-second toast messages, including Undo toasts and ordinary long messages. Separate inline decision windows and default 5-second toasts stay unchanged. |

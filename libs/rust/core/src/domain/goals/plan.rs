@@ -29,6 +29,7 @@ use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::live_database_now;
 use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::stored::{require_stored_id, stored_id};
+use crate::domain::suggestions::next_unread_back_suggestion;
 use crate::domain::suggestions::{
     address_goal_suggestion_in_plan, check_goal_suggestion_addressable,
 };
@@ -37,6 +38,7 @@ use crate::domain::task_leases::{
     open_descendant_ids, record_flag_change, task_event,
 };
 use crate::domain::task_links::insert_blockers;
+use crate::domain::task_snapshot;
 use crate::domain::task_state::{TaskState, change_state};
 use crate::domain::tasks::create_goal_planned_tasks;
 use crate::entity::space_member_suggestion;
@@ -49,8 +51,7 @@ use crate::operation::object_refs;
 use crate::repository::{
     GoalCheckRepository, GoalPlanDropRepository, GoalPlanItemCheckRepository,
     GoalPlanItemRepository, GoalPlanMilestoneCheckRepository, GoalPlanMilestoneRepository,
-    GoalPlanRepository, GoalRoundRepository, TaskRepository, TaskResultRepository, TaskSnapshot,
-    unique_uuids,
+    GoalPlanRepository, GoalRoundRepository, TaskRepository, TaskResultRepository, unique_uuids,
 };
 use crate::{
     CallTarget, Caller, LibraryState, PersonRef, TASK_CANCELED, TargetKind, Write, WriteOperation,
@@ -1009,6 +1010,7 @@ async fn build_recorded_plan_revision(
         None => format!("Plan rev {} recorded · no round cap stated.", plan.number),
     };
     Ok(RecordedPlanRevision {
+        next: next_unread_back_suggestion(reader.1, tx, reader.2, goal).await?,
         plan: built.plan,
         created,
         canceled,
@@ -1044,7 +1046,7 @@ async fn readable_tasks(
     // A blocking request that ran out still reads as waiting until a write reconciles it.
     let db_now = live_database_now(tx).await?;
     let lease = state.settings().core.tasks.claim_lease;
-    let snapshot = TaskSnapshot::for_tasks(tx, ids, db_now, lease).await?;
+    let snapshot = task_snapshot::for_tasks(tx, ids, db_now, lease).await?;
     let rows = TaskRepository::builder()
         .connection(tx)
         .snapshot(Some(snapshot))

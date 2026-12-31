@@ -19,7 +19,7 @@ use super::feed_query::{
     live_cards, readable_changes,
 };
 use super::mapping::scopes;
-use crate::domain::agent_names::former_person_name;
+use crate::domain::agent_names::{former_person_name, qualified_token_name};
 use crate::domain::goals::{
     GoalAgent, GoalConfirmation, compute_diff, load_goal_updates, missed_update_notes, state_words,
     summaries_with_updates,
@@ -477,6 +477,16 @@ impl Records {
             .chain(rows.clone().filter_map(|row| row.actor_person_id))
             .chain(agents.values().map(|member| member.account_id))
             .chain(findings.values().map(|finding| finding.person_id))
+            .chain(rows.clone().filter_map(|row| value_id(row, "owner")))
+            .chain(
+                rows.clone()
+                    .filter_map(|row| value_id(row, "previous_owner")),
+            )
+            .chain(
+                findings
+                    .values()
+                    .filter_map(|finding| finding.evidence_token_person_id),
+            )
             .collect::<BTreeSet<_>>();
         Ok(Self {
             people: by_id!(load!(tx, tenant, people, person, Id)),
@@ -701,6 +711,8 @@ impl Records {
             }
             "goal_update" => return self.goal_update_words(row),
             "spend_passed_budget" => message!(messages, "goal-spend-passed-budget").english(),
+            "goal_set" => message!(messages, "core-feed-goal-set").english(),
+            "goal_passed_on" => return self.goal_passed_words(row, key),
             "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
             "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
             "goal_reopened" => message!(messages, "core-feed-goal-reopened").english(),
@@ -727,6 +739,26 @@ impl Records {
             .english(),
             _ => return None,
         })
+    }
+
+    fn goal_passed_words(&self, row: &change::Model, key: String) -> Option<String> {
+        let name = |id| {
+            self.person(id).map_or_else(
+                || message!(messages, "core-feed-removed").english(),
+                |person| former_person_name(&person.name, person.former),
+            )
+        };
+        Some(
+            message!(
+                messages,
+                "core-feed-goal-passed-on",
+                goal = MessageValue::Text(key),
+                owner = MessageValue::Text(name(value_id(row, "owner")?)),
+                previous = MessageValue::Text(name(value_id(row, "previous_owner")?)),
+                cause = MessageValue::Text(row.values.get("cause")?.as_str()?.to_owned())
+            )
+            .english(),
+        )
     }
 
     fn goal_update_words(&self, row: &change::Model) -> Option<String> {
@@ -816,18 +848,22 @@ impl Records {
                     .label();
                     (name, checker)
                 }),
-            None => self
-                .person(finding.person_id)
-                .map(|person| (person.name.clone(), person.name)),
+            None => self.person(finding.person_id).map(|person| {
+                let name = finding
+                    .token_name
+                    .as_deref()
+                    .map_or(person.name.clone(), |token| {
+                        qualified_token_name(token, &person.name)
+                    });
+                (name.clone(), name)
+            }),
         };
         let named_agent = names.as_ref().and(finding.agent_id);
         let (author, checker) = names.unwrap_or_else(|| {
             let removed = message!(messages, "core-feed-removed").english();
             (removed.clone(), removed)
         });
-        let evidence_agent = finding
-            .evidence_agent_id
-            .and_then(|id| self.agent_for_reader(row.tenant_id, row.space_id, id));
+        let evidence_agent = self.finding_evidence_name(row, finding);
         let state = state_words(
             finding,
             wording,
@@ -836,6 +872,25 @@ impl Records {
         )
         .ok()?;
         Some((format!("{key} · {state}"), named_agent))
+    }
+
+    fn finding_evidence_name(
+        &self,
+        row: &change::Model,
+        finding: &finding::Model,
+    ) -> Option<String> {
+        let evidence_agent = finding
+            .evidence_agent_id
+            .and_then(|id| self.agent_for_reader(row.tenant_id, row.space_id, id));
+        finding
+            .evidence_token_name
+            .as_deref()
+            .zip(finding.evidence_token_person_id)
+            .and_then(|(token, id)| {
+                self.person(id)
+                    .map(|person| qualified_token_name(token, &person.name))
+            })
+            .or(evidence_agent)
     }
 
     async fn load_proposal_entries(&mut self, access: &FeedAccess<'_>) -> Result<(), FeedError> {

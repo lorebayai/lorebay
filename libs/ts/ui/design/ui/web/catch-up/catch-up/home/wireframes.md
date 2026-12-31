@@ -8,19 +8,25 @@ Elena Ortiz starts on Balanced. The heading says what needs her.
 With no unseen changes, Since you looked leads with the current goals
 of Crew launch, the space she joined last, worst health first.
 Its heading opens the space's Goals list. While the setup card is
-incomplete, [Get started](../../../spaces/spaces/get-started/wireframes.md#get-started-1)
+incomplete, [First steps](../../../spaces/spaces/get-started/wireframes.md#first-steps-1)
 sits above it. While a request waits, Waiting on you takes first place.
 In a Personal namespace with no space and no Connect your AI card, the
 `homeEmpty` place sits below what Home shows there, where a server may add
 its own content.
+
+While there is nothing waiting and no goal, agent or populated widget, the
+first steps center on the page below “Hello, Elena.” The first sentence says
+where the agents' questions and results will show. A phone gives the shorter
+computer hint and uses full-width tool rows. See the First visit · First steps
+story and its phone state.
 
 Story: Home, a first visit.
 
 ## With a space and no tool
 
 A person with a space and no tool signed in gets the same Connect your AI card
-where Get started stands, below Waiting on you while a request waits. A Viewer
-never gets it, and a shown invitation keeps Get started there instead. A tool
+where First steps stands, below Waiting on you while a request waits. A Viewer
+never gets it, and a shown invitation keeps First steps there instead. A tool
 connected from the card leaves its next step there until the person leaves
 Home.
 
@@ -155,8 +161,7 @@ Stories in Storybook
 ## A personal namespace with no space
 
 The page says there are no spaces yet and offers to create one. With
-nothing else on it, the whole page is empty and centered. A banner, a
-Connect your AI card or what a server adds below keeps the normal layout.
+nothing else on it, first steps center under a welcome seal.
 
 Stories in Storybook
 
@@ -165,13 +170,22 @@ Stories in Storybook
 
 ## Phone, Home
 
-The heading and compact widgets follow the single ordered layout under
-the phone header, which holds the namespace menu and Search. Waiting on
-you leads while a request waits. The question names its asker, space, and
-blocking state when applicable, presents the recommended option and compact
-choices under More answers, and shows one Inbox link below. Any failed agents
-follow after that link. A goal's row is its title, what happened last and its
-health.
+The heading sits under the phone header, which holds the namespace menu,
+Search, and a `⋯` menu for Edit layout (falling back inline at 641–760 px when
+the shell is non-compact). Waiting on you stays a card while a request waits:
+asker, space, blocking state when applicable, recommended answer, More answers,
+and one Inbox link below. Below it (or from the top when nothing waits), each
+active card becomes one flat 56 px row: 32 px rounded icon tile, name, one
+short fact, and arrow, separated by inset hairlines aligned to the label and
+chevron with no outer top or bottom borders. Failed tasks stay visible as a
+leading `XCircle` row at the top when nothing waits (or when no `At work now`
+row covers them), with a red dot and foreground ink. Facts are omitted when the
+page does not read them or while loading (Latest results omits a new count
+until read); danger states (`off`, `blocked`, `failed`, load-failed) show a red
+dot with foreground ink, positive/active states (`On track`, `working`) show a
+green dot with muted ink, and plain counts and `at risk` stay muted with no dot.
+Tapping a row opens the same panel or route as the card header on desktop (or
+retries a failed read).
 
 Story: Phone, Home.
 

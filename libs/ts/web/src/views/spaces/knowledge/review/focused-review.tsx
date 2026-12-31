@@ -259,6 +259,7 @@ export function FocusedReview({
   focusOnOpen,
   ruleSnapshot,
   completedAction,
+  renderChangeAction,
   paneRef,
   comments: recordComments,
   editOnApprove = true,
@@ -283,6 +284,7 @@ export function FocusedReview({
   focusOnOpen: boolean;
   ruleSnapshot?: Omit<RuleConfirmationSnapshot, "proposal" | "agent">;
   completedAction?: ReactNode;
+  renderChangeAction?: (change: Change) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
   editOnApprove?: boolean;
@@ -730,11 +732,21 @@ export function FocusedReview({
     else activeHeading.current?.focus();
   }, [decisions, proposal.condition, proposal.changes]);
 
+  const [paneScrolls, setPaneScrolls] = useState(false);
   useLayoutEffect(() => {
-    // The pane can end below the fold; the review actions stay in view beside the thread.
-    if (commentsOpen && !phone)
-      paneFoot.current?.scrollIntoView({ block: "nearest" });
-  }, [commentsOpen, phone]);
+    const element = paneBody.current;
+    if (!element || phone) return;
+    const update = () => {
+      setPaneScrolls(element.scrollHeight > element.clientHeight + 1);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    return () => {
+      observer.disconnect();
+    };
+  }, [phone, open, current?.id, commentsOpen]);
 
   useLayoutEffect(() => {
     if (commentsOpen || !restoreComments.current) return;
@@ -990,8 +1002,10 @@ export function FocusedReview({
   function renderPane(body: ReactNode, foot?: ReactNode) {
     const completed =
       !proposal.erasure &&
+      !proposal.erasedAt &&
+      !proposal.changes.every((change) => change.erasure) &&
       pending.length === 0 &&
-      stale.length === 0 &&
+      stale.every((change) => change.staleReason === "removed") &&
       completedAction;
     const pinned = (held || foot || completed) && (
       <>
@@ -1017,7 +1031,7 @@ export function FocusedReview({
           </Notice>
         )}
         {foot}
-        {completed}
+        {completed && <div className={css.completedAction}>{completed}</div>}
       </>
     );
     const pane = (
@@ -1031,7 +1045,7 @@ export function FocusedReview({
         <div
           className={css.paneBody}
           ref={paneBody}
-          tabIndex={phone ? 0 : undefined}
+          tabIndex={phone || paneScrolls ? 0 : undefined}
           role={phone ? "region" : undefined}
           aria-label={
             phone
@@ -1049,7 +1063,58 @@ export function FocusedReview({
         )}
       </section>
     );
-    if (!phone) return pane;
+    const commentsOverlay = commentsOpen && comments ? comments : undefined;
+    const overlay = (
+      <OverlayPresence
+        selection={commentsOverlay}
+        selectionKey={
+          commentsOverlay
+            ? viewStateKey(
+                commentsOverlay.namespaceId,
+                commentsOverlay.recordId,
+              )
+            : undefined
+        }
+        canShow={(record) =>
+          !proposal.erasure &&
+          record.namespaceId === comments?.namespaceId &&
+          record.recordId === comments.recordId
+        }
+      >
+        {(_, lifecycle) =>
+          comments && (
+            <CommentsPanel
+              {...lifecycle}
+              record={comments}
+              layout="proposal"
+              phone={phone}
+              autoFocus={!phone}
+              footer={
+                phone &&
+                lifecycle.open &&
+                pinned && (
+                  <div ref={sheetFoot} className={css.sheetFoot}>
+                    {pinned}
+                  </div>
+                )
+              }
+              onClose={() => {
+                showComments(false);
+              }}
+              finalFocus={sheetFinalFocus}
+            />
+          )
+        }
+      </OverlayPresence>
+    );
+    if (!phone) {
+      return (
+        <>
+          {pane}
+          {overlay}
+        </>
+      );
+    }
 
     return (
       <Dialog
@@ -1079,45 +1144,7 @@ export function FocusedReview({
             )}
           </div>
           {pane}
-          <OverlayPresence
-            selection={commentsSheet || undefined}
-            selectionKey={
-              commentsSheet
-                ? viewStateKey(
-                    commentsSheet.namespaceId,
-                    commentsSheet.recordId,
-                  )
-                : undefined
-            }
-            canShow={(record) =>
-              !proposal.erasure &&
-              record.namespaceId === comments?.namespaceId &&
-              record.recordId === comments.recordId
-            }
-          >
-            {(_, lifecycle) =>
-              comments && (
-                <CommentsPanel
-                  {...lifecycle}
-                  record={comments}
-                  layout="proposal"
-                  phone
-                  footer={
-                    lifecycle.open &&
-                    pinned && (
-                      <div ref={sheetFoot} className={css.sheetFoot}>
-                        {pinned}
-                      </div>
-                    )
-                  }
-                  onClose={() => {
-                    showComments(false);
-                  }}
-                  finalFocus={sheetFinalFocus}
-                />
-              )
-            }
-          </OverlayPresence>
+          {overlay}
         </DialogContent>
       </Dialog>
     );
@@ -1273,15 +1300,6 @@ export function FocusedReview({
     >
       {commentLauncher(t, comments)}
     </Button>
-  );
-  const commentsPanel = comments && commentsOpen && !phone && (
-    <CommentsPanel
-      record={comments}
-      layout="proposal"
-      phone={false}
-      autoFocus
-      onClose={closeComments}
-    />
   );
   const viewerFoot = (
     <CapabilityLine cause="read-only" className={css.outcome}>
@@ -1659,7 +1677,7 @@ export function FocusedReview({
             : proposal.title}
       </Heading>
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
-      {secondLine(!single || Boolean(commentsPanel))}
+      {secondLine(!single)}
       {closingApproval && relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
@@ -1744,80 +1762,84 @@ export function FocusedReview({
           )}
           {commentsLauncher}
         </header>
-        {commentsPanel || (
-          <>
-            {changes.map((change) => {
-              const summary = summaryRevision(change);
-              const decision = decisions[change.id];
-              return (
-                <Fragment key={change.id}>
-                  {withdrawal && (
-                    <div>
-                      {!single && <strong dir="auto">{change.title}</strong>}
-                      {change.takenBackBy ? (
-                        <p className={css.outcome}>
-                          {notMeWords.takenBackBy(change.takenBackBy)}
-                        </p>
-                      ) : decision ? (
-                        <RecordedOutcome decision={decision} />
-                      ) : (
-                        <p className={css.outcome}>
-                          {statusFor(change) ??
-                            t("web.knowledge.status", { status: "withdrawn" })}
-                        </p>
-                      )}
-                    </div>
-                  )}
-                  {summary && (
-                    <p className={css.meta}>
-                      {summary.after
-                        ? summary.before
-                          ? t.rich(
-                              "web.knowledgeReview.focusedReview.summaryChange",
-                              {
-                                before: summary.before,
-                                after: summary.after,
-                                beforeTag: (v) => <bdi>{v}</bdi>,
-                                afterTag: (v) => <bdi>{v}</bdi>,
-                              },
-                            )
-                          : t.rich(
-                              "web.knowledgeReview.focusedReview.summaryAdded",
-                              {
-                                after: summary.after,
-                                afterTag: (v) => <bdi>{v}</bdi>,
-                              },
-                            )
-                        : t.rich(
-                            "web.knowledgeReview.focusedReview.summaryRemoved",
+        <>
+          {changes.map((change) => {
+            const summary = summaryRevision(change);
+            const decision = decisions[change.id];
+            const changeAction = !single
+              ? renderChangeAction?.(change)
+              : undefined;
+            return (
+              <Fragment key={change.id}>
+                {withdrawal && (
+                  <div>
+                    {!single && <strong dir="auto">{change.title}</strong>}
+                    {change.takenBackBy ? (
+                      <p className={css.outcome}>
+                        {notMeWords.takenBackBy(change.takenBackBy)}
+                      </p>
+                    ) : decision ? (
+                      <RecordedOutcome decision={decision} />
+                    ) : (
+                      <p className={css.outcome}>
+                        {statusFor(change) ??
+                          t("web.knowledge.status", { status: "withdrawn" })}
+                      </p>
+                    )}
+                  </div>
+                )}
+                {summary && (
+                  <p className={css.meta}>
+                    {summary.after
+                      ? summary.before
+                        ? t.rich(
+                            "web.knowledgeReview.focusedReview.summaryChange",
                             {
                               before: summary.before,
+                              after: summary.after,
                               beforeTag: (v) => <bdi>{v}</bdi>,
+                              afterTag: (v) => <bdi>{v}</bdi>,
                             },
-                          )}
-                    </p>
-                  )}
-                  {change.after ? (
-                    <MarkdownView
-                      markdown={change.after}
-                      entries={links}
-                      variant="review"
-                      headingLevel={3}
-                    />
-                  ) : change.kind === "remove" ? (
-                    <p className={css.meta}>
-                      {t("web.knowledgeReview.focusedReview.proposedRemoval", {
-                        title: isolate(change.title),
-                      })}
-                    </p>
-                  ) : null}
-                  {!proposal.rationale && quoted(change.rationale)}
-                </Fragment>
-              );
-            })}
-            {rationale}
-          </>
-        )}
+                          )
+                        : t.rich(
+                            "web.knowledgeReview.focusedReview.summaryAdded",
+                            {
+                              after: summary.after,
+                              afterTag: (v) => <bdi>{v}</bdi>,
+                            },
+                          )
+                      : t.rich(
+                          "web.knowledgeReview.focusedReview.summaryRemoved",
+                          {
+                            before: summary.before,
+                            beforeTag: (v) => <bdi>{v}</bdi>,
+                          },
+                        )}
+                  </p>
+                )}
+                {change.after ? (
+                  <MarkdownView
+                    markdown={change.after}
+                    entries={links}
+                    variant="review"
+                    headingLevel={3}
+                  />
+                ) : change.kind === "remove" ? (
+                  <p className={css.meta}>
+                    {t("web.knowledgeReview.focusedReview.proposedRemoval", {
+                      title: isolate(change.title),
+                    })}
+                  </p>
+                ) : null}
+                {!proposal.rationale && quoted(change.rationale)}
+                {changeAction && (
+                  <div className={css.changeEraseAction}>{changeAction}</div>
+                )}
+              </Fragment>
+            );
+          })}
+          {rationale}
+        </>
       </>,
       readOnlyDecline && formChange && (
         <ReviewChangeActions change={formChange} {...actions} />
@@ -1960,6 +1982,7 @@ export function FocusedReview({
       ) : (
         <div className={css.phoneStack}>
           {changeFoot(phoneChange)}
+          {renderChangeAction?.(phoneChange)}
           <Button
             variant="ghost"
             size="touch"
@@ -1981,40 +2004,33 @@ export function FocusedReview({
     return renderPane(
       <>
         {header}
-        {commentsPanel ? (
-          rationale
-        ) : (
-          <article>
-            <ChangeEvidence
-              context={context}
-              key={current.id}
-              proposal={proposal}
-              change={current}
-              kindLine={kindLineFor(current)}
-              impact={impactFor(current)}
-              pending={pendingIds.has(current.id)}
-              textKey={changeKeys[current.id]}
-              titleLevel={2}
-              layout={layout}
-              why={whyOf(current)}
-              tools={textChanges(current) && layoutControl}
-              detailsOpen={opening.preview}
-              decisions={decisions}
-              drafts={ruleDrafts}
-              links={links}
-              onViewed={markViewed}
-            />
-          </article>
-        )}
+        <article>
+          <ChangeEvidence
+            context={context}
+            key={current.id}
+            proposal={proposal}
+            change={current}
+            kindLine={kindLineFor(current)}
+            impact={impactFor(current)}
+            pending={pendingIds.has(current.id)}
+            textKey={changeKeys[current.id]}
+            titleLevel={2}
+            layout={layout}
+            why={whyOf(current)}
+            tools={textChanges(current) && layoutControl}
+            detailsOpen={opening.preview}
+            decisions={decisions}
+            drafts={ruleDrafts}
+            links={links}
+            onViewed={markViewed}
+          />
+        </article>
         {pending.length > 0 && commentsLauncher}
-        {commentsPanel}
       </>,
       changeFoot(current),
     );
   }
 
-  // Comments covers the open change, so its form moves into the foot beside the thread.
-  const openChange = changes.find(({ id }) => id === open);
   const batchFoot =
     pending.length === 0 ? (
       <p className={css.outcome} role="status">
@@ -2031,20 +2047,10 @@ export function FocusedReview({
           settled={settled}
           textKeys={changeKeys}
           openKey={changeKeys[open]}
-          onShowRest={
-            commentsPanel
-              ? () => {
-                  const target =
-                    (open && !isTextRead(changeKeys[open]) && open) ||
-                    firstUnread?.id;
-                  leaveComments();
-                  if (target) revealChange(target);
-                }
-              : () => {
-                  const key = changeKeys[open];
-                  if (key) showRest(key);
-                }
-          }
+          onShowRest={() => {
+            const key = changeKeys[open];
+            if (key) showRest(key);
+          }}
           nextChange={nextChange}
           onReviewReady={() => focusReady.current?.focus()}
           approveRemaining={held ? undefined : submitBatch}
@@ -2059,17 +2065,18 @@ export function FocusedReview({
   return renderPane(
     <>
       {header}
-      {commentsPanel || (
-        <>
-          {changes.some(textChanges) && layoutControl}
-          <Accordion
-            value={open ? [open] : []}
-            onValueChange={(value) => {
-              setOpen(value.at(-1) ?? "");
-              setForm(null);
-            }}
-          >
-            {changes.map((change) => (
+      <>
+        {changes.some(textChanges) && layoutControl}
+        <Accordion
+          value={open ? [open] : []}
+          onValueChange={(value) => {
+            setOpen(value.at(-1) ?? "");
+            setForm(null);
+          }}
+        >
+          {changes.map((change) => {
+            const changeAction = renderChangeAction?.(change);
+            return (
               <AccordionItem key={change.id} value={change.id}>
                 <AccordionHeader>
                   <AccordionTrigger
@@ -2106,21 +2113,22 @@ export function FocusedReview({
                         onViewed={markViewed}
                       />
                       {changeFoot(change)}
+                      {changeAction && (
+                        <div className={css.changeEraseAction}>
+                          {changeAction}
+                        </div>
+                      )}
                     </div>
                   )}
                 </AccordionPanel>
               </AccordionItem>
-            ))}
-          </Accordion>
-        </>
-      )}
+            );
+          })}
+        </Accordion>
+      </>
     </>,
-    form
-      ? commentsPanel && openChange && (
-          <ReviewChangeActions change={openChange} {...actions} />
-        )
-      : !ownParty && batchFoot && (
-          <div className={css.batchFooter}>{batchFoot}</div>
-        ),
+    !form && !ownParty && batchFoot && (
+      <div className={css.batchFooter}>{batchFoot}</div>
+    ),
   );
 }

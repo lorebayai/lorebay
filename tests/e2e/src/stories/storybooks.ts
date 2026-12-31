@@ -12,7 +12,13 @@ export type Story = {
 };
 type Book = keyof typeof books;
 
-const repoRoot = resolve(import.meta.dirname, "../../../..");
+export const repoRoot = resolve(import.meta.dirname, "../../../..");
+
+export const computerFrame = { viewport: { width: 1280, height: 800 } };
+export const phoneFrame = {
+  viewport: { width: 375, height: 812 },
+  hasTouch: true,
+};
 
 const books = {
   ui: join(repoRoot, "libs/ts/ui/storybook-static"),
@@ -63,10 +69,15 @@ export function listStories(): Story[] {
 }
 
 /** Serves each built Storybook under `/<book>/` on a loopback port. */
-export async function serveStorybooks(): Promise<{
+export async function serveStorybooks(
+  roots: Record<string, string> = books,
+): Promise<{
   origin: string;
   close: () => Promise<void>;
 }> {
+  const normalizedRoots = new Map(
+    Object.entries(roots).map(([book, root]) => [book, resolve(root)]),
+  );
   const server: Server = createServer((request, response) => {
     let path: string;
     try {
@@ -78,8 +89,7 @@ export async function serveStorybooks(): Promise<{
       return;
     }
     const [, book, ...rest] = path.split("/");
-    const bookRoot =
-      book && Object.hasOwn(books, book) ? books[book as Book] : undefined;
+    const bookRoot = book ? normalizedRoots.get(book) : undefined;
     const file = bookRoot && resolve(bookRoot, ...rest);
     if (
       !bookRoot ||
@@ -134,16 +144,16 @@ export type Storybook = {
 export async function openStory(
   page: Page,
   origin: string,
-  story: Story,
+  story: { book: string; id: string },
   theme: "light" | "dark",
   errors: string[],
   direction?: "rtl",
 ) {
-  await page.emulateMedia({ colorScheme: theme });
+  await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   const query = new URLSearchParams({
     id: story.id,
     viewMode: "story",
-    globals: `theme:${theme}${direction ? ";direction:rtl" : ""}`,
+    globals: `theme:${theme};motion:reduce${direction ? ";direction:rtl" : ""}`,
   });
   await page.goto(`${origin}/${story.book}/iframe.html?${query.toString()}`);
   await page.waitForFunction(() => {

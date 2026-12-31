@@ -166,6 +166,10 @@ export const hostedAccountAuth: WebAuth = {
     if (form.code === "throws")
       // A thrown API problem, which the page must not read as an answer.
       throw new WebApiError(500, "sign_in.failed", "problem");
+    if (form.kind === "email_change" && form.code === "confirmed")
+      return { kind: "email_confirmed" };
+    if (form.kind === "email_change" && form.code === "other")
+      return { kind: "email_confirmed", otherAddressPending: true };
     const refusal = form.kind === "sign_up" ? refusals[form.code] : dead;
     if (refusal) return { kind: "refused", ...refusal };
     if (form.name === "Refused")

@@ -69,9 +69,10 @@ export function seedDraft(entry: Entry, folder: string): Draft {
 
 export function slugifyKnowledgeSegment(value: string): string {
   return value
+    .normalize("NFC")
     .trim()
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}._-]+/gu, "-")
+    .replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")
     .replace(/-+/g, "-")
     .replace(/^-+|-+$/g, "");
 }
@@ -221,7 +222,6 @@ export function resolveKeptKnowledge<T extends KnowledgeDraftTarget>(
         shown.mode === "entry" || shown.mode === "history"
           ? shown.entry.id
           : null,
-        shown.mode === "history" ? shown.selected : null,
       )
     : undefined;
   return { replaced, kept, shown, gone, routeKey };

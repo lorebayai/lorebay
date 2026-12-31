@@ -36,6 +36,7 @@ use crate::domain::space_access::{
 use crate::domain::stored::require_stored_id;
 use crate::domain::suggestions::suggestions_for_goal;
 use crate::domain::task_list;
+use crate::domain::task_snapshot;
 use crate::entity::{
     space_goal, space_goal_check, space_goal_term_check, space_goal_terms, space_person_request,
     space_request_relay,
@@ -44,8 +45,7 @@ use crate::messages;
 use crate::repository::{
     GoalCheckRepository, GoalFindingRepository, GoalPageQuery, GoalPursuitRepository,
     GoalRepository, GoalRoundRepository, GoalTermCheckRepository, GoalTermsRepository,
-    MemberRepository, PersonRequestRepository, SpaceSlugRepository, TaskRepository, TaskSnapshot,
-    goal_rank,
+    MemberRepository, PersonRequestRepository, SpaceSlugRepository, TaskRepository, goal_rank,
 };
 use crate::{
     CallTarget, Caller, LibraryState, LinkKind, OperationAccess, OperationHandle, PageOptions,
@@ -69,6 +69,7 @@ pub async fn get_goal(
                 let authorized =
                     check_space(OperationAccess::Read(handle), caller, space, READ_ROLES).await?;
                 let row = GoalRepository::builder()
+                    .token_space(caller.token_space())
                     .connection(handle.transaction())
                     .build()
                     .by_space_and_number(authorized.space.id, goal)
@@ -94,6 +95,7 @@ pub async fn get_goal_by_id(
             CallTarget::Object(TargetKind::Goal, id),
             async |handle| {
                 let row = GoalRepository::builder()
+                    .token_space(caller.token_space())
                     .connection(handle.transaction())
                     .build()
                     .by_id(id)
@@ -192,6 +194,7 @@ async fn own_goal_spaces(
     Ok(match caller.agent_id() {
         Some(agent) => {
             GoalPursuitRepository::builder()
+                .token_space(caller.token_space())
                 .connection(tx)
                 .build()
                 .namespace_spaces(tenant, person, agent)
@@ -199,6 +202,7 @@ async fn own_goal_spaces(
         }
         None => {
             GoalRepository::builder()
+                .token_space(caller.token_space())
                 .connection(tx)
                 .build()
                 .namespace_spaces(tenant, person)
@@ -330,8 +334,9 @@ async fn goal_work(
     let db_now = live_database_now(tx).await?;
     let timers = &state.settings().core.tasks;
     let snapshot =
-        TaskSnapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
+        task_snapshot::for_spaces(tx, &[goal.space_id], None, db_now, timers.claim_lease).await?;
     let tasks = TaskRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .snapshot(Some(snapshot))
         .build();
@@ -351,6 +356,7 @@ async fn goal_work(
         })
         .collect();
     let questions = PersonRequestRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .build()
         .open_questions_for_goal(goal.id, db_now, shown)
@@ -443,7 +449,7 @@ async fn render_with_words(
     )
     .await?;
     let checks = words::checks(&identities, &checks, &names, &board)?;
-    let rendered = rendered_terms(context, (&row, &terms), (checks, &names)).await?;
+    let rendered = rendered_terms(context, (&row, &terms), (checks, &names, &board)).await?;
     let passed = rendered.checks.iter().filter(|c| c.state == PASSED).count();
     Ok(present_goal_requests(
         Goal {
@@ -576,7 +582,7 @@ async fn goal_board(
         (tx, state, Some(caller)),
         row,
         &space.space.name,
-        (&checks, terms.version),
+        (&checks, terms.version, words::gate_people(terms)?),
         &[],
     )
     .await?;
@@ -619,6 +625,7 @@ async fn no_agent(
         return Ok(None);
     }
     let agents = MemberRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .build()
         .active_agents_for_sponsor(space.space.id, require_stored_id(caller.person_id())?)
@@ -799,6 +806,7 @@ async fn pursuer_filter(
         Reference::Name(_) => {}
     }
     let active: HashSet<Uuid> = GoalPursuitRepository::builder()
+        .token_space(caller.token_space())
         .connection(tx)
         .build()
         .active_agent_ids(spaces)
@@ -1343,7 +1351,11 @@ pub(super) async fn render_draft(
         (tx, state, Some(caller)),
         row,
         &space.space.name,
-        (&draft.checks, row.terms_version),
+        (
+            &draft.checks,
+            row.terms_version,
+            words::gate_people(&draft.terms)?,
+        ),
         &[],
     )
     .await?;
@@ -1368,7 +1380,7 @@ pub(super) async fn render_draft(
         checks.len(),
     );
     goal.title = draft.terms.title.clone();
-    goal.terms = words::terms(&draft.terms, checks, &names)?;
+    goal.terms = words::terms(&draft.terms, checks, &names, &board)?;
     Ok(goal)
 }
 
@@ -1440,11 +1452,11 @@ async fn taken_back(
 async fn rendered_terms(
     context @ (tx, state, _caller): (&DatabaseTransaction, &LibraryState, &Caller),
     (goal, terms): (&space_goal::Model, &space_goal_terms::Model),
-    (checks, names): (Vec<super::GoalCheck>, &words::Names),
+    (checks, names, board): (Vec<super::GoalCheck>, &words::Names, &Board),
 ) -> Result<super::GoalTerms, GoalError> {
     let relayed = terms_relayer(context, goal, terms).await?;
     let taken_back = taken_back((tx, state), goal, terms).await?;
-    let mut rendered = words::terms(terms, checks, names)?;
+    let mut rendered = words::terms(terms, checks, names, board)?;
     rendered.made.relayed = relayed;
     rendered.made.taken_back = taken_back;
     Ok(rendered)

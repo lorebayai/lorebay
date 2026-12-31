@@ -4,12 +4,20 @@ The Create a space screen's text wireframes, one state per heading. [Spaces scre
 
 ## Create a space
 
-In Rowanfield, the form asks for a name and shows its address, and who can find the space, Open or Private. The address can be edited before creating the space. When the server refuses an address and returns a suggestion, a button lets the person try it and moves focus to the address field. A server's own limit shows its line in the form.
+In Rowanfield, a 460px dialog (bottom sheet with a handle and no × on
+phones) asks for `Name` and `Who can find it` (`Open` or `Private`), with
+the address shown behind `Change address`. When the name has no Latin letters
+or numbers, the address field opens with a free suggestion and explains why.
+When the server refuses an address
+and returns a suggestion, a button lets the person try it and moves focus to
+the address field. A server's own limit shows its line in the form. Footer
+buttons (`Cancel` and `Create space`) share equal full width on desktop and
+stack with `Create space` on top on phones or at 200% text size.
 
 Stories in Storybook
 
 - Create
-- Create · phone
+- Create on a phone
 - Address taken
 - Address taken by someone else
 - Address suggested from any script

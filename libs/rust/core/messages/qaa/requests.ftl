@@ -34,6 +34,7 @@ export-request-closed-at = [qaa] Closed at { $at }.
 export-request-reason = [qaa] Reason: { $reason }
 request-withdrawn-offered-again = [qaa] { $task } was offered again
 request-withdrawn-offerer-is-next-owner = [qaa] it would have passed back to { $name }, who offered it
+request-withdrawn-member-removed = [qaa] { $name } was removed from the space
 
 request-stale-goal-dropped = [qaa] { $goal } was dropped
 request-stale-entry-removed = [qaa] { $entry } was removed
@@ -44,6 +45,7 @@ request-already-withdrawn-reason-period = [qaa] Nothing was recorded. { $request
 work-end-task-ended = [qaa] { $task } ended
 request-already-withdrawn-reason = [qaa] Nothing was recorded. { $request } was withdrawn: { $reason }
 
+request-channel-cli-token = CLI, token { $token }
 core-validation-failed-kind-blocked-goal = [qaa] { $request } asks for an answer on a blocked goal. Use lorebay request answer.
 
 request-stale-goal-ended = { $goal } was { $state }

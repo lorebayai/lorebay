@@ -42,7 +42,7 @@ export const getSpace = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
-const checksPassed = z.string().transform((value, ctx) => {
+export const checksPassed = z.string().transform((value, ctx) => {
   const match = /^Checks (\d+) of (\d+)$/u.exec(value);
   if (!match) {
     ctx.addIssue({
