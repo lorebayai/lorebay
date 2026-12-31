@@ -31,12 +31,6 @@ pub(crate) struct ResolvedPick {
     pub scope_held: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum TaskRequestScope {
-    All,
-    BlockingOnly,
-}
-
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PickDeadlines {
     deadlines: BTreeMap<Uuid, Option<DateTime<Utc>>>,
@@ -44,6 +38,11 @@ pub(crate) struct PickDeadlines {
 }
 
 impl PickDeadlines {
+    pub fn with_reopened_gates(mut self, reopened_gates: BTreeMap<Uuid, Option<Uuid>>) -> Self {
+        self.reopened_gates = reopened_gates;
+        self
+    }
+
     pub fn deadline_sql(&self) -> SimpleExpr {
         let stored = Expr::col((Entity, Column::DeadlineAt));
         if self.deadlines.is_empty() {
@@ -148,13 +147,29 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
     }
 
     pub async fn held_gate_approvals(&self, spaces: &[Uuid]) -> Result<Vec<request::Model>, DbErr> {
-        request::Entity::find()
-            .filter(request::Column::SpaceId.is_in(spaces.iter().copied()))
-            .filter(request::Column::Kind.eq("approval"))
-            .filter(request::Column::Gate.is_not_null())
-            .filter(request::Column::Status.eq("resolved"))
-            .filter(request::Column::Id.in_subquery(held_not_me(Column::RequestId)))
+        self.held_gate_approval_rows(
+            request::Entity::find().filter(request::Column::SpaceId.is_in(spaces.iter().copied())),
+        )
+        .await
+    }
+
+    pub async fn held_gate_approval_rows(
+        &self,
+        scope: Select<request::Entity>,
+    ) -> Result<Vec<request::Model>, DbErr> {
+        gate_approvals_with_hold(scope, held_not_me(Column::RequestId))
             .order_by_asc(request::Column::Id)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn expired_not_me_gate_approvals(
+        &self,
+        scope: Select<request::Entity>,
+        picks: &PickDeadlines,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<request::Model>, DbErr> {
+        gate_approvals_with_hold(scope, expired_holds(now, picks, "not_me"))
             .all(self.connection)
             .await
     }
@@ -341,68 +356,9 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         scope: Select<request::Entity>,
         now: DateTime<Utc>,
     ) -> Result<PickDeadlines, DbErr> {
-        let mut picks = PickDeadlines::from_resolved(self.resolve_scope(scope.clone(), now).await?);
-        let mut gate_rows = scope
-            .filter(request::Column::Kind.eq("approval"))
-            .filter(request::Column::Gate.is_not_null())
-            .filter(request::Column::Status.eq("resolved"))
-            .filter(request::Column::Id.in_subquery(expired_holds(now, &picks, "not_me")))
-            .all(self.connection)
-            .await?;
-        if !gate_rows.is_empty() {
-            let refs: Vec<_> = gate_rows.iter().collect();
-            let closing = crate::closing_voids(self.connection, &refs).await?;
-            gate_rows.retain(|row| !closing.contains(&row.id));
-            if !gate_rows.is_empty() {
-                for row in &mut gate_rows {
-                    row.status = "pending".into();
-                    row.waits_on = None;
-                }
-                let mut paired: Vec<_> = gate_rows.iter_mut().map(|row| (row, now)).collect();
-                crate::project_reopened_gates(self.connection, &mut paired).await?;
-                for row in gate_rows {
-                    let recipient = (row.status == "pending").then_some(row.waits_on).flatten();
-                    picks.reopened_gates.insert(row.id, recipient);
-                }
-            }
-        }
-        Ok(picks)
-    }
-
-    pub async fn task_deadlines(
-        &self,
-        tasks: Select<task::Entity>,
-        now: DateTime<Utc>,
-    ) -> Result<PickDeadlines, DbErr> {
-        self.task_deadlines_for(tasks, now, TaskRequestScope::BlockingOnly)
-            .await
-    }
-
-    pub async fn all_task_deadlines(
-        &self,
-        tasks: Select<task::Entity>,
-        now: DateTime<Utc>,
-    ) -> Result<PickDeadlines, DbErr> {
-        self.task_deadlines_for(tasks, now, TaskRequestScope::All)
-            .await
-    }
-
-    async fn task_deadlines_for(
-        &self,
-        tasks: Select<task::Entity>,
-        now: DateTime<Utc>,
-        scope_kind: TaskRequestScope,
-    ) -> Result<PickDeadlines, DbErr> {
-        let ids = QuerySelect::query(&mut tasks.select_only().column(task::Column::Id))
-            .clear_order_by()
-            .to_owned();
-        let mut scope = request::Entity::find()
-            .filter(request::Column::FromTaskId.in_subquery(ids))
-            .filter(held_void_scope());
-        if matches!(scope_kind, TaskRequestScope::BlockingOnly) {
-            scope = scope.filter(request::Column::Blocking.eq(true));
-        }
-        self.deadlines(scope, now).await
+        Ok(PickDeadlines::from_resolved(
+            self.resolve_scope(scope, now).await?,
+        ))
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
@@ -411,6 +367,33 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
     pub async fn update(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.update(self.connection).await
     }
+}
+
+pub(crate) fn task_request_scope(
+    tasks: Select<task::Entity>,
+    blocking_only: bool,
+) -> Select<request::Entity> {
+    let ids = QuerySelect::query(&mut tasks.select_only().column(task::Column::Id))
+        .clear_order_by()
+        .to_owned();
+    let mut scope = request::Entity::find()
+        .filter(request::Column::FromTaskId.in_subquery(ids))
+        .filter(held_void_scope());
+    if blocking_only {
+        scope = scope.filter(request::Column::Blocking.eq(true));
+    }
+    scope
+}
+
+fn gate_approvals_with_hold(
+    scope: Select<request::Entity>,
+    holds: SelectStatement,
+) -> Select<request::Entity> {
+    scope
+        .filter(request::Column::Kind.eq("approval"))
+        .filter(request::Column::Gate.is_not_null())
+        .filter(request::Column::Status.eq("resolved"))
+        .filter(request::Column::Id.in_subquery(holds))
 }
 
 fn resolve_pick(

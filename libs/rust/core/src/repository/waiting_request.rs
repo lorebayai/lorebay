@@ -41,6 +41,7 @@ pub(crate) struct WaitingRequestRepository<'a, C> {
     pub person: &'a str,
     #[builder(default = WaitingAccess::Person)]
     pub access: WaitingAccess,
+    pub reopened_gates: BTreeMap<Uuid, Option<Uuid>>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -93,6 +94,42 @@ pub(crate) struct WaitingSelection<'a> {
     pub kind: Option<&'a str>,
     #[builder(default = None)]
     pub reach: Option<SpaceReach<'a>>,
+}
+
+fn accessible_for(
+    tenant: &str,
+    person: &str,
+    token_space: Option<Uuid>,
+    access: WaitingAccess,
+    pending_approval_filter: SimpleExpr,
+) -> Select<Entity> {
+    let memberships = Query::select()
+        .column(member::Column::SpaceId)
+        .from(member::Entity)
+        .and_where(member::Column::AccountId.eq(stored_id(person)))
+        .and_where(member::Column::AgentId.is_null())
+        .and_where(member::Column::State.eq("active"))
+        .and_where(member::Column::Role.is_in(["owner", "admin", "contributor"]))
+        .to_owned();
+    let membership = Column::SpaceId.in_subquery(memberships);
+    let pending_approval = Condition::all()
+        .add(Column::Status.eq("pending"))
+        .add(Column::Kind.eq("agent_join"))
+        .add(pending_approval_filter);
+    let allowed = match access {
+        WaitingAccess::EligibleSponsor => Condition::all().add(membership),
+        WaitingAccess::Person => Condition::any()
+            .add(membership)
+            .add(pending_approval)
+            .add(Column::SpaceId.is_null()),
+    };
+    let query = Entity::find()
+        .filter(Column::TenantId.eq(stored_id(tenant)))
+        .filter(allowed);
+    match token_space {
+        Some(id) => query.filter(Column::SpaceId.eq(id)),
+        None => query,
+    }
 }
 
 fn oldest_first(query: Select<Entity>) -> Select<Entity> {
@@ -150,33 +187,13 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     }
 
     fn accessible(&self) -> Select<Entity> {
-        let memberships = Query::select()
-            .column(member::Column::SpaceId)
-            .from(member::Entity)
-            .and_where(member::Column::AccountId.eq(stored_id(self.person)))
-            .and_where(member::Column::AgentId.is_null())
-            .and_where(member::Column::State.eq("active"))
-            .and_where(member::Column::Role.is_in(["owner", "admin", "contributor"]))
-            .to_owned();
-        let membership = Column::SpaceId.in_subquery(memberships);
-        let pending_approval = Condition::all()
-            .add(Column::Status.eq("pending"))
-            .add(Column::Kind.eq("agent_join"))
-            .add(self.approval(true));
-        let allowed = match self.access {
-            WaitingAccess::EligibleSponsor => Condition::all().add(membership),
-            WaitingAccess::Person => Condition::any()
-                .add(membership)
-                .add(pending_approval)
-                .add(Column::SpaceId.is_null()),
-        };
-        let query = Entity::find()
-            .filter(Column::TenantId.eq(stored_id(self.tenant)))
-            .filter(allowed);
-        match self.token_space {
-            Some(id) => query.filter(Column::SpaceId.eq(id)),
-            None => query,
-        }
+        accessible_for(
+            self.tenant,
+            self.person,
+            self.token_space,
+            self.access,
+            self.approval(true),
+        )
     }
 
     fn selected(&self, selection: &WaitingSelection<'_>) -> Select<Entity> {
@@ -223,11 +240,12 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
     }
 
     async fn picks(&self, scope: &Select<Entity>) -> Result<PickDeadlines, DbErr> {
-        RequestHoldRepository::builder()
+        Ok(RequestHoldRepository::builder()
             .connection(self.connection)
             .build()
             .deadlines(scope.clone(), self.now)
-            .await
+            .await?
+            .with_reopened_gates(self.reopened_gates.clone()))
     }
 
     async fn pending(
@@ -352,15 +370,30 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             .collect())
     }
 
+    pub async fn sponsor_spaces_for(
+        connection: &C,
+        tenant: &str,
+        person: &str,
+        token_space: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        accessible_for(
+            tenant,
+            person,
+            token_space,
+            WaitingAccess::EligibleSponsor,
+            Expr::val(false),
+        )
+        .filter(Column::SpaceId.is_not_null())
+        .select_only()
+        .column(Column::SpaceId)
+        .distinct()
+        .into_tuple::<Uuid>()
+        .all(connection)
+        .await
+    }
+
     pub async fn sponsor_spaces(&self) -> Result<Vec<Uuid>, DbErr> {
-        self.accessible()
-            .filter(Column::SpaceId.is_not_null())
-            .select_only()
-            .column(Column::SpaceId)
-            .distinct()
-            .into_tuple::<Uuid>()
-            .all(self.connection)
-            .await
+        Self::sponsor_spaces_for(self.connection, self.tenant, self.person, self.token_space).await
     }
 
     pub async fn agent_counts(

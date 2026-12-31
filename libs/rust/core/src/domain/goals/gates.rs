@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use chrono::{DateTime, Utc};
 use lorebay_messages::{Value as MessageValue, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, Select,
+};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -17,12 +19,15 @@ use crate::domain::people::people_with_former;
 use crate::domain::person_request_list::{approval_values, effective_requests};
 use crate::domain::request_ask::invalid;
 use crate::domain::request_decide::{HoldAction, queue_answer_arrival, settle_held_voids};
+use crate::domain::request_not_me::closing_voids;
 use crate::domain::request_reads::waiting_notice;
 use crate::domain::space_access::AuthorizedSpace;
+use crate::domain::stored::stored_id;
 use crate::domain::task_leases;
 use crate::entity::{member, space_goal, space_goal_terms, space_person_request};
 use crate::repository::{
-    GoalRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository, TaskRepository,
+    GoalRepository, GoalTermsRepository, MemberRepository, PersonRequestRepository, PickDeadlines,
+    RequestHoldRepository, TaskRepository,
 };
 use crate::{AskApproval, Caller, PersonRequestError, StoredReason, Write, messages};
 use crate::{LibraryState, PersonRequestStatus, RequestRead, ServerWordsInput};
@@ -341,7 +346,7 @@ async fn load_reopened_gate_context<C: ConnectionTrait>(
     })
 }
 
-pub(crate) async fn project_reopened_gates<C: ConnectionTrait>(
+pub(in crate::domain) async fn project_reopened_gates<C: ConnectionTrait>(
     connection: &C,
     rows: &mut [(&mut space_person_request::Model, DateTime<Utc>)],
 ) -> Result<(), DbErr> {
@@ -384,6 +389,122 @@ pub(crate) async fn project_reopened_gates<C: ConnectionTrait>(
         .map_err(|err| DbErr::Custom(err.to_string()))?;
     }
     Ok(())
+}
+
+pub(in crate::domain) enum GateScope<'a> {
+    Agent(Uuid, Uuid),
+    Goals(&'a [Uuid]),
+    Ids(&'a [Uuid]),
+    Space(Uuid),
+    Tasks(&'a [Uuid]),
+    Tenant(&'a str, Option<Uuid>),
+}
+
+async fn reopened_gate_projections<C: ConnectionTrait>(
+    connection: &C,
+    gate_rows: &mut Vec<space_person_request::Model>,
+    now: DateTime<Utc>,
+) -> Result<BTreeMap<Uuid, Option<Uuid>>, DbErr> {
+    if gate_rows.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let refs: Vec<_> = gate_rows.iter().collect();
+    let closing = closing_voids(connection, &refs).await?;
+    gate_rows.retain(|row| !closing.contains(&row.id));
+    if gate_rows.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    for row in gate_rows.iter_mut() {
+        row.status = "pending".into();
+        row.waits_on = None;
+    }
+    let mut paired: Vec<_> = gate_rows.iter_mut().map(|row| (row, now)).collect();
+    project_reopened_gates(connection, &mut paired).await?;
+    Ok(gate_rows
+        .iter()
+        .map(|row| {
+            let recipient = (row.status == "pending").then_some(row.waits_on).flatten();
+            (row.id, recipient)
+        })
+        .collect())
+}
+
+pub(in crate::domain) async fn request_picks<C: ConnectionTrait>(
+    connection: &C,
+    scope: Select<space_person_request::Entity>,
+    now: DateTime<Utc>,
+) -> Result<PickDeadlines, DbErr> {
+    let holds = RequestHoldRepository::builder()
+        .connection(connection)
+        .build();
+    let picks = holds.deadlines(scope.clone(), now).await?;
+    let mut gate_rows = holds
+        .expired_not_me_gate_approvals(scope, &picks, now)
+        .await?;
+    let reopened = reopened_gate_projections(connection, &mut gate_rows, now).await?;
+    Ok(picks.with_reopened_gates(reopened))
+}
+
+pub(in crate::domain) async fn reopened_gates<C: ConnectionTrait>(
+    connection: &C,
+    scope: GateScope<'_>,
+    now: DateTime<Utc>,
+) -> Result<BTreeMap<Uuid, Option<Uuid>>, DbErr> {
+    let query = match scope {
+        GateScope::Tenant(tenant, space) => {
+            let Some(tenant_id) = stored_id(tenant) else {
+                return Ok(BTreeMap::new());
+            };
+            let mut q = space_person_request::Entity::find()
+                .filter(space_person_request::Column::TenantId.eq(tenant_id));
+            if let Some(space_id) = space {
+                q = q.filter(space_person_request::Column::SpaceId.eq(space_id));
+            }
+            q
+        }
+        GateScope::Space(space) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::SpaceId.eq(space)),
+        GateScope::Goals([]) | GateScope::Tasks([]) | GateScope::Ids([]) => {
+            return Ok(BTreeMap::new());
+        }
+        GateScope::Goals(goals) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::GoalId.is_in(goals.iter().copied())),
+        GateScope::Tasks(tasks) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::FromTaskId.is_in(tasks.iter().copied())),
+        GateScope::Ids(ids) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::Id.is_in(ids.iter().copied())),
+        GateScope::Agent(tenant, agent) => space_person_request::Entity::find()
+            .filter(space_person_request::Column::TenantId.eq(tenant))
+            .filter(space_person_request::Column::RequesterAgentId.eq(agent)),
+    };
+    let holds = RequestHoldRepository::builder()
+        .connection(connection)
+        .build();
+    let candidates = holds.held_gate_approval_rows(query).await?;
+    if candidates.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let ids: Vec<_> = candidates.iter().map(|row| row.id).collect();
+    let narrow =
+        space_person_request::Entity::find().filter(space_person_request::Column::Id.is_in(ids));
+    let picks = holds.deadlines(narrow.clone(), now).await?;
+    let mut gate_rows = holds
+        .expired_not_me_gate_approvals(narrow, &picks, now)
+        .await?;
+    reopened_gate_projections(connection, &mut gate_rows, now).await
+}
+
+pub(in crate::domain) async fn reopened_gates_for_rows<C: ConnectionTrait>(
+    connection: &C,
+    rows: &[space_person_request::Model],
+    now: DateTime<Utc>,
+) -> Result<BTreeMap<Uuid, Option<Uuid>>, DbErr> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| row.kind == "approval" && row.gate.is_some() && row.status == "resolved")
+        .map(|row| row.id)
+        .collect();
+    reopened_gates(connection, GateScope::Ids(&ids), now).await
 }
 
 pub(super) async fn waiting(

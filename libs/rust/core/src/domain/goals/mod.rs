@@ -106,9 +106,10 @@ pub use outline::{
     GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, get_goal_outline,
 };
 mod gates;
-pub(crate) use gates::project_reopened_gates;
 pub(in crate::domain) use gates::{
-    approval_gate, approval_goal, gate_recipient, lock_gate_approval_tasks, stale_reopened_gate,
+    GateScope, approval_gate, approval_goal, gate_recipient, lock_gate_approval_tasks,
+    project_reopened_gates, reopened_gates, reopened_gates_for_rows, request_picks,
+    stale_reopened_gate,
 };
 mod chapters;
 mod history;

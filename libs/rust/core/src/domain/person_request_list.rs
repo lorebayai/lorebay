@@ -816,6 +816,12 @@ async fn request_page(
     )
     .await?;
     let now = live_database_now(handle.transaction()).await?;
+    let reopened = super::goals::reopened_gates(
+        handle.transaction(),
+        super::goals::GateScope::Space(space.space.id),
+        now,
+    )
+    .await?;
     let mut rows = PersonRequestRepository::builder()
         .token_space(caller.token_space())
         .connection(handle.transaction())
@@ -831,6 +837,7 @@ async fn request_page(
             keyword,
             after,
             limit: options.page_size + 1,
+            reopened_gates: &reopened,
         })
         .await?;
     let more = rows.len() > options.page_size as usize;
@@ -4171,12 +4178,19 @@ async fn request_agent_counts(
     if askers.is_empty() {
         return Ok(HashMap::new());
     }
+    let reopened = super::goals::reopened_gates(
+        handle.transaction(),
+        super::goals::GateScope::Tenant(&caller.tenant_id, caller.token_space()),
+        now,
+    )
+    .await?;
     Ok(WaitingRequestRepository::builder()
         .token_space(caller.token_space())
         .now(now)
         .connection(handle.transaction())
         .tenant(caller.tenant_id.as_str())
         .person(caller.person_id())
+        .reopened_gates(reopened)
         .build()
         .agent_counts(askers)
         .await?)

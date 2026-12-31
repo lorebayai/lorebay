@@ -425,10 +425,17 @@ pub(super) async fn open_ownerships(
     write: &Write<'_>,
     goal: &space_goal::Model,
 ) -> Result<Vec<space_person_request::Model>, GoalError> {
+    let now = super::health::now(write)?;
+    let reopened = super::reopened_gates(
+        write.transaction(),
+        super::GateScope::Goals(&[goal.id]),
+        now,
+    )
+    .await?;
     Ok(PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .open_on_goal(goal.id, super::health::now(write)?)
+        .open_on_goal(goal.id, now, &reopened)
         .await?
         .into_iter()
         .filter(|row| row.kind == "ownership")
@@ -481,10 +488,13 @@ pub(in crate::domain) async fn withdraw_owned_offers(
     write: &mut Write<'_>,
     goals: &[Uuid],
 ) -> anyhow::Result<()> {
+    let now = super::health::now(write)?;
+    let reopened =
+        super::reopened_gates(write.transaction(), super::GateScope::Goals(goals), now).await?;
     let rows = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
-        .open_for_goals(goals, super::health::now(write)?)
+        .open_for_goals(goals, now, &reopened)
         .await?;
     let owners = GoalRepository::builder()
         .connection(write.transaction())

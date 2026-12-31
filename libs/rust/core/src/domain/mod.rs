@@ -119,7 +119,7 @@ mod home;
 pub use goals::*;
 pub(crate) use goals::{
     goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
-    preview_passing_goals, preview_passing_goals_with_targets, project_reopened_gates,
+    preview_passing_goals, preview_passing_goals_with_targets,
 };
 pub use home::*;
 pub use space_layout::*;
@@ -647,10 +647,10 @@ pub(super) fn format_count(count: usize) -> String {
 
 mod request_not_me;
 mod request_openings;
-pub(crate) use request_not_me::closing_voids;
 pub use request_not_me::*;
 pub use request_openings::*;
 mod request_relays;
+mod task_snapshot;
 mod verdict_not_me;
 
 mod stored_reason;

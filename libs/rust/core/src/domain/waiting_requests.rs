@@ -15,6 +15,7 @@ use crate::repository::{
 };
 use crate::{CallTarget, Caller, LibraryState, OperationHandle};
 
+use super::goals::{GateScope, reopened_gates};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::people_names;
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
@@ -23,6 +24,7 @@ use super::space_access::{
     readable_space_roles, tenant_space,
 };
 use super::{PageOptions, PersonRequestError, PersonRequestListItem};
+use crate::repository::WaitingAccess;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -132,20 +134,38 @@ pub(crate) async fn count_waiting_requests_in_spaces(
     .await
 }
 
+pub(super) async fn waiting_repository<'a>(
+    tx: &'a DatabaseTransaction,
+    caller: &'a Caller,
+    (token_space, scope_space): (Option<Uuid>, Option<Uuid>),
+    access: WaitingAccess,
+    now: DateTime<Utc>,
+) -> Result<WaitingRequestRepository<'a, DatabaseTransaction>, PersonRequestError> {
+    let reopened =
+        reopened_gates(tx, GateScope::Tenant(&caller.tenant_id, scope_space), now).await?;
+    Ok(WaitingRequestRepository::builder()
+        .token_space(token_space)
+        .now(now)
+        .connection(tx)
+        .tenant(caller.tenant_id.as_str())
+        .person(caller.person_id())
+        .access(access)
+        .reopened_gates(reopened)
+        .build())
+}
+
 async fn count_waiting_requests_at(
     tx: &DatabaseTransaction,
     caller: &Caller,
     now: DateTime<Utc>,
 ) -> Result<BTreeMap<Uuid, u64>, PersonRequestError> {
-    Ok(WaitingRequestRepository::builder()
-        .token_space(caller.token_space())
-        .now(now)
-        .connection(tx)
-        .tenant(caller.tenant_id.as_str())
-        .person(caller.person_id())
-        .build()
-        .counts()
-        .await?)
+    let space = caller.token_space();
+    Ok(
+        waiting_repository(tx, caller, (space, space), WaitingAccess::Person, now)
+            .await?
+            .counts()
+            .await?,
+    )
 }
 
 pub async fn list_waiting_requests(
@@ -273,15 +293,11 @@ async fn waiting_page(
     caller: &Caller,
     read: WaitingRead<'_>,
 ) -> Result<WaitingRequestsPage, PersonRequestError> {
-    let db_now = super::request_decide::live_database_now(handle.transaction()).await?;
+    let tx = handle.transaction();
+    let db_now = super::request_decide::live_database_now(tx).await?;
     let now = db_now.timestamp_millis();
-    let repository = WaitingRequestRepository::builder()
-        .token_space(caller.token_space())
-        .now(db_now)
-        .connection(handle.transaction())
-        .tenant(caller.tenant_id.as_str())
-        .person(caller.person_id())
-        .build();
+    let scope = (caller.token_space(), read.space.or(caller.token_space()));
+    let repository = waiting_repository(tx, caller, scope, WaitingAccess::Person, db_now).await?;
     let selection = WaitingSelection {
         space: read.space.map(WaitingSpace::Id),
         agent: read.filters.agent.as_deref(),

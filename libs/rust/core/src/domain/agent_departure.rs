@@ -546,10 +546,11 @@ pub(crate) async fn pending_outside_requests(
 ) -> anyhow::Result<Vec<space_person_request::Model>> {
     let mut rows = open_outside_requests(transaction, tenant, asker).await?;
     let ids: Vec<_> = rows.iter().map(|row| row.id).collect();
+    let reopened = super::goals::reopened_gates_for_rows(transaction, &rows, now).await?;
     let pending: BTreeSet<_> = PersonRequestRepository::builder()
         .connection(transaction)
         .build()
-        .pending_ids_at(&ids, now)
+        .pending_ids_at(&ids, now, &reopened)
         .await?
         .into_iter()
         .map(|(id, _)| id)
@@ -1998,12 +1999,15 @@ impl DepartureRows {
         transaction: &DatabaseTransaction,
         now: DateTime<Utc>,
     ) -> Result<AgentDeparture, AgentMembershipError> {
+        let reopened =
+            super::goals::reopened_gates_for_rows(transaction, &self.requests, now).await?;
         let pending = PersonRequestRepository::builder()
             .connection(transaction)
             .build()
             .pending_ids_at(
                 &self.requests.iter().map(|row| row.id).collect::<Vec<_>>(),
                 now,
+                &reopened,
             )
             .await?
             .into_iter()
