@@ -140,6 +140,16 @@ button.phoneRow:focus-visible {
   block-size: 100%;
 }
 
+:is(.tileThumb, .phoneThumb, .desktopListThumb, .hitThumb) {
+  --thumbnail-radius: inherit;
+}
+
+:is(.tileThumb, .phoneThumb, .desktopListThumb, .hitThumb):has(
+  > [data-variant]:not([data-variant="cover"])
+) {
+  border: 0;
+}
+
 .tileMeta {
   display: grid;
   gap: 0.15rem;

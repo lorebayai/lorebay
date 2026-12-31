@@ -22,6 +22,7 @@ import {
   listFeed,
 } from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
+import type { TilePreviewEntry } from "../../api/previews";
 import { getAgentSpend, getReturnedFailed } from "../../api/figures";
 import {
   getKnowledgeHealth,
@@ -41,6 +42,7 @@ import { call, WebApiError } from "../../server/caller";
 import { readConsistentPages } from "../../server/consistent-pages";
 import { countFiveGroupEntries } from "../../server/knowledge-health";
 import { walkMembers } from "../../server/people-data";
+import { loadTilePreviewMap } from "../../server/preview-grants";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
   fileKindName,
@@ -329,6 +331,14 @@ async function readMembers(context: OverviewContext) {
   );
 }
 
+type OverviewResultRow = LatestResult & {
+  fileName: string;
+  fileKindRaw: string;
+  fileVersionId?: string;
+  tilePreview?: TilePreviewEntry;
+  legacyImageSrc?: string;
+};
+
 async function readResults(context: OverviewContext) {
   const { namespaceId, space, webBase, timeZone } = context;
   const { items, next_cursor } = await call(listNamespaceResults, {
@@ -338,13 +348,44 @@ async function readResults(context: OverviewContext) {
     // For me first orders only what this read returns.
     limit: 100,
   });
-  const rows = items.flatMap((result): LatestResult | never[] => {
+  const previews = await loadTilePreviewMap({
+    namespaceId,
+    items: items.flatMap((result) => {
+      const [file] = result.files;
+      return file && file.kind !== "link" && file.version_id
+        ? [
+            {
+              spaceId: result.space.id,
+              fileId: file.id,
+              versionId: file.version_id,
+            },
+          ]
+        : [];
+    }),
+  });
+  const rows = items.flatMap((result): OverviewResultRow | never[] => {
     const [file] = result.files;
     if (!file) return [];
     const reported = result.files.find(
       (item) => (item.link?.reports.length ?? 0) > 0,
     );
     const delivered = age(context, result.delivered_at);
+    const isLink = file.kind === "link";
+    const legacyImageSrc =
+      !previews.previewsReleased &&
+      file.kind === "image" &&
+      previewsAsImage(file.name)
+        ? spaceFileDownloadHref(
+            webBase,
+            {
+              namespace: context.namespaceId,
+              spaceSlug: space.slug,
+              spaceId: space.id,
+            },
+            file.id,
+            file.version,
+          )
+        : undefined;
     return {
       id: result.task.task_id,
       taskKey: result.task.key,
@@ -368,28 +409,26 @@ async function readResults(context: OverviewContext) {
           file.size === undefined
             ? ""
             : formats(context.locale).size(file.size),
-        preview:
-          file.kind === "image" && previewsAsImage(file.name)
-            ? {
-                kind: "image",
-                src: spaceFileDownloadHref(
-                  webBase,
-                  {
-                    namespace: context.namespaceId,
-                    spaceSlug: space.slug,
-                    spaceId: space.id,
-                  },
-                  file.id,
-                  file.version,
-                ),
-              }
-            : {
-                kind: "cover",
-                file: {
-                  kind: file.kind === "link" ? "link" : fileNameKind(file.name),
-                },
+        preview: legacyImageSrc
+          ? {
+              kind: "image",
+              src: legacyImageSrc,
+            }
+          : {
+              kind: "cover",
+              file: {
+                kind: isLink ? "link" : fileNameKind(file.name),
               },
+            },
       },
+      fileName: file.name,
+      fileKindRaw: file.kind,
+      fileVersionId: file.version_id,
+      tilePreview:
+        !isLink && file.version_id
+          ? previews.entries[file.version_id]
+          : undefined,
+      legacyImageSrc,
       review: resultState(result),
       waitsOnId: result.waits_on_you ? context.personId : undefined,
       age: delivered.label,
@@ -406,7 +445,11 @@ async function readResults(context: OverviewContext) {
         : undefined,
     };
   });
-  return { rows, complete: !next_cursor };
+  return {
+    rows,
+    previewsReleased: previews.previewsReleased,
+    complete: !next_cursor,
+  };
 }
 
 async function readSeen({

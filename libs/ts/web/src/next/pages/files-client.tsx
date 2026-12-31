@@ -2,7 +2,10 @@
 
 import { useTranslations } from "#translator";
 import { useDisplayChoice } from "@lorebay/ui/display-menu";
-import type { FileCoverPreview } from "@lorebay/ui/file-thumbnail";
+import type {
+  FileCoverPreview,
+  FileThumbnailPreview,
+} from "@lorebay/ui/file-thumbnail";
 import { useFormats } from "@lorebay/ui/format";
 import { formatLinkReports } from "@lorebay/ui/link-report-format";
 import type { Translate } from "@lorebay/ui/messages";
@@ -49,6 +52,7 @@ import {
 import type { FilesPayload } from "./files-read";
 import type { OverviewAnswers } from "./overview-data";
 import { canActInSpace, type TaskSpaceAccess } from "./task-projection";
+import { buildTilePreview } from "./tile-preview-view";
 import { useFreshRead } from "./use-fresh-read";
 import { usePhone } from "./use-phone";
 import { useSources } from "./use-sources";
@@ -115,15 +119,70 @@ function fileCover(
     navigation: RouteNavigation;
   },
   file: SpaceFileSummary,
-  version?: number,
+  version: number | undefined,
+  previewsReleased: boolean,
 ): FileCoverPreview {
   return {
-    kind: file.link ? "link" : fileNameKind(file.title),
+    kind: file.link ? "link" : fileNameKind(file.name),
     image:
-      !file.link && previewsAsImage(file.title)
+      !previewsReleased && !file.link && previewsAsImage(file.name)
         ? spaceFileDownloadHref(webBase, scene, file.id, version)
         : undefined,
   };
+}
+
+const gridSizes =
+  "(min-width: 1500px) 20vw, (min-width: 1280px) 25vw, (min-width: 1024px) 33vw, 50vw";
+
+function fileTileThumbnail({
+  webBase,
+  scene,
+  payload,
+  file,
+  version,
+  size,
+  renderedPx,
+  sizes,
+  allowPreview = true,
+}: {
+  webBase: string;
+  scene: {
+    namespace: string;
+    spaceId: string;
+    spaceSlug: string;
+    navigation: RouteNavigation;
+  };
+  payload: FilesPayload;
+  file: SpaceFileSummary;
+  version: number | undefined;
+  size: string;
+  renderedPx: number;
+  sizes: string;
+  allowPreview?: boolean;
+}): FileThumbnailPreview {
+  const legacyCover = fileCover(
+    webBase,
+    scene,
+    file,
+    version,
+    payload.previewsReleased,
+  );
+  const entry =
+    allowPreview && file.version_id
+      ? payload.tilePreviews[file.version_id]
+      : undefined;
+  return buildTilePreview({
+    entry,
+    previewsReleased: payload.previewsReleased,
+    kind: file.kind,
+    name: file.name,
+    size,
+    webBase,
+    namespaceId: payload.namespaceId,
+    renderedPx,
+    sizes,
+    legacyCover,
+  });
 }
 
 function openFilePage(href: string) {
@@ -732,6 +791,9 @@ export function FilesClient({
       title: group.task.title,
       files: group.files.map((file) => {
         const version = file.match.version ?? file.version ?? undefined;
+        const versionMatches =
+          file.match.version === null || file.match.version === file.version;
+        const sizeLabel = file.size !== undefined ? format.size(file.size) : "";
         const href = spaceFileHref(webBase, scene, file.id, version);
         const cantOpenText = file.link
           ? formatLinkReports(t, format, file.link.reports)
@@ -753,7 +815,24 @@ export function FilesClient({
             scanned: file.match.scanned,
             state: file.match.state,
           }),
-          cover: fileCover(webBase, scene, file, version),
+          cover: fileCover(
+            webBase,
+            scene,
+            file,
+            version,
+            payload.previewsReleased,
+          ),
+          thumbnail: fileTileThumbnail({
+            webBase,
+            scene,
+            payload,
+            file,
+            version,
+            size: sizeLabel,
+            renderedPx: phone ? 36 : 80,
+            sizes: phone ? "36px" : "80px",
+            allowPreview: versionMatches,
+          }),
           onOpen: href
             ? () => {
                 openFilePage(href);
@@ -830,6 +909,9 @@ export function FilesClient({
     const cantOpenText = item.link
       ? formatLinkReports(t, format, item.link.reports)
       : undefined;
+    const sizeLabel = item.size !== undefined ? format.size(item.size) : "";
+    const previewsReleased = payload?.previewsReleased ?? false;
+    const isList = display.view === "list";
     return {
       id: item.id,
       title: item.title,
@@ -838,7 +920,19 @@ export function FilesClient({
       cantOpen: cantOpenText ? { text: cantOpenText } : undefined,
       warnings: fileWarnings(t, item),
       facts,
-      cover: fileCover(webBase, scene, item, item.version),
+      cover: fileCover(webBase, scene, item, item.version, previewsReleased),
+      thumbnail: payload
+        ? fileTileThumbnail({
+            webBase,
+            scene,
+            payload,
+            file: item,
+            version: item.version,
+            size: sizeLabel,
+            renderedPx: phone ? 36 : isList ? 64 : 240,
+            sizes: phone ? "36px" : isList ? "64px" : gridSizes,
+          })
+        : undefined,
       onOpen: href
         ? () => {
             openFilePage(href);

@@ -7,6 +7,7 @@ import { EmptyState } from "@lorebay/ui/empty-state";
 import {
   FileThumbnail,
   type FileCoverPreview,
+  type FileThumbnailPreview,
 } from "@lorebay/ui/file-thumbnail";
 import { FoldRow } from "@lorebay/ui/fold-row";
 import { IconButton } from "@lorebay/ui/icon-button";
@@ -48,6 +49,7 @@ export type FilesListItem = {
   readonly warnings: readonly string[];
   readonly facts: readonly string[];
   readonly cover: FileCoverPreview;
+  readonly thumbnail?: FileThumbnailPreview;
   readonly onOpen?: () => void;
 };
 
@@ -61,6 +63,7 @@ export type FilesHitItem = {
   readonly cantOpen?: { readonly text: string };
   readonly warnings: readonly string[];
   readonly cover: FileCoverPreview;
+  readonly thumbnail?: FileThumbnailPreview;
   readonly onOpen?: () => void;
 };
 
@@ -250,7 +253,7 @@ function PhoneHitRow({
       >
         <span className={css.phoneThumb} aria-hidden="true">
           <FileThumbnail
-            preview={{ kind: "cover", file: hit.cover }}
+            preview={hit.thumbnail ?? { kind: "cover", file: hit.cover }}
             size="xs"
           />
         </span>
@@ -923,7 +926,12 @@ export function FilesListView(props: FilesListViewProps) {
                         <ItemShell className={css.hitRow} onOpen={hit.onOpen}>
                           <span className={css.hitThumb} aria-hidden="true">
                             <FileThumbnail
-                              preview={{ kind: "cover", file: hit.cover }}
+                              preview={
+                                hit.thumbnail ?? {
+                                  kind: "cover",
+                                  file: hit.cover,
+                                }
+                              }
                               fit="wide"
                             />
                           </span>
@@ -984,7 +992,9 @@ export function FilesListView(props: FilesListViewProps) {
                 <ItemShell className={css.phoneRow} onOpen={item.onOpen}>
                   <span className={css.phoneThumb} aria-hidden="true">
                     <FileThumbnail
-                      preview={{ kind: "cover", file: item.cover }}
+                      preview={
+                        item.thumbnail ?? { kind: "cover", file: item.cover }
+                      }
                       size="xs"
                     />
                   </span>
@@ -1022,7 +1032,9 @@ export function FilesListView(props: FilesListViewProps) {
               <ItemShell className={css.desktopListRow} onOpen={item.onOpen}>
                 <span className={css.desktopListThumb} aria-hidden="true">
                   <FileThumbnail
-                    preview={{ kind: "cover", file: item.cover }}
+                    preview={
+                      item.thumbnail ?? { kind: "cover", file: item.cover }
+                    }
                     fit="wide"
                   />
                 </span>
@@ -1070,7 +1082,9 @@ export function FilesListView(props: FilesListViewProps) {
               <ItemShell className={css.tile} onOpen={item.onOpen}>
                 <span className={css.tileThumb} aria-hidden="true">
                   <FileThumbnail
-                    preview={{ kind: "cover", file: item.cover }}
+                    preview={
+                      item.thumbnail ?? { kind: "cover", file: item.cover }
+                    }
                     fit="wide"
                   />
                 </span>
