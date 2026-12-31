@@ -608,9 +608,10 @@ impl BatchState {
                     .get(id)
                     .and_then(|req| {
                         req.goal_id.or_else(|| {
-                            req.from_task_id
-                                .or(req.open_task_id)
-                                .and_then(|tid| self.task_goals.get(&tid).copied().flatten())
+                            [req.from_task_id, req.open_task_id]
+                                .into_iter()
+                                .flatten()
+                                .find_map(|tid| self.task_goals.get(&tid).copied().flatten())
                         })
                     })
                     .is_some_and(|goal| self.muted_goals.contains(&goal)),
