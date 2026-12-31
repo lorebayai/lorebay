@@ -4474,7 +4474,7 @@ async fn postgres_concurrent_mutes_serialize_per_person_limit() {
         held.execute(
             Query::select().expr(
                 Func::cust(Alias::new("pg_advisory_xact_lock"))
-                    .arg(1_953_719_668_i32)
+                    .arg(0x6375_6d74_i32)
                     .arg(key),
             ),
         )
