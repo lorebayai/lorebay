@@ -21,7 +21,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 pub const LIVE_HINTS_CONSUMER: &str = "live_hints";
-pub const LIVE_HINTS_HANDLER_VERSION: i32 = 4;
+pub const LIVE_HINTS_HANDLER_VERSION: i32 = 5;
 pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
 /// Hints the pages that read Core: each event's space, live view, tenant or account scope, by the object's kind.
 pub struct LiveHintConsumer {
@@ -184,7 +184,7 @@ fn hint_kind(object: &str) -> &str {
         "agent" | "agent_sign_in" => "agents",
         "comment" => "comments",
         "figure" => "figures",
-        "file" => "files",
+        "file" | "file_version" => "files",
         "goal" => "goals",
         "member" | "person" => "members",
         "pin" => "pins",
