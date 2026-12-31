@@ -231,7 +231,7 @@ interface InboxContentProps {
   onUndo: (
     subject: InboxRequestSubject,
     binding: InboxDecisionBinding,
-  ) => boolean | void | Promise<boolean | void>;
+  ) => boolean | undefined | Promise<boolean> | Promise<void>;
   onTakeBack?: (
     subject: InboxSubject,
     binding: InboxDecisionBinding,

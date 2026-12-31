@@ -1,8 +1,39 @@
-import { expect } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
 import { test } from "../fixtures";
 import { FocusedRequestPage } from "../pages/request";
 import { setupHeldAnswerInbox } from "./held-answer-setup";
+
+async function loseInboxReply(tab: Page, field: string, arrived: boolean) {
+  let key: string | undefined;
+  let execute: string | undefined;
+  let sends = 0;
+  let checks = 0;
+  const intercept = async (route: Route) => {
+    const request = route.request();
+    const action = request.headers()["next-action"];
+    const body = action && request.postData();
+    if (body?.includes(field)) {
+      key = /"([0-9a-f-]{36})"\]$/u.exec(body)?.[1];
+      const prepared = await route.fetch();
+      execute = /"id":"([0-9a-f]+)","bound"/u.exec(await prepared.text())?.[1];
+      return route.fulfill({ response: prepared });
+    }
+    if (execute && action === execute) {
+      sends++;
+      if (arrived) await route.fetch();
+      return route.abort("connectionreset");
+    }
+    if (key && body?.includes(`"key":"${key}"`)) checks++;
+    return route.fallback();
+  };
+  await tab.route("**/*", intercept);
+  return {
+    sends: () => sends,
+    checks: () => checks,
+    stop: () => tab.unroute("**/*", intercept),
+  };
+}
 
 test("web/requests: a lost decision reply asks by key and shows the receipt", async ({
   target,
@@ -20,10 +51,13 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
     signIn,
     connect,
     needsInbox: () => test.needs("surface.inbox"),
-    questions: ["Should Scout tag the release?"],
+    questions: [
+      "Should Scout tag the release?",
+      "Should Scout publish release notes?",
+    ],
   });
   if (!ctx) return;
-  const { org, tab, space, web, asked } = ctx;
+  const { org, tab, space, web, asked, inbox } = ctx;
   const request = asked[0];
   if (!request) throw new Error("The request was not created");
   await new FocusedRequestPage(tab, web).openSpaceRequest(
@@ -117,4 +151,59 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
     record.getByRole("button", { name: "Send", exact: true }),
   ).toBeEnabled();
   expect(undoWrites).toBe(1);
+
+  await tab.unrouteAll({ behavior: "wait" });
+  await inbox.open(org.slug);
+  await inbox.select("Should Scout tag the release?");
+  await inbox.decide("Ship it");
+  const undo = record.getByRole("button", { name: "Undo", exact: true });
+  const saveFailure = record.getByText(/Couldn’t save this change/u);
+
+  for (const arrived of [false, true]) {
+    const wire = await loseInboxReply(tab, '"undo":true', arrived);
+    try {
+      await undo.click();
+      await expect.poll(wire.checks).toBe(1);
+      if (arrived) {
+        await expect(undo).toHaveCount(0);
+        await expect(
+          record.getByRole("button", { name: "Ship it" }),
+        ).toBeEnabled();
+      } else {
+        await expect(
+          record.getByText("Your decision didn’t arrive. Choose again."),
+        ).toHaveCount(1);
+        await expect(undo).toBeEnabled();
+      }
+      await expect(saveFailure).toHaveCount(0);
+      expect(wire.sends()).toBe(1);
+    } finally {
+      await wire.stop();
+    }
+  }
+
+  await inbox.open(org.slug);
+  const question = record
+    .getByText(/^Should Scout (?:tag the release|publish release notes)\?$/u)
+    .first();
+  const selectedQuestion = await question.innerText();
+  await record.getByRole("button", { name: /Write another answer/u }).click();
+  await record.getByRole("textbox").fill(draft);
+  const wire = await loseInboxReply(tab, `"text":"${draft}"`, true);
+  try {
+    await inbox.decide("Send");
+    await expect.poll(wire.checks).toBe(1);
+    await expect(
+      record.getByText(selectedQuestion, { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      record.getByText(draft, { exact: true }).first(),
+    ).toBeVisible();
+    await expect(
+      record.getByRole("button", { name: "Send", exact: true }),
+    ).toHaveCount(0);
+    expect(wire.sends()).toBe(1);
+  } finally {
+    await wire.stop();
+  }
 });

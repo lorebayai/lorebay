@@ -5,6 +5,7 @@ import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import { useSyncExternalStore } from "react";
 
 import { firstRetryMs, nextRetryMs, pause } from "../../live/page-reads";
+import type { NotMe } from "../../api/requests";
 import type { ActionResult } from "../../shell/action-result";
 import { writeKeyOutcomeAction } from "../actions/request";
 import { networkResult } from "./network-result";
@@ -42,6 +43,13 @@ export function entryTakeBackOutcomeId(
   { mark, version }: { mark?: string; version?: number },
 ) {
   return `${entryTakeBackDecisionId(entryId)}:${mark === undefined ? `version:${String(version)}` : `mark:${mark}`}`;
+}
+
+export function reversalOutcomeId(target: NotMe, proposalId?: string) {
+  if (proposalId) return `not-me:proposal:${proposalId}`;
+  if (target.operation === "not_me_knowledge")
+    return entryTakeBackOutcomeId(target.entry.id, target);
+  return `not-me:${target.operation === "not_me_request" ? "request" : "verdict"}:${target.decision}`;
 }
 
 function subscribe(listener: () => void) {

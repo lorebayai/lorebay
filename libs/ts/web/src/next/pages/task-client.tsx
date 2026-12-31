@@ -78,7 +78,7 @@ import {
 import { projectReading } from "./task-reading";
 import { waitingRequestsForReader } from "./task-request";
 import { taskFileContentUrl, useTaskFiles } from "./task-texts";
-import { useDecisionOutcomes } from "./request-held";
+import { reversalOutcomeId, useDecisionOutcomes } from "./request-held";
 import { useTaskReview, type ScopedVerdictState } from "./use-task-review";
 import { listedUpload, useTaskUploads } from "./use-task-uploads";
 import { usePhone } from "./use-phone";
@@ -693,7 +693,7 @@ export function TaskClient({
             decisionId,
             key,
             () => act(preview),
-            `not-me:verdict:${picked.id}`,
+            reversalOutcomeId(selector),
           )
         : await act();
       if (!result || result === "accepted") {
@@ -1042,8 +1042,9 @@ export function TaskClient({
                 decisionOutcomes.locked(decisionId)
               }
               outcome={
-                decisionOutcomes.outcome(`not-me:verdict:${preview.id}`) ??
-                notMeDialogOutcome
+                decisionOutcomes.outcome(
+                  selector && reversalOutcomeId(selector),
+                ) ?? notMeDialogOutcome
               }
               onConfirm={() => {
                 void takeBackVerdict(preview.id, true);

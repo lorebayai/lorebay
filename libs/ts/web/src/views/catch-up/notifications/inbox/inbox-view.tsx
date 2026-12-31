@@ -1263,6 +1263,7 @@ function InboxContent(projection: InboxViewProps) {
                 Object.entries(previous).filter(([receipt]) => receipt !== key),
               ),
             );
+          return true;
         },
       });
       setCues((prior) => new Set([...prior].filter((item) => item !== id)));

@@ -135,7 +135,7 @@ import {
 } from "./inbox-projection";
 import {
   entryTakeBackDecisionId,
-  entryTakeBackOutcomeId,
+  reversalOutcomeId,
   useDecisionOutcomes,
 } from "./request-held";
 import { handOffHistoryEntry, movedReasonForRequest } from "./request-move";
@@ -721,16 +721,6 @@ type Preview = {
   items: unknown[];
   changed?: boolean;
 };
-
-function reversalOutcomeId({
-  target,
-  proposalId,
-}: Pick<Preview, "target" | "proposalId">) {
-  if (proposalId) return `not-me:proposal:${proposalId}`;
-  if (target.operation === "not_me_knowledge")
-    return entryTakeBackOutcomeId(target.entry.id, target);
-  return `not-me:${target.operation === "not_me_request" ? "request" : "verdict"}:${target.decision}`;
-}
 
 export function InboxClient({
   scope,
@@ -1794,29 +1784,28 @@ export function InboxClient({
     const { intent, key, row } = accepted;
     const outcomeId =
       intent.kind === "not-me" && intent.phase === "confirm"
-        ? reversalOutcomeId(intent)
+        ? reversalOutcomeId(intent.target, intent.proposalId)
         : undefined;
     clearRefusal(outcomeId ?? row);
     try {
       const decision = isDecision(intent);
       const targets = decisionTargets(intent, row);
-      if (decision && !accepted.askOnly && !navigator.onLine) {
-        heldNotes.notSent(targets, outcomeId);
-        acceptedWrites.current.delete(accepted);
-        finishApprovalResume(key);
-        return false;
-      }
-      if (decision && !selection && selected && selectedView?.id === row)
+      const offline = decision && !accepted.askOnly && !navigator.onLine;
+      if (
+        decision &&
+        !offline &&
+        !selection &&
+        selected &&
+        selectedView?.id === row
+      )
         select({ position: selectedView, source: selected });
       const prepared =
-        accepted.execute || accepted.askOnly
+        offline || accepted.execute || accepted.askOnly
           ? undefined
           : await networkResult(() => prepare(intent, key));
       if (
         decision &&
-        prepared &&
-        !prepared.ok &&
-        prepared.code === "unavailable"
+        (offline || (prepared?.ok === false && prepared.code === "unavailable"))
       ) {
         heldNotes.notSent(targets, outcomeId);
         acceptedWrites.current.delete(accepted);
@@ -1950,9 +1939,9 @@ export function InboxClient({
         previous.filter((item) => item.accepted !== accepted),
       );
       finishApprovalResume(key);
-      if (response)
-        accepted.respond(response === "accepted" ? undefined : response.value);
-      if (decision || !response) {
+      const receipt = response === "accepted" ? undefined : response?.value;
+      if (response) accepted.respond(receipt);
+      if (!response || (decision && (!receipt || receipt.kind === "write"))) {
         const focused = selectedRef.current;
         if (response && focused && itemId(focused) === row) rerunFocus();
         void refresh(latest.current.filters);
@@ -3123,7 +3112,8 @@ export function InboxClient({
           message: showText(t, receipt.message),
         }
       : undefined;
-  const reversalId = preview && reversalOutcomeId(preview);
+  const reversalId =
+    preview && reversalOutcomeId(preview.target, preview.proposalId);
   let reversalOutcome: WriteOutcome | undefined = heldNotes.outcome(reversalId);
   if (preview && !sendingPreview && !reversalOutcome) {
     const refusal = shownErrors[reversalId ?? preview.row];
