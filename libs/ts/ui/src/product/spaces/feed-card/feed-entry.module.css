@@ -206,6 +206,15 @@
   --tile-edge: var(--space-control-md);
 }
 
+.phoneTile :global([data-size="feed"]) {
+  --agent-tile-edge: var(--space-control-md);
+}
+
+.phoneTile :global([data-size="feed"] span:last-child:not(:first-child)) {
+  inline-size: 15px;
+  block-size: 15px;
+}
+
 .phoneTitle {
   margin: 0;
   min-inline-size: 0;

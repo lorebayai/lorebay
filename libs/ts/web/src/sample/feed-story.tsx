@@ -197,7 +197,7 @@ function driveCard(
     results && results.length > 0
       ? `${actorName} delivered ${String(results.length)} ${results.length === 1 ? "result" : "results"}${includeSpace ? `, ${spaceName}` : ""}`
       : firstChange
-        ? `${actorName}: ${keepUnits(firstChange.text)}${includeSpace ? `, ${spaceName}` : ""}`
+        ? `${firstChange.text.startsWith(actorName) ? "" : `${actorName}: `}${keepUnits(firstChange.text)}${includeSpace ? `, ${spaceName}` : ""}`
         : includeSpace
           ? spaceName
           : undefined;

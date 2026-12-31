@@ -16,6 +16,7 @@ import {
   FrameSpaceScope,
   FrameWebBase,
   PhoneHeaderActions,
+  PhoneHeaderEnd,
 } from "../../../../shell/app-frame";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -309,9 +310,13 @@ export function FeedView(props: FeedViewProps) {
           }
         />
       )}
-      {props.phone && showDisplay && (
-        <PhoneHeaderActions>{displayMenu}</PhoneHeaderActions>
-      )}
+      {props.phone &&
+        showDisplay &&
+        (props.scope !== undefined ? (
+          <PhoneHeaderActions>{displayMenu}</PhoneHeaderActions>
+        ) : (
+          <PhoneHeaderEnd>{displayMenu}</PhoneHeaderEnd>
+        ))}
       {props.phone && arrivalsButton && (
         <div className={css.phoneArrivals}>{arrivalsButton}</div>
       )}

@@ -40,7 +40,7 @@ import { routePath } from "../../../../routes";
 import {
   FrameSingleKeys,
   FrameWebBase,
-  PhoneHeaderActions,
+  PhoneHeaderEnd,
 } from "../../../../shell/app-frame";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { motionReduced } from "../../../../shell/list-motion";
@@ -828,7 +828,7 @@ export function OrgSpacesView({
         )}
       </header>
       {phone && !empty && state !== "error" && (
-        <PhoneHeaderActions>{displayMenu}</PhoneHeaderActions>
+        <PhoneHeaderEnd>{displayMenu}</PhoneHeaderEnd>
       )}
       {phone && !empty && state !== "error" && showSearchField && (
         <div className={css.phoneSearch}>{searchControl}</div>
