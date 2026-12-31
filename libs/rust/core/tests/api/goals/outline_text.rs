@@ -11,7 +11,7 @@ use lorebay_core::{
 use serde_json::json;
 
 use super::databases;
-use super::findings::{pass, pass_fail, record, start, team};
+use super::findings::{pass, pass_fail, reading, record, start, team};
 use super::plans::revise;
 use super::pursuit::{at, drop_key, release};
 use super::rounds::{goal_parent, round_input, send_round};
@@ -170,6 +170,10 @@ async fn newest_text_keeps_the_stop_and_the_drop_at_the_end() {
 }
 
 async fn seed_closed_chapter_parts(t: &super::findings::Team) {
+    let mut measured = reading(140.0);
+    measured.note = Some("Measured before the rollout".into());
+    record(t, &t.ana, "C-2", measured).await;
+    record(t, &t.quill, "C-2", reading(118.0)).await;
     revise(
         &t.state,
         &t.quill,
@@ -220,7 +224,7 @@ async fn seed_closed_chapter_parts(t: &super::findings::Team) {
 async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time() {
     databases(async |f| {
         let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
+        start(f, &t, vec![pass_fail("Ready"), super::target_check(None)]).await;
         seed_closed_chapter_parts(&t).await;
         let input = Input::builder().chapter(Some(Json(json!(1)))).build();
         let first = outline(&t.state, &t.ana, at("G-1"), input.clone())
@@ -236,6 +240,10 @@ async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time(
             "Remaining: Publish the reviewed release",
             "Next: Ask the owner to review",
             "Result: T-2 v1",
+            "140 ms",
+            "118 ms",
+            "Measured before the rollout",
+            "https://ci.example.com/runs/4821",
         ] {
             assert!(all.contains(detail), "Missing {detail}: {all}");
         }

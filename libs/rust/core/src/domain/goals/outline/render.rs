@@ -282,16 +282,15 @@ pub(super) fn object(
     data: &Loaded,
     content: &Content,
     forms: AgentForms<'_>,
-    (round_cap, compact_requests): (Option<usize>, bool),
+    (round_cap, compact): (Option<usize>, bool),
 ) -> Marked {
-    let request_cap = compact_requests.then_some(BOUNDED_TITLE_CHARS);
+    let request_cap = compact.then_some(BOUNDED_TITLE_CHARS);
     match content {
         Content::Round(r) => round_excerpt(r, round_cap),
         Content::Event(e) => event_line(e, request_cap),
+        Content::Finding(f) if !compact => full_finding(data, f),
         Content::Finding(f) => finding_line(data, f),
-        Content::Request(r)
-            if !compact_requests && r.details.status == PersonRequestStatus::Pending =>
-        {
+        Content::Request(r) if !compact && r.details.status == PersonRequestStatus::Pending => {
             format_waiting_request_whole(r, forms)
         }
         Content::Request(r) => format_asked_request_line_capped(r, forms, request_cap),
@@ -377,6 +376,40 @@ fn finding_line(data: &Loaded, f: &GoalFinding) -> Marked {
         format_month_day(f.recorded_at.0.fixed_offset())
     )
     .into()
+}
+
+fn full_finding(data: &Loaded, f: &GoalFinding) -> Marked {
+    let mut lines = vec![finding_line(data, f)];
+    if let Some(reading) = &f.reading {
+        lines.push(format!("Reading: {} {}", reading.value, reading.unit).into());
+    }
+    if let Some(evidence) = &f.evidence {
+        lines.push(
+            format!(
+                "Evidence by {} · {}",
+                cap(&evidence.by.name, 100),
+                format_month_day(evidence.at.0.fixed_offset())
+            )
+            .into(),
+        );
+        lines.extend(
+            evidence
+                .link
+                .iter()
+                .chain(&evidence.note)
+                .map(|s| s.as_str().into()),
+        );
+        if let Some(file) = &evidence.file {
+            lines.push(format!("{}: {}", file.key, file.name).into());
+            lines.extend(
+                file.removed
+                    .as_ref()
+                    .or(file.short_link.as_ref())
+                    .map(|s| s.as_str().into()),
+            );
+        }
+    }
+    Marked::join(lines, "\n")
 }
 
 fn round_lines(r: &GoalOutlineRound) -> Vec<String> {
