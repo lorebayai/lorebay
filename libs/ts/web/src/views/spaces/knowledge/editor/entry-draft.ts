@@ -221,7 +221,6 @@ export function resolveKeptKnowledge<T extends KnowledgeDraftTarget>(
         shown.mode === "entry" || shown.mode === "history"
           ? shown.entry.id
           : null,
-        shown.mode === "history" ? shown.selected : null,
       )
     : undefined;
   return { replaced, kept, shown, gone, routeKey };

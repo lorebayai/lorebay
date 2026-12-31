@@ -1245,14 +1245,15 @@ export function EntryConfirmation({
   const publishesDirectly = publishing && (!contributor || Boolean(publish));
   const currentSubmission = publishesDirectly && publish ? publish : submission;
   const { outcome, submit } = currentSubmission;
+  const lockScope = outcome?.kind === "pending" || outcome?.kind === "unknown";
   const [dialogScope, setDialogScope] = useState({ key, onlyVersion });
   if (dialogScope.key !== key) {
     setDialogScope({ key, onlyVersion });
-  } else if (outcome === undefined && dialogScope.onlyVersion !== onlyVersion) {
+  } else if (!lockScope && dialogScope.onlyVersion !== onlyVersion) {
     setDialogScope({ key, onlyVersion });
   }
   const lockedOnlyVersion =
-    dialogScope.key === key && outcome !== undefined
+    dialogScope.key === key && lockScope
       ? dialogScope.onlyVersion
       : onlyVersion;
   const dialogKey = `${key}:${String(lockedOnlyVersion)}`;

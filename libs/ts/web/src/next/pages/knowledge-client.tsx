@@ -1962,7 +1962,11 @@ function KnowledgeWorkspace({
         version={
           dialog === "erase-proposal" || dialog === "erase"
             ? undefined
-            : historySelection
+            : dialog === "erase-version" &&
+                resolved.mode === "history" &&
+                eraseTarget?.kind === "version"
+              ? resolved.versions.find((item) => item.n === eraseTarget.version)
+              : historySelection
         }
         phone={phone}
         contributor={contributor}
