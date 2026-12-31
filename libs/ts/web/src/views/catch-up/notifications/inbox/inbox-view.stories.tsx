@@ -57,8 +57,8 @@ export const All: Story = {
     ])
       await expect(canvas.getByRole("button", { name })).toBeInTheDocument();
     await expect(
-      canvas.queryByText("Priya Nair added you", { exact: true }),
-    ).not.toBeInTheDocument();
+      canvas.getByText("Priya Nair added you", { exact: true }),
+    ).toBeVisible();
   },
 };
 

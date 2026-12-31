@@ -507,10 +507,7 @@ export function ActivityRow({
       : undefined,
   ].filter(Boolean) as string[];
   const extraNote =
-    !item.title &&
-    item.text &&
-    item.note &&
-    (item.kind === "Space" || item.kind === "Org")
+    !item.title && item.note && (item.kind === "Space" || item.kind === "Org")
       ? item.note.split(" · ")
       : [];
   const phoneContext = held
@@ -545,7 +542,9 @@ export function ActivityRow({
           {taskActivity || (
             <>
               <Sentence item={item} />
-              {extraNote.length > 0 && ` · ${extraNote.join(" · ")}`}
+              {item.text &&
+                extraNote.length > 0 &&
+                ` · ${extraNote.join(" · ")}`}
             </>
           )}
           {otherSpace && ` · ${otherSpace}`}

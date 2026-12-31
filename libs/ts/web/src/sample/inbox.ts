@@ -772,7 +772,7 @@ const phrases: Record<
   >
 > = {
   result: { note: "Harbor delivered a result", result: faqResult },
-  member: { note: "", fact: "12 people · 1 agent" },
+  member: { note: "Priya Nair added you", fact: "12 people · 1 agent" },
   verdict: {
     verb: "accepted",
     note: "Miles Carter accepted the result",
@@ -827,7 +827,7 @@ const phrases: Record<
     after: "passed to you",
     note: "Remy Vale left Rowanfield · passed to you",
   },
-  older: { note: "", fact: "6 people · 1 agent" },
+  older: { note: "Alex Novak added you", fact: "6 people · 1 agent" },
   "older-result": {
     note: "Quill delivered a result",
     result: {
