@@ -3,7 +3,6 @@
 import { useTranslations } from "#translator";
 import { ChevronRight, LockKeyhole } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link } from "../../../primitives/link";
 import { Skeleton } from "../../../primitives/skeleton";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import type { DirectorySpace } from "./space-directory-model";
@@ -39,9 +38,14 @@ export interface SpaceLedgerProps {
 function LoadingLedger({
   title,
   hideTitle,
-}: Pick<SpaceLedgerProps, "title" | "hideTitle">) {
+  phone,
+}: Pick<SpaceLedgerProps, "title" | "hideTitle" | "phone">) {
   return (
-    <div className={css.layout} aria-busy="true">
+    <div
+      className={css.layout}
+      data-phone={phone || undefined}
+      aria-busy="true"
+    >
       <section className={css.section} aria-label={title}>
         {hideTitle ? (
           <VisuallyHidden render={<h2 />}>{title}</VisuallyHidden>
@@ -78,7 +82,8 @@ export function SpaceLedger({
   onOpen,
 }: SpaceLedgerProps) {
   const t = useTranslations();
-  if (loading) return <LoadingLedger title={title} hideTitle={hideTitle} />;
+  if (loading)
+    return <LoadingLedger title={title} hideTitle={hideTitle} phone={phone} />;
 
   const showPeople = !phone && Boolean(shownFacts?.peopleAndAgents);
   const showAbout = !phone && Boolean(shownFacts?.about);
@@ -102,9 +107,8 @@ export function SpaceLedger({
                   <div className={css.nameBlock}>
                     <div className={css.nameLine}>
                       <h3 className={css.heading} dir="auto">
-                        <Link
+                        <a
                           className={css.name}
-                          variant="ink"
                           href={space.href}
                           onClick={(event) => {
                             if (
@@ -119,7 +123,7 @@ export function SpaceLedger({
                           }}
                         >
                           {space.name}
-                        </Link>
+                        </a>
                       </h3>
                       {space.visibility === "Private" && !space.archived && (
                         <LockKeyhole

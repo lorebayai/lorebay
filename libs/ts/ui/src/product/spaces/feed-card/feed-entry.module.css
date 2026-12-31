@@ -128,8 +128,6 @@
 }
 
 .meta {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--space-2xs);
@@ -206,8 +204,6 @@
 }
 
 .phoneEnd {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: var(--space-2xs);

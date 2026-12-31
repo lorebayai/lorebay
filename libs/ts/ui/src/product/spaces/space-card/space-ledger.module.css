@@ -43,7 +43,7 @@
   transition: background-color var(--duration-fast) var(--easing-out);
 }
 
-.row + .row::before {
+.list > * + *::before {
   position: absolute;
   inset-block-start: 0;
   inset-inline: var(--space-md);
@@ -99,6 +99,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font: inherit;
   color: var(--color-on-surface);
   text-decoration: none;
 }
@@ -176,7 +177,7 @@
   padding-inline: 0;
 }
 
-.layout[data-phone] .row + .row::before {
+.layout[data-phone] .list > * + *::before {
   inset-inline: 0;
 }
 
