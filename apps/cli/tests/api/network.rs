@@ -432,6 +432,7 @@ struct ProxyState {
     refreshes: Arc<AtomicUsize>,
     requests: Arc<Mutex<Vec<Value>>>,
     record_space_gets: Arc<AtomicBool>,
+    record_device_requests: Arc<AtomicBool>,
     record_polls: Arc<AtomicBool>,
     strip_interval: Arc<AtomicBool>,
     discovery_override: Arc<Mutex<DiscoveryOverride>>,
