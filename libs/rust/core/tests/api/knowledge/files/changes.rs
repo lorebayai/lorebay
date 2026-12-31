@@ -122,7 +122,16 @@ async fn proposes_files(f: &Fixture) {
     let CompletedUpload::Knowledge(upload) = report(f, &caller, &stores[1]).await.unwrap() else {
         panic!("expected proposal");
     };
+    assert!(upload.file.is_none());
     assert!(matches!(upload.outcome, KnowledgeWriteOutcome::Proposed(_)));
+    let CompletedUpload::Knowledge(repeated) = report(f, &caller, &stores[0]).await.unwrap() else {
+        panic!("expected proposal repeat");
+    };
+    assert!(repeated.file.is_none());
+    assert!(matches!(
+        repeated.outcome,
+        KnowledgeWriteOutcome::Proposed(_)
+    ));
     let pending = proposals(f).await;
     assert_eq!(pending.len(), 1);
     let after = pending[0].change.entry.as_ref().unwrap();
@@ -180,15 +189,16 @@ async fn staged_edit_repeats_and_lands_in_caller_order() {
 async fn stages_in_order(f: &Fixture) {
     let (caller, entry) = setup(f).await;
     let before = used(f).await;
-    let stores = start(
-        f,
-        &caller,
-        (&entry, 1),
-        changes(),
-        &["chart.txt", "chart.txt"],
+    let edits = KnowledgeChanges::edit_with_files(
+        DisplayNameChange::Keep,
+        None,
+        Some("Revised\u{200b}".into()),
+        Some(Vec::new()),
     )
-    .await
     .unwrap();
+    let stores = start(f, &caller, (&entry, 1), edits, &["chart.txt", "chart.txt"])
+        .await
+        .unwrap();
     send(f, &caller, &stores[0], b"first").await;
     send(f, &caller, &stores[1], b"other").await;
     for _ in 0..2 {
@@ -201,7 +211,14 @@ async fn stages_in_order(f: &Fixture) {
         assert_eq!(current(f, &entry).await.version, Some(1));
         assert_eq!(used(f).await, before);
     }
-    report(f, &caller, &stores[0]).await.unwrap();
+    let CompletedUpload::Knowledge(landed) = report(f, &caller, &stores[0]).await.unwrap() else {
+        panic!("expected edit");
+    };
+    assert!(landed.file.is_none());
+    let KnowledgeWriteOutcome::Direct(landed) = landed.outcome else {
+        panic!("expected version");
+    };
+    assert!(!landed.removed.is_empty());
     let current = current(f, &entry).await;
     assert_eq!(current.version, Some(2));
     let first = current
@@ -214,10 +231,12 @@ async fn stages_in_order(f: &Fixture) {
     let CompletedUpload::Knowledge(repeated) = report(f, &caller, &stores[1]).await.unwrap() else {
         panic!("expected landed repeat");
     };
+    assert!(repeated.file.is_none());
     let KnowledgeWriteOutcome::Direct(repeated) = repeated.outcome else {
         panic!("expected version");
     };
     assert_eq!(repeated.entry.version, Some(2));
+    assert_eq!(repeated.removed, landed.removed);
 }
 
 #[tokio::test]

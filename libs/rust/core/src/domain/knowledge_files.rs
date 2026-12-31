@@ -467,23 +467,33 @@ async fn land_knowledge_file(
             },
         )
         .await?;
+        set_landed_attach_call(write.transaction(), &row, (base, &stores, &removed), None).await?;
         submitted.removed = removed;
         KnowledgeWriteOutcome::Proposed(Box::new(submitted))
     } else {
-        let published = publish_attachment(write, caller, (entry, changes), &row).await?;
+        let published = publish_attachment(
+            write,
+            caller,
+            (entry, changes),
+            &row,
+            (base, &stores, &removed),
+        )
+        .await?;
         KnowledgeWriteOutcome::Direct(KnowledgeEntryWrite {
             entry: published,
             removed,
         })
     };
-    let file = file_parent(write.transaction(), (file.tenant_id, file.id), None).await?;
     if stores.is_empty() {
+        let file = file_parent(write.transaction(), (file.tenant_id, file.id), None).await?;
         create_file_jobs(write, &file, &row).await?;
+        return Ok(KnowledgeUpload {
+            file: Some(proposal_file(write.state().settings(), &file)),
+            outcome,
+        });
     }
     Ok(KnowledgeUpload {
-        file: stores
-            .is_empty()
-            .then(|| proposal_file(write.state().settings(), &file)),
+        file: None,
         outcome,
     })
 }
@@ -525,6 +535,7 @@ async fn publish_attachment(
     caller: &Caller,
     (entry, changes): (entry::Model, KnowledgeChanges),
     row: &stored::Model,
+    call: (i64, &[Uuid], &[String]),
 ) -> Result<KnowledgeEntry, CompleteUploadError> {
     let change = DirectChange::builder()
         .operation(call_operation(row))
@@ -533,22 +544,49 @@ async fn publish_attachment(
         .copy(None)
         .build();
     let published = apply_direct_change(write, caller, change).await?;
-    let mut ids = call_stores(row)?;
-    if ids.is_empty() {
-        ids.push(row.id);
-    }
-    let repo = AgentFileVersionRepository::builder()
-        .connection(write.transaction())
-        .build();
-    // Each store replays the version produced by this call, including after erased-version gaps.
-    for row in repo.by_ids(&ids).await? {
-        let mut call = row.attach_call.clone().ok_or(AgentFileError::StoreEnded)?;
-        call["created_version"] = json!(published.version);
-        let mut landed = row.into_active_model();
-        landed.attach_call = Set(Some(call));
-        repo.update(landed).await?;
-    }
+    set_landed_attach_call(write.transaction(), row, call, published.version).await?;
     Ok(published)
+}
+
+async fn set_landed_attach_call(
+    tx: &DatabaseTransaction,
+    row: &stored::Model,
+    (base, stores, removed): (i64, &[Uuid], &[String]),
+    created_version: Option<i64>,
+) -> Result<(), AgentFileError> {
+    if stores.is_empty() {
+        let Some(version) = created_version else {
+            return Ok(());
+        };
+        let mut call = row.attach_call.clone().ok_or(AgentFileError::StoreEnded)?;
+        call["created_version"] = json!(version);
+        AgentFileVersionRepository::builder()
+            .connection(tx)
+            .build()
+            .set_attach_calls(row.tenant_id, from_ref(&row.id), call)
+            .await?;
+        return Ok(());
+    }
+    let operation = match call_operation(row) {
+        WriteOperation::ChangeKnowledgeEntry => "change_knowledge_entry",
+        _ => "attach_knowledge",
+    };
+    let mut call = json!({
+        "operation": operation,
+        "version": base,
+        "stores": stores,
+        "removed": removed,
+    });
+    if let Some(version) = created_version {
+        call["created_version"] = json!(version);
+    }
+    // Strip `changes` and `staged` on landing so erased versions/proposals retain no entry text.
+    AgentFileVersionRepository::builder()
+        .connection(tx)
+        .build()
+        .set_attach_calls(row.tenant_id, stores, call)
+        .await?;
+    Ok(())
 }
 
 pub(super) async fn replay_knowledge_upload(

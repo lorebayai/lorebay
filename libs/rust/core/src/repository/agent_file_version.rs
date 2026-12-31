@@ -82,6 +82,26 @@ impl<C: ConnectionTrait> AgentFileVersionRepository<'_, C> {
         model.update(self.connection).await
     }
 
+    pub(crate) async fn set_attach_calls(
+        &self,
+        tenant: Uuid,
+        ids: &[Uuid],
+        call: serde_json::Value,
+    ) -> Result<(), DbErr> {
+        for ids in unique_uuids(ids).chunks(RESULT_BATCH) {
+            Entity::update_many()
+                .set(ActiveModel {
+                    attach_call: sea_orm::Set(Some(call.clone())),
+                    ..Default::default()
+                })
+                .filter(Column::TenantId.eq(tenant))
+                .filter(Column::Id.is_in(ids.iter().copied()))
+                .exec(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn by_id(&self, id: Uuid, lock: bool) -> Result<Option<Model>, DbErr> {
         self.one_version(Entity::find_by_id(id), lock.then_some(LockType::Update))
             .await
