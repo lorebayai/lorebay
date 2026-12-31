@@ -1568,15 +1568,25 @@ def _render_part1_agent(data: dict[str, Any], namespace: str, harness: str) -> s
     role = next((item.get("role") for item in spaces if space_id and item.get("id") == space_id), None)
     fields = (("agent_id", agent.get("id")), ("person_id", sponsor.get("id")), ("space_id", space_id), ("role", role))
     ids = " · ".join(f"{label}: {value}" for label, value in (*fields, ("namespace", namespace)) if isinstance(value, str) and value)
+    heading = f"{intro}\n{ids}"
+    organization = data.get("namespace")
+    if isinstance(organization, dict) and (shown_name := _nonempty_str(organization.get("shown_name"))):
+        heading += f"\nOrganization: {shown_name}"
+    if person and (tag := _nonempty_str(data.get("language"))):
+        language = {"en": "English (en)", "zh-CN": "Simplified Chinese (zh-CN)"}.get(tag, tag)
+        heading += (
+            f"\nWrite your questions, results and Knowledge for {person} in {language}, "
+            f"unless the space or {person} says otherwise."
+        )
     others = [f"{item['name']}" for item in spaces if (not space_id or item.get("id") != space_id) and item.get("name")]
 
     def render(kept: list[str], dropped: int) -> str:
         names = _and_list(kept + ["more spaces than fit here (list_spaces names them all)"] if dropped else kept)
         choose = not space_id and len(others) > 1
         ask = f"; ask {person or 'your person'} which one this session is for" if choose else ""
-        return f"{intro}\n{ids}\n{name} {'also ' if space_id else ''}works in {names}{ask}."
+        return f"{heading}\n{name} {'also ' if space_id else ''}works in {names}{ask}."
 
-    return _shorten_list(others, SESSION_START_AGENT_PART_LIMIT, harness, render) if others else f"{intro}\n{ids}"
+    return _shorten_list(others, SESSION_START_AGENT_PART_LIMIT, harness, render) if others else heading
 
 
 def _task_status_words(task: dict[str, Any]) -> str:

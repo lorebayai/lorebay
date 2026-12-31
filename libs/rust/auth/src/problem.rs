@@ -746,7 +746,7 @@ pub(crate) fn agent_only(sentence: impl Into<String>) -> Message {
     Message::verbatim(sentence.into())
 }
 
-/// Words for the sponsor-only disconnect refusal, keeping a host override as written.
+/// The Host's catalog message for the named refusal, with Auth's message as the default.
 pub(crate) fn sponsor_only_disconnect(words: &ServerWords, input: &ServerWordsInput) -> Message {
     words
         .render_message(PersonWordPlace::SponsorOnlyAgentControl, input, || {
@@ -760,7 +760,7 @@ pub(crate) fn sponsor_only_disconnect(words: &ServerWords, input: &ServerWordsIn
         .unwrap_or_default()
 }
 
-/// Words for the generic sponsor-only disconnect refusal, keeping a host override as written.
+/// The Host's catalog message for the generic refusal, with Auth's message as the default.
 pub(crate) fn sponsor_only_disconnect_generic(
     words: &ServerWords,
     input: &ServerWordsInput,
