@@ -25,7 +25,13 @@ import {
   MenuTrigger,
 } from "../../../primitives/menu";
 import { cx } from "../../../styles/cx";
-import { AttachmentRow, Face, Group, Row } from "../../spaces/space-list/rows";
+import {
+  AttachmentRow,
+  Agent,
+  Face,
+  Group,
+  Row,
+} from "../../spaces/space-list/rows";
 import {
   PinIconButton,
   PinMoreSheet,
@@ -182,6 +188,13 @@ export interface ReadingProps {
   changeWaiting?: boolean;
   /** Overrides the default waiting text when a count is included. */
   changeWaitingText?: string;
+  /** Who sent the waiting change, shown with face or agent tool mark when known. */
+  changeWaitingActor?: {
+    name: string;
+    bareName?: string;
+    harness?: string;
+    type?: "agent" | "person";
+  };
   /** The waiting band's button, for a reader who may review. */
   changeLink?: { label: string; href: string };
   fix?: {
@@ -297,6 +310,7 @@ export function Reading({
   spaceName,
   changeWaiting,
   changeWaitingText,
+  changeWaitingActor,
   changeLink,
   fix,
   menu,
@@ -400,13 +414,37 @@ export function Reading({
           <>
             {ruleLine}
             <div className={cx(styles.waiting, coverColors(hue))}>
+              {changeWaitingActor && (
+                <span className={styles.waitingActor}>
+                  {changeWaitingActor.type === "person" ? (
+                    <Face name={changeWaitingActor.name} />
+                  ) : (
+                    <Agent
+                      name={changeWaitingActor.name}
+                      bareName={changeWaitingActor.bareName}
+                      harness={changeWaitingActor.harness}
+                    />
+                  )}
+                </span>
+              )}
               <p>
-                {changeWaitingText ?? t("ui.knowledge.reading.changeWaiting")}
+                {changeWaitingActor
+                  ? t.rich("ui.knowledge.reading.wantsToChange", {
+                      actor:
+                        changeWaitingActor.bareName ?? changeWaitingActor.name,
+                      name: (chunks) => <bdi>{chunks}</bdi>,
+                    })
+                  : (changeWaitingText ??
+                    t(
+                      phone
+                        ? "ui.knowledge.reading.changeWaitingShort"
+                        : "ui.knowledge.reading.changeWaiting",
+                    ))}
               </p>
               {changeLink && (
                 <Button
                   variant="primary"
-                  size={phone ? "touch" : "md"}
+                  size="md"
                   render={<a href={changeLink.href} />}
                   onClick={followAddress}
                 >
@@ -414,6 +452,11 @@ export function Reading({
                 </Button>
               )}
             </div>
+            {(changeWaitingActor || phone || changeWaitingText) && (
+              <p className={styles.note}>
+                {t("ui.knowledge.reading.agentsReadThisVersion")}
+              </p>
+            )}
           </>
         )}
         <Byline

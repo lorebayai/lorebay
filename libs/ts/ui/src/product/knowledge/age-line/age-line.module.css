@@ -7,19 +7,6 @@
   font: var(--type-body-sm);
 }
 .words {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-3xs) var(--space-2xs);
-  white-space: nowrap;
-}
-.bar {
-  display: flex;
-  gap: var(--space-3xs);
-  block-size: 6px;
-}
-.bar span {
-  flex-basis: 0;
-  background: var(--color-primary);
-  border-radius: var(--radius-full);
+  margin: 0;
+  overflow-wrap: anywhere;
 }

@@ -1,6 +1,7 @@
 {
   "ageLine": {
-    "label": "Age of open changes"
+    "label": "Age of open changes",
+    "summary": "{count, plural, one {1 change waiting, oldest {oldest}.} other {{formatted} changes waiting, oldest {oldest}.}}"
   },
   "byline": {
     "provenanceRow": "{label} \u2068{actor}\u2069{hasSponsor, select, yes { for \u2068{sponsor}\u2069} other {}}{hasNote, select, yes {, \u2068{note}\u2069} other {}}, {date}",
@@ -63,6 +64,9 @@
     "ruleInSpace": "Agents read this in full at the start of every session in <v>{space}</v>.",
     "ruleThisSpace": "Agents read this in full at the start of every session in this space.",
     "changeWaiting": "A change is waiting for review. Agents read this version.",
+    "changeWaitingShort": "A change is waiting",
+    "wantsToChange": "<name>{actor}</name> wants to change this",
+    "agentsReadThisVersion": "Agents read this version.",
     "attachments": "Attachments",
     "attachedByLine": "<label>attached by</label> <author><face></face><name>{by}</name></author> <when>{date}</when>",
     "linksBroken": "Links · {count} broken",
