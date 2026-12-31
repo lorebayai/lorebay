@@ -831,8 +831,13 @@ fn browser_link_kind(
     if query.offer_join != Some(true) {
         return Ok(None);
     }
-    let Some(kind @ (LinkKind::File | LinkKind::Knowledge | LinkKind::Request | LinkKind::Task)) =
-        expected
+    let Some(
+        kind @ (LinkKind::File
+        | LinkKind::Goal
+        | LinkKind::Knowledge
+        | LinkKind::Request
+        | LinkKind::Task),
+    ) = expected
     else {
         return Err(not_found_problem().into());
     };
@@ -879,7 +884,14 @@ pub(crate) async fn get_link(
         FoundLink::ConsentHandOff => hand_off_link(&state, &caller, &token, &tenant.id).await,
         FoundLink::StepUpHandOff => step_up_link(&state, &caller, &token).await,
         FoundLink::Goal { tenant_id, goal_id } => {
-            goal_link(&state, &caller, &token, (tenant_id, goal_id)).await
+            goal_link(
+                &state,
+                &caller,
+                (&token, &found),
+                (tenant_id, goal_id),
+                offer_kind,
+            )
+            .await
         }
         FoundLink::Request {
             tenant_id,
@@ -1017,12 +1029,19 @@ async fn step_up_link(
 async fn goal_link(
     state: &AuthState,
     caller: &VerifiedCaller,
-    token: &str,
+    (token, found): (&str, &FoundLink),
     (tenant_id, goal_id): (&str, &str),
+    offer_kind: Option<LinkKind>,
 ) -> Result<Response, AuthProblem> {
     let reader = link_reader(state, caller, tenant_id)
         .await?
         .ok_or_else(not_found_problem)?;
+    if let Some(expected) = offer_kind {
+        let body = read_browser_link(&state.library, &reader, (found, token), expected, None)
+            .await
+            .map_err(link_read_problem)?;
+        return Ok((no_store_headers(), Json(body)).into_response());
+    }
     let link = read_goal_link(&state.library, &reader, goal_id, None)
         .await
         .map_err(|error| match goal_link_error(error) {

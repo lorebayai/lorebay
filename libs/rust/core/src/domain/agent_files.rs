@@ -203,6 +203,10 @@ pub struct AgentFile {
     pub scanned: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<u64>,
+    /// ID of the stored version represented by this file summary.
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hash: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -379,6 +383,7 @@ impl AgentFile {
             .size(Some(size))
             .scanned(stored.scanned)
             .version(stored.version_number.map(|number| number as u64))
+            .version_id(Some(stored.id.to_string()))
             .hash(stored.content_hash.clone())
             .state(
                 stored

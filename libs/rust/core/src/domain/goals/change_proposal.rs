@@ -5,6 +5,7 @@ use sea_orm::IntoActiveModel;
 use serde_json::json;
 
 use super::change::{Draft, draft, goal_key};
+use super::difference::named_lines;
 use super::finish::LockedGoal;
 use super::propose_change::ProposedGoalChange;
 use super::{GoalError, confirmation};
@@ -47,13 +48,16 @@ pub(super) async fn open(
     let mut row = confirmation::new_request(write, caller, goal, (&[], 1)).await?;
     row.kind = "goal_change".into();
     row.reverses_decision = reversal;
-    if reversal.is_some() {
-        row.requester_agent_id = None;
-    }
+    row.requester_agent_id = row.requester_agent_id.filter(|_| reversal.is_none());
     row.prompt = Some(format!("Proposed change: {}", goal.title));
     let base = draft(write.transaction(), goal).await?;
+    let lines = if let Some(reason) = input.fields.drop.as_deref() {
+        vec![drop_line(goal, reason)]
+    } else {
+        named_lines(write.transaction(), &caller.tenant_id, &base, &proposed).await?
+    };
     row.values = Some(json!({
-        "lines":input.fields.drop.as_deref().map_or_else(|| super::difference::lines(&base, &proposed), |reason| vec![drop_line(goal, reason)]),
+        "lines":lines,
         "requires_step_up":input.fields.drop.is_none() && super::difference::reworded(&base, &proposed),
         "base_version":goal.terms_version, "rationale":input.rationale,
         "drop_reason":input.fields.drop,

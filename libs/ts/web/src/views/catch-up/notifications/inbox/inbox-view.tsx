@@ -1109,7 +1109,9 @@ function InboxContent(projection: InboxViewProps) {
   }
 
   function nextWaitingTarget(id: string) {
-    const position = rowNavigation.findIndex((row) => row.id === id);
+    const position = rowNavigation.findIndex(
+      (row) => row.id === id && row.section !== "resolved",
+    );
     return (
       rowNavigation
         .slice(position + 1)
@@ -1489,16 +1491,16 @@ function InboxContent(projection: InboxViewProps) {
           total: cardTotal,
         })
       : undefined;
-  const onNextWaiting =
-    tab === "waiting" && current
-      ? () => {
-          next(current.id);
-        }
-      : undefined;
-  const hasNextWaiting =
-    tab === "waiting" && current
-      ? Boolean(nextWaitingTarget(current.id))
-      : undefined;
+  const canShowNextWaiting =
+    tab === "waiting" && current && view.selected?.section !== "resolved";
+  const onNextWaiting = canShowNextWaiting
+    ? () => {
+        next(current.id);
+      }
+    : undefined;
+  const hasNextWaiting = canShowNextWaiting
+    ? Boolean(nextWaitingTarget(current.id))
+    : undefined;
   const content = (current || activity) && (
     <InboxRecord
       key={paneKey}

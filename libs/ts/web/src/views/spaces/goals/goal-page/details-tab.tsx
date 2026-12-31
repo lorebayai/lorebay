@@ -58,7 +58,7 @@ interface GoalSpendProps {
   agent: string;
 }
 
-function GoalSpend({
+export function GoalSpend({
   used,
   budget,
   currency,
@@ -166,6 +166,34 @@ function GoalSpend({
   );
 }
 
+export function GoalPeriodsList({
+  periods,
+}: {
+  periods: readonly StandingPeriod[];
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  if (!periods.length) return null;
+  return (
+    <ol className={css.history}>
+      {periods
+        .slice()
+        .reverse()
+        .map(({ name, date, outcome }) => (
+          <li key={name} className={css.historyRow}>
+            <span>
+              {name} <small>{formats(locale, "UTC").monthDay(date)}</small>
+            </span>
+            <span className={css.updateHealth} data-tone={periodTones[outcome]}>
+              <Icon icon={healthMarks[periodTones[outcome]]} />
+              {t(periodOutcomeKeys[outcome])}
+            </span>
+          </li>
+        ))}
+    </ol>
+  );
+}
+
 export interface DetailsTabProps {
   outcome: ReactNode;
   showHeading?: boolean;
@@ -192,6 +220,8 @@ export interface DetailsTabProps {
   history?: readonly { title: string; detail: ReactNode }[];
   spend?: Omit<GoalSpendProps, "onStop">;
   periods?: readonly StandingPeriod[];
+  hideSpend?: boolean;
+  hidePeriods?: boolean;
   onStop?: () => void;
 }
 
@@ -259,10 +289,11 @@ export function DetailsTab({
   history,
   spend,
   periods,
+  hideSpend = false,
+  hidePeriods = false,
   onStop,
 }: DetailsTabProps) {
   const t = useTranslations();
-  const locale = useLocale();
   const rows: DetailsTabProps["terms"] =
     addGate?.approvers.length && !terms.some(({ id }) => id === "ask_before")
       ? [
@@ -312,32 +343,20 @@ export function DetailsTab({
           ))}
         </dl>
       </section>
-      {spend && <GoalSpend {...spend} onStop={onStop} />}
-      {!!periods?.length && (
+      {!hideSpend && spend && <GoalSpend {...spend} onStop={onStop} />}
+      {hideSpend && !spend && onStop && (
+        <div>
+          <Button variant="ghost" size="touch" onClick={onStop}>
+            {t("web.goalPages.page.howToStopPlain")}
+          </Button>
+        </div>
+      )}
+      {!hidePeriods && !!periods?.length && (
         <section aria-label={t("web.goalPages.details.recentPeriods")}>
           <h2 className={css.sectionHeading}>
             {t("web.goalPages.details.recentPeriods")}
           </h2>
-          <ol className={css.history}>
-            {periods
-              .slice()
-              .reverse()
-              .map(({ name, date, outcome }) => (
-                <li key={name} className={css.historyRow}>
-                  <span>
-                    {name}{" "}
-                    <small>{formats(locale, "UTC").monthDay(date)}</small>
-                  </span>
-                  <span
-                    className={css.updateHealth}
-                    data-tone={periodTones[outcome]}
-                  >
-                    <Icon icon={healthMarks[periodTones[outcome]]} />
-                    {t(periodOutcomeKeys[outcome])}
-                  </span>
-                </li>
-              ))}
-          </ol>
+          <GoalPeriodsList periods={periods} />
         </section>
       )}
       {!!history?.length && (

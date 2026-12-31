@@ -246,6 +246,26 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
             .next())
     }
 
+    pub async fn oldest_unread_back_for_pursuit(
+        &self,
+        goal: (Uuid, Uuid, Uuid),
+        pursuit: Uuid,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(goal.0))
+            .filter(Column::SpaceId.eq(goal.1))
+            .filter(Column::GoalId.eq(goal.2))
+            .filter(Column::RecipientPursuitId.eq(pursuit))
+            .filter(Column::PickedUpAt.is_not_null())
+            .filter(Column::WithdrawnAt.is_null())
+            .filter(Column::ReadBackAt.is_null())
+            .filter(Column::AddressedAt.is_null())
+            .filter(Column::DeclinedAt.is_null())
+            .order_by_asc(Column::Number)
+            .one(self.connection)
+            .await
+    }
+
     pub async fn oldest_unanswered_for_task(
         &self,
         tenant: Uuid,
