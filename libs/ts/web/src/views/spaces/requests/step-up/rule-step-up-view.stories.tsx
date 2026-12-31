@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { useState } from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
@@ -41,12 +42,14 @@ type Story = StoryObj<typeof meta>;
 
 const phoneViewport = { viewport: { value: "phone", isRotated: false } };
 
-const passwordCard: Record<string, RuleStepUpCardState> = {
-  [sampleRuleOpenChange.id]: {
-    ...initialCardState,
-    mode: "confirming",
-    needsPassword: true,
-  },
+const passwordState: RuleStepUpCardState = {
+  ...initialCardState,
+  mode: "confirming",
+  needsPassword: true,
+};
+
+const passwordCard = {
+  [sampleRuleOpenChange.id]: passwordState,
 };
 
 const wrongPasswordCard: Record<string, RuleStepUpCardState> = {
@@ -100,9 +103,25 @@ const decliningCard: Record<string, RuleStepUpCardState> = {
 
 export const PasswordStep: Story = {
   args: { cards: passwordCard },
+  render: function PasswordEntry(args) {
+    const [password, setPassword] = useState("");
+    return (
+      <RuleStepUpView
+        {...args}
+        cards={{
+          [sampleRuleOpenChange.id]: {
+            ...passwordState,
+            password,
+          },
+        }}
+        onPasswordChange={(_, value) => setPassword(value)}
+      />
+    );
+  },
 };
 
 export const PasswordStepPhone: Story = {
+  ...PasswordStep,
   globals: phoneViewport,
   args: { cards: passwordCard, phone: true },
 };
@@ -371,7 +390,8 @@ export const PasswordEnterBlocked: Story = {
     const input = await canvas.findByLabelText(/password/i, {
       selector: "input",
     });
-    await userEvent.type(input, "example-pass{Enter}");
+    await userEvent.type(input, "{Enter}");
+    await expect(input).not.toHaveAccessibleDescription("Enter your password.");
     await expect(args.onApprove).not.toHaveBeenCalled();
   },
 };

@@ -203,8 +203,8 @@ export function GoalStepUpView({
                   ? { value: card.password, onChange: onPassword }
                   : undefined
               }
+              canConfirm={() => !disabled && left === 0}
               onConfirm={() => {
-                if (disabled || left > 0) return;
                 move("settled");
                 onConfirm();
               }}

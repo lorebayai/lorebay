@@ -235,12 +235,15 @@ export function GoalStepUpDecisionView({
                   ? { value: card.password, onChange: onPassword }
                   : undefined
               }
-              onConfirm={() => {
-                if (disabled || !model.canApprove) return;
+              canConfirm={() => {
+                if (disabled || !model.canApprove) return false;
                 if (!isTextRead(readKey)) {
                   showRest(readKey);
-                  return;
+                  return false;
                 }
+                return true;
+              }}
+              onConfirm={() => {
                 move("settled");
                 onApprove();
               }}

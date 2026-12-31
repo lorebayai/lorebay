@@ -112,12 +112,31 @@ export const PasswordStep: Story = {
   name: "Password step",
   args: password,
   async play({ canvas, userEvent }) {
-    await userEvent.click(canvas.getByRole("button", { name: "Confirm" }));
-    const field = canvas.getByLabelText("Password", { exact: true });
-    await expect(field).toHaveAccessibleDescription("Enter your password.");
-    await expect(field).toHaveFocus();
-    await userEvent.type(field, "春天的研究笔记");
-    await expect(field).not.toHaveAccessibleDescription("Enter your password.");
+    const confirm = canvas.getByRole("button", { name: "Confirm" });
+    const pass = canvas.getByRole("checkbox", { name: "Pass this check" });
+    const passwordField = () =>
+      canvas.getByLabelText("Password", { exact: true });
+    await userEvent.click(pass);
+    await userEvent.type(passwordField(), "{Enter}");
+    await expect(passwordField()).not.toHaveAccessibleDescription(
+      "Enter your password.",
+    );
+    await userEvent.click(pass);
+    await userEvent.click(confirm);
+    await expect(passwordField()).toHaveAccessibleDescription(
+      "Enter your password.",
+    );
+    await expect(passwordField()).toHaveFocus();
+    await userEvent.click(canvas.getByRole("button", { name: "Back" }));
+    await userEvent.click(confirm);
+    await expect(passwordField()).not.toHaveAccessibleDescription(
+      "Enter your password.",
+    );
+    await userEvent.click(confirm);
+    await userEvent.type(passwordField(), "春天的研究笔记");
+    await expect(passwordField()).not.toHaveAccessibleDescription(
+      "Enter your password.",
+    );
   },
 };
 export const PasswordStepPhone: Story = {

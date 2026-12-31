@@ -315,6 +315,7 @@ export function StepUpRefusal({
 export function StepUpConfirmationForm({
   className,
   password,
+  canConfirm,
   onConfirm,
   children,
 }: {
@@ -324,17 +325,20 @@ export function StepUpConfirmationForm({
     label?: string;
     onChange: (value: string) => void;
   };
+  canConfirm: () => boolean;
   onConfirm: () => void;
   children: ReactNode;
 }) {
   const t = useTranslations();
   const [passwordMissing, setPasswordMissing] = useState(false);
+  if (!password && passwordMissing) setPasswordMissing(false);
   return (
     <form
       className={[css.confirmationForm, className].filter(Boolean).join(" ")}
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (!canConfirm()) return;
         if (password && !password.value) {
           setPasswordMissing(true);
           const field = event.currentTarget.elements.namedItem("password");

@@ -459,12 +459,15 @@ export function RuleStepUpView({
                       }
                     : undefined
                 }
-                onConfirm={() => {
-                  if (disabled) return;
+                canConfirm={() => {
+                  if (disabled) return false;
                   if (!isTextRead(readKey)) {
                     showRest(readKey);
-                    return;
+                    return false;
                   }
+                  return true;
+                }}
+                onConfirm={() => {
                   pendingFocusRef.current = {
                     changeId: change.id,
                     target: "settled",
