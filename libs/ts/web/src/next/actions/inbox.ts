@@ -1365,6 +1365,13 @@ function checkReceipt(intent: InboxIntent, result: InboxWriteResult) {
             : undefined
         : undefined;
   if (phase !== "hold" && phase !== "undo") return;
+  // The proposal rereads its own hold. A replay's request receipt may show a newer hold.
+  if (
+    intent.kind === "not-me" &&
+    intent.proposalId &&
+    result.outcome === "done"
+  )
+    return;
   const hold = result.hold;
   if (
     result.outcome !== "done" ||

@@ -211,9 +211,11 @@ async function runNotMe(
         if (
           (phase === "hold" || phase === "undo") &&
           (value.outcome !== "done" ||
-            value.hold?.kind !== "not_me" ||
-            value.hold.decision !== decision ||
-            value.hold.state !== (phase === "hold" ? "held" : "taken_back"))
+            (!("proposal" in input) &&
+              (value.hold?.kind !== "not_me" ||
+                value.hold.decision !== decision ||
+                value.hold.state !==
+                  (phase === "hold" ? "held" : "taken_back"))))
         )
           throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
         return { kind: "write", value };
