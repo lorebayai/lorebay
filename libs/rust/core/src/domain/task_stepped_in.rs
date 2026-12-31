@@ -83,51 +83,9 @@ pub(super) async fn task_answers(
                 )
         })
         .collect();
+    filter_erased_and_allowed_answers((handle, state), caller, &mut rows).await?;
     if rows.is_empty() {
         return Ok(HashMap::new());
-    }
-    let scopes: Vec<_> = rows
-        .iter()
-        .map(|row| Scope {
-            kind: ScopeKind::Record,
-            id: row.id,
-        })
-        .collect();
-    let erased: HashSet<_> = covering_tombstones(handle.transaction(), &scopes)
-        .await?
-        .into_iter()
-        .filter(|row| row.cause != ErasureCause::Removal)
-        .map(|row| row.scope.id)
-        .collect();
-    rows.retain(|row| !erased.contains(&row.id));
-    if rows.is_empty() {
-        return Ok(HashMap::new());
-    }
-    if let Some(caller) = caller {
-        let mut allowed = HashSet::new();
-        for batch in rows.chunks(RESULT_BATCH) {
-            let ids: Vec<_> = batch.iter().map(|row| row.id.to_string()).collect();
-            let calls: Vec<_> = ids
-                .iter()
-                .map(|id| {
-                    CallContext::builder()
-                        .caller(caller)
-                        .operation(CallOperation::Read("get_request"))
-                        .target(CallTarget::Object(TargetKind::Request, id))
-                        .build()
-                })
-                .collect();
-            let decisions = state
-                .allow_caller_policy_batch(handle.transaction(), &calls)
-                .await?;
-            allowed.extend(batch.iter().zip(decisions).filter_map(|(row, decision)| {
-                matches!(decision, Allowance::Allowed).then_some(row.id)
-            }));
-        }
-        rows.retain(|row| allowed.contains(&row.id));
-        if rows.is_empty() {
-            return Ok(HashMap::new());
-        }
     }
     rows.sort_by_key(|row| (row.decided_at, row.created_at, row.id));
     let ids = rows
@@ -147,6 +105,55 @@ pub(super) async fn task_answers(
     ))
     .await?;
     project_answers(&rows, projected, &names)
+}
+
+async fn filter_erased_and_allowed_answers(
+    (handle, state): (OperationHandle<'_>, &LibraryState),
+    caller: Option<&Caller>,
+    rows: &mut Vec<space_person_request::Model>,
+) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let scopes: Vec<_> = rows
+        .iter()
+        .map(|row| Scope {
+            kind: ScopeKind::Record,
+            id: row.id,
+        })
+        .collect();
+    let erased: HashSet<_> = covering_tombstones(handle.transaction(), &scopes)
+        .await?
+        .into_iter()
+        .filter(|row| row.cause != ErasureCause::Removal)
+        .map(|row| row.scope.id)
+        .collect();
+    rows.retain(|row| !erased.contains(&row.id));
+    let Some(caller) = caller else {
+        return Ok(());
+    };
+    let mut allowed = HashSet::new();
+    for batch in rows.chunks(RESULT_BATCH) {
+        let ids: Vec<_> = batch.iter().map(|row| row.id.to_string()).collect();
+        let calls: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                CallContext::builder()
+                    .caller(caller)
+                    .operation(CallOperation::Read("get_request"))
+                    .target(CallTarget::Object(TargetKind::Request, id))
+                    .build()
+            })
+            .collect();
+        let decisions = state
+            .allow_caller_policy_batch(handle.transaction(), &calls)
+            .await?;
+        allowed.extend(batch.iter().zip(decisions).filter_map(|(row, decision)| {
+            matches!(decision, Allowance::Allowed).then_some(row.id)
+        }));
+    }
+    rows.retain(|row| allowed.contains(&row.id));
+    Ok(())
 }
 
 fn project_answers(

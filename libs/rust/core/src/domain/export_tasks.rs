@@ -124,8 +124,7 @@ async fn project_tasks(
     let (agents, agent_sponsors) = load_agents(tx, space).await?;
     let mut results = TaskResults::load(tx, state, (tenant, space, db_now), &rows, &agents).await?;
     let mut stepped_in = export_stepped_in(handle, state, &rows, db_now).await?;
-    let people_map =
-        load_people(tx, tenant, &rows, &results, &agent_sponsors, &stepped_in).await?;
+    let people_map = load_people(tx, tenant, &rows, &results, &agent_sponsors, &stepped_in).await?;
     let (people, former) = split_people(&people_map);
     let mut names = people.clone();
     names.extend(
@@ -231,10 +230,7 @@ async fn export_stepped_in(
                 .iter()
                 .filter_map(|(_, decider)| *decider)
                 .collect();
-            let answers = raw_answers
-                .into_iter()
-                .map(|(answer, _)| answer)
-                .collect();
+            let answers = raw_answers.into_iter().map(|(answer, _)| answer).collect();
             (
                 id,
                 ExportSteppedIn {

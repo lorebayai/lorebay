@@ -3812,51 +3812,137 @@ async fn org_export_marks_former_member_and_keeps_ids_beside_same_name_account()
     .await;
 }
 
-async fn seed_export_stepped_in(
-    store: &StoreFixture,
+async fn add_stepped_in_contributor(
     state: &LibraryState,
     owner: &Caller,
-) -> SeededExportSteppedIn {
-    let f = &store.fixture;
-    lorebay_core::record_agent_call(state, &f.agent)
+    username: &str,
+    name: &str,
+) -> Caller {
+    let id = Uuid::now_v7().to_string();
+    state
+        .run_write(async |w| {
+            add_person(
+                w,
+                &owner.tenant_id,
+                TenantKind::Org,
+                &id,
+                PersonDetails::new(username.into(), name.into()).unwrap(),
+            )
+            .await
+        })
         .await
         .unwrap();
-    let cara_id = Uuid::now_v7().to_string();
-    let dan_id = Uuid::now_v7().to_string();
-    for (id, username, name) in [
-        (&cara_id, "cara", "Cara"),
-        (&dan_id, "dan", "Dan"),
-    ] {
-        state
-            .run_write(async |w| {
-                add_person(
-                    w,
-                    &owner.tenant_id,
-                    TenantKind::Org,
-                    id,
-                    PersonDetails::new(username.into(), name.into()).unwrap(),
-                )
-                .await
-            })
-            .await
-            .unwrap();
-        add_space_member(state, owner, SPACE, username, SpaceRole::Contributor)
-            .await
-            .unwrap();
+    add_space_member(state, owner, SPACE, username, SpaceRole::Contributor)
+        .await
+        .unwrap();
+    Caller {
+        person_id: id,
+        ..owner.clone()
     }
-    let cara = Caller {
-        person_id: cara_id.clone(),
-        ..owner.clone()
-    };
-    let dan = Caller {
-        person_id: dan_id.clone(),
-        ..owner.clone()
-    };
-    let task = super::helpers::new_task(state, &f.agent, "People guided the result").await;
-    let sent = super::suggestions::send(state, &cara, &task, "Use smaller batches").await;
-    let declined = super::suggestions::send(state, owner, &task, "Discard this advice").await;
+}
+
+async fn seed_erased_task_knowledge_proposal(
+    f: &Fixture,
+    state: &LibraryState,
+    owner: &Caller,
+    task: &CreatedTask,
+) -> (String, String, String) {
+    let proposed = state
+        .run_write(async |write| {
+            submit_person_requests(
+                write,
+                &f.agent,
+                PersonRequestSource::Task(super::helpers::target(task)),
+                vec![PersonRequestContent::Create {
+                    entry: NewKnowledgeEntry::new(
+                        "Erased export guide".into(),
+                        None,
+                        "Summary".into(),
+                        "Body".into(),
+                    )
+                    .unwrap(),
+                    rationale: Some("Improve the guide".into()),
+                }],
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .remove(0)
+        .person_request;
+    let proposal = &proposed.details.proposals[0];
+    let approved =
+        super::person_requests::approve(state, owner, &proposal.id, proposal.hash.clone())
+            .await
+            .unwrap();
+    let entry_key = approved.details.proposals[0].target.key.clone().unwrap();
+    (
+        entry_key,
+        proposal.proposed_title.clone(),
+        proposed.details.id,
+    )
+}
+
+async fn seed_former_decider_answer(
+    f: &Fixture,
+    state: &LibraryState,
+    owner: &Caller,
+    dan: &Caller,
+    task: &CreatedTask,
+) -> String {
+    let dan_q = state
+        .run_write(async |write| {
+            ask_question(
+                write,
+                &f.agent,
+                SPACE,
+                AskQuestion::builder()
+                    .to(dan.person_id.clone())
+                    .question("Who signs off?")
+                    .task_id(Some(task.task_id.clone()))
+                    .wait(false)
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap()
+        .request
+        .details
+        .id;
+    state
+        .run_write(async |write| {
+            answer_request(
+                write,
+                dan,
+                SPACE,
+                &dan_q,
+                RequestAnswer::builder()
+                    .text(Some("Ship it".into()))
+                    .build(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |write| leave_person(write, &owner.tenant_id, &dan.person_id).await)
+        .await
+        .unwrap();
+    dan_q
+}
+
+async fn seed_stepped_in_suggestions(
+    f: &Fixture,
+    state: &LibraryState,
+    cara: &Caller,
+    owner: &Caller,
+    task: &CreatedTask,
+) -> String {
+    let sent = super::suggestions::send(state, cara, task, "Use smaller batches").await;
+    let declined = super::suggestions::send(state, owner, task, "Discard this advice").await;
     deliver_ordinary_arrivals(state, &f.agent).await.unwrap();
-    let cp = super::helpers::append(state, &f.agent, &task, "Used the advice").await;
+    let cp = super::helpers::append(state, &f.agent, task, "Used the advice").await;
     state
         .run_write(async |write| {
             lorebay_core::address_suggestion(
@@ -3891,75 +3977,24 @@ async fn seed_export_stepped_in(
         })
         .await
         .unwrap();
-    let proposed = state
-        .run_write(async |write| {
-            submit_person_requests(
-                write,
-                &f.agent,
-                PersonRequestSource::Task(super::helpers::target(&task)),
-                vec![PersonRequestContent::Create {
-                    entry: NewKnowledgeEntry::new(
-                        "Erased export guide".into(),
-                        None,
-                        "Summary".into(),
-                        "Body".into(),
-                    )
-                    .unwrap(),
-                    rationale: Some("Improve the guide".into()),
-                }],
-            )
-            .await
-        })
-        .await
-        .unwrap()
-        .remove(0)
-        .person_request;
-    let proposal = &proposed.details.proposals[0];
-    let approved =
-        super::person_requests::approve(state, owner, &proposal.id, proposal.hash.clone())
-            .await
-            .unwrap();
-    let entry_key = approved.details.proposals[0].target.key.clone().unwrap();
-    // Have Dan answer a second question before leaving, to cover former decider formatting.
-    let dan_q = state
-        .run_write(async |write| {
-            ask_question(
-                write,
-                &f.agent,
-                SPACE,
-                AskQuestion::builder()
-                    .to(dan_id.clone())
-                    .question("Who signs off?")
-                    .task_id(Some(task.task_id.clone()))
-                    .wait(false)
-                    .build(),
-            )
-            .await
-        })
-        .await
-        .unwrap()
-        .request
-        .details
-        .id;
-    state
-        .run_write(async |write| {
-            answer_request(
-                write,
-                &dan,
-                SPACE,
-                &dan_q,
-                RequestAnswer::builder()
-                    .text(Some("Ship it".into()))
-                    .build(),
-            )
-            .await
-        })
+    sent.id
+}
+
+async fn seed_export_stepped_in(
+    store: &StoreFixture,
+    state: &LibraryState,
+    owner: &Caller,
+) -> SeededExportSteppedIn {
+    let f = &store.fixture;
+    lorebay_core::record_agent_call(state, &f.agent)
         .await
         .unwrap();
-    state
-        .run_write(async |write| leave_person(write, &owner.tenant_id, &dan_id).await)
-        .await
-        .unwrap();
+    let cara = add_stepped_in_contributor(state, owner, "cara", "Cara").await;
+    let dan = add_stepped_in_contributor(state, owner, "dan", "Dan").await;
+    let task = super::helpers::new_task(state, &f.agent, "People guided the result").await;
+    let sent_id = seed_stepped_in_suggestions(f, state, &cara, owner, &task).await;
+    let (entry_key, title, _) = seed_erased_task_knowledge_proposal(f, state, owner, &task).await;
+    let dan_q = seed_former_decider_answer(f, state, owner, &dan, &task).await;
     let answer = super::suggestions::finish_with_person_answer(f, state, &task, &f.agent).await;
     state
         .run_write(async |write| {
@@ -3972,7 +4007,7 @@ async fn seed_export_stepped_in(
                     target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
                     proposal: None,
                     confirm: true,
-                    name: Some(proposal.proposed_title.clone()),
+                    name: Some(title),
                 },
             )
             .await
@@ -3981,11 +4016,11 @@ async fn seed_export_stepped_in(
         .unwrap();
     SeededExportSteppedIn {
         task,
-        sent_id: sent.id,
+        sent_id,
         answer,
         dan_q,
-        cara_id,
-        dan_id,
+        cara_id: cara.person_id,
+        dan_id: dan.person_id,
     }
 }
 
@@ -4038,7 +4073,8 @@ async fn assert_export_stepped_in(store: &StoreFixture, owner: &Caller) {
         let list = people.as_array().unwrap();
         assert!(list.iter().any(|p| p["id"] == cara_id), "{people}");
         assert!(
-            list.iter().any(|p| p["id"] == dan_id && p["former"] == true),
+            list.iter()
+                .any(|p| p["id"] == dan_id && p["former"] == true),
             "{people}"
         );
     }

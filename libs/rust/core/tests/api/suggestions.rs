@@ -7,18 +7,19 @@ use lorebay_core::{
     ActorChannel, AddressSuggestionInput, AskQuestion, Caller, CallerResolver, CancelTaskInput,
     CorrectSuggestionInput, CreatedTask, DecisionInput, DeclineSuggestionInput,
     EraseKnowledgeInput, FileAt, FileVersionDeletion, GoalChanges, KnowledgeTarget, LibraryState,
-    NewGoalCheck, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound, NewRoundReadBack,
-    PersonRequestContent, PersonRequestSource, PursuitTarget, ReadBackSuggestionInput, RelaySignIn,
-    RelayVendor, RequestAudience, ReturnTaskInput, SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput,
-    Suggestion, SuggestionAnchorInput, SuggestionTarget, TaskCancelCode, TaskCancelReason,
-    TaskEnding, TaskFinishInput, TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft,
-    TaskResultInput, TaskSettings, VerifiedAgentOutcome, VerifiedItemInput, add_person, add_round,
-    add_space_member, address_suggestion, ask_question, cancel_task, change_goal, claim_task,
-    correct_suggestion, decline_suggestion, delete_file_version, deliver_ordinary_arrivals,
-    erase_knowledge, finish_task, get_goal, list_arrivals, pursue_goal, read_back_suggestion,
-    read_suggestion, read_task_by_id, read_task_outline, release_goal, resolve_short_link,
-    return_task, revise_plan, set_goal, submit_person_requests, suggest_goal, suggest_task,
-    take_over_task, withdraw_suggestion,
+    NewGoalCheck, NewKnowledgeEntry, NewPlanItem, NewPlanMilestone, NewPlanRevision, NewRound,
+    NewRoundReadBack, PersonRequestContent, PersonRequestSource, PursuitTarget,
+    ReadBackSuggestionInput, RelaySignIn, RelayVendor, RequestAudience, ReturnTaskInput,
+    SUGGESTIONS_SURFACE, SpaceRole, SuggestTaskInput, Suggestion, SuggestionAnchorInput,
+    SuggestionTarget, TaskCancelCode, TaskCancelReason, TaskEnding, TaskFinishInput,
+    TaskOutlineContent, TaskOutlineInput, TaskReason, TaskResultDraft, TaskResultInput,
+    TaskSettings, VerifiedAgentOutcome, VerifiedItemInput, add_person, add_round, add_space_member,
+    address_suggestion, ask_question, cancel_task, change_goal, claim_task, correct_suggestion,
+    decline_suggestion, delete_file_version, deliver_ordinary_arrivals, erase_knowledge,
+    finish_task, get_goal, list_arrivals, pursue_goal, read_back_suggestion, read_suggestion,
+    read_task_by_id, read_task_outline, release_goal, resolve_short_link, return_task, revise_plan,
+    set_goal, submit_person_requests, suggest_goal, suggest_task, take_over_task,
+    withdraw_suggestion,
 };
 use lorebay_http::ApiTime;
 use sea_orm::DatabaseTransaction;
@@ -1045,6 +1046,11 @@ async fn assert_stepped_in_policy_and_erasure(
     task: &CreatedTask,
     answer: &str,
 ) {
+    assert_stepped_in_policy(f, task, answer).await;
+    assert_stepped_in_erasure(f, state).await;
+}
+
+async fn assert_stepped_in_policy(f: &Fixture, task: &CreatedTask, answer: &str) {
     let restricted = f.state_with(Gates {
         surfaces: vec![SUGGESTIONS_SURFACE],
         caller_policy: Some(Arc::new(super::declined_duplicates::RefuseReadTarget {
@@ -1061,14 +1067,19 @@ async fn assert_stepped_in_policy_and_erasure(
         policy_read.task.stepped_in.unwrap().answers.is_empty(),
         "get_request policy refusal should hide answer from stepped_in"
     );
+}
 
-    let erased_task = new_task(state, &f.agent, "Task with erased knowledge proposal").await;
+async fn seed_approved_task_knowledge(
+    f: &Fixture,
+    state: &LibraryState,
+    erased_task: &CreatedTask,
+) -> (String, String, String) {
     let proposed = state
         .run_write(async |write| {
             submit_person_requests(
                 write,
                 &f.agent,
-                PersonRequestSource::Task(target(&erased_task)),
+                PersonRequestSource::Task(target(erased_task)),
                 vec![PersonRequestContent::Create {
                     entry: NewKnowledgeEntry::new(
                         "Erased task guide".into(),
@@ -1092,6 +1103,16 @@ async fn assert_stepped_in_policy_and_erasure(
             .await
             .unwrap();
     let entry_key = approved.details.proposals[0].target.key.clone().unwrap();
+    (
+        proposed.details.id,
+        entry_key,
+        proposal.proposed_title.clone(),
+    )
+}
+
+async fn assert_stepped_in_erasure(f: &Fixture, state: &LibraryState) {
+    let erased_task = new_task(state, &f.agent, "Task with erased knowledge proposal").await;
+    let (request_id, entry_key, title) = seed_approved_task_knowledge(f, state, &erased_task).await;
     let result = TaskResultInput::try_new(
         TaskResultDraft::builder()
             .headline(Some("Finished before erasure".into()))
@@ -1120,7 +1141,7 @@ async fn assert_stepped_in_policy_and_erasure(
         before_erase.task.stepped_in.unwrap().answers[0]
             .expect_full()
             .id,
-        proposed.details.id
+        request_id
     );
     state
         .run_write(async |write| {
@@ -1133,7 +1154,7 @@ async fn assert_stepped_in_policy_and_erasure(
                     target: Some(KnowledgeTarget::from_reference(entry_key).unwrap()),
                     proposal: None,
                     confirm: true,
-                    name: Some(proposal.proposed_title.clone()),
+                    name: Some(title),
                 },
             )
             .await
