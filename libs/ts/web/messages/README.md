@@ -26,6 +26,7 @@ Where two rows match one path, the `owners` order in
 | `audit` | `views/people/audit-log/` and by name `audit*` |
 | `catchUp` | `views/catch-up/` and by name `inbox*`, `feed*` |
 | `charts` | `@lorebay/ui`: `patterns/{timeline-chart,line-chart,age-histogram,bar-series}/` |
+| `changeSummary` | `shell/change-summary-facts.tsx` and its confirmation callers |
 | `comments` | `views/spaces/comments/` and by name `comments*`, `use-record-comments*` |
 | `compositions` | `@lorebay/ui`, sent to no page, so a host that draws one adds `ui.compositions`: `product/compositions/`, `primitives/{qr-code,otp-input/backup-code-input,toggle-chips}*`, `patterns/{copy-field,danger-zone,dot-strip}/`, `product/files/{storage-bar,link-card/link-card}*`, `product/requests/{anchor-chip,answer-card,face-tab,request-row,suggest-composer,waiting-on-banner}/`, `product/shared/{actor-mark,halo,not-me-action,prompt-copy,provenance-line/relayed-decision,read-only-hold,sample-rows,step-up-gate,tombstone}*` |
 | `connectAi` | `views/agents/{connect-ai/,join-prompt/,joining/connector-view.*}` and by name `join-tools*`, `connect-ai*`, `use-join-control*` |
@@ -51,7 +52,6 @@ Where two rows match one path, the `owners` order in
 | `library` | `views/spaces/knowledge/{library,editor,health,personal-context}/`, `next/pages/knowledge*` |
 | `markdownEditor` | `@lorebay/ui`: `patterns/markdown-editor/` |
 | `pageServer` | exclusive server-only strings in `next/pages/{home,overview,overview-data,space-front,task}.*` and `next/actions/space-layout.ts` (sent to no page) |
-| `passesOn` | `shell/passes-on.tsx` |
 | `people` | `core-roles.ts` and by name `member*`, `people*` |
 | `requestMove` | `next/pages/request-move.ts` |
 | `requestPages` | `views/spaces/requests/{waiting-on-people,hand-off}/` and by name `request*`, `focused-request*`, `review-decision*`, `answer-action*` |

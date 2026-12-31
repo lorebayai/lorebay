@@ -1024,7 +1024,8 @@ here.
 - **Disclosure.** One closed gray facts line per view ("See what changes",
   "See details", "What it does"), arrow down opening in place above buttons on
   a computer, arrow to side on a phone (opens a page, or from a question opens a
-  second sheet with `Back`). Label-value rows only, never paragraphs; no costs,
+  second sheet with `Back`). A change summary replaces the short facts on a
+  computer, keeping “Hide changes” above the actions. No costs,
   deletion or access solely inside. Whole texts to read and closed counted
   sections ("Activity 24") are not such a line. Keyboard activation and reduced
   motion reveal it immediately.
@@ -1933,6 +1934,14 @@ here.
   only behind the disclosure), and one closed line "See what changes" (above
   buttons on computer, under buttons on phone). Notices about a changed
   preview or refusal stay pinned above the buttons while details scroll.
+  An expanded change summary grows below the stationary title. The scroll
+  edge fades where more content remains, while the confirmation field and
+  actions stay in sight. “Passes on”, “Stops”, “Gone for good” and “Stays”
+  appear in that order when they have content. Use one divider between
+  groups and align the two columns across groups. On a phone, stack the
+  recipient above their items. Lead each recipient with spaces and keep
+  new private access visible. “N more” reveals additional items in place
+  and moves focus to the first revealed item.
   Focus starts on Cancel (or the field). On a phone it is a bottom sheet with
   a handle, main button on top (48px), Cancel below, no ×, and the quiet line
   opening details on a second bottom sheet with `Back`. Outside press cancels
@@ -3551,6 +3560,8 @@ components:
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
+  change-summary: {width: 42%}
+  change-summary-picker: {width: 14rem}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}

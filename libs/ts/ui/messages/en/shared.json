@@ -1,4 +1,18 @@
 {
+  "changeSummary": {
+    "passesOn": "Passes on",
+    "stops": "Stops",
+    "goneForGood": "Gone for good",
+    "stays": "Stays",
+    "access": "Access",
+    "otherOwner": "Another owner",
+    "you": "You",
+    "canRead": "can now read it",
+    "newAccess": "new access",
+    "more": "{count, number} more",
+    "privateSpace": "Private space",
+    "countSentence": "{work}."
+  },
   "checkPip": {
     "passed": "Passed",
     "claimedPass": "Claimed pass",

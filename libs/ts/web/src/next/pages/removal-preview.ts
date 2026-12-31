@@ -183,6 +183,7 @@ export function removalImpactFromPreview(
     } else if (item.kind === "requests" && item.count > 0) {
       requests.push({
         id: `${item.space_id}:${item.recipient?.id ?? "none"}`,
+        spaceId: item.space_id,
         name: item.space_name,
         count: item.count,
         recipient: item.recipient?.name ?? null,
@@ -195,6 +196,7 @@ export function removalImpactFromPreview(
       goals.push({
         id: `${item.space_id}:${item.goal_id}`,
         name: item.title,
+        spaceId: item.space_id,
         spaceName: item.space_name,
         recipient: item.recipient.name,
         recipientId: item.recipient.id,
