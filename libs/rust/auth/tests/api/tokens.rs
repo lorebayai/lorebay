@@ -28,15 +28,19 @@ use lorebay_auth::{
 };
 use lorebay_core::{
     ActorChannel, AllowAll, Allowance, CallContext, CallOperation, Caller, CallerError,
-    CallerPolicy, CliSignInEndReason, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions,
-    Person, PersonError, PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal,
-    RefusalKind, SpaceJoinPrompt, SpaceRole, TaskFilters, TaskGroupQuery, Tenant, TenantDetails,
-    TenantKind, TenantSlug, WriteOperation, add_space_member, create_space_as_owner, create_task,
-    get_space_join_prompt, list_task_groups, person_by_id, submit_person_request, tenants_by_id,
+    CallerPolicy, CliSignInEndReason, HeldJoin, HostRequestKind, KindDecision, KindDecisionAsk,
+    KindOperation, LibraryState, NewKnowledgeEntry, NewSpace, PageOptions, Person, PersonError,
+    PersonRequestContent, PersonRequestSource, PersonalContextAccess, Refusal, RefusalKind,
+    RequestApproval, RequestForm, RequestKinds, RouteAsk, SpaceJoinPrompt, SpaceRole, TaskFilters,
+    TaskGroupQuery, Tenant, TenantDetails, TenantKind, TenantSlug, WaitingRequestFilters, Write,
+    WriteOperation, add_space_member, approve_request_in_namespace, create_space_as_owner,
+    create_task, get_space_join_prompt, list_task_groups, list_waiting_requests, person_by_id,
+    submit_person_request, tenants_by_id,
 };
 use lorebay_http::PageSizes;
 use lorebay_http::{ApiTime, ListenerKind, TargetNamespace};
 use lorebay_jobs::RunningJobs;
+use lorebay_messages::message;
 use lorebay_storage::{KeyProvider, LocalKeyFile};
 use lorebay_types::{Bases, Clock, Parts, Released, Secret, Surface};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
@@ -49,6 +53,7 @@ use uuid::Uuid;
 
 use crate::conformance::keys::CapturingKeys;
 
+use super::helpers::messages;
 use super::helpers::{
     AuthHarness, InMemoryAccountMap, KeySource, MAX_RESPONSE_BODY_BYTES, OAUTH_REDIRECT,
     PKCE_CHALLENGE, PKCE_VERIFIER, SettableClock, TestDatabase, UNVERIFIED, agent_sign_in,
@@ -298,6 +303,166 @@ impl CallerPolicy for TokenRacePolicy {
         }
         .boxed()
     }
+}
+
+struct TokenHoldPolicy;
+
+impl CallerPolicy for TokenHoldPolicy {
+    fn permissions<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        caller: &'a Caller,
+    ) -> BoxFuture<'a, Result<Vec<String>>> {
+        AllowAll.permissions(transaction, caller)
+    }
+
+    fn allow<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        call: &'a CallContext<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        ready(Ok(
+            if call.operation == CallOperation::Write(WriteOperation::CreateToken) {
+                Allowance::Hold(
+                    HeldJoin::builder()
+                        .kind("test.token_hold")
+                        .code("test.join_limit")
+                        .line(message!(messages, "test-join-limit"))
+                        .build(),
+                )
+            } else {
+                Allowance::Allowed
+            },
+        ))
+        .boxed()
+    }
+}
+
+struct TestTokenHoldKind;
+
+impl HostRequestKind for TestTokenHoldKind {
+    fn name(&self) -> &'static str {
+        "test.token_hold"
+    }
+
+    fn form(&self) -> RequestForm {
+        RequestForm::Approval
+    }
+
+    fn decisions(&self) -> Vec<KindDecision> {
+        vec![KindDecision {
+            operation: KindOperation::Approve,
+            label: message!(messages, "test-approve"),
+            required_parts: Vec::new(),
+        }]
+    }
+
+    fn route<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        ask: &'a RouteAsk,
+    ) -> BoxFuture<'a, Result<Uuid>> {
+        ready(Ok(ask.sponsor)).boxed()
+    }
+
+    fn check<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<Option<Refusal>>> {
+        ready(Ok(None)).boxed()
+    }
+
+    fn effect<'a>(
+        &'a self,
+        _write: &'a mut Write<'_>,
+        _decision: &'a KindDecisionAsk<'a>,
+    ) -> BoxFuture<'a, Result<()>> {
+        ready(Ok(())).boxed()
+    }
+}
+
+#[tokio::test]
+async fn create_token_returns_done_when_approved_before_response_read() -> Result<()> {
+    with_database(async |db| verify_approved_before_response_read(db).await).await
+}
+
+async fn verify_approved_before_response_read(db: &TestDatabase) -> Result<()> {
+    let (harness, auth, _) = setup_personal_token(db, "seed-bot").await?;
+    let kinds = RequestKinds::from(vec![Arc::new(TestTokenHoldKind) as Arc<dyn HostRequestKind>]);
+    let auth = harness.with_policy_and_kinds(&auth, Arc::new(TokenHoldPolicy), kinds)?;
+    let browser = create_browser_session(&auth, "alice").await?;
+    let bearer = token(&browser)?.to_owned();
+    let alice = token_caller(&auth, &bearer, "org-a").await?;
+    let (commit_entered, commit_resume) = harness.hold.pause_next_commit();
+    let creating_auth = auth.clone();
+    let creating_bearer = bearer.clone();
+    let mut creating = tokio::spawn(async move {
+        auth_request(
+            &creating_auth,
+            Method::POST,
+            "/namespaces/org-a/tokens",
+            json!({"name": "approved-in-flight"}),
+            Some(&creating_bearer),
+        )
+        .await
+    });
+    tokio::select! {
+        entered = commit_entered => entered?,
+        result = &mut creating => {
+            result??;
+            anyhow::bail!("token creation finished before the commit gate");
+        }
+    }
+    let (read_entered, read_resume) = harness.hold.pause_next_read();
+    let _ = commit_resume.send(());
+    tokio::select! {
+        entered = read_entered => entered?,
+        result = &mut creating => {
+            result??;
+            anyhow::bail!("token creation finished before the presentation read gate");
+        }
+    }
+    approve_first_waiting_request(&auth, &alice).await?;
+    let _ = read_resume.send(());
+    let created = response_json(creating.await??, StatusCode::CREATED).await?;
+    assert_eq!(created["outcome"], "done", "{created}");
+    assert_eq!(created["state"], "active", "{created}");
+    assert_eq!(created["reason"], Value::Null, "{created}");
+    let secret = created["secret"].as_str().context("missing secret")?;
+    auth_json(
+        &auth,
+        (Method::GET, "/namespaces/org-a/tokens"),
+        Value::Null,
+        Some(secret),
+        StatusCode::OK,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn approve_first_waiting_request(auth: &AuthState, caller: &Caller) -> Result<()> {
+    let waiting = list_waiting_requests(
+        &auth.library,
+        caller,
+        PageOptions::new(None, None, PageSizes::default())?,
+        WaitingRequestFilters::default(),
+        None,
+    )
+    .await?;
+    let request_id = waiting
+        .items
+        .into_iter()
+        .next()
+        .context("missing held token approval request")?
+        .id;
+    auth.library
+        .run_write(async |write| {
+            approve_request_in_namespace(write, caller, &request_id, RequestApproval::default())
+                .await
+        })
+        .await?;
+    Ok(())
 }
 
 async fn setup_personal_token(

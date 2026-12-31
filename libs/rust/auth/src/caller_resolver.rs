@@ -8,8 +8,8 @@ use axum::http::{Extensions, HeaderMap};
 use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::{
-    ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerResolver,
-    DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonSignInLookup,
+    ActorChannel, AgentIdentity, AgentVendorMark, Caller, CallerError, CallerPolicy,
+    CallerResolver, DeliveryAgentCheck, FreshAsk, FreshNeed, PersonIdentities, PersonSignInLookup,
     PersonalContextAccess, PersonalContextAgentWriter, PersonalContextVendor, RequestAudience,
     ServerWords, SponsoredAgent, TaskPluginOfferHint, VendorStrength, VerifiedDeliveryCaller,
 };
@@ -67,6 +67,7 @@ pub struct SecondStepRoute;
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct VerifierParts {
+    pub caller_policy: Arc<dyn CallerPolicy>,
     pub released: Released,
     pub org_objectors: Option<crate::OrgObjectorsHook>,
     pub connection: DatabaseConnection,
@@ -80,6 +81,11 @@ pub(crate) struct VerifierParts {
 impl VerifierParts {
     pub(crate) fn from_parts(parts: &Parts) -> Result<Self> {
         Ok(Self::builder()
+            .caller_policy(
+                parts
+                    .get::<Arc<dyn CallerPolicy>>()
+                    .context("missing CallerPolicy")?,
+            )
             .org_objectors(parts.get::<crate::OrgObjectorsHook>())
             .connection(
                 parts
@@ -367,6 +373,8 @@ async fn verify_for_audience(
                             | CallerError::TokenExpired { .. }
                             | CallerError::TokenRevoked { .. }
                             | CallerError::TokenStopped { .. }
+                            | CallerError::TokenWaiting { .. }
+                            | CallerError::TokenHeld { .. }
                             | CallerError::TokensOff
                     );
                 let hide_off_internal = matches!(caller_error, CallerError::SessionEnded)

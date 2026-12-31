@@ -9,3 +9,7 @@ token-stopped = Token { $name } stopped: { $reason }, so this call was refused.
 token-off = This server does not serve tokens.
 
 inbox-security-token = Token { $name } can't read security notices. Run it from your own CLI sign-in: lorebay login.
+
+token-waiting = Token { $name } waits for an OK from { $whom }, so this call was refused.
+
+token-held = Token { $name } is held: { $reason }, so this call was refused.

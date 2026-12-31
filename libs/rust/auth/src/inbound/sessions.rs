@@ -302,7 +302,7 @@ impl AccountInbound {
                     self.state.library.events(),
                     transaction,
                     rows,
-                    ("server_rule", "your sign-in was reset"),
+                    ("server_rule", "your sign-in was reset", "server_rule"),
                     now.timestamp_millis(),
                 )
                 .await?;
