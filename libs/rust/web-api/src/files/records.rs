@@ -42,7 +42,7 @@ pub(crate) struct FileFilters {
     /// For search, `best` (the default) or `newest`.
     pub(super) sort: Option<String>,
     /// Without `q`, `task` (default) returns task groups and `none` returns a ranked flat list
-    /// (`to_review` first, then newest, then stable ID). Search supports `task`.
+    /// (`to_review` first, then reported links, then newest, then stable ID). Search supports `task`.
     pub(super) group: Option<String>,
     #[param(ignore)]
     #[serde(flatten)]
@@ -463,7 +463,8 @@ impl From<Limit> for LimitResponse {
 }
 
 /// Lists a space's files. Without `q`, `group=task` (default) groups files by task and
-/// `group=none` returns a ranked flat list (`to_review` first, then newest, then stable ID).
+/// `group=none` returns a ranked flat list (`to_review` first, then reported links, then newest,
+/// then stable ID).
 /// With `q`, searches readable files and links and returns task-grouped matches.
 #[utoipa::path(
     get,

@@ -2,6 +2,7 @@ use icu_casemap::CaseMapper;
 use lorebay_messages::{Message, Value, message};
 use lorebay_types::{INDEXED_LINE_CEILING, Reference, is_id_shaped};
 use thiserror::Error;
+use uuid::Uuid;
 
 use super::key::{ItemRef, KeyKind, is_key_shaped};
 use crate::{check_changed, messages};
@@ -12,6 +13,8 @@ pub enum KnowledgeInputError {
     DisplayName,
     #[error("{}", self.message().english())]
     Empty(&'static str),
+    #[error("{}", self.message().english())]
+    InvalidFiles,
     #[error("{}", self.message().english())]
     InvalidTarget,
     #[error("{}", self.message().english())]
@@ -52,6 +55,7 @@ impl KnowledgeInputError {
             }
             Self::Empty(_) => message!(messages, "core-validation-failed-empty"),
             Self::InvalidTarget => message!(messages, "core-validation-failed-knowledge-target"),
+            Self::InvalidFiles => message!(messages, "core-validation-failed-knowledge-files"),
             Self::KeyShapedName => {
                 message!(messages, "core-validation-failed-knowledge-key-shaped-name")
             }
@@ -98,6 +102,7 @@ impl KnowledgeInputError {
             | Self::NulByte(field)
             | Self::TooManyCharacters { field, .. } => field,
             Self::InvalidTarget => "target",
+            Self::InvalidFiles => "files",
             Self::KeyShapedName | Self::Name | Self::PathChange | Self::ReservedName => "path",
             Self::NoChanges => "body",
             Self::RollbackVersion | Self::Version => "version",
@@ -194,6 +199,20 @@ pub struct KnowledgeChanges {
     pub(crate) summary: Option<String>,
     pub(crate) content: Option<String>,
     pub(crate) rule: Option<bool>,
+    pub(crate) files: KnowledgeFileChanges,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct KnowledgeFileChanges {
+    pub keep: Option<Vec<Uuid>>,
+    pub attach: Vec<Uuid>,
+    pub remove: Vec<Uuid>,
+}
+
+impl KnowledgeFileChanges {
+    pub(crate) fn changes_files(&self) -> bool {
+        !self.attach.is_empty() || !self.remove.is_empty()
+    }
 }
 
 impl KnowledgeChanges {
@@ -204,11 +223,45 @@ impl KnowledgeChanges {
         content: Option<String>,
         rule: Option<bool>,
     ) -> Result<Self, KnowledgeInputError> {
+        Self::with_files(
+            (path, display_name),
+            (summary, content),
+            rule,
+            KnowledgeFileChanges::default(),
+        )
+    }
+
+    /// Supplies the IDs to keep when editing the entry. An empty list removes every attachment.
+    pub fn edit_with_files(
+        display_name: DisplayNameChange,
+        summary: Option<String>,
+        content: Option<String>,
+        keep: Option<Vec<Uuid>>,
+    ) -> Result<Self, KnowledgeInputError> {
+        Self::with_files(
+            (None, display_name),
+            (summary, content),
+            None,
+            KnowledgeFileChanges {
+                keep,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub(super) fn with_files(
+        (path, display_name): (Option<String>, DisplayNameChange),
+        (summary, content): (Option<String>, Option<String>),
+        rule: Option<bool>,
+        files: KnowledgeFileChanges,
+    ) -> Result<Self, KnowledgeInputError> {
         if path.is_none()
             && display_name == DisplayNameChange::Keep
             && summary.is_none()
             && content.is_none()
             && rule.is_none()
+            && files.keep.is_none()
+            && !files.changes_files()
         {
             return Err(KnowledgeInputError::NoChanges);
         }
@@ -230,6 +283,7 @@ impl KnowledgeChanges {
             summary,
             content,
             rule,
+            files,
         })
     }
 }
@@ -270,6 +324,7 @@ impl ApprovalEdit {
             summary: self.summary,
             content: self.content,
             rule: None,
+            files: KnowledgeFileChanges::default(),
         }
     }
 }

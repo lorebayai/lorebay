@@ -74,6 +74,8 @@ pub(crate) struct StoreAnswer {
     goal_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     check_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    knowledge_id: Option<String>,
     file: FileRef,
     #[serde(skip_serializing_if = "Option::is_none")]
     version: Option<u64>,
@@ -144,6 +146,7 @@ impl TryFrom<AgentFileStore> for StoreAnswer {
             task_id: store.task_id,
             goal_id: store.goal_id,
             check_id: store.check_id,
+            knowledge_id: store.knowledge_id,
             version: store.version,
             declared_size: store.declared_size,
             received: store.received,
@@ -410,6 +413,9 @@ async fn complete_start<S: WebApiState>(
                 Json(lorebay_http::WriteResult::done(*finding)),
             )
                 .into_response());
+        }
+        StartedAgentFile::Knowledge(_) => {
+            return Err(anyhow::anyhow!("Expected a task file store").into());
         }
         StartedAgentFile::Open(store) => store,
     };

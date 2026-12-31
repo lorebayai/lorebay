@@ -375,7 +375,10 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => ArchiveRule::Private,
-        SuggestTask
+        CorrectSuggestion
+        | ReadBackSuggestion
+        | SuggestGoal
+        | SuggestTask
         | WithdrawSuggestion
         | AddressSuggestion
         | DeclineSuggestion
@@ -394,6 +397,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | ProposeGoal
         | ProposeGoalChange
         | ConfirmGoal
+        | AckGoal
         | AnswerGoal
         | AcceptGoal
         | OfferGoal
@@ -429,6 +433,7 @@ pub(crate) const fn archive_rule(operation: WriteOperation) -> ArchiveRule {
         | CancelTask
         | ChangeAccountStop
         | ChangeKnowledgeEntry
+        | AttachKnowledge
         | ChangeLapsedClaims
         | ChangeMember
         | ChangeQuietFlags
@@ -582,7 +587,10 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ProposePersonalContext
         | SetPersonalContext
         | SubmitPersonRequest => HoldRule::Private,
-        SuggestTask
+        CorrectSuggestion
+        | ReadBackSuggestion
+        | SuggestGoal
+        | SuggestTask
         | WithdrawSuggestion
         | AddressSuggestion
         | DeclineSuggestion
@@ -602,6 +610,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | ProposeGoal
         | ProposeGoalChange
         | ConfirmGoal
+        | AckGoal
         | AnswerGoal
         | AcceptGoal
         | OfferGoal
@@ -628,6 +637,7 @@ pub(crate) const fn hold_rule(operation: WriteOperation) -> HoldRule {
         | CancelTask
         | ChangeAccountStop
         | ChangeKnowledgeEntry
+        | AttachKnowledge
         | ChangeLapsedClaims
         | ChangeMember
         | ChangeQuietFlags

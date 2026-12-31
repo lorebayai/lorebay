@@ -34,15 +34,15 @@ use crate::{PersonRequestStatus, ServerWordsInput, StoredReason, messages};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(super) struct Records {
-    plans: Vec<space_goal_plan::Model>,
-    items: Vec<space_goal_plan_item::Model>,
-    terms: Vec<space_goal_terms::Model>,
-    findings: Vec<space_goal_finding::Model>,
-    pursuits: Vec<space_goal_pursuit::Model>,
-    updates: Vec<space_goal_update::Model>,
+pub(in crate::domain::goals) struct Records {
+    pub(in crate::domain::goals) plans: Vec<space_goal_plan::Model>,
+    pub(in crate::domain::goals) items: Vec<space_goal_plan_item::Model>,
+    pub(in crate::domain::goals) terms: Vec<space_goal_terms::Model>,
+    pub(in crate::domain::goals) findings: Vec<space_goal_finding::Model>,
+    pub(in crate::domain::goals) pursuits: Vec<space_goal_pursuit::Model>,
+    pub(in crate::domain::goals) updates: Vec<space_goal_update::Model>,
     spend: Vec<space_goal_spend_report::Model>,
-    pub(super) rounds: Vec<space_goal_round::Model>,
+    pub(in crate::domain::goals) rounds: Vec<space_goal_round::Model>,
     checks: HashMap<Uuid, i64>,
     standing: Option<StandingClock>,
     requests: Vec<space_person_request::Model>,

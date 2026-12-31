@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::person_roles::returning_role;
 use super::rules::save_person_member;
 use super::{PersonMemberRoles, SpaceMemberError, check_space_member_add_role, parse_role};
 use crate::domain::{stored_adders, stored_joining_role, stored_visibility};
@@ -222,6 +223,7 @@ struct Grant<'a> {
     space: &'a space::Model,
     role: SpaceRole,
     given_by: Option<Uuid>,
+    ends_lowered: bool,
 }
 
 /// What the rule reads, loaded once for all of a link's offers.
@@ -322,11 +324,12 @@ impl Offered {
             if in_it || granted || space.state == "archived" || self.held.contains(&space.id) {
                 continue;
             }
-            if let Some(role) = self.role_for(space, offer)? {
+            if let Some((role, ends_lowered)) = self.role_for(space, offer)? {
                 grants.push(Grant {
                     space,
                     role,
                     given_by: offer.given_by,
+                    ends_lowered,
                 });
             }
         }
@@ -338,17 +341,17 @@ impl Offered {
         &self,
         space: &space::Model,
         offer: &SetupLinkSpaceOffer,
-    ) -> Result<Option<SpaceRole>, SpaceAccessError> {
-        let removed_by_lead = self
-            .lapsed
-            .get(&space.id)
-            .filter(|row| row.removed_cause.as_deref() == Some("lead_removed"));
+    ) -> Result<Option<(SpaceRole, bool)>, SpaceAccessError> {
+        let lapsed = self.lapsed.get(&space.id);
+        let removed_by_lead =
+            lapsed.filter(|row| row.removed_cause.as_deref() == Some("lead_removed"));
         let Some(giver) = offer.given_by else {
             let open =
                 stored_visibility(space.visibility.as_deref())? == Some(SpaceVisibility::Open);
             return Ok((open && removed_by_lead.is_none())
                 .then(|| {
-                    stored_joining_role(&space.joining_role).map(|role| role.capped(offer.ceiling))
+                    let role = stored_joining_role(&space.joining_role)?.capped(offer.ceiling);
+                    returning_role(role, lapsed).map(|role| (role, false))
                 })
                 .transpose()?);
         };
@@ -371,7 +374,19 @@ impl Offered {
                     given.timestamp_millis() > removed.timestamp_millis()
                 })
         });
-        Ok((may_add && offer_stands).then_some(offer.role))
+        let ends_lowered = matches!(held, SpaceRole::Owner | SpaceRole::Admin)
+            && offer
+                .given_at
+                .zip(lapsed.and_then(|row| row.lowered_at))
+                .is_some_and(|(given, lowered)| {
+                    given.timestamp_millis() > lowered.timestamp_millis()
+                });
+        let role = if ends_lowered {
+            offer.role
+        } else {
+            returning_role(offer.role, lapsed)?
+        };
+        Ok((may_add && offer_stands).then_some((role, ends_lowered)))
     }
 
     fn describe(
@@ -443,7 +458,14 @@ async fn add_to_space(
         asked => asked?,
     }
     let roles = PersonMemberRoles::of(person, grant.role)?;
-    save_person_member(write, lapsed, (person.tenant_id, space, person.id), roles).await?;
+    save_person_member(
+        write,
+        lapsed,
+        (person.tenant_id, space, person.id),
+        roles,
+        grant.ends_lowered,
+    )
+    .await?;
     write.record(
         WriteOperation::AddMember,
         &caller.tenant_id,

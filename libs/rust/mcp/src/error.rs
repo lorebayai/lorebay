@@ -749,9 +749,12 @@ impl From<PersonalContextError> for ToolError {
 
 impl From<lorebay_core::GoalError> for ToolError {
     fn from(error: lorebay_core::GoalError) -> Self {
-        error
-            .problem()
-            .map_or_else(|| Self::unexpected(&error), Self::from_problem)
+        match error {
+            lorebay_core::GoalError::Suggestion(error) => (*error).into(),
+            other => other
+                .problem()
+                .map_or_else(|| Self::unexpected(&other), Self::from_problem),
+        }
     }
 }
 
@@ -759,6 +762,7 @@ impl From<lorebay_core::SuggestionError> for ToolError {
     fn from(error: lorebay_core::SuggestionError) -> Self {
         use lorebay_core::SuggestionError;
         match error {
+            SuggestionError::Goal(error) => error.into(),
             SuggestionError::Access(TaskAccessError::Space(
                 error @ SpaceAccessError::Held { .. },
             )) => Self::from_space_access(&error),

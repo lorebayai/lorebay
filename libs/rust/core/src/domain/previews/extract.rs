@@ -379,7 +379,7 @@ async fn settle_prepared_clean(
         attempt,
         (hash.to_owned(), Some(written_text)),
     );
-    match complete_office_extract(state, &caller, report, row.goal_id).await {
+    match complete_office_extract(state, &caller, report, (row.goal_id, row.knowledge_id)).await {
         Ok(_) => Ok(()),
         Err(error) if !error.is_server_fault() => {
             delete_extract_job(context, state, job.id, ExtractFence::Attempt(attempt)).await?;

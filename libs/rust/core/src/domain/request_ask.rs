@@ -121,6 +121,10 @@ pub struct AskQuestion {
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub struct AskApproval {
+    #[builder(default = None)]
+    pub goal: Option<String>,
+    #[builder(default = None)]
+    pub gate: Option<String>,
     #[serde(default, deserialize_with = "present")]
     #[builder(default = None, setter(strip_option))]
     pub to: Option<String>,
@@ -347,7 +351,7 @@ pub async fn offer_task(
             message!(messages, "core-validation-failed-offer-self"),
         ));
     }
-    let (authorized, recipient, goal, task) = open_ask(
+    let (authorized, (recipient, _), goal, task) = open_ask(
         write,
         caller,
         space,
@@ -480,17 +484,15 @@ pub async fn ask_approval(
         write,
         caller,
         space,
-        (
-            AskRecipient::Named(input.to.as_deref()),
-            input.task_id.as_ref(),
-        ),
+        (AskRecipient::Approval(&input), input.task_id.as_ref()),
         "approval",
     )
     .await?;
     let cleaner = prepare_approval(&mut row, input, &write.state().settings().core.texts)?;
-    row.blocking = task
-        .as_ref()
-        .is_some_and(|task| is_task_holding_caller(caller, task));
+    row.blocking = row.gate.is_some()
+        || task
+            .as_ref()
+            .is_some_and(|task| is_task_holding_caller(caller, task));
     persist_ask(write, caller, row, WriteOperation::AskApproval, cleaner).await
 }
 
@@ -1411,6 +1413,7 @@ async fn carry_kind(
 }
 
 enum AskRecipient<'a> {
+    Approval(&'a AskApproval),
     GoalSponsor { goal: &'a str, agent: &'a str },
     Named(Option<&'a str>),
     TaskSponsor(Option<(Uuid, Uuid)>),
@@ -1424,7 +1427,7 @@ async fn open_ask(
 ) -> Result<
     (
         AuthorizedSpace,
-        Uuid,
+        (Uuid, Option<Value>),
         Option<space_goal::Model>,
         Option<space_task::Model>,
     ),
@@ -1432,11 +1435,23 @@ async fn open_ask(
 > {
     let authorized = lock_request_space(write, caller, space, WRITE_ROLES).await?;
     let space_id = authorized.space.id.to_string();
-    let named = match to {
-        AskRecipient::Named(to) => {
-            Some(resolve_recipient(write.transaction(), caller, &space_id, to).await?)
+    let named_goal = if let AskRecipient::Approval(input) = &to {
+        super::goals::approval_goal(write, &authorized, input).await?
+    } else {
+        None
+    };
+    let (named, gate) = match to {
+        AskRecipient::Approval(input) => {
+            let (recipient, gate) =
+                approval_recipient(write, caller, &authorized, (named_goal.as_ref(), input))
+                    .await?;
+            (Some(recipient), gate)
         }
-        _ => None,
+        AskRecipient::Named(to) => (
+            Some(resolve_recipient(write.transaction(), caller, &space_id, to).await?),
+            None,
+        ),
+        _ => (None, None),
     };
     let (goal, task) = if let AskRecipient::GoalSponsor { goal, .. } = to {
         let goal = GoalRepository::builder()
@@ -1447,10 +1462,8 @@ async fn open_ask(
             .ok_or(PersonRequestError::NotFound)?;
         super::goals::hold_after_close(write, &[goal.id]).await?;
         (Some(goal), None)
-    } else if let Some(task) = task {
-        lock_ask_task_and_goal(write, caller, &authorized.space, task).await?
     } else {
-        (None, None)
+        lock_ask_task_and_goal(write, caller, &authorized.space, (task, named_goal)).await?
     };
     open_space(
         write,
@@ -1459,7 +1472,9 @@ async fn open_ask(
     )
     .await?;
     let recipient = match to {
-        AskRecipient::Named(_) => named.ok_or(PersonRequestError::NotFound)?,
+        AskRecipient::Approval(_) | AskRecipient::Named(_) => {
+            named.ok_or(PersonRequestError::NotFound)?
+        }
         AskRecipient::TaskSponsor(expected) => {
             let task = task.as_ref().ok_or(TaskAccessError::NotFound)?;
             task_sponsor(write, caller, task, expected).await?
@@ -1474,7 +1489,7 @@ async fn open_ask(
             .await?
         }
     };
-    Ok((authorized, recipient, goal, task))
+    Ok((authorized, (recipient, gate), goal, task))
 }
 
 async fn task_sponsor(
@@ -1571,15 +1586,29 @@ async fn lock_ask_task_and_goal(
     write: &Write<'_>,
     caller: &Caller,
     space: &space::Model,
-    task: &Secret<String>,
+    (task, named_goal): (Option<&Secret<String>>, Option<space_goal::Model>),
 ) -> Result<(Option<space_goal::Model>, Option<space_task::Model>), PersonRequestError> {
+    let Some(task) = task else {
+        return Ok((named_goal, None));
+    };
     let tx = write.transaction();
     let observed = resolve_task(tx, caller, Some(space), task.expose())
         .await?
         .filter(|task| task.space_id == space.id)
         .ok_or(TaskAccessError::NotFound)?;
+    if named_goal
+        .as_ref()
+        .is_some_and(|goal| observed.goal_id.is_some_and(|id| id != goal.id))
+    {
+        return Err(invalid(
+            "task_id",
+            message!(messages, "core-validation-failed-gate-task-goal"),
+        ));
+    }
     // Goal before task matches drop_goal's lock order.
-    let goal = if let Some(goal_id) = observed.goal_id {
+    let goal = if named_goal.is_some() {
+        named_goal
+    } else if let Some(goal_id) = observed.goal_id {
         GoalRepository::builder()
             .connection(tx)
             .build()
@@ -1618,7 +1647,8 @@ async fn opening(
     ),
     PersonRequestError,
 > {
-    let (authorized, recipient, goal, mut task) =
+    let under_goal = matches!(&to, AskRecipient::Approval(input) if input.goal.is_some());
+    let (authorized, (recipient, gate), goal, mut task) =
         open_ask(write, caller, space, (to, task)).await?;
     let space_id = authorized.space.id.to_string();
     if let Some(task) = task.as_mut() {
@@ -1632,13 +1662,55 @@ async fn opening(
         recipient,
         stored_time(write.now_millis()?)?.with_timezone(&chrono::Utc),
     )?;
-    if task.is_none()
+    if let Some(goal) = goal.as_ref().filter(|_| under_goal) {
+        row.goal_id = Some(goal.id);
+        row.gate = gate;
+    }
+    if !under_goal
+        && task.is_none()
         && let Some(goal) = goal.as_ref()
     {
         row.goal_id = Some(goal.id);
         row.target_version = goal.terms_version;
     }
     Ok((row, task, goal))
+}
+
+async fn approval_recipient(
+    write: &Write<'_>,
+    caller: &Caller,
+    space: &AuthorizedSpace,
+    (goal, input): (Option<&space_goal::Model>, &AskApproval),
+) -> Result<(Uuid, Option<Value>), PersonRequestError> {
+    let gate = if let Some(goal) = goal {
+        super::goals::approval_gate(write.transaction(), goal, input.gate.as_deref()).await?
+    } else {
+        None
+    };
+    let recipient = if let (Some(goal), Some(gate)) = (goal, gate.as_ref()) {
+        let decider = super::goals::gate_recipient(write.transaction(), goal, gate).await?;
+        if input
+            .to
+            .as_ref()
+            .is_some_and(|to| stored_id(to) != Some(decider))
+        {
+            return Err(invalid(
+                "to",
+                message!(messages, "core-validation-failed-gate-decider"),
+            ));
+        }
+        Some(decider.to_string())
+    } else {
+        input.to.clone()
+    };
+    let recipient = resolve_recipient(
+        write.transaction(),
+        caller,
+        &space.space.id.to_string(),
+        recipient.as_deref(),
+    )
+    .await?;
+    Ok((recipient, gate))
 }
 
 const MAX_LISTED_PEOPLE: usize = 10;
@@ -1825,6 +1897,7 @@ fn new_request(
         from_task_id: task.as_ref().map(|task| task.id),
         open_task_id: None,
         goal_id: None,
+        gate: None,
         opened_by: None,
         opened_at: None,
         opening_id: None,
@@ -1860,6 +1933,8 @@ fn new_request(
         from_task_deleted: false,
         picked_up_at: None,
         reminded_at: None,
+        acknowledged_for: None,
+        acknowledged_decision_id: None,
         host_kind: None,
         host_target: None,
         host_target_kind: None,
@@ -2155,6 +2230,8 @@ fn prepare_host_words(
         } => prepare_approval(
             row,
             AskApproval {
+                goal: None,
+                gate: None,
                 to: None,
                 action,
                 values,

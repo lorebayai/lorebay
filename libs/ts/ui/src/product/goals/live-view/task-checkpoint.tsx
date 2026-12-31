@@ -1,5 +1,5 @@
 import { useTranslations } from "#translator";
-import { ChevronRight, Circle } from "lucide-react";
+import { ChevronRight, Circle, Link2Off } from "lucide-react";
 import type { ReactNode } from "react";
 import { Icon } from "../../../icon";
 import { Link } from "../../../primitives/link";
@@ -13,6 +13,7 @@ export interface ShelfFile {
   id: string;
   title: string;
   draft?: boolean;
+  cantOpenNotice?: string;
   preview: FileThumbnailPreview;
 }
 
@@ -95,12 +96,24 @@ export function LatestFilesShelf({
                     {file.draft && (
                       <span>{t("ui.goalLive.taskCheckpoint.draft")}</span>
                     )}
+                    {file.cantOpenNotice && (
+                      <span className={css.cantOpen}>
+                        <Icon icon={Link2Off} />
+                        <span>{file.cantOpenNotice}</span>
+                      </span>
+                    )}
                   </span>
                 ) : (
                   <>
                     <strong>{file.title}</strong>
                     {file.draft && (
                       <span>{t("ui.goalLive.taskCheckpoint.draft")}</span>
+                    )}
+                    {file.cantOpenNotice && (
+                      <span className={css.cantOpen}>
+                        <Icon icon={Link2Off} />
+                        <span>{file.cantOpenNotice}</span>
+                      </span>
                     )}
                   </>
                 )}

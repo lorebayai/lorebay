@@ -154,6 +154,7 @@ fn checked_person_operation(operation: &str) -> bool {
     matches!(
         operation,
         "ChangeSpace"
+            | "AttachKnowledge"
             | "AskSponsor"
             | "RotateJoinCode"
             | "AddPin"
@@ -177,6 +178,7 @@ fn checked_person_operation(operation: &str) -> bool {
             | "ConfirmGoal"
             | "NotYetGoal"
             | "BlockGoal"
+            | "AckGoal"
             | "AnswerGoal"
             | "OfferGoal"
             | "AcceptGoal"
@@ -265,6 +267,9 @@ async fn assert_hold_refusal(response: Response) -> Result<()> {
 const HELD_TOOLS: &[(&str, &str)] = &[
     ("join_space", "JoinSpace"),
     ("withdraw_suggestion", "WithdrawSuggestion"),
+    ("read_back_suggestion", "ReadBackSuggestion"),
+    ("correct_suggestion", "CorrectSuggestion"),
+    ("suggest_goal", "SuggestGoal"),
     ("address_suggestion", "AddressSuggestion"),
     ("decline_suggestion", "DeclineSuggestion"),
     ("change_task", "ChangeTask"),
@@ -281,6 +286,7 @@ const HELD_TOOLS: &[(&str, &str)] = &[
     ("join_goal", "JoinGoal"),
     ("not_yet_goal", "NotYetGoal"),
     ("block_goal", "BlockGoal"),
+    ("ack_goal", "AckGoal"),
     ("answer_goal", "AnswerGoal"),
     ("offer_goal", "OfferGoal"),
     ("accept_goal", "AcceptGoal"),

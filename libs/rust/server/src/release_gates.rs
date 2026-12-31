@@ -81,7 +81,7 @@ pub(crate) const CORE_RELEASES: &[(Surface, bool)] = &[
     (Surface("space_pages"), true),
     (Surface("board"), true),
     (Surface("files_page"), true),
-    (FILE_SEARCH_SURFACE, false),
+    (FILE_SEARCH_SURFACE, true),
     (Surface("space_settings"), true),
     (Surface("goal_page"), true),
     (Surface("comments"), false),

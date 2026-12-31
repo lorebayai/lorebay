@@ -321,7 +321,7 @@ fn checkpoint_output(body: Value) -> Outcome {
     Outcome::new(body, Fields::builder().values(fields).build())
 }
 
-async fn suggestion_named(
+pub(super) async fn suggestion_named(
     store: &Store,
     space: Option<&str>,
     suggestion: &str,
@@ -1567,33 +1567,8 @@ async fn suggest(store: &Store, options: TaskSuggestOptions) -> Result<Outcome> 
         on,
         words,
     } = options;
-    let words = match words {
-        Some(words) => words,
-        None if stdin().is_terminal() => {
-            return Err(Failure::local(
-                CLI_USAGE,
-                "Pass --words or pipe the suggestion on standard input.",
-            ));
-        }
-        None => content::read_source(Path::new("-"))?,
-    };
-    let anchors = on
-        .into_iter()
-        .map(|anchor| {
-            if let Some((record, revision)) = anchor.rsplit_once('@') {
-                let revision = revision
-                    .parse::<i64>()
-                    .ok()
-                    .filter(|revision| *revision > 0)
-                    .ok_or_else(|| {
-                        Failure::local(CLI_USAGE, "An anchor revision must be a positive number.")
-                    })?;
-                Ok(json!({"record":record,"revision":revision}))
-            } else {
-                Ok(json!({"record":anchor}))
-            }
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let words = read_suggestion_words(words)?;
+    let anchors = parse_suggestion_anchors(on)?;
     let (space, task) = task_named(store, space.as_deref(), &task).await?;
     let body = Http::new()?
         .authorized(
@@ -1612,7 +1587,37 @@ async fn suggest(store: &Store, options: TaskSuggestOptions) -> Result<Outcome> 
     ))
 }
 
-async fn withdraw_suggestion(
+pub(super) fn read_suggestion_words(words: Option<String>) -> Result<String> {
+    match words {
+        Some(words) => Ok(words),
+        None if stdin().is_terminal() => Err(Failure::local(
+            CLI_USAGE,
+            "Pass --words or pipe the suggestion on standard input.",
+        )),
+        None => content::read_source(Path::new("-")),
+    }
+}
+
+pub(super) fn parse_suggestion_anchors(on: Vec<String>) -> Result<Vec<Value>> {
+    on.into_iter()
+        .map(|anchor| {
+            if let Some((record, revision)) = anchor.rsplit_once('@') {
+                let revision = revision
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|revision| *revision > 0)
+                    .ok_or_else(|| {
+                        Failure::local(CLI_USAGE, "An anchor revision must be a positive number.")
+                    })?;
+                Ok(json!({"record":record,"revision":revision}))
+            } else {
+                Ok(json!({"record":anchor}))
+            }
+        })
+        .collect()
+}
+
+pub(super) async fn withdraw_suggestion(
     store: &Store,
     space: Option<&str>,
     suggestion: &str,
@@ -1620,7 +1625,7 @@ async fn withdraw_suggestion(
     run_suggestion_action(store, space, suggestion, "withdraw", None).await
 }
 
-async fn address_suggestion(
+pub(super) async fn address_suggestion(
     store: &Store,
     space: Option<&str>,
     suggestion: &str,
@@ -1629,7 +1634,7 @@ async fn address_suggestion(
     run_suggestion_action(store, space, suggestion, "address", Some(&json!({"by":by}))).await
 }
 
-async fn decline_suggestion(
+pub(super) async fn decline_suggestion(
     store: &Store,
     space: Option<&str>,
     suggestion: &str,
@@ -1645,7 +1650,7 @@ async fn decline_suggestion(
     .await
 }
 
-async fn run_suggestion_action(
+pub(super) async fn run_suggestion_action(
     store: &Store,
     space: Option<&str>,
     suggestion: &str,
@@ -1670,7 +1675,7 @@ async fn run_suggestion_action(
     ))
 }
 
-fn suggestion_line(suggestion: &Value) -> String {
+pub(super) fn suggestion_line(suggestion: &Value) -> String {
     if let Some(say) = suggestion["say"].as_str() {
         return say.to_owned();
     }
@@ -1693,14 +1698,30 @@ fn suggestion_line(suggestion: &Value) -> String {
                 })
         })
         .unwrap_or_default();
+    let note = receipt
+        .and_then(|receipt| receipt["note"].as_str())
+        .map_or_else(String::new, |note| format!(" · {note}"));
+    let detail = format!("{detail}{note}");
     let relay = suggestion["relayed_by"]["name"]
         .as_str()
         .map_or_else(String::new, |name| format!(" (relayed by {name})"));
+    let corrects = suggestion["corrects"]
+        .as_str()
+        .map_or_else(String::new, |key| format!(" · corrects {key}"));
     let waiting = suggestion["waiting"]
         .as_str()
         .map_or_else(String::new, |words| format!(" · {words}"));
+    let read_back = suggestion["receipts"]
+        .as_array()
+        .and_then(|receipts| {
+            receipts
+                .iter()
+                .find(|receipt| receipt["kind"] == "read_back")
+                .and_then(|receipt| receipt["line"].as_str())
+        })
+        .map_or_else(String::new, |line| format!("\nrestated: {line}"));
     format!(
-        "{} · {}{relay} · {kind} {at}{detail}{waiting}\n{}",
+        "{} · {}{relay}{corrects} · {kind} {at}{detail}{waiting}\n{}{read_back}",
         display_field(suggestion, "key"),
         display_field(&suggestion["author"], "name"),
         display_field(suggestion, "words")
