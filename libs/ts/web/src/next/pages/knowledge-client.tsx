@@ -3674,13 +3674,15 @@ function KnowledgeWorkspace({
                     />
                   </header>
                   <div className={css.focusBody}>
-                    {receipt?.forProposal && (
-                      <Notice role="status" tone={receipt.tone}>
-                        {receipt.title}
-                        {receipt.detail ? ` · ${receipt.detail}` : ""}
-                      </Notice>
-                    )}
-                    <OutcomeLine outcome={focusOutcome} />
+                    <div className={css.focusNotes}>
+                      {receipt?.forProposal && (
+                        <Notice role="status" tone={receipt.tone}>
+                          {receipt.title}
+                          {receipt.detail ? ` · ${receipt.detail}` : ""}
+                        </Notice>
+                      )}
+                      <OutcomeLine outcome={focusOutcome} />
+                    </div>
                     {focusNode}
                   </div>
                 </DrawerContent>
