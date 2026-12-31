@@ -1522,6 +1522,7 @@ export function FocusedReview({
       </>,
       <div className={css.outcomes}>
         {current.unapprovable && <UnapprovableRule />}
+        {outcome && <OutcomeLine outcome={outcome} />}
         <ActionRow>
           {clean && !current.unapprovable && (
             <ReadFirstButton
@@ -1929,9 +1930,9 @@ export function FocusedReview({
           )}
         </>
       )}
-      {outcome && <OutcomeLine outcome={outcome} />}
     </>,
     <>
+      {outcome && <OutcomeLine outcome={outcome} />}
       {changeFoot(current)}
       {changeAction && (
         <div className={css.changeEraseAction}>{changeAction}</div>
