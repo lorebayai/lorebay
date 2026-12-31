@@ -4,11 +4,15 @@ The Goal page screen's text wireframes, one state per heading. [Goals screens](.
 
 ## A goal's page, active
 
-G-1 as Elena Ortiz, its owner, sees it. The status sits under the title.
-Waiting on you shows the first request for Elena, with the chat hint under
-her actions when she has a chat for that request. Due, Checks, Spent and
-Working sit above the tabs. The ⋯ menu holds the rare actions the reader
-may take. The stop route opens from Details.
+G-1 as Elena Ortiz, its owner, sees it. One centered column (640px below
+1000px; 740px main, 64px gap and 304px side rail from 1000px). State chip and
+date sit under the title; the waiting card sits on top with equal-width buttons
+(no facts sidebar and no tabs). The check bar and inline checks sit below the
+card, with failed checks open by default. Closed folds hold Tasks (linking to
+the Tasks list with this goal's tasks, no agent map), Activity, Budget, Earlier
+weeks and Details. The ⋯ menu holds the rare actions the reader may take,
+including History. The stop route opens from Budget (or Details when there is
+no budget).
 
 Stories in Storybook
 
@@ -25,16 +29,17 @@ Stories in Storybook
 
 ## A goal's page, sections open
 
-G-1 with a check row open; on a phone the checks are a list, and each
-opens as [its own page](#a-check-on-a-phone). Check this is available to
-readers who may record a finding. Updates shows the latest round and earlier updates.
-Work shows the agents and tasks, and opens the
-[full live view](../../live-views/goal-live-view/wireframes.md#live-section-on-a-goals-page). Details
-holds the terms, Ask before and the spend figures. Under Ask before, the
-owner can add an action agents must ask about and choose who approves.
-The control carries “Agents ask before these; Lorebay can't prevent the
-action.” Where the map is released, Work opens with a row linking to the
-goal's map in Tasks.
+G-1 with a check row open; on a phone the checks open in place from "See the
+checks" as a flat list, and each opens as
+[its own page](#a-check-on-a-phone). Check is available inline on checkable
+waiting rows (and Check this on the check's phone page). Activity holds the
+latest update and doing-now line. Tasks opens the Tasks list filtered to this
+goal, plus any questions, finished items and results (no agent map). Details
+holds the terms, Ask before, pursuing agent, keys, wording versions and
+history. Under Ask before, the owner can add an action agents must ask about
+and choose who approves. The control carries “Agents ask before these;
+Lorebay can't prevent the action.” Budget holds the spend figures when a
+budget exists.
 
 Stories in Storybook
 
@@ -65,10 +70,10 @@ Stories in Storybook
 
 ## A goal's page, no agent yet
 
-G-1 just after Elena creates it. No agent yet is in status. Waiting on
-you offers the pursuit prompt or Connect your tool to the readers who
-may act. A Viewer reads the status. The phone opens the action from
-the dock.
+G-1 just after Elena creates it. No agent yet is in status. The waiting card
+offers the pursuit prompt or Connect your tool to the readers who may act. A
+Viewer reads the status. On a phone, the action sits at the foot with "See
+details" under it and no bottom dock.
 
 Stories in Storybook
 
@@ -103,13 +108,13 @@ Stories in Storybook
 
 ## A goal's page, proposed
 
-A goal Harbor proposed for Elena opens on Details. “What the agent
-recorded” gives the owner, budget with the owner's quoted words, ask-first
-gates, checks and evidence, deadline and cadence, outcome and constraints.
-Inferred parts are marked. Proposed gives the agent, recipient and time. Waiting
-on you offers Elena Approve, Edit and Decline…. On a phone, the dock's sheet
-offers Approve, Edit and Decline…, and Edit opens the full-screen Edit goal
-form.
+A goal Harbor proposed for Elena opens with the Details fold expanded. “What
+the agent recorded” gives the owner, budget with the owner's quoted words,
+ask-first gates, checks and evidence, deadline and cadence, outcome and
+constraints. Inferred parts are marked. Proposed gives the agent, recipient and
+time. The waiting card offers Elena two equal buttons, Decline… and Approve
+(Confirm-first stacked on a phone), with Edit right above them opening the
+Edit goal form.
 
 Stories in Storybook
 
@@ -136,10 +141,12 @@ Stories in Storybook
 
 ## A goal's page, ready to confirm
 
-When all three checks pass, G-1 reads Ready with “All 3 checks pass”.
-Elena can open Confirm achieved from Waiting on you when her request
-queue is empty. After Not yet, the dated reason and Check again open the
-checks, and confirmation returns only after a new finding.
+When all checks pass (or only the agent says so), the waiting card shows the
+actor, the space subtitle, the question, the check ratio over the check bar,
+a toggle summarizing checked vs agent-claimed checks (plus "See details" on a
+computer), and two equal buttons: Not yet on the left and Confirm on the right
+(on a phone, Confirm on top, Not yet below, and "See details" under them).
+After Not yet, the dated reason and Check again open the checks.
 
 Stories in Storybook
 
@@ -150,11 +157,11 @@ Stories in Storybook
 
 ## A standing goal's page
 
-The status gives the number of weeks held. The Period fact shows eight
-named pips for the last eight weeks on desktop and phone. Details
-lists the same weeks as dated rows with their outcomes in words. The
-Agent spend section gives the current period's burn rate, as in
-“Spend 90% of this week's pace.”
+The status chip reads On track (or the current health) with Weekly beside it.
+The last eight weeks appear as rounded bars with dates under each on desktop
+(and first/last dates on a phone) plus the summary sentence. The Earlier weeks
+fold lists the dated rows with their outcomes in words. The Budget fold gives
+the current period's burn rate, as in “Spend 90% of this week's pace.”
 
 Stories in Storybook
 
