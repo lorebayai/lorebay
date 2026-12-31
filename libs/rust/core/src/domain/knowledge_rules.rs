@@ -500,7 +500,7 @@ pub(super) fn usage(count: u64, characters: u64, rules_limit: u64) -> RulesUsage
 
 pub(super) fn rules_effect(before_share: u64, after_share: u64, becomes_rule: bool) -> String {
     let prefix = if becomes_rule {
-        "every agent reads this at session start · "
+        "Every agent reads this at session start · "
     } else {
         ""
     };

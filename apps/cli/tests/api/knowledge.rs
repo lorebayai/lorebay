@@ -181,7 +181,7 @@ async fn assert_rule_marks(server: &Server, space: &str, key: &str, versions: &m
     assert_rule_listing(server, space, key, true).await;
     assert_eq!(
         marked["effect"],
-        "every agent reads this at session start · Rules limit 0% → 1%"
+        "Every agent reads this at session start · Rules limit 0% → 1%"
     );
     versions.push(show_entry(server, space, key).await);
     let output = server
