@@ -62,6 +62,11 @@
   font: var(--type-label-sm);
 }
 
+.failedCount {
+  color: var(--color-danger);
+  font: var(--type-label-sm);
+}
+
 .rows {
   margin: 0;
   padding: 0;

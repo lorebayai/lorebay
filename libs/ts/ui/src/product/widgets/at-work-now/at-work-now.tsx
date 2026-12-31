@@ -196,12 +196,14 @@ function WorkStatus({
 function WorkRow({
   record,
   compact,
+  showStatus = !compact,
   namesGoal,
   viewer,
   onOpen,
 }: {
   record: AtWorkNowRecord;
   compact: boolean;
+  showStatus?: boolean;
   namesGoal: boolean;
   viewer: AtWorkNowProps["viewer"];
   onOpen: AtWorkNowProps["onOpen"];
@@ -266,12 +268,12 @@ function WorkRow({
           </span>
           {update ? (
             <span className={styles.update}>{update}</span>
-          ) : compact ? (
+          ) : !showStatus ? (
             status
           ) : null}
         </span>
         <span className={styles.rowMeta}>
-          {!compact && <span className={styles.status}>{status}</span>}
+          {showStatus && <span className={styles.status}>{status}</span>}
           <span className={styles.age}>{record.age.label}</span>
         </span>
       </span>
@@ -458,6 +460,7 @@ export function AtWorkNow({
       key={record.id}
       record={record}
       compact={compact}
+      showStatus={frameProps.plainHeading || !compact}
       namesGoal={namesGoal}
       viewer={viewer}
       onOpen={onOpen}
@@ -503,6 +506,16 @@ export function AtWorkNow({
     <div className={styles.content}>
       <div className={styles.main}>
         {headerNotice}
+        {frameProps.plainHeading &&
+          !headerNotice &&
+          !atLeast &&
+          failedRows.length > 0 && (
+            <p className={styles.failedCount}>
+              {t("ui.widgets.atWorkNow.tallyFailed", {
+                count: failedRows.length,
+              })}
+            </p>
+          )}
         {scopedRecords.length > 0 && !frameProps.plainHeading && (
           <div className={styles.summary}>
             {(!atLeast || agentCount > 0) && (

@@ -1,7 +1,11 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "@lorebay/ui/format";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
-import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
+import {
+  CheckPipsBar,
+  CheckPipsTrack,
+  type CheckPipState,
+} from "@lorebay/ui/check-pips";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { RequestChip } from "@lorebay/ui/request-chip";
@@ -219,7 +223,7 @@ export function HomeGoals({
       data-variant={variant}
       data-feature-first={featureFirst || undefined}
     >
-      {visibleGoals.map((goal) => {
+      {visibleGoals.map((goal, index) => {
         const word =
           goal.state === "unrated"
             ? undefined
@@ -328,18 +332,22 @@ export function HomeGoals({
                           })}
                         </bdi>
                       </span>
-                      <CheckPipsTrack
-                        variant="pips"
-                        name={t("ui.homeWidgets.homeGoals.checksLabel")}
-                        items={states.map((state, index) => ({
-                          key: String(index + 1),
-                          label: t("ui.homeWidgets.homeGoals.checkState", {
-                            number: index + 1,
-                            state: pipWord(t, state),
-                          }),
-                          state,
-                        }))}
-                      />
+                      {featureFirst && index === 0 ? (
+                        <CheckPipsBar states={states} aria-hidden />
+                      ) : (
+                        <CheckPipsTrack
+                          variant="pips"
+                          name={t("ui.homeWidgets.homeGoals.checksLabel")}
+                          items={states.map((state, index) => ({
+                            key: String(index + 1),
+                            label: t("ui.homeWidgets.homeGoals.checkState", {
+                              number: index + 1,
+                              state: pipWord(t, state),
+                            }),
+                            state,
+                          }))}
+                        />
+                      )}
                     </span>
                   ) : (
                     <span className={css.checkFigure}>
