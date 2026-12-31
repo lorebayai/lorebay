@@ -335,7 +335,10 @@ async function shownVersion(
   userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
 ) {
   const file = within(article);
-  await openDisclosure(file, /^Versions\b/u, userEvent);
+  const button = file.queryByRole("button", { name: /^Versions [0-9]+$/u });
+  if (button && !button.hasAttribute("aria-expanded"))
+    await userEvent.click(button);
+  else await openDisclosure(file, /^Versions\b/u, userEvent);
   const inline = file.queryByRole("region", { name: "Versions" });
   const versions =
     inline ??

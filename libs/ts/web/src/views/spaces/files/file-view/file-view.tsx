@@ -1821,6 +1821,7 @@ function FileRecordView({
     </Button>
   );
   const sourceText = (revision: FileCopy) => revision.source ?? "";
+  const imageLabel = description ?? file.title;
   function comparisonLayer(
     revision?: FileCopy,
   ): ImageCompareProps["before"] | undefined {
@@ -1831,7 +1832,7 @@ function FileRecordView({
       };
     const preview = revision?.preview;
     if (preview?.kind === "image" && "src" in preview)
-      return { src: preview.src, alt: description ?? file.title };
+      return { src: preview.src, alt: imageLabel };
   }
   const beforeImage = comparisonLayer(first);
   const afterImage = comparisonLayer(last);
