@@ -858,6 +858,7 @@
 
 .content[data-changes] > :is(.details, .detailsView) {
   scroll-padding-block: var(--space-lg);
+  background: var(--color-surface-raised);
 }
 
 .content[data-changes]

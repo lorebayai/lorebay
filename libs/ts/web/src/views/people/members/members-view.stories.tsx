@@ -292,7 +292,7 @@ export const RemoveMember: Story = {
       dialog.getByText("can now read it", { exact: true }),
     ).toBeVisible();
     await expect(
-      dialog.getByRole("img", { name: "Private space", exact: true }),
+      dialog.getByRole("img", { name: /^Private space$/u }),
     ).toBeVisible();
     await expect(
       dialog.getByText(/1 goal in a private space goes to that space’s owner/u),
