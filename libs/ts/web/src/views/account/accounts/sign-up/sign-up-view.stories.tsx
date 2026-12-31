@@ -725,6 +725,9 @@ export const FirstSpaceForANewAccount: Story = {
     await userEvent.click(
       await canvas.findByRole("button", { name: "Settings" }),
     );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Open Advanced" }),
+    );
     const settingsMain = within(canvas.getByRole("main"));
     await expect(
       await settingsMain.findByRole("link", { name: "Knowledge" }),
