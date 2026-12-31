@@ -1069,7 +1069,19 @@ function KnowledgeLibrary(
         </div>
       ) : (
         <div className={styles.trail} ref={trailRef}>
-          {desktopColumn}
+          {props.entryHistory && !phone
+            ? levels.map((level, index) => (
+                <Spine
+                  key={level.id}
+                  folder={level}
+                  depth={index}
+                  edge={index > 0 && index < levels.length - 1}
+                  onOpen={(keyboard) => {
+                    step(index, keyboard);
+                  }}
+                />
+              ))
+            : desktopColumn}
           <div
             className={styles.pane}
             data-knowledge-pane=""
@@ -1077,122 +1089,114 @@ function KnowledgeLibrary(
           >
             {entry ? (
               <>
-                <Cover
-                  title={
-                    props.entryHistory
-                      ? t(
-                          entry.removed
-                            ? "web.library.view.removedEntry"
-                            : "web.library.view.history",
-                        )
-                      : entry.name
-                  }
-                  note={
-                    phone
-                      ? undefined
-                      : props.entryHistory
-                        ? entry.name
+                {!props.entryHistory && (
+                  <Cover
+                    title={entry.name}
+                    note={
+                      phone
+                        ? undefined
                         : path.length > 1
                           ? (shortPath ?? fullPath)
                           : undefined
-                  }
-                  fullNote={shortPath ? fullPath : undefined}
-                  hue={at.hue}
-                  variant="entry"
-                  phoneBack={
-                    phone
-                      ? {
-                          label: at.name,
-                          onBack: () => {
-                            step(path.length, true);
-                          },
-                        }
-                      : undefined
-                  }
-                >
-                  {!entry.removed && !props.entryHistory && (
-                    <div className={styles.coverTools}>
-                      {!phone && canEdit && canWrite && !entry.proposed && (
-                        <Button
-                          size="lg"
-                          variant="ghost"
-                          className={styles.coverEdit}
-                          onClick={() => {
-                            handleEntryAction("/edit");
-                          }}
-                        >
-                          {t("web.library.view.edit")}
-                        </Button>
-                      )}
-                      {!phone &&
-                        commentRecord &&
-                        (visibleComments ? (
+                    }
+                    fullNote={shortPath ? fullPath : undefined}
+                    hue={at.hue}
+                    variant="entry"
+                    phoneBack={
+                      phone
+                        ? {
+                            label: at.name,
+                            onBack: () => {
+                              step(path.length, true);
+                            },
+                          }
+                        : undefined
+                    }
+                  >
+                    {!entry.removed && !props.entryHistory && (
+                      <div className={styles.coverTools}>
+                        {!phone && canEdit && canWrite && !entry.proposed && (
                           <Button
+                            size="lg"
                             variant="ghost"
-                            className={styles.coverComment}
-                            leadingIcon={MessageSquare}
-                            aria-label={commentLauncher(t, commentRecord)}
+                            className={styles.coverEdit}
                             onClick={() => {
-                              handleEntryAction(commentAction);
+                              handleEntryAction("/edit");
                             }}
                           >
-                            {format.number(visibleComments)}
+                            {t("web.library.view.edit")}
                           </Button>
-                        ) : (
-                          <IconButton
-                            className={styles.coverIcon}
-                            icon={MessageSquare}
-                            label={commentLauncher(t, commentRecord)}
-                            onClick={() => {
-                              handleEntryAction(commentAction);
-                            }}
-                          />
-                        ))}
-                      <EntryMenu
-                        name={entry.name}
-                        proposed={entry.proposed}
-                        showHistory={false}
-                        activity={activity}
-                        canEdit={phone && canEdit && canWrite}
-                        disabled={!canWrite}
-                        actions={entryActions}
-                        pin={pin}
-                        phone={phone}
-                        onAction={handleEntryAction}
-                        cover
-                      />
-                    </div>
-                  )}
-                  {(entry.removed ||
-                    (hasPhoneSearch && props.entryHistory)) && (
-                    <div className={styles.coverTools}>
-                      {entry.removed && (
-                        <IconButton
-                          className={styles.coverIcon}
-                          size={phone ? "touch" : "md"}
-                          icon={Link2}
-                          label={t("web.library.header.copyLink")}
-                          onClick={() => {
-                            handleEntryAction("/copy-link");
-                          }}
+                        )}
+                        {!phone &&
+                          commentRecord &&
+                          (visibleComments ? (
+                            <Button
+                              variant="ghost"
+                              className={styles.coverComment}
+                              leadingIcon={MessageSquare}
+                              aria-label={commentLauncher(t, commentRecord)}
+                              onClick={() => {
+                                handleEntryAction(commentAction);
+                              }}
+                            >
+                              {format.number(visibleComments)}
+                            </Button>
+                          ) : (
+                            <IconButton
+                              className={styles.coverIcon}
+                              icon={MessageSquare}
+                              label={commentLauncher(t, commentRecord)}
+                              onClick={() => {
+                                handleEntryAction(commentAction);
+                              }}
+                            />
+                          ))}
+                        <EntryMenu
+                          name={entry.name}
+                          proposed={entry.proposed}
+                          showHistory={false}
+                          activity={activity}
+                          canEdit={phone && canEdit && canWrite}
+                          disabled={!canWrite}
+                          actions={entryActions}
+                          pin={pin}
+                          phone={phone}
+                          onAction={handleEntryAction}
+                          cover
                         />
-                      )}
-                      {hasPhoneSearch &&
-                        (entry.removed || props.entryHistory) && (
+                      </div>
+                    )}
+                    {(entry.removed ||
+                      (hasPhoneSearch && props.entryHistory)) && (
+                      <div className={styles.coverTools}>
+                        {entry.removed && (
                           <IconButton
-                            data-cover-search=""
                             className={styles.coverIcon}
-                            size="touch"
-                            icon={Search}
-                            label={t("web.library.header.searchLabel")}
+                            size={phone ? "touch" : "md"}
+                            icon={Link2}
+                            label={t("web.library.header.copyLink")}
                             onClick={() => {
-                              setPhoneSearch(pathKey);
+                              handleEntryAction("/copy-link");
                             }}
                           />
                         )}
-                    </div>
-                  )}
-                </Cover>
+                        {hasPhoneSearch &&
+                          (entry.removed || props.entryHistory) && (
+                            <IconButton
+                              data-cover-search=""
+                              className={styles.coverIcon}
+                              size="touch"
+                              icon={Search}
+                              label={t("web.library.header.searchLabel")}
+                              onClick={() => {
+                                setPhoneSearch(pathKey);
+                              }}
+                            />
+                          )}
+                      </div>
+                    )}
+                  </Cover>
+                )}
                 {reading}
               </>
             ) : (

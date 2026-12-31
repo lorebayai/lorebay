@@ -366,6 +366,7 @@ export function ChangeEvidence({
               surface="embedded"
               context={rule ? "full" : "folded"}
               header="legend"
+              inlineSummary
               headingLevel={titleLevel}
               layout={layout}
             />

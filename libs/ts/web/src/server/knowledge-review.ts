@@ -571,6 +571,10 @@ export async function readWayToChange({
     row.proposals.some((p) => hereWaiting(p) && canApproveProposal(p)),
   );
   const [first] = approvable;
+  const own = !first
+    ? open.filter((row) => Boolean(whoseChange(row, viewerPersonId)))
+    : [];
+  const [firstOwn] = own;
   const t = await getTranslations();
   const seenAuthors = new Map<string, string>();
   for (const row of open) {
@@ -603,6 +607,11 @@ export async function readWayToChange({
     link: first && {
       ...(opensRequest && approvable.length === 1
         ? { request: first.key ?? first.id }
+        : {}),
+    },
+    ownLink: firstOwn && {
+      ...(opensRequest && own.length === 1
+        ? { request: firstOwn.key ?? firstOwn.id }
         : {}),
     },
   };

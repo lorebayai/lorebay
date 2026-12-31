@@ -34,7 +34,9 @@
   "focusedReview": {
     "changeKind": "{kind, select, new {New entry} move {Move} rename {Rename} remove {Removal} other {Becomes a Rule}}",
     "receiptBy": "{hasApproved, select, yes {{approved, plural, other {# approved}}} other {}}{sep1, select, yes { · } other {}}{hasDeclined, select, yes {{declined, plural, other {# declined}}} other {}}{sep2, select, yes { · } other {}}{hasWithdrawn, select, yes {{withdrawn, plural, other {# withdrawn}}} other {}}{sep3, select, yes { · } other {}}{hasStale, select, yes {{stale, plural, other {# needs redoing}}} other {}} by <actor></actor>",
-    "viewedOf": "{viewed} of {total} viewed",
+    "viewedOf": "{viewed} of {total} seen",
+    "allSeen": "All seen",
+    "decideOneByOne": "Decide one by one",
     "approveAll": "Approve all {count}",
     "approveOther": "Approve the other {count}",
     "approveOne": "Approve 1",
@@ -70,9 +72,6 @@
     "showNewVersion": "Show the new version",
     "entryChanged": "The entry changed while this was open.",
     "leftToAdminNotice": "{mine, select, person {You} other {Your agent}} proposed this, so an owner or admin approves it.",
-    "diffLayout": "Difference layout",
-    "layoutInline": "Inline",
-    "layoutSideBySide": "Side by side",
     "approvedThis": "<person>{name}</person> approved this",
     "alreadyDecided": "Already decided",
     "withdrawn": "Withdrawn",
@@ -87,15 +86,15 @@
     "finishReview": "Finish review"
   },
   "reviewView": {
-    "group": "{id, select, you {Waiting on you} also {You can also decide} other {From you and your agents}}",
-    "groupChanges": "Group changes",
+    "group": "{id, select, you {To review} also {You can also decide} other {From you}}",
+    "display": "Display",
     "byBatch": "By batch",
     "byFolder": "By folder",
     "backToKnowledge": "Back to Knowledge",
-    "title": "Review",
+    "title": "Knowledge",
     "emptyTitle": "Nothing waits on you",
     "emptyLine": "Knowledge changes your agents propose show up here for your review.",
-    "otherWaits": "{count, plural, one {# change waiting on other people} other {# changes waiting on other people}}",
+    "otherWaits": "{count, plural, one {# waiting on others} other {# waiting on others}}",
     "hiddenRules": "{count, plural, one {# Rule change waiting. An owner or admin decides it.} other {# Rule changes waiting. An owner or admin decides them.}}"
   }
 }

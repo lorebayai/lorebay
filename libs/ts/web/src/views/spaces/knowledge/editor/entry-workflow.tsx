@@ -34,29 +34,16 @@ import { IconButton } from "@lorebay/ui/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
-import { LtrValue } from "@lorebay/ui/ltr-value";
 import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Notice, type NoticeProps } from "@lorebay/ui/notice";
-import {
-  Agent,
-  Dock,
-  Face,
-  Modal,
-  Row,
-  RowGroup,
-} from "@lorebay/ui/space-list";
-import {
-  ArrowLeft,
-  ChevronDown,
-  Ellipsis,
-  FileText,
-  Link2,
-  X,
-} from "lucide-react";
+import { SheetBand } from "@lorebay/ui/sheet-band";
+import { Switch, SwitchThumb } from "@lorebay/ui/switch";
+import { Agent, Dock, Face, Modal } from "@lorebay/ui/space-list";
+import { ChevronDown, Clock, Ellipsis, Link2, X } from "lucide-react";
 import {
   useContext,
   useId,
@@ -66,7 +53,11 @@ import {
   type ReactNode,
 } from "react";
 import { channelArguments, type ProvenanceChannel } from "../library/channel";
-import type { Entry, KnowledgeFolderOption } from "../library/model";
+import {
+  folderHue,
+  type Entry,
+  type KnowledgeFolderOption,
+} from "../library/model";
 import {
   draftChanges,
   hasDraftChanges,
@@ -87,7 +78,7 @@ export interface EntryVersion {
   takenBack?: { version: number; person: string };
   mayTakeBack?: boolean;
   /** Who wrote an approved version; unset when no one did. */
-  writer?: { name: string; forWhom?: string };
+  writer?: { name: string; forWhom?: string; harness?: string };
   /** How an approval was given; unset when unknown. */
   channel?: ProvenanceChannel;
   ownParty?: string;
@@ -308,15 +299,26 @@ export function EntryHistory({
   ...scope
 }: EntryHistoryProps) {
   const t = useTranslations();
-  const format = useFormats();
   const frameBase = useContext(FrameWebBase);
   const webBase = scope.webBase ?? frameBase;
+  const [compareNow, setCompareNow] = useState(true);
+  const [comparePrevious, setComparePrevious] = useState(false);
+  const [phoneStep, setPhoneStep] = useState<"list" | "detail">("list");
   if (!entry.id || !knowledgeAddress({ ...scope, webBase }))
     return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
   const canWrite = scope.navigation.permissions?.has("write_content") === true;
   const chosen = versions.find(({ n }) => n === selected) ?? versions[0];
   const chosenDraft = chosen?.kind === "erased" ? undefined : chosen?.draft;
   const current = versions.find(({ n }) => n === currentVersion);
+  const isNow = Boolean(chosen && current && chosen.n === current.n);
+  const canCompareNow = Boolean(
+    chosen &&
+    !isNow &&
+    chosen.kind !== "erased" &&
+    chosen.kind !== "removed" &&
+    chosenDraft &&
+    current?.draft,
+  );
   const prior =
     chosenDraft &&
     chosen &&
@@ -332,97 +334,198 @@ export function EntryHistory({
     approval.forWhom?.name === chosen.person
       ? approval.harness?.trim()
       : undefined;
-  const size = phone ? "touch" : "lg";
-  const rows = (
-    <RowGroup>
-      {versions.map((item) => (
-        <Row
-          key={item.n}
-          leading={<Icon icon={FileText} />}
-          title={t("web.library.history.versionShort", { version: item.n })}
-          reason={
-            <>
-              {versionRowWords(t, item)}{" "}
-              <span className={css.historyDate}>
-                · <LtrValue>{item.date}</LtrValue>
-              </span>
-            </>
-          }
-          wholeReason
-          status={
-            item.kind === "removed"
-              ? t("web.library.history.statusRemoved")
-              : item.kind === "erased"
-                ? t("web.library.history.statusErased")
-                : item.n === current?.n
-                  ? t("web.library.history.statusCurrent")
-                  : undefined
-          }
-          selected={item.n === chosen?.n}
-          onOpen={() => {
-            onSelect(item.n);
-          }}
-        />
-      ))}
-    </RowGroup>
+  const hue = folderHue(entry.canonicalPath?.[0] ?? "");
+  const actions = historyActionsFor(
+    chosen,
+    current?.n,
+    canRestore && canWrite,
+    canVoid,
   );
+  const renderAvatar = (item: EntryVersion) =>
+    item.writer?.harness ? (
+      <Agent name={item.writer.name} harness={item.writer.harness} />
+    ) : (
+      <Face name={item.person} />
+    );
+  const rows = (
+    <ul className={css.versionList}>
+      {versions.map((item) => {
+        const status =
+          item.kind === "removed"
+            ? t("web.library.history.statusRemoved")
+            : item.kind === "erased"
+              ? t("web.library.history.statusErased")
+              : item.n === current?.n
+                ? t("web.library.history.statusCurrent")
+                : undefined;
+        const active = item.n === chosen?.n;
+        return (
+          <li key={item.n}>
+            <button
+              type="button"
+              className={css.versionRow}
+              data-selected={active || undefined}
+              aria-current={active ? "true" : undefined}
+              onClick={() => {
+                onSelect(item.n);
+                setComparePrevious(false);
+                if (phone) setPhoneStep("detail");
+              }}
+            >
+              {phone ? renderAvatar(item) : <Icon icon={Clock} size="sm" />}
+              <span className={css.versionDate}>{item.date}</span>
+              {status && <span className={css.versionStatus}>{status}</span>}
+              {!phone && (
+                <span className={css.versionActor}>{renderAvatar(item)}</span>
+              )}
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+  const showDiffVsNow = canCompareNow && compareNow && !comparePrevious;
+  const showDiffVsPrior = Boolean(
+    chosenDraft && prior?.draft && comparePrevious && !isNow,
+  );
+  const diffBefore = showDiffVsNow
+    ? chosenDraft
+    : showDiffVsPrior
+      ? prior?.draft
+      : undefined;
+  const diffAfter = showDiffVsNow
+    ? current?.draft
+    : showDiffVsPrior
+      ? chosenDraft
+      : undefined;
+  const diffContent =
+    chosenDraft &&
+    (chosen?.kind === "removed" ? (
+      <p>
+        {t.rich("web.library.history.leftFolder", {
+          folder: chosenDraft.folder,
+          value: (chunks) => <bdi>{chunks}</bdi>,
+        })}
+      </p>
+    ) : diffBefore && diffAfter ? (
+      <DiffView
+        path={diffAfter.folder}
+        title={diffAfter.name}
+        entries={entryLinks}
+        header="legend"
+        inlineSummary
+        surface="embedded"
+        context="full"
+        changes={[
+          {
+            byline: null,
+            summary: { before: diffBefore.summary, after: diffAfter.summary },
+            body: { before: diffBefore.body, after: diffAfter.body },
+          },
+        ]}
+      />
+    ) : (
+      <MarkdownView markdown={chosenDraft.body} entries={entryLinks} />
+    ));
+
+  if (phone && phoneStep === "list") {
+    return (
+      <section
+        className={css.page}
+        data-workflow="history"
+        data-phone=""
+        data-step="list"
+      >
+        <Cover
+          title={
+            entry.removed
+              ? t("web.library.history.removedEntry")
+              : t("web.library.history.versionsTitle")
+          }
+          hue={hue}
+          variant="entry"
+          phoneBack={entry.removed ? undefined : { label: entry.name, onBack }}
+        />
+        <div className={css.historyListBody}>{rows}</div>
+      </section>
+    );
+  }
+
   return (
     <section
       className={css.page}
       data-workflow="history"
       data-phone={phone || undefined}
+      data-step={phone ? "detail" : undefined}
     >
-      {!entry.removed && (
-        <Button
-          className={css.historyBack}
-          variant="ghost"
-          size={size}
-          leadingIcon={ArrowLeft}
-          onClick={onBack}
-        >
-          {t("web.library.history.backToEntry")}
-        </Button>
-      )}
-      {(phone || entry.removed) && (
-        <div className={css.historyHeading}>
-          {phone && (
-            <h2 className={css.historyTitle}>
-              {entry.removed
-                ? t("web.library.history.removedEntry")
-                : t("web.library.history.title")}
-            </h2>
-          )}
-          {entry.removed && (
-            <p className={css.byline}>
-              {t.rich("web.library.history.removedBy", {
-                name: entry.removed.name,
-                date: entry.removed.date,
-                person: (chunks) => (
-                  <>
-                    <Face name={entry.removed?.name ?? ""} />{" "}
-                    <bdi>{chunks}</bdi>
-                  </>
-                ),
-                when: (chunks) => <span>{chunks}</span>,
-              })}
+      {!phone && (
+        <aside className={css.historyColumn} data-column="">
+          <div className={css.historyColumnHead}>
+            <h2 className={css.historyEntryTitle}>{entry.name}</h2>
+            <p className={css.historyGroupLabel}>
+              {t("web.library.history.versionsTitle")}
             </p>
-          )}
-        </div>
+          </div>
+          {rows}
+        </aside>
       )}
-      <div className={css.history}>
-        {phone ? (
-          <EntryFold
-            title={t("web.library.history.versionOf", {
-              version: chosen?.n ?? selected,
-              total: format.number(versions.length),
-            })}
+      {chosen && (
+        <div className={css.historyPane}>
+          <Cover
+            title={chosen.date}
+            hue={hue}
+            variant="entry"
+            phoneBack={
+              phone
+                ? {
+                    label: t("web.library.history.versionsTitle"),
+                    onBack: () => {
+                      setPhoneStep("list");
+                    },
+                  }
+                : undefined
+            }
           >
-            {rows}
-          </EntryFold>
-        ) : (
-          rows
-        )}
-        {chosen && (
+            <div className={css.coverControls}>
+              {!phone && canCompareNow && (
+                <label className={css.compareToggle}>
+                  <span>{t("web.library.history.showDiffNow")}</span>
+                  <Switch
+                    checked={compareNow && !comparePrevious}
+                    onCheckedChange={(checked) => {
+                      setCompareNow(checked);
+                      if (checked) setComparePrevious(false);
+                    }}
+                  >
+                    <SwitchThumb />
+                  </Switch>
+                </label>
+              )}
+              {canWrite && canErase && chosenDraft && (
+                <Menu presentation={phone ? "sheet" : "popover"}>
+                  <MenuTrigger
+                    render={
+                      <IconButton
+                        className={css.coverIcon}
+                        icon={Ellipsis}
+                        label={t("web.library.history.versionActionsLabel")}
+                      />
+                    }
+                  />
+                  <MenuContent>
+                    <MenuItem
+                      disabled={eraseDisabled}
+                      onSelect={() => {
+                        onDialog("erase-version");
+                      }}
+                    >
+                      {t("web.library.history.eraseVersionForGood")}
+                    </MenuItem>
+                  </MenuContent>
+                </Menu>
+              )}
+            </div>
+          </Cover>
           <section
             className={css.historyPaper}
             aria-label={t("web.library.history.versionDetailsLabel", {
@@ -431,54 +534,28 @@ export function EntryHistory({
           >
             <div className={css.versionByline}>
               <div className={css.versionIdentity}>
-                <Face name={chosen.person} />
+                {renderAvatar(chosen)}
                 <div>
                   <strong>{chosen.person}</strong>
-                  <p>
-                    {t("web.library.history.versionShort", {
-                      version: chosen.n,
-                    })}{" "}
-                    · {versionWords(t, chosen)} · <span>{chosen.date}</span>
-                  </p>
+                  <p>{versionWords(t, chosen)}</p>
                 </div>
               </div>
-              <div className={css.versionControls}>
-                {!phone && (
-                  <EntryHistoryActions
-                    {...historyActionsFor(
-                      chosen,
-                      current?.n,
-                      canRestore && canWrite,
-                      canVoid,
-                    )}
-                    phone={false}
-                    {...{ asProposal, disabled, onDialog }}
-                  />
-                )}
-                {canWrite && canErase && chosenDraft && (
-                  <Menu presentation={phone ? "sheet" : "popover"}>
-                    <MenuTrigger
-                      render={
-                        <IconButton
-                          icon={Ellipsis}
-                          label={t("web.library.history.versionActionsLabel")}
-                        />
-                      }
-                    />
-                    <MenuContent>
-                      <MenuItem
-                        disabled={eraseDisabled}
-                        onSelect={() => {
-                          onDialog("erase-version");
-                        }}
-                      >
-                        {t("web.library.history.eraseVersionForGood")}
-                      </MenuItem>
-                    </MenuContent>
-                  </Menu>
-                )}
-              </div>
             </div>
+            {entry.removed && (
+              <p className={css.byline}>
+                {t.rich("web.library.history.removedBy", {
+                  name: entry.removed.name,
+                  date: entry.removed.date,
+                  person: (chunks) => (
+                    <>
+                      <Face name={entry.removed?.name ?? ""} />{" "}
+                      <bdi>{chunks}</bdi>
+                    </>
+                  ),
+                  when: (chunks) => <span>{chunks}</span>,
+                })}
+              </p>
+            )}
             {chosen.kind !== "erased" && chosen.ownParty && (
               <p>{chosen.ownParty}</p>
             )}
@@ -504,44 +581,75 @@ export function EntryHistory({
                 <q>{chosen.reply}</q>
               </div>
             )}
-            {chosenDraft &&
-              (chosen.kind === "removed" ? (
+            {phone && (showDiffVsNow || showDiffVsPrior) ? (
+              <SheetBand>{diffContent}</SheetBand>
+            ) : (
+              diffContent
+            )}
+            <EntryFold title={t("web.library.history.details")}>
+              <div className={css.historyDetails}>
                 <p>
-                  {t.rich("web.library.history.leftFolder", {
-                    folder: chosenDraft.folder,
-                    value: (chunks) => <bdi>{chunks}</bdi>,
-                  })}
+                  {t("web.library.history.versionShort", { version: chosen.n })}{" "}
+                  · {versionRowWords(t, chosen)} · <span>{chosen.date}</span>
                 </p>
-              ) : prior?.draft ? (
-                <DiffView
-                  path={chosenDraft.folder}
-                  title={chosenDraft.name}
-                  entries={entryLinks}
-                  header="legend"
-                  surface="embedded"
-                  changes={[
-                    {
-                      byline: null,
-                      summary: {
-                        before: prior.draft.summary,
-                        after: chosenDraft.summary,
-                      },
-                      body: {
-                        before: prior.draft.body,
-                        after: chosenDraft.body,
-                      },
-                    },
-                  ]}
-                />
-              ) : (
-                <MarkdownView
-                  markdown={chosenDraft.body}
-                  entries={entryLinks}
-                />
-              ))}
+                {chosenDraft && prior?.draft && !isNow && (
+                  <label className={css.compareToggleInline}>
+                    <Switch
+                      checked={comparePrevious}
+                      onCheckedChange={(checked) => {
+                        setComparePrevious(checked);
+                      }}
+                    >
+                      <SwitchThumb />
+                    </Switch>
+                    <span>{t("web.library.history.comparePrevious")}</span>
+                  </label>
+                )}
+              </div>
+            </EntryFold>
+            {actions && !phone && (
+              <div className={css.restoreRow}>
+                {actions.restore && (
+                  <Button
+                    size="lg"
+                    variant="secondary"
+                    data-confirm="restore"
+                    disabled={disabled}
+                    onClick={() => {
+                      onDialog("restore");
+                    }}
+                  >
+                    {t("web.library.history.useVersionAgain")}
+                  </Button>
+                )}
+                {actions.takeBack && (
+                  <Button
+                    size="lg"
+                    variant="secondary"
+                    data-confirm="not-me"
+                    onClick={() => {
+                      onDialog("not-me");
+                    }}
+                  >
+                    {t("web.library.history.notMe")}
+                  </Button>
+                )}
+              </div>
+            )}
           </section>
-        )}
-      </div>
+          {actions && phone && (
+            <div className={css.phoneRestore}>
+              <EntryHistoryActions
+                {...actions}
+                phone
+                asProposal={asProposal}
+                disabled={disabled}
+                onDialog={onDialog}
+              />
+            </div>
+          )}
+        </div>
+      )}
     </section>
   );
 }

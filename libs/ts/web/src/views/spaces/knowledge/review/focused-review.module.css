@@ -21,8 +21,24 @@
   flex-direction: column;
 }
 
+:global([data-knowledge-pane]) > .review:not([data-phone]) {
+  flex: 1 1 auto;
+  max-block-size: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.emptyPane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-block-size: 360px;
+  inline-size: 100%;
+}
+
 .review:not([data-phone]) > .paneBody {
-  flex: 0 1 auto;
+  flex: 1 1 auto;
   min-block-size: 0;
 }
 
@@ -34,6 +50,20 @@
 .cardFoot {
   min-inline-size: 0;
   padding: var(--space-lg) var(--sheet-pad);
+}
+
+@container knowledge-pane (width >= 1000px) {
+  .review:not([data-phone]) {
+    --sheet-pad: var(--space-2xl);
+  }
+
+  .review:not([data-phone]) > .paneBody,
+  .review:not([data-phone]) > .cardFoot {
+    inline-size: 100%;
+    max-inline-size: var(--knowledge-pane-width);
+    margin-inline: auto;
+    box-sizing: border-box;
+  }
 }
 
 .paneBody,
@@ -333,6 +363,10 @@
   max-block-size: none;
   border: 0;
   border-radius: 0;
+}
+
+.review[data-phone]:has(> [data-slot="knowledge-cover"]) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
 
 .review[data-phone] :is(.paneBody, .cardFoot) {

@@ -24,6 +24,7 @@ import {
   useTextRead,
 } from "@lorebay/ui/read-first";
 import { CapabilityLine } from "@lorebay/ui/capability-line";
+import { Cover } from "@lorebay/ui/cover";
 import {
   Dialog,
   DialogBackdrop,
@@ -37,10 +38,6 @@ import { Notice } from "@lorebay/ui/notice";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { ProvenanceLine } from "@lorebay/ui/provenance-line";
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@lorebay/ui/segmented-control";
 import { Tag } from "@lorebay/ui/tag";
 import { ArrowLeft, Eye, MessageSquare } from "lucide-react";
 import {
@@ -67,6 +64,7 @@ import {
 } from "../../../../shell/route-navigation";
 import { useForgetKeptDraft, useKeptDraft } from "../../../../shell/kept-draft";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
+import { PageListState } from "../../../../shell/state-view";
 import { keepTogether } from "../../space-words";
 import {
   CommentsPanel,
@@ -76,7 +74,7 @@ import {
 import { ChangeActions } from "../../requests/waiting-on-you/knowledge-review";
 import { ActionRow } from "../../requests/waiting-on-you/action-row";
 import { useNotMeMessages } from "../../requests/take-back-dialog";
-import { knowledgeLinks } from "../library/model";
+import { folderHue, knowledgeLinks } from "../library/model";
 import {
   knowledgeReceipt,
   knowledgeReceiptValues,
@@ -389,7 +387,7 @@ export function FocusedReview({
   const [open, setOpen] = useState(
     !phone && opening.collapsed ? "" : (changes[0]?.id ?? ""),
   );
-  const [layout, setLayout] = useState<DiffLayout>("inline");
+  const [layout] = useState<DiffLayout>("inline");
   const [confirmation, setConfirmation] = useState<string | null>(
     opening.confirmation && first && ruleIds.has(first.id)
       ? (revisions.get(first.id) ?? null)
@@ -987,7 +985,7 @@ export function FocusedReview({
       ? words
       : undefined;
 
-  function renderPane(body: ReactNode, foot?: ReactNode) {
+  function renderPane(body: ReactNode, foot?: ReactNode, cover?: ReactNode) {
     const completed =
       !proposal.erasure &&
       pending.length === 0 &&
@@ -1028,6 +1026,7 @@ export function FocusedReview({
         aria-label={paneName}
         aria-labelledby={paneName || phone ? undefined : headingId}
       >
+        {cover}
         <div
           className={css.paneBody}
           ref={paneBody}
@@ -1061,23 +1060,26 @@ export function FocusedReview({
       >
         <DialogBackdrop className={css.phoneBackdrop} />
         <DialogContent className={css.phonePane} initialFocus="content">
-          <div className={css.phoneHead}>
-            {backAllowed && (
-              <Button
-                className={css.phoneBack}
-                size="touch"
-                variant="ghost"
-                leadingIcon={ArrowLeft}
-                render={back ? <a href={back} /> : undefined}
-                onClick={(event) => {
-                  if (back) followRouteLink(event, back, navigation.onNavigate);
-                  else onBack?.();
-                }}
-              >
-                {t("web.knowledgeReview.focusedReview.backToReview")}
-              </Button>
-            )}
-          </div>
+          {!cover && (
+            <div className={css.phoneHead}>
+              {backAllowed && (
+                <Button
+                  className={css.phoneBack}
+                  size="touch"
+                  variant="ghost"
+                  leadingIcon={ArrowLeft}
+                  render={back ? <a href={back} /> : undefined}
+                  onClick={(event) => {
+                    if (back)
+                      followRouteLink(event, back, navigation.onNavigate);
+                    else onBack?.();
+                  }}
+                >
+                  {t("web.knowledgeReview.focusedReview.backToReview")}
+                </Button>
+              )}
+            </div>
+          )}
           {pane}
           <OverlayPresence
             selection={commentsSheet || undefined}
@@ -1362,13 +1364,20 @@ export function FocusedReview({
 
   if (changes.length === 0 && proposal.erasedAt) {
     return renderPane(
-      <header className={css.requestHead}>
-        {reference}
-        {byline}
-        <Heading {...headingProps}>
-          {erasedKnowledgeName(t, proposal.erasedAt)}
-        </Heading>
-      </header>,
+      <div className={css.emptyPane}>
+        <PageListState
+          title={erasedKnowledgeName(t, proposal.erasedAt)}
+          line={t("web.knowledgeReview.focusedReview.erasedNote")}
+          action={
+            backAllowed
+              ? {
+                  label: t("web.knowledgeReview.focusedReview.backToReview"),
+                  onClick: leaveReview,
+                }
+              : undefined
+          }
+        />
+      </div>,
     );
   }
 
@@ -1378,6 +1387,33 @@ export function FocusedReview({
       const decision = decisions[id];
       return decision ? [{ id, decision }] : [];
     });
+    if (recorded.length === 0) {
+      return renderPane(
+        <div className={css.emptyPane}>
+          <PageListState
+            title={
+              erasure.name
+                ? t("web.knowledgeReview.focusedReview.erasedTitle", {
+                    name: erasure.name,
+                    date: erasure.date,
+                  })
+                : t("web.knowledgeReview.focusedReview.erasedTitleUnknown", {
+                    date: erasure.date,
+                  })
+            }
+            line={t("web.knowledgeReview.focusedReview.erasedNote")}
+            action={
+              backAllowed
+                ? {
+                    label: t("web.knowledgeReview.focusedReview.backToReview"),
+                    onClick: leaveReview,
+                  }
+                : undefined
+            }
+          />
+        </div>,
+      );
+    }
     return renderPane(
       <header className={css.requestHead}>
         {reference}
@@ -1399,13 +1435,11 @@ export function FocusedReview({
           {t("web.knowledgeReview.focusedReview.erasedNote")}
         </p>
       </header>,
-      recorded.length > 0 && (
-        <div className={css.outcomes}>
-          {recorded.map(({ id, decision }) => (
-            <RecordedOutcome key={id} decision={decision} />
-          ))}
-        </div>
-      ),
+      <div className={css.outcomes}>
+        {recorded.map(({ id, decision }) => (
+          <RecordedOutcome key={id} decision={decision} />
+        ))}
+      </div>,
     );
   }
 
@@ -1651,48 +1685,40 @@ export function FocusedReview({
   );
   const header = (
     <header className={css.requestHead}>
-      <Heading {...headingProps}>
-        {pending.length === 0
-          ? words
-          : single
-            ? entryLink(entryTitle)
-            : proposal.title}
-      </Heading>
+      {phone && (
+        <Heading {...headingProps}>
+          {pending.length === 0
+            ? words
+            : single
+              ? entryLink(entryTitle)
+              : proposal.title}
+        </Heading>
+      )}
       {pending.length === 0 && <p>{single ? entryTitle : proposal.title}</p>}
       {secondLine(!single || Boolean(commentsPanel))}
       {closingApproval && relay}
       {notices}
       {outcome && <OutcomeLine outcome={outcome} />}
       {!single && rationale}
-      {(!single || pending.length === 0) && commentsLauncher}
+      {phone && (!single || pending.length === 0) && commentsLauncher}
     </header>
   );
-  const textChanges = (change: Change) =>
-    change.kind !== "new" &&
-    !change.textUnchanged &&
-    change.before !==
-      reviewAfter(
-        change,
-        decisions[change.id] ?? ruleDrafts[change.id],
-        context,
-      );
-  const layoutControl = (
-    <SegmentedControl
-      className={css.wideToggle}
-      aria-label={t("web.knowledgeReview.focusedReview.diffLayout")}
-      value={layout}
-      onValueChange={(value) => {
-        if (value === "inline" || value === "side-by-side") setLayout(value);
-      }}
+  const coverHue = folderHue(proposal.folder || context.folderName);
+  const coverHead = !phone ? (
+    <Cover
+      title={
+        pending.length === 0
+          ? words
+          : single
+            ? (entryTitle ?? proposal.title)
+            : proposal.title
+      }
+      hue={coverHue}
+      variant="entry"
     >
-      <SegmentedControlItem className={css.toolOption} value="inline">
-        {t("web.knowledgeReview.focusedReview.layoutInline")}
-      </SegmentedControlItem>
-      <SegmentedControlItem className={css.toolOption} value="side-by-side">
-        {t("web.knowledgeReview.focusedReview.layoutSideBySide")}
-      </SegmentedControlItem>
-    </SegmentedControl>
-  );
+      {(!single || pending.length === 0) && commentsLauncher}
+    </Cover>
+  ) : undefined;
 
   if (decidedElsewhere) {
     const settlement = proposal.settlement;
@@ -1887,6 +1913,16 @@ export function FocusedReview({
                   >
                     {approvalLabel}
                   </ReadFirstButton>
+                  <Button
+                    variant="secondary"
+                    size="touch"
+                    onClick={() => {
+                      const target = firstUnread?.id ?? pending[0]?.id;
+                      if (target) revealChange(target);
+                    }}
+                  >
+                    {t("web.knowledgeReview.focusedReview.decideOneByOne")}
+                  </Button>
                   {!batchReady && (
                     <p className={css.outcome}>
                       {t("web.knowledgeReview.focusedReview.viewEveryChange")}
@@ -1894,6 +1930,24 @@ export function FocusedReview({
                   )}
                 </div>
               ),
+        <Cover
+          title={
+            batchReady ? t("web.knowledgeReview.focusedReview.allSeen") : words
+          }
+          hue="rules"
+          variant="entry"
+          phoneBack={
+            backAllowed
+              ? {
+                  label: t("web.knowledge.position", {
+                    position: format.number(changes.length),
+                    total: format.number(changes.length),
+                  }),
+                  onBack: leaveReview,
+                }
+              : undefined
+          }
+        />,
       );
     }
     const statusCode = statusCodeFor(phoneChange);
@@ -1997,7 +2051,6 @@ export function FocusedReview({
               titleLevel={2}
               layout={layout}
               why={whyOf(current)}
-              tools={textChanges(current) && layoutControl}
               detailsOpen={opening.preview}
               decisions={decisions}
               drafts={ruleDrafts}
@@ -2010,6 +2063,7 @@ export function FocusedReview({
         {commentsPanel}
       </>,
       changeFoot(current),
+      coverHead,
     );
   }
 
@@ -2060,59 +2114,53 @@ export function FocusedReview({
     <>
       {header}
       {commentsPanel || (
-        <>
-          {changes.some(textChanges) && layoutControl}
-          <Accordion
-            value={open ? [open] : []}
-            onValueChange={(value) => {
-              setOpen(value.at(-1) ?? "");
-              setForm(null);
-            }}
-          >
-            {changes.map((change) => (
-              <AccordionItem key={change.id} value={change.id}>
-                <AccordionHeader>
-                  <AccordionTrigger
-                    className={css.changeTrigger}
-                    ref={(button) => {
-                      if (button) itemTriggers.current.set(change.id, button);
-                      else itemTriggers.current.delete(change.id);
-                    }}
-                  >
-                    <ChangeRowLabel
+        <Accordion
+          value={open ? [open] : []}
+          onValueChange={(value) => {
+            setOpen(value.at(-1) ?? "");
+            setForm(null);
+          }}
+        >
+          {changes.map((change) => (
+            <AccordionItem key={change.id} value={change.id}>
+              <AccordionHeader>
+                <AccordionTrigger
+                  className={css.changeTrigger}
+                  ref={(button) => {
+                    if (button) itemTriggers.current.set(change.id, button);
+                    else itemTriggers.current.delete(change.id);
+                  }}
+                >
+                  <ChangeRowLabel change={change} status={statusFor(change)} />
+                </AccordionTrigger>
+              </AccordionHeader>
+              <AccordionPanel className={css.changePanel}>
+                {open === change.id && (
+                  <div className={css.article}>
+                    <ChangeEvidence
+                      context={context}
+                      proposal={proposal}
                       change={change}
-                      status={statusFor(change)}
+                      kindLine={kindLineFor(change)}
+                      impact={impactFor(change)}
+                      pending={pendingIds.has(change.id)}
+                      textKey={changeKeys[change.id]}
+                      markRule
+                      layout={phone ? "inline" : layout}
+                      why={proposal.rationale ? undefined : change.rationale}
+                      detailsOpen={opening.preview}
+                      decisions={decisions}
+                      drafts={ruleDrafts}
+                      links={links}
+                      onViewed={markViewed}
                     />
-                  </AccordionTrigger>
-                </AccordionHeader>
-                <AccordionPanel className={css.changePanel}>
-                  {open === change.id && (
-                    <div className={css.article}>
-                      <ChangeEvidence
-                        context={context}
-                        proposal={proposal}
-                        change={change}
-                        kindLine={kindLineFor(change)}
-                        impact={impactFor(change)}
-                        pending={pendingIds.has(change.id)}
-                        textKey={changeKeys[change.id]}
-                        markRule
-                        layout={phone ? "inline" : layout}
-                        why={proposal.rationale ? undefined : change.rationale}
-                        detailsOpen={opening.preview}
-                        decisions={decisions}
-                        drafts={ruleDrafts}
-                        links={links}
-                        onViewed={markViewed}
-                      />
-                      {changeFoot(change)}
-                    </div>
-                  )}
-                </AccordionPanel>
-              </AccordionItem>
-            ))}
-          </Accordion>
-        </>
+                    {changeFoot(change)}
+                  </div>
+                )}
+              </AccordionPanel>
+            </AccordionItem>
+          ))}
+        </Accordion>
       )}
     </>,
     form
@@ -2122,5 +2170,6 @@ export function FocusedReview({
       : !ownParty && batchFoot && (
           <div className={css.batchFooter}>{batchFoot}</div>
         ),
+    coverHead,
   );
 }

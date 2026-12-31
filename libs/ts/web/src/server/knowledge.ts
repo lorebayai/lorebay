@@ -555,6 +555,8 @@ function mapHistoryVersion(
       ? {
           name: written_by.agent?.name ?? written_by.person.name,
           forWhom: written_by.agent ? written_by.person.name : undefined,
+          harness:
+            written_by.agent?.vendor?.code ?? written_by.agent?.vendor?.name,
         }
       : undefined,
     channel: provenanceChannel(item.provenance),
@@ -699,6 +701,17 @@ async function resolveEntryAddress(
         ),
       );
       const reads = new Map<number, VersionRead>(readEntries);
+      if (
+        current.version !== null &&
+        sorted.some(
+          (item) =>
+            item.version === current.version &&
+            !item.erased &&
+            item.kind !== "deletion",
+        )
+      ) {
+        reads.set(current.version, { status: "ok", value: current });
+      }
 
       const { root, entry } = mergeEntry(
         tree,
@@ -725,6 +738,15 @@ async function resolveEntryAddress(
           ? { from: priorItem?.version, draft: chosenDeletionDraft }
           : undefined;
 
+      const dateCounts = new Map<string, number>();
+      const versionDates = sorted.map((item) => {
+        const ts = item.erased
+          ? item.erased.at
+          : (item.provenance.put_back?.at ?? item.provenance.at);
+        const day = formats(locale, timeZone).date(ts, Date.now());
+        dateCounts.set(day, (dateCounts.get(day) ?? 0) + 1);
+        return { ts, day };
+      });
       return {
         mode: "history",
         root,
@@ -732,8 +754,8 @@ async function resolveEntryAddress(
         entry,
         key: current.key,
         currentVersion: current.version ?? undefined,
-        versions: sorted.map((item) =>
-          mapHistoryVersion(
+        versions: sorted.map((item, idx) => {
+          const mapped = mapHistoryVersion(
             locale,
             current.id,
             item,
@@ -741,8 +763,21 @@ async function resolveEntryAddress(
             folderLabel,
             reads,
             item === chosenItem ? deletionFallback : undefined,
-          ),
-        ),
+          );
+          const info = versionDates[idx];
+          if (info && (dateCounts.get(info.day) ?? 0) > 1) {
+            return {
+              ...mapped,
+              date: formats(locale, timeZone).dateTime(info.ts, {
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              }),
+            };
+          }
+          return mapped;
+        }),
         selected: chosenItem?.version ?? current.version ?? 1,
         ...(moved ? { moved: true } : {}),
       };

@@ -155,6 +155,14 @@ export function KnowledgeReading({
     !entry.proposed &&
     (entry.changeWaiting ??
       (Boolean(entry.waitingChanges) || Boolean(waitingFlag)));
+  const waitingActor =
+    showChangeWaiting && waiting?.actor
+      ? {
+          name: waiting.actor,
+          bareName: waiting.bareName,
+          harness: waiting.harness,
+        }
+      : undefined;
   const changeWaitingText =
     showChangeWaiting && waitingFlag
       ? t("web.library.reading.changeWaitingCount", {
@@ -374,6 +382,7 @@ export function KnowledgeReading({
       spaceName={spaceName}
       changeWaiting={showChangeWaiting}
       changeWaitingText={changeWaitingText}
+      changeWaitingActor={waitingActor}
       changeLink={
         changeLink && { label: changeLink.label, href: changeLink.href }
       }

@@ -15,15 +15,20 @@ import {
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { knowledgeAddress } from "../health/health-model";
 import { Button } from "@lorebay/ui/button";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Spine } from "@lorebay/ui/spine";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import {
+  Menu,
+  MenuContent,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { QueueRow } from "@lorebay/ui/queue-row";
-import {
-  SegmentedControl,
-  SegmentedControlItem,
-} from "@lorebay/ui/segmented-control";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, SlidersHorizontal } from "lucide-react";
 import {
   useContext,
   useLayoutEffect,
@@ -321,23 +326,35 @@ function KnowledgeReview({
       left.filter(({ stale }) => !stale).map(() => proposal.hours),
     ),
   ];
-  const groupControl = queue.length > 0 && (
-    <SegmentedControl
-      aria-label={t("web.knowledgeReview.reviewView.groupChanges")}
-      value={grouping}
-      onValueChange={(value) => {
-        if (value !== "batch" && value !== "folder") return;
-        setGrouping(value);
-        onByFolderChange?.(value === "folder");
-      }}
-    >
-      <SegmentedControlItem className={css.groupOption} value="batch">
-        {t("web.knowledgeReview.reviewView.byBatch")}
-      </SegmentedControlItem>
-      <SegmentedControlItem className={css.groupOption} value="folder">
-        {t("web.knowledgeReview.reviewView.byFolder")}
-      </SegmentedControlItem>
-    </SegmentedControl>
+  const groupControl = queue.length > 1 && (
+    <Menu presentation={phone ? "sheet" : "popover"}>
+      <MenuTrigger
+        render={
+          <IconButton
+            size="sm"
+            icon={SlidersHorizontal}
+            label={t("web.knowledgeReview.reviewView.display")}
+          />
+        }
+      />
+      <MenuContent>
+        <MenuRadioGroup
+          value={grouping}
+          onValueChange={(value) => {
+            if (value !== "batch" && value !== "folder") return;
+            setGrouping(value);
+            onByFolderChange?.(value === "folder");
+          }}
+        >
+          <MenuRadioItem value="batch">
+            {t("web.knowledgeReview.reviewView.byBatch")}
+          </MenuRadioItem>
+          <MenuRadioItem value="folder">
+            {t("web.knowledgeReview.reviewView.byFolder")}
+          </MenuRadioItem>
+        </MenuRadioGroup>
+      </MenuContent>
+    </Menu>
   );
   const empty = !queue.length && !current;
   const hasWaiting = queue.some(({ proposal }) => proposal.group === "you");
@@ -475,7 +492,7 @@ function KnowledgeReview({
       data-page-column="library"
       data-phone={phone || undefined}
     >
-      {phone && (
+      {phone && !empty && (
         <Button
           className={css.back}
           variant="ghost"
@@ -486,36 +503,43 @@ function KnowledgeReview({
           {t("web.knowledgeReview.reviewView.backToKnowledge")}
         </Button>
       )}
-      <header className={css.title}>
-        <h1 ref={pageHeading} tabIndex={-1}>
-          {t("web.knowledgeReview.reviewView.title")}
-        </h1>
-        <AgeLine hours={waits} phone={phone} />
-      </header>
+      {!empty && (
+        <header className={css.title}>
+          <h1 ref={pageHeading} tabIndex={-1}>
+            {t("web.knowledgeReview.reviewView.title")}
+          </h1>
+          <AgeLine hours={waits} phone={phone} />
+        </header>
+      )}
       {spaceBanner}
       <FrameOfflineNotice />
       <OutcomeLine outcome={refusal ?? outcome} />
       {current && signal?.(current)}
       <div
-        className={css.split}
+        className={css.trail}
         data-single={!current || undefined}
         data-empty={empty || undefined}
       >
-        <div className={css.queue}>
+        {!phone && !empty && (
+          <Spine
+            folder={{
+              id: "root",
+              name: t("web.knowledgeReview.reviewView.title"),
+              hue: "rules",
+            }}
+            depth={0}
+            onOpen={onBack}
+          />
+        )}
+        <div className={css.queue} data-column="">
           {empty && (
             <PageListState
               title={t("web.knowledgeReview.reviewView.emptyTitle")}
               line={t("web.knowledgeReview.reviewView.emptyLine")}
-              action={
-                phone
-                  ? undefined
-                  : {
-                      label: t(
-                        "web.knowledgeReview.reviewView.backToKnowledge",
-                      ),
-                      onClick: onBack,
-                    }
-              }
+              action={{
+                label: t("web.knowledgeReview.reviewView.backToKnowledge"),
+                onClick: onBack,
+              }}
             />
           )}
           {groupIds.map((groupId) => {
@@ -555,14 +579,14 @@ function KnowledgeReview({
             );
           })}
           {!!otherWaits.length && (
-            <p>
+            <p className={css.plainCount}>
               {t("web.knowledgeReview.reviewView.otherWaits", {
                 count: otherWaits.length,
               })}
             </p>
           )}
           {!!hiddenRules && (
-            <p>
+            <p className={css.plainCount}>
               {t("web.knowledgeReview.reviewView.hiddenRules", {
                 count: hiddenRules,
               })}
@@ -570,60 +594,62 @@ function KnowledgeReview({
           )}
         </div>
         {current && revision && (
-          <FocusedReview
-            key={viewStateKey(current.id, Boolean(current.erasure))}
-            proposal={
-              (!canWrite || paneReadOnly) &&
-              !current.erasure &&
-              current.condition !== "decided"
-                ? { ...current, condition: "viewer" }
-                : current
-            }
-            writesClosed={paneReadOnly}
-            onDeclineDraftChange={(written) => {
-              setDeclineDraft((previous) => {
-                if (written)
+          <div className={css.pane} data-knowledge-pane="">
+            <FocusedReview
+              key={viewStateKey(current.id, Boolean(current.erasure))}
+              proposal={
+                (!canWrite || paneReadOnly) &&
+                !current.erasure &&
+                current.condition !== "decided"
+                  ? { ...current, condition: "viewer" }
+                  : current
+              }
+              writesClosed={paneReadOnly}
+              onDeclineDraftChange={(written) => {
+                setDeclineDraft((previous) => {
+                  if (written)
+                    return previous?.proposal.id === current.id
+                      ? previous
+                      : { proposal: current, wasReadOnly: paneReadOnly };
                   return previous?.proposal.id === current.id
-                    ? previous
-                    : { proposal: current, wasReadOnly: paneReadOnly };
-                return previous?.proposal.id === current.id
-                  ? undefined
-                  : previous;
-              });
-            }}
-            decisions={decisions}
-            completedAction={completedAction}
-            paneRef={paneRef}
-            comments={currentComments}
-            phone={phone}
-            opening={{
-              ...(revision === openingRevision ? opening : { viewed: [] }),
-              viewed:
-                viewed[revision] ??
-                (revision === openingRevision ? opening.viewed : []),
-            }}
-            context={reviewContext(current)}
-            onViewedChange={(ids) => {
-              setViewed((previous) => ({ ...previous, [revision]: ids }));
-            }}
-            editOnApprove={editOnApprove}
-            approveAll={approveAll}
-            onEntry={onEntry}
-            onBack={backFromReview}
-            focusOnOpen={focusPane}
-            onDecision={(id, decision) => {
-              if (selected === undefined) setSelected(current.id);
-              settle(current, { [id]: decision });
-            }}
-            onTakeBack={onTakeBack && takeBack}
-            onNotMe={onNotMe}
-            // The phone's pane covers the page's line.
-            outcome={phone ? (refusal ?? outcome) : undefined}
-            onApproveAll={(results) => {
-              if (selected === undefined) setSelected(current.id);
-              settle(current, results);
-            }}
-          />
+                    ? undefined
+                    : previous;
+                });
+              }}
+              decisions={decisions}
+              completedAction={completedAction}
+              paneRef={paneRef}
+              comments={currentComments}
+              phone={phone}
+              opening={{
+                ...(revision === openingRevision ? opening : { viewed: [] }),
+                viewed:
+                  viewed[revision] ??
+                  (revision === openingRevision ? opening.viewed : []),
+              }}
+              context={reviewContext(current)}
+              onViewedChange={(ids) => {
+                setViewed((previous) => ({ ...previous, [revision]: ids }));
+              }}
+              editOnApprove={editOnApprove}
+              approveAll={approveAll}
+              onEntry={onEntry}
+              onBack={backFromReview}
+              focusOnOpen={focusPane}
+              onDecision={(id, decision) => {
+                if (selected === undefined) setSelected(current.id);
+                settle(current, { [id]: decision });
+              }}
+              onTakeBack={onTakeBack && takeBack}
+              onNotMe={onNotMe}
+              // The phone's pane covers the page's line.
+              outcome={phone ? (refusal ?? outcome) : undefined}
+              onApproveAll={(results) => {
+                if (selected === undefined) setSelected(current.id);
+                settle(current, results);
+              }}
+            />
+          </div>
         )}
       </div>
     </article>

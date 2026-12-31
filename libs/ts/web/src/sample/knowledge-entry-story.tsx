@@ -52,8 +52,6 @@ import {
   EntryEditorActions,
   EntryEditorPage,
   EntryHistory,
-  EntryHistoryActions,
-  historyActionsFor,
   type EntryDialog,
   type EntryHistoryDialog,
   type EntryVersion,
@@ -2555,19 +2553,6 @@ function KnowledgeRecordStory({
       />
     );
 
-  const historyActions =
-    phone &&
-    mode === "history" &&
-    !addressBlocked &&
-    !dialog &&
-    !takeBackEffects
-      ? historyActionsFor(
-          chosen ?? versions[0],
-          versions.find(({ kind }) => kind !== "erased")?.n,
-          canEdit,
-          canVoid,
-        )
-      : undefined;
   const receiptMessage =
     typeof receipt === "string"
       ? receipt
@@ -3084,17 +3069,6 @@ function KnowledgeRecordStory({
       spacePageLayout
       scrollPhoneWorkspace
       phonePage="full"
-      phoneWorkspaceFooter={
-        historyActions && (
-          <EntryHistoryActions
-            {...historyActions}
-            phone
-            asProposal={contributor}
-            disabled={off}
-            onDialog={handleHistoryDialog}
-          />
-        )
-      }
       singleKeyShortcuts={shortcut}
       onSingleKeyShortcutsChange={setShortcut}
       onNavigate={navigateRecord}
