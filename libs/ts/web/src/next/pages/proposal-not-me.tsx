@@ -96,7 +96,7 @@ export function useProposalNotMe({
               refresh();
               return result.code === "hold.ended"
                 ? words.lateUndo
-                : refusalText(t, result) ?? words.unavailable;
+                : (refusalText(t, result) ?? words.unavailable);
             }
             if (result.value.kind === "preview")
               setPreview({
