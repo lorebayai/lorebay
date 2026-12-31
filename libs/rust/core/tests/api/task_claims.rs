@@ -2038,38 +2038,7 @@ async fn verify_brief_writer_after_takeover(fixture: &Fixture) {
         .run_write(async |w| claim_task(w, &fixture.agent, target(&planned)).await)
         .await
         .unwrap();
-    let bob_id = Uuid::now_v7().to_string();
-    state
-        .run_write(async |w| {
-            add_person(
-                w,
-                &fixture.person.tenant_id,
-                TenantKind::Org,
-                &bob_id,
-                PersonDetails::new("bob".into(), "Bob".into()).unwrap(),
-            )
-            .await
-        })
-        .await
-        .unwrap();
-    add_space_member(
-        &state,
-        &fixture.person,
-        SPACE,
-        "bob",
-        SpaceRole::Contributor,
-    )
-    .await
-    .unwrap();
-    let bob_agent = fixture
-        .agent_named(
-            &Caller {
-                person_id: bob_id,
-                ..fixture.person.clone()
-            },
-            "Takeover agent",
-        )
-        .await;
+    let bob_agent = add_contributor_agent(fixture, &state, "bob", "Takeover agent").await;
     clock.advance(15);
     state
         .run_write(async |w| lorebay_core::take_over_task(w, &bob_agent, target(&planned)).await)
@@ -2084,4 +2053,39 @@ async fn verify_brief_writer_after_takeover(fixture: &Fixture) {
         .await
         .unwrap();
     assert_eq!(erased.writer_agent, fixture.agent.agent_id());
+}
+
+#[expect(clippy::unwrap_used, reason = "contributor and agent setup")]
+async fn add_contributor_agent(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    name: &str,
+    agent_name: &str,
+) -> Caller {
+    let person_id = Uuid::now_v7().to_string();
+    state
+        .run_write(async |w| {
+            add_person(
+                w,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &person_id,
+                PersonDetails::new(name.into(), name.into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, &fixture.person, SPACE, name, SpaceRole::Contributor)
+        .await
+        .unwrap();
+    fixture
+        .agent_named(
+            &Caller {
+                person_id,
+                ..fixture.person.clone()
+            },
+            agent_name,
+        )
+        .await
 }
