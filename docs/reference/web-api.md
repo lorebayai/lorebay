@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **259** (210 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **260** (211 public, 49 internal).
 Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -27,7 +27,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [Goals](#goals) (37)
 - [Tasks](#tasks) (24)
 - [Files and previews](#files-and-previews) (19)
-- [Knowledge](#knowledge) (23)
+- [Knowledge](#knowledge) (24)
 - [Personal context](#personal-context) (7)
 - [Requests](#requests) (20)
 - [Comments](#comments) (21)
@@ -274,6 +274,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge` | `list_knowledge` | Bearer | Public | 200, 400, 401, 402, 403, 404, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge` | `write_knowledge` | Bearer | Public | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/health` | `get_knowledge_health` | Bearer | Public | 200, 400, 401, 402, 403, 404, 405, 409, 422, 500, 501, 503 | — |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/health/reads` | `get_knowledge_reads` | Bearer | Public | 200, 400, 401, 402, 403, 404, 405, 409, 422, 500, 501, 503 | — |
 | `GET` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals` | `list_knowledge_proposals` | Bearer | Public | 200, 400, 401, 402, 403, 404, 405, 409, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/approve` | `approve_knowledge` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/knowledge/proposals/{proposal}/decline` | `decline_knowledge` | Bearer | Public | 200, 202, 400, 401, 402, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |

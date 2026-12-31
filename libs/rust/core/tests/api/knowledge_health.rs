@@ -9,7 +9,7 @@ use lorebay_core::{
     add_pin, change_knowledge_entry, create_knowledge_entry, delete_knowledge_entry,
     mark_knowledge_up_to_date, move_knowledge_entry, read_browser_link, read_knowledge_entry,
     read_knowledge_entry_by_id, read_knowledge_health, read_knowledge_mark_run,
-    record_knowledge_reads, resolve_short_link, set_knowledge_review_date,
+    read_knowledge_reads, record_knowledge_reads, resolve_short_link, set_knowledge_review_date,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -761,6 +761,127 @@ async fn assert_unused_boundaries(fixture: &Fixture) {
 }
 
 #[tokio::test]
+async fn read_knowledge_reads_gives_agent_reads_per_day_matching_entry_reads() {
+    with_sqlite(async |fixture, _| assert_daily_reads(fixture).await).await;
+    with_postgres(assert_daily_reads).await;
+}
+
+async fn assert_daily_reads(fixture: &Fixture) {
+    fixture.space().await;
+    let a = seed_entry(&fixture.state, &fixture.person, "z-popular", "A").await;
+    let b = seed_entry(&fixture.state, &fixture.person, "a-quiet", "B").await;
+    let space_id = uuid::Uuid::parse_str(&a.space.as_ref().unwrap().id).unwrap();
+    let a_id = uuid::Uuid::parse_str(&a.id).unwrap();
+    let b_id = uuid::Uuid::parse_str(&b.id).unwrap();
+    let days = fixture
+        .state
+        .settings()
+        .core
+        .knowledge_agent_reads_days
+        .get();
+    record_knowledge_reads(&fixture.state, &fixture.agent, space_id, &[a_id]).await;
+    backdate_read_day(fixture, &a.id, 3).await;
+    record_knowledge_reads(&fixture.state, &fixture.agent, space_id, &[b_id]).await;
+    backdate_read_day(fixture, &b.id, i64::from(days) + 1).await;
+    record_knowledge_reads(&fixture.state, &fixture.agent, space_id, &[a_id, b_id]).await;
+    record_knowledge_reads(&fixture.state, &fixture.person, space_id, &[a_id]).await;
+    let reads = read_knowledge_reads(&fixture.state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    assert_eq!(reads.days, days);
+    assert_eq!(
+        reads.first_day,
+        reads.last_day - Duration::days(i64::from(days) - 1)
+    );
+    assert_eq!(reads.entries.len(), 2);
+    let first = &reads.entries[0];
+    assert_eq!(
+        (&first.id, &first.key, &first.path),
+        (&a.id, &a.key, &a.path)
+    );
+    assert_eq!(
+        first
+            .daily
+            .iter()
+            .map(|day| (day.day, day.reads))
+            .collect::<Vec<_>>(),
+        vec![(reads.last_day - Duration::days(3), 1), (reads.last_day, 1)],
+    );
+    let second = &reads.entries[1];
+    assert_eq!(
+        (&second.id, &second.key, &second.path),
+        (&b.id, &b.key, &b.path)
+    );
+    assert_eq!(second.daily.len(), 1);
+    assert_eq!(
+        (second.daily[0].day, second.daily[0].reads),
+        (reads.last_day, 1)
+    );
+    let single = read_knowledge_entry_by_id(&fixture.state, &fixture.person, &a.id)
+        .await
+        .unwrap();
+    assert_eq!(
+        first.daily.iter().map(|day| day.reads).sum::<u64>(),
+        single.agent_reads.unwrap().reads
+    );
+}
+
+#[tokio::test]
+async fn read_knowledge_reads_leaves_out_removed_and_withheld_entries() {
+    with_sqlite(async |fixture, _| assert_readable_daily_reads(fixture).await).await;
+    with_postgres(assert_readable_daily_reads).await;
+}
+
+async fn assert_readable_daily_reads(fixture: &Fixture) {
+    fixture.space().await;
+    let removed = seed_entry(&fixture.state, &fixture.person, "removed", "A").await;
+    let hidden = seed_entry(&fixture.state, &fixture.person, "hidden", "B").await;
+    let kept = seed_entry(&fixture.state, &fixture.person, "kept", "C").await;
+    let space_id = uuid::Uuid::parse_str(&kept.space.as_ref().unwrap().id).unwrap();
+    let ids = [&removed, &hidden, &kept].map(|entry| uuid::Uuid::parse_str(&entry.id).unwrap());
+    record_knowledge_reads(&fixture.state, &fixture.agent, space_id, &ids).await;
+    let target = VersionedKnowledgeTarget::new(
+        KnowledgeTarget::new(None, Some(removed.id.clone())).unwrap(),
+        removed.version.unwrap(),
+    )
+    .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            delete_knowledge_entry(write, &fixture.person, SPACE, target).await
+        })
+        .await
+        .unwrap();
+    let before = read_knowledge_reads(&fixture.state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    assert_eq!(before.entries.len(), 2);
+    assert!(!before.entries.iter().any(|entry| entry.id == removed.id));
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_knowledge",
+            target: hidden.id,
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    let after = read_knowledge_reads(&state, &fixture.person, SPACE)
+        .await
+        .unwrap();
+    assert_eq!(after.entries.len(), 1);
+    assert_eq!(after.entries[0].id, kept.id);
+    let previous = before
+        .entries
+        .iter()
+        .find(|entry| entry.id == kept.id)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&after.entries[0].daily).unwrap(),
+        serde_json::to_value(&previous.daily).unwrap()
+    );
+}
+
+#[tokio::test]
 async fn agent_reads_dedupe_and_rank_health_items() {
     with_sqlite(async |fixture, _| assert_agent_reads_ranking(fixture).await).await;
     with_postgres(assert_agent_reads_ranking).await;
@@ -976,6 +1097,10 @@ async fn assert_member_agent_refused(fixture: &Fixture) {
     )
     .await;
     assert!(matches!(refused, Err(KnowledgeError::Caller(_))));
+    assert!(matches!(
+        read_knowledge_reads(&fixture.state, &fixture.agent, SPACE).await,
+        Err(KnowledgeError::Caller(_))
+    ));
 }
 
 #[tokio::test]
