@@ -1486,10 +1486,7 @@ pub(crate) enum PersonRequestCommand {
     Approve {
         #[command(flatten)]
         edit: GoalEditOptions,
-        #[arg(
-            long,
-            help = "Approval version printed by request show for a Knowledge proposal"
-        )]
+        #[arg(long, help = "Approval version printed by request show for a proposal")]
         version: Option<String>,
         #[arg(long, conflicts_with = "version", help = "Proposal hash you read")]
         hash: Option<String>,
