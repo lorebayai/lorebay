@@ -80,7 +80,7 @@ pub struct SetupLinkAccepted {
     pub joined: SetupLinkJoined,
     pub org: String,
     pub role: Option<String>,
-    /// The link's spaces the person is now in, in the link's order, then the other chosen ones.
+    /// The link's spaces the person is in, followed by joined choices or newly joined Host spaces.
     #[builder(default = Vec::new())]
     pub spaces: Vec<SetupLinkSpace>,
     /// Whether an offered space could not be given at Host acceptance.

@@ -63,7 +63,9 @@ pub struct SetupLinkGiver {
 #[derive(Clone, Debug, Default, PartialEq, Eq, TypedBuilder)]
 #[builder(field_defaults(default, setter(into)))]
 pub struct SetupLinkSpacesAdded {
+    /// Newly added spaces, with link grants first and each group in input order.
     pub added: Vec<Uuid>,
+    /// Whether a stored offer was unavailable, including a refusal by entitlements.
     pub space_unavailable: bool,
 }
 
@@ -220,7 +222,8 @@ pub async fn add_setup_link_spaces_in(
 }
 
 /// Adds offered spaces and eligible further Open spaces, subject to the given role ceiling.
-/// Call once per setup-link write. An archived sole offer suppresses further spaces.
+/// Call once per setup-link write after asking the caller policy. An archived sole offer suppresses
+/// further spaces. A further space uses its Open joining role when the link cannot grant it.
 pub async fn add_setup_link_and_further_spaces_in(
     write: &mut Write<'_>,
     offers: &[SetupLinkSpaceOffer],
