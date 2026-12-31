@@ -9,13 +9,7 @@
   border: var(--space-border) solid var(--color-outline-subtle);
   border-radius: var(--radius-lg);
   background: var(--color-surface-raised);
-  transition:
-    background-color var(--duration-fast) var(--easing-out),
-    border-color var(--duration-fast) var(--easing-out);
-}
-
-.card[data-unseen] {
-  border-color: var(--color-outline-strong);
+  transition: background-color var(--duration-fast) var(--easing-out);
 }
 
 .card:has(.open:focus-visible) {
@@ -41,15 +35,6 @@
   min-inline-size: 0;
 }
 
-.titleLine {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3xs) var(--space-xs);
-  min-inline-size: 0;
-}
-
 .title {
   margin: 0;
   min-inline-size: 0;
@@ -59,6 +44,7 @@
 }
 
 .open {
+  display: block;
   color: inherit;
   text-decoration: none;
 }
@@ -76,13 +62,6 @@
 
 .titleText {
   color: inherit;
-}
-
-.time {
-  flex: none;
-  font: var(--type-body-sm);
-  color: var(--color-on-surface-muted);
-  white-space: nowrap;
 }
 
 .summary {
@@ -154,7 +133,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2xs);
-  min-block-size: var(--space-icon-lg);
+  min-block-size: var(--space-icon-md);
 }
 
 .menuButton {
@@ -175,7 +154,7 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-sm);
+  gap: var(--space-3xs) var(--space-sm);
   min-inline-size: 0;
   min-block-size: var(--settings-phone-row-height);
   padding-block: var(--space-xs);
@@ -201,20 +180,6 @@
   flex: none;
 }
 
-.phoneTile > * {
-  --agent-tile-edge: var(--space-control-md);
-  --tile-edge: var(--space-control-md);
-}
-
-.phoneTile :global([data-size="feed"]) {
-  --agent-tile-edge: var(--space-control-md);
-}
-
-.phoneTile :global([data-size="feed"] span:last-child:not(:first-child)) {
-  inline-size: 15px;
-  block-size: 15px;
-}
-
 .phoneTitle {
   margin: 0;
   min-inline-size: 0;
@@ -224,6 +189,20 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.phoneTitle .open {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phoneFailure {
+  grid-column: 2 / -1;
+  margin: 0;
+  font: var(--type-body-sm);
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
 }
 
 .phoneEnd {

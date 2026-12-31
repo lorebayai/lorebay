@@ -19,7 +19,7 @@ import {
 import { SampleAppFrame } from "./frame-search";
 import { AgentFace } from "@lorebay/ui/at-work-now";
 import type { DisplayFilterGroup } from "@lorebay/ui/display-menu";
-import { StateChip } from "@lorebay/ui/state-chip";
+import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
 import { LifeBuoy, MessagesSquare, Tag, Target } from "lucide-react";
 import {
   createContext,
@@ -171,9 +171,25 @@ function keepUnits(text: string) {
     .replace(/(\d) (?=ms\b|min\b)/gu, "$1\u00a0");
 }
 
+const storyStateTones: Readonly<Record<string, StateChipTone>> = {
+  "Off track": "off",
+  Failed: "off",
+  Declined: "off",
+  Canceled: "off",
+  Returned: "off",
+  "At risk": "risk",
+  "Waiting on you": "risk",
+  Achieved: "on",
+  Accepted: "on",
+  Done: "on",
+  Working: "info",
+};
+
 function driveCard(
   card: StreamCard,
   unseen: boolean,
+  phone: boolean,
+  scopedToSpace: boolean,
   names?: FeedNames,
 ): FeedItem {
   const spaceName =
@@ -192,15 +208,24 @@ function driveCard(
     state: file.state,
     href: card.href,
   }));
-  const includeSpace = spaceName !== card.title;
+  const includeSpace = !scopedToSpace && spaceName !== card.title;
+  const allDeliveriesByLead =
+    Boolean(results && results.length > 0) &&
+    card.changes.every((change) => change.author === card.author) &&
+    firstChange?.kind === "Results" &&
+    !card.headline;
   const summary =
-    results && results.length > 0
+    allDeliveriesByLead && results
       ? `${actorName} delivered ${String(results.length)} ${results.length === 1 ? "result" : "results"}${includeSpace ? `, ${spaceName}` : ""}`
       : firstChange
         ? `${firstChange.text.startsWith(actorName) ? "" : `${actorName}: `}${keepUnits(firstChange.text)}${includeSpace ? `, ${spaceName}` : ""}`
         : includeSpace
           ? spaceName
           : undefined;
+  const failureSummary =
+    card.status === "Failed" && firstChange
+      ? keepUnits(firstChange.text)
+      : undefined;
   const phoneSummary =
     results && results.length > 0
       ? `${String(results.length)} ${results.length === 1 ? "result" : "results"}`
@@ -213,7 +238,7 @@ function driveCard(
     title: card.title,
     summary,
     phoneSummary,
-    time: keepUnits(card.time),
+    failureSummary,
     icon: isGoal ? Target : spaceIcons[card.space],
     tint: spaceTint[card.space],
     media:
@@ -224,11 +249,15 @@ function driveCard(
             harness: actor.agent.harness,
             tone: actor.agent.tone,
           }}
-          size="feed"
+          size={phone ? "feed-phone" : "feed"}
         />
       ) : undefined,
     unseen,
-    status: card.status ? <StateChip>{card.status}</StateChip> : undefined,
+    status: card.status ? (
+      <StateChip tone={storyStateTones[card.status] ?? "neutral"}>
+        {card.status}
+      </StateChip>
+    ) : undefined,
     results: results?.slice(0, 2),
     question: hasRequest
       ? {
@@ -369,7 +398,9 @@ function FeedScenario({
       day: date,
       cards: items
         .filter((item) => item.date === date)
-        .map((item) => driveCard(item, showUnseen && isUnseen(item), names)),
+        .map((item) =>
+          driveCard(item, showUnseen && isUnseen(item), phone, activity, names),
+        ),
     }));
   }
 

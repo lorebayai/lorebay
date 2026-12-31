@@ -1405,33 +1405,40 @@ here.
   follow in words.
 - **Feed entry.** Centered 640px column (`--page-column-task-width`). One flat
   bordered card per task or goal with a 44px tile (agent face with tool mark
-  when agent-authored), title, single summary line, optional state words, up
-  to two result links, and a compact link to Inbox when a line carries a
-  request. The whole card links to its task or goal via a stretched overlay
-  link (sibling links and the ⋯ menu sit above it). An unseen dot and ⋯
-  (`Mark this card seen`) sit at the end on unseen cards; scrolling through a
-  card also marks it seen. The Display menu in the title row holds Space,
-  Person, Agent, Kind (multi-select) and Mark all seen. On phones, each card
-  is one flat 56px line with tile, truncated title, short summary word,
-  unseen dot, ⋯ when unseen, and chevron; Display opens as a bottom sheet
-  from ⋯ in the top bar, and space Activity omits the redundant title under
-  its Feed tab.
+  when agent-authored), title, single summary line, optional semantic state
+  chip, up to two result links, a compact link to Inbox when a line carries a
+  request, and a trailing chevron. The whole card links to its task or goal
+  via a stretched overlay link (sibling links and the ⋯ menu sit above it).
+  Unseen cards keep the subtle border and show an unseen dot beside ⋯
+  (`Mark this card seen`); scrolling through a card also marks it seen. Exact
+  wall-clock times are omitted from Feed cards. The Display menu in the title
+  row holds Space, Person, Agent, Kind (multi-select) and Mark all seen. On
+  phones, each card is one flat 56px line with a 32px tile, truncated title
+  (`dir="auto"`), short summary word, unseen dot, and chevron (no per-row ⋯
+  menu); failed tasks show their failure explanation beneath the row. Display
+  opens as a bottom sheet from ⋯ in the top bar, and space Activity omits the
+  redundant title under its Feed tab.
 - **Spaces.** Centered 880px column (`--settings-layout-list-width`) titled
-  `Spaces`. Flat 56px one-line rows show tile, name, lock when private,
-  goal-help words with a dot (no health bar), orange waiting count, and
-  chevron. Joinable spaces sit in a `You can join` group with `Join` (or
+  `Spaces`. On desktop, both joined spaces and `You can join` sit inside
+  raised rounded cards (`surface-raised`, `--radius-lg`, inset dividers) with
+  no visible heading over active joined spaces and a bold `You can join`
+  heading. Flat 56px one-line rows show tile, name (`dir="auto"`, ellipsis),
+  lock when private, goal-help words with a dot (no health bar), orange
+  waiting count, and chevron. Joinable spaces include `Join` (or
   `Join as Space owner…` when allowed) on desktop and no button inside the
   phone row. The Display menu holds `Visibility` (`All`, `Open`, `Private`,
   `Archived`) and `Show` (`People and agents`, `About`), remembered per
   person. Over the configured search threshold (or while searching), search
-  starts open in the header; below it, a named search icon opens the field.
+  starts open in the header; below it, no search control renders in the head.
   Zero agent and entry counts are omitted, and no-match uses the centered
-  empty state. On phones, the last row reads `Join or create a space` (a
-  two-choice bottom sheet when both apply, direct action when only one
-  applies, omitted when neither applies). Create a space uses a 460px dialog
-  (`--confirm-dialog-width`) with `Name`, `Who can find it`, and the address
-  behind `Change address`, with equal full-width footer buttons that stack
-  when narrow or at 200% text size and no × button on its phone sheet.
+  empty state. On phones, rows stay flat and one line with a short status
+  word (`Off track`), and the last row is a 56px list row with a `+` tile,
+  `Join or create a space`, and trailing chevron (a two-choice bottom sheet
+  when both apply, direct action when only one applies, omitted when neither
+  applies). Create a space uses a 460px dialog (`--confirm-dialog-width`) with
+  `Name`, `Who can find it`, and the address behind `Change address`, with
+  equal full-width footer buttons that stack when narrow or at 200% text size
+  and no × button on its phone sheet.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
   row on desktop, five from 1500px), files waiting on the reader (`To review`)
   first, then reported links marked `Can’t open`, then newest, then stable ID.

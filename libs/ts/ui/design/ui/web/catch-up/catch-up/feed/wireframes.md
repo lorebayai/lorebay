@@ -15,9 +15,9 @@ whole card opens its task or goal directly. A card counts as seen once the
 reader scrolls through all of it, or chooses Mark this card seen in its ⋯
 menu. The Display menu in the title row holds Space, Person, Agent, Kind and
 Mark all seen (on phones, inside ⋯ in the top bar). New activity waits
-behind "3 new · Show". On phones, each card is one flat 56px line with tile,
-truncated title, short word ("2 results", "Done"), unseen dot, ⋯ when unseen,
-and chevron. A space's Activity uses the same cards and seen state with the
+behind "3 new · Show". On phones, each card is one flat 56px line with a 32px tile,
+truncated title, short word ("2 results", "Done"), unseen dot,
+and chevron; failed tasks keep their failure explanation below the row. A space's Activity uses the same cards and seen state with the
 space filter fixed.
 
 ## More than 50 unseen cards

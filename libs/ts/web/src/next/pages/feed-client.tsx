@@ -8,7 +8,7 @@ import { AgentFace } from "@lorebay/ui/at-work-now";
 import type { DisplayFilterGroup } from "@lorebay/ui/display-menu";
 import { personLabel } from "@lorebay/ui/person-label";
 import { useSidePanelPhone } from "@lorebay/ui/side-panel";
-import { StateChip } from "@lorebay/ui/state-chip";
+import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
 import { Layers, ListTodo, Target } from "lucide-react";
 import {
   useEffect,
@@ -352,21 +352,35 @@ function actorLabelText(
   return personLabel(t, actor);
 }
 
+const feedStateTones: Readonly<Record<string, StateChipTone>> = {
+  failed: "off",
+  declined: "off",
+  canceled: "off",
+  dropped: "off",
+  changes_requested: "off",
+  waiting: "risk",
+  done: "on",
+  achieved: "on",
+  working: "info",
+  active: "info",
+  planned: "neutral",
+  proposed: "neutral",
+};
+
 function project(
   t: Translate,
-  locale: string,
   card: FeedCard,
   unseen: boolean,
   base: string,
   navigation: RouteNavigation,
-  timeZone: string,
+  phone: boolean,
+  scopedToSpace: boolean,
   reader?: string,
 ) {
   const scope = {
     namespace: navigation.namespace ?? "",
     space: card.space.slug,
   };
-  const fmt = formats(locale, timeZone);
   function link(
     record: {
       kind: string;
@@ -514,9 +528,17 @@ function project(
   const actorText = primaryLine
     ? actorLabelText(t, primaryLine, reader)
     : undefined;
-  const includeSpace = card.space.name !== card.record.title;
+  const includeSpace = !scopedToSpace && card.space.name !== card.record.title;
+  const deliveryLines = flatLines.filter(
+    (line) => line.counts.result_delivered,
+  );
+  const allDeliveriesByPrimary =
+    Boolean(primaryLine?.counts.result_delivered) &&
+    Boolean(primaryActor?.id) &&
+    deliveryLines.length > 0 &&
+    deliveryLines.every((line) => line.actor?.id === primaryActor?.id);
   let summary: string | undefined;
-  if (deliveries.size > 0 && actorText) {
+  if (allDeliveriesByPrimary && deliveries.size > 0 && actorText) {
     summary = includeSpace
       ? t("web.catchUp.feed.deliveredResultsInSpace", {
           actor: `\u2068${actorText}\u2069`,
@@ -529,7 +551,9 @@ function project(
         });
   } else if (primaryLine) {
     const text = primaryLine.text;
-    const named = feedSentenceNamesActor(primaryLine);
+    const named =
+      feedSentenceNamesActor(primaryLine) ||
+      Boolean(actorText && text.startsWith(actorText));
     if (actorText && !named) {
       summary = includeSpace
         ? t("web.catchUp.feed.summaryWithActorAndSpace", {
@@ -550,6 +574,14 @@ function project(
         : text;
     }
   }
+
+  const failureLine =
+    card.record.state === "failed"
+      ? (flatLines.find(
+          (line) => line.counts.task_failed || line.kind === "task_failed",
+        ) ?? primaryLine)
+      : undefined;
+  const failureSummary = failureLine?.text;
 
   const phoneSummary =
     results.length > 0
@@ -573,6 +605,7 @@ function project(
     title: card.record.title,
     summary,
     phoneSummary,
+    failureSummary,
     icon: task ? ListTodo : goal ? Target : Layers,
     media:
       primaryActor?.kind === "agent" ? (
@@ -582,12 +615,17 @@ function project(
             harness: primaryActor.vendor?.name,
             tone: actorTone(primaryActor.id),
           }}
-          size="feed"
+          size={phone ? "feed-phone" : "feed"}
         />
       ) : undefined,
-    time: fmt.time(card.newest_at),
     unseen,
-    status: stateWord ? <StateChip>{stateWord}</StateChip> : undefined,
+    status: stateWord ? (
+      <StateChip
+        tone={state ? (feedStateTones[state] ?? "neutral") : "neutral"}
+      >
+        {stateWord}
+      </StateChip>
+    ) : undefined,
     results: results.length > 0 ? results.slice(0, 2) : undefined,
     question:
       requestLine?.request && inboxHref
@@ -1305,12 +1343,12 @@ export function FeedClient({
   const item = (card: FeedCard) =>
     project(
       t,
-      locale,
       card,
       unread.has(card.id),
       webBase,
       nav,
-      timeZone,
+      phone,
+      Boolean(space),
       reader,
     );
   const filtered = Boolean(

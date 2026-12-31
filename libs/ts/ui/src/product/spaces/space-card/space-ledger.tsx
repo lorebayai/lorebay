@@ -27,17 +27,22 @@ export interface SpaceLedgerProps {
   showGoals?: boolean;
   shownFacts?: SpaceLedgerShownFacts;
   phone?: boolean;
+  hideTitle?: boolean;
   controls?: ReactNode;
   pager?: ReactNode;
+  trailingRow?: ReactNode;
   title: string;
   onOpen: (space: DirectorySpace) => void;
 }
 
-function LoadingLedger({ title }: Pick<SpaceLedgerProps, "title">) {
+function LoadingLedger({
+  title,
+  hideTitle,
+}: Pick<SpaceLedgerProps, "title" | "hideTitle">) {
   return (
     <div className={css.layout} aria-busy="true">
       <section className={css.section} aria-label={title}>
-        <h2 className={css.title}>{title}</h2>
+        {!hideTitle && <h2 className={css.title}>{title}</h2>}
         <div className={css.list} aria-hidden="true">
           {["first", "second", "third"].map((row) => (
             <div className={css.row} key={row}>
@@ -60,23 +65,26 @@ export function SpaceLedger({
   showGoals = true,
   shownFacts,
   phone = false,
+  hideTitle = false,
   controls,
   pager,
+  trailingRow,
   title,
   onOpen,
 }: SpaceLedgerProps) {
   const t = useTranslations();
-  if (loading) return <LoadingLedger title={title} />;
+  if (loading) return <LoadingLedger title={title} hideTitle={hideTitle} />;
 
   const showPeople = !phone && Boolean(shownFacts?.peopleAndAgents);
   const showAbout = !phone && Boolean(shownFacts?.about);
+  const hasRows = spaces.length > 0 || Boolean(trailingRow);
 
   return (
     <div className={css.layout} data-phone={phone || undefined}>
       {controls}
-      {spaces.length > 0 && (
+      {hasRows && (
         <section className={css.section} aria-label={title}>
-          <h2 className={css.title}>{title}</h2>
+          {!hideTitle && <h2 className={css.title}>{title}</h2>}
           <ul className={css.list} role="list">
             {spaces.map((space) => (
               <li className={css.row} key={space.id}>
@@ -84,7 +92,7 @@ export function SpaceLedger({
                   <SpaceTile space={space} />
                   <div className={css.nameBlock}>
                     <div className={css.nameLine}>
-                      <h3 className={css.heading}>
+                      <h3 className={css.heading} dir="auto">
                         <Link
                           className={css.name}
                           variant="ink"
@@ -135,6 +143,7 @@ export function SpaceLedger({
                 </div>
               </li>
             ))}
+            {trailingRow}
           </ul>
           {pager}
         </section>

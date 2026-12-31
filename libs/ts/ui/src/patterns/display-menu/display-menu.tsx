@@ -9,6 +9,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { useFormats } from "../../format";
 import { Icon } from "../../icon";
 import { Button } from "../../primitives/button";
 import { DrawerClose } from "../../primitives/drawer";
@@ -103,13 +104,14 @@ function selectedSummary(
   section:
     DisplayFilterGroup | (DisplayChoiceGroup & { id: string; label: string }),
   allLabel: string,
+  formatList: (items: readonly string[]) => string,
 ) {
   if ("multiple" in section && section.multiple) {
     if (section.values.length === 0) return allLabel;
     const labels = section.values
       .map((id) => section.options.find((option) => option.id === id)?.label)
       .filter((label): label is string => Boolean(label));
-    return labels.length > 0 ? labels.join(", ") : allLabel;
+    return labels.length > 0 ? formatList(labels) : allLabel;
   }
   return selectedLabel(section);
 }
@@ -152,6 +154,8 @@ export function DisplayMenu({
   className,
 }: DisplayMenuProps) {
   const t = useTranslations();
+  const format = useFormats();
+  const formatList = (items: readonly string[]) => format.list(items, "comma");
   const [expanded, setExpanded] = useState<string>();
   const doneRef = useRef<HTMLButtonElement>(null);
   const id = useId();
@@ -281,7 +285,7 @@ export function DisplayMenu({
                     <span>{section.label}</span>
                     <span className={styles.choiceEnd}>
                       <span className={styles.choiceValue}>
-                        {selectedSummary(section, allLabel)}
+                        {selectedSummary(section, allLabel, formatList)}
                       </span>
                       <Icon
                         icon={
@@ -486,7 +490,7 @@ export function DisplayMenu({
               <span>{section.label}</span>
               <span className={styles.choiceEnd}>
                 <span className={styles.choiceValue}>
-                  {selectedSummary(section, allLabel)}
+                  {selectedSummary(section, allLabel, formatList)}
                 </span>
                 <Icon
                   icon={expanded === section.id ? ChevronUp : ChevronDown}

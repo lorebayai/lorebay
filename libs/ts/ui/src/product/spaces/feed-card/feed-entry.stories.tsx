@@ -15,11 +15,13 @@ function Example({
   long,
   phone,
   withQuestion,
+  failed,
 }: {
   unseen?: boolean;
   long?: boolean;
   phone?: boolean;
   withQuestion?: boolean;
+  failed?: boolean;
 }) {
   const [read, setRead] = useState(false);
   const title = long
@@ -31,17 +33,27 @@ function Example({
       <h2>Today</h2>
       <FeedEntry
         title={title}
-        summary="Quill delivered 2 results · Crew launch"
-        phoneSummary="2 results"
-        time="25 min ago"
+        summary={
+          failed
+            ? "Quill: Couldn’t open the export file."
+            : "Quill delivered 2 results · Crew launch"
+        }
+        phoneSummary={failed ? "Failed" : "2 results"}
+        failureSummary={failed ? "Couldn’t open the export file." : undefined}
         icon={Tag}
         media={
           <AgentFace
             agent={{ name: "Quill", harness: "Codex", tone: "tint-1" }}
-            size="feed"
+            size={phone ? "feed-phone" : "feed"}
           />
         }
-        status={<StateChip tone="risk">To review</StateChip>}
+        status={
+          failed ? (
+            <StateChip tone="off">Failed</StateChip>
+          ) : (
+            <StateChip tone="risk">To review</StateChip>
+          )
+        }
         results={[
           { id: "r1", title: "Crew FAQ", href: "#faq", state: "Accepted" },
           { id: "r2", title: "Support answers", href: "#support" },
@@ -71,6 +83,10 @@ export const WithQuestion: Story = {
 };
 export const Phone: Story = {
   render: () => <Example unseen phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+};
+export const PhoneFailed: Story = {
+  render: () => <Example unseen phone failed />,
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 export const LongLabels: Story = { render: () => <Example long unseen /> };

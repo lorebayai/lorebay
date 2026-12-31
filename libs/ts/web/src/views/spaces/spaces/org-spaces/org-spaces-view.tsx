@@ -5,7 +5,6 @@ import { Button } from "@lorebay/ui/button";
 import { DisplayMenu, useDisplayChoice } from "@lorebay/ui/display-menu";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { matchesFoldedText, useFormats } from "@lorebay/ui/format";
-import { IconButton } from "@lorebay/ui/icon-button";
 import { Notice } from "@lorebay/ui/notice";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { Pagination, type PaginationLabels } from "@lorebay/ui/pagination";
@@ -19,13 +18,13 @@ import {
   byAttention,
   type DirectorySpace,
 } from "@lorebay/ui/space-card";
+import { Tile } from "@lorebay/ui/tile";
 import {
   ArrowLeft,
   ChevronRight,
   Ellipsis,
   LockKeyhole,
   Plus,
-  Search,
 } from "lucide-react";
 import {
   useContext,
@@ -253,8 +252,6 @@ export function OrgSpacesView({
   const dialogShown = useRef(false);
   const openedHere = useRef(false);
   const scrollToReceipt = useRef(false);
-  const focusSearchRef = useRef(false);
-  const [searchOpen, setSearchOpen] = useState(false);
   const [phoneActionSheetOpen, setPhoneActionSheetOpen] = useState(false);
   const [choice, updateChoice, resetChoice] = useDisplayChoice({
     listKind: "org-spaces",
@@ -319,7 +316,7 @@ export function OrgSpacesView({
   const moreTitle = t("web.spaces.orgSpaces.youCanJoin");
   const empty = !loading && state !== "error" && spaces.length === 0;
   const showSearchField =
-    spaces.length > searchAfter || query.trim().length > 0 || searchOpen;
+    spaces.length > searchAfter || query.trim().length > 0;
   const mayCreate = Boolean(
     create &&
     (!create.personal || isReleased("personal_spaces", navigation.released)),
@@ -377,10 +374,6 @@ export function OrgSpacesView({
     onDialog();
   };
   useLayoutEffect(() => {
-    if (focusSearchRef.current && showSearchField) {
-      focusSearchRef.current = false;
-      directory.current?.querySelector("input")?.focus();
-    }
     const dialogClosed = dialogShown.current && !dialog;
     const dialogOpened = Boolean(dialog) && !dialogShown.current;
     dialogShown.current = Boolean(dialog);
@@ -575,7 +568,7 @@ export function OrgSpacesView({
           {looks && <SpaceTile space={space} />}
           <div className={css.identityText}>
             <div className={css.nameLine}>
-              <h3>
+              <h3 dir="auto">
                 {identityOnly && !mayJoin(space) ? (
                   details
                 ) : href ? (
@@ -658,7 +651,9 @@ export function OrgSpacesView({
                 : t("web.spaces.orgSpaces.join")}
             </Button>
           )}
-          {phone && <ChevronRight className={css.chevron} aria-hidden="true" />}
+          {phone && !(identityOnly && !mayJoin(space)) && (
+            <ChevronRight className={css.chevron} aria-hidden="true" />
+          )}
         </div>
         {rowOutcome && (
           <OutcomeLine className={css.outcome} outcome={rowOutcome} />
@@ -766,17 +761,7 @@ export function OrgSpacesView({
       }}
       showShortcutHint={singleKeys}
     />
-  ) : (
-    <IconButton
-      icon={Search}
-      size={phone ? "touch" : "md"}
-      label={t("web.spaces.orgSpaces.searchSpaces")}
-      onClick={() => {
-        focusSearchRef.current = true;
-        setSearchOpen(true);
-      }}
-    />
-  );
+  ) : undefined;
 
   const noMatch = yours.length === 0 && others.length === 0;
   const controls = noMatch ? (
@@ -821,7 +806,7 @@ export function OrgSpacesView({
         </div>
         {!empty && state !== "error" && (
           <div className={css.headActions}>
-            {(!phone || !showSearchField) && searchControl}
+            {!phone && searchControl}
             {!phone && displayMenu}
             {!phone && createAction}
           </div>
@@ -896,12 +881,41 @@ export function OrgSpacesView({
               about: showAbout,
             }}
             phone={phone}
+            hideTitle={filter !== "archived"}
             title={
               filter === "archived"
                 ? t("web.spaces.orgSpaces.archivedSpaces")
                 : t("web.spaces.orgSpaces.yourSpaces")
             }
             controls={controls}
+            trailingRow={
+              showPhoneFooterAction && others.length === 0 ? (
+                <li className={css.phoneActionRow}>
+                  <button
+                    type="button"
+                    className={css.phoneActionButton}
+                    disabled={offline}
+                    aria-describedby={offline ? offlineId : undefined}
+                    onClick={() => {
+                      if (showCreate && hasJoinable) {
+                        setPhoneActionSheetOpen(true);
+                      } else if (showCreate) {
+                        open({ kind: "create" });
+                      } else {
+                        more.current?.scrollIntoView({ block: "start" });
+                        more.current?.focus({ preventScroll: true });
+                      }
+                    }}
+                  >
+                    <Tile icon={Plus} size="md" aria-hidden="true" />
+                    <span className={css.phoneActionLabel}>
+                      {phoneActionLabel}
+                    </span>
+                    <ChevronRight className={css.chevron} aria-hidden="true" />
+                  </button>
+                </li>
+              ) : undefined
+            }
             pager={
               <SpacePages
                 label={t("web.spaces.orgSpaces.yourSpacesPages")}
@@ -920,6 +934,35 @@ export function OrgSpacesView({
               </h2>
               <ul className={css.list} role="list">
                 {morePages.rows.map(browse)}
+                {showPhoneFooterAction && (
+                  <li className={css.phoneActionRow}>
+                    <button
+                      type="button"
+                      className={css.phoneActionButton}
+                      disabled={offline}
+                      aria-describedby={offline ? offlineId : undefined}
+                      onClick={() => {
+                        if (showCreate && hasJoinable) {
+                          setPhoneActionSheetOpen(true);
+                        } else if (showCreate) {
+                          open({ kind: "create" });
+                        } else {
+                          more.current?.scrollIntoView({ block: "start" });
+                          more.current?.focus({ preventScroll: true });
+                        }
+                      }}
+                    >
+                      <Tile icon={Plus} size="md" aria-hidden="true" />
+                      <span className={css.phoneActionLabel}>
+                        {phoneActionLabel}
+                      </span>
+                      <ChevronRight
+                        className={css.chevron}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </li>
+                )}
               </ul>
               <SpacePages
                 label={t("web.spaces.orgSpaces.youCanJoinPages")}
@@ -931,27 +974,6 @@ export function OrgSpacesView({
             </section>
           )}
         </>
-      )}
-      {showPhoneFooterAction && (
-        <Button
-          className={css.phoneLastRow}
-          variant="secondary"
-          size="touch"
-          disabled={offline}
-          aria-describedby={offline ? offlineId : undefined}
-          onClick={() => {
-            if (showCreate && hasJoinable) {
-              setPhoneActionSheetOpen(true);
-            } else if (showCreate) {
-              open({ kind: "create" });
-            } else {
-              more.current?.scrollIntoView({ block: "start" });
-              more.current?.focus({ preventScroll: true });
-            }
-          }}
-        >
-          {phoneActionLabel}
-        </Button>
       )}
       {phone && showCreate && hasJoinable && (
         <PhoneSheet

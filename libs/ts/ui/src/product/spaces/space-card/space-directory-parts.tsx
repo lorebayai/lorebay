@@ -388,6 +388,13 @@ const helpCountKeys = {
   "update-missing": "ui.spaces.directory.helpUpdateMissing",
 } as const satisfies Record<(typeof helpOrder)[number], string>;
 
+const helpShortKeys = {
+  "off-track": "ui.spaces.directory.helpOffTrackShort",
+  "at-risk": "ui.spaces.directory.helpAtRiskShort",
+  blocked: "ui.spaces.directory.helpBlockedShort",
+  "update-missing": "ui.spaces.directory.helpUpdateMissingShort",
+} as const satisfies Record<(typeof helpOrder)[number], string>;
+
 export function GoalHelpWords({
   goals,
   phone = false,
@@ -398,6 +405,7 @@ export function GoalHelpWords({
   className?: string;
 }) {
   const t = useTranslations();
+  const fmt = useFormats();
   const counts = helpOrder
     .map((health) => ({
       health,
@@ -407,19 +415,18 @@ export function GoalHelpWords({
   if (counts.length === 0) return null;
   const shown = phone ? counts.slice(0, 1) : counts;
   const dotHealth = shown[0]?.health;
+  const parts = shown.map(({ health, total }) =>
+    phone
+      ? t(helpShortKeys[health])
+      : t(helpCountKeys[health], { count: total }),
+  );
   return (
     <span
       className={[css.helpWords, className].filter(Boolean).join(" ")}
       data-health={dotHealth}
     >
       <i className={css.helpDot} aria-hidden="true" />
-      <span>
-        {shown
-          .map(({ health, total }) =>
-            t(helpCountKeys[health], { count: total }),
-          )
-          .join(", ")}
-      </span>
+      <span>{fmt.list(parts, "comma")}</span>
     </span>
   );
 }

@@ -27,7 +27,8 @@ export type FeedEntryProps = {
   title: string;
   summary?: string;
   phoneSummary?: string;
-  time?: string;
+  /** Shown beneath a compact phone row so failure explanations are never hidden. */
+  failureSummary?: string;
   icon: LucideIcon;
   media?: ReactNode;
   tint?: TileProps["tone"];
@@ -65,7 +66,7 @@ export function FeedEntry({
   title,
   summary,
   phoneSummary,
-  time,
+  failureSummary,
   icon,
   media,
   tint,
@@ -108,7 +109,7 @@ export function FeedEntry({
     />
   );
 
-  const cardMenu = unseen && actions && (
+  const cardMenu = !phone && unseen && actions && (
     <Menu>
       <MenuTrigger
         render={
@@ -117,7 +118,7 @@ export function FeedEntry({
             label={t("ui.spaces.feedEntry.moreFor", {
               title: `\u2068${title}\u2069`,
             })}
-            size={phone ? "touch" : "sm"}
+            size="sm"
             className={css.menuButton}
           />
         }
@@ -143,12 +144,13 @@ export function FeedEntry({
       <article
         className={css.phoneRow}
         data-unseen={unseen || undefined}
+        data-has-failure={failureSummary ? "" : undefined}
         aria-labelledby={heading}
       >
         <div className={css.phoneTile} aria-hidden="true">
           {media ?? <Tile icon={icon} tone={tint} size="md" />}
         </div>
-        <h3 id={heading} className={css.phoneTitle}>
+        <h3 id={heading} className={css.phoneTitle} dir="auto">
           {titleNode}
         </h3>
         <div className={css.phoneEnd}>
@@ -156,11 +158,15 @@ export function FeedEntry({
             <span className={css.phoneWord}>{phoneSummary}</span>
           )}
           {unseenDot}
-          {cardMenu}
           {targetHref && (
             <ChevronRight className={css.chevron} aria-hidden="true" />
           )}
         </div>
+        {failureSummary && (
+          <p className={css.phoneFailure} dir="auto">
+            {failureSummary}
+          </p>
+        )}
       </article>
     );
   }
@@ -176,16 +182,9 @@ export function FeedEntry({
         {media ?? <Tile icon={icon} tone={tint} size="lg" />}
       </div>
       <div className={css.body}>
-        <div className={css.titleLine}>
-          <h3 id={heading} className={css.title}>
-            {titleNode}
-          </h3>
-          {time && (
-            <span className={css.time}>
-              <bdi>{time}</bdi>
-            </span>
-          )}
-        </div>
+        <h3 id={heading} className={css.title} dir="auto">
+          {titleNode}
+        </h3>
         {summary && (
           <p className={css.summary} dir="auto">
             {summary}
@@ -235,10 +234,13 @@ export function FeedEntry({
           </div>
         )}
       </div>
-      {(unseenDot || cardMenu) && (
+      {(unseenDot || cardMenu || targetHref) && (
         <div className={css.meta}>
           {unseenDot}
           {cardMenu}
+          {targetHref && (
+            <ChevronRight className={css.chevron} aria-hidden="true" />
+          )}
         </div>
       )}
     </Card>

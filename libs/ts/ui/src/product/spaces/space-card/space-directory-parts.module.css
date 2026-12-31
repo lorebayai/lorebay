@@ -248,39 +248,15 @@
   color: var(--color-primary);
 }
 
-.overview {
-  display: flex;
-  flex-wrap: wrap;
-  align-content: center;
-  align-items: last baseline;
-  gap: var(--space-2xs) var(--space-lg);
-  min-block-size: 82px;
-  padding-block: var(--space-sm);
-  border-block-end: 1px solid var(--color-outline);
-}
-
-.takeaway {
-  flex-basis: 100%;
-  font: var(--type-headline-lg);
-  text-wrap: balance;
-}
-
-.takeaway[data-quiet] {
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
-}
-
-.scope {
-  font: var(--type-body-sm);
-}
-
 .helpWords {
+  --health-ink: var(--color-on-surface-muted);
+
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
   min-inline-size: 0;
   font: var(--type-body-sm);
-  color: var(--color-on-surface-muted);
+  color: var(--color-on-surface);
   white-space: nowrap;
 }
 
