@@ -54,6 +54,9 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import type { ProposalNotMeControl } from "../../../../api/proposal-decision";
+import { ProposalDecisionReceipt } from "../proposal-decision-receipt";
+
 import { useTranslations } from "#translator";
 import {
   actInText,
@@ -111,6 +114,7 @@ export function RequestDetail({
   navigation,
   changesDecisions,
   knowledgeReview,
+  proposalNotMe,
   approveLabel,
   approveAccessibleName,
   approveBlocked,
@@ -165,6 +169,7 @@ export function RequestDetail({
   navigation: RouteNavigation;
   changesDecisions?: RequestReviewDecisions;
   knowledgeReview?: KnowledgeReviewActions;
+  proposalNotMe?: ProposalNotMeControl;
   approveLabel?: string;
   approveAccessibleName?: string;
   approveBlocked?: string;
@@ -235,6 +240,8 @@ export function RequestDetail({
   const proposal =
     request.kind === "Review" && request.target.section === "knowledge";
   const waiting = !currentReceipt && !outcome;
+  const notMeControl =
+    writesClosed || actionsSuspended || offline ? undefined : proposalNotMe;
   const canAct = waiting && !actionOverride && !actionsSuspended;
   const trailHref = allowedRouteHref(
     base,
@@ -510,7 +517,7 @@ export function RequestDetail({
         <OutcomeLine
           words={currentReceipt.words}
           detail={currentReceipt.detail}
-          action={currentReceipt.action}
+          action={answerMayHaveArrived ? undefined : currentReceipt.action}
         />
         {nextButton}
       </div>
@@ -518,7 +525,7 @@ export function RequestDetail({
       <OutcomeLine
         words={currentReceipt.words}
         detail={currentReceipt.detail}
-        action={currentReceipt.action}
+        action={answerMayHaveArrived ? undefined : currentReceipt.action}
       />
     )
   ) : isTrueAnswer && outcome && phone && request.kind === "Question" ? (
@@ -534,6 +541,7 @@ export function RequestDetail({
             variant="ghost"
             size="touch"
             className={css.phoneUndo}
+            disabled={answerMayHaveArrived}
             onClick={onUndo}
           >
             {t("web.requests.inlineDecision.undo")}
@@ -557,6 +565,7 @@ export function RequestDetail({
           variant="ghost"
           size="sm"
           className={css.answeredUndo}
+          disabled={answerMayHaveArrived}
           onClick={onUndo}
         >
           {t("web.requests.inlineDecision.undo")}
@@ -582,10 +591,12 @@ export function RequestDetail({
           })
         }
         action={
-          onUndo && {
-            label: t("web.requests.inlineDecision.undo"),
-            run: onUndo,
-          }
+          !answerMayHaveArrived && onUndo
+            ? {
+                label: t("web.requests.inlineDecision.undo"),
+                run: onUndo,
+              }
+            : undefined
         }
       />
       {nextButton}
@@ -805,8 +816,15 @@ export function RequestDetail({
     );
   // An Approval's action is approved as written, so a long value in it wraps.
   const wrapValues = Boolean(request.approval);
+  const showOfferNote = Boolean(
+    isQuestionCard &&
+    !closed &&
+    !(phone && isTrueAnswer && outcome) &&
+    request.optionOnly &&
+    request.why,
+  );
   const why = request.why && (
-    <p className={css.subdued} dir="auto">
+    <p className={showOfferNote ? css.offerNote : css.subdued} dir="auto">
       {isolateValues(request.why)}
     </p>
   );
@@ -831,7 +849,7 @@ export function RequestDetail({
         <LtrValue>{currentReceipt?.when ?? request.age}</LtrValue>
         {request.note && ` · ${request.note}`}
       </p>
-      {why}
+      {!showOfferNote && why}
       {isQuestionCard && !receipt && request.ifNoAnswer && (
         <p className={css.subdued} dir="auto">
           {request.ifNoAnswerBy
@@ -1106,6 +1124,7 @@ export function RequestDetail({
           ) : (
             <>
               {request.movedReason && <Notice>{request.movedReason}</Notice>}
+              {showOfferNote && why}
               {isQuestionCard && detailsDisclosure}
               {inlineDesktopQuestionActions && (
                 <div className={css.inlineQuestionActions}>
@@ -1263,7 +1282,7 @@ export function RequestDetail({
               {outcome.message && <strong>{outcome.message}</strong>}
               <ul className={css.knowledgeDecisions} role="list">
                 {outcome.knowledgeDecisions.map(
-                  ({ id, words, actor, reason, difference }) => {
+                  ({ id, words, actor, reason, difference, decision }) => {
                     const handled = request.removedKnowledge?.some(
                       (item) => item.id === id,
                     );
@@ -1287,6 +1306,14 @@ export function RequestDetail({
                         <span>
                           <DotValues leads values={[words, actor, reason]} />
                         </span>
+                        {decision && (
+                          <ProposalDecisionReceipt
+                            decision={decision}
+                            proposalId={id}
+                            phone={phone}
+                            control={notMeControl}
+                          />
+                        )}
                         {notes.map((line, index) => (
                           <p key={index} className={css.subdued} dir="auto">
                             {line}
@@ -1336,6 +1363,7 @@ export function RequestDetail({
                 waiting && !actionOverride ? knowledgeReview : undefined
               }
               knowledgeSuspended={actionsSuspended}
+              proposalNotMe={notMeControl}
               revised={revised}
               declineDrafts={declineDrafts}
               headShown

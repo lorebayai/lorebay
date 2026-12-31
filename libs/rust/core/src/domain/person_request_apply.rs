@@ -33,7 +33,7 @@ use super::knowledge::{
     SpaceWriteLock, append_version, apply_changes, check_changes_length, clean_changes,
     ensure_path_available, latest, next_version, readable_entries, record_entry_version,
 };
-use super::knowledge_files::removes_only_published_files;
+use super::knowledge_files::{RemovedEntryFiles, removes_only_published_files};
 use super::knowledge_hash::proposal_hash;
 use super::knowledge_held_edit as held_edit;
 use super::knowledge_input::{KnowledgeInputError, stored_derived_display_name};
@@ -100,6 +100,9 @@ pub struct StepUpWait {
     /// Sanitizer removal notices for a submitted edit before the browser approves it.
     #[builder(default = Vec::new())]
     pub removed: Vec<String>,
+    /// True when only the step-up page takes this request's approval.
+    #[builder(default = false)]
+    pub step_up_page: bool,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -504,7 +507,7 @@ async fn finish_decision(
     Ok(result)
 }
 
-fn record_resolved_decision(
+pub(super) fn record_resolved_decision(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: &person_request::Model,
@@ -928,17 +931,31 @@ fn sweeps_entry(operation: WriteOperation, child: &proposal::Model) -> bool {
 }
 
 /// The batches a sweep of the entry may settle: with an open proposal on it, or a held Not me.
-async fn entry_batches(write: &Write<'_>, entry: Uuid) -> Result<Vec<Uuid>, PersonRequestError> {
+pub(super) async fn entry_batches(
+    write: &Write<'_>,
+    entry: Uuid,
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    entries_batches(write, &BTreeSet::from([entry])).await
+}
+
+/// The batches a sweep of these entries may settle: with an open proposal on them, or a held Not me.
+pub(super) async fn entries_batches(
+    write: &Write<'_>,
+    entries: &BTreeSet<Uuid>,
+) -> Result<Vec<Uuid>, PersonRequestError> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut batches = KnowledgeProposalRepository::builder()
         .connection(write.transaction())
         .build()
-        .pending_parent_ids_for_entry(entry)
+        .pending_parent_ids_for_entries(entries)
         .await?;
     batches.extend(
         RequestHoldRepository::builder()
             .connection(write.transaction())
             .build()
-            .held_void_parent_ids_for_entry(entry, None)
+            .held_void_parent_ids_for_entries(entries, None)
             .await?,
     );
     Ok(batches)
@@ -991,7 +1008,7 @@ pub(super) async fn reload_entry(
         .ok_or(PersonRequestError::NotFound)
 }
 
-async fn lock_delete_proposal_pins(
+pub(super) async fn lock_delete_proposal_pins(
     tx: &DatabaseTransaction,
     caller: &Caller,
     space: &str,
@@ -1122,7 +1139,7 @@ async fn save_decision(
     Ok((decision, decided_at))
 }
 
-async fn close_if_decided(
+pub(super) async fn close_if_decided(
     transaction: &DatabaseTransaction,
     parent: person_request::Model,
     decision: Uuid,
@@ -1183,7 +1200,7 @@ pub(super) async fn resolution_channel_and_tool(
     Ok((channel, device, None))
 }
 
-async fn apply_person_request(
+pub(super) async fn apply_person_request(
     transaction: &DatabaseTransaction,
     caller: &Caller,
     person_request: &proposal::Model,
@@ -1442,10 +1459,10 @@ enum BoundProposalApply {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct AppliedEntry {
-    entry: entry::Model,
-    before_rule: bool,
-    published_attachment: bool,
+pub(super) struct AppliedEntry {
+    pub(super) entry: entry::Model,
+    pub(super) before_rule: bool,
+    pub(super) published_attachment: bool,
 }
 
 pub(super) async fn waiting_person_name(
@@ -1466,7 +1483,7 @@ pub(super) async fn waiting_person_name(
         .ok_or_else(|| anyhow::anyhow!("Waiting person name is missing").into())
 }
 
-async fn prepare_bound_target(
+pub(super) async fn prepare_bound_target(
     write: &Write<'_>,
     caller: &Caller,
     (parent, stored, entry): (&person_request::Model, &proposal::Model, &entry::Model),
@@ -1604,6 +1621,51 @@ async fn hold_after_click(
     Ok(wait)
 }
 
+pub(super) struct EntryFileEffects {
+    pub(super) published: bool,
+    removed: RemovedEntryFiles,
+}
+
+impl EntryFileEffects {
+    pub(super) fn record(self, write: &mut Write<'_>, tenant_id: &str) {
+        self.removed.record(write, tenant_id);
+        if self.published {
+            // The approval can still refuse; a refusal recorded on a key commits unmarked writes.
+            write.mark_mutated();
+        }
+    }
+}
+
+pub(super) async fn apply_entry_files_in(
+    tx: &DatabaseTransaction,
+    write: &Write<'_>,
+    caller: &Caller,
+    target: &proposal::Model,
+    entry: &entry::Model,
+) -> Result<EntryFileEffects, PersonRequestError> {
+    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
+    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
+    let removed = super::knowledge_files::remove_entry_files_in(tx, write, caller, entry, &removed)
+        .await
+        .map_err(KnowledgeError::from)?;
+    let published = super::knowledge_files::publish_entry_files_in(tx, entry, &attached)
+        .await
+        .map_err(KnowledgeError::from)?;
+    Ok(EntryFileEffects { published, removed })
+}
+
+async fn apply_entry_files(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    target: &proposal::Model,
+    entry: &entry::Model,
+) -> Result<bool, PersonRequestError> {
+    let effects = apply_entry_files_in(write.transaction(), write, caller, target, entry).await?;
+    let published = effects.published;
+    effects.record(write, &caller.tenant_id);
+    Ok(published)
+}
+
 async fn apply_target_and_effects(
     write: &mut Write<'_>,
     caller: &Caller,
@@ -1612,14 +1674,7 @@ async fn apply_target_and_effects(
 ) -> Result<AppliedEntry, PersonRequestError> {
     let before_rule = entry.rule;
     let before = EntrySnapshot::read(write.transaction(), &entry).await?;
-    let removed = super::knowledge_files::file_ids(target.removed_file_ids.as_ref())?;
-    let attached = super::knowledge_files::file_ids(target.attached_file_ids.as_ref())?;
-    super::knowledge_files::remove_entry_files(write, caller, &entry, &removed)
-        .await
-        .map_err(KnowledgeError::from)?;
-    let published = super::knowledge_files::publish_entry_files(write, &entry, &attached)
-        .await
-        .map_err(KnowledgeError::from)?;
+    let published = apply_entry_files(write, caller, target, &entry).await?;
     let rules_limit = write.state().settings().core.texts.rules as u64;
     let entry = apply_person_request(
         write.transaction(),
@@ -1826,7 +1881,7 @@ async fn save_edited_target(
         .await?)
 }
 
-async fn finish_applied_side_effects(
+pub(super) async fn finish_applied_side_effects(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, &proposal::Model),
@@ -1928,6 +1983,7 @@ async fn try_spend_rule_step_up(
         detail,
         destination,
         removed: Vec::new(),
+        step_up_page: false,
     }))
 }
 
@@ -2166,7 +2222,7 @@ fn record_dismissal(
     );
 }
 
-async fn persist_approval(
+pub(super) async fn persist_approval(
     write: &mut Write<'_>,
     caller: &Caller,
     (parent, model): (&person_request::Model, proposal::Model),

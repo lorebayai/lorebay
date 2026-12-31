@@ -278,10 +278,12 @@ export class KnowledgePage {
     await this.page
       .getByRole("button", { name: "Decline", exact: true })
       .click();
-    await this.page.getByRole("button", { name: reason, exact: true }).click();
-    await this.page
-      .getByRole("button", { name: "Decline", exact: true })
-      .click();
+    const dialog = this.page.getByRole("dialog", {
+      name: "Decline this change?",
+      exact: true,
+    });
+    await dialog.getByRole("button", { name: reason, exact: true }).click();
+    await dialog.getByRole("button", { name: "Decline", exact: true }).click();
   }
 
   async expectNoEdit(entryName: string): Promise<void> {

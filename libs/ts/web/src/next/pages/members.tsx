@@ -10,6 +10,6 @@ function MembersPage({ searchParams }: { searchParams: Promise<Search> }) {
 }
 
 export default withAreas(
-  ["agents", "people", "spaces", "web.passesOn"],
+  ["agents", "people", "spaces", "web.changeSummary"],
   MembersPage,
 );

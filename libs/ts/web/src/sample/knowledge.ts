@@ -1,3 +1,4 @@
+import { relaySponsor, sampleProposalDecision } from "./proposal-decisions";
 import { sampleBases } from "./ways-in";
 import { routePath } from "../routes";
 import { basedRouteHref } from "../shell/route-navigation";
@@ -398,6 +399,7 @@ const demoProposals = [
         context: crewBody.split("\n\n")[0],
         placement: "Pricing › Crew plan limits › Users per crew",
         effects: ["The pricing FAQ will show 25 users."],
+        breaks: [{ entry: "Press contacts", links: 1 }],
       },
       {
         id: "r34-phone",
@@ -1078,6 +1080,10 @@ const general: Folder = {
   entries: [guide],
   folders: [],
 };
+const unreadFolder: Folder = {
+  ...general,
+  entries: [{ ...guide, dailyReads: [], readsInTasks: 0 }],
+};
 const emptyFolder: Folder = {
   id: "archives",
   name: "Archives",
@@ -1170,6 +1176,8 @@ const locations: Record<string, Location> = {
     entryId: "invoice-fields",
   },
   "empty-folder": { path: ["archives"] },
+  "unread-folder": { path: ["general"] },
+  "activity-hidden": { path: ["general"] },
   paging: { path: ["brand"] },
   "paging-long": { path: ["brand"], entryId: "brand-081" },
   rules: { path: [syntheticRulesFolderId] },
@@ -1267,6 +1275,9 @@ export function knowledgeSample(state: string) {
           : folder,
     ),
     ...(state === "general" ? [general] : []),
+    ...(state === "unread-folder" || state === "activity-hidden"
+      ? [unreadFolder]
+      : []),
     ...(state === "empty-folder" ? [emptyFolder] : []),
     ...(isWorst ? deepStress : []),
   ];
@@ -1553,6 +1564,14 @@ const users: ReviewProposal = {
   changes: [seatsChange],
 };
 
+const commentsBatch: ReviewProposal = {
+  ...crew,
+  changes: [
+    ...crew.changes.slice(1, 2),
+    ...crew.changes.filter((_, index) => index !== 1),
+  ],
+};
+
 const proposalStates: Readonly<Record<string, ReviewProposal>> = {
   "proposal-comments": users,
   "proposal-comments-empty": users,
@@ -1561,7 +1580,8 @@ const proposalStates: Readonly<Record<string, ReviewProposal>> = {
   "proposal-comments-failed": users,
   "proposal-comments-viewer": { ...users, condition: "viewer" },
   "proposal-comments-decided-viewer": { ...users, condition: "viewer" },
-  "proposal-comments-batch": crew,
+  "proposal-comments-batch": commentsBatch,
+  "proposal-comments-batch-linked": commentsBatch,
   "proposal-comments-rule": rule,
   "request-erased": {
     ...users,
@@ -1600,6 +1620,7 @@ export function proposalCommentScenario(state: string) {
     "proposal-comments-viewer": "viewer",
     "proposal-comments-decided-viewer": "viewer",
     "proposal-comments-batch": "populated",
+    "proposal-comments-batch-linked": "linked",
     "proposal-comments-rule": "populated",
   };
   return scenarios[state];
@@ -1607,13 +1628,18 @@ export function proposalCommentScenario(state: string) {
 
 export function proposalCommentRecord(state: string) {
   const proposal = proposalStates[state];
-  return (
-    proposal && {
-      id: proposal.id,
-      label: proposal.title,
-      named: `the Knowledge proposal ${proposal.title} (${proposal.id})`,
-    }
-  );
+  if (!proposal) return undefined;
+  const [first, second, third] = proposal.changes.map(({ id, title }) => ({
+    id,
+    label: title,
+    named: `the Knowledge proposal ${title} (${proposal.id})`,
+  }));
+  return {
+    proposalId: proposal.id,
+    primary: second ?? first,
+    before: second ? first : undefined,
+    after: third,
+  };
 }
 
 const mixed: ReviewProposal = {
@@ -1625,7 +1651,6 @@ const mixed: ReviewProposal = {
 
 export const reviewOptions = {
   review: "Review · by batch",
-  "review-folder": "Review · by folder",
   focused: "R-34 · 1 of 3 viewed",
   "review-unread": "R-34 · 0 of 3 viewed",
   "review-ready": "R-34 · 3 of 3 viewed",
@@ -1652,6 +1677,8 @@ export const reviewOptions = {
   "review-withdrawn": "Withdrawn batch with a recorded decline",
   "review-mixed": "Review · partly stale, one declined",
   "review-taken-back": "Review · one approval taken back",
+  "review-relayed-batch": "A batch with decisions made in chat",
+  "review-relayed-reader": "A batch read by someone else",
   "review-empty": "Review · nothing waiting",
   "review-end": "R-34 · end of batch",
   "can-also-decide": "Review · can also decide",
@@ -1663,10 +1690,26 @@ export const reviewOptions = {
   "proposal-comments-viewer": "R-55 · Viewer",
   "proposal-comments-decided-viewer": "R-55 · approved · Viewer",
   "proposal-comments-batch": "R-34 · Comments on a batch",
+  "proposal-comments-batch-linked": "R-34 · Linked comment in a batch",
   "proposal-comments-rule": "R-15 · Comments on a Rule change",
   "proposal-erased": "R-55 · erased",
   "request-erased": "R-55 · erased request",
 };
+function relayedReview(eligible: boolean): ReviewProposal {
+  return {
+    ...crew,
+    changes: crew.changes.map((change, index) => ({
+      ...change,
+      decision: sampleProposalDecision(
+        crew.id,
+        change.entryId,
+        index === 0 ? "approval" : index === 1 ? "decline" : "direct",
+        eligible,
+      ),
+    })),
+  };
+}
+
 const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
   "review-rule": rule,
   "rule-approval": rule,
@@ -1690,6 +1733,8 @@ const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
     withdrawal: { by: crew.agent, requestKey: crew.id },
   },
   "review-mixed": mixed,
+  "review-relayed-batch": relayedReview(true),
+  "review-relayed-reader": relayedReview(false),
   "review-taken-back": {
     ...crew,
     changes: crew.changes.map((change, index) =>
@@ -1708,6 +1753,26 @@ export function initialDecisions(state: string): Record<string, Decision> {
       "r34-phone": { kind: "approved" },
       "r15-rule": { kind: "approved", revision: "1" },
     };
+  if (state === "review-relayed-batch" || state === "review-relayed-reader")
+    return Object.fromEntries(
+      crew.changes.map(({ id }, index) => [
+        id,
+        {
+          kind: index === 1 ? "declined" : "approved",
+          recordedBy: {
+            reviewer:
+              index < 2
+                ? {
+                    kind: "person",
+                    name: relaySponsor,
+                    initials: world.worstCase.long.initial,
+                  }
+                : elenaReviewer,
+            at: knowledgeDate,
+          },
+        },
+      ]),
+    );
   if (state === "review-mixed")
     return { "r34-name": { kind: "declined", reason: "Not needed" } };
   if (state === "review-withdrawn")
@@ -1745,7 +1810,7 @@ export function reviewFixture(state: string) {
   const alone = proposalStates[state];
   if (alone)
     return {
-      queue: state === "proposal-comments-batch" ? [alone, rule] : [alone],
+      queue: [alone],
       initial: alone.id,
       others:
         state === "proposal-comments-viewer"
@@ -1800,8 +1865,7 @@ export function reviewFixture(state: string) {
     example?.id ??
     (state === "review-end" ||
     state === "focused" ||
-    (state.startsWith("review-") &&
-      !["review-folder", "review-empty"].includes(state))
+    (state.startsWith("review-") && state !== "review-empty")
       ? "R-34"
       : undefined);
   const seen =

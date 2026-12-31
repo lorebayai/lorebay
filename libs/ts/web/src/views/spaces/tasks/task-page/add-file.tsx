@@ -153,15 +153,17 @@ export function UploadRows({
             statusLabel={statusLabel}
             message={message}
             retryLabel={
-              row.code === "report.unknown"
-                ? t("web.taskFiles.tryAgain")
-                : t("web.taskFiles.sendAgain")
+              row.code === "network"
+                ? t("web.taskFiles.sendAgain")
+                : t("web.taskFiles.tryAgain")
             }
             dismissLabel={dismissLabel}
             refreshLabel={refreshLabel}
             phone={phone}
             onRetry={
-              adding.onRetry
+              adding.onRetry &&
+              row.phase === "failed" &&
+              row.code !== "missing_file"
                 ? () => {
                     adding.onRetry?.(row.key);
                   }

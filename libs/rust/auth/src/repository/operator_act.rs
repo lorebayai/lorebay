@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, FixedOffset};
-use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
 use sea_orm::{
     ActiveEnum, ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr,
     DeriveActiveEnum, EntityTrait, EnumIter, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
+    QueryTrait,
 };
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -12,6 +13,7 @@ use uuid::Uuid;
 
 use super::account_person::active_tenants_for_account;
 use crate::entity::operator_act::{ActiveModel, Column, Entity, Model};
+use crate::entity::operator_act_recipient::{Column as RecipientColumn, Entity as Recipients};
 
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq, Serialize)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
@@ -23,8 +25,12 @@ pub enum OperatorCommand {
     AccountExport,
     #[sea_orm(string_value = "message_send")]
     MessageSend,
+    #[sea_orm(string_value = "org_delete")]
+    OrgDelete,
     #[sea_orm(string_value = "org_owner")]
     OrgOwner,
+    #[sea_orm(string_value = "record_erase")]
+    RecordErase,
 }
 
 #[derive(Clone, Copy, Debug, DeriveActiveEnum, EnumIter, Eq, PartialEq, Serialize)]
@@ -233,18 +239,21 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
             .rows_affected)
     }
 
-    pub async fn waiting_org_owner(
+    pub async fn waiting_org_act(
         &self,
         tenant: Uuid,
-        account: Uuid,
+        command: OperatorCommand,
+        account: Option<Uuid>,
     ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
+        let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::AccountId.eq(account))
-            .filter(Column::Command.eq(OperatorCommand::OrgOwner.to_value()))
-            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
-            .one(self.connection)
-            .await
+            .filter(Column::Command.eq(command.to_value()))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()));
+        query = match account {
+            Some(account) => query.filter(Column::AccountId.eq(account)),
+            None => query.filter(Column::AccountId.is_null()),
+        };
+        query.one(self.connection).await
     }
 
     pub async fn unmarked_org_acts(&self, account: Uuid) -> Result<Vec<Model>, DbErr> {
@@ -293,6 +302,50 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
             .await
     }
 
+    pub async fn record_erase(
+        &self,
+        tenant: Uuid,
+        target: Uuid,
+        field: &str,
+        unjournaled: &[Uuid],
+    ) -> Result<Option<Model>, DbErr> {
+        let pending = Recipients::find()
+            .select_only()
+            .column(RecipientColumn::ActId)
+            .filter(Expr::col((Recipients, RecipientColumn::ActId)).equals((Entity, Column::Id)))
+            .filter(RecipientColumn::State.eq("pending"))
+            .into_query();
+        let unfinished = Expr::col(Column::Id)
+            .is_in(unjournaled.iter().copied())
+            .or(Expr::exists(pending));
+        let priority = Expr::case(unfinished, 0).finally(1);
+        Entity::find()
+            .filter(Column::Command.eq(OperatorCommand::RecordErase.to_value()))
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::TargetId.eq(target))
+            .filter(Column::Field.eq(field))
+            .order_by_asc(Expr::expr(priority))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn record_erase_acts_for_target(
+        &self,
+        target: Uuid,
+        field: &str,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::Command.eq(OperatorCommand::RecordErase.to_value()))
+            .filter(Column::TargetId.eq(target))
+            .filter(Column::Field.eq(field))
+            .order_by_desc(Column::CreatedAt)
+            .order_by_desc(Column::Id)
+            .all(self.connection)
+            .await
+    }
+
     pub async fn list_all(&self) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .order_by_asc(Column::Id)
@@ -311,7 +364,16 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
         let rows: Vec<(Uuid, String)> = Entity::find()
             .select_only()
             .columns([Column::Id, Column::Reason])
-            .filter(Column::AccountId.eq(account_id))
+            .filter(
+                Column::AccountId.eq(account_id).or(Column::Id.in_subquery(
+                    Recipients::find()
+                        .select_only()
+                        .column(RecipientColumn::ActId)
+                        .filter(RecipientColumn::AccountId.eq(account_id))
+                        .filter(RecipientColumn::ActId.is_in(ids.iter().copied()))
+                        .into_query(),
+                )),
+            )
             .filter(Column::Id.is_in(ids.iter().copied()))
             .into_tuple()
             .all(self.connection)

@@ -5,20 +5,30 @@ The Review screen's text wireframes, one state per heading. [Knowledge screens](
 
 ## Review view
 
-The space's open changes grouped by batch or folder. Waiting on you
-comes first, then You can also decide and From you and your agents. The last
-holds every open change the reader or their own agent proposed, a Rule change
-and a change written by hand too, for an owner or admin as well, when it
-isn't waiting on them. Other open changes appear as a count. Opened by its
+One change at a time. On a computer, a column beside it lists the changes.
+To review holds what waits on the reader, with how many they have seen. From
+you, shown only when it has rows, holds every open change the reader or their
+own agent proposed, a Rule change and a change written by hand too, for an
+owner or admin as well, when it isn't waiting on them. One closed line, such as
+"2 waiting on others", holds the changes the reader can also decide and counts
+the rest.
+
+The change opens under the entry's name in its folder's color: who wants to
+change it and why, every changed paragraph in one band, what else the change
+does, one line each with a warning when something breaks, then The whole
+entry, closed, and Decline and Approve side by side. A decision opens the next
+change. ⋯ in the head holds Edit first and Comments with their count. Decline
+asks why in a dialog.
+
+Opened by its
 address, such a change shows whole to
 anyone who can read the space, with no Approve, Decline or Take back: a Viewer
 reads "Viewers can read this proposal.", and a Contributor on a Rule change
-"An owner or admin decides this Rule change." Ages are in words, with a count
-bar on a phone. Opening a row puts its review in the pane.
+"An owner or admin decides this Rule change." Opening a row puts its change in
+the pane; on a phone it takes the screen.
 
 Stories in Storybook
 
-- Review · by folder
 - Review · Contributor
 - Review · another’s Rule change
 - Review · can also decide
@@ -61,9 +71,11 @@ Stories in Storybook
 
 ## Review, nothing waiting
 
-"Nothing waits on you" shows only when no group has a row. With no open change, Review shows the seal, "Nothing waits on you", one
-line and, on a computer, Back to Knowledge. A phone has Back to Knowledge
-above the title instead.
+"Nothing waits on you" shows only when nothing waits on the reader. With no
+open change, Review shows the seal, that title, one line and Back to
+Knowledge, which spans the width on a phone. When other changes are still open,
+their rows or count stay below, and on a phone Back to Knowledge moves above
+the page title.
 
 ```text
 ┌ Review ──────────────────────────────────────────────────┐
@@ -82,20 +94,16 @@ Stories in Storybook
 
 ## Review, one task's batch
 
-Elena Ortiz reviews Quill's proposed changes to Crew plan limits.
-The header says where the changes go, who proposed them and when. Each
-change shows what deciding it needs in one band (what it does and where, the
-text, summary and other changes), then why, the pending Rule rows ("Who reads
-it" and "Rules limit" with a meter) and Details. A new entry reads as plain text, a change
-folds its unchanged parts and a Rule change is shown whole. Details, closed
-at first, holds the key and path, the version the change was written for,
-similar entries, the full placement and the preview as approved. Where the
-page offers Approve all, it unlocks when the applicable changes are viewed.
+Elena Ortiz reviews Quill's proposed changes to Crew plan limits. Each change
+of the batch has its own row and shows alone, as in the Review view. A new
+entry reads as plain text and a change shows its changed paragraphs. A Rule
+change, and one that changes more than 200 words, is shown whole. Where the
+page offers Approve all, it stands under the column and unlocks when the applicable changes are viewed. A request opened by
+its address steps through its changes with Previous change and Next change.
 A Contributor's own party's changes offer Decline. A Rule change that can't
-be approved says so beside Decline. A Rule approval shows the whole
-difference of the revision at the step-up confirmation. Comments, below a
-single change or a batch's rationale, opens the proposal's
-[Comments](../../../shell/comments/wireframes.md#comments-on-a-proposal).
+be approved says so beside Decline. A Rule approval shows the whole difference
+of the revision at the step-up confirmation. Comments, in ⋯, opens the
+proposal's [Comments](../../../shell/comments/wireframes.md#comments-on-a-proposal).
 
 Stories in Storybook
 
@@ -110,8 +118,9 @@ Stories in Storybook
 ## Phone, one proposal
 
 Review shows one change at a time, with its place in a batch, such as
-"1 of 3". The foot keeps the available decisions and the next change in
-reach. The last change opens the end of the batch.
+"2 of 3", on top. Under it come the band, what breaks and the two buttons,
+Approve first. Why, the other effects and the whole entry sit behind one
+closed line under the buttons. The last change opens the end of the batch.
 
 Stories in Storybook
 
@@ -121,10 +130,10 @@ Stories in Storybook
 
 ## Phone, the end of a batch
 
-The screen after the last change lists each change with its outcome and
-opens any of them. Where the page offers Approve all, it also gives each
-change's viewed state, and Approve all unlocks once every applicable change
-is viewed.
+The screen after the last change, headed All seen once every change is viewed,
+lists each change with its outcome and opens any of them. Where the page offers
+Approve all, it also gives each change's viewed state, and Approve all unlocks
+once every applicable change is viewed.
 
 Stories in Storybook
 
@@ -135,7 +144,7 @@ Stories in Storybook
 ## Decided proposal
 
 A decided proposal keeps its thread on the decision record,
-beside Review complete and its outcome. Space members read it, comment
+opened from ⋯ beside Review complete and its outcome. Space members read it, comment
 and reply; a Viewer reads it with the composer's Viewer line. Deciding
 with Comments open leaves the thread open.
 
@@ -147,6 +156,20 @@ Stories in Storybook
   Phone
 - Approved, Viewer ·
   Phone
+
+## A batch with decisions made in chat
+
+The opened change shows its own decision channel. For a reply relayed by
+an agent, it shows the reply in full and offers **Not me** to the person the
+agent spoke for. A reader of someone else's decision can read the reply.
+On a phone these details sit in the opened change.
+
+Stories in Storybook
+
+- A batch with decisions made in chat
+- A batch with decisions made in chat on a phone
+- A batch read by someone else
+- A batch read by someone else on a phone
 
 ## Erased proposal
 

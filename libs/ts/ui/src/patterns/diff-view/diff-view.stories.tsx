@@ -101,6 +101,15 @@ export const FoldedEntry = {
   },
 } satisfies Story;
 
+export const ChangedOnly = {
+  args: {
+    ...FoldedEntry.args,
+    context: "changedOnly",
+    surface: "embedded",
+    header: "legend",
+  },
+} satisfies Story;
+
 export const ExpandedContext = {
   ...FoldedEntry,
   play: async ({ canvas, userEvent }) => {

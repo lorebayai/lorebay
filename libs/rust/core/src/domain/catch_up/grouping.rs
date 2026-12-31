@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::entity::{change_card as card, indexed_change};
 
-pub(super) const LIVE_INSTANCE: i64 = 1;
+pub(in crate::domain) const LIVE_INSTANCE: i64 = 1;
 const CARD_LOCK_CLASS: i32 = 0x6375_6364;
 
 pub(super) type Anchor = (&'static str, Uuid);

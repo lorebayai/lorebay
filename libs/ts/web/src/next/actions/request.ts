@@ -4,8 +4,12 @@ import { z } from "zod";
 
 import {
   requestWrites,
+  targetWrites,
+  writeKeyOutcome,
   type RequestWriteResult,
 } from "../../api/inbox-decisions";
+import { currentProposalNotMe } from "../../api/proposal-decision";
+import { getPersonRequest, notMe } from "../../api/requests";
 import { notMeTask, taskId } from "../../api/tasks";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
@@ -15,8 +19,13 @@ import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { answerAction } from "./answer-action";
+import { proposalReversalTarget } from "./proposal-reversal";
 
 const requestRef = z.union([z.uuidv7(), z.string().regex(/^R-[1-9][0-9]*$/u)]);
+const outcomeSchema = z.object({
+  namespace: writeKeyOutcome.input.shape.namespace,
+  key: writeKeyOutcome.input.shape.write_key,
+});
 
 const answerSchema = z
   .strictObject({
@@ -53,25 +62,32 @@ const approvalSchema = z.strictObject({
 const notMePreview = z
   .array(z.string().refine((line) => Boolean(line.trim())))
   .nonempty();
-const notMeSchema = z
-  .strictObject({
-    namespace: z.uuidv7(),
-    space: z.uuidv7(),
-    request: requestRef.optional(),
-    task: taskId.optional(),
-    decision: z.uuidv7(),
-    phase: z.enum(["preview", "confirm", "hold", "undo"]),
-    held: z.uuidv7().optional(),
-    preview: z.array(z.unknown()).pipe(notMePreview).optional(),
-    idempotencyKey: z.uuidv7(),
+const notMeInput = z.strictObject({
+  namespace: z.uuidv7(),
+  space: z.uuidv7(),
+  request: requestRef.optional(),
+  task: taskId.optional(),
+  decision: z.uuidv7(),
+  phase: z.enum(["preview", "confirm", "hold", "undo"]),
+  held: z.uuidv7().optional(),
+  preview: z.array(z.unknown()).pipe(notMePreview).optional(),
+  idempotencyKey: z.uuidv7(),
+});
+const notMeSchema = notMeInput.refine(
+  ({ request, task, phase, held, preview }) =>
+    Boolean(request) !== Boolean(task) &&
+    (request || phase === "preview" || phase === "confirm") &&
+    (phase !== "confirm" || preview !== undefined) &&
+    !(phase === "hold" && held !== undefined),
+);
+const proposalNotMeSchema = notMeInput
+  .omit({ task: true, decision: true, held: true })
+  .extend({
+    request: z.uuidv7(),
+    proposal: z.uuidv7(),
+    target: notMe,
   })
-  .refine(
-    ({ request, task, phase, held, preview }) =>
-      Boolean(request) !== Boolean(task) &&
-      (request || phase === "preview" || phase === "confirm") &&
-      (phase !== "confirm" || preview !== undefined) &&
-      !(phase === "hold" && held !== undefined),
-  );
+  .refine(({ phase, preview }) => phase !== "confirm" || preview !== undefined);
 
 type NotMeAnswer =
   | { kind: "write"; value: RequestWriteResult }
@@ -83,24 +99,79 @@ export async function notMeRequestAction(
 ): Promise<ActionResult<NotMeAnswer>> {
   const checked = notMeSchema.safeParse(input);
   if (!checked.success) return { ok: false, code: "rejected" };
-  const {
-    idempotencyKey,
-    namespace,
-    space,
-    request,
-    task,
-    decision,
-    phase,
-    held,
-    preview,
-  } = checked.data;
+  return runNotMe(checked.data);
+}
+
+export async function notMeProposalAction(
+  input: z.input<typeof proposalNotMeSchema>,
+): Promise<ActionResult<NotMeAnswer>> {
+  const checked = proposalNotMeSchema.safeParse(input);
+  if (!checked.success) return { ok: false, code: "rejected" };
+  return runNotMe(checked.data);
+}
+
+async function runNotMe(
+  input: z.output<typeof notMeSchema> | z.output<typeof proposalNotMeSchema>,
+): Promise<ActionResult<NotMeAnswer>> {
+  const { idempotencyKey, namespace, space, request, phase, preview } = input;
+  const task = "task" in input ? input.task : undefined;
   const result = await answerAction(
     async (): Promise<NotMeAnswer> => {
       await requireRequestWriteAccess(space, Boolean(task));
+      let entry: { entry: string; version: number } | undefined;
+      let decision: string | undefined;
+      let held: string | undefined;
+      if ("proposal" in input) {
+        const row = await call(getPersonRequest, {
+          namespace,
+          space,
+          request: input.request,
+        });
+        const exact =
+          row.id === input.request && row.space?.id === space
+            ? await proposalReversalTarget({
+                namespace,
+                request: row.id,
+                phase,
+                key: idempotencyKey,
+                target: input.target,
+                current: [
+                  "pending",
+                  "approved",
+                  "resolved",
+                  "rejected",
+                ].includes(row.status)
+                  ? currentProposalNotMe(
+                      row.proposals,
+                      row.id,
+                      input.proposal,
+                      row.resolution,
+                    )
+                  : undefined,
+              })
+            : undefined;
+        if (!exact) {
+          const error = new WebApiError(
+            409,
+            "request.version_changed",
+            "problem",
+          );
+          error.messageKey = "web.requests.actions.unavailableRequest";
+          throw error;
+        }
+        if (exact.operation === "not_me_knowledge") {
+          entry = { entry: exact.entry.id, version: exact.version };
+        } else {
+          decision = exact.decision;
+          if (exact.state === "held") held = exact.hold.id;
+        }
+      } else {
+        decision = input.decision;
+        held = input.held;
+      }
       const body = {
         namespace,
         space,
-        decision,
         ...(phase === "hold" && { hold: true as const }),
         ...(phase === "undo" && {
           undo: true as const,
@@ -114,23 +185,42 @@ export async function notMeRequestAction(
           }),
       };
       try {
-        const value: RequestWriteResult | undefined = task
-          ? await call(notMeTask, { ...body, task }, { idempotencyKey })
-          : request
+        const value: RequestWriteResult | undefined = entry
+          ? await call(
+              targetWrites.not_me_knowledge,
+              {
+                namespace,
+                space,
+                ...entry,
+                ...(phase === "confirm" && preview
+                  ? { confirm: true as const, preview }
+                  : {}),
+              },
+              { idempotencyKey },
+            )
+          : task && decision
             ? await call(
-                requestWrites.not_me_request.space,
-                { ...body, request },
+                notMeTask,
+                { ...body, decision, task },
                 { idempotencyKey },
               )
-            : undefined;
+            : request && decision
+              ? await call(
+                  requestWrites.not_me_request.space,
+                  { ...body, decision, request },
+                  { idempotencyKey },
+                )
+              : undefined;
         if (!value || phase === "preview")
           throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
         if (
           (phase === "hold" || phase === "undo") &&
           (value.outcome !== "done" ||
-            value.hold?.kind !== "not_me" ||
-            value.hold.decision !== decision ||
-            value.hold.state !== (phase === "hold" ? "held" : "taken_back"))
+            (!("proposal" in input) &&
+              (value.hold?.kind !== "not_me" ||
+                value.hold.decision !== decision ||
+                value.hold.state !==
+                  (phase === "hold" ? "held" : "taken_back"))))
         )
           throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
         return { kind: "write", value };
@@ -324,4 +414,25 @@ export async function decideApprovalAction(
     },
   );
   return normalizeWriteResult(result);
+}
+
+export async function writeKeyOutcomeAction(
+  input: z.input<typeof outcomeSchema>,
+) {
+  const checked = outcomeSchema.safeParse(input);
+  if (!checked.success)
+    return { ok: false, code: "validation.failed" } as const;
+  const { namespace, key } = checked.data;
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      const outcome = await call(writeKeyOutcome, {
+        namespace,
+        write_key: key,
+      });
+      return outcome.state;
+    },
+    "",
+    "idempotency.in_progress",
+  );
 }

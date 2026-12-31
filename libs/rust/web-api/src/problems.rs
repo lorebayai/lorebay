@@ -78,6 +78,12 @@ pub(crate) const KNOWLEDGE_RULES_LIMIT_REACHED: ErrorCode = ErrorCode {
     title: "Rules limit reached",
     exit_code: 1,
 };
+const KNOWLEDGE_STEP_UP_REQUIRED: ErrorCode = ErrorCode {
+    code: "knowledge.step_up_required",
+    status: 409,
+    title: "Step-up required",
+    exit_code: 1,
+};
 pub(crate) const KNOWLEDGE_VERSION_CHANGED: ErrorCode = ErrorCode {
     code: "knowledge.version_changed",
     status: 409,
@@ -612,6 +618,12 @@ impl From<SpaceMemberError> for ApiProblem {
                 ))]);
                 problem.into()
             }
+            SpaceMemberError::GoalOfferNotAllowed(detail) => {
+                lorebay_core::GoalError::OfferNotAllowed(detail).into()
+            }
+            SpaceMemberError::GoalStateInvalid(detail) => {
+                lorebay_core::GoalError::StateInvalid(detail).into()
+            }
             SpaceMemberError::LastOwner => Self::new(SPACE_LAST_OWNER, detail),
             SpaceMemberError::NotFound => Self::not_found(),
             SpaceMemberError::RemovedByLead { .. } => Self::new(ACCESS_ROLE_NOT_ALLOWED, detail),
@@ -863,7 +875,8 @@ impl From<PersonRequestError> for ApiProblem {
             return Self::new(code, error.message());
         }
         match error {
-            error @ (PersonRequestError::ConfirmRequired { .. }
+            error @ (PersonRequestError::BatchNotViewed { .. }
+            | PersonRequestError::ConfirmRequired { .. }
             | PersonRequestError::LeavePreviewChanged { .. }
             | PersonRequestError::PreviewChanged { .. }
             | PersonRequestError::ProposalChanged { .. }) => error
@@ -926,6 +939,7 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
         }
         PersonRequestError::OwnParty { .. } => ACCESS_ROLE_NOT_ALLOWED,
         PersonRequestError::ProposalStale => KNOWLEDGE_PROPOSAL_STALE,
+        PersonRequestError::StepUpRequired => KNOWLEDGE_STEP_UP_REQUIRED,
         _ => return None,
     })
 }

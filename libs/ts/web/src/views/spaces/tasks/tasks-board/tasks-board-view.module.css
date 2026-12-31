@@ -241,6 +241,35 @@
   padding-inline: 0;
 }
 
+/* At large text each column name takes a row of its own and pushes the cards out of sight. */
+@container app-shell (inline-size < 18rem) {
+  .phoneBoard .phoneTabs[data-orientation="horizontal"] {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  /* Outranks the segmented control's equal-width rule for wrapped choices. */
+  .phoneBoard
+    .phoneTabs.phoneTabs[data-orientation="horizontal"]
+    > .phoneTabItem {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    padding-inline: var(--space-3xs);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .phoneBoard {
+    gap: var(--space-xs);
+  }
+
+  .phoneBoard .card {
+    gap: var(--space-2xs);
+    padding-block: var(--space-xs);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .card,
   .closedChevron {

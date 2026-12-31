@@ -35,11 +35,7 @@ import {
   TasksListView,
   type TasksListAddress,
 } from "../views/spaces/tasks/tasks-list/tasks-list-view";
-import {
-  countsFor,
-  entriesIn,
-  folderNumbers,
-} from "../views/spaces/knowledge/library/model";
+import { entriesIn } from "../views/spaces/knowledge/library/model";
 import { spaceActivityAddress } from "../shell/app-frame";
 import { SampleAppFrame } from "./frame-search";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
@@ -50,8 +46,12 @@ import { Notice } from "@lorebay/ui/notice";
 import { type StateChipTone } from "@lorebay/ui/state-chip";
 import {
   agent,
+  noKnowledgeHealthFlags,
   person,
   storyAgentSpendInput,
+  storyKnowledgeHealthInput,
+  storyKnowledgeHealthOneEntry,
+  storyKnowledgeHealthTwoEntries,
   world,
 } from "@lorebay/ui/story-data";
 import { Tile } from "@lorebay/ui/tile";
@@ -96,7 +96,7 @@ import {
   taskReviewRequestId,
 } from "./space-tasks";
 import { projectSpaceStream } from "./space-stream";
-import { knowledgeDate, spaceKnowledgeRoot } from "./knowledge";
+import { spaceKnowledgeRoot } from "./knowledge";
 import {
   contentWritable,
   currentSpaceAccess,
@@ -181,7 +181,6 @@ const homeKinds: Partial<Record<WidgetKey, SpaceHomeWidgetKind>> = {
   spend: "spend",
   changes: "changes",
   feed: "feed",
-  knowledge: "knowledge",
   returned: "returned",
 };
 const galleryQuestions: Record<string, string> = {
@@ -354,7 +353,11 @@ function OverviewStory({
     ({ id }) => id !== "crew" && id === (inheritedReader?.spaceId ?? state),
   );
   const spaceId = worldSpace?.id ?? (fresh ? "partner-launch" : "crew");
-  const selectedTemplate = templates.find(({ id }) => id === state);
+  const selectedTemplate = templates.find(
+    ({ id }) =>
+      id === state ||
+      (state.startsWith("knowledge-hub-") && id === "knowledge-hub"),
+  );
   const widgetReview = widgetSize !== undefined;
   const initial = widgetReview
     ? [
@@ -395,24 +398,23 @@ function OverviewStory({
   const knowledge =
     linkSession.knowledge[`${knowledgeReader}:${spaceId}`] ??
     spaceKnowledgeRoot(spaceId);
-  const knowledgeNumbers = folderNumbers(knowledge);
-  const publishedEntries = new Set(
-    entriesIn(knowledge)
-      .filter(({ proposed, removed }) => !proposed && !removed)
-      .map(({ id }) => id),
-  );
-  const knowledgeFixes = countsFor(
-    knowledge,
-    false,
-    true,
-    knowledgeDate,
-    publishedEntries,
-  ).fix;
-  const knowledgeReads = knowledgeNumbers.daily.map((value, index) => ({
-    id: String(index + 12),
-    label: `Nov ${String(index + 12)}`,
-    value,
-  }));
+  const knowledgeEmpty =
+    fresh || Boolean(worldSpace) || state === "knowledge-hub-empty";
+  const knowledgeFixture =
+    state === "knowledge-hub-two"
+      ? storyKnowledgeHealthTwoEntries
+      : state === "knowledge-hub-one"
+        ? storyKnowledgeHealthOneEntry
+        : knowledgeEmpty
+          ? {
+              space: storyKnowledgeHealthInput.space,
+              counts: noKnowledgeHealthFlags,
+              driftCounts: undefined,
+              entries: [],
+              totalFlagged: 0,
+            }
+          : storyKnowledgeHealthInput;
+  const knowledgeViewer = state === "knowledge-hub-viewer";
   const [items, setItems] = spaceWidgetLayout(
     linkSession,
     spaceId,
@@ -455,7 +457,9 @@ function OverviewStory({
   >({});
   const [conflict, setConflict] = useState(state === "conflict");
   const [recovered, setRecovered] = useState(false);
-  const [failed, setFailed] = useState(state === "failed");
+  const [failed, setFailed] = useState(
+    state === "failed" || state === "knowledge-hub-failed",
+  );
   const [suggestion, setSuggestion] = useState(state === "widget-suggestion");
   const [receipt, setReceipt] = useState("");
   const [shortcuts, setShortcuts] = useState(true);
@@ -1267,16 +1271,20 @@ function OverviewStory({
       },
     },
     knowledge: {
-      type: "knowledge",
-      summary:
-        fresh || worldSpace
-          ? undefined
-          : {
-              entries: knowledgeNumbers.entries,
-              toFix: knowledgeFixes,
-              readTotal: knowledgeReads.reduce((n, r) => n + r.value, 0),
-              reads: knowledgeReads,
-            },
+      type: "knowledgeHealth",
+      data: {
+        ...knowledgeFixture,
+        space: { id: spaceId, name: title },
+        viewer: knowledgeViewer,
+        driftCounts: knowledgeViewer ? undefined : knowledgeFixture.driftCounts,
+        seeAll: {
+          href: routePath("knowledge", {
+            namespace: world.org.slug,
+            space: spaceContext?.slug ?? spaceId,
+            path: "health",
+          }),
+        },
+      },
     },
     feed: {
       type: "rows",
@@ -1384,15 +1392,19 @@ function OverviewStory({
         title,
         icon,
         content: bodyData[kind],
-        open: () => {
-          goRecord(kind);
-        },
+        open:
+          kind === "knowledge"
+            ? undefined
+            : () => {
+                goRecord(kind);
+              },
         empty:
-          fresh &&
-          (kind !== "agents" ||
-            (!work.records.length && !work.presence.length)) &&
-          (kind !== "waiting" ||
-            (!waitCount && (!answer || answer.verb === "Withdrawn"))),
+          (kind === "knowledge" && knowledgeEmpty) ||
+          (fresh &&
+            (kind !== "agents" ||
+              (!work.records.length && !work.presence.length)) &&
+            (kind !== "waiting" ||
+              (!waitCount && (!answer || answer.verb === "Withdrawn")))),
         retry:
           kind === "knowledge" && failed
             ? () => {

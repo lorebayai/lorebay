@@ -7,6 +7,7 @@ import {
   asker,
   knowledgeErasure,
   notMe,
+  proposalDecisionFields,
   requestDetailResolution,
 } from "./requests";
 
@@ -353,6 +354,7 @@ export const proposeKnowledge = {
 
 const opList = z.array(z.object({ operation: z.string() }));
 const knowledgeProposal = z.object({
+  ...proposalDecisionFields,
   erased: knowledgeErasure.optional(),
   edited: z.boolean().optional(),
   taken_back_by: z.string().optional(),

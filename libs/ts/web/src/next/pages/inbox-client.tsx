@@ -1,5 +1,6 @@
 "use client";
 
+import type { ProposalNotMeControl } from "../../api/proposal-decision";
 import { agentName } from "../../agent-name";
 import { useLocale, useTranslations } from "#translator";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
@@ -27,6 +28,7 @@ import type { InboxAgent } from "../../api/notifications";
 import { LostAccessBanner } from "../../shell/lost-access-banner";
 import { leaveBackStep } from "../../shell/back-step";
 import {
+  inboxKnowledgeProposals,
   requiresInboxHandoff,
   type InboxOperation,
   type InboxRequest,
@@ -131,7 +133,11 @@ import {
   withSettledProposals,
   type SettledProposals,
 } from "./inbox-projection";
-import { answerResult, useHeldNotes } from "./request-held";
+import {
+  entryTakeBackDecisionId,
+  reversalOutcomeId,
+  useDecisionOutcomes,
+} from "./request-held";
 import { handOffHistoryEntry, movedReasonForRequest } from "./request-move";
 import { networkResult } from "./network-result";
 import {
@@ -426,7 +432,14 @@ const rowHold = (
         undo: decisionActions(r).inline?.Answered,
         space: r.space,
       }
-    : nmHold(r.resolution?.not_me, r.space, focus ?? readFocus({ row: r }), at);
+    : r.proposals.length < 2
+      ? nmHold(
+          r.resolution?.not_me,
+          r.space,
+          focus ?? readFocus({ row: r }),
+          at,
+        )
+      : undefined;
 const detailHold = (
   d: InboxDetail | undefined,
   focus: InboxFocus | undefined,
@@ -506,18 +519,37 @@ type Accepted = {
   intent: InboxIntent;
   key: string;
   row: string;
-  respond: (receipt: InboxReceipt) => void;
+  respond: (receipt: InboxReceipt | undefined) => void;
   execute?: () => Promise<InboxSubmission>;
   pending: boolean;
-  /** An answer sent while online whose reply never came. */
-  lost?: boolean;
+  askOnly?: boolean;
 };
 
-/** An Undo of a held answer or of a held Not me. */
-function isUndo(intent: InboxIntent) {
-  return intent.kind === "decision"
-    ? intent.undo === true
-    : intent.kind === "not-me" && intent.phase === "undo";
+function isDecision(intent: InboxIntent) {
+  return (
+    intent.kind === "goal-confirm" ||
+    (intent.kind === "not-me" && intent.phase !== "preview") ||
+    (intent.kind === "decision" &&
+      ![
+        "hand_off_request",
+        "reassign_request",
+        "ack_request",
+        "ack_goal",
+      ].includes(intent.operation))
+  );
+}
+
+function decisionTargets(intent: InboxIntent, row: string) {
+  if (intent.kind === "not-me") {
+    const target = intent.target;
+    if (target.operation === "not_me_request") return [row, target.request.id];
+    if (target.operation === "not_me_task")
+      return [row, `not-me:${target.task.task_id}`];
+    return [row, entryTakeBackDecisionId(target.entry.id)];
+  }
+  if (intent.kind === "decision" || intent.kind === "goal-confirm")
+    return [row, intent.request.id];
+  return [row];
 }
 
 function sameReversal(left: NotMe, right: NotMe) {
@@ -536,7 +568,8 @@ function decidedOn(item: InboxItem) {
     return [id, space.id, not_me?.state, heldNotMe(not_me)?.hold.deadline];
   }
   if (!("row" in item)) return [item.update.id];
-  const { id, state, space, target, hold, decisions, resolution } = item.row;
+  const { id, state, space, target, hold, decisions, resolution, proposals } =
+    item.row;
   // A held or taken-back answer leaves the choices as they were.
   // Dimming them while the record is read again loses a quick press.
   const outcome =
@@ -557,6 +590,23 @@ function decidedOn(item: InboxItem) {
     ]),
     resolution?.version,
     resolution?.not_me?.state,
+    inboxKnowledgeProposals
+      .safeParse(proposals)
+      .data?.map(({ id, status, erased, taken_back_by, relayed }) => {
+        const target = relayed?.not_me;
+        const hold = heldNotMe(target)?.hold;
+        return [
+          id,
+          status,
+          erased?.at,
+          taken_back_by,
+          target?.state,
+          target ? reversalBinding(target) : undefined,
+          target?.operation === "not_me_request" ? target.mode : undefined,
+          hold?.id,
+          hold?.deadline,
+        ];
+      }),
   ];
 }
 
@@ -600,6 +650,7 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
       return (
         right.kind === left.kind &&
         left.phase === right.phase &&
+        left.proposalId === right.proposalId &&
         left.held === right.held &&
         sameReversal(left.target, right.target) &&
         samePayload(left.preview, right.preview)
@@ -664,6 +715,7 @@ function replaces(next: InboxIntent, earlier: InboxIntent) {
 type Preview = {
   source: InboxFocus;
   target: NotMe;
+  proposalId?: string;
   space: Extract<InboxIntent, { kind: "not-me" }>["space"];
   row: string;
   items: unknown[];
@@ -750,6 +802,8 @@ export function InboxClient({
     ClosedQuestion & { id: string }
   >();
   const answeredHere = useRef(new Set<string>());
+  // One batch sends every decision through the render it was pressed in, so state can't tell.
+  const settledProposalIds = useRef(new Set<string>());
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: ClientText;
@@ -760,7 +814,7 @@ export function InboxClient({
     syncHolds({}, data, Date.now(), true),
   );
   const [listReadAt, setListReadAt] = useState(() => Date.now());
-  const heldNotes = useHeldNotes();
+  const heldNotes = useDecisionOutcomes(scope.namespaceId);
   const [errorRows, setErrors] = useState<
     Readonly<Record<string, ClientProblem>>
   >({});
@@ -910,37 +964,6 @@ export function InboxClient({
     selectedRef.current = selected;
   }, [selected]);
 
-  // A row past the first page is not in the read, which then says nothing about its answer.
-  function settleAnswers(rows: readonly InboxRequest[]) {
-    const covered = new Set(rows.map(({ id }) => id));
-    const unanswered = new Set(
-      rows.flatMap((row) =>
-        row.state === "open" && row.hold?.state !== "held" ? [row.id] : [],
-      ),
-    );
-    setFailedWrites((previous) =>
-      previous.filter(
-        ({ accepted }) =>
-          !accepted.lost ||
-          !covered.has(accepted.row) ||
-          unanswered.has(accepted.row),
-      ),
-    );
-    heldNotes.read(
-      (id) => !unanswered.has(id),
-      (id) => unanswered.has(id),
-      (id) => covered.has(id),
-    );
-  }
-
-  // Only the record's own read reaches such a row; for the others the list read is the later word.
-  const settleFocused = useEffectEvent((row: InboxRequest) => {
-    const listed = requestRowsOf(latest.current.data).some(
-      ({ id }) => id === row.id,
-    );
-    if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
-  });
-
   function evictRow(id: string, keepSelection = false) {
     const window = latest.current;
     const { items, waiting } = window.data;
@@ -1084,7 +1107,6 @@ export function InboxClient({
                 ...b,
                 [holdKey(id, hold.deadline)]: { state: "undone" },
               }));
-            settleFocused(result.value.row);
           }
         } else {
           setFocus(undefined);
@@ -1184,7 +1206,6 @@ export function InboxClient({
     const now = Date.now();
     setListReadAt(now);
     setHolds((before) => syncHolds(before, read, now, true, gen, keepPicks));
-    settleAnswers(requestRowsOf(read));
   }
 
   async function refresh(
@@ -1269,7 +1290,8 @@ export function InboxClient({
       if (
         prevItem &&
         "row" in prevItem &&
-        prevItem.row.kind === "question" &&
+        (prevItem.row.kind === "question" ||
+          prevItem.row.kind === "proposal") &&
         prevItem.row.state === "open"
       ) {
         const prevId = prevItem.row.id;
@@ -1280,11 +1302,21 @@ export function InboxClient({
             !entry.target &&
             entry.requestId === prevId,
         );
+        // A live refresh for one's own decision can land before its reply does.
+        const deciding =
+          prevItem.row.kind === "proposal" &&
+          [...acceptedWrites.current].some(
+            (entry) =>
+              entry.pending &&
+              entry.row === prevId &&
+              entry.intent.kind === "decision",
+          );
         if (
           (!nextRow || nextRow.state !== "open") &&
           !answeredHere.current.has(prevId) &&
           !heldNotes.lost.has(prevId) &&
-          !heldNow
+          !heldNow &&
+          !deciding
         ) {
           select((before) =>
             before?.position.id === prevId
@@ -1300,9 +1332,7 @@ export function InboxClient({
         }
       }
     }
-    // The page an action sends back may predate a lost reply; only a new read settles one.
-    const unknown = Object.values(heldNotes.notes).includes("unknown");
-    if (wanted.unread || unknown) {
+    if (wanted.unread) {
       void refresh(wanted, changedSelection, data);
       return;
     }
@@ -1362,10 +1392,12 @@ export function InboxClient({
     (focusedRelayed?.item.not_me?.operation === "not_me_request"
       ? focusedRelayed.item.not_me.request.id
       : undefined);
-  const canReadSpace = (space: { id: string; slug: string } | null) =>
+  // The frame's spaces are only as new as the page; an Inbox read can learn of a lost one first.
+  const canReadSpace = (space: { id: string } | null) =>
     space === null ||
     (permissions.has("read_content") &&
-      (!spacesComplete || frame.spaces.some(({ id }) => id === space.id)));
+      (!spacesComplete || frame.spaces.some(({ id }) => id === space.id)) &&
+      (current.readableSpaces?.includes(space.id) ?? true));
   const latestHold = (requestId: string) =>
     Object.values(holds).reduce<HoldRecord | undefined>(
       (best, e) =>
@@ -1743,54 +1775,68 @@ export function InboxClient({
   }
 
   async function send(accepted: Accepted) {
-    if (accepted.pending) return false;
+    if (
+      accepted.pending ||
+      (isDecision(accepted.intent) && heldNotes.locked(accepted.row))
+    )
+      return false;
     accepted.pending = true;
     const { intent, key, row } = accepted;
-    clearRefusal(row);
+    const outcomeId =
+      intent.kind === "not-me" && intent.phase === "confirm"
+        ? reversalOutcomeId(intent.target, intent.proposalId)
+        : undefined;
+    clearRefusal(outcomeId ?? row);
     try {
-      const deliver = async (): Promise<InboxSubmission> => {
-        if (!accepted.execute) {
-          const prepared = await prepare(intent, key);
-          if (!prepared.ok) return prepared;
-          if ("kind" in prepared.value)
-            return { ok: true, value: prepared.value };
-          accepted.execute = prepared.value.execute;
-        }
-        return accepted.execute();
-      };
-      let response: InboxSubmission | undefined;
-      if (isUndo(intent)) {
-        const notMe = intent.kind === "not-me";
-        const held = notMe ? heldNotMe(intent.target) : undefined;
-        const rec = held && holdOf(holds, held.request.id, held.hold.deadline);
-        const until = notMe
-          ? rec?.state !== "undone"
-            ? rec?.until
-            : undefined
-          : heldEntries.get(row)?.until;
-        const late = notMe ? "lateNotMe" : "late";
-        response = await heldNotes.undo(row, until ?? 0, deliver, late);
-      } else {
-        const sent = await answerResult(deliver);
-        response = sent.result;
-        // A drop while still preparing never sent the answer.
-        accepted.lost =
-          sent.lost &&
-          accepted.execute !== undefined &&
-          intent.kind === "decision" &&
-          intent.operation === "answer_request";
-        if (accepted.lost) {
-          heldNotes.note(row, "unknown");
-          void refresh(latest.current.filters);
-        }
-      }
-      if (!response) {
-        // The card's note says it, and nothing is left to send.
+      const decision = isDecision(intent);
+      const targets = decisionTargets(intent, row);
+      const offline = decision && !accepted.askOnly && !navigator.onLine;
+      if (
+        decision &&
+        !offline &&
+        !selection &&
+        selected &&
+        selectedView?.id === row
+      )
+        select({ position: selectedView, source: selected });
+      const prepared =
+        offline || accepted.execute || accepted.askOnly
+          ? undefined
+          : await networkResult(() => prepare(intent, key));
+      if (
+        decision &&
+        (offline || (prepared?.ok === false && prepared.code === "unavailable"))
+      ) {
+        heldNotes.notSent(targets, outcomeId);
         acceptedWrites.current.delete(accepted);
-        return true;
+        finishApprovalResume(key);
+        return false;
       }
-      if (!response.ok) {
-        if (response.code === "unavailable") {
+      if (prepared?.ok && !("kind" in prepared.value) && !decision) {
+        accepted.execute = prepared.value.execute;
+      }
+      const execute =
+        accepted.execute ??
+        (prepared?.ok && !("kind" in prepared.value)
+          ? prepared.value.execute
+          : undefined);
+      if (decision && resumedKey.current === key && execute) {
+        const resume = readResume(key, isInboxApprovalResume);
+        if (resume) {
+          const sent: InboxApprovalResume = { ...resume, sent: true };
+          saveResume(sent);
+        }
+      }
+      const response: InboxSubmission | "accepted" | undefined =
+        prepared && !prepared.ok
+          ? prepared
+          : prepared?.ok && "kind" in prepared.value
+            ? { ok: true, value: prepared.value }
+            : decision
+              ? await heldNotes.run(targets, key, execute, outcomeId)
+              : execute && (await networkResult(execute));
+      if (response && response !== "accepted" && !response.ok) {
+        if (response.code === "unavailable" && !decision) {
           const failure = {
             accepted,
             detail: {
@@ -1868,21 +1914,15 @@ export function InboxClient({
               ? "web.catchUp.inbox.nothingApplied"
               : undefined,
         };
-        recordError(row, problem);
-        setReceipt({ row, message: problem, refused: true });
+        recordError(outcomeId ?? row, problem);
+        if (!outcomeId && !(intent.kind === "decision" && intent.undo))
+          setReceipt({ row, message: problem, refused: true });
         acceptedWrites.current.delete(accepted);
         setFailedWrites((previous) =>
           previous.filter((item) => item.accepted !== accepted),
         );
         // A refused pick rereads too, to show the pick another tab holds.
-        if (
-          refreshErrorCodes.has(response.code) ||
-          (intent.kind === "decision" &&
-            (intent.operation === "answer_request" ||
-              intent.operation === "approve_knowledge" ||
-              intent.operation === "decline_knowledge" ||
-              intent.operation === "dismiss_knowledge"))
-        )
+        if (decision || refreshErrorCodes.has(response.code))
           void refresh(latest.current.filters);
         return false;
       }
@@ -1891,8 +1931,14 @@ export function InboxClient({
         previous.filter((item) => item.accepted !== accepted),
       );
       finishApprovalResume(key);
-      accepted.respond(response.value);
-      return true;
+      const receipt = response === "accepted" ? undefined : response?.value;
+      if (response) accepted.respond(receipt);
+      if (!response || (decision && (!receipt || receipt.kind === "write"))) {
+        const focused = selectedRef.current;
+        if (response && focused && itemId(focused) === row) rerunFocus();
+        void refresh(latest.current.filters);
+      }
+      return Boolean(response);
     } catch (error) {
       acceptedWrites.current.delete(accepted);
       setFailedWrites((previous) =>
@@ -1949,6 +1995,7 @@ export function InboxClient({
       },
       key,
       row: entry.request.id,
+      askOnly: entry.sent,
       pending: false,
       respond: () => {
         setReceipt({
@@ -1956,7 +2003,6 @@ export function InboxClient({
           message: { kind: "key", key: "web.catchUp.inbox.decisionRecorded" },
           refused: false,
         });
-        void refresh(latest.current.filters);
       },
     };
     acceptedWrites.current.add(accepted);
@@ -1977,6 +2023,11 @@ export function InboxClient({
     row: string,
     respond: Accepted["respond"],
   ) {
+    if (
+      isDecision(intent) &&
+      decisionTargets(intent, row).some(heldNotes.locked)
+    )
+      return Promise.resolve(false);
     const earlier = [...acceptedWrites.current].filter(
       (accepted) => accepted.row === row,
     );
@@ -1984,7 +2035,7 @@ export function InboxClient({
       sameSubmission(accepted.intent, intent),
     );
     if (same) {
-      if (same.pending || intent.kind !== "decision")
+      if (same.pending || isDecision(intent) || intent.kind !== "decision")
         return Promise.resolve(false);
       same.respond = respond;
       return send(same);
@@ -2112,9 +2163,9 @@ export function InboxClient({
 
   function beginGoal(intent: GoalIntent, refreshed = false) {
     return accept(intent, intent.request.id, (result) => {
-      if (result.kind === "goal-preview") {
+      if (result?.kind === "goal-preview") {
         setGoalConsent({ intent, preview: result.preview });
-      } else if (result.kind === "goal-changed") {
+      } else if (result?.kind === "goal-changed") {
         if (refreshed)
           recordError(intent.request.id, {
             kind: "key",
@@ -2122,7 +2173,7 @@ export function InboxClient({
           });
         else void restartGoal(intent);
       } else if (
-        result.kind === "write" &&
+        result?.kind === "write" &&
         result.value.outcome === "waiting"
       ) {
         setReceipt({
@@ -2149,10 +2200,11 @@ export function InboxClient({
       { ...consent.intent, kind: "goal-confirm", preview: consent.preview },
       consent.intent.request.id,
       (result) => {
-        if (result.kind === "goal-changed") {
+        if (result?.kind === "goal-changed") {
           void restartGoal(consent.intent);
-        } else if (result.kind === "write") {
+        } else if (!result || result.kind === "write") {
           setGoalConsent(undefined);
+          if (!result) return;
           setReceipt({
             row: consent.intent.request.id,
             message:
@@ -2167,7 +2219,6 @@ export function InboxClient({
                   },
             refused: false,
           });
-          void refresh(latest.current.filters);
         }
       },
     ).finally(() => {
@@ -2281,25 +2332,25 @@ export function InboxClient({
       }
       return;
     }
-    if (
-      !selection &&
-      selected &&
-      selectedView?.id === subject.id &&
-      focusedRequest?.row.kind === "proposal" &&
-      focusedRequest.row.target?.kind === "goal"
-    )
-      select({ position: selectedView, source: selected });
-    let applied: InboxDecisionResult | undefined;
+    let applied: InboxDecisionResult | true | undefined;
     await accept(intent, subject.id, (result) => {
-      if (result.kind !== "write") return;
+      if (result && result.kind !== "write") return;
       if (
         intent.operation === "answer_request" ||
-        intent.operation === "decline_request"
+        intent.operation === "decline_request" ||
+        intent.operation === "approve_knowledge" ||
+        intent.operation === "decline_knowledge" ||
+        intent.operation === "dismiss_knowledge"
       ) {
         answeredHere.current.add(subject.id);
         setClosedCard((before) =>
           before?.id === subject.id ? undefined : before,
         );
+      }
+      if (!result) {
+        applied = true;
+        details?.onRecorded?.();
+        return;
       }
       const { value } = result;
       if (value.outcome !== "done") {
@@ -2317,7 +2368,6 @@ export function InboxClient({
                 },
           refused: false,
         });
-        void refresh(latest.current.filters);
         return;
       }
       const hold = value.hold;
@@ -2389,7 +2439,17 @@ export function InboxClient({
                       change.hash === binding.version),
                 )
               : undefined;
-          if (proposal && review?.kind === "knowledge")
+          if (proposal && review?.kind === "knowledge") {
+            settledProposalIds.current.add(proposal.id);
+            // The rest of a batch can still close under the reader, who must see it happen.
+            if (
+              review.proposals.some(
+                (other) =>
+                  other.state === "open" &&
+                  !settledProposalIds.current.has(other.id),
+              )
+            )
+              answeredHere.current.delete(subject.id);
             setSettledProposals((previous) => ({
               ...previous,
               [subject.id]: {
@@ -2401,6 +2461,7 @@ export function InboxClient({
                 },
               },
             }));
+          }
           setReceipt({
             row: subject.id,
             message:
@@ -2412,7 +2473,6 @@ export function InboxClient({
           details?.onRecorded?.();
         } else applied = terminal;
       }
-      void refresh(latest.current.filters);
     });
     return applied;
   }
@@ -2431,12 +2491,13 @@ export function InboxClient({
     items?: unknown[],
     held?: string,
   ) {
-    const { row, target, source, space } = next;
+    const { row, target, source, space, proposalId } = next;
     return accept(
       {
         kind: "not-me",
         source,
         target,
+        proposalId,
         space,
         phase,
         preview: items,
@@ -2444,7 +2505,7 @@ export function InboxClient({
       },
       row,
       (result) => {
-        if (result.kind === "preview" || result.kind === "preview-changed") {
+        if (result?.kind === "preview" || result?.kind === "preview-changed") {
           if (result.items)
             setPreview({
               ...next,
@@ -2455,10 +2516,14 @@ export function InboxClient({
             setPreview(undefined);
             void reverse(next, "preview");
           }
-        } else if (result.kind === "write" && result.value.outcome === "done") {
-          const hold = result.value.hold;
+        } else if (
+          !result ||
+          (result.kind === "write" && result.value.outcome === "done")
+        ) {
+          const hold = result?.value.hold;
           setPreview(undefined);
           if (
+            !proposalId &&
             hold?.kind === "not_me" &&
             hold.state === "held" &&
             target.operation === "not_me_request"
@@ -2480,9 +2545,6 @@ export function InboxClient({
             if (done)
               setHold(done.request.id, done.hold.deadline, { state: "undone" });
           }
-          const selected = selectedRef.current;
-          if (selected && itemId(selected) === row) rerunFocus();
-          if (phase !== "hold") void refresh(latest.current.filters);
         }
       },
     );
@@ -2619,7 +2681,7 @@ export function InboxClient({
     });
   }
 
-  async function undo(subject: InboxSubject, binding: InboxDecisionBinding) {
+  function undo(subject: InboxSubject, binding: InboxDecisionBinding) {
     const entry = heldEntries.get(subject.id);
     const deadline = entry?.deadline;
     const intent = decisionIntent(
@@ -2630,13 +2692,11 @@ export function InboxClient({
       deadline,
       entry?.holdId,
     );
-    if (!intent) throw new Error("The held choice is unavailable");
-    const ok = await accept(intent, subject.id, () => {
+    if (!intent) return false;
+    return accept(intent, subject.id, () => {
       answeredHere.current.delete(subject.id);
       if (deadline) setHold(subject.id, deadline, { state: "undone" });
-      void refresh(latest.current.filters);
     });
-    if (!ok) throw new Error("Inbox write refused");
   }
 
   const nav = {
@@ -2750,10 +2810,13 @@ export function InboxClient({
   function showRequest(row: InboxRequest) {
     const actual = actualRow(row);
     const isFocused = focusedRequest?.row.id === row.id;
-    const hold = notMeHoldFor(
-      row.resolution?.not_me,
-      isFocused ? focusedRequest.row.resolution?.not_me : undefined,
-    );
+    const hold =
+      actual.proposals.length < 2
+        ? notMeHoldFor(
+            row.resolution?.not_me,
+            isFocused ? focusedRequest.row.resolution?.not_me : undefined,
+          )
+        : undefined;
     const canReverse = isFocused
       ? focusedRequest.canDecide
       : hold?.state === "held";
@@ -3017,24 +3080,6 @@ export function InboxClient({
     alsoDecide: waiting.also_decide_count,
     resolved: waiting.resolved_today_count,
   };
-  const failedGoal = goalConsent
-    ? failedWrites.findLast(
-        ({ accepted: { intent, row } }) =>
-          intent.kind === "goal-confirm" &&
-          row === goalConsent.intent.request.id &&
-          intent.preview.revision === goalConsent.preview.revision,
-      )
-    : undefined;
-  const failedReversal = preview
-    ? failedWrites.findLast(
-        ({ accepted: { intent, row } }) =>
-          intent.kind === "not-me" &&
-          intent.phase === "confirm" &&
-          row === preview.row &&
-          sameReversal(intent.target, preview.target) &&
-          samePayload(intent.preview, preview.items),
-      )
-    : undefined;
   const closed =
     focusedRow?.kind === "proposal" &&
     focusedRow.target?.kind === "goal" &&
@@ -3059,15 +3104,12 @@ export function InboxClient({
           message: showText(t, receipt.message),
         }
       : undefined;
-  let reversalOutcome: WriteOutcome | undefined;
-  if (preview && !sendingPreview) {
-    const refusal = shownErrors[preview.row];
-    if (failedReversal)
-      reversalOutcome = {
-        kind: "failed",
-        message: showText(t, failedReversal.detail),
-      };
-    else if (refusal) reversalOutcome = { kind: "refused", message: refusal };
+  const reversalId =
+    preview && reversalOutcomeId(preview.target, preview.proposalId);
+  let reversalOutcome: WriteOutcome | undefined = heldNotes.outcome(reversalId);
+  if (preview && !sendingPreview && !reversalOutcome) {
+    const refusal = shownErrors[reversalId ?? preview.row];
+    if (refusal) reversalOutcome = { kind: "refused", message: refusal };
     else if (preview.changed)
       reversalOutcome = {
         kind: "refused",
@@ -3109,19 +3151,11 @@ export function InboxClient({
             }
             spaceId={goalConsent.intent.request.space.id}
             pending={sendingPreview}
+            outcome={heldNotes.outcome(goalConsent.intent.request.id)}
             error={
               sendingPreview
                 ? undefined
-                : failedGoal
-                  ? showText(t, failedGoal.detail)
-                  : shownErrors[goalConsent.intent.request.id]
-            }
-            retry={
-              failedGoal
-                ? () => {
-                    retryWrite(failedGoal.accepted);
-                  }
-                : undefined
+                : shownErrors[goalConsent.intent.request.id]
             }
             handoff={
               focusedRequest?.row.id === goalConsent.intent.request.id
@@ -3146,12 +3180,20 @@ export function InboxClient({
               effects={preview.items.filter((item) => typeof item === "string")}
               phone={phone}
               pending={sendingPreview}
+              confirmDisabled={
+                errorRows[reversalId ?? preview.row]?.intent === "not-me"
+              }
+              finalFocus={
+                preview.proposalId
+                  ? () =>
+                      document.querySelector<HTMLButtonElement>(
+                        `button[data-not-me-proposal="${CSS.escape(preview.proposalId ?? "")}"]:not(:disabled)`,
+                      ) ??
+                      document.querySelector<HTMLElement>("[data-pane-heading]")
+                  : undefined
+              }
               outcome={reversalOutcome}
               onConfirm={() => {
-                if (failedReversal) {
-                  retryWrite(failedReversal.accepted);
-                  return;
-                }
                 setSendingPreview(true);
                 void reverse(preview, "confirm", preview.items).finally(() => {
                   setSendingPreview(false);
@@ -3159,18 +3201,16 @@ export function InboxClient({
               }}
               onClose={() => {
                 setPreview(undefined);
-                clearRefusal(preview.row);
+                clearRefusal(reversalId ?? preview.row);
+                if (reversalId) recordError(preview.row);
               }}
             />
           ),
         }
       : undefined;
   const writeRetries = failedWrites
-    .filter((failure) => failure !== failedGoal && failure !== failedReversal)
-    // No retry until a read says whether the answer arrived.
     .filter(
       ({ accepted }) =>
-        heldNotes.notes[accepted.row] !== "unknown" &&
         !(closedCard?.reason === "no-access" && closedCard.id === accepted.row),
     )
     .map(({ accepted, detail }) => ({
@@ -3180,11 +3220,6 @@ export function InboxClient({
       detail: showText(t, detail),
       disabled: sendingPreview,
       sending: accepted.pending,
-      declines:
-        accepted.intent.kind === "decision" &&
-        accepted.intent.operation === "decline_knowledge"
-          ? String(accepted.intent.bound.proposal)
-          : undefined,
       run: () => {
         retryWrite(accepted);
       },
@@ -3266,6 +3301,44 @@ export function InboxClient({
       (lostBanner ?? inboxBanner)
     );
 
+  const childNotMe: ProposalNotMeControl | undefined =
+    focusedRequest?.canDecide &&
+    !focusedRequest.navigation?.writesClosed &&
+    selected &&
+    "request" in readFocus(selected)
+      ? {
+          refresh: () => {
+            rerunFocus();
+            void refresh(latest.current.filters);
+          },
+          keepHold: holdMove,
+          async run(requestId, proposalId, target) {
+            if (
+              !navigator.onLine ||
+              focusedRequest.row.id !== requestId ||
+              itemId(selected) !== requestId
+            )
+              return;
+            const phase =
+              target.state === "held"
+                ? "undo"
+                : target.operation === "not_me_request" &&
+                    target.mode === "hold"
+                  ? "hold"
+                  : "preview";
+            await reverse(
+              {
+                source: readFocus(selected),
+                target,
+                space: focusedRequest.row.space,
+                row: requestId,
+                proposalId,
+              },
+              phase,
+            );
+          },
+        }
+      : undefined;
   const view = (
     <InboxView
       namespaceId={scope.namespaceId}
@@ -3375,15 +3448,14 @@ export function InboxClient({
       markThrough={currentWindow ? newest?.id : undefined}
       errors={shownErrors}
       shortErrors={shortErrors}
-      heldNotes={Object.fromEntries(
-        Object.keys(heldNotes.notes).map((id) => [id, heldNotes.outcome(id)]),
-      )}
+      heldNotes={heldNotes.notes}
       lostReplies={heldNotes.lost}
       focusRetry={retryFocus || undefined}
       writeRetries={writeRetries}
       readError={readError && showText(t, readError)}
       receipt={shownReceipt}
       closed={closedCard}
+      canReadSpace={canReadSpace}
       onCloseClosed={(id) => {
         setClosedCard((before) => (before?.id === id ? undefined : before));
         select((before) => (before?.position.id === id ? undefined : before));
@@ -3391,6 +3463,7 @@ export function InboxClient({
           evictRow(id);
       }}
       recordDialog={recordDialog}
+      proposalNotMe={childNotMe}
       detailNavigation={
         selectedId
           ? {

@@ -263,7 +263,7 @@ Knowledge folders. The rest of the layout and motion stay quiet.
 - **Dense but breathable.** Compact controls for work, a roomy column for
   reading.
 - **State is always visible.** Who owns a page, and whether it is a draft, in
-  review or approved, shows in words and an icon, never in color alone.
+  review or approved, shows in words. An icon adds information the words omit.
 
 Lorebay never has:
 
@@ -280,11 +280,14 @@ this section wins.
 
 ### Four rules and word budgets
 
-1. **One question, one sentence, three facts.** Everything else waits behind one closed line ("See
-   what changes").
+1. **One main thing on each screen.** Lead with the question, a large number, a real file or
+   someone’s words. Use whole sentences in normal ink and one disclosure for supporting detail.
+   A question has at most two faces and one colored area. Use at most three small icons per screen,
+   each carrying information the words omit. A picture carries a corner mark only on an agent,
+   where it identifies the AI tool.
 2. **Buttons always sit in the same place:** bottom of the sheet. On a computer: two buttons side
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
-   phone: main button on top (see Phones below).
+   phone: main button on top (see Phones below). A third answer is an underlined ink link.
 3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
    sharing both edges. On a phone, a sheet opens from the bottom at full width.
    New goal uses a full-height form in two steps.
@@ -293,7 +296,7 @@ this section wins.
 
 | View | Visible word budget (buttons and numbers included) |
 | --- | --- |
-| Question (remove, leave, role, delete, one field) | Title ≤8 words, 1 sentence ≤20 words, ≤3 rows ≤8 words, 40 total |
+| Question (remove, leave, role, delete, one field) | Title, loss numbers with their words and who takes over. Aim for 30 words on phones |
 | Choice | 50 words |
 | Copy or connect panel | 40 words plus the text to copy |
 | Approve page | 40 words plus full text to read (never shortened) |
@@ -329,15 +332,15 @@ page's question, never a row of numbers.
   desktop, 50px for People, and 56px for goals, spaces, rows with a button and phone rows. Knowledge's
   folder and entry column is 40px with a mouse, 44px on touch. Settings rows: 160px label, value
   beside, "Edit" at end (52px; phone: value under label, arrow, whole row opens, 56px). Empty
-  pages: centered seal, title, one line, one button — 112px in app, 184px outside when no record's
-  data is shown (expired or invalid links too); no seal beside data.
+  pages: centered seal, title, one line and one button. The seal is 112px in the app and 184px
+  on illustrated empty pages outside it. Ended and unavailable addresses use words alone.
 
 ### Lists, cards and Knowledge
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 392px list beside open card adds a second line for who). A goal's bar
-  of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
+  (Inbox desktop exception: 392px list beside open card adds a second line for who; for large text
+  see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
   View, Group, Sort, Show, Reset — applied at once, remembered per person and list. **Edit layout**
@@ -349,7 +352,7 @@ page's question, never a row of numbers.
 - **Members:** switch "People N / Agents N", sorted by name, arrow in row; Display holds Sort (Name,
   Role) and Show (Email, Work, Former members, plus organization-only member fields). Never rank
   people ("You" marks the reader in name order, no bars). **Files** opens directly on its list (no card
-  page before it). **Logs:** sentences under date headings; Details inside the opened row holds keys.
+  page before it). **Audit log:** who, a one-word verb, what and when. Details inside the opened row holds keys.
 - **Home and Overview:** what waits and ≤3 figure cards. All cards share one size with nothing to
   choose (no wide card, no size picker); two columns, three from 1600px, four cards on at first, no
   empty card. "Edit layout" holds one list: toggle on/off and drag to reorder.
@@ -360,8 +363,7 @@ page's question, never a row of numbers.
   the side gutters grow to 48px and a 304px side column holds the reading
   controls. The pane centers its content above 1240px. Home/folders show one waiting line, then
   "Agents read most" (5 bars) and 14-day reads in folder colors.
-- **Limits:** name, `x of y`, bar (line under only when it costs or stops something). **Bars:** one
-  part per check (8 periods for repeating goals); timeline bars show time only. **Results:** full
+- **Limits:** name, `x of y`, bar (line under only when it costs or stops something). **Goal progress:** one bar under the count, with checks in a plain list. Timeline bars show time only. **Results:** full
   page, named file tabs (phone `1 of 3`), `1 of 3 checked` directly above the decision buttons on
   desktop and phone.
 
@@ -369,7 +371,7 @@ page's question, never a row of numbers.
 
 - **Disclosures and counts:** one closed gray facts line per view (arrow down in place above buttons
   on computer; arrow to side on phone — opens a page, or from a question opens a second sheet with
-  `Back`), label-value list only; no costs, deletion or access solely inside. Whole texts to read
+  `Back`), short lines grouped by who or what they affect. Keep costs, deletion and new access in sight. Whole texts to read
   and closed sections with a count ("Activity 24"; empty ones omit) are not such a line. One count
   per page (title or tabs); breakdowns in filter menus; count rows only on figure pages (usage or
   dashboard). Questions count loss or moves, never internals. Approvals lead with the biggest thing;
@@ -381,9 +383,9 @@ page's question, never a row of numbers.
   others, verb on questions ("Quill asks"); never "needs you", "waits for you", "waits on you".
   "Needs a look" for failed, blocked, quiet or others' waits; never "Stuck". Actions: "Looks good"
   / "Ask for changes" (result); "Decline" / "Approve" (approval); "That's right" / "Not me" (relayed
-  answer); act / "Cancel" (other). Fixed names: "Add an agent", "Connect your AI", "Copy prompt",
-  "Edit", "Members". Failed/quiet/canceled tasks offer "Copy a prompt for `<agent>`" (or "Ask
-  `<name>`"). Agent approvals stay unambiguous ("After you approve, `<agent>` can go ahead. Lorebay itself does nothing." when the server confirms it does not act itself). Sheets,
+  answer); act / "Cancel" (other). Fixed names: "Add an agent", "Connect your AI", "Edit", "Members". Use “Copy the message” to connect a tool and “Copy prompt”
+  for a connected agent. Failed, quiet or canceled tasks offer “Copy a prompt for
+  `<agent>`” or “Ask `<name>`”. Agent approvals stay unambiguous ("After you approve, `<agent>` can go ahead. Lorebay itself does nothing." when the server confirms it does not act itself). Sheets,
   dialogs, small pages and one-field editors: bottom row, two equal buttons edge to edge, "Cancel"
   first, main last; lone button full width; stack main-first if a label wraps; 1–3 words; never small
   buttons at start edge under a field. Immediate choices omit Save unless they incur a cost. Rows,
@@ -400,8 +402,8 @@ page's question, never a row of numbers.
   filled; more behind "Show N more answers"), one closed line; 10s Undo only for a picked list
   answer. "New for you" stays open first in Inbox. Critical failures take top place (what stopped,
   when, one action; what keeps working closed). **Phones:** below 600px a dialog is a sheet from the
-  bottom, as wide as the screen (20px edge); question has title, one sentence naming losses, main
-  button on top (48px), Cancel below, quiet line to second sheet (~20 words, no rows); lists use flat
+  bottom, as wide as the screen (20px edge). Show the question, a few loss numbers with their
+  words, who takes over, the line to the second sheet, then the main button (48px) and Cancel. Lists use flat
   one-line rows (mark/face, name, one short word, `…`, no second line, no button; wait past a day at
   end; Goals lists and timelines use a two-line row with the check bar below), waiting first, main
   action full width above bar (Goals puts New goal in ⋯ with no dock button), rest in ⋯; white cards
@@ -444,7 +446,7 @@ colors come from Google's spec and appear only on sign-in buttons.
 | `on-surface-disabled` | Disabled text. |
 | `on-surface-placeholder` | Placeholder text in enabled inputs. |
 | `on-surface-subtle` | Icons, marks and gridlines. Never text. |
-| `primary` | Primary buttons, links, focus rings, selection, current-item indicators. |
+| `primary` | Primary buttons, row actions, focus rings, selection, current-item indicators. |
 | `primary-hover` | Primary while hovered. |
 | `primary-pressed` | Primary while pressed. |
 | `on-primary` | Text and icons on primary. |
@@ -497,7 +499,7 @@ colors come from Google's spec and appear only on sign-in buttons.
   on `surface-raised` and `surface-sunken` in both themes; the faintest, in
   light on `surface-sunken`, measure 3.05 to 3.22.
 - Status colors are green `success`, ochre `warning` and crimson `danger`,
-  each shown with an icon and a word. `danger` sits apart from `accent` in
+  each backed by words. Use a mark only when it adds information. `danger` sits apart from `accent` in
   hue, so an error never reads as brand. The strong color is for icons and
   text; its `-subtle` fill goes behind them. Destructive buttons and error
   meters use `danger-fill` with `on-danger-fill` text and icons.
@@ -570,7 +572,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   beside or under its title. Only a button stays at the end of a row. Tables
   with column heads keep their columns.
 - Cards are padded `md`, dialogs `lg`.
-- Controls are `control-md` tall. Dense toolbars use `control-sm`, and the
+- Fields are `control-md` tall. Standard buttons are 36px and answer buttons are 48px.
+  Dense toolbars use `control-sm`, and the
   main action on welcome screens uses `control-lg`. Nothing clickable is
   smaller than `target-min`; touch screens use the larger sizes of
   [Devices and input](#devices-and-input).
@@ -593,7 +596,8 @@ fixed sizes of controls, rows, icons and regions, then the breakpoints.
   | Page | Width |
   | --- | --- |
   | One thing (goal or task below 1000px) and settings | 640px |
-  | Goal and task pages from 1000px (740px + 64px + 304px) | 1108px |
+  | Goal and task pages from 1000px (740px + 64px + 304px) | 1108px. Goal pages may use 1240px from a 1600px viewport, keeping reading lines the same width. |
+  | Feed | 640px, up to 860px from a 1600px viewport |
   | List of people, agents, spaces or records | 880px, up to 1120px on wide pages |
   | Home and Space Overview | 1080px |
   | Tasks and Goals lists | Up to 1120px centered |
@@ -643,7 +647,9 @@ controls.
 - **Scrolling** is the platform's own, with its momentum. Scrolling inside a
   sheet, drawer, menu or other scroll area never moves the page behind it.
 - **Text size and zoom.** Type follows the browser's text size setting, and
-  every screen works at 200% text. Pinch zoom is never turned off.
+  every screen works at 200% text. Where that leaves a name no room, it takes
+  two lines with its status under it, and a number that no longer fits its ring
+  stands beside it. Pinch zoom is never turned off.
 - **Orientation.** Every screen works in portrait and landscape.
 - **The browser's toolbar** takes the theme's `surface` color.
 
@@ -748,13 +754,14 @@ and the soft shadow of a sheet.
 | Token | Use |
 | --- | --- |
 | `sm` | Checkboxes, keyboard keys, inline code. |
-| `md` | Buttons, inputs, menu items. |
+| `md` | Inputs and menu items. |
 | `lg` | Sheets and cards, menus, tables. |
 | `xl` | Trays, the content panel, dialogs and empty-state panels. |
 | `full` | State chips, count badges, people avatars, switches. |
 
 - An inner corner's radius is the outer radius minus the gap between them.
-- State chips are pills (`full`); buttons are rectangular (`md`). People are
+- State chips are pills (`full`). Standard buttons have 8px corners and
+  answer buttons use `lg`. People are
   round; agents are rounded squares, as [Components](#components) describes.
 - Borders are `border` wide.
 - Keyboard focus shows a `primary` ring, `focus-ring` wide and
@@ -818,27 +825,29 @@ Only progress indicators loop. Marketing pages add their own rules in
   progress indicator's turn. An exit takes 75% of its entrance's duration.
 - Never ease in. Springs are only for what can be dragged: a sheet or a
   drawer follows the finger and settles with a spring.
-- Menus grow from `scale-menu` at the trigger's edge. Dialogs fade in and
-  rise `offset-dialog`. Toasts slide up `offset-toast`. Pressed text and icon
+- Menus grow from `scale-menu` at the trigger’s edge. Confirmation boxes open
+  from a scale of 0.97 over 200ms, and “See what changes” unfolds in 200ms
+  with a pointer. The next request fades in over 150ms. A progress bar grows
+  once over 300ms. Toasts slide up `offset-toast`. Pressed text and icon
   buttons shrink to `scale-button-press` and `scale-icon-button-press`.
-  Hover changes color only, with an underline for
-  interface links.
+  A place link keeps its underline at rest and on hover.
 - What people do all day appears instantly: the command palette, moving
   through a list by keyboard, switching tabs by shortcut.
 - A list item opens into its page with a view transition. Browsers without
   view transitions show an instant change.
 - A loading state waits `duration-loading-delay`, then shows a still
   skeleton, with no shimmer.
-- With reduced motion on, movement and scaling are dropped, fades last at
-  most `duration-fast` except a progress indicator's pulse and a sheet's
-  fade, and view transitions are off. A sheet fades in and out over 150ms;
-  its exit is not shortened to 75%.
+- With reduced motion on, confirmation boxes, their sheets and disclosures,
+  the next request and goal progress appear immediately. Other movement and
+  scaling stop and view transitions are off. Other sheets fade in and out
+  over 150ms, while the remaining fades last at most `duration-fast`.
 
 ## Iconography
 
 - Icons come from Lucide, at a 1.75px stroke. Use no other icon set, and no
   emoji in the interface.
-- Icons are `icon-sm` in dense UI and `icon-md` in navigation.
+- Icons are `icon-sm` in dense UI and `icon-md` in navigation. Small icons
+  on a screen number at most three and add meaning beyond the words.
 - Icons are `on-surface-muted` by default, `primary` when current or
   selected, and their status color in notices.
 - Lucide `repeat` marks a repeating or standing goal before its name. Lucide
@@ -864,37 +873,15 @@ Which file to use where is in the [brand README](brand/README.md).
   it.
 - Keep clear space of at least a quarter of the lockup's font size around
   the logo.
-- The seal appears at most once per screen, only in the moments it has a
-  pose for: welcome, empty, loading, review, approved, offline, not-found,
-  error, no-access and email-sent. Use the table below for the ways into
-  Lorebay. Never place the seal next to data.
+- The seal appears once at most, on truly empty pages and in illustrated
+  moments outside the app. Empty pages inside the app center the 112px seal
+  with a title, a sentence and a button. An illustrated empty page outside
+  the app centers the 184px seal in the 412px frame.
 - The seal is at least `mascot-min` tall. Below that, use the mark.
-- Empty pages inside the app keep the 112px seal centered with title, one
-  sentence and one button. Whole pages outside the app use the 184px seal,
-  centered in the 412px frame.
-- The loading pose appears only when a whole page is waiting.
-- In the product, the seal is a still image, one pose per moment. On
-  marketing pages it may move, as [Marketing pages](#marketing-pages)
-  allows.
-- Illustrations are flat: solid shapes with no outlines, gradients, shadows
-  or texture, in the colors below only, each used only for what it names.
-  They stay the same in both themes.
-- Spot illustrations are small flat scenes without the seal, 48 to 96px
-  tall, for banners, dialogs and cards in the product, at most one per view.
-  Marketing pages size their illustrations to the section.
-
-| Moment | Seal |
-| --- | --- |
-| Already in the organization | Waving. |
-| Request emails or digest off | Asleep. |
-| CLI signed in, password saved | Laughing with a check. |
-| Tool connected or added, agent added | Centered teal check mark (no seal). |
-| Check your email, a link is on its way, request emails or digest on | Letter. |
-| Email preference offline | Worried. |
-| Unavailable address, including no access and not found | Binoculars. |
-| Server or list error | Snapped rope. |
-| Offline with nothing loaded | Worried. |
-| Expired or invalid links | Binoculars, centered in the 412px frame. |
+- The seal is a still image in the product. Marketing illustrations follow
+  [Marketing pages](#marketing-pages).
+- Illustrations use flat solid shapes in the colors below. They stay the
+  same in both themes.
 
 | Token | Use |
 | --- | --- |
@@ -940,7 +927,7 @@ here.
   the answers or item to approve (name/value pairs in one quiet block for
   approvals, checks and evidence links in one quiet block for goal
   confirmations), the consequence sentence where the server does not act itself,
-  one closed gray line (above the buttons on a computer, under them on a phone)
+  one closed gray line above the buttons on every screen
   and two equal action buttons (side by side on a computer with main last,
   stacked main-first at 48px on a phone). A standalone approval or goal card
   uses the 640px task column token (`--page-column-task-width`).
@@ -994,7 +981,7 @@ here.
   control for the Members "People N / Agents N" switch and for Reading and
   motion choices in Settings (intrinsic widths, `touch` size on phones).
 - **Outside the app (AuthPanel and FocusedPage).** Pages outside the app
-  (sign-in, codes, invitations, ended links, deleted account, agent consent)
+  (sign-in, codes, invitations, agent consent)
   share one frame: logo, title, one sentence, one job, centered in a 412px
   column with no card (184px seal only when no object data is shown). Signed-in
   approval and reading pages keep the app frame and use one raised 560px card
@@ -1002,29 +989,28 @@ here.
   copy; long text keeps the main button reading "Read the rest" on a full page
   (or "Show the rest" inside a card) until seen whole. Two buttons share the
   card width equally ("Cancel" or "Decline" first, main last; stacked
-  main-first on phones). Account deleted uses the scoped `bare` outcome
-  layout with a 30px title, 48px primary link, and an instant language menu at
-  the foot.
+  main-first on phones). Ended links, unavailable records and deleted accounts
+  use the gone-page layout with words alone.
 - **Standalone form and card actions.** Use 40px on desktop and at least
   48px on phones and touch screens held sideways. Show password has a
   44px touch target. Both frames reserve safe-area insets and scroll
   their content inside them.
 - **Consent.** Who acts for whom and where, the warning, where sign-in returns
   to, what the tool can do, what it gets and who reads it stay in sight. The
-  full text sits in "What exactly" (above the buttons on a computer, below them
-  on a phone opening a sheet). Center the tool and organization or agent as a
+  full text sits in "What exactly" above the buttons, opening a separate sheet
+  on a phone. Center the tool and organization or agent as a
   party pair (56px tiles, 28px marks, 18px arrow), or a single centered 56px
   tool tile when choosing the organization, with the tool name and verification
   status beneath (omitted on a single verified choose-org tile).
 - **Connector diagrams.** Lead with the copyable connector name and
   address. Show two static setup diagrams side by side above 500px of
   content width and stacked below it. Keep each diagram at least 190px
-  tall and let it grow for a wrapped value. The join prompt draws none: its
-  connector steps are numbered text.
+  tall and let it grow for a wrapped value. The message that connects a tool uses numbered connector steps.
 - **Disclosure.** One closed gray facts line per view ("See what changes",
   "See details", "What it does"), arrow down opening in place above buttons on
-  a computer, arrow to side on a phone (opens a page, or from a question opens a
-  second sheet with `Back`). Label-value rows only, never paragraphs; no costs,
+  a computer, arrow to side above buttons on a phone (opens a page, or from a question opens a
+  second sheet with `Back`). A change summary replaces the short facts on a
+  computer, keeping “Hide changes” before the revealed facts in reading order. No costs,
   deletion or access solely inside. Whole texts to read and closed counted
   sections ("Activity 24") are not such a line. Keyboard activation and reduced
   motion reveal it immediately.
@@ -1232,8 +1218,8 @@ here.
   Former members and any organization-only member fields sit in Display. People who haven't
   answered stand above the list, never only in a tab. Clicking a person opens
   the 400px overlay panel (a screen on phone).
-- **Audit rows.** One sentence says who did what, with the actor in medium
-  weight and the AM/PM time beside it. Desktop rows are 50px inside a raised
+- **Audit rows.** Show who, a one-word verb, what and when, with the actor in
+  medium weight and the AM/PM time beside it. Desktop rows are 50px inside a raised
   card under calendar day headings (`Today`, `Yesterday`, then the date); a
   32px actor mark (pale avatar for former members, square tile with a 16px
   corner tool logo for agents, landmark icon for system actions) leads the row.
@@ -1265,14 +1251,26 @@ here.
 - **File header and rail.** Files opens directly on its list (no card page
   before it). A single file shows one bar (name, comments, versions, ⋯,
   Download; "Review" filled when waiting on you, at the bottom on a phone).
-  The file sits on `surface-tray`: text as an 800px page with 16px text,
-  slides and pictures as large as fit. Versions and details open at the side
-  when asked.
+  The file sits on a full-width `surface-tray`: text as an 800px page with
+  16px text, slides and pictures as large as fit. Versions and Details open
+  in a 400px panel over the page and fill the screen on a phone. Versions
+  show the date, a face or agent mark, and "Now" on the latest copy. Details
+  hold the selected copy's provenance. On phones, "Share or save" appears
+  for files the browser can share, and "Download" appears for the rest.
+  When "Review" fills the bottom button, that file action is in the menu.
 - **Task file list.** Use one row form in For review or Requested,
   Supporting, and Links. Each row starts with its cover; a draft uses a dashed
   cover.
-- **Link cards.** Name, "Opens in `<host>`", and one button "Open"; when it
-  can't open, who to ask.
+- **Link cards.** The linked document page and the stored file page without a
+  preview share a 560px raised sheet centered on the sunken tray. A slim bar
+  holds Back and More. Use the same edges for the source or kind, title,
+  sunken reading well, label and value rows, and actions. A link shows its
+  domain, saved copy and agent summary when recorded. Put access reports before
+  the copy and give long copies an in-place disclosure. A stored file shows
+  its filename, available storage and secret-check facts, and Download.
+  Keep versions and exact times behind See details. On a phone, the title
+  moves to the bar and repeats in the sheet if truncated. The action dock
+  above the tabs puts the main action first, and See details opens its own page.
 - **File previews.** Keep the file first in a sunken frame; in the single-file
   viewer, source and storage details open at the side on request (embedded link
   or preview surfaces that are not the single-file viewer may show source
@@ -1301,7 +1299,7 @@ here.
 - **Knowledge change review.** Shows why, every changed paragraph whole, every
   effect (warning when something breaks), and "The whole entry" closed, above
   "Decline" and "Approve" (on phones, what breaks stays in sight and the
-  reason/whole entry sit behind the closed line under the buttons). Rule
+  reason/whole entry sit behind the closed line above the buttons). Rule
   changes ask for a fresh sign-in.
 - **Waiting change.** While a change waits, a band in the folder's color
   mixed lightly into the sheet sits above the Byline: the actor's mark and
@@ -1421,28 +1419,17 @@ here.
 - **First steps.** An empty page centers the welcome seal at 112px wide,
   title, one line and a 460px checklist. Step 1 opens with tools in two
   columns, full rows on a phone. A completed step has a green check.
-  Selecting step 2 opens its prompt. Set a goal has no number. The space
+  Selecting step 2 opens the message that connects the tool. Set a goal has no number. The space
   menu holds Hide. An embedded checklist omits the seal.
 - **Waiting on you.** Heading links the count to Inbox; shows the first
   request in the one waiting card, with "N more waiting on you" below it.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
   then names in order, each with its count, no bars. Wait counts over a day
   follow in words.
-- **Feed entry.** Centered 640px column (`--page-column-task-width`). One flat
-  bordered card per task or goal with a 44px tile (agent face with tool mark
-  when agent-authored), title, single summary line, optional semantic state
-  chip, up to two result links, a compact link to Inbox when a line carries a
-  request, and a trailing chevron. The whole card links to its task or goal
-  via a stretched overlay link (sibling links and the ⋯ menu sit above it).
-  Unseen cards keep the subtle border and show an unseen dot beside ⋯
-  (`Mark this card seen`); scrolling through a card also marks it seen. Exact
-  wall-clock times are omitted from Feed cards. The Display menu in the title
-  row holds Space, Person, Agent, Kind (multi-select) and Mark all seen. On
-  phones, each card is one flat 56px line with a 32px tile, truncated title
-  (`dir="auto"`), short summary word, unseen dot, and chevron (no per-row ⋯
-  menu); failed tasks show their failure explanation beneath the row. Display
-  opens as a bottom sheet from ⋯ in the top bar, and space Activity omits the
-  redundant title under its Feed tab.
+- **Feed.** One sheet in a centered 640px column, up to 860px from a 1600px
+  viewport. Hairlines divide posts. Each post gives a whole sentence and one
+  fact, with at most one picture in the sheet. Keep reading lines the same
+  length at wider widths. Place links use ink and a thin underline.
 - **Spaces.** Centered 880px column (`--settings-layout-list-width`) titled
   `Spaces`. On desktop, both joined spaces and `You can join` sit inside
   raised rounded cards (`surface-raised`, `--radius-lg`, inset dividers) with
@@ -1602,11 +1589,9 @@ here.
   12-week projection, table and Trim older versions action are in what it
   opens. With no limit, show the space's amount alone; show the dashed track at
   zero.
-- **GoalStatus.** Goal rows place the state, inline CheckPips and checked
-  fraction on one line (never stacked below the title). A dropped goal's pips
-  are frozen, proposed checks use proposed pips, and a recurring goal shows
-  its last eight periods. List space counts from off track, to at risk, to on
-  track.
+- **GoalStatus.** Goal rows put the state and checked fraction beside one
+  progress bar. Repeating goals show the last eight periods in the history.
+  List space counts from off track, to at risk, to on track.
 - **StatusLine.** Under the object’s title, show one plain state chip and
   the reason for it. A disclosure carries further reasons. A plain StateChip
   carries its leading mark and state words on a tinted surface.
@@ -1618,12 +1603,6 @@ here.
   when nothing waits or offers a prompt.
 - **AgentMark.** Use the inline form with its corner tool mark in prose and
   facts.
-- **CheckPips.** One part per check (green passed, half green agent says it
-  passes, red failed, gray open), with screen-reader text naming the counts.
-  Repeating goals show their last eight periods instead. `CheckPipsBar` draws a
-  still full-width segmented bar (200px wide in desktop goal rows via
-  `check-pips-row-width`, full width on phone rows, 72px wide in desktop
-  timeline rows) with its own `role="img"` count label and no label when empty.
 - **CheckRow.** Show the check wording and dated provenance on the
   disclosure (the check key lives in Details). A target check's wording carries
   its target and baseline, and its provenance opens with a Target tag. A
@@ -1812,7 +1791,7 @@ here.
   immediate movement for reduced motion.
 - **CopyField.** Show a read-only field for a short link, setup link, or
   shown-once token, and a selectable block above the primary action for a
-  join prompt. A long setup link can show its beginning and end at rest
+  message that connects the tool. A long setup link can show its beginning and end at rest
   while preserving the full value for copying and selection. Stack the field
   and action on a phone. A fact or table cell uses plain text with an icon
   action revealed on hover and keyboard focus and always visible on touch.
@@ -1876,7 +1855,7 @@ here.
   `outline-subtle` border, `shadow-float`, and bare separators. View
   options use a 220px menu with group labels and trailing checks. Checkbox
   and radio choices keep the menu open. A touch sheet keeps the reason for
-  an unavailable action in view, on a raised surface with 18px top corners,
+  an unavailable action in view, on a raised surface with 20px top corners,
   a drag handle and 48px action rows.
 - **UserMenu.** The desktop account menu opens beside the rail avatar at
   260px wide. The identity leads, Profile and Settings precede the three-way
@@ -1895,11 +1874,17 @@ here.
   from its trigger at 97% scale over 150ms. Neighboring tips and keyboard
   focus open immediately. The hover exit takes 110ms. Use inverse Kbd caps
   for shortcuts and show a full name only when the visible name is cut off.
+- **Links.** A place link uses ink and a persistent thin underline. A row
+  action uses teal with no underline. A fold uses gray with a chevron.
 - **Action placement.** Sheets, dialogs, small pages and one-field editors
   end with their actions: two equal halves edge to edge, other choice
   ("Cancel") first, main last; a lone button spans the full width. If a label
   does not fit on one line in half the width, both stack with the main button
-  on top. On phones, both stack at 48px high with the main button on top. A
+  on top. Answer buttons are 48px high with 10px corners. A third answer
+  is an underlined ink link beside them, or below when they stack. A blocked
+  answer stays keyboard reachable, uses a gray fill and says what is missing
+  in its label or accessible description. On phones, stack the main answer
+  first. A
   one-field editor is a 460px question sheet, never small buttons at the start
   edge under a field. Immediate choices have no Save button except where they
   start to incur a cost. List rows, page headers and toolbars keep their buttons
@@ -1919,22 +1904,57 @@ here.
   key-shaped. On phones, search fills the screen with a back arrow header and
   no keyboard footer.
   Nothing found shows no seal: "Nothing found for “<query>”" and "Try another word."
-- **ConfirmDialog.** 460px (560px when reading more), one title (≤8 words),
-  one sentence (≤20 words), at most three rows (access loss, lost work,
-  costs, and server lines for removals or role changes always visible, never
-  only behind the disclosure), and one closed line "See what changes" (above
-  buttons on computer, under buttons on phone). Notices about a changed
-  preview or refusal stay pinned above the buttons while details scroll.
-  Focus starts on Cancel (or the field). On a phone it is a bottom sheet with
-  a handle, main button on top (48px), Cancel below, no ×, and the quiet line
-  opening details on a second bottom sheet with `Back`. Outside press cancels
-  unless the sheet is working or holds typed text (in a caller field, a reason
-  field, or type-to-confirm). Escape from the phone "What changes" view
-  returns to the question and restores focus to "See what changes"; normal
-  Escape cancels unless the sheet is working or non-dismissible. While
-  working, Cancel, Back, Escape, outside click and swipe do nothing. Leaving
-  an organization uses a sheet header with Close. When confirmation requires
-  typed text or a reason, the disabled label names what is missing.
+- **ConfirmDialog.** A centered 460px box with 16px corners, widening to 560px
+  to read details. The question is 32px serif on a computer and 27px on a phone, with one 48px face when it
+  concerns a person or agent. A face and a long name leave room for the name to
+  wrap. Loss rows use a 34px figure and 17px words, with 11px above, 12px below
+  and one hairline between them. Red means something stops or is lost, ink
+  means it moves or stays. Use semibold `accent` text where someone can newly
+  read something, with the number in ink. A row reads as a full sentence.
+  Omit zero rows. Each takeover
+  gets a 32px face and a 58px minimum row beside one sentence, up to three
+  rows and a final count for the rest.
+  “See what changes” precedes its contents in reading order. Details group
+  short lines under who or what they affect, with dividers and two columns
+  on desktop. On a phone the 20px-corner bottom sheet keeps losses and
+  takeovers in sight. Its fold opens a second sheet, “What changes”, with
+  Back. The confirmation field, refusal notice and actions stay in sight
+  above the scroll edge. Focus starts on Cancel or the field. Back and Escape
+  from the details return focus to the fold. While working, Cancel, Back,
+  Escape, outside click and swipe leave the question open. Outside press
+  leaves a draft open. Leaving an organization uses a sheet header with
+  Close.
+- **Question sheet.** Without a file, start the sheet at the same height
+  each time, center it in the free space and size it to its content. It is
+  up to 820px wide with 40px block padding and 48px inline padding. The
+  question is 40px with 1.08 line height. A slim question on its own page is
+  480–664px wide. On phones the question is 27px, fills the sheet and keeps
+  its buttons at the bottom. The sheet stays centered from 1600px on.
+- **Question with a file.** The real file, up to 960px wide, stands beside
+  the 372px question with a 32px gap. On a phone put the file edge to edge
+  above the question.
+- **Password step.** Keep the question and losses in place and add the
+  field to their card. “Forgot it?” goes above the field at its end.
+  “Use Google instead” goes underneath for a person who signs in that way.
+- **Figures.** A large number is 64px (60px on phones) with a small gray
+  noun. Changed values say “from” and “to” for screen readers, with the old
+  value in gray, an arrow, the new value in ink and a supporting line below
+  each. Use 64px figures (48px on phones) and stack when space runs out. An
+  amount is 56px, or 40px from ten digits, and says what it is for. A quote
+  includes quotation marks, uses 34px type and has 1.16 line height.
+- **Checks.** Put a 6px bar below the count and use a plain list with a
+  12–16px mark, the check name, a state word and 12px row padding. A tick
+  means done. On wide screens the waiting check and its real file stand
+  48px beside the 316px list.
+- **Gone page.** A 48px title (36px on phones) says what happened. One line
+  gives the actor, date and reason. One button at least 260px by 48px leads
+  on, with “See details” beneath. The page uses words alone on its surface.
+- **Steps.** Use 34px numbers. The active step uses 28px text and holds the
+  button. Completed steps stay quiet. A choice in a title is a picker as
+  tall as the title, using the weight of the surrounding words.
+- **Manual.** The developer pages sit under “For developers” with short
+  page names grouped in words. A how-to may show a cut-out with one ring
+  around the control.
 - **NotMeAction.** Reopening a request from an Inbox update or its decision
   history gives Undo for 10 seconds. Show the remaining seconds in reduced
   motion. When taking back a decision also reverts a goal deadline and removes
@@ -1957,7 +1977,7 @@ here.
   count. On a phone, the owner row opens a sheet with a 16px filter and
   touch-sized options.
 - **Sheets.** On small touch screens, selects, comboboxes and dialogs rise
-  from the bottom edge with a handle, 18px top corners, 20px edge, over
+  from the bottom edge with a handle, 20px top corners, 20px edge, over
   `scrim`. Use "Done" when changes apply at once and "Cancel" for questions;
   no ×. Actions stack full width, main on top (48px).
 - **Popover.** An anchored popover is 320px wide with 12px corners and grows
@@ -1968,7 +1988,7 @@ here.
 - **InfoTip.** Keep the info button with the last word of its label. Its
   popover opens on keyboard focus, after 300ms of hover, or on press. On a
   small touch screen it uses a titled bottom sheet.
-- **PhoneSheet.** Raised bottom drawer with 18px top corners, a handle, 20px
+- **PhoneSheet.** Raised bottom drawer with 20px top corners, a handle, 20px
   edge, "Done" when immediate or "Cancel" for questions, and no ×. Pulls down
   to dismiss without selecting an action.
 - **PinButton.** An object's header pins with an icon button: a muted
@@ -2016,22 +2036,18 @@ here.
   On the phone's connected tools view, its button spans the text column.
   When every tool for an agent is held, put a neutral, stacked banner before
   the agent heading and state the consequence once for the whole agent.
-- **Page states.** Empty, not found, no access, removed and failed pages
-  stand centered with seal, title, one sentence and one button — 112px seal
-  inside the app frame, 184px outside (including expired or invalid links).
-  "Not found" and "no access" share one message ("We can't open this page") so
-  nobody learns whether the object exists. "Removed" and "Opens only in your
-  agent" show only to people who may read the space. "This is for another
-  account" shows only for a browser-known wrong-account return.
-- **Empty lists and list errors.** Center the 112px seal, title, one sentence
-  and one button on both desktop and phone; omit the page title when nothing is
-  in it. Never place a seal beside data. When search or filters hide rows, keep
-  the search/filter visible with a Clear button.
-- **Offline.** Keep any loaded data and show a warning notice under the
-  title, with Load again at the end of the line. On a phone the button
-  sits below the line. If nothing has loaded, center the full offline
-  moment with its worried seal and primary Load again button. Actions in
-  centered page states and offline notices span the content width on a phone.
+- **Page states.** Truly empty pages may center a seal, a title, one
+  sentence and one button. “Not found” and “no access” share “We can't open
+  this page” so nobody learns whether the object exists. “Removed” and
+  “Opens only in your agent” show only to people who may read the space.
+  “This is for another account” shows only for a browser-known wrong-account
+  return. Unavailable and failed pages use text and an action on the page.
+- **Empty lists.** Center the 112px seal, title, one sentence and one button.
+  When search or filters hide rows, keep the filters visible with a Clear
+  button.
+- **Offline.** Keep loaded data and show the warning and Load again. If
+  nothing has loaded, center the title, a sentence and Load again. Phone
+  actions span the content width.
 - **Sample rows.** Tasks and Spend use labeled, noninteractive dashed
   geometry. Task samples move the title and agent line below the state and
   age at narrow container widths. Tasks offer Connect your AI when there is
@@ -2086,8 +2102,10 @@ here.
   required text was on the page, then "Looks good" beside "Ask for changes".
 - **Difference view.** Inline redline with every changed paragraph shown whole:
   old words struck through, new words bold and underlined; no legend. Changed
-  summaries may render inline as the first line in the band. Pictures use a
-  slider between the two versions.
+  summaries may render inline as the first line in the band. File comparisons
+  place a 280px Versions column at the start from 880px of viewer width,
+  with "Compare with" opening the version selectors. Pictures of the same dimensions use an accessible
+  before/after slider. Pictures of different dimensions stand side by side.
 - **Knowledge versions.** Opens one step deeper in the Knowledge sheet: the
   folder becomes a spine strip beside the 276px `Versions` column (320px from
   1600px) with dates, `Now`, and faces or agent marks. The folder-colored head
@@ -2162,9 +2180,7 @@ here.
   "This page isn’t on the web yet". A Settings page under another title says
   "This page isn’t on the web yet." below it. A quiet second action links to
   "Open <Space>" or "Open Inbox" when it doesn't point back to the same notice.
-  Outside the app frame, use the 412px frame with no card; show the 184px seal
-  centered only when the notice has no object data (never beside a record's
-  title or facts). The start page has no page to go back to, so it opens the
+  Outside the app, use the 412px frame with the title, line and action. The start page has no page to go back to, so it opens the
   namespace by name, or offers Sign in when there is none.
 
 ```yaml
@@ -2291,6 +2307,8 @@ components:
   markdown-view-fade: {height: 56px}
   markdown-view-rule: {typography: "400 0.8125rem/1.125rem var(--font-instrument-sans)"}
   diff-view: {width: 880px}
+  image-compare: {height: "min(72vh, 840px)"}
+  file-compare-versions: {width: 280px}
   diff-view-fold: {height: 30px, typography: "500 0.8125rem/1 var(--font-instrument-sans)"}
   diff-view-note: {typography: "400 0.8125rem/1.125rem var(--font-instrument-sans)"}
   diff-view-note-icon: {size: 15px}
@@ -2423,12 +2441,8 @@ components:
   asked-by-you-story-phone-narrow: {width: 278px}
   asked-by-you-story-case: {width: 860px}
   asked-by-you-compact-state: {height: 230px}
-  knowledge-health-column: {width: 260px}
-  knowledge-health-pending: {height: 249px}
-  knowledge-health-story-medium: {width: 770px}
   knowledge-health-story-phone: {width: 346px}
   knowledge-health-story-phone-narrow: {width: 278px}
-  knowledge-health-story-case: {width: 860px}
   latest-results-shelf: {width: 164px, padding: 18px}
   latest-results-card: {rounded: "{spacing.xs}", size: 5px}
   latest-results-preview: {height: 104px}
@@ -2626,6 +2640,7 @@ components:
   sample-rows-state: {width: 132px}
   sample-rows-chip: {width: 84px}
   sample-rows-title: {height: 10px}
+  phone-title-narrow: {typography: "600 1rem/1.25 var(--font-fraunces)"}
   sample-rows-agent: {width: 18px, rounded: 5px}
   sample-rows-meta: {width: 90px}
   sample-rows-file: {width: 60px, height: 76px}
@@ -2736,7 +2751,8 @@ components:
   seal-moment: {height: 180px}
   spot: {size: 48px}
   spot-lg: {size: 80px}
-  button: {typography: "{typography.label-button}", rounded: "{rounded.md}", height: "{spacing.control-md}", padding: "{spacing.sm}"}
+  button: {typography: "{typography.label-button}", rounded: 8px, height: 36px, padding: "{spacing.sm}"}
+  button-answer: {height: "{spacing.2xl}", rounded: "{rounded.lg}", typography: "{typography.label-button-touch}"}
   button-sm: {height: "{spacing.control-sm}", typography: "{typography.label-sm}", padding: 10px}
   button-lg: {height: "{spacing.control-lg}", typography: "{typography.label-md}", padding: "{spacing.md}"}
   button-touch: {height: "{spacing.target-touch}", typography: "{typography.label-button-touch}"}
@@ -3301,7 +3317,7 @@ components:
   sheet-read: {width: 560px}
   drawer: {width: 360px}
   sheet-handle: {backgroundColor: "{colors.outline-strong}", rounded: "{rounded.full}", width: "{spacing.control-md}", height: "{spacing.2xs}"}
-  phone-sheet: {rounded: 18px, padding: 18px}
+  phone-sheet: {rounded: 20px, padding: 18px}
   phone-sheet-grip: {width: "{spacing.row-table}", height: 5px}
   phone-sheet-object-title: {typography: "600 1.0625rem/1.3 var(--font-instrument-sans)"}
   phone-sheet-question-title: {typography: "600 1.1875rem/1.3 var(--font-instrument-sans)"}
@@ -3517,6 +3533,7 @@ components:
   page-column-task-wide: {width: 1108px}
   page-column-wide: {width: 1280px}
   page-column-library: {width: 1640px}
+  link-place: {textColor: "{colors.on-surface}"}
   page-column-link: {width: 53rem}
   page-column-editor: {width: 48rem}
   task-phone-header: {height: 56px}
@@ -3548,7 +3565,17 @@ components:
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
-  confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
+  confirm-dialog-question: {size: "{spacing.2xl}", typography: "600 2rem/1.1 var(--font-fraunces)"}
+  confirm-dialog-sheet-question: {typography: "600 1.6875rem/1.12 var(--font-fraunces)"}
+  confirm-dialog-loss-number: {typography: "600 2.125rem/1.05 var(--font-fraunces)"}
+  confirm-dialog-loss-text: {typography: "400 1.0625rem/1.35 var(--font-instrument-sans)"}
+  confirm-dialog-loss-before: {padding: 11px}
+  confirm-dialog-loss-after: {padding: "{spacing.sm}"}
+  confirm-dialog-takeover: {height: 58px}
+  confirm-dialog-scale: {size: 0.97}
+  change-summary: {width: 42%}
+  change-summary-group-heading: {typography: "600 0.9375rem/1.35 var(--font-instrument-sans)"}
+  change-summary-picker: {width: 14rem}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}
   confirm-dialog-summary-sheet: {size: 1rem}
   confirm-dialog-fact: {typography: "400 0.9375rem/1.45 var(--font-instrument-sans)", padding: 10px}
@@ -3570,8 +3597,8 @@ components:
   side-panel-slide: {size: 260ms}
   side-panel-fade: {size: 120ms}
   confirm-dialog-duration: {size: 200ms}
-  confirm-dialog-sheet: {rounded: 18px, padding: 20px}
-  confirm-dialog-sheet-action: {height: 48px}
+  confirm-dialog-sheet: {rounded: 20px, padding: 20px}
+  confirm-dialog-sheet-action: {height: "{spacing.2xl}"}
   confirm-dialog-sheet-input: {size: 1rem}
   confirm-dialog-handle: {width: 36px, height: 5px}
   not-me-action-mark: {size: 34px}
@@ -3657,15 +3684,15 @@ layout, so they read as the same product.
   the Typography fallbacks.
 - No line repeats another. The title says what happened; the body adds only
   what is new, and no sentence says what the button says.
-- An email has at most one action: a `button-primary` that is
-  `control-lg` tall, built from a table cell so it renders without images or
-  stylesheet support. Its label says where it goes. Links in the body are
-  underlined, in `primary`.
-- Email has no icons. A status shows as a word on its `-subtle` fill.
-- A digest request or goal row starts with at most one chip and the
-  underlined target title link (no key in the link). Blocking is the only
-  request chip, and health is the only goal chip. The link ends at the
-  title. The line below gives the author and quote in `body-lg` and
+- Near the top, show who asks, one large line and one 52px primary button.
+  Its label says where it goes. Build it with a table cell so it renders
+  without images or stylesheet support. Any list follows the button.
+  Body links use ink with a thin underline. A relay with several recorded
+  answers gives each answer its own “Not me” link.
+- Email has no icons or file pictures. A face or agent mark may identify
+  who asks or acts. The content stays readable with images off.
+- A digest request or goal row starts with the underlined title link.
+  The line below gives the author and quote in `body-lg` and
   `on-surface`. Put the wait beside the title and any spend, time and counts
   after the quote in muted `body-sm`. Use words for spend and time. Separate
   rows with `md` spacing and sections with `lg` spacing and a rule, each

@@ -555,8 +555,63 @@ export function listGoalFixtures(
   currentReader = reader,
   currentReaderId?: string,
 ): GoalListGoal[] {
-  return listFixtures(state === "worst-case", state, spaceId).map((goal) =>
-    projectGoalFixture(goal, canWrite, spaceId, currentReader, currentReaderId),
+  const owners =
+    state === "many-owners"
+      ? [
+          "Rosa",
+          "Riley",
+          "Sana",
+          "Tobi",
+          "Vivian",
+          "Yara",
+          "Zee",
+          "Amara",
+          "Inés",
+          "Noor",
+          "Mateo",
+          "Nina",
+          "Wes",
+          "Omar",
+          "Val",
+        ].flatMap((first) =>
+          [
+            "García",
+            "Park",
+            "Lin",
+            "Ferrer",
+            "Morgan",
+            "Patel",
+            "Hughes",
+            "Nguyen",
+            "Kwan",
+            "Ahmed",
+            "Hale",
+            "Singh",
+            "Ng",
+            "Moreau",
+            "Costa",
+            "Reed",
+            "Tan",
+            "Okafor",
+            "Lee",
+            "Khan",
+          ].map((last) => `${first} ${last}`),
+        )
+      : undefined;
+  return listFixtures(
+    state === "worst-case" || Boolean(owners),
+    state,
+    spaceId,
+  ).map((goal, index) =>
+    projectGoalFixture(
+      owners?.[index] && goal.ownerId.startsWith("worst-owner-")
+        ? { ...goal, owner: owners[index] }
+        : goal,
+      canWrite,
+      spaceId,
+      currentReader,
+      currentReaderId,
+    ),
   );
 }
 

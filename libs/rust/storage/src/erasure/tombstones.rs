@@ -371,6 +371,7 @@ pub(super) async fn record_tombstone<C: ConnectionTrait>(
         id: Set(stamp.id),
         entry_id: Set(entry_id),
         tenant_id: Set(erasure.tenant_id),
+        covers_record_id: Set(erasure.covers_record),
         scope_kind: Set(erasure.scope.kind.as_str().to_owned()),
         scope_id: Set(erasure.scope.id),
         cause: Set(erasure.cause.as_str().to_owned()),
@@ -488,6 +489,7 @@ pub struct StoredTombstone {
     pub id: Uuid,
     pub created_at: DateTimeWithTimeZone,
     pub tenant_id: Option<Uuid>,
+    pub covers_record_id: Option<Uuid>,
     pub scope: Scope,
     pub cause: ErasureCause,
     pub class: PurgeClass,
@@ -564,6 +566,7 @@ impl TryFrom<tombstones::Model> for StoredTombstone {
             id: row.id,
             created_at: row.created_at,
             tenant_id: row.tenant_id,
+            covers_record_id: row.covers_record_id,
             scope: Scope {
                 kind: scope_kind(&row.scope_kind)?,
                 id: row.scope_id,
@@ -586,21 +589,57 @@ pub async fn advance_tombstone_cutoff(
             };
             let cutoff: DateTimeWithTimeZone =
                 DateTimeUtc::from(SystemTime::from(now) - lag).into();
-            mark::Entity::update_many()
-                .filter(mark::Column::Id.eq(true))
-                .filter(
-                    mark::Column::TombstoneCutoff
-                        .is_null()
-                        .or(mark::Column::TombstoneCutoff.lt(cutoff)),
-                )
-                .col_expr(mark::Column::TombstoneCutoff, Expr::val(cutoff))
-                .exec(tx)
-                .await
-                .map_err(database_error)?;
+            raise_tombstone_cutoff(tx, cutoff).await?;
             Ok(Some(cutoff))
         })
         .await
         .map_err(StorageError::from)
+}
+
+/// Samples a commit-safe fence for later tombstones in the caller's write.
+/// Returns `None` immediately when the Postgres order lock is busy; use a durable cursor instead.
+pub async fn fence_tombstones(
+    tx: &impl ConnectionTrait,
+) -> Result<Option<DateTimeWithTimeZone>, StorageError> {
+    let now = if tx.get_database_backend() == DbBackend::Postgres {
+        let Some(now) = try_erasure_clock(tx).await? else {
+            return Ok(None);
+        };
+        now
+    } else {
+        let row = tx
+            .query_one(
+                Query::select().expr(
+                    Func::cust(Alias::new("strftime"))
+                        .arg("%Y-%m-%dT%H:%M:%f+00:00")
+                        .arg("now"),
+                ),
+            )
+            .await
+            .map_err(database_error)?
+            .ok_or(StorageError::Corrupt)?;
+        row.try_get_by_index(0).map_err(database_error)?
+    };
+    raise_tombstone_cutoff(tx, now).await?;
+    Ok(Some(now))
+}
+
+async fn raise_tombstone_cutoff(
+    tx: &impl ConnectionTrait,
+    cutoff: DateTimeWithTimeZone,
+) -> Result<(), StorageError> {
+    mark::Entity::update_many()
+        .filter(mark::Column::Id.eq(true))
+        .filter(
+            mark::Column::TombstoneCutoff
+                .is_null()
+                .or(mark::Column::TombstoneCutoff.lt(cutoff)),
+        )
+        .col_expr(mark::Column::TombstoneCutoff, Expr::val(cutoff))
+        .exec(tx)
+        .await
+        .map_err(database_error)?;
+    Ok(())
 }
 
 async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone, StorageError> {
@@ -613,7 +652,7 @@ async fn erasure_time(tx: &impl ConnectionTrait) -> Result<DateTimeWithTimeZone,
         .map_err(database_error)?;
     }
     // A fresh snapshot after the shared lock sees every issued cutoff.
-    let clock = if postgres {
+    let clock: Expr = if postgres {
         Func::cust(Alias::new("clock_timestamp")).into()
     } else {
         Expr::current_timestamp()
@@ -736,6 +775,7 @@ pub async fn next_tombstone_before(
 pub struct TombstoneCols {
     pub id: Expr,
     pub tenant_id: Expr,
+    pub covers_record_id: Expr,
     pub scope_kind: Expr,
     pub scope_id: Expr,
     pub created_at: Expr,
@@ -746,6 +786,7 @@ fn tombstone_cols() -> TombstoneCols {
     TombstoneCols {
         id: Expr::col((Entity, T::Id)),
         tenant_id: Expr::col((Entity, T::TenantId)),
+        covers_record_id: Expr::col((Entity, T::CoversRecordId)),
         scope_kind: Expr::col((Entity, T::ScopeKind)),
         scope_id: Expr::col((Entity, T::ScopeId)),
         created_at: Expr::col((Entity, T::CreatedAt)),

@@ -550,7 +550,7 @@
   border-block-end: var(--space-border) solid var(--color-outline-subtle);
 }
 
-.resolvedHeadRow > h3 {
+.resolvedHeadRow > h2 {
   flex: 1;
   min-width: 0;
   margin: 0;

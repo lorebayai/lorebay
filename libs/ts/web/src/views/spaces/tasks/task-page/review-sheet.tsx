@@ -25,7 +25,7 @@ import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
 import { Icon } from "@lorebay/ui/icon";
 import { Input } from "@lorebay/ui/input";
 import { Notice } from "@lorebay/ui/notice";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { PhoneSheet, PhoneSheetContent } from "@lorebay/ui/phone-sheet";
 import { Popover, PopoverContent, PopoverTitle } from "@lorebay/ui/popover";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
@@ -104,7 +104,6 @@ export interface ReviewSheetBodyProps {
   checksOpen?: boolean;
   checkDrafts?: readonly {
     key: string;
-    itemId: string;
     itemTitle: string;
     words: string;
   }[];
@@ -116,6 +115,7 @@ export interface ReviewSheetBodyProps {
   pending?: boolean;
   readOnly?: boolean;
   error?: string;
+  decisionStatus?: WriteOutcome;
   phone?: boolean;
   /** Opened straight from "Ask for changes": show only the reason field and a quiet Decline link. */
   focusedChanges?: boolean;
@@ -177,6 +177,7 @@ export function ReviewSheetBody({
   pending = false,
   readOnly = false,
   error,
+  decisionStatus,
   phone = false,
   focusedChanges = false,
   onSubmit,
@@ -426,7 +427,7 @@ export function ReviewSheetBody({
               form={formId}
               variant={picked === "declined" ? "danger" : "primary"}
               size={phone ? "touch" : "lg"}
-              loading={pending}
+              loading={pending && !decisionStatus}
               disabled={!canSubmit}
               aria-describedby={blockedReason ? blockedId : undefined}
               className={css.submit}
@@ -550,7 +551,7 @@ export function ReviewSheetBody({
                     form={formId}
                     variant="primary"
                     size="touch"
-                    loading={pending}
+                    loading={pending && !decisionStatus}
                     disabled={!canSubmit}
                     aria-describedby={blockedReason ? blockedId : undefined}
                   >
@@ -774,9 +775,14 @@ export function ReviewSheetBody({
               />
             </RadioGroup>
           )}
-          {error && (
+          {(decisionStatus || error) && (
             <div className={css.error}>
-              <OutcomeLine outcome={{ kind: "refused", message: error }} />
+              <OutcomeLine
+                outcome={
+                  decisionStatus ??
+                  (error ? { kind: "refused", message: error } : undefined)
+                }
+              />
             </div>
           )}
         </form>
@@ -1053,6 +1059,7 @@ export function ReviewSheet({ view }: { view: TaskView }) {
       pending={view.pendingVerdict}
       readOnly={view.reviewReadOnly}
       error={view.decisionError}
+      decisionStatus={view.verdictStatus}
       phone={view.phone}
       focusedChanges={view.verdictDialog === "changes"}
       onSubmit={view.decide}

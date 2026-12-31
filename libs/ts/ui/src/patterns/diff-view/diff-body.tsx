@@ -46,7 +46,7 @@ type RedlineRun = { text: string; kind?: "addition" | "removal" };
 type BodyProps = {
   rows: readonly DiffRow[];
   entries?: Entries;
-  context: "folded" | "full";
+  context: "folded" | "full" | "changedOnly";
   onReveal: (message: string) => void;
   headingLevel: 1 | 2 | 3 | 4;
 };
@@ -522,6 +522,7 @@ export function InlineDiff({
     rows.flatMap((row, index) => {
       if (row.kind === "changed") return [row.after];
       if (row.kind !== "unchanged") return [row.block];
+      if (context === "changedOnly") return [];
       const fold = foldRange(row, index, rows.length, context);
       return fold
         ? [...row.blocks.slice(0, fold.leading), ...row.blocks.slice(fold.end)]
@@ -546,6 +547,7 @@ export function InlineDiff({
           );
         }
 
+        if (context === "changedOnly") return null;
         const fold = foldRange(row, index, rows.length, context);
         return (
           <Fragment key={index}>

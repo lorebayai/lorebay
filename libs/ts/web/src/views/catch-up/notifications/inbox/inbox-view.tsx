@@ -254,6 +254,7 @@ type Written = {
   text: string;
   proposalId?: string;
   selectedId: string | null;
+  spaceId?: string;
   /** While its send or retry is open, it may still be recorded. */
   sent?: boolean;
 };
@@ -552,6 +553,10 @@ function InboxContent(projection: InboxViewProps) {
     selection?: FoldSelection;
   }>(undefined);
   const previousNavigation = useRef<readonly InboxSelection[]>([]);
+  const openOrder = useRef<{
+    id: string;
+    order: readonly InboxSelection[];
+  }>(undefined);
   const pagedRows = useRef<ReadonlySet<string>>(undefined);
   const base = useContext(FrameWebBase);
   const active = useRef(false);
@@ -624,15 +629,13 @@ function InboxContent(projection: InboxViewProps) {
     (id) => written[id]?.text && sentHere(id) && !heldPicks[id],
   );
   if (spent.length) dropWritten(...spent);
-  // Another change's send or retry says nothing of this one's words.
   const sendOpen = (requestId: string, proposalId: string) =>
     busy.has(viewStateKey(requestId, proposalId)) ||
-    Boolean(
-      projection.writeRetries?.some(
-        ({ id, declines }) => id === requestId && declines === proposalId,
-      ),
-    );
-  const declineReasons = (requestId: string): DeclineReasons => ({
+    projection.lostReplies?.has(requestId);
+  const declineReasons = ({
+    id: requestId,
+    target: { spaceId },
+  }: Request): DeclineReasons => ({
     entries: Object.entries(written).flatMap(
       ([key, { proposalId, selectedId, text, sent, ...entry }]) =>
         proposalId && entry.requestId === requestId
@@ -641,7 +644,7 @@ function InboxContent(projection: InboxViewProps) {
                 proposalId,
                 title: writtenTitles[key] ?? "",
                 value: { selectedId, text },
-                pending: sent && sendOpen(requestId, proposalId),
+                pending: sent && Boolean(sendOpen(requestId, proposalId)),
               },
             ]
           : [],
@@ -657,7 +660,7 @@ function InboxContent(projection: InboxViewProps) {
         projection.onSelect(projection.selected);
       setWritten((prior) => ({
         ...prior,
-        [key]: { ...value, requestId, proposalId },
+        [key]: { ...value, requestId, proposalId, spaceId },
       }));
       setWrittenTitles((prior) => ({ ...prior, [key]: title }));
     },
@@ -1055,6 +1058,20 @@ function InboxContent(projection: InboxViewProps) {
   });
 
   useLayoutEffect(() => {
+    if (
+      tab === "waiting" &&
+      currentId !== undefined &&
+      rowNavigation.some(
+        (row) => row.id === currentId && row.section === "queue",
+      )
+    ) {
+      openOrder.current = { id: currentId, order: rowNavigation };
+    } else if (tab !== "waiting" || openOrder.current?.id !== currentId) {
+      openOrder.current = undefined;
+    }
+  });
+
+  useLayoutEffect(() => {
     if (!vanished) return;
     const index = previousNavigation.current.findIndex(
       (row) => row.id === vanished,
@@ -1165,7 +1182,6 @@ function InboxContent(projection: InboxViewProps) {
     const sent = reason
       ? {
           ...details,
-          // Words changed since a send that got no answer were never sent.
           onRecorded: () => {
             setWritten((prior) =>
               prior[reason]?.text.trim() === words?.text.trim() &&
@@ -1197,11 +1213,12 @@ function InboxContent(projection: InboxViewProps) {
           setSentDrafts((prior) => new Set(prior).add(subject.id));
         }
         if (
-          !isCurrent(committedReady.current) ||
-          !inboxRequests(committedReady.current).some(
-            (item) => requestKey(item) === key,
-          ) ||
-          !matchesDecision(committedReady.current, subject.id, result)
+          result !== true &&
+          (!isCurrent(committedReady.current) ||
+            !inboxRequests(committedReady.current).some(
+              (item) => requestKey(item) === key,
+            ) ||
+            !matchesDecision(committedReady.current, subject.id, result))
         ) {
           setLocalDecisions((previous) => ({
             ...previous,
@@ -1251,18 +1268,20 @@ function InboxContent(projection: InboxViewProps) {
     return () => {
       const subject = requestSubject(namespaceId, request, binding);
       const action = { ...binding };
+      if (view.lostReplies?.has(request.id)) return;
       const send = view.onUndo;
       accept({
         key: `undo:${id}`,
         row: id,
         run: async () => {
-          await send(subject, action);
+          if ((await send(subject, action)) === false) return false;
           if (active.current)
             setLocalDecisions((previous) =>
               Object.fromEntries(
                 Object.entries(previous).filter(([receipt]) => receipt !== key),
               ),
             );
+          return true;
         },
       });
       setCues((prior) => new Set([...prior].filter((item) => item !== id)));
@@ -1275,7 +1294,7 @@ function InboxContent(projection: InboxViewProps) {
       ? item.receipt?.undoTakeBack
       : item.receipt?.takeBack;
     const callback = undoing ? view.onUndoTakeBack : view.onTakeBack;
-    if (!binding || !callback) return;
+    if (!binding || !callback || view.lostReplies?.has(item.id)) return;
     const subject = { namespaceId, id: item.id, spaceId: item.space };
     const action = { ...binding };
     return () => {
@@ -1372,18 +1391,29 @@ function InboxContent(projection: InboxViewProps) {
     const index = rowNavigation.findIndex(({ id }) => id === currentId);
     let target;
     if (index < 0 && currentId) {
-      const fullOrder = tab === "all" ? activities : waitingOrder;
+      const remembered =
+        tab === "waiting" && openOrder.current?.id === currentId
+          ? openOrder.current.order
+          : undefined;
+      const fullOrder =
+        remembered ?? (tab === "all" ? activities : waitingOrder);
       const position = fullOrder.findIndex(({ id }) => id === currentId);
       if (position >= 0) {
-        const around =
-          key === "j"
-            ? fullOrder.slice(position + 1)
-            : fullOrder.slice(0, position);
-        const ids = new Set(around.map(({ id }) => id));
-        target =
-          key === "j"
+        const neighbor = (direction: "j" | "k") => {
+          const around =
+            direction === "j"
+              ? fullOrder.slice(position + 1)
+              : fullOrder.slice(0, position);
+          const ids = new Set(around.map(({ id }) => id));
+          return direction === "j"
             ? rowNavigation.find(({ id }) => ids.has(id))
             : rowNavigation.findLast(({ id }) => ids.has(id));
+        };
+        target =
+          neighbor(key) ??
+          (remembered
+            ? (neighbor(key === "j" ? "k" : "j") ?? rowNavigation[0])
+            : undefined);
         if (!target) return true;
       }
     }
@@ -1560,14 +1590,19 @@ function InboxContent(projection: InboxViewProps) {
               section: tab === "all" ? "all" : "queue",
             },
           );
-        setWritten((prior) => ({
-          ...prior,
-          [id]: { requestId: id, selectedId: null, text },
-        }));
         const source =
           current?.id === id
             ? current
             : current?.fold?.find((child) => child.id === id);
+        setWritten((prior) => ({
+          ...prior,
+          [id]: {
+            requestId: id,
+            selectedId: null,
+            text,
+            spaceId: source?.target.spaceId,
+          },
+        }));
         if (text.trim() && source) {
           const label = requestWords(t, source);
           if (label)
@@ -1702,6 +1737,12 @@ function InboxContent(projection: InboxViewProps) {
       : undefined;
   const closedPane =
     view.closed && view.closed.id === currentId ? view.closed : undefined;
+  // A card that left the list stays beside it; a phone's may sit behind a shut sheet.
+  const keptBeside =
+    !phone &&
+    view.selected?.section === "queue" &&
+    !selectedRow &&
+    currentId !== undefined;
   const pane = currentId && (
     <InboxPane
       phone={phone}
@@ -1757,11 +1798,10 @@ function InboxContent(projection: InboxViewProps) {
       allRows.flatMap(({ request }) => (request ? [request] : [])),
     ),
   ]);
-  const authorizedIds = new Set(inboxRequests(view).map(({ id }) => id));
   // An activity's record shows no words, so only the request's own record takes them off this list.
   const paneRequestId = paneRecordId && paneRequest?.id;
   const leftList = Object.entries(written).flatMap(
-    ([key, { requestId, proposalId, sent, text }]) =>
+    ([key, { requestId, proposalId, spaceId, sent, text }]) =>
       text.trim() &&
       !openIds.has(requestId) &&
       paneRequestId !== requestId &&
@@ -1774,9 +1814,13 @@ function InboxContent(projection: InboxViewProps) {
               id: key,
               text,
               title:
-                authorizedIds.has(requestId) && view.closed?.id !== requestId
-                  ? writtenTitles[key]
-                  : undefined,
+                loading ||
+                listError ||
+                (view.closed?.id === requestId &&
+                  view.closed.reason === "no-access") ||
+                (spaceId && view.canReadSpace?.({ id: spaceId }) === false)
+                  ? undefined
+                  : writtenTitles[key],
             },
           ]
         : [],
@@ -2177,10 +2221,11 @@ function InboxContent(projection: InboxViewProps) {
                             ) : view.count ? null : view.emptyCard &&
                               !(view.emptyCardIsOffer && also.length) &&
                               !(
-                                pickedAlso && view.emptyCardSaysNothingWaiting
+                                (pickedAlso || keptBeside) &&
+                                view.emptyCardSaysNothingWaiting
                               ) ? (
                               view.emptyCard
-                            ) : showEmptyState ? (
+                            ) : showEmptyState && !keptBeside ? (
                               <div className={css.emptyCenter}>
                                 {emptyBlock}
                               </div>

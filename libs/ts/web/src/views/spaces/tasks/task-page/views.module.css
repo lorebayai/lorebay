@@ -694,6 +694,21 @@
   overflow-wrap: anywhere;
 }
 
+/* Full-size type scrolls the reason away at large text. */
+@container phone-task (inline-size < 17rem) {
+  .phoneStatusHeading {
+    font: var(--phone-title-narrow-typography);
+    font-variation-settings: var(--type-task-phone-status-variation);
+    letter-spacing: normal;
+  }
+
+  .phoneQuestionHeading {
+    font: var(--phone-title-narrow-typography);
+    font-variation-settings: var(--type-task-phone-question-variation);
+    letter-spacing: normal;
+  }
+}
+
 .phoneMuted {
   margin: 0;
   color: var(--color-on-surface-muted);

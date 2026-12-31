@@ -19,13 +19,13 @@ use crate::entity::space_person;
 use crate::members::{depart_memberships, may_add_people_to};
 use crate::operation::object_refs;
 use crate::repository::{
-    KnowledgeProposalRepository, PeopleAfter, PeopleQuery, PersonListRow, PersonRepository,
-    SpaceRepository,
+    KnowledgeProposalRepository, MemberRepository, PeopleAfter, PeopleQuery, PersonListRow,
+    PersonRepository, SpaceRepository,
 };
 use crate::{
-    AgentDeparture, CallTarget, Caller, CallerError, FactName, LibraryState, OperationHandle,
-    OrgRole, PersonAddOffer, PersonAddVia, TenantKind, Write, WriteOperation, WriteSubject,
-    fold_letters, messages,
+    AgentDeparture, CallTarget, Caller, CallerError, FactName, LibraryState,
+    MEMBER_FORMER_OWNER_RETURNED, OperationHandle, OrgRole, PersonAddOffer, PersonAddVia,
+    TenantKind, Write, WriteOperation, WriteSubject, fold_letters, messages,
 };
 
 use super::pagination::{PageOptions, PageSizeError, cursor_binding, decode_keyset, encode_keyset};
@@ -1072,7 +1072,7 @@ async fn add_person_in_tenant(
             },
         );
     }
-    record_person_add(write, &model, setup_link);
+    record_person_add(write, &model, setup_link, false);
     Ok(model.into())
 }
 
@@ -1095,8 +1095,51 @@ async fn add_existing_person(
         .connection(write.transaction())
         .build();
     let model = restore_person(&repository, existing, input.username).await?;
-    record_person_add(write, &model, setup_link);
+    record_person_add(write, &model, setup_link, true);
+    let tenant = model.tenant_id.to_string();
+    let spaces = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .take_former_private_owner_spaces(model.tenant_id, model.id)
+        .await?;
+    if setup_link.is_some() {
+        write.set_former_owner_returns(tenant, model.id, spaces);
+    } else {
+        emit_former_owner_returns(write, &tenant, model.id, &spaces).await?;
+    }
     Ok(model.into())
+}
+
+pub(crate) async fn emit_former_owner_returns(
+    write: &mut Write<'_>,
+    tenant: &str,
+    person_id: Uuid,
+    spaces: &[Uuid],
+) -> Result<bool, DbErr> {
+    let Ok(tenant_id) = require_stored_id(tenant) else {
+        return Ok(false);
+    };
+    let by_space = MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .active_owner_ids(tenant_id, spaces, person_id)
+        .await?;
+    let emitted = !by_space.is_empty();
+    for (space_id, owners) in by_space {
+        write
+            .mark_space_open(space_id)
+            .map_err(|error| DbErr::Custom(error.to_string()))?;
+        write.record_kind_metadata(
+            WriteOperation::AddMember,
+            MEMBER_FORMER_OWNER_RETURNED,
+            tenant,
+            (
+                vec![object_refs("person", person_id, Some(space_id))],
+                [("recipients".to_owned(), serde_json::json!(owners))].into(),
+            ),
+        );
+    }
+    Ok(emitted)
 }
 
 async fn restore_person<C: ConnectionTrait>(
@@ -1379,14 +1422,23 @@ fn record_person_change(write: &mut Write<'_>, model: &space_person::Model, role
     );
 }
 
-fn record_person_add(write: &mut Write<'_>, model: &space_person::Model, setup_link: Option<Uuid>) {
+fn record_person_add(
+    write: &mut Write<'_>,
+    model: &space_person::Model,
+    setup_link: Option<Uuid>,
+    returning: bool,
+) {
+    let mut metadata: BTreeMap<String, serde_json::Value> = setup_link
+        .into_iter()
+        .map(|id| ("setup_link".to_owned(), serde_json::json!(id)))
+        .collect();
+    if returning {
+        metadata.insert("returning".to_owned(), serde_json::json!(true));
+    }
     write.record_metadata(
         WriteOperation::AddPerson,
         &model.tenant_id.to_string(),
         vec![object_refs("person", model.id, None)],
-        setup_link
-            .into_iter()
-            .map(|id| ("setup_link".to_owned(), serde_json::json!(id)))
-            .collect(),
+        metadata,
     );
 }

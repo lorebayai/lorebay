@@ -75,9 +75,7 @@ test("web/catch-up/inbox: Undo a held answer while offline", async ({
   const pane = tab.getByLabel("Selected record");
   const option = pane.getByRole("button", { name: /Refund the order/u });
   const undo = pane.getByRole("button", { name: "Undo", exact: true });
-  const waiting = pane.getByText(
-    "You’re offline. Your Undo hasn’t reached Lorebay yet.",
-  );
+  const waiting = pane.getByText("Your decision didn’t arrive. Choose again.");
 
   await test.step("a refused written answer can be sent after signing back in", async () => {
     const writtenQuestion = "When should Scout refund the damaged order?";
@@ -201,7 +199,13 @@ test("web/catch-up/inbox: Undo a held answer while offline", async ({
       tab.off("requestfailed", finished);
       await tab.context().setOffline(false);
     }
-    await expect(option).toBeEnabled({ timeout: 60_000 });
+    await expect(undo).toBeVisible();
+    expect(await onServer()).toMatchObject({
+      status: "pending",
+      hold: { state: "held" },
+    });
+    await undo.click();
+    await expect(option).toBeEnabled();
     await expect(waiting).toBeHidden();
     expect(await onServer()).toMatchObject({
       status: "pending",
@@ -217,14 +221,10 @@ test("web/catch-up/inbox: Undo a held answer while offline", async ({
     const left = Date.parse(hold.deadline) - Date.parse(hold.server_time);
     await tab.context().setOffline(true);
     await undo.click();
-    await expect(
-      pane.getByText(
-        "Your Undo didn’t reach Lorebay in time, so your answer stands.",
-      ),
-    ).toBeVisible({ timeout: left + 10_000 });
+    await expect(waiting).toBeVisible();
     await expect(pane.getByText("Refund the order").first()).toBeVisible();
     await expect(option).toBeHidden();
-    await expect(undo).toBeHidden();
+    await expect(undo).toBeHidden({ timeout: left + 10_000 });
     await tab.context().setOffline(false);
     await expect
       .poll(async () => (await onServer()).status, { timeout: left + 10_000 })

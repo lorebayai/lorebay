@@ -282,3 +282,35 @@
     padding: var(--space-sm);
   }
 }
+
+/* At large text one line cuts chapter names before they differ. */
+@container (inline-size < 18rem) {
+  .chapterRow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+
+  .chapterRow .headline {
+    grid-column: 2;
+  }
+
+  .chapterControl:not([aria-expanded="true"]) ~ .headline q {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+  }
+
+  .failedLabel {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .chapterRow > .chevron {
+    grid-row: 1;
+  }
+}

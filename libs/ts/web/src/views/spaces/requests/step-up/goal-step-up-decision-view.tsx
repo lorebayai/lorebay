@@ -4,6 +4,7 @@ import { useTranslations } from "#translator";
 import { Button } from "@lorebay/ui/button";
 import { FactList } from "@lorebay/ui/fact-list";
 import { Notice } from "@lorebay/ui/notice";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import {
   isTextRead,
   ReadFirstButton,
@@ -92,6 +93,7 @@ export function GoalStepUpDecisionView({
   refreshFailed,
   signInNotice,
   editsDiscarded,
+  decisionStatus,
   navigation,
   card,
   initialEditing,
@@ -114,6 +116,7 @@ export function GoalStepUpDecisionView({
   refreshFailed?: boolean;
   signInNotice?: RuleStepUpSignInNotice;
   editsDiscarded?: boolean;
+  decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   card: RuleStepUpCardState;
   initialEditing?: GoalStepUpInitialEditing;
@@ -143,6 +146,7 @@ export function GoalStepUpDecisionView({
       refreshFailed={refreshFailed}
       signInNotice={signInNotice}
       editsDiscarded={editsDiscarded}
+      decisionStatus={decisionStatus}
       navigation={navigation}
       card={card}
       initialEditing={initialEditing}
@@ -169,6 +173,7 @@ function GoalStepUpDecisionInner({
   refreshFailed,
   signInNotice,
   editsDiscarded,
+  decisionStatus,
   navigation,
   card,
   initialEditing,
@@ -191,6 +196,7 @@ function GoalStepUpDecisionInner({
   refreshFailed?: boolean;
   signInNotice?: RuleStepUpSignInNotice;
   editsDiscarded?: boolean;
+  decisionStatus?: WriteOutcome;
   navigation: RouteNavigation;
   card: RuleStepUpCardState;
   initialEditing?: GoalStepUpInitialEditing;
@@ -509,6 +515,13 @@ function GoalStepUpDecisionInner({
             <FactList variant="sheet" facts={detailRows} />
           )}
           <StepUpRefusal refusal={card.refusal} onReload={onReload} />
+          <OutcomeLine
+            outcome={
+              resolution && decisionStatus?.kind === "accepted"
+                ? undefined
+                : decisionStatus
+            }
+          />
           {!pending ? (
             resolution ? (
               <Receipt

@@ -71,7 +71,12 @@ notifications-relay-entry-decision = [qaa]
        *[false] { "" }
     }.
 
-notifications-request-passed-goal-owner = [qaa] It was waiting on { $from }, who no longer owns the goal.
+notifications-request-passed-goal-owner = [qaa] It was waiting on { $from }: the goal changed owners.
 notifications-always-operator-message = [qaa] Lorebay always sends messages from the server's operator.
 notifications-why-operator-message = [qaa] You're receiving this email because you have an account with a verified address on this server.
+notifications-org-deleted-operator = [qaa] { $org } was deleted by the server's operator
 
+
+notifications-account-content-erased = [qaa] The server's operator erased text that you wrote or that belonged to a space you own. Reason: { $reason }
+notifications-always-operator-erasure = [qaa] Lorebay always sends notices about text erased by the server's operator.
+notifications-why-operator-erasure = [qaa] You receive this because you wrote the text or own the space it belonged to.

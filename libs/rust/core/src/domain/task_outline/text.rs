@@ -26,9 +26,11 @@ use super::{
 };
 use crate::domain::outline_text::fit::{OutlineMeta, fit_single_chapter};
 use crate::domain::outline_text::marked::Marked;
+use crate::domain::suggestions::{OutlineSuggestion, SuggestionOwnerRef, outline_suggestions};
+use crate::repository::MemberSuggestionRepository;
 use crate::{
     CallTarget, Caller, Checkpoint, KnowledgeProposal, LibraryState, PersonRequestPerson,
-    PersonRequestStatus, TaskState, messages,
+    PersonRequestStatus, SUGGESTIONS_SURFACE, TaskState, messages,
 };
 
 mod fit;
@@ -144,6 +146,7 @@ struct LoadedOutline {
     extras: OutlineExtras,
     checkpoints: HashMap<Uuid, Checkpoint>,
     child_checkpoints: HashMap<Uuid, Vec<(String, i64)>>,
+    suggestions: Vec<OutlineSuggestion>,
     slugs: (String, String),
     /// The same names for every reader, before marking their own agent.
     agent_names: HashMap<Uuid, String>,
@@ -183,6 +186,7 @@ async fn load_outline(read: &OutlineRead<'_>) -> Result<LoadedOutline, TaskError
         &[read.task.space_id],
     )
     .await?;
+    let suggestions = load_outline_suggestions(read, !chapters.is_empty()).await?;
     Ok(LoadedOutline {
         agent_names,
         chapters,
@@ -191,8 +195,30 @@ async fn load_outline(read: &OutlineRead<'_>) -> Result<LoadedOutline, TaskError
         extras,
         checkpoints,
         child_checkpoints,
+        suggestions,
         slugs,
     })
+}
+
+async fn load_outline_suggestions(
+    read: &OutlineRead<'_>,
+    has_chapters: bool,
+) -> Result<Vec<OutlineSuggestion>, TaskError> {
+    if !has_chapters || !read.state.settings().released.contains(SUGGESTIONS_SURFACE) {
+        return Ok(Vec::new());
+    }
+    let rows = MemberSuggestionRepository::builder()
+        .connection(read.handle.transaction())
+        .build()
+        .for_task(read.task.tenant_id, read.task.space_id, read.task.id)
+        .await?;
+    outline_suggestions(
+        (read.state, read.handle.transaction()),
+        read.caller,
+        SuggestionOwnerRef::Task(read.task),
+        rows,
+    )
+    .await
 }
 
 async fn serve_outline_text(
@@ -328,7 +354,10 @@ async fn apply_rebuilt(
 ) -> Result<TaskState, TaskError> {
     // A chapter and part 1 show the task and its children as they stand; later parts list waiting records alone.
     let shows_task = query.chapter.is_some() || query.part == 1;
-    if shows_task && changes.task_changed {
+    if (shows_task && changes.task_changed)
+        || (changes.task_waiting_changed && !loaded.suggestions.is_empty())
+        || suggestion_anchor_changed(&loaded.suggestions, changes)
+    {
         return Err(reset_revision());
     }
     let task_state = changes
@@ -377,6 +406,28 @@ async fn apply_rebuilt(
         );
     }
     Ok(task_state)
+}
+
+fn suggestion_anchor_changed(suggestions: &[OutlineSuggestion], changes: &RebuiltChanges) -> bool {
+    suggestions.iter().any(|s| {
+        let Some(suggestion) = s.item.full() else {
+            return false;
+        };
+        suggestion
+            .on
+            .iter()
+            .any(|anchor| match anchor.kind.as_str() {
+                "file" => anchor.record.parse::<Uuid>().is_ok_and(|id| {
+                    changes.dropped_files.contains(&id)
+                        || changes
+                            .dropped_file_versions
+                            .iter()
+                            .any(|(fid, _)| *fid == id)
+                }),
+                "decision" | "verified_item" => changes.task_changed,
+                _ => false,
+            })
+    })
 }
 
 fn drop_new_records(

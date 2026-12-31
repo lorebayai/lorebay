@@ -335,8 +335,7 @@ export const knowledgeSuggestion = {
   title: "Knowledge health",
   icon: Flag,
   detail: `${String(
-    storyKnowledgeHealthInput.counts.changesWaiting +
-      storyKnowledgeHealthInput.counts.brokenLinks +
+    storyKnowledgeHealthInput.counts.brokenLinks +
       storyKnowledgeHealthInput.counts.reviewDatesPassed,
   )} flags in ${storyKnowledgeHealthInput.space.name}.`,
 };
@@ -488,11 +487,11 @@ export function useGalleryWidgets(context: BoardContext) {
       "knowledge-health": definition(
         "Knowledge health",
         Flag,
-        (_, frameProps) => (
+        (_, { headingLevel }) => (
           <KnowledgeHealth
             {...storyKnowledgeHealthInput}
-            {...frameProps}
-            seeAll={{ href: `${opsRoot}/knowledge?view=health` }}
+            headingLevel={headingLevel}
+            seeAll={{ href: `${opsRoot}/knowledge/health` }}
           />
         ),
       ),

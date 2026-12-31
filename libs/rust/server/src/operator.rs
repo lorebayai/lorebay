@@ -13,11 +13,13 @@ use lorebay_auth::{
     ExportedAddress, ExportedAgentSignIn, ExportedAppearance, ExportedCliSignIn, ExportedDevice,
     ExportedLinkedSignIn, ExportedOrg, ExportedSession, FinishCloseInput, FinishExportInput,
     FinishOrgInput, OperatorAct, OperatorActRecipientRow, OperatorActState, OperatorCommand,
-    OperatorRecipientState, OrgObjectorsHook, OrgOwnerHook, RecordExportInput, StartCloseInput,
-    StartOrgOwnerInput, cancel_operator_act, find_operator_act, finish_account_close,
-    finish_export, finish_org_owner, list_operator_acts, mark_close_mailed, mark_recipient_mailed,
-    operator_act_recipients, org_owner_done_recipients, read_account_export_in, record_export,
-    resolve_account_target, start_account_close, start_org_owner,
+    OperatorRecipient, OperatorRecipientState, OrgDeletionHook, OrgObjectorsHook, OrgOwnerHook,
+    RecordExportInput, StartCloseInput, StartOrgDeleteInput, StartOrgOwnerInput,
+    TenantDeletionPreview, cancel_operator_act, find_operator_act, finish_account_close,
+    finish_export, finish_org_delete, finish_org_owner, list_operator_acts, mark_close_mailed,
+    mark_recipient_mailed, operator_act_recipients, org_owner_done_recipients,
+    read_account_export_in, record_export, resolve_account_target, start_account_close,
+    start_org_delete, start_org_owner,
 };
 use lorebay_config::Group;
 use lorebay_core::{LibraryState, resolve_tenant};
@@ -38,7 +40,9 @@ use uuid::Uuid;
 use crate::messages;
 
 mod message;
+mod record;
 pub(crate) use message::*;
+pub(crate) use record::*;
 
 /// Callback returning a Host's own export records for one account.
 /// Runs inside the export's read snapshot: do database-only work, and never include secrets,
@@ -55,6 +59,7 @@ pub struct OperatorHooks {
     account_records: Option<AccountExportRecordsHook>,
     pub(crate) org_objectors: Option<OrgObjectorsHook>,
     org_owner: Option<OrgOwnerHook>,
+    org_deletion: Option<OrgDeletionHook>,
 }
 
 impl OperatorHooks {
@@ -78,6 +83,12 @@ impl OperatorHooks {
         self
     }
 
+    /// Runs the Host's own org deletion with no caller, expected to call `delete_org_tenant_checked_in_write`.
+    pub fn org_deletion(mut self, hook: OrgDeletionHook) -> Self {
+        self.org_deletion = Some(hook);
+        self
+    }
+
     async fn read_account_records(
         &self,
         tx: &DatabaseTransaction,
@@ -95,6 +106,9 @@ impl Debug for OperatorHooks {
         formatter
             .debug_struct("OperatorHooks")
             .field("has_account_records", &self.account_records.is_some())
+            .field("has_org_objectors", &self.org_objectors.is_some())
+            .field("has_org_owner", &self.org_owner.is_some())
+            .field("has_org_deletion", &self.org_deletion.is_some())
             .finish()
     }
 }
@@ -157,6 +171,16 @@ pub(crate) fn validate_close_args(
     let reason = validate_text("--reason", &cmd.reason, limits.reason_limit)?;
     let (proof_one, proof_two) = validate_proofs(&cmd.proofs, limits.text_limit)?;
     Ok((by, reason, proof_one, proof_two))
+}
+
+pub(crate) fn validate_org_delete_args(
+    limits: OperatorLimits,
+    by: &str,
+    reason: &str,
+) -> Result<(String, String)> {
+    let by = validate_text("--by", by, limits.text_limit)?;
+    let reason = validate_text("--reason", reason, limits.reason_limit)?;
+    Ok((by, reason))
 }
 
 pub(crate) fn validate_decide_args(
@@ -253,6 +277,7 @@ pub(crate) struct FinishDeps<'a> {
     pub web_base: &'a Url,
     pub catalogs: &'a Catalogs,
     pub hooks: &'a OperatorHooks,
+    pub bootstrap_org: bool,
 }
 
 pub(crate) async fn finish_act(
@@ -268,6 +293,9 @@ pub(crate) async fn finish_act(
     );
     if act.command == OperatorCommand::OrgOwner.to_value() {
         return finish_owner(deps, &act, (act_id, by, reason)).await;
+    }
+    if act.command == OperatorCommand::OrgDelete.to_value() {
+        return finish_delete(deps, (act_id, by, reason)).await;
     }
     ensure!(
         act.command == OperatorCommand::AccountClose.to_value(),
@@ -312,39 +340,120 @@ pub(crate) async fn start_owner(
         },
     )
     .await?;
-    let mut act = started.act.clone();
-    let mut unmailed = started
-        .unmailed
-        .iter()
-        .map(|id| id.to_string())
-        .collect::<Vec<_>>();
-    if started.created {
-        for recipient in &started.recipients {
+    let (act, unmailed) = mail_org_recipients(
+        &deps,
+        &notice,
+        OrgNoticeStart {
+            created: started.created,
+            recipients: &started.recipients,
+            act: started.act.clone(),
+            unmailed_ids: &started.unmailed,
+        },
+        |recipient| {
             let kind = if recipient.account_id == account_id {
                 OwnerNotice::Target
             } else {
                 OwnerNotice::Admin
             };
-            let text = owner_notice(
+            owner_notice(
                 &started.org_name,
                 &started.act.reason,
                 deps.auth.settings.operator_wait,
                 kind,
                 deps.web_base,
-            );
-            let delivery =
-                if send_operator_notice(&notice, &recipient.address, &recipient.language, text)
-                    .await
-                {
-                    OperatorRecipientState::Accepted
-                } else {
-                    unmailed.push(recipient.address.clone());
-                    OperatorRecipientState::Refused
-                };
-            act = mark_recipient_mailed(deps.auth, act.id, recipient.account_id, delivery).await?;
+            )
+        },
+    )
+    .await?;
+    Ok(org_start_output(&act, &unmailed))
+}
+
+pub(crate) async fn start_delete(
+    deps: FinishDeps<'_>,
+    org: &str,
+    (by, reason): (String, String),
+) -> Result<String> {
+    let notice = checked_notice(&deps)?;
+    let tx = begin_read(deps.database.connection()).await?;
+    let tenant = resolve_tenant(&tx, org).await?;
+    tx.commit().await?;
+    let started = start_org_delete(
+        deps.auth,
+        StartOrgDeleteInput {
+            tenant_id: Uuid::parse_str(&tenant.id)?,
+            bootstrap_org: deps.bootstrap_org,
+            by_name: by,
+            reason,
+            now: deps.clock.now(),
+        },
+    )
+    .await?;
+    let (act, unmailed) = mail_org_recipients(
+        &deps,
+        &notice,
+        OrgNoticeStart {
+            created: started.created,
+            recipients: &started.recipients,
+            act: started.act.clone(),
+            unmailed_ids: &started.unmailed,
+        },
+        |_| {
+            delete_notice(
+                &started.org_name,
+                &started.act.reason,
+                deps.auth.settings.operator_wait,
+                deps.web_base,
+            )
+        },
+    )
+    .await?;
+    Ok(format!(
+        "{}\n{}",
+        format_delete_preview(&started.preview),
+        org_start_output(&act, &unmailed)
+    ))
+}
+
+struct OrgNoticeStart<'a> {
+    created: bool,
+    recipients: &'a [OperatorRecipient],
+    act: OperatorAct,
+    unmailed_ids: &'a [Uuid],
+}
+
+async fn mail_org_recipients(
+    deps: &FinishDeps<'_>,
+    notice: &NoticeDeps<'_>,
+    mut start: OrgNoticeStart<'_>,
+    mut build_text: impl FnMut(&OperatorRecipient) -> RenderedText,
+) -> Result<(OperatorAct, Vec<String>)> {
+    let mut unmailed = start
+        .unmailed_ids
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>();
+    if start.created {
+        for recipient in start.recipients {
+            let text = build_text(recipient);
+            let delivery = if send_operator_notice(
+                notice,
+                &recipient.address,
+                &recipient.language,
+                text,
+            )
+            .await
+            {
+                OperatorRecipientState::Accepted
+            } else {
+                unmailed.push(recipient.address.clone());
+                OperatorRecipientState::Refused
+            };
+            start.act =
+                mark_recipient_mailed(deps.auth, start.act.id, recipient.account_id, delivery)
+                    .await?;
         }
     }
-    Ok(owner_start_output(&act, &unmailed))
+    Ok((start.act, unmailed))
 }
 
 pub(crate) struct ExportDeps<'a> {
@@ -451,49 +560,55 @@ pub(crate) async fn list_acts(
     }
     let lines: Vec<_> = acts
         .into_iter()
-        .map(|act| {
-            let mut line = format!(
-                "{} {} {} account={} by={} reason={} proofs=[{}, {}]",
-                act.id,
-                act.state,
-                act.command,
-                act.account_id
-                    .map_or_else(|| "-".to_owned(), |id| id.to_string()),
-                act.by_name,
-                act.reason,
-                act.proof_one.as_deref().unwrap_or("-"),
-                act.proof_two.as_deref().unwrap_or("-"),
-            );
-            if let Some(hash) = act.message_hash {
-                line.push_str(&message_audience(act.id, &hash, &recipients));
-            }
-            if let Some(org) = act.tenant_id {
-                line.push_str(&format!(" org={org}"));
-            }
-            if let Some(at) = act.wait_started_at {
-                line.push_str(&format!(" wait_started={}", at.to_rfc3339()));
-            }
-            if let Some(at) = act.used_at {
-                line.push_str(&format!(" used_at={}", at.to_rfc3339()));
-            }
-            if let Some(by) = act.decided_by_name {
-                line.push_str(&format!(" decided_by={by}"));
-            }
-            if let Some(reason) = act.decided_reason {
-                line.push_str(&format!(" decided_reason={reason}"));
-            }
-            if let Some(at) = act.decided_at {
-                line.push_str(&format!(" decided_at={}", at.to_rfc3339()));
-            }
-            line.push_str(&format!(
-                " created={} updated={}",
-                act.created_at.to_rfc3339(),
-                act.updated_at.to_rfc3339(),
-            ));
-            line
-        })
+        .map(|act| format_act_line(act, &recipients))
         .collect();
     Ok(lines.join("\n"))
+}
+
+fn format_act_line(act: OperatorAct, recipients: &[OperatorActRecipientRow]) -> String {
+    let mut line = format!(
+        "{} {} {} account={} by={} reason={}",
+        act.id,
+        act.state,
+        act.command,
+        act.account_id
+            .map_or_else(|| "-".to_owned(), |id| id.to_string()),
+        act.by_name,
+        act.reason,
+    );
+    if let (Some(one), Some(two)) = (act.proof_one, act.proof_two) {
+        line.push_str(&format!(" proofs=[{one}, {two}]"));
+    }
+    if let (Some(kind), Some(id), Some(field)) = (act.target_kind, act.target_id, act.field) {
+        line.push_str(&format!(" target={kind}:{id} field={field}"));
+    }
+    if let Some(hash) = act.message_hash {
+        line.push_str(&message_audience(act.id, &hash, recipients));
+    }
+    if let Some(org) = act.tenant_id {
+        line.push_str(&format!(" org={org}"));
+    }
+    if let Some(at) = act.wait_started_at {
+        line.push_str(&format!(" wait_started={}", at.to_rfc3339()));
+    }
+    if let Some(at) = act.used_at {
+        line.push_str(&format!(" used_at={}", at.to_rfc3339()));
+    }
+    if let Some(by) = act.decided_by_name {
+        line.push_str(&format!(" decided_by={by}"));
+    }
+    if let Some(reason) = act.decided_reason {
+        line.push_str(&format!(" decided_reason={reason}"));
+    }
+    if let Some(at) = act.decided_at {
+        line.push_str(&format!(" decided_at={}", at.to_rfc3339()));
+    }
+    line.push_str(&format!(
+        " created={} updated={}",
+        act.created_at.to_rfc3339(),
+        act.updated_at.to_rfc3339(),
+    ));
+    line
 }
 
 pub(crate) async fn export_account(deps: ExportDeps<'_>, cmd: ExportCommand) -> Result<String> {
@@ -669,12 +784,12 @@ struct NoticeDeps<'a> {
 fn checked_notice<'a>(deps: &FinishDeps<'a>) -> Result<NoticeDeps<'a>> {
     let help_email = deps
         .help_email
-        .context("help_email must be configured for org owner")?;
+        .context("help_email must be configured for a waiting org act")?;
     ensure!(
         deps.notifier
             .capabilities()
             .offers_email(EmailClass::Security),
-        "Security email notifier must be configured for org owner"
+        "Security email notifier must be configured for a waiting org act"
     );
     Ok(NoticeDeps {
         notifier: deps.notifier,
@@ -850,6 +965,24 @@ async fn finish_owner(
     Ok(output)
 }
 
+async fn finish_delete(
+    deps: FinishDeps<'_>,
+    (act_id, by, reason): (Uuid, String, String),
+) -> Result<String> {
+    let finished = finish_org_delete(
+        deps.auth,
+        deps.hooks.org_deletion.as_ref(),
+        deps.bootstrap_org,
+        FinishOrgInput {
+            act_id,
+            by_name: by,
+            reason,
+        },
+    )
+    .await?;
+    Ok(format!("{} state=finished", act_target(&finished)))
+}
+
 fn act_target(act: &OperatorAct) -> String {
     let mut target = format!(
         "act={} account={}",
@@ -863,7 +996,25 @@ fn act_target(act: &OperatorAct) -> String {
     target
 }
 
-fn owner_start_output(act: &OperatorAct, unmailed: &[String]) -> String {
+fn format_delete_preview(preview: &TenantDeletionPreview) -> String {
+    let counts = preview.counts;
+    let mut lines = vec![format!(
+        "preview spaces={} goals={} tasks={} knowledge_entries={} files={} people={} agents={}",
+        counts.spaces,
+        counts.goals,
+        counts.tasks,
+        counts.knowledge_entries,
+        counts.files,
+        counts.people,
+        counts.agents,
+    )];
+    for line in &preview.host.lines {
+        lines.push(format!("preview_line={}", line.english()));
+    }
+    lines.join("\n")
+}
+
+fn org_start_output(act: &OperatorAct, unmailed: &[String]) -> String {
     let status = act.wait_started_at.map_or_else(
         || "not_mailed".to_owned(),
         |at| format!("wait_started={}", at.to_rfc3339()),
@@ -910,12 +1061,42 @@ fn owner_notice(
             wait = MessageValue::Duration(wait)
         ),
     };
-    RenderedText::builder()
-        .subject(message!(
+    org_notice_mail(
+        message!(
             messages,
             "server-org-owner-subject",
             org = MessageValue::Text(org.to_owned())
-        ))
+        ),
+        body,
+        web_base,
+    )
+}
+
+fn delete_notice(org: &str, reason: &str, wait: Duration, web_base: &Url) -> RenderedText {
+    org_notice_mail(
+        message!(
+            messages,
+            "server-org-delete-subject",
+            org = MessageValue::Text(org.to_owned())
+        ),
+        message!(
+            messages,
+            "server-org-delete-body",
+            org = MessageValue::Text(org.to_owned()),
+            reason = MessageValue::Text(reason.to_owned()),
+            wait = MessageValue::Duration(wait)
+        ),
+        web_base,
+    )
+}
+
+fn org_notice_mail(
+    subject: lorebay_messages::Message,
+    body: lorebay_messages::Message,
+    web_base: &Url,
+) -> RenderedText {
+    RenderedText::builder()
+        .subject(subject)
         .lines(vec![body])
         .action(Some(
             Action::builder()

@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    ChangeConsumer, Entitlements, LiveBus, REQUEST_ANSWER_NOT_SENT, REQUEST_HELD,
-    REQUEST_HOLD_TAKEN_BACK,
+    ChangeConsumer, Entitlements, LiveBus, MEMBER_FORMER_OWNER_RETURNED, REQUEST_ANSWER_NOT_SENT,
+    REQUEST_HELD, REQUEST_HOLD_TAKEN_BACK,
 };
 use lorebay_notifications::{
     EmailSettings, Instance, NotificationHistory, Notifier, PipelineSettings, RecipientDirectory,
@@ -42,6 +42,7 @@ pub(crate) fn oss_consumers(
     // A held decision records nothing until it settles.
     .filter(|(kind, _)| {
         ![
+            MEMBER_FORMER_OWNER_RETURNED.name,
             REQUEST_ANSWER_NOT_SENT.name,
             REQUEST_HELD.name,
             REQUEST_HOLD_TAKEN_BACK.name,

@@ -524,8 +524,13 @@ function ResultDecisionBar({
 
   return (
     <div className={css.pinnedFooter} data-result-decision-bar="">
-      {conflict && !view.reviewOpen && !view.verdictDialog && (
-        <OutcomeLine outcome={{ kind: "refused", message: conflict }} />
+      {!view.reviewOpen && !view.verdictDialog && (
+        <OutcomeLine
+          outcome={
+            view.verdictStatus ??
+            (conflict ? { kind: "refused", message: conflict } : undefined)
+          }
+        />
       )}
       {showActions && !view.canAccept && view.acceptanceAuthority && (
         <p className={css.authorityNote}>{view.acceptanceAuthority}</p>
@@ -557,7 +562,7 @@ function ResultDecisionBar({
               size={view.phone ? "touch" : "lg"}
               data-main-action=""
               focusableWhenDisabled
-              loading={view.pendingVerdict}
+              loading={view.pendingVerdict && !view.verdictStatus}
               disabled={view.pendingVerdict || (!showReadRest && !canAcceptNow)}
               leadingIcon={showReadRest ? ChevronsDown : undefined}
               onKeyDown={(event) => {
@@ -628,6 +633,8 @@ export function ResultPage({
   const [initialToken] = useState(() => view.readingFileRequest?.token ?? 0);
   const [initialCommentJump] = useState(() => view.commentJump);
   const [previewOverflow, setPreviewOverflow] = useState(false);
+  const headlineRef = useRef<HTMLHeadingElement>(null);
+  const [headlineCut, setHeadlineCut] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
   const delivered = view.scene.kind === "delivered";
   const body = delivered ? view.content.delivered : undefined;
@@ -643,22 +650,35 @@ export function ResultPage({
     view.commentJump > initialCommentJump;
   const clipPhone =
     view.phone && waitingReview && !phoneExpanded && !revealedByRequest;
+  const headlineText = view.scene.headline || view.scene.title;
   useLayoutEffect(() => {
     const box = previewRef.current;
     if (!clipPhone || !box) {
       setPreviewOverflow(false);
+      setHeadlineCut(false);
       return;
     }
     const measure = () => {
       setPreviewOverflow(box.scrollHeight > box.clientHeight + 1);
+      const headline = headlineRef.current;
+      setHeadlineCut(
+        headline !== null && headline.scrollHeight > headline.clientHeight + 1,
+      );
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(box);
+    if (headlineRef.current) observer.observe(headlineRef.current);
     return () => {
       observer.disconnect();
     };
-  }, [clipPhone, view.version, view.resultFile, view.previewFile]);
+  }, [
+    clipPhone,
+    headlineText,
+    view.version,
+    view.resultFile,
+    view.previewFile,
+  ]);
   const summaryTab = hasBody && found.length > 0;
   const items = summaryTab
     ? [
@@ -792,8 +812,8 @@ export function ResultPage({
         )}
         subtitle={view.scene.spaceName ?? view.scene.space}
       />
-      <h2 className={css.phoneReviewHeadline}>
-        {view.scene.headline || view.scene.title}
+      <h2 ref={headlineRef} className={css.phoneReviewHeadline}>
+        {headlineText}
       </h2>
     </div>
   );
@@ -857,7 +877,14 @@ export function ResultPage({
     ) : view.phone || !row ? (
       <>
         {phoneReviewIntro}
-        {row}
+        {view.phone && items.length > 1 ? (
+          <>
+            <div className={css.fileChipRow}>{row}</div>
+            <div className={css.fileChoiceRow}>{phoneFileHeader}</div>
+          </>
+        ) : (
+          row
+        )}
         {!row && controls && <div className={css.controlsOnly}>{controls}</div>}
         {lead}
         {wrappedContent}
@@ -894,6 +921,7 @@ export function ResultPage({
   );
   const clipHasMore =
     previewOverflow ||
+    headlineCut ||
     items.length > 1 ||
     reading ||
     clipHasOmittedPrefix ||
@@ -1023,7 +1051,7 @@ export function ResultPage({
           {!clipPhone && afterBar}
         </>
       )}
-      {phoneReviewCard && items.length > 1 && (
+      {view.phone && items.length > 1 && (
         <PhoneSheet open={filePickerOpen} onOpenChange={setFilePickerOpen}>
           <PhoneSheetContent
             variant="question"

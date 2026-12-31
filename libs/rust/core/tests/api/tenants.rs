@@ -18,22 +18,25 @@ use futures_util::future::{BoxFuture, ready};
 use http::{Extensions, HeaderMap};
 use lorebay_core::{
     ActorChannel, AgentMembershipError, Allowance, AuditLog, CallContext, CallOperation, Caller,
-    CallerError, CallerPolicy, CallerResolver, ConnectStep, CreatedTask, JoinPromptRequest,
-    LibraryState, NewSpace, NewTenant, OrgRole, PageOptions, PeopleListOptions, PeopleSort, Person,
-    PersonAddOffer, PersonAddVia, PersonDetails, PersonError, Preview, Refusal, RefusalKind,
-    RemovalConfirmation, Settings, SetupLinkSpaceOffer, SpaceAccessError, SpaceAdders,
-    SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError,
-    SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError,
-    TenantInputError, TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteOperation,
-    WriteScope, WriteSubject, active_open_space_ids, active_space_count_in, add_person,
-    add_person_from_setup_link, add_setup_link_spaces_in, add_space_member, archive_space,
-    change_person, change_space, change_space_hold, change_space_role_cap, change_tenant,
-    count_private_spaces, create_space_as_owner, create_tenant, default_entitlements, delete_space,
-    delete_tenant, get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks,
-    list_people, list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id,
-    preview_add_member, read_namespace, read_role, read_space, release_tenant_slug, remove_person,
-    remove_space_member, resolve_space, restore_space, tenant_slug_availability, tenants_by_id,
-    tenants_by_slug, tenants_without_creator,
+    CallerError, CallerPolicy, CallerResolver, ConnectStep, CreatedTask, GoalHealthValue,
+    GoalVerdict, JoinPromptRequest, LibraryState, ListedSpace, MEMBER_FORMER_OWNER_RETURNED,
+    NewFinding, NewGoalUpdate, NewSpace, NewTenant, NotificationObjectKind,
+    NotificationReadCandidate, NotificationReadDecision, OrgRole, PageOptions, PeopleListOptions,
+    PeopleSort, Person, PersonAddOffer, PersonAddVia, PersonDetails, PersonError, Preview,
+    PursuitTarget, Refusal, RefusalKind, RemovalConfirmation, Settings, SetupLinkSpaceOffer,
+    SpaceAccessError, SpaceAdders, SpaceChanges, SpaceError, SpaceGoalHealth, SpaceHoldScope,
+    SpaceInputError, SpaceJoinPrompt, SpaceMemberError, SpaceRole, SpaceRoleCapInput,
+    SpaceVisibility, Tenant, TenantDetails, TenantError, TenantInputError, TenantKind, TenantSlug,
+    ToolNaming, Write, WriteAsk, WriteOperation, WriteScope, WriteSubject, active_open_space_ids,
+    active_space_count_in, add_finding, add_goal_update, add_person, add_person_from_setup_link,
+    add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_space,
+    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
+    create_space_as_owner, create_tenant, default_entitlements, delete_space, delete_tenant,
+    get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
+    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
+    pursue_goal, read_namespace, read_notifications_in, read_role, read_space, release_tenant_slug,
+    remove_person, remove_space_member, resolve_space, restore_space, set_goal,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -51,8 +54,9 @@ use super::agent_file_stores::erase_storage_scope;
 use super::helpers::messages as hold_messages;
 use super::helpers::{
     FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, RefuseRead,
-    SECOND_TENANT_ID, SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid,
-    org_member, page, spawn_tenant, uid, wait_for_events, with_postgres, with_sqlite,
+    SECOND_TENANT_ID, SPACE, TENANT_ID, TIMEOUT, TestCallerResolver, change_space_member_role,
+    new_space, next_pid, org_member, page, spawn_tenant, uid, wait_for_events, with_postgres,
+    with_sqlite,
 };
 use super::isolation::other_tenant;
 use super::person_requests::archive_requests;
@@ -3571,5 +3575,392 @@ async fn unsupported_latest_tool(fixture: &Fixture) -> anyhow::Result<()> {
         matches!(read, Err(AgentMembershipError::InvalidTool)),
         "{read:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn list_spaces_reports_last_change_at_and_readable_goal_health_for_members() {
+    with_postgres(async |fixture| check_space_list_facts(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| check_space_list_facts(fixture).await.unwrap()).await;
+}
+
+async fn check_space_list_facts(fixture: &Fixture) -> anyhow::Result<()> {
+    use super::declined_duplicates::RefuseReadTarget;
+
+    fixture.space().await;
+    let resolver = TestCallerResolver::default();
+    let (bob, _) = org_member(&fixture.state, &resolver, &fixture.person, "bob", &[]).await;
+    let open = NewSpace::new("Open board".into(), Some("open-only".into()))?
+        .with_visibility(SpaceVisibility::Open);
+    create_space_as_owner(&fixture.state, &bob, open).await?;
+
+    let before = list_spaces(&fixture.state, &fixture.person, page(), None).await?;
+    let ListedSpace::Member(member) = &before.items[0] else {
+        anyhow::bail!("expected member space first");
+    };
+    assert_eq!(member.last_change_at, Some(None));
+    assert_eq!(member.goal_health, Some(SpaceGoalHealth::default()));
+    let ListedSpace::Open(open) = &before.items[1] else {
+        anyhow::bail!("expected open space second");
+    };
+    let open_json = serde_json::to_value(open)?;
+    assert!(open_json.get("last_change_at").is_none());
+    assert!(open_json.get("goal_health").is_none());
+
+    let hidden = seed_goal_health(fixture).await?;
+    super::catch_up::index_goal_events(fixture, "finding.added", 2).await;
+
+    let state = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseReadTarget {
+            operation: "get_goal",
+            target: hidden,
+            agent_only: false,
+        })),
+        ..Gates::default()
+    });
+    let after = list_spaces(&state, &fixture.person, page(), None).await?;
+    let ListedSpace::Member(member) = &after.items[0] else {
+        anyhow::bail!("expected member space");
+    };
+    assert!(matches!(member.last_change_at, Some(Some(_))));
+    assert_eq!(
+        member.goal_health,
+        Some(
+            SpaceGoalHealth::builder()
+                .off_track(1_u64)
+                .at_risk(1_u64)
+                .build()
+        )
+    );
+    Ok(())
+}
+
+async fn private_space(state: &LibraryState, owner: &Caller, name: &str) -> anyhow::Result<Uuid> {
+    let input = NewSpace::new(name.into(), None)?.with_visibility(SpaceVisibility::Private);
+    Ok(Uuid::parse_str(
+        &create_space_as_owner(state, owner, input).await?.id,
+    )?)
+}
+
+async fn add_member_caller(
+    fixture: &Fixture,
+    name: &str,
+    org_role: OrgRole,
+) -> anyhow::Result<Caller> {
+    let id = Uuid::now_v7().to_string();
+    let user = name.to_ascii_lowercase();
+    let details = PersonDetails::new(user.clone(), name.to_owned())?;
+    fixture
+        .state
+        .run_write(async |w| {
+            add_person(w, &fixture.person.tenant_id, TenantKind::Org, &id, details).await
+        })
+        .await?;
+    Ok(Caller {
+        person_id: id,
+        org_role: Some(org_role),
+        ..fixture.person.clone()
+    })
+}
+
+async fn depart_and_return(
+    state: &LibraryState,
+    tenant: &str,
+    person: &Caller,
+    name: &str,
+    username: &str,
+) -> anyhow::Result<()> {
+    state
+        .run_write(async |w| remove_person(w, tenant, person.person_id()).await)
+        .await?;
+    rejoin_with(state, tenant, person, name, username).await
+}
+
+async fn rejoin_with(
+    state: &LibraryState,
+    tenant: &str,
+    person: &Caller,
+    name: &str,
+    username: &str,
+) -> anyhow::Result<()> {
+    let details = PersonDetails::new(username.to_owned(), name.to_owned())?;
+    state
+        .run_write(async |w| {
+            add_person(w, tenant, TenantKind::Org, person.person_id(), details).await
+        })
+        .await?;
+    Ok(())
+}
+
+async fn set_vis(
+    state: &LibraryState,
+    caller: &Caller,
+    space: &str,
+    vis: SpaceVisibility,
+) -> anyhow::Result<()> {
+    let change = access_change(Some(vis), None, None)?;
+    change_access(state, caller, space, change).await?;
+    Ok(())
+}
+
+async fn former_owner_events(
+    fixture: &Fixture,
+    returning_adds: usize,
+) -> anyhow::Result<Vec<lorebay_core::Event>> {
+    let all = wait_for_events(&fixture.database, returning_adds, |ev| {
+        ev.kind == "person.added" && ev.metadata.get("returning") == Some(&json!(true))
+    })
+    .await?;
+    Ok(all
+        .into_iter()
+        .filter(|ev| ev.kind == MEMBER_FORMER_OWNER_RETURNED.name)
+        .collect())
+}
+
+async fn rejoin_fixture(f: &Fixture, name: &str) -> anyhow::Result<(Caller, Caller, Uuid)> {
+    let dana = add_member_caller(f, "Dana", OrgRole::Member).await?;
+    let ben = add_member_caller(f, "Ben", OrgRole::Member).await?;
+    let space = private_space(&f.state, &dana, name).await?;
+    add_space_member(&f.state, &dana, &space.to_string(), "ben", SpaceRole::Admin).await?;
+    Ok((dana, ben, space))
+}
+
+#[tokio::test]
+async fn rejoin_emits_former_owner_event_and_skips_non_owners() {
+    with_postgres(async |f| rejoin_emits_check(f).await.expect("postgres")).await;
+    with_sqlite(async |f, _| rejoin_emits_check(f).await.expect("sqlite")).await;
+}
+
+async fn rejoin_emits_check(f: &Fixture) -> anyhow::Result<()> {
+    let (dana, ben, space) = rejoin_fixture(f, "Private plans").await?;
+    let _org_admin = add_member_caller(f, "Cora", OrgRole::Admin).await?;
+    depart_and_return(&f.state, &f.person.tenant_id, &dana, "Dana", "dana").await?;
+    let events = former_owner_events(f, 1).await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].refs.space_id, Some(space));
+    assert_eq!(
+        events[0].recipients,
+        vec![Uuid::parse_str(ben.person_id())?]
+    );
+    Ok(())
+}
+
+async fn seed_goal_health(fixture: &Fixture) -> anyhow::Result<String> {
+    fn at(key: &str) -> PursuitTarget<'_> {
+        PursuitTarget {
+            path_space: Some(SPACE),
+            goal_id: key,
+        }
+    }
+    for _ in 0..3 {
+        let goal = fixture
+            .state
+            .run_write(async |w| set_goal(w, &fixture.person, SPACE, super::goals::input()).await)
+            .await?;
+        fixture
+            .state
+            .run_write(async |w| pursue_goal(w, &fixture.agent, at(&goal.key)).await)
+            .await?;
+    }
+    let fail = NewFinding {
+        verdict: Some(GoalVerdict::Fail),
+        wording_version: Some(1),
+        evidence: Some("https://ci.example.com/run/1".into()),
+        ..Default::default()
+    };
+    for key in ["G-1", "G-3"] {
+        fixture
+            .state
+            .run_write(async |w| add_finding(w, &fixture.agent, at(key), "C-1", fail.clone()).await)
+            .await?;
+    }
+    let update = NewGoalUpdate {
+        headline: Some("Slow review".into()),
+        health: Some(GoalHealthValue::AtRisk),
+        ..Default::default()
+    };
+    fixture
+        .state
+        .run_write(async |w| add_goal_update(w, &fixture.agent, at("G-2"), update).await)
+        .await?;
+    Ok(
+        lorebay_core::get_goal(&fixture.state, &fixture.person, SPACE, "G-3", None)
+            .await?
+            .goal
+            .id
+            .to_string(),
+    )
+}
+
+#[tokio::test]
+async fn rejoin_setup_link_skips_offered_private_space_and_keeps_other() {
+    with_postgres(async |f| rejoin_setup_link_check(f).await.expect("postgres")).await;
+    with_sqlite(async |f, _| rejoin_setup_link_check(f).await.expect("sqlite")).await;
+}
+
+async fn rejoin_setup_link_check(f: &Fixture) -> anyhow::Result<()> {
+    let (dana, ben, offered) = rejoin_fixture(f, "Offered").await?;
+    let other = private_space(&f.state, &dana, "Other").await?;
+    add_space_member(&f.state, &dana, &other.to_string(), "ben", SpaceRole::Admin).await?;
+    f.state
+        .run_write(async |w| remove_person(w, &f.person.tenant_id, dana.person_id()).await)
+        .await?;
+    let via = PersonAddVia::SetupLink {
+        id: Uuid::now_v7(),
+        revision: 1,
+    };
+    let offer = PersonAddOffer::builder()
+        .account(Uuid::now_v7())
+        .role(OrgRole::Member)
+        .via(via)
+        .build();
+    let space_offer = SetupLinkSpaceOffer::builder()
+        .space_id(offered)
+        .role(SpaceRole::Owner)
+        .given_by(Some(Uuid::parse_str(ben.person_id())?))
+        .given_at(Some(Utc::now()))
+        .build();
+    let details = PersonDetails::new("dana".into(), "Dana".into())?;
+    let state = f.state_with(Gates {
+        caller_policy: Some(Arc::new(PersonWritePolicy::default())),
+        ..Gates::default()
+    });
+    state
+        .run_write(async |w| {
+            w.ask_person_add_policy(&dana, via).await??;
+            add_person_from_setup_link(w, &dana, details, offer).await?;
+            assert_eq!(
+                add_setup_link_spaces_in(w, &[space_offer]).await?,
+                [offered]
+            );
+            anyhow::Ok(())
+        })
+        .await?;
+    let events = former_owner_events(f, 1).await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].refs.space_id, Some(other));
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejoin_skips_open_archived_co_owner_and_fresh_signup() {
+    with_postgres(async |f| rejoin_skips_check(f).await.expect("postgres")).await;
+    with_sqlite(async |f, _| rejoin_skips_check(f).await.expect("sqlite")).await;
+}
+
+async fn rejoin_skips_check(f: &Fixture) -> anyhow::Result<()> {
+    let dana = add_member_caller(f, "Dana", OrgRole::Member).await?;
+    let ben = add_member_caller(f, "Ben", OrgRole::Member).await?;
+    let open_then_priv =
+        create_space_as_owner(&f.state, &dana, NewSpace::new("Was Open".into(), None)?)
+            .await?
+            .id;
+    let priv_then_open = private_space(&f.state, &dana, "Was Private").await?;
+    let arch = private_space(&f.state, &dana, "Archived").await?;
+    let co = private_space(&f.state, &dana, "Co-owned").await?;
+    for (space, role) in [
+        (open_then_priv.clone(), SpaceRole::Admin),
+        (priv_then_open.to_string(), SpaceRole::Admin),
+        (arch.to_string(), SpaceRole::Admin),
+        (co.to_string(), SpaceRole::Owner),
+    ] {
+        add_space_member(&f.state, &dana, &space, "ben", role).await?;
+    }
+    f.state
+        .run_write(async |w| remove_person(w, &f.person.tenant_id, dana.person_id()).await)
+        .await?;
+    set_vis(&f.state, &ben, &open_then_priv, SpaceVisibility::Private).await?;
+    set_vis(
+        &f.state,
+        &ben,
+        &priv_then_open.to_string(),
+        SpaceVisibility::Open,
+    )
+    .await?;
+    archive_space(&f.state, &ben, &arch.to_string(), true).await?;
+    rejoin_with(&f.state, &f.person.tenant_id, &dana, "Dana", "dana").await?;
+    let _fresh = add_member_caller(f, "Dana New", OrgRole::Member).await?;
+    assert!(former_owner_events(f, 1).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rejoin_routes_to_latest_owner_notifies_once_and_guards_reads() {
+    with_postgres(async |f| rejoin_routes_check(f).await.expect("postgres")).await;
+    with_sqlite(async |f, _| rejoin_routes_check(f).await.expect("sqlite")).await;
+}
+
+async fn rejoin_routes_check(f: &Fixture) -> anyhow::Result<()> {
+    let (dana, ben, space) = rejoin_fixture(f, "Plans").await?;
+    let cora = add_member_caller(f, "Cora", OrgRole::Member).await?;
+    let sid = space.to_string();
+    f.state
+        .run_write(async |w| remove_person(w, &f.person.tenant_id, dana.person_id()).await)
+        .await?;
+    add_space_member(&f.state, &ben, &sid, "cora", SpaceRole::Owner).await?;
+    remove_space_member(
+        &f.state,
+        &ben,
+        &sid,
+        ben.person_id(),
+        RemovalConfirmation::Confirmed,
+    )
+    .await?;
+    let rename = SpaceChanges::new(None, None, Some("renamed".into()), None, None)?;
+    change_access(&f.state, &cora, &sid, rename).await?;
+    rejoin_with(&f.state, &f.person.tenant_id, &dana, "Dana", "dana-v2").await?;
+    let events = former_owner_events(f, 1).await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(
+        events[0].recipients,
+        vec![Uuid::parse_str(cora.person_id())?]
+    );
+    depart_and_return(&f.state, &f.person.tenant_id, &dana, "Dana", "dana-v2").await?;
+    assert_eq!(former_owner_events(f, 2).await?.len(), 1);
+    assert_former_owner_read_guards(f, (&cora, &ben), (&dana, space), events[0].id).await
+}
+
+async fn assert_former_owner_read_guards(
+    f: &Fixture,
+    (cora, ben): (&Caller, &Caller),
+    (dana, space): (&Caller, Uuid),
+    event_id: Uuid,
+) -> anyhow::Result<()> {
+    let tid = Uuid::parse_str(&f.person.tenant_id)?;
+    let cora_id = Uuid::parse_str(cora.person_id())?;
+    let dana_id = Uuid::parse_str(dana.person_id())?;
+    let sid = space.to_string();
+    let cand = NotificationReadCandidate::builder()
+        .id(Uuid::now_v7())
+        .agent_id(None)
+        .event_id(Some(event_id))
+        .kind(NotificationObjectKind::Notice)
+        .refs(vec![("person".into(), dana_id), ("space".into(), space)])
+        .space_id(Some(space))
+        .type_key("spaces.former_owner_returned")
+        .build();
+    let check = |tenant, person| {
+        let c = cand.clone();
+        async move {
+            read_notifications_in(&f.database, Some(tenant), Some(person), from_ref(&c))
+                .await?
+                .remove(&c.id)
+                .context("missing decision")
+        }
+    };
+    assert!(matches!(
+        check(tid, cora_id).await?,
+        NotificationReadDecision::Ready { .. }
+    ));
+    assert_eq!(
+        check(Uuid::parse_str(OTHER_TENANT_ID)?, cora_id).await?,
+        NotificationReadDecision::Denied
+    );
+    set_vis(&f.state, cora, &sid, SpaceVisibility::Open).await?;
+    assert_eq!(check(tid, cora_id).await?, NotificationReadDecision::Denied);
+    set_vis(&f.state, cora, &sid, SpaceVisibility::Private).await?;
+    add_space_member(&f.state, cora, &sid, "ben", SpaceRole::Owner).await?;
+    change_space_member_role(&f.state, ben, &sid, "cora", SpaceRole::Admin).await?;
+    assert_eq!(check(tid, cora_id).await?, NotificationReadDecision::Denied);
     Ok(())
 }

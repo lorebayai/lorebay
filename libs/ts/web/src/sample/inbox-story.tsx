@@ -1,3 +1,4 @@
+import { sampleProposalNotMe } from "./proposal-decisions";
 import { useTranslations } from "#translator";
 import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { WebMessageKey } from "../../messages";
@@ -137,6 +138,7 @@ function InboxPeoplePanel(props: ComponentProps<typeof PeoplePanel>) {
 }
 
 export type Scenario = {
+  proposalOutcome?: Outcome;
   state: InboxStoryState;
 
   phone?: boolean;
@@ -334,24 +336,26 @@ const cutOffNotes: Partial<
 > = {
   "undo-offline": {
     kind: "pending",
-    key: "web.requests.heldAnswer.offline",
+    key: "web.requests.heldAnswer.askOffline",
   },
-  "undo-late": { kind: "refused", key: "web.requests.heldAnswer.late" },
+  "decision-not-received": {
+    kind: "refused",
+    key: "web.requests.heldAnswer.notReceived",
+  },
+  "decision-refused": {
+    kind: "refused",
+    key: "web.requests.heldAnswer.refusedFallback",
+  },
   "answer-unknown": {
-    kind: "unknown",
-    key: "web.requests.heldAnswer.unknown",
+    kind: "pending",
+    key: "web.requests.heldAnswer.asking",
   },
 };
 
 function initialOutcomes(
   state: InboxStoryState,
 ): Readonly<Record<string, Outcome>> {
-  if (
-    state === "held" ||
-    state === "offline" ||
-    state === "undo-offline" ||
-    state === "undo-late"
-  )
+  if (state === "held" || state === "offline" || state === "undo-offline")
     return { "R-31": pick };
   if (state === "resolved-elsewhere") return { "R-31": elsewhere };
   if (state === "lost")
@@ -399,6 +403,7 @@ export function InboxStory({
   linkedFrame,
   linkedQueue,
   onRoutedNavigate,
+  proposalOutcome,
   withdraw,
 }: Scenario) {
   const webBase = useContext(FrameWebBase);
@@ -448,7 +453,7 @@ export function InboxStory({
     section:
       preset.all || openAll
         ? "all"
-        : isRelayedState || preset.receipt
+        : isRelayedState || preset.receipt || proposalOutcome
           ? "resolved"
           : "queue",
   });
@@ -490,7 +495,11 @@ export function InboxStory({
     linkedQueue?.requests ??
     storySource.flatMap((request) => readerQueue(request, reader));
   const [storyOutcomes, setOutcomes] = useState(() =>
-    demo?.outcome ? { [preset.target]: demo.outcome } : initialOutcomes(state),
+    proposalOutcome
+      ? { [preset.target]: proposalOutcome }
+      : demo?.outcome
+        ? { [preset.target]: demo.outcome }
+        : initialOutcomes(state),
   );
   const [settled, setSettled] = useState<Readonly<Record<string, Settled>>>(
     () => (demo?.settled ? { [preset.target]: demo.settled } : {}),
@@ -510,7 +519,6 @@ export function InboxStory({
       return {
         "R-31": { until: Date.now() + holdTime, pickedOptionId: "opt-1" },
       };
-    if (state === "undo-late") return { "R-31": { until: 0 } };
     return {};
   });
   const outcomes = linkedQueue?.outcomes ?? storyOutcomes;
@@ -1298,6 +1306,7 @@ export function InboxStory({
         onSingleKeyShortcutsChange={onSingleKeyShortcutsChange}
         requests={visibleRequests}
         outcomes={outcomes}
+        proposalNotMe={sampleProposalNotMe}
         heldPicks={held}
         recentOutcomes={recentOutcomes}
         settledChanges={settled}
@@ -1365,6 +1374,7 @@ export function InboxStory({
         receiptTrails={receiptTrails}
         notes={notes}
         takenBack={takenBack}
+        lostReplies={cutOff?.kind === "pending" ? new Set(["R-31"]) : undefined}
         heldNotes={
           cutOff && {
             "R-31": {

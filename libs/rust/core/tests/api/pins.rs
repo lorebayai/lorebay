@@ -293,6 +293,7 @@ pub(super) async fn mark_content(
     cause: ErasureCause,
 ) {
     let erasure = Erasure {
+        covers_record: None,
         scope,
         tenant_id: Some(uid(&fixture.person.tenant_id)),
         space_id: (scope.kind != ScopeKind::Tenant).then_some(space),

@@ -5,6 +5,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -71,6 +72,7 @@ const AGENT_HASH: &str = "agent-refresh-hash-must-not-export";
 const SESSION_HASH: &str = "session-refresh-hash-must-not-export";
 
 mod message;
+mod record;
 
 #[tokio::test]
 async fn operator_export_refuses_invalid_proofs_ineligible_and_held_database() -> Result<()> {
@@ -649,6 +651,7 @@ async fn journal_and_drop_account_erasure(
     let events = EventLog::new(Vec::new(), EventWake::default());
     let registry = ErasureRegistry::new(account_purge_functions(events), Vec::new())?;
     let erasure = Erasure {
+        covers_record: None,
         scope: Scope::builder()
             .kind(ScopeKind::Account)
             .id(account)
@@ -1739,6 +1742,471 @@ async fn org_owner_finish_refused_when_admin_not_mailed() -> Result<()> {
     assert!(format!("{err:#}").contains("not mailed"), "{err:#}");
     serving.abort();
     let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+fn delete_cmd(org: &str) -> Result<ServerCommand> {
+    Ok(ServerCommand::try_parse_from([
+        "lorebayd", "org", "delete", org, "--by", "ops", "--reason", REASON,
+    ])?)
+}
+
+async fn seed_org_with_member(
+    auth: &AuthState,
+    internal: SocketAddr,
+) -> Result<(Uuid, Uuid, Uuid)> {
+    let alice = create_db_account(auth, "alice", "alice@example.com").await?;
+    let bob = create_db_account(auth, "bob", "bob@example.com").await?;
+    let created = create_org(
+        auth,
+        NewOrg::builder()
+            .details(TenantDetails::new(
+                "Acme".to_owned(),
+                TenantSlug::try_from("acme".to_owned())?,
+            )?)
+            .creator(bob)
+            .channel(ActorChannel::Web)
+            .build(),
+    )
+    .await?;
+    let org = Uuid::parse_str(&created.tenant.id)?;
+    let token = browser_session(internal, "bob@example.com").await;
+    let caller = session_caller(auth, &token, "acme").await?;
+    add_org_person(
+        auth,
+        OrgPersonJoin::builder()
+            .tenant_id(org)
+            .actor_account_id(bob)
+            .target_account_id(alice)
+            .username("alice")
+            .name("Alice")
+            .role(OrgRole::Member)
+            .caller(caller)
+            .build(),
+    )
+    .await?;
+    Ok((org, alice, bob))
+}
+
+async fn org_delete_act(auth: &AuthState, org: Uuid) -> Result<Uuid> {
+    list_operator_acts(&auth.database)
+        .await?
+        .into_iter()
+        .find(|act| act.command == "org_delete" && act.tenant_id == Some(org))
+        .map(|act| act.id)
+        .with_context(|| format!("missing delete act for {org}"))
+}
+
+async fn org_delete_cli(fixture: &Fixture, cfg: &ServerConfig, org: &str) -> Result<String> {
+    let exe = ensure_example_built()?;
+    let config = write_close_config(fixture, cfg)?;
+    let mut command = AsyncCommand::new(exe);
+    strip_ref_env(|key| {
+        command.env_remove(key);
+    });
+    let output = command
+        .arg("--config")
+        .arg(config)
+        .args(["org", "delete", org, "--by", "ops", "--reason", REASON])
+        .output()
+        .await?;
+    anyhow::ensure!(
+        output.status.success(),
+        "org delete failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8(output.stdout)?)
+}
+
+fn configure_org_delete(cfg: &mut ServerConfig, stub: &MailStub, bootstrap: bool) -> Result<()> {
+    cfg.org.bootstrap = bootstrap;
+    cfg.help_email = Some("help@example.com".to_owned());
+    cfg.bases.web = Some("http://localhost:8080".parse()?);
+    configure_security_email(cfg, stub)
+}
+
+#[tokio::test]
+async fn org_delete_start_refuses_personal_namespace_and_configured_org() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    configure_org_delete(&mut cfg, &stub, true)?;
+    let (serving, _, auth) = serve_auth(Server::builder(cfg.clone())).await?;
+    let bootstrap_org = auth.org_tenant.get().context("missing bootstrap org")?;
+    create_db_account(&auth, "bob", "bob@example.com").await?;
+    let bootstrap_err = run_cmd(cfg.clone(), delete_cmd(bootstrap_org)?)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{bootstrap_err:#}").contains("configured organization"),
+        "{bootstrap_err:#}"
+    );
+    let personal_err = run_cmd(cfg.clone(), delete_cmd("bob")?).await.unwrap_err();
+    assert!(
+        format!("{personal_err:#}").contains("deleted only with"),
+        "{personal_err:#}"
+    );
+    assert!(list_operator_acts(&auth.database).await?.is_empty());
+    assert!(stub.messages().is_empty());
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn org_delete_finish_refused_early_and_after_admin_sign_in() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    configure_org_delete(&mut cfg, &stub, false)?;
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let (org, _, _) = seed_org_with_member(&auth, internal).await?;
+    let started = org_delete_cli(&fixture, &cfg, &org.to_string()).await?;
+    assert!(
+        started.contains(
+            "preview spaces=0 goals=0 tasks=0 knowledge_entries=0 files=0 people=2 agents=0"
+        ),
+        "{started}"
+    );
+    assert!(started.contains("wait_started="), "{started}");
+    let act = org_delete_act(&auth, org).await?;
+    let mails = stub.wait_for_messages(2, Duration::from_secs(60)).await?;
+    for address in ["alice@example.com", "bob@example.com"] {
+        assert!(mails.iter().any(|mail| mail.to.as_deref() == Some(address)));
+    }
+    let early = run_cmd_clock(cfg.clone(), finish_cmd(act, "ops", "early"), &clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{early:#}").contains("wait"), "{early:#}");
+    let _bob = browser_session(internal, "bob@example.com").await;
+    let lag = SystemTime::now()
+        .duration_since(clock.now())
+        .unwrap_or_default();
+    clock.advance(lag + Duration::from_secs(7 * 86_400 + 60));
+    let used = run_cmd_clock(cfg.clone(), finish_cmd(act, "ops", "elapsed"), &clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{used:#}").contains("used"), "{used:#}");
+    serving.abort();
+    let _ = serving.await;
+    let listed = run_act_list(&fixture, &cfg)?;
+    for expected in [
+        "waiting org_delete",
+        "account=-",
+        "by=ops",
+        REASON,
+        &format!("org={org}"),
+    ] {
+        assert!(listed.contains(expected), "{listed}");
+    }
+    assert!(!listed.contains("proofs="), "{listed}");
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn org_delete_finish_deletes_org_and_tells_members_naming_operator() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    configure_org_delete(&mut cfg, &stub, false)?;
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, internal, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let (org, _, _) = seed_org_with_member(&auth, internal).await?;
+    run_cmd_clock(cfg.clone(), delete_cmd(&org.to_string())?, &clock).await?;
+    let act = org_delete_act(&auth, org).await?;
+    let mails = stub.wait_for_messages(2, Duration::from_secs(60)).await?;
+    for address in ["alice@example.com", "bob@example.com"] {
+        let mail = mails
+            .iter()
+            .find(|mail| mail.to.as_deref() == Some(address))
+            .with_context(|| format!("missing mail for {address}"))?;
+        let text = mail.text.as_deref().context("missing mail text")?;
+        assert!(text.contains("7 days") && text.contains(REASON), "{text}");
+    }
+    clock.advance(Duration::from_secs(7 * 86_400));
+    run_cmd_clock(cfg.clone(), finish_cmd(act, "finisher", "elapsed"), &clock).await?;
+    let bob_token = browser_session(internal, "bob@example.com").await;
+    let missing = json_call(
+        internal,
+        ("GET", "/v1/namespaces/acme"),
+        &bob_token,
+        Value::Null,
+        404,
+    )
+    .await;
+    assert_eq!(missing["code"], "not_found.generic");
+    let alice_token = browser_session(internal, "alice@example.com").await;
+    for (slug, token) in [("bob", &bob_token), ("alice", &alice_token)] {
+        let path = format!("/v1/namespaces/{slug}/inbox");
+        let notice = wait_until("org deleted inbox notice", || async {
+            let page = json_call(internal, ("GET", &path), token, Value::Null, 200).await;
+            let hit = page["items"].as_array().into_iter().flatten().any(|item| {
+                item["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("Acme was deleted by the server's operator"))
+            });
+            Ok(hit.then_some(()))
+        })
+        .await;
+        notice?;
+    }
+    serving.abort();
+    let _ = serving.await;
+    let listed = run_act_list(&fixture, &cfg)?;
+    assert!(
+        listed.contains("finished org_delete") && listed.contains(&format!("org={org}")),
+        "{listed}"
+    );
+    fixture.close().await;
+    Ok(())
+}
+
+#[derive(Clone)]
+struct RefuseOrgDelete {
+    inner: Arc<Unlimited>,
+    allow_blocked: Arc<AtomicBool>,
+    preview_blocked: Arc<AtomicBool>,
+}
+
+impl RefuseOrgDelete {
+    fn new(preview_blocked: Arc<AtomicBool>, allow_blocked: Arc<AtomicBool>) -> Self {
+        Self {
+            inner: Arc::new(Unlimited::new(AuditLog::Off)),
+            allow_blocked,
+            preview_blocked,
+        }
+    }
+}
+
+fn org_delete_refusal() -> Refusal {
+    Refusal::builder()
+        .kind(RefusalKind::Rule)
+        .code("org.blocked")
+        .sentence(verbatim("Org deletion blocked by host."))
+        .build()
+}
+
+impl Entitlements for RefuseOrgDelete {
+    fn allow<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        if ask.operation == WriteOperation::DeleteTenant
+            && self.allow_blocked.load(Ordering::Relaxed)
+        {
+            return async { Ok(Allowance::Refused(org_delete_refusal())) }.boxed();
+        }
+        self.inner.allow(tx, ask)
+    }
+    fn audit_enabled<'a>(
+        &'a self,
+        conn: &'a DatabaseExecutor<'a>,
+        tenant_id: Uuid,
+        at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
+        self.inner.audit_enabled(conn, tenant_id, at)
+    }
+    fn capabilities(&self) -> EntitlementsCapabilities {
+        EntitlementsCapabilities {
+            limits_shown: false,
+            operations: &[WriteOperation::DeleteTenant],
+        }
+    }
+    fn limits<'a>(
+        &'a self,
+        conn: &'a DatabaseExecutor<'a>,
+        subject: LimitSubject<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Limit>>> {
+        self.inner.limits(conn, subject)
+    }
+    fn preview<'a>(
+        &'a self,
+        conn: &'a DatabaseExecutor<'a>,
+        ask: &'a WriteAsk<'a>,
+    ) -> BoxFuture<'a, Result<Preview>> {
+        if ask.operation == WriteOperation::DeleteTenant
+            && self.preview_blocked.load(Ordering::Relaxed)
+        {
+            return async {
+                Ok(Preview {
+                    refusal: Some(org_delete_refusal()),
+                    ..Preview::default()
+                })
+            }
+            .boxed();
+        }
+        self.inner.preview(conn, ask)
+    }
+    fn check_store<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        store: &'a StoreAsk<'a>,
+    ) -> BoxFuture<'a, Result<Allowance>> {
+        self.inner.check_store(tx, store)
+    }
+    fn settle_store<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        store_id: Uuid,
+        size: Option<u64>,
+        origin: StorageOrigin,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.settle_store(tx, store_id, size, origin)
+    }
+    fn free_bytes<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        freed: &'a [FreedBytes],
+        origin: StorageOrigin,
+    ) -> BoxFuture<'a, Result<()>> {
+        self.inner.free_bytes(tx, freed, origin)
+    }
+}
+
+async fn run_cmd_with_entitlements(
+    cfg: &ServerConfig,
+    clock: &TestClock,
+    double: &RefuseOrgDelete,
+    cmd: ServerCommand,
+) -> Result<()> {
+    Box::pin(
+        Server::builder(cfg.clone())
+            .clock(Arc::new(clock.clone()))
+            .entitlements(Arc::new(double.clone()))
+            .command(cmd)
+            .run(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn org_delete_refused_where_entitlements_refuse_at_start_and_in_deleting_write() -> Result<()>
+{
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    configure_org_delete(&mut cfg, &stub, false)?;
+    let clock = TestClock::new(SystemTime::now());
+    let preview_blocked = Arc::new(AtomicBool::new(true));
+    let allow_blocked = Arc::new(AtomicBool::new(true));
+    let double = RefuseOrgDelete::new(preview_blocked.clone(), allow_blocked.clone());
+    let (serving, internal, auth) = serve_auth(
+        Server::builder(cfg.clone())
+            .clock(Arc::new(clock.clone()))
+            .entitlements(Arc::new(double.clone())),
+    )
+    .await?;
+    let (org, _, _) = seed_org_with_member(&auth, internal).await?;
+    let start_err = run_cmd_with_entitlements(&cfg, &clock, &double, delete_cmd(&org.to_string())?)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{start_err:#}").contains("Org deletion blocked by host."),
+        "{start_err:#}"
+    );
+    assert!(list_operator_acts(&auth.database).await?.is_empty());
+    preview_blocked.store(false, Ordering::Relaxed);
+    allow_blocked.store(false, Ordering::Relaxed);
+    run_cmd_with_entitlements(&cfg, &clock, &double, delete_cmd(&org.to_string())?).await?;
+    let act = org_delete_act(&auth, org).await?;
+    clock.advance(Duration::from_secs(7 * 86_400));
+    allow_blocked.store(true, Ordering::Relaxed);
+    let finish_err =
+        run_cmd_with_entitlements(&cfg, &clock, &double, finish_cmd(act, "ops", "elapsed"))
+            .await
+            .unwrap_err();
+    assert!(
+        format!("{finish_err:#}").contains("Org deletion blocked by host."),
+        "{finish_err:#}"
+    );
+    let bob_token = browser_session(internal, "bob@example.com").await;
+    let org_json = json_call(
+        internal,
+        ("GET", "/v1/namespaces/acme"),
+        &bob_token,
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(org_json["slug"], "acme");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn org_delete_finish_deletes_abandoned_org_with_no_recipients() -> Result<()> {
+    let stub = MailStub::start().await?;
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let mut cfg = fixture.config.clone();
+    cfg.roles = vec![ProcessRole::Serve, ProcessRole::Work];
+    configure_org_delete(&mut cfg, &stub, false)?;
+    let clock = TestClock::new(SystemTime::now());
+    let (serving, _, auth) =
+        serve_auth(Server::builder(cfg.clone()).clock(Arc::new(clock.clone()))).await?;
+    let bob = create_db_account(&auth, "bob", "bob@example.com").await?;
+    let created = create_org(
+        &auth,
+        NewOrg::builder()
+            .details(TenantDetails::new(
+                "Acme".to_owned(),
+                TenantSlug::try_from("acme".to_owned())?,
+            )?)
+            .creator(bob)
+            .channel(ActorChannel::Web)
+            .build(),
+    )
+    .await?;
+    let org = Uuid::parse_str(&created.tenant.id)?;
+    let close_act = start_close_act(&auth, bob, &clock).await?;
+    clock.advance(Duration::from_secs(7 * 86_400));
+    run_cmd_clock(cfg.clone(), finish_cmd(close_act, "ops", "close"), &clock).await?;
+    wait_until("creator account removal", || async {
+        let row = auth
+            .database
+            .connection()
+            .query_one(&qeq("account", "id", "id", bob))
+            .await?;
+        Ok(row.is_none().then_some(()))
+    })
+    .await?;
+    serving.abort();
+    let _ = serving.await;
+
+    run_cmd_clock(cfg.clone(), delete_cmd(&org.to_string())?, &clock).await?;
+    let act = org_delete_act(&auth, org).await?;
+    let waiting = run_act_list(&fixture, &cfg)?;
+    let waiting_line = waiting
+        .lines()
+        .find(|line| line.contains(&act.to_string()))
+        .context("missing org_delete act in act list")?;
+    assert!(waiting_line.contains("wait_started="), "{waiting_line}");
+    let early = run_cmd_clock(cfg.clone(), finish_cmd(act, "ops", "early"), &clock)
+        .await
+        .unwrap_err();
+    assert!(format!("{early:#}").contains("wait"), "{early:#}");
+
+    clock.advance(Duration::from_secs(7 * 86_400));
+    run_cmd_clock(cfg.clone(), finish_cmd(act, "finisher", "elapsed"), &clock).await?;
+    let listed = run_act_list(&fixture, &cfg)?;
+    assert!(
+        listed.contains("finished org_delete") && listed.contains(&format!("org={org}")),
+        "{listed}"
+    );
     fixture.close().await;
     Ok(())
 }

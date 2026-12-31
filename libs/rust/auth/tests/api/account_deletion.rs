@@ -118,7 +118,7 @@ pub(super) async fn seed_org_goal(h: &AuthHarness) -> Result<(AuthState, Caller,
     Ok((state, caller, space.slug))
 }
 
-pub(super) async fn seed_goal(state: &AuthState, caller: &Caller, space: &str) -> Result<()> {
+pub(super) async fn seed_goal(state: &AuthState, caller: &Caller, space: &str) -> Result<Uuid> {
     let input = NewGoal {
         period: None,
         offer_to: None,
@@ -137,11 +137,11 @@ pub(super) async fn seed_goal(state: &AuthState, caller: &Caller, space: &str) -
         budget: None,
         gates: Vec::new(),
     };
-    state
+    let goal = state
         .library
         .run_write(async |write| set_goal(write, caller, space, input).await)
         .await?;
-    Ok(())
+    Ok(goal.id)
 }
 
 async fn pending_deletion_goal(
@@ -1156,6 +1156,7 @@ async fn seed_exports(
                 Alias::new("storage_key"),
                 Alias::new("retain_until"),
                 Alias::new("revocation_since"),
+                Alias::new("record_erasure_since"),
             ])
             .values([
                 id.into(),
@@ -1167,6 +1168,7 @@ async fn seed_exports(
                 16_i64.into(),
                 key.clone().into(),
                 later.into(),
+                now.into(),
                 now.into(),
             ])?
             .to_owned();

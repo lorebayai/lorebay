@@ -1284,6 +1284,7 @@ function LiveSurface({
             open({ kind: "plan" });
           }}
           onCopyLink={copy.copy}
+          decisionNotice={spaceBanner}
           notice={
             scene.offlineWithData && (
               <OfflineNotice onRetry={onRetry}>
@@ -1412,7 +1413,7 @@ function LiveSurface({
           }
         />
       )}
-      {!loading && spaceBanner}
+      {!loading && !scene.goalHref && spaceBanner}
       {!loading && copy.manual && (
         <div className={local.copyFallback} data-linked="">
           {copy.manual}

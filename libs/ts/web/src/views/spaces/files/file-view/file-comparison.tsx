@@ -66,26 +66,19 @@ export function DeletedFileComparison({
 export function FileComparisonControls({
   versions,
   pair,
-  markdown,
-  source,
   phone,
   onPair,
-  onSource,
 }: {
   versions: readonly FileCopy[];
   pair: readonly [number, number];
-  markdown: boolean;
-  source: boolean;
   phone: boolean;
   onPair: (pair: readonly [number, number]) => void;
-  onSource: () => void;
 }) {
   const t = useTranslations();
   const items = versions.map(({ number }) => ({
     value: String(number),
     label: t("web.files.fileView.fileVersion", { version: number }),
   }));
-  const size = phone ? "touch" : "lg";
   return (
     <div
       className={[css.compareTools, css.compareSelectors]
@@ -127,16 +120,6 @@ export function FileComparisonControls({
           </Select>
         </div>
       ))}
-      {markdown && (
-        <Button
-          size={size}
-          variant="secondary"
-          aria-pressed={source}
-          onClick={onSource}
-        >
-          {t("web.files.fileView.source")}
-        </Button>
-      )}
     </div>
   );
 }
@@ -225,6 +208,7 @@ export function FileComparisonContent({
               title={file.title}
               surface="embedded"
               header="legend"
+              context="full"
               changes={[{ byline: null, body: texts }]}
             />
           )}

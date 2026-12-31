@@ -159,7 +159,7 @@ export function WaitingList({
           Boolean(phone && held) ||
           (view.recentOutcomes.has(row.id) && cues.has(row.id))
         }
-        onUndo={phone ? undefined : held}
+        onUndo={phone || view.lostReplies?.has(row.id) ? undefined : held}
       />
     );
   }
@@ -180,7 +180,7 @@ export function WaitingList({
       >
         {control ? (
           <div className={css.resolvedHeadRow}>
-            <AccordionHeader>
+            <AccordionHeader render={<h2 />}>
               <AccordionTrigger className={css.resolvedHead}>
                 {title}
                 {count !== undefined && (
@@ -191,7 +191,7 @@ export function WaitingList({
             {control}
           </div>
         ) : (
-          <AccordionHeader>
+          <AccordionHeader render={<h2 />}>
             <AccordionTrigger className={css.resolvedHead}>
               {title}
               <span className={css.headCount}>{count}</span>
@@ -376,7 +376,11 @@ export function WaitingList({
                         choose={(keyboard) => {
                           pick(item.id, "resolved", keyboard);
                         }}
-                        onUndo={!phone && held ? undoTakeBack(item) : undefined}
+                        onUndo={
+                          !phone && held && !view.lostReplies?.has(item.id)
+                            ? undoTakeBack(item)
+                            : undefined
+                        }
                       />
                     );
                   }

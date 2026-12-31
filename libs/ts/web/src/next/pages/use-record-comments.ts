@@ -207,6 +207,8 @@ type LoadedState = {
 
 export interface UseRecordCommentsOptions {
   enabled: boolean;
+  load?: boolean;
+  linkEnabled?: boolean;
   webBase: string;
   namespaceId: string;
   spaceId: string;
@@ -234,6 +236,8 @@ export function useRecordComments(
 ): RecordComments | undefined {
   const {
     enabled,
+    load = true,
+    linkEnabled = true,
     webBase,
     namespaceId,
     spaceId,
@@ -253,7 +257,10 @@ export function useRecordComments(
   const t = useTranslations();
   const locale = useLocale();
   const search = useSearchParams();
-  const linkParam = search.get("comment") ?? undefined;
+  const shouldLoad = enabled && load;
+  const linkParam = linkEnabled
+    ? (search.get("comment") ?? undefined)
+    : undefined;
   const base = webBase.replace(/\/+$/u, "");
   const scopeKey = JSON.stringify([
     namespaceId,
@@ -294,6 +301,12 @@ export function useRecordComments(
   const pagingLinkRef = useRef<string | undefined>(undefined);
   const lastRefreshKey = useRef<string | undefined>(undefined);
   const activeScopeRef = useRef(scopeKey);
+  const readScope = shouldLoad && !offline ? scopeKey : undefined;
+  const activeReadScope = useRef(readScope);
+
+  useEffect(() => {
+    activeReadScope.current = readScope;
+  }, [readScope]);
 
   useEffect(() => {
     loadedRef.current = loaded?.scopeKey === scopeKey ? loaded : undefined;
@@ -341,7 +354,7 @@ export function useRecordComments(
       fallback?: CommentItem,
       throughRoot?: number,
     ) => {
-      if (!enabled || offline) return;
+      if (activeReadScope.current !== scopeKey) return;
       readAbort.current?.abort();
       const controller = new AbortController();
       readAbort.current = controller;
@@ -421,13 +434,14 @@ export function useRecordComments(
         });
       }
     },
-    [enabled, fetchPage, offline, scopeKey],
+    [fetchPage, scopeKey],
   );
 
   useEffect(() => {
-    if (!enabled) return;
-    if (offline) {
+    if (!shouldLoad || offline) {
       lastRefreshKey.current = undefined;
+      pagingLinkRef.current = undefined;
+      readAbort.current?.abort();
       return;
     }
     const key = JSON.stringify([scopeKey, readAt]);
@@ -445,7 +459,7 @@ export function useRecordComments(
     return () => {
       window.clearTimeout(timer);
     };
-  }, [enabled, offline, readAt, readPages, scopeKey]);
+  }, [shouldLoad, offline, readAt, readPages, scopeKey]);
 
   useEffect(
     () => () => {
@@ -456,7 +470,7 @@ export function useRecordComments(
   );
 
   const onFocusRefresh = useCallback(() => {
-    if (!enabled || offline) return;
+    if (!shouldLoad || offline) return;
     const current = loadedRef.current;
     if (current?.notFound) return;
     void readPages(
@@ -466,12 +480,12 @@ export function useRecordComments(
       undefined,
       lastLoadedRootNumber(current),
     );
-  }, [enabled, offline, readAt, readPages]);
+  }, [shouldLoad, offline, readAt, readPages]);
 
-  useReadOnReturn(enabled && !offline, onFocusRefresh);
+  useReadOnReturn(shouldLoad && !offline, onFocusRefresh);
 
   useEffect(() => {
-    if (!enabled || !canPost || offline) return;
+    if (!shouldLoad || !canPost || offline) return;
     membersAbort.current?.abort();
     const controller = new AbortController();
     membersAbort.current = controller;
@@ -518,11 +532,11 @@ export function useRecordComments(
   }, [
     base,
     canPost,
-    enabled,
     membersAttempt,
     namespaceId,
     offline,
     scopeKey,
+    shouldLoad,
     spaceId,
     t,
     viewerId,
@@ -572,7 +586,7 @@ export function useRecordComments(
   const onReadMore = useCallback(async () => {
     const current = loadedRef.current;
     const cursor = current?.nextCursor;
-    if (!enabled || offline || !cursor) return;
+    if (activeReadScope.current !== scopeKey || !cursor) return;
     const controller = new AbortController();
     const seq = ++requestSeq.current;
     readAbort.current?.abort();
@@ -593,7 +607,7 @@ export function useRecordComments(
         readAt: state?.scopeKey === scopeKey ? state.readAt : readAt,
       };
     });
-  }, [enabled, fetchPage, offline, readAt, scopeKey]);
+  }, [fetchPage, readAt, scopeKey]);
 
   const linkedMatch = useMemo(() => {
     if (!linkParam || !currentLoaded) return undefined;
@@ -604,7 +618,7 @@ export function useRecordComments(
 
   useEffect(() => {
     if (
-      !enabled ||
+      !shouldLoad ||
       offline ||
       !linkParam ||
       !currentLoaded ||
@@ -626,12 +640,12 @@ export function useRecordComments(
     };
   }, [
     currentLoaded,
-    enabled,
     linkParam,
     linkedMatch,
     offline,
     onReadMore,
     scopeKey,
+    shouldLoad,
   ]);
 
   const numberById = useMemo(() => {
@@ -1009,9 +1023,10 @@ export function useRecordComments(
 
   const unavailableLink = Boolean(
     linkParam &&
-    currentLoaded?.status === "ready" &&
-    !linkedMatch &&
-    currentLoaded.nextCursor === null,
+    (currentLoaded?.notFound ||
+      (currentLoaded?.status === "ready" &&
+        !linkedMatch &&
+        currentLoaded.nextCursor === null)),
   );
 
   return {
@@ -1020,7 +1035,8 @@ export function useRecordComments(
     recordLabel,
     viewerId,
     comments,
-    totalCount: currentLoaded?.totalCount,
+    totalCount:
+      currentLoaded?.status === "ready" ? currentLoaded.totalCount : undefined,
     members: currentMembers,
     membersFailed,
     onRetryMembers: canPost ? onRetryMembers : undefined,
@@ -1040,6 +1056,6 @@ export function useRecordComments(
     onRemoveText: canModerate && !offline ? onRemoveText : undefined,
     onReadMore: currentLoaded?.nextCursor && !offline ? onReadMore : undefined,
     onCopyLink,
-    onRetry,
+    onRetry: currentLoaded?.notFound ? undefined : onRetry,
   };
 }

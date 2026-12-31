@@ -16,6 +16,8 @@ export function useNotMeMessages() {
   const t = useTranslations();
   return {
     notMe: t("web.requests.notMe.notMe"),
+    takenBack: t("web.requests.notMe.takenBack"),
+    undo: t("web.requests.notMe.undo"),
     takenBackBy: (name: string) =>
       t("web.requests.notMe.takenBackBy", { name: `\u2068${name}\u2069` }),
     said: (name: string, quote: string) =>
@@ -51,6 +53,7 @@ export function TakeBackDialog({
     onClose: () => void;
   }): ReactNode {
   const t = useTranslations();
+  const checking = outcome?.kind === "pending";
   const occurrences = new Map<string, number>();
   const description = effects.reduce(
     (text, line) =>
@@ -79,24 +82,24 @@ export function TakeBackDialog({
         )
       }
       confirmLabel={
-        pending
+        pending && !checking
           ? t("web.requests.notMe.takingItBack")
           : t("web.requests.notMe.takeItBack")
       }
       cancelLabel={t("web.requests.notMe.cancel")}
-      confirmDisabled={confirmDisabled}
-      confirmLoading={pending}
+      confirmDisabled={confirmDisabled || pending}
+      confirmLoading={pending && !checking}
       finalFocus={finalFocus}
       onOpenChange={(next, details) => {
         if (next) return;
-        if (pending) {
+        if (pending && !checking) {
           details.cancel();
           return;
         }
         if (details.returnValue === "confirm") {
           // Keep the action focused while the result comes back.
           details.cancel();
-          if (open) onConfirm();
+          if (open && !pending) onConfirm();
         } else onClose();
       }}
       onOpenChangeComplete={onOpenChangeComplete}

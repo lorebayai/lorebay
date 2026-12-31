@@ -37,14 +37,20 @@
     "searchingPlace": "Searching in <value>{place}</value>",
     "searchAll": "Search all Knowledge",
     "searchCut": "Only the first {limit, number} characters are searched",
-    "noMatch": "No entries match “{words}” in {place}",
+    "noMatchTitle": "Nothing found for “{words}”",
+    "noMatchLine": "Try another word.",
+    "clearSearch": "Clear search",
     "everything": "Everything",
     "emptyTitle": "No entries yet",
     "emptyLine": "Agents read what’s written here.",
     "newEntry": "New entry",
     "connectTool": "Connect your AI",
     "edit": "Edit",
-    "emptyFolder": "This folder is empty."
+    "emptyFolder": "This folder is empty",
+    "noReadsTitle": "No reads yet",
+    "noReadsLine": "Read activity will appear here.",
+    "browseTitle": "Browse Knowledge",
+    "browseLine": "Choose a folder or entry from the list."
   },
   "reading": {
     "openKnowledge": "Open Knowledge",
@@ -240,6 +246,8 @@
     "close": "Close"
   },
   "client": {
+    "commentEntryLabel": "the entry {title}",
+    "commentProposalLabel": "the proposal {title}",
     "viewerReason": "Viewer in {space} · set by {space}. You can only read Personal context.",
     "readOnly": "This space is read-only.",
     "archivedSpaceReason": "{space} is archived, so this can’t be published.",

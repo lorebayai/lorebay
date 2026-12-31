@@ -71,6 +71,7 @@ const IGNORED: &[&str] = &[
     "knowledge.taken_back",
     "knowledge.viewed",
     "knowledge.proposed",
+    "member.former_owner_returned",
     "person.added",
     "person.changed",
     "person.grants_changed",

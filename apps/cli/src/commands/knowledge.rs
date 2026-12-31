@@ -644,14 +644,12 @@ async fn approve_proposal(
     let (mut body, digest) = content::approval_edit(changes)?;
     body["hash"] = json!(hash);
     let response = Http::for_session(&space.session)?
-        .authorized_input(
-            &space.session,
-            (Method::POST, &path),
-            Some(&body),
-            digest.as_deref(),
-        )
+        .decision(&space.session, &path, &body, digest.as_deref())
         .await
         .map_err(super::person_requests::outdated_guidance)?;
+    if let Some(receipt) = Outcome::recovered_decision(&response) {
+        return Ok(receipt);
+    }
     if response[DESTINATION].is_string() {
         let id = Uuid::parse_str(&key).map_err(|_| invalid_response())?;
         let session = &space.session;
@@ -693,16 +691,12 @@ async fn decide_proposal(
     action: &str,
     body: Value,
 ) -> Result<Outcome> {
-    super::person_requests::request(
-        &space.session,
-        (
-            Method::POST,
-            space.path(&["knowledge", "proposals", proposal, action])?,
-        ),
-        Some(&body),
-        None,
-    )
-    .await
+    let path = space.path(&["knowledge", "proposals", proposal, action])?;
+    let response = Http::for_session(&space.session)?
+        .decision(&space.session, &path, &body, None)
+        .await?;
+    Ok(Outcome::recovered_decision(&response)
+        .unwrap_or_else(|| super::person_requests::request_outcome(response)))
 }
 
 async fn move_entry(

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { goalEdits } from "./decision-review";
-import type { Endpoint } from "./endpoint";
+import { endpoint, type Endpoint } from "./endpoint";
 import { requestHold, reversalTaskId } from "./requests";
 
 const id = z.uuidv7();
@@ -21,6 +21,21 @@ const approvalEdit = z.strictObject({
 });
 const goal = space.extend({ goal: id, request: id });
 const reason = z.string().optional();
+
+export const writeKeyOutcome = endpoint({
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/write-keys/{write_key}/outcome",
+  input: namespace.extend({ write_key: id }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    namespace_id: id,
+    key: id,
+    state: z.enum(["accepted", "not_received", "refused"]),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+  noIdempotencyKey: true,
+});
 
 export const requestWriteResult = z.looseObject({
   outcome: z.enum(["done", "waiting", "partly_done"]),

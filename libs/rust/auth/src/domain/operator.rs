@@ -49,6 +49,9 @@ pub struct OperatorAct {
     pub proof_one: Option<String>,
     pub proof_two: Option<String>,
     pub message_hash: Option<String>,
+    pub target_kind: Option<String>,
+    pub target_id: Option<Uuid>,
+    pub field: Option<String>,
     pub by_name: String,
     pub reason: String,
     pub state: String,
@@ -286,6 +289,9 @@ pub async fn record_export(
             .connection(&tx)
             .build()
             .insert(operator_act::ActiveModel {
+                field: Set(None),
+                target_id: Set(None),
+                target_kind: Set(None),
                 id: Set(id),
                 command: Set(OperatorCommand::AccountExport.to_value()),
                 account_id: Set(Some(account.id)),
@@ -529,6 +535,9 @@ async fn insert_waiting_close(
     now: DateTime<FixedOffset>,
 ) -> Result<operator_act::Model, DbErr> {
     acts.insert(operator_act::ActiveModel {
+        field: Set(None),
+        target_id: Set(None),
+        target_kind: Set(None),
         id: Set(Uuid::now_v7()),
         command: Set(OperatorCommand::AccountClose.to_value()),
         account_id: Set(Some(account_id)),
@@ -698,9 +707,16 @@ pub(crate) async fn mark_waiting_acts_used_in(
     let acts = OperatorActRepository::builder().connection(tx).build();
     acts.mark_waiting_close_used(account_id, now).await?;
     for act in acts.unmarked_org_acts(account_id).await? {
+        let command = if act.command == OperatorCommand::OrgOwner.to_value() {
+            OperatorCommand::OrgOwner
+        } else if act.command == OperatorCommand::OrgDelete.to_value() {
+            OperatorCommand::OrgDelete
+        } else {
+            continue;
+        };
         if let Some(tenant) = act.tenant_id {
             // Host objectors depend on its own role rows, so each act needs its hook read.
-            let objectors = org_objectors_in(hook, tx, OperatorCommand::OrgOwner, tenant)
+            let objectors = org_objectors_in(hook, tx, command, tenant)
                 .await
                 .map_err(|error| DbErr::Custom(error.to_string()))?;
             if objectors.contains(&account_id) {
@@ -742,6 +758,9 @@ pub(super) fn map_act(row: operator_act::Model) -> OperatorAct {
         proof_one: row.proof_one,
         proof_two: row.proof_two,
         message_hash: row.message_hash,
+        target_kind: row.target_kind,
+        target_id: row.target_id,
+        field: row.field,
         by_name: row.by_name,
         reason: row.reason,
         state: row.state,

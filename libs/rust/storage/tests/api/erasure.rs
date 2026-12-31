@@ -346,6 +346,7 @@ async fn held_erasure(fixture: &Fixture, scopes: &[Scope]) -> DatabaseTransactio
         &erasing,
         &registry,
         &[Erasure {
+            covers_record: None,
             scope: scopes[2],
             tenant_id: Some(scopes[0].id),
             space_id: Some(scopes[1].id),

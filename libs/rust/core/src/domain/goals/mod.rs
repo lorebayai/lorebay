@@ -55,6 +55,7 @@ pub(in crate::domain) use not_me_change::{
 };
 pub(in crate::domain) use not_me_proposal::not_me_goal_proposal;
 pub(in crate::domain) use offer::not_me_offer;
+pub(crate) use offer::offer_goals_in;
 pub use offer::{GoalAccept, GoalOffer, accept_goal, offer_goal};
 pub(in crate::domain) use plan::{
     current_plan_pursuer, current_plan_pursuers, left_out_drop_agent, not_in_plan_flag,
@@ -1337,6 +1338,14 @@ pub struct GoalSummary {
     pub health: GoalHealth,
     /// Independent passing checks out of the total, such as Checks 0 of 3.
     pub checks_passed: String,
+    #[serde(skip)]
+    #[schema(ignore)]
+    #[builder(default = 0)]
+    pub checks_passed_count: usize,
+    #[serde(skip)]
+    #[schema(ignore)]
+    #[builder(default = 0)]
+    pub checks_total_count: usize,
     /// Reported spending against the goal's budget.
     pub spend: GoalSpend,
     /// Period results and pace for a standing goal; null on finite goals.

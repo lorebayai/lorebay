@@ -1995,3 +1995,191 @@ async fn record_while_held(
     held.rollback().await.unwrap();
     assert!(!waited, "the call waited for a held row");
 }
+
+#[tokio::test]
+async fn erase_task_brief_after_takeover_notifies_planner() {
+    with_sqlite(async |fixture, _| verify_brief_writer_after_takeover(fixture).await).await;
+    with_postgres(verify_brief_writer_after_takeover).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "takeover and erasure assertions")]
+async fn verify_brief_writer_after_takeover(fixture: &Fixture) {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let timers = lorebay_core::TaskSettings::builder()
+        .claim_lease(Duration::from_secs(10))
+        .lapse(Duration::from_secs(86_400))
+        .build();
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(timers),
+        personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+        ..Gates::default()
+    });
+    let parent = new_task(&state, &fixture.agent, "Parent task").await;
+    let child_input = lorebay_core::NewTask::builder()
+        .title(super::helpers::title("Planned child"))
+        .brief(Some("Private brief".to_owned()))
+        .build();
+    let planned = state
+        .run_write(async |w| {
+            plan_task(
+                w,
+                &fixture.agent,
+                SPACE,
+                parent.task_id.expose(),
+                child_input,
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    state
+        .run_write(async |w| claim_task(w, &fixture.agent, target(&planned)).await)
+        .await
+        .unwrap();
+    let bob_agent = add_contributor_agent(fixture, &state, "bob", "Takeover agent").await;
+    clock.advance(15);
+    state
+        .run_write(async |w| lorebay_core::take_over_task(w, &bob_agent, target(&planned)).await)
+        .await
+        .unwrap();
+    let record = lorebay_core::resolve_operator_record(&fixture.database, planned.task_id.expose())
+        .await
+        .unwrap();
+    let now = (Uuid::now_v7(), lorebay_types::now_millis().unwrap());
+    let erased = state
+        .run_write(async |w| lorebay_core::erase_record_field(w, &record, "brief", now).await)
+        .await
+        .unwrap();
+    assert_eq!(erased.writer_agent, fixture.agent.agent_id());
+}
+
+#[expect(clippy::unwrap_used, reason = "contributor and agent setup")]
+async fn add_contributor_agent(
+    fixture: &Fixture,
+    state: &lorebay_core::LibraryState,
+    name: &str,
+    agent_name: &str,
+) -> Caller {
+    let person_id = Uuid::now_v7().to_string();
+    state
+        .run_write(async |w| {
+            add_person(
+                w,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &person_id,
+                PersonDetails::new(name.into(), name.into()).unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    add_space_member(state, &fixture.person, SPACE, name, SpaceRole::Contributor)
+        .await
+        .unwrap();
+    fixture
+        .agent_named(
+            &Caller {
+                person_id,
+                ..fixture.person.clone()
+            },
+            agent_name,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn erase_task_title_after_takeover_notifies_original_writer() {
+    with_sqlite(async |fixture, _| verify_title_writer_after_takeover(fixture).await).await;
+    with_postgres(verify_title_writer_after_takeover).await;
+}
+
+#[tokio::test]
+async fn erase_task_title_after_edit_notifies_last_title_writer() {
+    with_sqlite(async |fixture, _| verify_title_writer_after_edit(fixture).await).await;
+    with_postgres(verify_title_writer_after_edit).await;
+}
+
+#[expect(clippy::unwrap_used, reason = "takeover and title erasure assertions")]
+async fn verify_title_writer_after_takeover(fixture: &Fixture) {
+    let (clock, state) = takeover_erasure_state(fixture).await;
+    let author_agent = add_contributor_agent(fixture, &state, "bob", "Author agent").await;
+    let takeover_agent = add_contributor_agent(fixture, &state, "carol", "Takeover agent").await;
+    let task = new_task(&state, &author_agent, "Original title").await;
+    clock.advance(15);
+    state
+        .run_write(async |w| lorebay_core::take_over_task(w, &takeover_agent, target(&task)).await)
+        .await
+        .unwrap();
+    let unchanged = TaskChanges::builder()
+        .title(super::helpers::title("Original title"))
+        .build();
+    state
+        .run_write(async |w| change_task(w, &takeover_agent, target(&task), unchanged).await)
+        .await
+        .unwrap();
+    let record = lorebay_core::resolve_operator_record(&fixture.database, task.task_id.expose())
+        .await
+        .unwrap();
+    let now = (Uuid::now_v7(), lorebay_types::now_millis().unwrap());
+    let erased = state
+        .run_write(async |w| lorebay_core::erase_record_field(w, &record, "title", now).await)
+        .await
+        .unwrap();
+    assert_eq!(erased.writer_agent, author_agent.agent_id());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "title edit and takeover erasure assertions"
+)]
+async fn verify_title_writer_after_edit(fixture: &Fixture) {
+    let (clock, state) = takeover_erasure_state(fixture).await;
+    let author_agent = add_contributor_agent(fixture, &state, "bob", "Author agent").await;
+    let editor_agent = add_contributor_agent(fixture, &state, "carol", "Editor agent").await;
+    let task = new_task(&state, &author_agent, "Original title").await;
+    clock.advance(15);
+    state
+        .run_write(async |w| lorebay_core::take_over_task(w, &editor_agent, target(&task)).await)
+        .await
+        .unwrap();
+    let edited = TaskChanges::builder()
+        .title(super::helpers::title("Edited title"))
+        .build();
+    state
+        .run_write(async |w| change_task(w, &editor_agent, target(&task), edited).await)
+        .await
+        .unwrap();
+    clock.advance(15);
+    state
+        .run_write(async |w| lorebay_core::take_over_task(w, &author_agent, target(&task)).await)
+        .await
+        .unwrap();
+    let record = lorebay_core::resolve_operator_record(&fixture.database, task.task_id.expose())
+        .await
+        .unwrap();
+    let now = (Uuid::now_v7(), lorebay_types::now_millis().unwrap());
+    let erased = state
+        .run_write(async |w| lorebay_core::erase_record_field(w, &record, "title", now).await)
+        .await
+        .unwrap();
+    assert_eq!(erased.writer_agent, editor_agent.agent_id());
+}
+
+async fn takeover_erasure_state(fixture: &Fixture) -> (Arc<StepClock>, lorebay_core::LibraryState) {
+    fixture.space().await;
+    let clock = Arc::new(StepClock::at(SystemTime::now()));
+    let timers = lorebay_core::TaskSettings::builder()
+        .claim_lease(Duration::from_secs(10))
+        .lapse(Duration::from_secs(86_400))
+        .build();
+    let state = fixture.state_with(Gates {
+        clock: Some(clock.clone()),
+        task_timers: Some(timers),
+        personal_context_erasure: Some(fixture.personal_context_erasure.clone()),
+        ..Gates::default()
+    });
+    (clock, state)
+}

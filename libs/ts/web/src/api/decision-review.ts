@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { ProposalDecision } from "./proposal-decision";
 
 const id = z.uuidv7();
 const positive = z.int().positive();
@@ -521,6 +522,7 @@ export type DecisionReview =
         decidedBy?: string;
         takenBackBy?: string;
         rejectReason?: string;
+        decision?: ProposalDecision;
       })[];
       entries?: Readonly<
         Record<string, { readonly href: string; readonly title: string }>
