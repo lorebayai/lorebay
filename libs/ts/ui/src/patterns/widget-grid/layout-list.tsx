@@ -43,6 +43,7 @@ export interface LayoutListEntry {
   on: boolean;
   /** True when the card cannot be switched off (e.g. Waiting on you while something waits). */
   lockedOn?: boolean;
+  options?: ReactNode;
   /** Shown after the name when space scoping is available. */
   scopeLabel?: string;
   /** When provided, an arrow lets the reader limit this card to one space or all spaces. */
@@ -240,6 +241,7 @@ export function LayoutList({
     trailing: (
       <span className={css.rowActions}>
         <ScopePicker entry={entry} disabled={controlsDisabled} phone={phone} />
+        {entry.options}
         <Switch
           checked
           disabled={controlsDisabled || entry.lockedOn}

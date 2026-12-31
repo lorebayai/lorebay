@@ -2,6 +2,10 @@ import { Link2Off } from "lucide-react";
 import { useLocale, useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import { Icon } from "../../../icon";
+import {
+  FileThumbnail,
+  type FileThumbnailPreview,
+} from "@lorebay/ui/file-thumbnail";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import { Tile } from "@lorebay/ui/tile";
 import { widgetTint } from "@lorebay/ui/widget-content";
@@ -37,6 +41,7 @@ export type ResultCard = {
   spaceId: string;
   href: string;
   cover: CoverKind;
+  preview?: FileThumbnailPreview;
   state: "to-review" | "accepted" | "returned" | "declined" | "delivered";
   ageMinutes: number;
   reviewer?: boolean;
@@ -218,7 +223,11 @@ export function HomeLatestResults({
             record.spaceId;
           const body = (
             <>
-              <ResultCover kind={record.cover} />
+              {record.preview ? (
+                <FileThumbnail preview={record.preview} fit="wide" />
+              ) : (
+                <ResultCover kind={record.cover} />
+              )}
               <strong className={css.resultTitle}>{record.title}</strong>
               <ResultByline
                 name={record.agent}

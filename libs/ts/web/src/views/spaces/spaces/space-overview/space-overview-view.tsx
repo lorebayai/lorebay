@@ -215,6 +215,22 @@ function LoadingOverview({
   );
 }
 
+function OverviewOptionTarget({
+  id,
+  register,
+}: {
+  id: string;
+  register: (id: string, node: HTMLElement | null) => void;
+}) {
+  const target = useCallback(
+    (node: HTMLSpanElement | null) => {
+      register(id, node);
+    },
+    [id, register],
+  );
+  return <span ref={target} />;
+}
+
 export function SpaceOverviewView(props: SpaceOverviewViewProps) {
   const t = useTranslations();
   const inheritedBase = useContext(FrameWebBase);
@@ -332,6 +348,24 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     null,
   );
   const [waitingVisible, setWaitingVisible] = useState(true);
+  const [homePicker, setHomePicker] = useState(false);
+  const [optionTargets, setOptionTargets] = useState<
+    ReadonlyMap<string, HTMLElement>
+  >(() => new Map());
+  const mountOptionTarget = useCallback(
+    (id: string, node: HTMLElement | null) => {
+      setOptionTargets((current) => {
+        if (current.get(id) === (node ?? undefined)) return current;
+        const next = new Map(current);
+        if (node) next.set(id, node);
+        else next.delete(id);
+        return next;
+      });
+    },
+    [],
+  );
+  const spaceMenuRef = useRef<HTMLButtonElement>(null);
+
   const candidate = props.waiting;
   const inboxBase = allowedRouteHref(
     base,
@@ -524,8 +558,17 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   );
   const canEditMenu = (props.phone || solo) && canWrite && layout.onEdit;
   const canHideSetup = Boolean(setupAvailable && props.setup?.onHide);
+  const homeCards = draftItems.flatMap(({ id, kind }) => {
+    const widget = widgets[kind];
+    return widget &&
+      (widget.addToHome || widget.addedToHome || widget.addingToHome)
+      ? [{ id, widget }]
+      : [];
+  });
+
   const setupMenu =
-    !editing && (canDismissSetup || canEditMenu || canHideSetup) ? (
+    !editing &&
+    (canDismissSetup || canEditMenu || canHideSetup || homeCards.length > 0) ? (
       // The menu leaves with the card, once the server has answered.
       <span className={css.menuFocus} ref={keepFocus}>
         <Menu presentation={props.phone ? "sheet" : undefined}>
@@ -533,6 +576,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             render={
               <IconButton
                 ref={(node) => {
+                  spaceMenuRef.current = node;
                   if (props.phone || solo) editTriggerRef.current = node;
                   props.setup?.menuRef?.(node);
                 }}
@@ -543,6 +587,15 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             }
           />
           <MenuContent aria-label={t("web.spaceOverview.overview.spaceMenu")}>
+            {homeCards.length > 0 && (
+              <MenuItem
+                onSelect={() => {
+                  setHomePicker(true);
+                }}
+              >
+                {t("web.spaceOverview.overview.homeCardPicker")}
+              </MenuItem>
+            )}
             {canEditMenu && layout.onEdit && (
               <MenuItem onSelect={layout.onEdit}>
                 {t("web.spaceOverview.overview.editLayout")}
@@ -589,6 +642,9 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         kind: item.kind,
         label: widgets[item.kind]?.title ?? item.kind,
         on: true,
+        options: (
+          <OverviewOptionTarget id={item.id} register={mountOptionTarget} />
+        ),
       }));
       const offEntries: LayoutListEntry[] = (catalog?.groups ?? [])
         .flatMap((group) => group.widgets)
@@ -915,7 +971,15 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             invite}
         </div>
       )}
-      {props.receipt && <p role="status">{props.receipt}</p>}
+      {!editing &&
+        !setupAvailable &&
+        !waiting &&
+        !line &&
+        !hasFailed &&
+        displayedItems.length === 0 && (
+          <p>{t("web.spaceOverview.overview.emptySpaceViewer")}</p>
+        )}
+      {!homePicker && props.receipt && <p role="status">{props.receipt}</p>}
       {props.phone && !editing ? (
         (() => {
           const phoneItems = draftItems.filter((item) => {
@@ -1117,6 +1181,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             const frame = {
               size: props.phone ? ("phone" as const) : undefined,
               headingLevel: 2 as const,
+              plainHeading: true,
+              optionsTarget: optionTargets.get(item.id) ?? null,
             };
             const node = (
               <OverviewWidgetFrame
@@ -1138,6 +1204,42 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         </CardGrid>
       )}
       {props.phone && layoutEditorNode}
+      {homePicker && (
+        <Dialog open onOpenChange={setHomePicker}>
+          <DialogBackdrop />
+          <DialogContent
+            layout={props.phone ? "full" : undefined}
+            finalFocus={() => spaceMenuRef.current}
+          >
+            <DialogHeader>
+              <DialogTitle>
+                {t("web.spaceOverview.overview.homeCardPicker")}
+              </DialogTitle>
+              <DialogClose />
+            </DialogHeader>
+            <ul className={css.homeCardChoices}>
+              {homeCards.map(({ id, widget }) => (
+                <li key={id}>
+                  <span>{widget.title}</span>
+                  <Button
+                    variant="secondary"
+                    size={props.phone ? "touch" : "sm"}
+                    disabled={offline || !widget.addToHome}
+                    loading={widget.addingToHome}
+                    focusableWhenDisabled
+                    onClick={widget.addToHome}
+                  >
+                    {widget.addedToHome
+                      ? t("web.spaceOverview.overview.homeCardAdded")
+                      : t("web.spaceOverview.overview.homeCardAdd")}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {props.receipt && <p role="status">{props.receipt}</p>}
+          </DialogContent>
+        </Dialog>
+      )}
       {conflictDialog}
     </div>
   );

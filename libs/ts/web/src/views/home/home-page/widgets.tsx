@@ -27,16 +27,11 @@ import { Tile } from "@lorebay/ui/tile";
 import { widgetTint } from "@lorebay/ui/widget-content";
 import { ChevronRight, Ellipsis, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
-import { catalog, widgetIcons, type WidgetKind } from "./catalog";
+import { catalog, type WidgetKind } from "./catalog";
 import css from "./home-page-view.module.css";
 import { SaveRefused, type HomeContributor, type HomeSpace } from "./model";
 
-import {
-  defaultPreferences,
-  type Filter,
-  type Option,
-  type Preferences,
-} from "./widget-options";
+import { type Filter, type Option, type Preferences } from "./widget-options";
 
 export function WidgetOptions({
   title,
@@ -119,10 +114,6 @@ export function WidgetCard({
   onOpen,
   href,
   onNavigate,
-  prefs = defaultPreferences,
-  onPrefs,
-  orders,
-  filters,
   scopes,
   onClear,
   onRetry,
@@ -140,10 +131,6 @@ export function WidgetCard({
   onOpen?: () => void;
   href?: string;
   onNavigate?: (href: string) => void;
-  prefs?: Preferences;
-  orders?: readonly Option[];
-  filters?: readonly Filter[];
-  onPrefs?: (prefs: Preferences) => void;
   scopes?: readonly string[];
   onClear?: (scope: string) => void;
   /** The widget couldn't load; this replaces its children with the failure. */
@@ -157,7 +144,6 @@ export function WidgetCard({
 }) {
   const t = useTranslations();
   const title = suppliedTitle ?? catalog(t)[kind].title;
-  const IconType = widgetIcons[kind];
   const titled = useRef<HTMLHeadingElement>(null);
   const [failure, setFailure] = useState<"none" | "current" | "recovered">(
     "none",
@@ -172,7 +158,7 @@ export function WidgetCard({
       className={css.widgetTitle}
       aria-label={kind === "pinned" && onOpen && !preview ? title : undefined}
     >
-      {href && !preview ? (
+      {href && !preview && !loading && !showFailure ? (
         <a
           className={css.widgetTitleAction}
           href={href}
@@ -182,7 +168,7 @@ export function WidgetCard({
         >
           {title} <Icon icon={ChevronRight} className={css.headArrow} />
         </a>
-      ) : onOpen && !preview ? (
+      ) : onOpen && !preview && !loading && !showFailure ? (
         <button
           className={css.widgetTitleAction}
           type="button"
@@ -218,18 +204,7 @@ export function WidgetCard({
         <MenuItem onSelect={onHide}>{t("web.home.widgets.hideSetup")}</MenuItem>
       </MenuContent>
     </Menu>
-  ) : (
-    onPrefs &&
-    !preview && (
-      <WidgetOptions
-        title={title}
-        prefs={prefs}
-        onPrefs={onPrefs}
-        orders={orders}
-        filters={filters}
-      />
-    )
-  );
+  ) : null;
   const content = (
     <>
       {knownScopes.length > 0 && (
@@ -292,7 +267,6 @@ export function WidgetCard({
       <Card className={waiting ? css.raisedWidget : css.traySheet}>
         {!hideHeader && (
           <header className={css.raisedHead}>
-            <Icon icon={IconType} />
             {heading}
             {menu}
           </header>

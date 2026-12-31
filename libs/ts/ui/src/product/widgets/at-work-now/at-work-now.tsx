@@ -439,15 +439,16 @@ export function AtWorkNow({
           compareAgents(a, b, format),
       ),
   }));
-  const compact = size === "S" || size === "phone";
+  const compact = frameProps.plainHeading || size === "S" || size === "phone";
+  const rowLimit = frameProps.plainHeading ? limits.S : limits[size];
   const allRows = grouped.flatMap(({ records: rows }) => rows);
   const failedRows = allRows.filter(({ state }) => state === "failed");
-  const reservedFailed = failedRows.slice(0, limits[size]);
-  const joinsBudget = Math.max(0, limits[size] - reservedFailed.length);
+  const reservedFailed = failedRows.slice(0, rowLimit);
+  const joinsBudget = Math.max(0, rowLimit - reservedFailed.length);
   const shownJoins = joins.slice(0, joinsBudget);
   const otherBudget = Math.max(
     0,
-    limits[size] - shownJoins.length - reservedFailed.length,
+    rowLimit - shownJoins.length - reservedFailed.length,
   );
   const otherRows = allRows
     .filter(({ state }) => state !== "failed")
@@ -502,7 +503,7 @@ export function AtWorkNow({
     <div className={styles.content}>
       <div className={styles.main}>
         {headerNotice}
-        {scopedRecords.length > 0 && (
+        {scopedRecords.length > 0 && !frameProps.plainHeading && (
           <div className={styles.summary}>
             {(!atLeast || agentCount > 0) && (
               <p className={styles.lead} dir="auto">

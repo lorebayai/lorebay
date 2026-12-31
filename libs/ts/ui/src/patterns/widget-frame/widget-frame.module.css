@@ -37,6 +37,38 @@
   font: inherit;
 }
 
+.header[data-plain] .heading,
+.header[data-plain] .heading > :where(h2, h3, h4, h5, h6) {
+  flex: 1;
+}
+
+.plainTitleAction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: var(--space-control-md);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .plainTitleAction:hover {
+    color: var(--color-link);
+  }
+}
+
+.plainTitleAction:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
 .titleText {
   display: block;
   min-inline-size: 0;

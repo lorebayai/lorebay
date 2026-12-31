@@ -181,6 +181,7 @@ export function HomeGoals({
   phone = false,
   requests = [],
   variant,
+  featureFirst = false,
 }: {
   current?: boolean;
   detail?: boolean;
@@ -193,6 +194,7 @@ export function HomeGoals({
   onOpen?: OpenRecord;
   limit?: number;
   variant?: "check-progress";
+  featureFirst?: boolean;
 }) {
   const t = useTranslations();
   const format = useFormats();
@@ -215,6 +217,7 @@ export function HomeGoals({
       className={css.goalList}
       data-phone={phone || undefined}
       data-variant={variant}
+      data-feature-first={featureFirst || undefined}
     >
       {visibleGoals.map((goal) => {
         const word =
@@ -434,7 +437,7 @@ export function HomeGoals({
       })}
     </ul>
   );
-  if (variant !== "check-progress") return list;
+  if (variant !== "check-progress" || featureFirst) return list;
   return (
     <div className={css.goalsByHealth}>
       <HealthFigure

@@ -109,9 +109,11 @@ export function HomeAtWork<T extends WidgetRequest>({
   ].filter(Boolean);
   return (
     <>
-      {((phone || compact) && tallies.length > 0) || failed > limit ? (
+      {(phone && tallies.length > 0) ||
+      (failed > 0 && compact) ||
+      failed > limit ? (
         <p className={css.agentTally}>
-          {(phone || compact) && tallies.length > 0
+          {phone && tallies.length > 0
             ? tallies.join(" · ")
             : t("ui.widgets.atWorkNow.tallyFailed", { count: failed })}
         </p>
@@ -155,7 +157,7 @@ export function HomeAtWork<T extends WidgetRequest>({
                 work={
                   (taskName || update || work) && (
                     <span className={css.agentWork}>
-                      {update && (
+                      {!compact && update && (
                         <span className={css.agentQuote} dir="auto">
                           {t.rich("ui.widgets.atWorkNow.quoted", {
                             text: update,
@@ -166,7 +168,7 @@ export function HomeAtWork<T extends WidgetRequest>({
                       {taskName && (
                         <span className={css.agentTask}>{taskName}</span>
                       )}
-                      {work && work.total > 0 && (
+                      {!compact && work && work.total > 0 && (
                         <TaskSteps current={work.step} total={work.total} />
                       )}
                       {detail && (

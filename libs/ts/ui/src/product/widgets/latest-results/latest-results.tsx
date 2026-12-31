@@ -429,6 +429,7 @@ export function LatestResults({
     <WidgetFrame
       {...frameProps}
       data-variant={variant}
+      data-pair={frameProps.plainHeading || undefined}
       className={cx(styles.frame, className)}
       cardClassName={cx(
         styles.card,
@@ -463,7 +464,7 @@ export function LatestResults({
           : undefined
       }
       headerActions={
-        variant === "cover-shelf" && seeAll ? (
+        variant === "cover-shelf" && seeAll && !frameProps.plainHeading ? (
           <Button
             variant="ghost"
             size="sm"
@@ -478,7 +479,10 @@ export function LatestResults({
         )
       }
       seeAll={
-        variant !== "cover-shelf" && seeAll && hasCards
+        variant !== "cover-shelf" &&
+        !frameProps.plainHeading &&
+        seeAll &&
+        hasCards
           ? {
               ...seeAll,
               label:
@@ -539,22 +543,23 @@ export function LatestResults({
       )}
       {ready && variant !== "cover-shelf" && (
         <>
-          {!(atLeast && reviewCount === 0) && (
-            <p className={styles.lead} dir="auto">
-              {t(
-                atLeast
-                  ? "ui.widgets.latestResults.toReviewAtLeast"
-                  : "ui.widgets.latestResults.toReview",
-                { count: reviewCount },
-              )}
-              {waiting && (
-                <>
-                  {" "}
-                  <span>{waiting}</span>
-                </>
-              )}
-            </p>
-          )}
+          {!(atLeast && reviewCount === 0) &&
+            (!frameProps.plainHeading || reviewCount > 0) && (
+              <p className={styles.lead} dir="auto">
+                {t(
+                  atLeast
+                    ? "ui.widgets.latestResults.toReviewAtLeast"
+                    : "ui.widgets.latestResults.toReview",
+                  { count: reviewCount },
+                )}
+                {waiting && (
+                  <>
+                    {" "}
+                    <span>{waiting}</span>
+                  </>
+                )}
+              </p>
+            )}
           <div className={isLarge ? styles.large : undefined}>
             {hasCards && (
               <ul

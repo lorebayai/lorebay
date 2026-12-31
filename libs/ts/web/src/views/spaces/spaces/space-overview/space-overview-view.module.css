@@ -270,3 +270,20 @@
   align-content: center;
   justify-items: center;
 }
+
+.homeCardChoices {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.homeCardChoices li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-block-size: var(--space-control-sm);
+  padding-inline: var(--space-xs);
+}

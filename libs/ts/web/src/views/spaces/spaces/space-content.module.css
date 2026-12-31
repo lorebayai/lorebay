@@ -83,3 +83,34 @@
 .previewSheet {
   --skeleton-block-height: 9rem;
 }
+
+.waitingFigure ul {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.waitingFigure li,
+.waitingTotal {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+
+.waitingFigure li > span:nth-child(2) {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.waitingTotal {
+  margin: 0 0 var(--space-xs);
+}
+
+.waitingTotal strong {
+  font: var(--type-number-xl);
+}

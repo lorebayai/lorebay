@@ -1,5 +1,10 @@
 {
   "overview": {
+    "homeCardPicker": "Add to my Home",
+    "homeCardAdd": "Add",
+    "homeCardAdded": "Added",
+    "emptySpaceViewer": "Nothing to show yet.",
+    "holdsUpCount": "{count, plural, one {# holds up work} other {# hold up work}}",
     "emptySpaceSentence": "This space is empty. Connect your AI to start.",
     "setupPhoneHint": "It is easiest on your computer.",
     "hideSetup": "Hide",
@@ -37,8 +42,6 @@
     "editLayout": "Edit layout",
     "backToOverview": "Back to Overview",
     "waitingCount": "{number, plural, one {{count} waiting} other {{count} waiting}}",
-    "onYouCount": "{number, plural, one {{count} on you} other {{count} on you}}",
-    "onPersonCount": "{number, plural, one {{count} on <bdi>{who}</bdi>} other {{count} on <bdi>{who}</bdi>}}",
     "nothingWaiting": "Nothing here waits on anyone",
     "noGoals": "No goals",
     "newGoal": "New goal",

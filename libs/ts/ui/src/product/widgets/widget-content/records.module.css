@@ -636,3 +636,15 @@ button.changeRow:hover .changedSpace strong {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.goalList[data-feature-first] > li:first-child .goalRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.goalList[data-feature-first] > li:first-child .checkFigure {
+  flex-direction: column;
+  align-items: stretch;
+  inline-size: 100%;
+  font: var(--type-number-xl);
+}

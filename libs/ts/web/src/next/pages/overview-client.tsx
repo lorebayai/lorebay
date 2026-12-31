@@ -681,6 +681,8 @@ export function OverviewClient(props: OverviewClientProps) {
         "latest_results",
         t("web.spaceOverview.client.latestResults"),
       ),
+      addedToHome: addedToHome.has("latest_results"),
+      addingToHome: addingToHome.has("latest_results"),
     },
     returned: widget(["returned"], {
       title: t("web.spaceOverview.client.returnedAndFailed"),
@@ -738,6 +740,8 @@ export function OverviewClient(props: OverviewClientProps) {
         "since_you_looked",
         t("web.spaceOverview.client.sinceYouLooked"),
       ),
+      addedToHome: addedToHome.has("since_you_looked"),
+      addingToHome: addingToHome.has("since_you_looked"),
     },
     feed: {
       ...widget(["feed"], {
@@ -753,6 +757,8 @@ export function OverviewClient(props: OverviewClientProps) {
         empty: !feed.length,
       }),
       addToHome: makeAddToHome("feed", t("web.spaceOverview.client.feed")),
+      addedToHome: addedToHome.has("feed"),
+      addingToHome: addingToHome.has("feed"),
     },
     deadlines: widget(["waiting"], {
       title: t("web.spaceOverview.client.deadlines"),

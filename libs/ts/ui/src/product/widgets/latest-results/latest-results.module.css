@@ -96,6 +96,14 @@
   grid-column: -2 / -1;
 }
 
+.frame[data-pair] .shelf {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: row;
+  overflow: visible;
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
 .shelf > li {
   scroll-snap-align: start;
 }

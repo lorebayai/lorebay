@@ -145,6 +145,8 @@ import { partnerJoinPrompt, useSpaceMenu } from "./space-menu";
 const freshStates = [
   "new-space",
   "phone-new-space",
+  "empty-space-viewer",
+  "empty-space-offline",
   "setup-personal",
   "setup-join",
   "setup-agent-joined",
@@ -464,10 +466,10 @@ function OverviewStory({
   const [receipt, setReceipt] = useState("");
   const [shortcuts, setShortcuts] = useState(true);
   const [phoneFooter, setPhoneFooter] = useState<HTMLDivElement | null>(null);
+  const offline =
+    (state === "offline" || state === "empty-space-offline") && !recovered;
   const readOnly =
-    spaceContext?.archived ||
-    state.startsWith("read-only") ||
-    (state === "offline" && !recovered);
+    spaceContext?.archived || state.startsWith("read-only") || offline;
   const mayAct =
     !readOnly &&
     !state.endsWith("viewer") &&
@@ -1411,6 +1413,11 @@ function OverviewStory({
                 setFailed(false);
               }
             : undefined,
+        addedToHome:
+          homeKind !== undefined &&
+          linkSession.homeLayout?.items.some(
+            ({ id }) => id === `${spaceId}-${homeKind}`,
+          ),
         addToHome: homeKind
           ? () => {
               addSpaceWidgetToHome(linkSession, homeKind, spaceId);
@@ -1524,7 +1531,7 @@ function OverviewStory({
           !savedSpaceRequest(linkSession, reviewRequest)
         ? "The launch FAQ is ready to review."
         : undefined,
-    notice: sampleSpaceNotice(state, {
+    notice: sampleSpaceNotice(offline ? "offline" : state, {
       retry: () => {
         setRecovered(true);
       },
@@ -1683,7 +1690,7 @@ function OverviewStory({
                 onClose={() => {
                   openRecord("");
                 }}
-                offline={state === "offline" && !recovered}
+                offline={offline}
                 onRetry={() => {
                   setRecovered(true);
                 }}
