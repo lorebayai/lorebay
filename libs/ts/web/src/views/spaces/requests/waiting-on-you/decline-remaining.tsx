@@ -198,7 +198,10 @@ export function DeclineRemaining({
               change;
             if (!target) return trigger.current;
             const list = scrollContainer(target);
-            if (list && pane?.contains(list)) {
+            const drawer = pane?.closest(
+              '[data-slot="drawer-content"], [data-request-phone-pane]',
+            );
+            if (list && (!drawer || pane?.contains(list))) {
               const inset = Number.parseFloat(
                 getComputedStyle(list).paddingTop,
               );
