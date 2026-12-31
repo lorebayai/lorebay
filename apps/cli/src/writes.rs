@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::constants::{CLI_CREDENTIALS, CONNECTION_EXIT};
 use crate::credentials::{
     PendingWrite, PrivatePendingWrite, PrivateWriteIndex, SavedState, SignIn, StateAccess, Store,
-    WriteTarget, now,
+    WriteTarget, current_unix_millis,
 };
 use crate::error::{Failure, Result};
 
@@ -31,6 +31,7 @@ impl WriteKey {
         sign_in: &SignIn,
         input_digest: Option<&str>,
     ) -> Result<Self> {
+        sign_in.ensure_limits(store).await?;
         let _lock = store.lock().await?;
         Self::pending_key(store, sign_in, input_digest)
     }
@@ -44,6 +45,7 @@ impl WriteKey {
         sign_in: &SignIn,
         input_digest: Option<&str>,
     ) -> Result<Self> {
+        sign_in.ensure_limits(store).await?;
         let _lock = store.lock().await?;
         let mut write = Self::pending_key(store, sign_in, input_digest)?;
         if store.token.is_some() {
@@ -65,9 +67,11 @@ impl WriteKey {
         store.with_state(sign_in.id, StateAccess::CreateForAgent, |state| {
             let state = state.ok_or_else(Failure::login_required)?;
             let command = command_arguments();
+            let now_ms = current_unix_millis();
+            let replay_for_ms = sign_in.limits().write_replay_ms;
             state
                 .pending
-                .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
+                .retain(|pending| pending.is_within_replay(now_ms));
             let (key, reused) = if let Some(pending) = state.pending.iter().find(|pending| {
                 pending.command == command
                     && pending.kept_space == sign_in.kept_space
@@ -82,7 +86,9 @@ impl WriteKey {
                         .kept_space(sign_in.kept_space.clone())
                         .input_digest(input_digest.map(str::to_owned))
                         .key(key)
-                        .created_at(now())
+                        .created_at(now_ms / 1000)
+                        .created_at_ms(Some(now_ms))
+                        .replay_for_ms(Some(replay_for_ms))
                         .build(),
                 );
                 (key, false)
@@ -112,11 +118,12 @@ impl WriteKey {
                 return Err(Failure::login_required());
             };
             let command = command_arguments();
+            let now_ms = current_unix_millis();
             let found = state.pending.iter().any(|pending| {
                 pending.command == command
                     && pending.kept_space == sign_in.kept_space
                     && pending.input_digest.as_deref() == input_digest
-                    && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+                    && pending.is_within_replay(now_ms)
             });
             Ok((false, found))
         })
@@ -127,11 +134,12 @@ impl WriteKey {
         let _lock = store.lock().await?;
         store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
             let command = command_arguments();
+            let now_ms = current_unix_millis();
             let target = state.and_then(|state| {
                 let pending = state.pending.iter().find(|pending| {
                     pending.command == command
                         && pending.kept_space == sign_in.kept_space
-                        && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+                        && pending.is_within_replay(now_ms)
                 })?;
                 pending.write_target.clone()
             });
@@ -148,12 +156,13 @@ impl WriteKey {
         let _lock = store.lock().await?;
         store.with_state(sign_in.id, StateAccess::ReadOnly, |state| {
             let command = command_arguments();
+            let now_ms = current_unix_millis();
             let found = state.and_then(|state| {
                 let pending = state.pending.iter().find(|pending| {
                     pending.command == command
                         && pending.kept_space == sign_in.kept_space
                         && pending.input_digest.as_deref() == input_digest
-                        && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
+                        && pending.is_within_replay(now_ms)
                 })?;
                 let write = Self::builder()
                     .sign_in(sign_in.id)
@@ -171,12 +180,15 @@ impl WriteKey {
         sign_in: &SignIn,
         index: PrivateWriteIndex,
     ) -> Result<Self> {
+        sign_in.ensure_limits(store).await?;
         let _lock = store.lock().await?;
         store.with_state(sign_in.id, StateAccess::CreateForAgent, |state| {
             let state = state.ok_or_else(Failure::login_required)?;
+            let now_ms = current_unix_millis();
+            let replay_for_ms = sign_in.limits().write_replay_ms;
             state
                 .private_pending
-                .retain(|pending| now().saturating_sub(pending.created_at) < RETENTION_SECONDS);
+                .retain(|pending| pending.is_within_replay(now_ms));
             let key = if let Some(pending) = state
                 .private_pending
                 .iter()
@@ -189,7 +201,9 @@ impl WriteKey {
                     PrivatePendingWrite::builder()
                         .index(index)
                         .key(key)
-                        .created_at(now())
+                        .created_at(now_ms / 1000)
+                        .created_at_ms(Some(now_ms))
+                        .replay_for_ms(Some(replay_for_ms))
                         .build(),
                 );
                 key
@@ -211,10 +225,11 @@ impl WriteKey {
                 }
                 return Err(Failure::login_required());
             };
-            let found = state.private_pending.iter().any(|pending| {
-                &pending.index == index
-                    && now().saturating_sub(pending.created_at) < RETENTION_SECONDS
-            });
+            let now_ms = current_unix_millis();
+            let found = state
+                .private_pending
+                .iter()
+                .any(|pending| &pending.index == index && pending.is_within_replay(now_ms));
             Ok((false, found))
         })
     }
@@ -305,8 +320,6 @@ fn another_command_finished() -> Failure {
         "Another command finished this write. Run it again.",
     )
 }
-
-const RETENTION_SECONDS: u64 = 30 * 24 * 60 * 60;
 
 fn command_arguments() -> Vec<String> {
     env::args_os()

@@ -45,7 +45,7 @@ export function WaitingOnBanner({
   const formatAnswered =
     answeredLabel ??
     ((answer: string) =>
-      t("ui.requests.waitingOnBanner.answeredOnWeb", { answer }));
+      t("ui.compositions.waitingOnBanner.answeredOnWeb", { answer }));
   const waiting = status.state === "waiting";
   const variant = waiting ? (status.forViewer ? "you" : "other") : "answered";
 

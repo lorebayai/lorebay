@@ -25,7 +25,7 @@ use crate::credentials::{
     ReviewedProposal, Session, StateAccess, Store, WriteTarget, WriteTargetKind,
 };
 use crate::error::{Failure, Result};
-use crate::http::{Http, invalid_response, on_bases};
+use crate::http::{Http, invalid_response, on_bases, poll_interval};
 use crate::login::launch_browser;
 use crate::output::{
     self, AfterOutput, Field, Fields, GoalProposalReviewDelivery, Outcome, ProposalReviewDelivery,
@@ -283,7 +283,7 @@ pub(super) enum RequestPlace {
 impl RequestPlace {
     async fn named(store: &Store, supplied: Option<&str>, item: &str) -> Result<(Self, String)> {
         if supplied.is_none() && Uuid::parse_str(item).is_ok() {
-            let session = resolve_sign_in(store, REQUEST_GROUP)?;
+            let session = resolve_sign_in(store, REQUEST_GROUP).await?;
             return Ok((Self::Namespace(session), item.to_owned()));
         }
         let (space, key) = Space::item(store, supplied, item, REQUEST_GROUP).await?;
@@ -313,7 +313,7 @@ impl RequestPlace {
     }
 
     pub(super) async fn read(&self, key: &str) -> Result<Value> {
-        Http::new()?
+        Http::for_session(self.session())?
             .authorized(self.session(), Method::GET, &self.path(&[key])?, None)
             .await
     }
@@ -530,7 +530,7 @@ pub(super) async fn request(
     body: Option<&Value>,
     digest: Option<&str>,
 ) -> Result<Outcome> {
-    let response = Http::new()?
+    let response = Http::for_session(session)?
         .authorized_input(session, (method, &path), body, digest)
         .await?;
     Ok(request_outcome(response))
@@ -988,7 +988,7 @@ async fn list(
 }
 
 async fn waiting_on_you(store: &Store, page: Page, mode: OutputMode) -> Result<Outcome> {
-    let session = resolve_sign_in(store, REQUEST_GROUP)?;
+    let session = resolve_sign_in(store, REQUEST_GROUP).await?;
     let namespace = &session.sign_in.namespace;
     let listing = Listing::builder()
         .path(api_path(&[NAMESPACES, namespace, PERSON_REQUESTS])?)
@@ -1035,7 +1035,7 @@ async fn relayed(
             let reference = space.reference().to_owned();
             (space.session, Some(reference))
         }
-        None => (resolve_sign_in(store, REQUEST_GROUP)?, None),
+        None => (resolve_sign_in(store, REQUEST_GROUP).await?, None),
     };
     let mut query = vec![("view", "relayed".to_owned())];
     query.extend(space_filter.iter().cloned().map(|value| ("space", value)));
@@ -1534,10 +1534,12 @@ enum Watched {
     Proposal(Uuid),
 }
 
+const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
 enum ApprovalPoll {
-    Done(Outcome),
+    Done(Box<Outcome>),
     NoBrowser,
-    Pending,
+    Pending(Option<Duration>),
 }
 
 async fn poll_browser_approval(
@@ -1546,13 +1548,18 @@ async fn poll_browser_approval(
     destination: String,
     target: (&str, Watched),
 ) -> Result<Outcome> {
-    let http = Http::new()?;
+    let http = Http::for_session(session)?;
     let mut browser = Some(launch_browser(destination));
+    let mut interval = poll_interval(&waiting_body, DEFAULT_POLL_INTERVAL);
     loop {
-        match next_approval_poll(&http, session, target, &mut browser).await? {
-            ApprovalPoll::Pending => {}
+        match next_approval_poll(&http, session, target, interval, &mut browser).await? {
+            ApprovalPoll::Pending(next_interval) => {
+                if let Some(next_interval) = next_interval {
+                    interval = next_interval;
+                }
+            }
             ApprovalPoll::NoBrowser => return Ok(Outcome::sentence(waiting_body, String::new())),
-            ApprovalPoll::Done(outcome) => return Ok(outcome),
+            ApprovalPoll::Done(outcome) => return Ok(*outcome),
         }
     }
 }
@@ -1561,9 +1568,10 @@ async fn next_approval_poll(
     http: &Http,
     session: &Session,
     target: (&str, Watched),
+    interval: Duration,
     browser: &mut Option<oneshot::Receiver<bool>>,
 ) -> Result<ApprovalPoll> {
-    let poll = poll_approval_status(http, session, target);
+    let poll = poll_approval_status(http, session, target, interval);
     tokio::pin!(poll);
     match browser {
         Some(receiver) => tokio::select! {
@@ -1571,7 +1579,7 @@ async fn next_approval_poll(
             opened = receiver => {
                 *browser = None;
                 if opened == Ok(true) {
-                    Ok(ApprovalPoll::Pending)
+                    Ok(ApprovalPoll::Pending(None))
                 } else {
                     Ok(ApprovalPoll::NoBrowser)
                 }
@@ -1589,22 +1597,28 @@ async fn poll_approval_status(
     http: &Http,
     session: &Session,
     (path, watched): (&str, Watched),
+    interval: Duration,
 ) -> Result<ApprovalPoll> {
-    sleep(Duration::from_secs(1)).await;
+    sleep(interval).await;
     let body = http.authorized(session, Method::GET, path, None).await?;
-    match watched {
+    let next_interval = poll_interval(&body, DEFAULT_POLL_INTERVAL);
+    let result = match watched {
         Watched::Join => join_poll(body),
         Watched::Goal => goal_poll(body),
         Watched::Proposal(proposal) => change_poll(body, proposal),
-    }
+    }?;
+    Ok(match result {
+        ApprovalPoll::Pending(_) => ApprovalPoll::Pending(Some(next_interval)),
+        other => other,
+    })
 }
 
 fn goal_poll(body: Value) -> Result<ApprovalPoll> {
     match body["status"].as_str() {
-        Some("pending") => Ok(ApprovalPoll::Pending),
+        Some("pending") => Ok(ApprovalPoll::Pending(None)),
         Some("resolved") => {
             let text = receipt_line(&body, "confirm");
-            Ok(ApprovalPoll::Done(Outcome::sentence(body, text)))
+            Ok(ApprovalPoll::Done(Box::new(Outcome::sentence(body, text))))
         }
         Some("stale") => Err(Failure::local(
             REQUEST_ALREADY_STALE,
@@ -1617,10 +1631,10 @@ fn goal_poll(body: Value) -> Result<ApprovalPoll> {
 
 fn join_poll(body: Value) -> Result<ApprovalPoll> {
     match body["status"].as_str() {
-        Some("pending") => Ok(ApprovalPoll::Pending),
+        Some("pending") => Ok(ApprovalPoll::Pending(None)),
         Some("resolved") => {
             let text = receipt_line(&body, "approve");
-            Ok(ApprovalPoll::Done(Outcome::sentence(body, text)))
+            Ok(ApprovalPoll::Done(Box::new(Outcome::sentence(body, text))))
         }
         Some("withdrawn") => Err(withdrawn_while_waiting()),
         _ => Err(Failure::local(
@@ -1641,14 +1655,14 @@ fn change_poll(body: Value, proposal: Uuid) -> Result<ApprovalPoll> {
     match (change["status"].as_str(), body["status"].as_str()) {
         (Some("approved" | "dismissed" | "rejected"), _) => {
             let text = change_receipt(&body, change);
-            Ok(ApprovalPoll::Done(Outcome::sentence(body, text)))
+            Ok(ApprovalPoll::Done(Box::new(Outcome::sentence(body, text))))
         }
         (Some("withdrawn"), _) | (_, Some("withdrawn")) => Err(withdrawn_while_waiting()),
         (Some("stale"), _) | (_, Some("stale")) => Err(Failure::local(
             REQUEST_ALREADY_STALE,
             "This request is already stale.",
         )),
-        (Some("pending"), _) => Ok(ApprovalPoll::Pending),
+        (Some("pending"), _) => Ok(ApprovalPoll::Pending(None)),
         _ => Err(invalid_response()),
     }
 }
@@ -1995,7 +2009,7 @@ async fn approve_agent_join(session: &Session, current: Value, no_wait: bool) ->
         PERSON_REQUESTS,
         &request_id,
     ])?;
-    let latest = Http::new()?
+    let latest = Http::for_session(session)?
         .authorized(session, Method::GET, &path, None)
         .await?;
     if latest["status"] != "pending" {
@@ -2178,7 +2192,7 @@ async fn post_decision(
     write: &WriteKey,
 ) -> Result<Value> {
     let (path, body) = decision_call(place, target, action, input)?;
-    Http::new()?
+    Http::for_session(place.session())?
         .keyed_decision(place.session(), &path, &body, write)
         .await
 }

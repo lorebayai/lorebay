@@ -2,23 +2,23 @@ import { useTranslations } from "#translator";
 import { Delayed } from "../../../primitives/delayed";
 import { Skeleton } from "../../../primitives/skeleton";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
-import { SpaceLedger } from "../space-card";
+import { LoadingLedger } from "../space-card/loading-ledger";
 import { Header } from "./rows";
 import css from "./loading.module.css";
 
 const headingKeys = {
-  goals: "ui.spaces.loading.goals",
-  tasks: "ui.spaces.loading.tasks",
-  members: "ui.spaces.loading.members",
-  "org-spaces": "ui.spaces.loading.orgSpaces",
-  "knowledge-entry": "ui.spaces.loading.knowledgeEntry",
+  goals: "ui.spaceParts.loading.goals",
+  tasks: "ui.spaceParts.loading.tasks",
+  members: "ui.spaceParts.loading.members",
+  "org-spaces": "ui.spaceParts.loading.orgSpaces",
+  "knowledge-entry": "ui.spaceParts.loading.knowledgeEntry",
 } as const;
 const loadingKeys = {
-  goals: "ui.spaces.loading.loadingGoals",
-  tasks: "ui.spaces.loading.loadingTasks",
-  members: "ui.spaces.loading.loadingMembers",
-  "org-spaces": "ui.spaces.loading.loadingOrgSpaces",
-  "knowledge-entry": "ui.spaces.loading.loadingKnowledgeEntry",
+  goals: "ui.spaceParts.loading.loadingGoals",
+  tasks: "ui.spaceParts.loading.loadingTasks",
+  members: "ui.spaceParts.loading.loadingMembers",
+  "org-spaces": "ui.spaceParts.loading.loadingOrgSpaces",
+  "knowledge-entry": "ui.spaceParts.loading.loadingKnowledgeEntry",
 } as const;
 const rows = [1, 2, 3];
 
@@ -113,7 +113,7 @@ export function SpacePageLoading({
       >
         {knownLoadingKey
           ? t(knownLoadingKey)
-          : t("ui.spaces.loading.loadingFile")}
+          : t("ui.spaceParts.loading.loadingFile")}
       </VisuallyHidden>
       {!showTitle ? null : hideTitleVisually && knownTitle ? (
         <VisuallyHidden render={headingLevel === 2 ? <h2 /> : <h1 />}>
@@ -166,13 +166,9 @@ export function SpacePageLoading({
           ))}
         </div>
       ) : page === "org-spaces" ? (
-        <SpaceLedger
-          spaces={[]}
-          loading
-          showGoals={false}
+        <LoadingLedger
           phone={phone}
-          title={t("ui.spaces.loading.yourSpaces")}
-          onOpen={() => {}}
+          title={t("ui.spaceParts.loading.yourSpaces")}
         />
       ) : page === "goals" || page === "tasks" ? (
         <div className={css.recordList}>

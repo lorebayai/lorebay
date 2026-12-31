@@ -41,7 +41,7 @@ pub(super) async fn run(
             person_remove::run(store, person, id, yes, mode).await
         }
         PersonCommand::List(page) => {
-            let session = addressing::resolve_sign_in(store, PERSON_GROUP)?;
+            let session = addressing::resolve_sign_in(store, PERSON_GROUP).await?;
             let namespace = &session.sign_in.namespace;
             list_page_with_total(
                 &session,
@@ -75,7 +75,8 @@ const USERS: &str = "people";
 /// Resets a person's sign-in and prints the link that sets their new password.
 async fn setup_link(store: &Store, person: Option<&str>, id: Option<&str>) -> Result<Outcome> {
     let session =
-        addressing::resolve_sign_in_for_surface(store, SERVER_GROUP, SERVER_SETTINGS_SURFACE)?;
+        addressing::resolve_sign_in_for_surface(store, SERVER_GROUP, SERVER_SETTINGS_SURFACE)
+            .await?;
     if !session.sign_in.lists_command(SERVER_GROUP, SETUP_LINK_VERB) {
         return Err(super::unsupported(&[SERVER_GROUP.to_owned()]));
     }
@@ -88,7 +89,7 @@ async fn setup_link(store: &Store, person: Option<&str>, id: Option<&str>) -> Re
             ),
         ));
     }
-    let http = Http::new()?;
+    let http = Http::for_session(&session)?;
     let account = match WriteKey::saved_target(store, &session.sign_in).await? {
         Some(saved) => saved.id,
         None => account_argument(&http, &session, person, id).await?,
@@ -293,7 +294,7 @@ async fn change(
     role: Option<OrgRole>,
 ) -> Result<Outcome> {
     api_path(&[person])?;
-    let session = addressing::resolve_sign_in(store, PERSON_GROUP)?;
+    let session = addressing::resolve_sign_in(store, PERSON_GROUP).await?;
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace, USERS, person])?;
     let mut request = Map::new();
     if let Some(name) = name {
@@ -302,7 +303,7 @@ async fn change(
     if let Some(role) = role {
         request.insert("role".to_owned(), json!(role.as_str()));
     }
-    let body = Http::new()?
+    let body = Http::for_session(&session)?
         .authorized(
             &session,
             Method::PATCH,

@@ -42,10 +42,10 @@ function OpenLink({ link }: OpenLinkProps) {
       render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
     >
       <span className={styles.openLabel}>
-        {t("ui.files.linkCard.open")}
+        {t("ui.compositions.linkCard.open")}
         <Icon icon={ExternalLink} className={styles.externalIcon} />
         <VisuallyHidden>
-          {` ${t("ui.files.linkCard.openCompactSr", {
+          {` ${t("ui.compositions.linkCard.openCompactSr", {
             title: `\u2068${link.title}\u2069`,
             source: link.source,
           })}`}
@@ -131,7 +131,7 @@ function EvidenceLine({ check, copy }: LinkEvidence) {
 
   return (
     <p className={styles.evidence}>
-      {t.rich("ui.files.linkCard.evidenceLine", {
+      {t.rich("ui.compositions.linkCard.evidenceLine", {
         checkText: check,
         date: copy.asOf,
         check: (chunks) => <span className={styles.check}>{chunks}</span>,
@@ -156,14 +156,14 @@ function LinkCardActions({
       aria-pressed={reportAction.reported}
       pendingAnnouncement={
         reportAction.reported
-          ? t("ui.files.linkCard.withdrawingReport")
-          : t("ui.files.linkCard.reportingProblem")
+          ? t("ui.compositions.linkCard.withdrawingReport")
+          : t("ui.compositions.linkCard.reportingProblem")
       }
       onClick={() => reportAction.onChange(!reportAction.reported)}
     >
       {reportAction.reported
-        ? t("ui.files.linkCard.withdrawReport")
-        : t("ui.files.linkCard.cantOpen")}
+        ? t("ui.compositions.linkCard.withdrawReport")
+        : t("ui.compositions.linkCard.cantOpen")}
     </Button>
   );
   // Render the Button directly so DialogFooter sees data-dialog-submit when ordering actions.
@@ -175,9 +175,12 @@ function LinkCardActions({
       render={<a href={link.href} target="_blank" rel="noopener noreferrer" />}
     >
       <span className={styles.openLabel}>
-        {t("ui.files.linkCard.openIn", { source: link.source })}
+        {t("ui.compositions.linkCard.openIn", { source: link.source })}
         <Icon icon={ExternalLink} className={styles.externalIcon} />
-        <VisuallyHidden> {t("ui.files.linkCard.openNewTab")}</VisuallyHidden>
+        <VisuallyHidden>
+          {" "}
+          {t("ui.compositions.linkCard.openNewTab")}
+        </VisuallyHidden>
       </span>
     </Button>
   );
@@ -237,7 +240,7 @@ export function LinkCard({
           )}
         </h3>
         <div className={styles.byline}>
-          {t.rich("ui.files.linkCard.recordedByLine", {
+          {t.rich("ui.compositions.linkCard.recordedByLine", {
             person: recordedFor,
             date: recordedAt,
             label: (chunks) => <span>{chunks}</span>,
@@ -249,7 +252,7 @@ export function LinkCard({
         {summary && (
           <p className={styles.summary}>
             <span>
-              {t.rich("ui.files.linkCard.agentSummary", {
+              {t.rich("ui.compositions.linkCard.agentSummary", {
                 name: agent.name,
                 v: (value) => <bdi>{value}</bdi>,
               })}
@@ -260,7 +263,7 @@ export function LinkCard({
         <div className={styles.facts}>
           {version.kind === "live" ? (
             <p className={styles.version}>
-              {t.rich("ui.files.linkCard.liveStatus", {
+              {t.rich("ui.compositions.linkCard.liveStatus", {
                 date: version.statusAsOf,
                 age: version.statusAge,
                 head: (chunks) => <span>{chunks}</span>,
@@ -269,7 +272,7 @@ export function LinkCard({
             </p>
           ) : (
             <p className={styles.version}>
-              {t.rich("ui.files.linkCard.commitLine", {
+              {t.rich("ui.compositions.linkCard.commitLine", {
                 commitHash: version.commit,
                 state: version.state,
                 date: recordedAt,
@@ -281,19 +284,22 @@ export function LinkCard({
               })}
             </p>
           )}
-          <p>{t("ui.files.linkCard.access", { access })}</p>
+          <p>{t("ui.compositions.linkCard.access", { access })}</p>
           {evidence && <EvidenceLine {...evidence} />}
         </div>
         <LinkReports
           reports={reports}
           action={reportAction}
-          reportedAnnouncement={t("ui.files.linkCard.reportedAnnouncement", {
-            title: `\u2068${link.title}\u2069`,
-            person: `\u2068${recordedFor.split(" ")[0] ?? recordedFor}\u2069`,
-          })}
+          reportedAnnouncement={t(
+            "ui.compositions.linkCard.reportedAnnouncement",
+            {
+              title: `\u2068${link.title}\u2069`,
+              person: `\u2068${recordedFor.split(" ")[0] ?? recordedFor}\u2069`,
+            },
+          )}
         />
         <p className={styles.location}>
-          {t("ui.files.linkCard.location", {
+          {t("ui.compositions.linkCard.location", {
             source: link.source,
             brand: t("brand"),
           })}

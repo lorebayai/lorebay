@@ -224,7 +224,7 @@ function Confirmation({
       {children}
       {action.failed && (
         <ConfirmationError>
-          {errorMessage ?? t("ui.patterns.dangerZone.error")}
+          {errorMessage ?? t("ui.compositions.dangerZone.error")}
         </ConfirmationError>
       )}
     </ConfirmDialog>
@@ -273,15 +273,15 @@ function TypedConfirmation({
   const lowercase = confirmationText.toLowerCase();
   const textTag = { v: (chunks: ReactNode) => <bdi>{chunks}</bdi> };
   const hint = matches
-    ? t("ui.patterns.dangerZone.matches")
+    ? t("ui.compositions.dangerZone.matches")
     : value && value.toLowerCase() === lowercase
       ? t.rich(
           confirmationText === lowercase
-            ? "ui.patterns.dangerZone.useLowercase"
-            : "ui.patterns.dangerZone.matchCapitalization",
+            ? "ui.compositions.dangerZone.useLowercase"
+            : "ui.compositions.dangerZone.matchCapitalization",
           { text: confirmationText, ...textTag },
         )
-      : t.rich("ui.patterns.dangerZone.typeToContinue", {
+      : t.rich("ui.compositions.dangerZone.typeToContinue", {
           text: confirmationText,
           ...textTag,
         });
@@ -321,7 +321,7 @@ function TypedConfirmation({
           )}
           <div className={styles.confirmation}>
             <label htmlFor={id} className={styles.label}>
-              {t.rich("ui.patterns.dangerZone.typeToConfirm", {
+              {t.rich("ui.compositions.dangerZone.typeToConfirm", {
                 text: confirmationText,
                 code: (chunks) => <code>{chunks}</code>,
                 ...textTag,
@@ -362,7 +362,7 @@ function TypedConfirmation({
           </div>
           {action.failed && (
             <ConfirmationError>
-              {errorMessage ?? t("ui.patterns.dangerZone.error")}
+              {errorMessage ?? t("ui.compositions.dangerZone.error")}
             </ConfirmationError>
           )}
         </div>
@@ -443,7 +443,7 @@ function PhoneConfirmation({
             {children}
             {action.failed && (
               <ConfirmationError>
-                {errorMessage ?? t("ui.patterns.dangerZone.error")}
+                {errorMessage ?? t("ui.compositions.dangerZone.error")}
               </ConfirmationError>
             )}
           </>

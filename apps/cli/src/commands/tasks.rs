@@ -168,7 +168,7 @@ async fn start(store: &Store, options: TaskStartOptions) -> Result<Outcome> {
     if let Some(goal) = options.goal {
         request["goal"] = json!(goal);
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -181,7 +181,7 @@ async fn start(store: &Store, options: TaskStartOptions) -> Result<Outcome> {
 
 async fn create(store: &Store, options: TaskCreateOptions) -> Result<Outcome> {
     let (space, parent) = task_named(store, options.space.as_deref(), &options.parent).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let parent = http
         .authorized(
             &space.session,
@@ -216,7 +216,7 @@ async fn create(store: &Store, options: TaskCreateOptions) -> Result<Outcome> {
 async fn claim(store: &Store, options: TaskClaimOptions) -> Result<Outcome> {
     let (space, task) = task_named(store, options.space.as_deref(), &options.task).await?;
     let request = options.take_over.then(|| json!({"take_over": true}));
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -388,7 +388,7 @@ async fn verify(space: &Space, task: &str, options: VerifyOptions) -> Result<Out
     if let Some(version) = options.version {
         payload["version"] = json!(version);
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -429,7 +429,7 @@ async fn review(space: &Space, task: &str, reviewer: Option<&str>) -> Result<Out
         Some(reviewer) => json!({ "reviewer": reviewer }),
         None => json!({}),
     };
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -460,7 +460,7 @@ fn review_output(body: Value) -> Outcome {
 }
 
 async fn post_verdict(space: &Space, task: &str, verb: &str, payload: Value) -> Result<Outcome> {
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .decision(
             &space.session,
             &space.path(&[TASKS, task, verb])?,
@@ -547,7 +547,7 @@ async fn run_verdict(command: TaskCommand, store: &Store) -> Result<Outcome> {
 }
 
 pub(super) async fn read(space: &Space, task: &str) -> Result<Outcome> {
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,
@@ -572,7 +572,7 @@ async fn read_with_take_back(space: &Space, task: &str) -> Result<Outcome> {
     if next.is_some() {
         let task_id = required_text(&body, "task_id")?;
         let space_id = required_text(&body["space"], "id")?;
-        let by_id = space_by_ids(&Http::new()?, space, space_id).await?;
+        let by_id = space_by_ids(&Http::for_session(&space.session)?, space, space_id).await?;
         let listing = results_listing(&by_id, task_id, String::new())?;
         while let Some(cursor) = next {
             let page = read_page(
@@ -652,7 +652,7 @@ async fn change(space: &Space, task_id: &str, options: TaskChangeOptions) -> Res
             request.insert(field.into(), json!(value));
         }
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized_input(
             &space.session,
             (Method::PATCH, &space.path(&[TASKS, task_id])?),
@@ -664,7 +664,7 @@ async fn change(space: &Space, task_id: &str, options: TaskChangeOptions) -> Res
 }
 
 async fn cancel(space: &Space, task_id: &str, reason: &str, yes: bool) -> Result<Outcome> {
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let (space, id) = super::pin_target(
         &http,
         space,
@@ -933,7 +933,7 @@ async fn outline(
         }
     }
     let path = space.path(&[TASKS, &task, "outline"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,
@@ -1048,6 +1048,7 @@ fn task_output(body: Value, take_back: Option<Field>) -> Outcome {
         push_standard_field(&body, &mut fields, label, field);
     }
     push_result_fields(&body, &mut fields);
+    push_stepped_in(&body, &mut fields);
     let suggestions = body["suggestions"]
         .as_array()
         .into_iter()
@@ -1065,6 +1066,49 @@ fn task_output(body: Value, take_back: Option<Field>) -> Outcome {
     }
     fields.push(Field::Multiline("Files", task_files(&body["files"])));
     Outcome::new(body, Fields::builder().values(fields).build())
+}
+
+fn push_stepped_in(body: &Value, fields: &mut Vec<Field>) {
+    let stepped_in = &body["stepped_in"];
+    if stepped_in.is_null() {
+        return;
+    }
+    let lines = stepped_in["suggestions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(suggestion_line)
+        .chain(
+            stepped_in["answers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(stepped_in_answer_line),
+        )
+        .collect::<Vec<_>>();
+    if lines.is_empty() {
+        return;
+    }
+    fields.push(Field::Multiline(
+        "Where people stepped in",
+        lines.join("\n"),
+    ));
+}
+
+fn stepped_in_answer_line(answer: &Value) -> String {
+    if let Some(say) = answer["say"].as_str() {
+        return say.to_owned();
+    }
+    let outcome = answer["resolution"]["outcome"]
+        .as_str()
+        .map_or_else(String::new, |words| format!(": {words}"));
+    format!(
+        "{} {} by {}{outcome} · {}",
+        display_value(&answer["key"]),
+        display_value(&answer["status"]),
+        display_value(&answer["decided_by"]),
+        display_time(&answer["decided_at"])
+    )
 }
 
 fn push_short_link(body: &Value, fields: &mut Vec<Field>) {
@@ -1570,7 +1614,7 @@ async fn suggest(store: &Store, options: TaskSuggestOptions) -> Result<Outcome> 
     let words = read_suggestion_words(words)?;
     let anchors = parse_suggestion_anchors(on)?;
     let (space, task) = task_named(store, space.as_deref(), &task).await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -1658,7 +1702,7 @@ pub(super) async fn run_suggestion_action(
     payload: Option<&Value>,
 ) -> Result<Outcome> {
     let (space, suggestion) = suggestion_named(store, space, suggestion).await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,

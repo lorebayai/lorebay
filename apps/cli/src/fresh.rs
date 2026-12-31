@@ -22,7 +22,6 @@ use crate::output;
 
 const STEPS_PATH: &str = "/v1/me/cli-steps";
 const FRESH_SIGN_IN_REQUIRED: &str = "session.fresh_sign_in_required";
-const MAX_STEP_SECONDS: u64 = 600;
 
 pub(crate) fn take_challenge(error: &mut Failure) -> Option<Secret<String>> {
     let Failure::Server { body, .. } = error else {
@@ -65,8 +64,9 @@ pub(crate) async fn confirm(
     let deadline = started
         .checked_add(Duration::from_secs(step.expires_in))
         .ok_or_else(invalid_response)?;
+    let max_step_seconds = sign_in.limits().step_seconds;
     if step.interval == 0
-        || !(1..=MAX_STEP_SECONDS).contains(&step.expires_in)
+        || !(1..=max_step_seconds).contains(&step.expires_in)
         || step.user_code.expose().is_empty()
     {
         return Err(invalid_response());

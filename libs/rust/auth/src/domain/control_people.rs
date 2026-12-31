@@ -1,16 +1,18 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::Context;
+use chrono::{DateTime, Utc};
 use futures_util::{FutureExt, future::BoxFuture};
 use lorebay_core::{
     AgentRemovalPreview, ApprovalValue, CallTarget, Caller, CallerError, ChangeReading,
-    ControlOperation, ControlRequest, OrgRole, OwnSubject, Person, PersonError, PersonRequestEntry,
-    PersonRequestError, PrivateAgentWorkPreview, PrivateGoalsPreview, PrivateRequestsPreview,
-    PrivateSpaceOwnersPreview, ReadingLine, Refusal, RefusalKind, ResolveAsk, ResolvedAsk,
-    RoleChange, SpaceOwnersPreview, SpacePassingGoalPreview, SpacePassingRequestsPreview,
-    SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer, Verdict, Write, WriteOperation,
-    active_person_by_username, change_holds, departing_agent_line, lock_person_control_change,
-    namespace_name, person_by_id, resolve_tenant,
+    ControlOperation, ControlRequest, KnowledgeProposalVendor, OrgRole, OwnSubject, Person,
+    PersonError, PersonRequestEntry, PersonRequestError, PrivateAgentWorkPreview,
+    PrivateGoalsPreview, PrivateRequestsPreview, PrivateSpaceOwnersPreview, ReadingLine, Refusal,
+    RefusalKind, ResolveAsk, ResolvedAsk, RoleChange, SpaceOwnersPreview, SpacePassingGoalPreview,
+    SpacePassingRequestsPreview, SpaceWithdrawnRequestsPreview, TenantError, TextSanitizer,
+    Verdict, Write, WriteOperation, active_person_by_username, change_holds, departing_agent_line,
+    lock_person_control_change, namespace_name, person_by_id, resolve_tenant,
 };
 use lorebay_http::present;
 use lorebay_messages::{Message, Value as MessageValue, message};
@@ -468,40 +470,60 @@ fn removal_lines(preview: PersonRemovalPreview) -> Vec<ReadingLine> {
         message!(messages, "control-approval-label-access").english(),
         preview.access_line().english(),
     );
-    let departure = preview.departure;
+    let PersonRemovalPreview {
+        departure,
+        vendors,
+        cli_sign_ins,
+        server,
+        ..
+    } = preview;
     let mut lines = vec![access];
     lines.extend(owner_lines(departure.space_owners));
     lines.extend(departure.private_space_owners.map(private_owners_line));
     lines.extend(goal_lines(departure.passing_goals));
     lines.extend(departure.private_goals.map(private_goals_line));
-    lines.extend(departure.agents.into_iter().map(agent_line));
+    lines.extend(
+        departure
+            .agents
+            .into_iter()
+            .map(|agent| agent_line(agent, &vendors)),
+    );
     lines.extend(departure.private_work.map(private_work_line));
     let withdrawn = departure.withdrawn_requests.into_iter();
     lines.extend(withdrawn.map(withdrawn_line));
     lines.extend(departure.passing_requests.into_iter().map(passing_line));
     lines.extend(departure.private_requests.map(private_requests_line));
-    if preview.cli_sign_ins > 0 {
+    if cli_sign_ins > 0 {
         let ended = message!(
             messages,
             "control-approval-ended",
-            count = approval_count(preview.cli_sign_ins)
+            count = approval_count(cli_sign_ins)
         );
-        let sign_ins = [("", preview.cli_sign_ins)];
+        let sign_ins = [("", cli_sign_ins)];
         let name = message!(messages, "control-approval-label-cli").english();
         lines.push(ReadingLine::counted(name, ended.english(), sign_ins));
     }
-    lines.extend(preview.server.lines.into_iter().map(|line| {
+    lines.extend(server.lines.into_iter().map(|line| {
         let name = message!(messages, "control-approval-label-server").english();
         ReadingLine::stated(name, line.english())
     }));
     lines
 }
 
-fn agent_line(agent: AgentRemovalPreview) -> ReadingLine {
+fn agent_line(
+    agent: AgentRemovalPreview,
+    vendors: &BTreeMap<String, KnowledgeProposalVendor>,
+) -> ReadingLine {
+    let vendor = vendors
+        .get(&agent.agent_id)
+        .map(|vendor| vendor.name.as_str())
+        .filter(|name| !name.is_empty());
     let name = message!(
         messages,
         "control-approval-label-agent",
-        name = MessageValue::Text(agent.agent_name.clone())
+        name = MessageValue::Text(agent.agent_name.clone()),
+        has_vendor = MessageValue::Text(if vendor.is_some() { "true" } else { "false" }.into()),
+        vendor = MessageValue::Text(vendor.unwrap_or_default().to_owned())
     );
     let effects = message!(
         messages,
@@ -776,7 +798,8 @@ impl PersonOperation {
             .english(),
         )];
         if self.mode == WriteMode::Remove {
-            let preview = person_control_preview(write, viewer, person, approval)
+            let now = DateTime::<Utc>::from(self.clock.now());
+            let preview = person_control_preview(write, viewer, person, approval, now)
                 .await
                 .map_err(people_error)?;
             unseen = Some(handoffs_line(&preview.departure.private_handoffs));
