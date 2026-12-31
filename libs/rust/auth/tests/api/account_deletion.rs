@@ -2823,3 +2823,62 @@ async fn confirmed_deletion_refuses_the_cli_link_read() -> Result<()> {
     })
     .await
 }
+
+#[tokio::test]
+async fn delete_account_preview_includes_org_agent_vendor() -> Result<()> {
+    with_database(async |db| {
+        let (_, state) = cli_deletion_harness(db, true).await?;
+        let cli = cli_sign_in(&state, "alice").await?;
+        let browser = create_browser_session(&state, "alice").await?;
+        let owner = super::tokens::token_caller(&state, token(&cli)?, "org-a").await?;
+        let prompt = super::named_agents::team_prompt(&state, &cli).await?;
+        let tool = super::named_agents::connection(&state, token(&cli)?, "Claude Code").await?;
+        let agent_id =
+            super::named_agents::seed_joined_agent(&state, &prompt, &tool, "Harbor").await?;
+        let expected = org_agent_vendor(&state, &owner, &prompt.space.id, &agent_id).await?;
+        let preview = auth_json(
+            &state,
+            (Method::DELETE, "/me/account"),
+            json!({}),
+            Some(token(&browser)?),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        let org = preview["preview"]
+            .as_array()
+            .context("preview array")?
+            .iter()
+            .find(|item| item["kind"] == "org")
+            .context("org preview item")?;
+        let agent = &org["agents"][0];
+        assert_eq!(agent["id"], agent_id);
+        assert_eq!(agent["vendor"], serde_json::to_value(&expected)?);
+        let name = expected.as_ref().map_or("", |vendor| vendor.name.as_str());
+        assert_eq!(agent["harness"], name);
+        Ok(())
+    })
+    .await
+}
+
+async fn org_agent_vendor(
+    state: &AuthState,
+    owner: &Caller,
+    space_id: &str,
+    agent_id: &str,
+) -> Result<Option<lorebay_core::KnowledgeProposalVendor>> {
+    let roster = lorebay_core::list_space_members(
+        &state.library,
+        owner,
+        space_id,
+        PageOptions::new(None, None, PageSizes::default())?,
+        lorebay_core::SpaceMemberFilters::default(),
+    )
+    .await?;
+    let member = roster
+        .items
+        .into_iter()
+        .flat_map(|row| row.agents)
+        .find(|row| row.agent.id == agent_id)
+        .context("space agent member")?;
+    Ok(member.agent.vendor)
+}

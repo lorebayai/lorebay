@@ -691,6 +691,11 @@ fn confirm_archive(preview: &Value, space: &str, yes: bool, mode: OutputMode) ->
             "Agents to disconnect: {}",
             counts["agents_disconnected"]
         )?;
+        for agent in counts["agents"].as_array().into_iter().flatten() {
+            if let Some(name) = agent["name"].as_str() {
+                writeln!(stderr, "  {}", output::safe(name))?;
+            }
+        }
         writeln!(stderr, "Tasks to cancel: {}", counts["tasks_canceled"])?;
         writeln!(
             stderr,
@@ -702,6 +707,15 @@ fn confirm_archive(preview: &Value, space: &str, yes: bool, mode: OutputMode) ->
             "Requests to withdraw: {}",
             counts["requests_withdrawn"]
         )?;
+        writeln!(stderr, "Goals to freeze: {}", counts["goals_frozen"])?;
+        for goal in counts["goals"].as_array().into_iter().flatten() {
+            if let Some(key) = goal["key"].as_str() {
+                let key = output::safe(key);
+                let title = output::safe(goal["title"].as_str().unwrap_or_default());
+                let separator = if title.is_empty() { "" } else { " " };
+                writeln!(stderr, "  {key}{separator}{title}")?;
+            }
+        }
     }
     if yes {
         return Ok(());

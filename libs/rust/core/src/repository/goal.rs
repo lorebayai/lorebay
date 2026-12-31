@@ -6,7 +6,7 @@ use sea_orm::sea_query::{
 use sea_orm::sea_query::{Func, SimpleExpr};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select,
+    QueryFilter, QueryOrder, QuerySelect, Select,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -293,11 +293,15 @@ impl<C: ConnectionTrait> GoalRepository<'_, C> {
             .await
     }
 
-    pub async fn count_active_in_space(&self, space: Uuid) -> Result<u64, DbErr> {
+    pub async fn active_in_space(&self, space: Uuid) -> Result<Vec<(Uuid, i64, String)>, DbErr> {
         Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Number, Column::Title])
             .filter(Column::SpaceId.eq(space))
             .filter(Column::State.eq("active"))
-            .count(self.connection)
+            .order_by_asc(Column::Number)
+            .into_tuple()
+            .all(self.connection)
             .await
     }
 

@@ -689,3 +689,65 @@ async fn insert_host_row(tx: &DatabaseTransaction, id: Uuid) -> Result<(), OrgPe
     .await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn remove_person_preview_includes_agent_vendor() -> Result<()> {
+    with_database(async |db| {
+        let (harness, auth, _) = super::named_agents::agent_org(db, &["alice", "bob"]).await?;
+        let alice = super::helpers::cli_sign_in(&auth, "alice").await?;
+        let owner = token_caller(&auth, token(&alice)?, "org-a").await?;
+        super::named_agents::seed_org_admin(&harness, &owner.person_id).await?;
+        let prompt = super::named_agents::team_prompt(&auth, &alice).await?;
+        let bob = super::helpers::cli_sign_in(&auth, "bob").await?;
+        let tool = super::named_agents::connection(&auth, token(&bob)?, "Claude Code").await?;
+        let agent_id =
+            super::named_agents::seed_joined_agent(&auth, &prompt, &tool, "Harbor").await?;
+        let expected = space_agent_vendor(&auth, &owner, &prompt.space.id, &agent_id).await?;
+        let bob_id = person_id_in(&harness, Uuid::parse_str(&owner.tenant_id)?, "bob").await?;
+        let mut accounts = auth.clone();
+        accounts.people_source = lorebay_auth::PeopleSource::Accounts;
+        let preview = auth_json(
+            &accounts,
+            (
+                Method::DELETE,
+                &format!("/namespaces/org-a/people/{bob_id}"),
+            ),
+            json!({}),
+            Some(token(&alice)?),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        )
+        .await?;
+        let agent = preview["preview"]
+            .as_array()
+            .context("preview array")?
+            .iter()
+            .find(|item| item["kind"] == "agent" && item["agent_id"] == agent_id)
+            .context("agent preview item")?;
+        assert_eq!(agent["vendor"], serde_json::to_value(&expected)?);
+        Ok(())
+    })
+    .await
+}
+
+async fn space_agent_vendor(
+    auth: &AuthState,
+    owner: &Caller,
+    space_id: &str,
+    agent_id: &str,
+) -> Result<Option<lorebay_core::KnowledgeProposalVendor>> {
+    let roster = lorebay_core::list_space_members(
+        &auth.library,
+        owner,
+        space_id,
+        lorebay_core::PageOptions::new(None, None, lorebay_http::PageSizes::default())?,
+        lorebay_core::SpaceMemberFilters::default(),
+    )
+    .await?;
+    let member = roster
+        .items
+        .into_iter()
+        .flat_map(|row| row.agents)
+        .find(|row| row.agent.id == agent_id)
+        .context("space agent member")?;
+    Ok(member.agent.vendor)
+}
