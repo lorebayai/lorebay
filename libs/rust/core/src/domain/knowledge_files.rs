@@ -1380,6 +1380,27 @@ pub(super) async fn review_files<'a>(
         .collect())
 }
 
+/// Reads hide a removed entry's files, but a restore keeps them: its review names them unlinked.
+pub(super) async fn kept_files(
+    tx: &DatabaseTransaction,
+    settings: &LibrarySettings,
+    tenant: Uuid,
+    ids: &[Uuid],
+) -> Result<ReviewFiles, DbErr> {
+    let files = AgentFileRepository::builder().connection(tx).build();
+    let rows = files.in_tenant(tenant, ids).await?;
+    let visibility = FileVisibility::load(tx, &rows).await?;
+    Ok(rows
+        .iter()
+        .filter(|row| row.knowledge_name.is_some() && visibility.visible(row))
+        .map(|row| {
+            let mut file = proposal_file(settings, row);
+            file.short_link = None;
+            (row.id, ReviewFile { file, live: true })
+        })
+        .collect())
+}
+
 async fn review_file_access(
     tx: &DatabaseTransaction,
     caller: Option<&Caller>,
