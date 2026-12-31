@@ -124,9 +124,12 @@ function ScopePicker({
               className={css.scopeButton}
               trailingIcon={ChevronRight}
               disabled={disabled}
-              aria-label={t("ui.widgetPatterns.widgetGrid.spacesFor", {
-                widget: entry.label,
-              })}
+              aria-label={`${currentLabel}, ${t(
+                "ui.widgetPatterns.widgetGrid.spacesFor",
+                {
+                  widget: entry.label,
+                },
+              )}`}
             >
               {currentLabel}
             </Button>

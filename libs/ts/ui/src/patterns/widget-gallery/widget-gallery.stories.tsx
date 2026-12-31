@@ -364,6 +364,7 @@ function renderCard(id: string, scope?: readonly string[], phone = false) {
         title={entry.title}
         icon={entry.icon}
         size={phone ? "phone" : "M"}
+        headingLevel={2}
       >
         <Summary widgetId={id} scope={scope} />
       </WidgetFrame>

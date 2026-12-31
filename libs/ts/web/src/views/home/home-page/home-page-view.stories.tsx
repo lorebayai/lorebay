@@ -570,20 +570,26 @@ async function attemptHomePin({
   const existingGoal = canvas
     .queryAllByRole("link")
     .find((link) => link.getAttribute("href")?.endsWith("/goals/G-1"));
-  if (!existingGoal) {
+  if (existingGoal) {
+    await userEvent.click(existingGoal);
+  } else {
     const goalsRow = requiredFixture(
       canvasElement.querySelector<HTMLElement>('[data-layout-kind="goals"]'),
       "Phone Goals summary row",
     );
     await userEvent.click(goalsRow);
+    const panel = await page.findByRole("complementary", { name: "Goals" });
+    const goalButton = await waitFor(() =>
+      requiredFixture(
+        panel.querySelector<HTMLElement>('[data-goal-key="G-1"] button'),
+        "Pinned Crew launch goal",
+      ),
+    );
+    await userEvent.click(goalButton);
+    await userEvent.click(
+      await page.findByRole("link", { name: "View goal" }),
+    );
   }
-  const goal = requiredFixture(
-    (await page.findAllByRole("link")).find((link) =>
-      link.getAttribute("href")?.endsWith("/goals/G-1"),
-    ),
-    "Pinned Crew launch goal",
-  );
-  await userEvent.click(goal);
   await userEvent.click(
     await page.findByRole("button", {
       name: "Goal actions",
