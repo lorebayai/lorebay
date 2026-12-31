@@ -65,7 +65,11 @@ import {
   KnowledgeHeader,
   KnowledgeMenu,
 } from "./knowledge-header";
-import { KnowledgeReading, type ChangeLink } from "./knowledge-reading";
+import {
+  KnowledgeReading,
+  type ChangeLink,
+  type WaitingEntryActor,
+} from "./knowledge-reading";
 import { KnowledgeResults, type KnowledgeSearch } from "./knowledge-results";
 import { KnowledgeWaiting } from "./knowledge-waiting";
 import {
@@ -117,6 +121,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   asOf?: string;
   spaceName?: string;
   waiting?: Waiting;
+  /** Entry-scoped proposer for the open entry's waiting band. */
+  waitingActor?: WaitingEntryActor;
   /** Pending changes from the reader or their agents, told on the first page. */
   own?: { waiting: number; redo: number };
   /** Where the open entry's waiting line leads this reader. */
@@ -666,6 +672,7 @@ function KnowledgeLibrary(
               onAction,
               onFix,
               waiting,
+              waitingActor: props.waitingActor,
               changeLink: props.changeLink,
               versionCount: props.versionCount,
               asOf,
@@ -1113,7 +1120,7 @@ function KnowledgeLibrary(
                         : undefined
                     }
                   >
-                    {!entry.removed && !props.entryHistory && (
+                    {!entry.removed && (
                       <div className={styles.coverTools}>
                         {!phone && canEdit && canWrite && !entry.proposed && (
                           <Button
@@ -1166,33 +1173,29 @@ function KnowledgeLibrary(
                         />
                       </div>
                     )}
-                    {(entry.removed ||
-                      (hasPhoneSearch && props.entryHistory)) && (
+                    {entry.removed && (
                       <div className={styles.coverTools}>
-                        {entry.removed && (
+                        <IconButton
+                          className={styles.coverIcon}
+                          size={phone ? "touch" : "md"}
+                          icon={Link2}
+                          label={t("web.library.header.copyLink")}
+                          onClick={() => {
+                            handleEntryAction("/copy-link");
+                          }}
+                        />
+                        {hasPhoneSearch && (
                           <IconButton
+                            data-cover-search=""
                             className={styles.coverIcon}
-                            size={phone ? "touch" : "md"}
-                            icon={Link2}
-                            label={t("web.library.header.copyLink")}
+                            size="touch"
+                            icon={Search}
+                            label={t("web.library.header.searchLabel")}
                             onClick={() => {
-                              handleEntryAction("/copy-link");
+                              setPhoneSearch(pathKey);
                             }}
                           />
                         )}
-                        {hasPhoneSearch &&
-                          (entry.removed || props.entryHistory) && (
-                            <IconButton
-                              data-cover-search=""
-                              className={styles.coverIcon}
-                              size="touch"
-                              icon={Search}
-                              label={t("web.library.header.searchLabel")}
-                              onClick={() => {
-                                setPhoneSearch(pathKey);
-                              }}
-                            />
-                          )}
                       </div>
                     )}
                   </Cover>

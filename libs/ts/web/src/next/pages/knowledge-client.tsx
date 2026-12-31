@@ -976,6 +976,9 @@ function KnowledgeWorkspace({
           ? t("web.library.client.review")
           : t("web.library.client.seeYourChange"),
         href: changeHref,
+        variant: waitingChanges?.link
+          ? ("primary" as const)
+          : ("quiet" as const),
         open: () => {
           leaveWithConfirm(changeHref);
         },
@@ -2888,7 +2891,8 @@ function KnowledgeWorkspace({
         search={search}
         phone={phone}
         canReview={canWrite && Boolean(review)}
-        waiting={review?.waiting}
+        waiting={resolved.mode === "entry" ? undefined : review?.waiting}
+        waitingActor={waitingChanges?.actor}
         own={canWrite ? review?.own : undefined}
         changeLink={changeLink}
         versionCount={resolved.mode === "entry" ? resolved.version : undefined}
@@ -3156,6 +3160,14 @@ function KnowledgeWorkspace({
               <EntryHistory
                 {...scene}
                 webBase={webBase}
+                hue={
+                  levelsAt(resolved.root, resolved.path).at(-1)?.hue ?? "rules"
+                }
+                initialStep={
+                  phone && resolved.selected !== resolved.currentVersion
+                    ? "detail"
+                    : undefined
+                }
                 entry={resolved.entry}
                 versions={resolved.versions}
                 currentVersion={resolved.currentVersion}

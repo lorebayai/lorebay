@@ -35,6 +35,7 @@ import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { LtrValue } from "@lorebay/ui/ltr-value";
 import { Notice } from "@lorebay/ui/notice";
+import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
 import { RelativeTime } from "@lorebay/ui/relative-time";
 import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { ProvenanceLine } from "@lorebay/ui/provenance-line";
@@ -387,7 +388,7 @@ export function FocusedReview({
   const [open, setOpen] = useState(
     !phone && opening.collapsed ? "" : (changes[0]?.id ?? ""),
   );
-  const [layout] = useState<DiffLayout>("inline");
+  const layout: DiffLayout = "inline";
   const [confirmation, setConfirmation] = useState<string | null>(
     opening.confirmation && first && ruleIds.has(first.id)
       ? (revisions.get(first.id) ?? null)
@@ -431,6 +432,10 @@ export function FocusedReview({
   const [keptDecline, setKeptDecline] = useState(false);
   const activeHeading = useRef<HTMLHeadingElement>(null);
   const paneBody = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!phone && paneBody.current)
+      return observeBlockScrollEdges(paneBody.current);
+  }, [phone]);
   const itemTriggers = useRef(new Map<string, HTMLButtonElement>());
   const editTrigger = useRef<HTMLButtonElement>(null);
   const declineTrigger = useRef<HTMLButtonElement>(null);
@@ -1387,39 +1392,10 @@ export function FocusedReview({
       const decision = decisions[id];
       return decision ? [{ id, decision }] : [];
     });
-    if (recorded.length === 0) {
-      return renderPane(
-        <div className={css.emptyPane}>
-          <PageListState
-            title={
-              erasure.name
-                ? t("web.knowledgeReview.focusedReview.erasedTitle", {
-                    name: erasure.name,
-                    date: erasure.date,
-                  })
-                : t("web.knowledgeReview.focusedReview.erasedTitleUnknown", {
-                    date: erasure.date,
-                  })
-            }
-            line={t("web.knowledgeReview.focusedReview.erasedNote")}
-            action={
-              backAllowed
-                ? {
-                    label: t("web.knowledgeReview.focusedReview.backToReview"),
-                    onClick: leaveReview,
-                  }
-                : undefined
-            }
-          />
-        </div>,
-      );
-    }
     return renderPane(
-      <header className={css.requestHead}>
-        {reference}
-        {byline}
-        <Heading {...headingProps}>
-          {t.rich(
+      <div className={css.emptyPane}>
+        <PageListState
+          title={t.rich(
             erasure.name
               ? "web.knowledgeReview.focusedReview.erasedTitle"
               : "web.knowledgeReview.focusedReview.erasedTitleUnknown",
@@ -1430,15 +1406,23 @@ export function FocusedReview({
               when: (value) => <time dateTime={erasure.isoDate}>{value}</time>,
             },
           )}
-        </Heading>
-        <p className={css.outcome}>
-          {t("web.knowledgeReview.focusedReview.erasedNote")}
-        </p>
-      </header>,
-      <div className={css.outcomes}>
-        {recorded.map(({ id, decision }) => (
-          <RecordedOutcome key={id} decision={decision} />
-        ))}
+          line={t("web.knowledgeReview.focusedReview.erasedNote")}
+          action={
+            backAllowed
+              ? {
+                  label: t("web.knowledgeReview.focusedReview.backToReview"),
+                  onClick: leaveReview,
+                }
+              : undefined
+          }
+        />
+        {recorded.length > 0 && (
+          <div className={css.erasedOutcomes}>
+            {recorded.map(({ id, decision }) => (
+              <RecordedOutcome key={id} decision={decision} />
+            ))}
+          </div>
+        )}
       </div>,
     );
   }
@@ -1704,19 +1688,34 @@ export function FocusedReview({
     </header>
   );
   const coverHue = folderHue(proposal.folder || context.folderName);
+  const coverTitleText =
+    stale.length > 0 && pending.length === 0
+      ? (entryTitle ?? proposal.title)
+      : pending.length === 0
+        ? words
+        : single
+          ? (entryTitle ?? proposal.title)
+          : proposal.title;
   const coverHead = !phone ? (
     <Cover
-      title={
-        pending.length === 0
-          ? words
-          : single
-            ? (entryTitle ?? proposal.title)
-            : proposal.title
+      title={coverTitleText}
+      titleNode={
+        <Heading {...headingProps} className={css.coverHeading}>
+          {stale.length > 0 && pending.length === 0
+            ? entryLink(entryTitle ?? proposal.title)
+            : pending.length === 0
+              ? words
+              : single
+                ? entryLink(entryTitle)
+                : proposal.title}
+        </Heading>
       }
       hue={coverHue}
       variant="entry"
     >
-      {(!single || pending.length === 0) && commentsLauncher}
+      {(!single || pending.length === 0) && commentsLauncher && (
+        <div className={css.coverTools}>{commentsLauncher}</div>
+      )}
     </Cover>
   ) : undefined;
 

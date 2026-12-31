@@ -325,7 +325,7 @@ export function ChangeToDecide({
       {body}
       {!sheet?.hideSummary &&
         (summaryLine ??
-          (facts.summary && (
+          (!children && facts.summary && (
             <SummaryDiff summary={facts.summary} className={css.summaryDiff} />
           )))}
       {attachments}

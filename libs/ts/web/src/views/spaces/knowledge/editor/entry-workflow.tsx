@@ -40,9 +40,17 @@ import {
 } from "@lorebay/ui/markdown-view";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Notice, type NoticeProps } from "@lorebay/ui/notice";
+import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
 import { SheetBand } from "@lorebay/ui/sheet-band";
 import { Switch, SwitchThumb } from "@lorebay/ui/switch";
-import { Agent, Dock, Face, Modal } from "@lorebay/ui/space-list";
+import {
+  Agent,
+  Dock,
+  Face,
+  Modal,
+  Row,
+  RowGroup,
+} from "@lorebay/ui/space-list";
 import { ChevronDown, Clock, Ellipsis, Link2, X } from "lucide-react";
 import {
   useContext,
@@ -218,7 +226,7 @@ export function EntryHistoryActions({
         <Button
           className={className}
           size={size}
-          variant={asProposal ? "secondary" : "primary"}
+          variant="secondary"
           data-confirm="restore"
           disabled={disabled}
           onClick={() => {
@@ -227,7 +235,7 @@ export function EntryHistoryActions({
         >
           {asProposal
             ? t("web.library.history.proposeRestore")
-            : t("web.library.history.restore")}
+            : t("web.library.history.useVersionAgain")}
         </Button>
       )}
       {takeBack && (
@@ -264,9 +272,11 @@ export function EntryHistoryActions({
 
 export type EntryHistoryProps = SceneNavigation & {
   entry: Entry;
+  hue?: CoverHue;
   versions: readonly EntryVersion[];
   currentVersion: number | undefined;
   selected: number;
+  initialStep?: "list" | "detail";
   phone: boolean;
   canRestore: boolean;
   asProposal: boolean;
@@ -282,9 +292,11 @@ export type EntryHistoryProps = SceneNavigation & {
 
 export function EntryHistory({
   entry,
+  hue: hueProp,
   versions,
   currentVersion,
   selected,
+  initialStep = "list",
   phone,
   canRestore,
   asProposal,
@@ -303,7 +315,17 @@ export function EntryHistory({
   const webBase = scope.webBase ?? frameBase;
   const [compareNow, setCompareNow] = useState(true);
   const [comparePrevious, setComparePrevious] = useState(false);
-  const [phoneStep, setPhoneStep] = useState<"list" | "detail">("list");
+  const [phoneStep, setPhoneStep] = useState<"list" | "detail">(initialStep);
+  const columnRef = useRef<HTMLElement>(null);
+  const paperRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!phone && columnRef.current)
+      return observeBlockScrollEdges(columnRef.current);
+  }, [phone]);
+  useLayoutEffect(() => {
+    if (!phone && paperRef.current)
+      return observeBlockScrollEdges(paperRef.current);
+  }, [phone, selected]);
   if (!entry.id || !knowledgeAddress({ ...scope, webBase }))
     return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
   const canWrite = scope.navigation.permissions?.has("write_content") === true;
@@ -334,15 +356,24 @@ export function EntryHistory({
     approval.forWhom?.name === chosen.person
       ? approval.harness?.trim()
       : undefined;
-  const hue = folderHue(entry.canonicalPath?.[0] ?? "");
+  const hue = hueProp ?? folderHue(entry.canonicalPath?.[0] ?? "");
   const actions = historyActionsFor(
     chosen,
     current?.n,
     canRestore && canWrite,
     canVoid,
   );
-  const renderAvatar = (item: EntryVersion) =>
-    item.writer?.harness ? (
+  const renderBylineAvatar = (item: EntryVersion) =>
+    item.writer &&
+    item.writer.forWhom &&
+    item.writer.name === item.person &&
+    item.kind === "written" ? (
+      <Agent name={item.writer.name} harness={item.writer.harness} />
+    ) : (
+      <Face name={item.person} />
+    );
+  const renderRowAvatar = (item: EntryVersion) =>
+    item.writer?.forWhom && item.kind === "written" ? (
       <Agent name={item.writer.name} harness={item.writer.harness} />
     ) : (
       <Face name={item.person} />
@@ -358,7 +389,7 @@ export function EntryHistory({
               : item.n === current?.n
                 ? t("web.library.history.statusCurrent")
                 : undefined;
-        const active = item.n === chosen?.n;
+        const active = !phone && item.n === chosen?.n;
         return (
           <li key={item.n}>
             <button
@@ -372,11 +403,13 @@ export function EntryHistory({
                 if (phone) setPhoneStep("detail");
               }}
             >
-              {phone ? renderAvatar(item) : <Icon icon={Clock} size="sm" />}
+              {phone ? renderRowAvatar(item) : <Icon icon={Clock} size="sm" />}
               <span className={css.versionDate}>{item.date}</span>
               {status && <span className={css.versionStatus}>{status}</span>}
               {!phone && (
-                <span className={css.versionActor}>{renderAvatar(item)}</span>
+                <span className={css.versionActor}>
+                  {renderRowAvatar(item)}
+                </span>
               )}
             </button>
           </li>
@@ -459,7 +492,7 @@ export function EntryHistory({
       data-step={phone ? "detail" : undefined}
     >
       {!phone && (
-        <aside className={css.historyColumn} data-column="">
+        <aside ref={columnRef} className={css.historyColumn} data-column="">
           <div className={css.historyColumnHead}>
             <h2 className={css.historyEntryTitle}>{entry.name}</h2>
             <p className={css.historyGroupLabel}>
@@ -501,18 +534,25 @@ export function EntryHistory({
                   </Switch>
                 </label>
               )}
-              {canWrite && canErase && chosenDraft && (
-                <Menu presentation={phone ? "sheet" : "popover"}>
-                  <MenuTrigger
-                    render={
-                      <IconButton
-                        className={css.coverIcon}
-                        icon={Ellipsis}
-                        label={t("web.library.history.versionActionsLabel")}
-                      />
-                    }
-                  />
-                  <MenuContent>
+              <Menu presentation={phone ? "sheet" : "popover"}>
+                <MenuTrigger
+                  render={
+                    <IconButton
+                      className={css.coverIcon}
+                      icon={Ellipsis}
+                      label={t("web.library.history.versionActionsLabel")}
+                    />
+                  }
+                />
+                <MenuContent>
+                  <MenuItem
+                    onSelect={() => {
+                      void navigator.clipboard.writeText(window.location.href);
+                    }}
+                  >
+                    {t("web.library.history.copyLink")}
+                  </MenuItem>
+                  {canWrite && canErase && chosenDraft && (
                     <MenuItem
                       disabled={eraseDisabled}
                       onSelect={() => {
@@ -521,12 +561,13 @@ export function EntryHistory({
                     >
                       {t("web.library.history.eraseVersionForGood")}
                     </MenuItem>
-                  </MenuContent>
-                </Menu>
-              )}
+                  )}
+                </MenuContent>
+              </Menu>
             </div>
           </Cover>
           <section
+            ref={paperRef}
             className={css.historyPaper}
             aria-label={t("web.library.history.versionDetailsLabel", {
               version: chosen.n,
@@ -534,7 +575,7 @@ export function EntryHistory({
           >
             <div className={css.versionByline}>
               <div className={css.versionIdentity}>
-                {renderAvatar(chosen)}
+                {renderBylineAvatar(chosen)}
                 <div>
                   <strong>{chosen.person}</strong>
                   <p>{versionWords(t, chosen)}</p>
@@ -592,6 +633,20 @@ export function EntryHistory({
                   {t("web.library.history.versionShort", { version: chosen.n })}{" "}
                   · {versionRowWords(t, chosen)} · <span>{chosen.date}</span>
                 </p>
+                {phone && canCompareNow && (
+                  <label className={css.compareToggleInline}>
+                    <Switch
+                      checked={compareNow && !comparePrevious}
+                      onCheckedChange={(checked) => {
+                        setCompareNow(checked);
+                        if (checked) setComparePrevious(false);
+                      }}
+                    >
+                      <SwitchThumb />
+                    </Switch>
+                    <span>{t("web.library.history.showDiffNow")}</span>
+                  </label>
+                )}
                 {chosenDraft && prior?.draft && !isNow && (
                   <label className={css.compareToggleInline}>
                     <Switch
@@ -619,7 +674,9 @@ export function EntryHistory({
                       onDialog("restore");
                     }}
                   >
-                    {t("web.library.history.useVersionAgain")}
+                    {asProposal
+                      ? t("web.library.history.proposeRestore")
+                      : t("web.library.history.useVersionAgain")}
                   </Button>
                 )}
                 {actions.takeBack && (
@@ -638,15 +695,13 @@ export function EntryHistory({
             )}
           </section>
           {actions && phone && (
-            <div className={css.phoneRestore}>
-              <EntryHistoryActions
-                {...actions}
-                phone
-                asProposal={asProposal}
-                disabled={disabled}
-                onDialog={onDialog}
-              />
-            </div>
+            <EntryHistoryActions
+              {...actions}
+              phone
+              asProposal={asProposal}
+              disabled={disabled}
+              onDialog={onDialog}
+            />
           )}
         </div>
       )}

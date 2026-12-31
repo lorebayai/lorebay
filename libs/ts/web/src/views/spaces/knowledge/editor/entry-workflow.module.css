@@ -82,6 +82,27 @@
   overscroll-behavior: contain;
 }
 
+.historyColumn:is([data-fade-before], [data-fade-after]),
+.historyPaper:is([data-fade-before], [data-fade-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent var(--fade-before-edge),
+    var(--color-on-surface) var(--fade-before),
+    var(--color-on-surface) calc(100% - var(--fade-after)),
+    transparent calc(100% - var(--fade-after-edge))
+  );
+}
+
+:is(.historyColumn, .historyPaper)[data-fade-before] {
+  --fade-before: var(--space-lg);
+  --fade-before-edge: var(--space-2xs);
+}
+
+:is(.historyColumn, .historyPaper)[data-fade-after] {
+  --fade-after: var(--space-xl);
+  --fade-after-edge: var(--space-xs);
+}
+
 @media (width >= 1600px) {
   .historyColumn {
     flex-basis: 320px;
@@ -209,6 +230,15 @@
 }
 
 .compareToggle {
+  --switch-background-color: color-mix(
+    in srgb,
+    var(--cover-ink) 28%,
+    transparent
+  );
+  --switch-on-background-color: var(--cover-ink);
+  --switch-thumb-background-color: var(--cover-ink);
+  --switch-thumb-on-background-color: var(--cover);
+
   display: inline-flex;
   align-items: center;
   gap: var(--space-xs);
@@ -240,10 +270,6 @@
   padding-block-start: var(--space-sm);
 }
 
-.phoneRestore {
-  padding: var(--space-md);
-}
-
 .historyDate {
   white-space: nowrap;
 }
@@ -251,7 +277,11 @@
 .historyPaper {
   display: grid;
   align-content: start;
+  flex: 1 1 auto;
   min-inline-size: 0;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   gap: var(--space-md);
   max-inline-size: var(--knowledge-pane-width);
   inline-size: 100%;
@@ -263,6 +293,10 @@
 
 @container knowledge-pane (width >= 1000px) {
   .historyPaper {
+    max-inline-size: min(
+      var(--knowledge-pane-width),
+      calc(var(--knowledge-pane-reading-width) + 2 * var(--space-2xl))
+    );
     padding-inline: var(--space-2xl);
   }
 }

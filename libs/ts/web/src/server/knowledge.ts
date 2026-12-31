@@ -766,9 +766,13 @@ async function resolveEntryAddress(
           );
           const info = versionDates[idx];
           if (info && (dateCounts.get(info.day) ?? 0) > 1) {
+            const fmt = formats(locale, timeZone);
+            const itemYear = fmt.dateTime(info.ts, { year: "numeric" });
+            const nowYear = fmt.dateTime(Date.now(), { year: "numeric" });
             return {
               ...mapped,
-              date: formats(locale, timeZone).dateTime(info.ts, {
+              date: fmt.dateTime(info.ts, {
+                ...(itemYear !== nowYear ? { year: "numeric" } : {}),
                 month: "short",
                 day: "numeric",
                 hour: "numeric",

@@ -589,7 +589,7 @@ function HealthContents({
         <div className={css.emptyState}>
           <PageListState
             title={t("web.library.health.noneNeedCare")}
-            line={t("web.library.health.title")}
+            line={t("web.library.health.noneNeedCareLine")}
             action={{
               label: t("web.library.health.backToKnowledge"),
               onClick: onBack,

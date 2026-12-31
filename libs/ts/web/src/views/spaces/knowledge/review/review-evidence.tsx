@@ -360,7 +360,11 @@ export function ChangeEvidence({
               path=""
               title=""
               changes={[
-                { byline: null, body: { before: change.before, after } },
+                {
+                  byline: null,
+                  summary: summaryRevision(change),
+                  body: { before: change.before, after },
+                },
               ]}
               entries={links}
               surface="embedded"

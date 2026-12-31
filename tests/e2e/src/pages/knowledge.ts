@@ -190,7 +190,10 @@ export class KnowledgePage {
     await this.page.goto(this.reviewAddress(org, space).href);
     await expect(
       this.page
-        .getByRole("heading", { name: /^(Knowledge|To review)$/, exact: false })
+        .getByRole("heading", {
+          name: /^(Knowledge|To review|Nothing waits on you)$/,
+          exact: false,
+        })
         .first(),
     ).toBeVisible();
   }

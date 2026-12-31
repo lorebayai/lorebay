@@ -151,19 +151,19 @@ export const ReviewOneTasksBatchPhone: Story = {
 };
 export const ReviewUnread: Story = {
   ...story("review-unread"),
-  name: "R-34 · 0 of 3 viewed",
+  name: "R-34 · 0 of 3 seen",
 };
 export const ReviewUnreadPhone: Story = {
   ...story("review-unread", true),
-  name: "R-34 · 0 of 3 viewed on a phone",
+  name: "R-34 · 0 of 3 seen on a phone",
 };
 export const ReviewReady: Story = {
   ...story("review-ready"),
-  name: "R-34 · 3 of 3 viewed",
+  name: "R-34 · 3 of 3 seen",
 };
 export const ReviewReadyPhone: Story = {
   ...story("review-ready", true),
-  name: "R-34 · 3 of 3 viewed on a phone",
+  name: "R-34 · 3 of 3 seen on a phone",
 };
 export const ReviewPreview: Story = {
   ...story("review-preview"),

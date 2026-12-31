@@ -2860,6 +2860,9 @@ function KnowledgeRecordStory({
                 ) : (
                   <EntryHistory
                     {...scopedNavigation}
+                    hue={
+                      levelsAt(projected, location.path).at(-1)?.hue ?? "rules"
+                    }
                     entry={{
                       ...currentEntry,
                       approver: (chosen ?? versions[0])?.relayApproval,

@@ -15,10 +15,12 @@ import {
 import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { knowledgeAddress } from "../health/health-model";
 import { Button } from "@lorebay/ui/button";
+import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { observeBlockScrollEdges } from "@lorebay/ui/scroll-edges";
+import { Agent, Face } from "@lorebay/ui/space-list";
 import { Spine } from "@lorebay/ui/spine";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
-import { HarnessLogo } from "@lorebay/ui/harness-logo";
 import {
   Menu,
   MenuContent,
@@ -27,8 +29,12 @@ import {
   MenuTrigger,
 } from "@lorebay/ui/menu";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
-import { QueueRow } from "@lorebay/ui/queue-row";
-import { ArrowLeft, SlidersHorizontal } from "lucide-react";
+import {
+  ArrowLeft,
+  FilePlus2,
+  FileText,
+  SlidersHorizontal,
+} from "lucide-react";
 import {
   useContext,
   useLayoutEffect,
@@ -269,10 +275,14 @@ function KnowledgeReview({
   });
   const [viewed, setViewed] = useState<Record<string, readonly string[]>>({});
   const page = useRef<HTMLElement>(null);
+  const queueRef = useRef<HTMLDivElement>(null);
   const restoreRow = useRef<string>(undefined);
   const [focusPane, setFocusPane] = useState(false);
   const [refusal, setRefusal] = useState<GoalDecisionResult>();
   const pageHeading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (queueRef.current) return observeBlockScrollEdges(queueRef.current);
+  }, []);
   useLayoutEffect(() => {
     // The refresh after a refusal can remove the row, taking its button and dialog with it.
     if (refusal && document.activeElement === document.body)
@@ -437,50 +447,48 @@ function KnowledgeReview({
 
   const renderRows = (rows: typeof queue) => (
     <ul className={css.rows} onKeyDown={handleQueueKeys}>
-      {rows.map(({ proposal, left }) => (
-        <QueueRow
-          key={proposal.id}
-          render={<li />}
-          id={proposal.id}
-          actor={{
-            name: proposal.agent,
-            initial: Array.from(proposal.bareAgentName ?? proposal.agent)[0],
-            type: proposal.person ? "person" : "agent",
-          }}
-          kind="Review"
-          words={
-            proposal.changes.length === 1 &&
-            proposal.changes[0]?.kind === "rule"
-              ? proposal.title
-              : leftToDecide(t, proposal, left, format.number(1))
-          }
-          when={proposal.age}
-          variant="compact"
-          pressed={proposal.id === active}
-          choose={(keyboard) => {
-            choose(proposal.id, keyboard);
-          }}
-          detail={
-            proposal.person ? (
-              proposal.person.name
-            ) : (
-              <>
-                <bdi>{proposal.agent}</bdi>{" "}
-                {proposal.harness && (
-                  <>
-                    <HarnessLogo
-                      className={css.harness}
-                      harness={proposal.harness}
-                      namedBy={proposal.bareAgentName ?? proposal.agent}
-                      presentation="nested"
-                    />{" "}
-                  </>
+      {rows.map(({ proposal, left }) => {
+        const isNew =
+          proposal.changes.length === 1 && proposal.changes[0]?.kind === "new";
+        const label =
+          proposal.changes.length === 1 && proposal.changes[0]?.kind === "rule"
+            ? proposal.title
+            : leftToDecide(t, proposal, left, format.number(1));
+        const selectedRow = proposal.id === active;
+        return (
+          <li key={proposal.id}>
+            <button
+              type="button"
+              data-queue-row={proposal.id}
+              className={css.queueRow}
+              data-selected={selectedRow || undefined}
+              aria-current={selectedRow ? "true" : undefined}
+              title={label}
+              onClick={(event) => {
+                choose(proposal.id, event.detail === 0);
+              }}
+            >
+              <Icon
+                icon={isNew ? FilePlus2 : FileText}
+                size="sm"
+                className={css.rowIcon}
+              />
+              <span className={css.rowTitle}>{label}</span>
+              <span className={css.rowActor}>
+                {proposal.person ? (
+                  <Face name={proposal.person.name} />
+                ) : (
+                  <Agent
+                    name={proposal.agent}
+                    bareName={proposal.bareAgentName}
+                    harness={proposal.harness}
+                  />
                 )}
-              </>
-            )
-          }
-        />
-      ))}
+              </span>
+            </button>
+          </li>
+        );
+      })}
     </ul>
   );
   return (
@@ -519,6 +527,7 @@ function KnowledgeReview({
         className={css.trail}
         data-single={!current || undefined}
         data-empty={empty || undefined}
+        data-no-queue={(!queue.length && Boolean(current)) || undefined}
       >
         {!phone && !empty && (
           <Spine
@@ -531,68 +540,72 @@ function KnowledgeReview({
             onOpen={onBack}
           />
         )}
-        <div className={css.queue} data-column="">
-          {empty && (
-            <PageListState
-              title={t("web.knowledgeReview.reviewView.emptyTitle")}
-              line={t("web.knowledgeReview.reviewView.emptyLine")}
-              action={{
-                label: t("web.knowledgeReview.reviewView.backToKnowledge"),
-                onClick: onBack,
-              }}
-            />
-          )}
-          {groupIds.map((groupId) => {
-            const items = queue.filter(
-              ({ proposal }) => proposal.group === groupId,
-            );
-            if (!items.length) return null;
-            const folders = [
-              ...new Set(items.map(({ proposal }) => proposal.folder)),
-            ];
-            return (
-              <section className={css.group} key={groupId}>
-                <header className={css.groupHeader}>
-                  <h2>
-                    {t("web.knowledgeReview.reviewView.group", { id: groupId })}
-                  </h2>
-                  {(groupId === "you" ||
-                    (!hasWaiting && groupId === queue[0]?.proposal.group)) &&
-                    groupControl}
-                </header>
-                {grouping === "folder"
-                  ? folders.map((folder) => {
-                      const rows = items.filter(
-                        ({ proposal }) => proposal.folder === folder,
-                      );
-                      const first = rows[0];
-                      if (!first) return null;
-                      return (
-                        <div key={folder}>
-                          <h3>{context(first.proposal).folderName}</h3>
-                          {renderRows(rows)}
-                        </div>
-                      );
-                    })
-                  : renderRows(items)}
-              </section>
-            );
-          })}
-          {!!otherWaits.length && (
-            <p className={css.plainCount}>
-              {t("web.knowledgeReview.reviewView.otherWaits", {
-                count: otherWaits.length,
-              })}
-            </p>
-          )}
-          {!!hiddenRules && (
-            <p className={css.plainCount}>
-              {t("web.knowledgeReview.reviewView.hiddenRules", {
-                count: hiddenRules,
-              })}
-            </p>
-          )}
-        </div>
+        {(empty || queue.length > 0) && (
+          <div ref={queueRef} className={css.queue} data-column="">
+            {empty && (
+              <PageListState
+                title={t("web.knowledgeReview.reviewView.emptyTitle")}
+                line={t("web.knowledgeReview.reviewView.emptyLine")}
+                action={{
+                  label: t("web.knowledgeReview.reviewView.backToKnowledge"),
+                  onClick: onBack,
+                }}
+              />
+            )}
+            {groupIds.map((groupId) => {
+              const items = queue.filter(
+                ({ proposal }) => proposal.group === groupId,
+              );
+              if (!items.length) return null;
+              const folders = [
+                ...new Set(items.map(({ proposal }) => proposal.folder)),
+              ];
+              return (
+                <section className={css.group} key={groupId}>
+                  <header className={css.groupHeader}>
+                    <h2>
+                      {t("web.knowledgeReview.reviewView.group", {
+                        id: groupId,
+                      })}
+                    </h2>
+                    {(groupId === "you" ||
+                      (!hasWaiting && groupId === queue[0]?.proposal.group)) &&
+                      groupControl}
+                  </header>
+                  {grouping === "folder"
+                    ? folders.map((folder) => {
+                        const rows = items.filter(
+                          ({ proposal }) => proposal.folder === folder,
+                        );
+                        const first = rows[0];
+                        if (!first) return null;
+                        return (
+                          <div key={folder}>
+                            <h3>{context(first.proposal).folderName}</h3>
+                            {renderRows(rows)}
+                          </div>
+                        );
+                      })
+                    : renderRows(items)}
+                </section>
+              );
+            })}
+            {!!otherWaits.length && (
+              <p className={css.plainCount}>
+                {t("web.knowledgeReview.reviewView.otherWaits", {
+                  count: otherWaits.length,
+                })}
+              </p>
+            )}
+            {!!hiddenRules && (
+              <p className={css.plainCount}>
+                {t("web.knowledgeReview.reviewView.hiddenRules", {
+                  count: hiddenRules,
+                })}
+              </p>
+            )}
+          </div>
+        )}
         {current && revision && (
           <div className={css.pane} data-knowledge-pane="">
             <FocusedReview
