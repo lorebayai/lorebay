@@ -248,18 +248,12 @@
   flex: none;
   display: inline-flex;
   align-items: center;
-  color: var(--color-on-surface-muted);
+  color: inherit;
   font: var(--type-body-sm);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
   white-space: nowrap;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .waitingQuietLink:hover {
-    color: var(--color-on-surface);
-  }
 }
 
 .waitingActor {

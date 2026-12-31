@@ -22,7 +22,9 @@ import knowledgeServer from "./knowledge-server.json";
 import library from "./library.json";
 import outlines from "./outlines.json";
 import pageServer from "./page-server.json";
+import passesOn from "./passes-on.json";
 import people from "./people.json";
+import requestMove from "./request-move.json";
 import requestPages from "./request-pages.json";
 import requestProjection from "./request-projection.json";
 import requestReview from "./request-review.json";
@@ -64,7 +66,9 @@ export default {
   library,
   outlines,
   pageServer,
+  passesOn,
   people,
+  requestMove,
   requestPages,
   requestProjection,
   requestReview,

@@ -7,10 +7,12 @@ use axum::extract::{DefaultBodyLimit, FromRequest, Request, State};
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
+use chrono::{DateTime, Utc};
 use lorebay_core::{
-    AccountCall, ActorChannel, Caller, CallerError, LinkKind, OrgRole, PersonDeparturePreview,
-    Preview, SpaceAccessError, TenantKind, WriteAsk, WriteOperation, WriteSubject,
-    preview_person_departure, short_link_address, tenant_content_counts_in, tenants_by_id,
+    AccountCall, ActorChannel, Caller, CallerError, KnowledgeProposalVendor, LinkKind, OrgRole,
+    PersonDeparturePreview, Preview, SpaceAccessError, TenantKind, WriteAsk, WriteOperation,
+    WriteSubject, preview_person_departure, short_link_address, tenant_content_counts_in,
+    tenants_by_id,
 };
 use lorebay_http::{
     HttpLimits, IdempotencyCaller, IdempotencyKey, KeyedWrite, ProblemResponse, RouteCall,
@@ -98,7 +100,7 @@ pub(crate) struct DeletionHandOff {
         (status = 409, description = "server.configured_admin; person.users_file; goal.owner_required", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 422, description = "validation.failed with preview; account.confirm_mismatch; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json", headers(("Cache-Control" = String, description = "private, no-store"))),
+        (status = 422, description = "validation.failed with preview (including each org agent's vendor alongside harness); account.confirm_mismatch; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json", headers(("Cache-Control" = String, description = "private, no-store"))),
         (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 501, description = "server.feature_unsupported (including when the step-up page is not served for a CLI sign-in)", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying"))),
@@ -460,10 +462,11 @@ async fn single_org_preview(
     let mut departure = preview_person_departure(&state.library, tx, caller, &caller.person_id)
         .await
         .map_err(|error| internal_problem(error.as_ref(), "org departure preview"))?;
-    let harnesses = merge_sponsored_agents(tx, tenant_uuid, person_uuid, &mut departure.agents)
+    let now = DateTime::<Utc>::from(state.clock.now());
+    let vendors = merge_sponsored_agents(tx, tenant_uuid, person_uuid, now, &mut departure.agents)
         .await
-        .map_err(|error| internal_problem(&error, "org sponsored agents"))?;
-    let agents = render_org_agents(&departure, &harnesses);
+        .map_err(|error| internal_problem(error.as_ref(), "org sponsored agents"))?;
+    let agents = render_org_agents(&departure, &vendors);
     let private_work = departure.private_work.as_ref().map(|work| {
         json!({
             "tasks_canceled": work.tasks_canceled,
@@ -498,20 +501,19 @@ async fn single_org_preview(
 
 fn render_org_agents(
     departure: &PersonDeparturePreview,
-    harnesses: &BTreeMap<String, String>,
+    vendors: &BTreeMap<String, KnowledgeProposalVendor>,
 ) -> Vec<Value> {
     departure
         .agents
         .iter()
         .map(|agent| {
-            let harness = harnesses
-                .get(&agent.agent_id)
-                .map(String::as_str)
-                .unwrap_or("");
+            let vendor = vendors.get(&agent.agent_id);
+            let harness = vendor.map(|vendor| vendor.name.as_str()).unwrap_or("");
             json!({
                 "id": agent.agent_id,
                 "name": agent.agent_name,
                 "harness": harness,
+                "vendor": vendor,
                 "tasks_canceled": agent.tasks_canceled,
                 "planned_tasks_returned": agent.planned_tasks_returned,
                 "goals_released": agent.goals_released,

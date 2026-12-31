@@ -513,10 +513,7 @@ fn v1_core_routes(state: &AppState, listener: Listener) -> Router<AppState> {
 
 fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
     let mut bounded = lorebay_auth::routes()
-        .merge(gate_entry_comments(
-            lorebay_web_api::routes(&state.request_sizes),
-            state,
-        ))
+        .merge(lorebay_web_api::routes(&state.request_sizes))
         .merge(gate_feed(lorebay_web_api::feed_routes(), state))
         .merge(cli_step_routes(state))
         .merge(server_account_routes(state))
@@ -559,7 +556,11 @@ fn web_api_routes(state: &AppState, listener: Listener) -> Router<AppState> {
             Some(WEB_API_SURFACE),
         ));
     // These set limits of their own, which the server's must not also bound.
-    let mut own_limits = gate_trim(file_routes(state, &state.request_sizes), state);
+    let mut own_limits =
+        gate_trim(file_routes(state, &state.request_sizes), state).merge(gate_entry_comments(
+            lorebay_web_api::knowledge_entry_routes(&state.request_sizes),
+            state,
+        ));
     if listener == Listener::Internal {
         bounded = bounded.merge(internal_web_api_routes(state));
         own_limits = own_limits.merge(live_api_routes(state));

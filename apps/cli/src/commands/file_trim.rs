@@ -36,7 +36,7 @@ async fn trim(
     confirm: (OutputMode, bool),
 ) -> Result<Outcome> {
     let space = Space::required(store, input.or_else(|| store.agent_space()), FILE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     if store.agent.is_some() {
         let path = format!("{}?superseded=true", space.path(&["files", "versions"])?);
         let response = http

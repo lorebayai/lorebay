@@ -31,6 +31,8 @@ use crate::helpers::{
 use crate::person_requests::approve;
 use crate::saved_outline;
 
+mod changes;
+
 #[tokio::test]
 async fn lead_attachment_is_on_the_new_knowledge_version() {
     with_sqlite(async |fixture, _| lead_attachment(fixture).await).await;
@@ -55,7 +57,10 @@ async fn lead_attachment(fixture: &Fixture) {
         .await
         .unwrap();
     assert_eq!(current.version, Some(2));
-    assert_eq!(current.files[0].id.to_string(), attached.file.id);
+    assert_eq!(
+        current.files[0].id.to_string(),
+        attached.file.as_ref().unwrap().id
+    );
     wait_for_events(&fixture.database, 1, |event| {
         event.kind == KNOWLEDGE_FILE_ATTACHED.name
     })
@@ -127,7 +132,7 @@ async fn waiting_file_visibility(fixture: &Fixture) {
     let upload = attach(fixture, editor, (&entry.id, 1)).await;
     let at = FileAt {
         space: SPACE,
-        file: &upload.file.id,
+        file: &upload.file.as_ref().unwrap().id,
     };
     let detail = read_space_file_detail(&fixture.state, &fixture.person, at.clone(), None)
         .await
@@ -338,11 +343,11 @@ async fn assert_declined_file_history(fixture: &Fixture) {
     };
     let lines = &words.proposals[0].difference;
     assert_eq!(lines.len(), 1);
-    assert!(lines[0].contains(&attachment.file.name));
+    assert!(lines[0].contains(&attachment.file.as_ref().unwrap().name));
     assert!(!lines[0].contains("]("));
 
-    let file = attachment.file.id.parse().unwrap();
-    let proposed = Some(attachment.file.name.clone());
+    let file = attachment.file.as_ref().unwrap().id.parse().unwrap();
+    let proposed = Some(attachment.file.as_ref().unwrap().name.clone());
     assert_eq!(
         stored_names(fixture, file).await,
         [proposed.clone(), proposed]
@@ -350,7 +355,7 @@ async fn assert_declined_file_history(fixture: &Fixture) {
     erase_text(&fixture.state, owner, (&child.id, "Guide"))
         .await
         .unwrap();
-    let key = Some(attachment.file.key.clone());
+    let key = Some(attachment.file.as_ref().unwrap().key.clone());
     assert_eq!(stored_names(fixture, file).await, [key.clone(), key]);
 }
 
@@ -388,7 +393,13 @@ async fn verify_removal_lock_order(fixture: &Fixture) {
     let KnowledgeWriteOutcome::Proposed(request) = attachment.outcome else {
         panic!("expected a proposal");
     };
-    let file_id = attachment.file.id.parse::<Uuid>().unwrap();
+    let file_id = attachment
+        .file
+        .as_ref()
+        .unwrap()
+        .id
+        .parse::<Uuid>()
+        .unwrap();
     let parent = fixture.database.begin().await.unwrap();
     let version = fixture.database.begin().await.unwrap();
     lock_attachment_row(&parent, "space_agent_file", "id", file_id).await;

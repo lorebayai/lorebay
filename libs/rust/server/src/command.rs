@@ -94,6 +94,17 @@ pub enum AccountAction {
 /// Operator actions on one organization.
 #[derive(Clone, Debug, Subcommand)]
 pub enum OrgAction {
+    /// Preview an org's deletion, record a waiting delete act, and mail everyone in the org.
+    Delete {
+        /// Org UUID or current or kept slug.
+        org: String,
+        /// Operator name; include no address or anyone's content.
+        #[arg(long)]
+        by: String,
+        /// Reason; include no address or anyone's content.
+        #[arg(long)]
+        reason: String,
+    },
     /// Start a waiting act that adds or promotes a verified account to org admin.
     Owner {
         /// Org UUID or current or kept slug.

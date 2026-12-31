@@ -113,6 +113,38 @@ adds with `metadata.operator_act`. The org's current admins other than the new
 one receive the done notice; delivery failures are printed. Core events name
 the server's operator in the audit log.
 
+### Delete an org
+
+```bash
+lorebayd org delete <org> --by <name> --reason <text> --config /etc/lorebay/lorebayd.json
+```
+
+`<org>` accepts a UUID or a current or kept slug; no `--proof` is required.
+A Personal namespace, the server's one configured org when `org.bootstrap` is
+enabled, a held database, or any refusal from the deletion preview or Host
+deletion is refused at the start and in the deleting write. Security email and
+`help_email` are required before any database write.
+
+The command prints the server-form preview counts and any Host preview lines,
+records a waiting act, and mails everyone in the org (including stopped
+accounts), saying how long is left to export
+(`sign_in.advanced.operator_wait`). When the org has neither recipients to mail
+nor objectors, the wait starts immediately. Refused deliveries print
+`unmailed=<address>`; members without a verified address, or Host objectors
+outside the org, print `unmailed=<account_id>`. Running the start again prints
+the preview and returns the same waiting act without sending another email.
+
+Anyone in `org_objectors` (the org's active admins by default) stops the act by
+signing in or using a session; replies to `help_email` require cancelling with
+`act cancel`.
+
+Finish refuses before the wait ends, after an objector's use, while any current
+objector was not mailed successfully, or where the preview, `org.bootstrap`,
+`allow_server_write`, or `OperatorHooks::org_deletion` refuses. Otherwise it
+runs the Host's deletion hook or deletes the tenant, stamps
+`metadata.operator_act`, journals the erasure, and everyone in the org receives
+the deletion notice naming the server's operator.
+
 ### Finish or cancel a waiting act
 
 ```bash
@@ -225,6 +257,7 @@ lorebayd act list --by <name> --reason <text> --config /etc/lorebay/lorebayd.jso
 ```
 
 Lists every recorded operator act in ID order with its state, command, account
-ID, org ID when present, operator name, reason, proofs and timestamps. Messages
-show `account=-`, their hash, fixed recipient count, and recipient account IDs
-and delivery states. Erasures show `target=<kind>:<id>` and `field=<field>`.
+ID, org ID when present, operator name, reason, proofs when present, and
+timestamps. Messages show `account=-`, their hash, fixed recipient count, and
+recipient account IDs and delivery states. Erasures show `target=<kind>:<id>`
+and `field=<field>`.

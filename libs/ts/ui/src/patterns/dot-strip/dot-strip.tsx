@@ -205,7 +205,7 @@ export function DotStrip({
             {showCells && legend && legend.length > 0 && (
               <ul
                 className={styles.legend}
-                aria-label={t("ui.patterns.dotStrip.legend")}
+                aria-label={t("ui.compositions.dotStrip.legend")}
                 role="list"
               >
                 {legend.map(({ id, label, appearance }) => (
@@ -230,15 +230,15 @@ export function dotStripTable(
   t: Translate,
   cells: readonly DotStripCell[],
   {
-    column = t("ui.patterns.dotStrip.weekColumn"),
-    caption = t("ui.patterns.dotStrip.caption"),
+    column = t("ui.compositions.dotStrip.weekColumn"),
+    caption = t("ui.compositions.dotStrip.caption"),
   }: { column?: string; caption?: string } = {},
 ): FigureTableData {
   return {
     caption,
     columns: [
       { id: "label", label: column },
-      { id: "status", label: t("ui.patterns.dotStrip.stateColumn") },
+      { id: "status", label: t("ui.compositions.dotStrip.stateColumn") },
     ],
     rows: [...cells].reverse().map(({ id, label, status, note }) => ({
       id,

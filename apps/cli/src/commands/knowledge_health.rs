@@ -46,7 +46,7 @@ pub(super) async fn health(
         }
         format!("{path}?{}", ser.finish())
     };
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &url, None)
         .await?;
     let next = body["next_cursor"]
@@ -61,7 +61,7 @@ pub(super) async fn health(
 pub(super) async fn reads(store: &Store, supplied: Option<&str>) -> Result<Outcome> {
     let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
     let url = space.path(&[KNOWLEDGE_GROUP, "health", "reads"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &url, None)
         .await?;
     Ok(render_reads(body))
@@ -234,7 +234,7 @@ pub(super) async fn up_to_date(
     let (space, entry, link_revision) =
         entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
     let chosen_version = records::merge_version(link_revision, version)?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
     let result = async {
         let target = resolve_write_target(
@@ -276,7 +276,7 @@ pub(super) async fn review_date(
     on: Option<String>,
 ) -> Result<Outcome> {
     let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
     let result = async {
         let target = resolve_write_target(

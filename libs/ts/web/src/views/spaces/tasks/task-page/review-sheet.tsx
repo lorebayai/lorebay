@@ -104,7 +104,6 @@ export interface ReviewSheetBodyProps {
   checksOpen?: boolean;
   checkDrafts?: readonly {
     key: string;
-    itemId: string;
     itemTitle: string;
     words: string;
   }[];

@@ -17,7 +17,7 @@ lorebayd rotate-signing-key --config /path/to/lorebayd.json
 HOLD_ID=$(lorebayd restore hold --config /path/to/lorebayd.json)
 lorebayd restore status --config /path/to/lorebayd.json
 lorebayd restore release "$HOLD_ID" --config /path/to/lorebayd.json
-lorebayd account export --help # see docs/operator.md for export, close, org owner, finish, cancel, list
+lorebayd account export --help # see docs/operator.md for export, close, org owner, org delete, finish, cancel, list
 lorebayd message send --help # preview, send or resume a message to every verified account
 lorebayd record erase --help # preview or erase one task, checkpoint or result field
 lorebayd email test --to you@example.com --config /path/to/lorebayd.json

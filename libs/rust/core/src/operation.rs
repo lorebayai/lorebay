@@ -2922,7 +2922,8 @@ impl<'a> Write<'a> {
         self.state.preview_entitlements(self.transaction, ask).await
     }
 
-    pub(crate) async fn allow_server_write(
+    /// Checks Entitlements for a server write without a caller or operation slot.
+    pub async fn allow_server_write(
         &self,
         ask: &WriteAsk<'_>,
     ) -> InterfaceResult<Result<(), CallerError>> {

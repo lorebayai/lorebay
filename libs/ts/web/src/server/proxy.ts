@@ -436,6 +436,9 @@ export function createProxy(
     );
     const namespace = namespaceCandidate(path, query, pages);
     const documentPath = path.replace(/\/$/, "");
+    const widgetRead =
+      documentPath === "/web/home-data" ||
+      documentPath === "/web/overview-data";
     const matchedRoute = matchRoute(documentPath, pages);
     const completeNamespace = takesNamespaceQuery(matchedRoute, pages)
       ? namespace === null || namespaceId.safeParse(namespace).success
@@ -465,10 +468,8 @@ export function createProxy(
     const cookieLocale = picked
       ? matchSingleLocale(picked, offered)
       : undefined;
-    request.headers.set(
-      languageHeader,
-      hintedLocale ?? cookieLocale ?? browserLocale ?? "en",
-    );
+    let language = hintedLocale ?? cookieLocale ?? browserLocale;
+    request.headers.set(languageHeader, language ?? "en");
     let discovery: ReturnType<typeof readProxyDiscovery> | undefined;
     const discover = () => (discovery ??= readProxyDiscovery(request.headers));
     const localizes = offered.length > 1 && !path.startsWith("/_next/");
@@ -479,8 +480,9 @@ export function createProxy(
       );
       return fallback && offered.includes(fallback) ? fallback : "en";
     };
-    if (localizes && !hintedLocale && !cookieLocale && !browserLocale) {
-      request.headers.set(languageHeader, await defaultLocale());
+    if (localizes && !language && !widgetRead) {
+      language = await defaultLocale();
+      request.headers.set(languageHeader, language);
     }
     const accountRoute = accountDocumentRoute(
       mountedRoute && isRouteId(mountedRoute) ? mountedRoute : undefined,
@@ -555,13 +557,12 @@ export function createProxy(
       appearance = await readLocaleAppearance(request, verified);
       if (appearance && "appearance" in appearance) {
         const choice = appearance.appearance.language;
-        request.headers.set(
-          languageHeader,
+        language =
           hintedLocale ??
-            (choice && offered.includes(choice) ? choice : undefined) ??
-            browserLocale ??
-            (await defaultLocale()),
-        );
+          (choice && offered.includes(choice) ? choice : undefined) ??
+          browserLocale;
+        if (!language && !widgetRead) language = await defaultLocale();
+        request.headers.set(languageHeader, language ?? "en");
       }
     }
     const inbox = mountedRoute === "inbox";
@@ -626,6 +627,8 @@ export function createProxy(
       ? documentPolicy(host.bases, nonce, getConfig().development, provider)
       : undefined;
     const headers = new Headers(request.headers);
+    // Widget reads already ask for discovery, which supplies the default language.
+    if (widgetRead && localizes && !language) headers.delete(languageHeader);
     for (const name of [
       nonceHeader,
       cspHeader,

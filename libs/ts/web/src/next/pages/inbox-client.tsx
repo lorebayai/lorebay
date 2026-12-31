@@ -217,7 +217,9 @@ function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
   return tab === "all"
     ? data.items
     : [
-        ...(data.waiting?.items ?? []),
+        ...(data.waiting?.items ?? []).toSorted(
+          (left, right) => Number(right.blocking) - Number(left.blocking),
+        ),
         ...(data.waiting?.also_decide ?? []),
         ...(data.waiting?.resolved ?? []),
       ]
@@ -748,6 +750,8 @@ export function InboxClient({
     ClosedQuestion & { id: string }
   >();
   const answeredHere = useRef(new Set<string>());
+  // One batch sends every decision through the render it was pressed in, so state can't tell.
+  const settledProposalIds = useRef(new Set<string>());
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: ClientText;
@@ -1267,7 +1271,8 @@ export function InboxClient({
       if (
         prevItem &&
         "row" in prevItem &&
-        prevItem.row.kind === "question" &&
+        (prevItem.row.kind === "question" ||
+          prevItem.row.kind === "proposal") &&
         prevItem.row.state === "open"
       ) {
         const prevId = prevItem.row.id;
@@ -1278,11 +1283,21 @@ export function InboxClient({
             !entry.target &&
             entry.requestId === prevId,
         );
+        // A live refresh for one's own decision can land before its reply does.
+        const deciding =
+          prevItem.row.kind === "proposal" &&
+          [...acceptedWrites.current].some(
+            (entry) =>
+              entry.pending &&
+              entry.row === prevId &&
+              entry.intent.kind === "decision",
+          );
         if (
           (!nextRow || nextRow.state !== "open") &&
           !answeredHere.current.has(prevId) &&
           !heldNotes.lost.has(prevId) &&
-          !heldNow
+          !heldNow &&
+          !deciding
         ) {
           select((before) =>
             before?.position.id === prevId
@@ -1360,10 +1375,12 @@ export function InboxClient({
     (focusedRelayed?.item.not_me?.operation === "not_me_request"
       ? focusedRelayed.item.not_me.request.id
       : undefined);
-  const canReadSpace = (space: { id: string; slug: string } | null) =>
+  // The frame's spaces are only as new as the page; an Inbox read can learn of a lost one first.
+  const canReadSpace = (space: { id: string } | null) =>
     space === null ||
     (permissions.has("read_content") &&
-      (!spacesComplete || frame.spaces.some(({ id }) => id === space.id)));
+      (!spacesComplete || frame.spaces.some(({ id }) => id === space.id)) &&
+      (current.readableSpaces?.includes(space.id) ?? true));
   const latestHold = (requestId: string) =>
     Object.values(holds).reduce<HoldRecord | undefined>(
       (best, e) =>
@@ -2292,7 +2309,10 @@ export function InboxClient({
       if (result.kind !== "write") return;
       if (
         intent.operation === "answer_request" ||
-        intent.operation === "decline_request"
+        intent.operation === "decline_request" ||
+        intent.operation === "approve_knowledge" ||
+        intent.operation === "decline_knowledge" ||
+        intent.operation === "dismiss_knowledge"
       ) {
         answeredHere.current.add(subject.id);
         setClosedCard((before) =>
@@ -2387,7 +2407,17 @@ export function InboxClient({
                       change.hash === binding.version),
                 )
               : undefined;
-          if (proposal && review?.kind === "knowledge")
+          if (proposal && review?.kind === "knowledge") {
+            settledProposalIds.current.add(proposal.id);
+            // The rest of a batch can still close under the reader, who must see it happen.
+            if (
+              review.proposals.some(
+                (other) =>
+                  other.state === "open" &&
+                  !settledProposalIds.current.has(other.id),
+              )
+            )
+              answeredHere.current.delete(subject.id);
             setSettledProposals((previous) => ({
               ...previous,
               [subject.id]: {
@@ -2399,6 +2429,7 @@ export function InboxClient({
                 },
               },
             }));
+          }
           setReceipt({
             row: subject.id,
             message:
@@ -3382,6 +3413,7 @@ export function InboxClient({
       readError={readError && showText(t, readError)}
       receipt={shownReceipt}
       closed={closedCard}
+      canReadSpace={canReadSpace}
       onCloseClosed={(id) => {
         setClosedCard((before) => (before?.id === id ? undefined : before));
         select((before) => (before?.position.id === id ? undefined : before));

@@ -30,7 +30,6 @@ import {
 import type { RouteId } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readConsistentPages } from "../../server/consistent-pages";
-import { readFrameTimeZone } from "../../server/frame";
 import { walkMembers } from "../../server/people-data";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
@@ -60,6 +59,7 @@ export type OverviewContext = {
   readerPersonId?: string;
   space: { id: string; slug: string; name: string };
   locale: string;
+  timeZone: string;
   webBase: string;
   nowMs: number;
   t: Translate;
@@ -146,8 +146,7 @@ async function readGoals(context: OverviewContext): Promise<HomeGoal[]> {
 }
 
 async function readWaiting(context: OverviewContext) {
-  const { t, namespaceId, space, nowMs } = context;
-  const timeZone = await readFrameTimeZone();
+  const { t, namespaceId, space, nowMs, timeZone } = context;
   const scope = {
     namespace: context.namespace,
     namespaceId,
@@ -320,8 +319,7 @@ async function readMembers(context: OverviewContext) {
 }
 
 async function readResults(context: OverviewContext) {
-  const { namespaceId, space, webBase } = context;
-  const timeZone = await readFrameTimeZone();
+  const { namespaceId, space, webBase, timeZone } = context;
   const { items, next_cursor } = await call(listNamespaceResults, {
     namespace: namespaceId,
     view: "results",

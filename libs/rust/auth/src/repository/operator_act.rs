@@ -25,6 +25,8 @@ pub enum OperatorCommand {
     AccountExport,
     #[sea_orm(string_value = "message_send")]
     MessageSend,
+    #[sea_orm(string_value = "org_delete")]
+    OrgDelete,
     #[sea_orm(string_value = "org_owner")]
     OrgOwner,
     #[sea_orm(string_value = "record_erase")]
@@ -237,18 +239,21 @@ impl<C: ConnectionTrait> OperatorActRepository<'_, C> {
             .rows_affected)
     }
 
-    pub async fn waiting_org_owner(
+    pub async fn waiting_org_act(
         &self,
         tenant: Uuid,
-        account: Uuid,
+        command: OperatorCommand,
+        account: Option<Uuid>,
     ) -> Result<Option<Model>, DbErr> {
-        Entity::find()
+        let mut query = Entity::find()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::AccountId.eq(account))
-            .filter(Column::Command.eq(OperatorCommand::OrgOwner.to_value()))
-            .filter(Column::State.eq(OperatorActState::Waiting.to_value()))
-            .one(self.connection)
-            .await
+            .filter(Column::Command.eq(command.to_value()))
+            .filter(Column::State.eq(OperatorActState::Waiting.to_value()));
+        query = match account {
+            Some(account) => query.filter(Column::AccountId.eq(account)),
+            None => query.filter(Column::AccountId.is_null()),
+        };
+        query.one(self.connection).await
     }
 
     pub async fn unmarked_org_acts(&self, account: Uuid) -> Result<Vec<Model>, DbErr> {

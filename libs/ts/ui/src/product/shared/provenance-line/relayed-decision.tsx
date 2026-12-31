@@ -102,7 +102,7 @@ export function RelayedDecision({
       className={styles.triggerFull}
       onClick={effect ? undefined : takeBack}
     >
-      {t("ui.shared.relayedDecision.notMe")}
+      {t("ui.compositions.relayedDecision.notMe")}
     </Button>
   );
   const sheet = confirmationPresentation === "sheet";
@@ -122,7 +122,7 @@ export function RelayedDecision({
       variant="danger"
       onClick={takeBack}
     >
-      {t("ui.shared.relayedDecision.takeItBack")}
+      {t("ui.compositions.relayedDecision.takeItBack")}
     </Button>
   );
   const confirmActions = (close: ReactNode, stacked: boolean) => (
@@ -155,7 +155,7 @@ export function RelayedDecision({
           segments={[
             {
               kind: "text",
-              text: t.rich("ui.shared.relayedDecision.decided", {
+              text: t.rich("ui.compositions.relayedDecision.decided", {
                 outcome: "takenBack",
                 actor,
                 date: takenBackDate,
@@ -172,7 +172,7 @@ export function RelayedDecision({
             segments={[
               {
                 kind: "text",
-                text: t.rich("ui.shared.relayedDecision.decided", {
+                text: t.rich("ui.compositions.relayedDecision.decided", {
                   outcome,
                   actor,
                   date,
@@ -214,7 +214,7 @@ export function RelayedDecision({
                 >
                   {confirmActions(
                     <DrawerClose render={cancel}>
-                      {t("ui.shared.relayedDecision.cancel")}
+                      {t("ui.compositions.relayedDecision.cancel")}
                     </DrawerClose>,
                     true,
                   )}
@@ -233,7 +233,7 @@ export function RelayedDecision({
                       </PopoverDescription>
                       {confirmActions(
                         <PopoverClose render={cancel}>
-                          {t("ui.shared.relayedDecision.cancel")}
+                          {t("ui.compositions.relayedDecision.cancel")}
                         </PopoverClose>,
                         presentation === "sheet",
                       )}
@@ -247,9 +247,9 @@ export function RelayedDecision({
       )}
       <VisuallyHidden role="status">
         {announcement === "takenBack"
-          ? t("ui.shared.relayedDecision.takenBackAnnouncement")
+          ? t("ui.compositions.relayedDecision.takenBackAnnouncement")
           : announcement === "undone"
-            ? t("ui.shared.relayedDecision.undoneAnnouncement")
+            ? t("ui.compositions.relayedDecision.undoneAnnouncement")
             : undefined}
       </VisuallyHidden>
     </div>

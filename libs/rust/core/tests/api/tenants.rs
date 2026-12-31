@@ -25,15 +25,15 @@ use lorebay_core::{
     SpaceChanges, SpaceError, SpaceHoldScope, SpaceInputError, SpaceJoinPrompt, SpaceMemberError,
     SpaceRole, SpaceRoleCapInput, SpaceVisibility, Tenant, TenantDetails, TenantError,
     TenantInputError, TenantKind, TenantSlug, ToolNaming, Write, WriteAsk, WriteOperation,
-    WriteScope, WriteSubject, active_space_count_in, add_person, add_person_from_setup_link,
-    add_setup_link_spaces_in, add_space_member, archive_space, change_person, change_space,
-    change_space_hold, change_space_role_cap, change_tenant, count_private_spaces,
-    create_space_as_owner, create_tenant, default_entitlements, delete_tenant,
-    get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks, list_people,
-    list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id, preview_add_member,
-    read_namespace, read_role, read_space, release_tenant_slug, remove_person, remove_space_member,
-    resolve_space, restore_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
-    tenants_without_creator,
+    WriteScope, WriteSubject, active_open_space_ids, active_space_count_in, add_person,
+    add_person_from_setup_link, add_setup_link_spaces_in, add_space_member, archive_space,
+    change_person, change_space, change_space_hold, change_space_role_cap, change_tenant,
+    count_private_spaces, create_space_as_owner, create_tenant, default_entitlements, delete_space,
+    delete_tenant, get_space_join_prompt_for_tool, list_directory_people, list_namespace_tasks,
+    list_people, list_spaces, lock_tenant_for_rename, people_in_tenant, person_by_id,
+    preview_add_member, read_namespace, read_role, read_space, release_tenant_slug, remove_person,
+    remove_space_member, resolve_space, restore_space, tenant_slug_availability, tenants_by_id,
+    tenants_by_slug, tenants_without_creator,
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_storage::{ErasureCause, PurgeClass, Scope, ScopeKind, covering_tombstones};
@@ -50,10 +50,11 @@ use uuid::Uuid;
 use super::agent_file_stores::erase_storage_scope;
 use super::helpers::messages as hold_messages;
 use super::helpers::{
-    FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, SECOND_TENANT_ID,
-    SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid, org_member, page,
-    spawn_tenant, wait_for_events, with_postgres, with_sqlite,
+    FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, Records, RefuseRead,
+    SECOND_TENANT_ID, SPACE, TENANT_ID, TIMEOUT, change_space_member_role, new_space, next_pid,
+    org_member, page, spawn_tenant, uid, wait_for_events, with_postgres, with_sqlite,
 };
+use super::isolation::other_tenant;
 use super::person_requests::archive_requests;
 use super::space_hold::hold_for_review;
 
@@ -487,6 +488,40 @@ async fn tenants_without_creator_finds_the_creatorless_tenant() {
     }
     with_postgres(scenario).await;
     with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn active_open_space_ids_keep_held_spaces_in_input_order() {
+    async fn scenario(fixture: &Fixture) -> anyhow::Result<()> {
+        let (state, owner) = (&fixture.state, &fixture.person);
+        let create = async |name: &str, visibility| -> anyhow::Result<String> {
+            let input = NewSpace::new(name.to_owned(), None)?.with_visibility(visibility);
+            Ok(create_space_as_owner(state, owner, input).await?.id)
+        };
+        let open = create("Open", SpaceVisibility::Open).await?;
+        let held = create("Held", SpaceVisibility::Open).await?;
+        let private = create("Private", SpaceVisibility::Private).await?;
+        let archived = create("Archived", SpaceVisibility::Open).await?;
+        let deleted = create("Deleted", SpaceVisibility::Open).await?;
+        let foreign = read_space(state, &other_tenant(fixture).await, SPACE)
+            .await?
+            .id;
+        hold_for_review(state, &owner.tenant_id, SpaceHoldScope::Space(uid(&held))).await?;
+        archive_space(state, owner, &archived, true).await?;
+        archive_space(state, owner, &deleted, true).await?;
+        delete_space(state, owner, &deleted, true, Some("Deleted")).await?;
+
+        let tx = fixture.database.begin().await?;
+        let ids = [&held, &foreign, &archived, &open, &deleted, &private].map(|id| uid(id));
+        assert_eq!(
+            active_open_space_ids(&tx, uid(&owner.tenant_id), &ids).await?,
+            [uid(&held), uid(&open)]
+        );
+        tx.commit().await?;
+        Ok(())
+    }
+    with_postgres(async |fixture| scenario(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await.unwrap()).await;
 }
 
 #[tokio::test]
@@ -2016,6 +2051,7 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     let planned = agent_controls::returned_assignment(fixture).await?;
     let requests = archive_requests(fixture).await?;
     let state = &requests.state;
+    let goal = seed_archive_goal(state, owner).await?;
     let original = get_space_join_prompt(state, owner, SPACE).await?;
     let error = archive_space(state, owner, SPACE, false)
         .await
@@ -2024,10 +2060,7 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     let SpaceError::ArchiveConfirm(preview) = error else {
         anyhow::bail!("expected an archive preview, got {error}");
     };
-    assert_eq!(preview.agents_disconnected, 1);
-    assert_eq!(preview.planned_tasks_returned, 1);
-    assert_eq!(preview.requests_withdrawn, 2);
-    assert!(preview.tasks_canceled >= 1);
+    assert_archive_preview(fixture, &preview, &goal)?;
     assert_eq!(
         requests.host_effects(),
         0,
@@ -2061,6 +2094,75 @@ async fn archive_lifecycle(fixture: &Fixture) -> anyhow::Result<()> {
     assert_ne!(fresh.join_code, original.join_code);
     fixture.join_agent(&fixture.agent, SPACE).await;
     assert_eq!(read_space(state, owner, SPACE).await?.counts.agents, 1);
+    Ok(())
+}
+
+async fn seed_archive_goal(
+    state: &LibraryState,
+    owner: &Caller,
+) -> anyhow::Result<lorebay_core::Goal> {
+    Ok(state
+        .run_write(async |write| {
+            lorebay_core::set_goal(write, owner, SPACE, super::goals::input()).await
+        })
+        .await?)
+}
+
+fn assert_archive_preview(
+    fixture: &Fixture,
+    preview: &lorebay_core::ArchivePreview,
+    goal: &lorebay_core::Goal,
+) -> anyhow::Result<()> {
+    let agent = fixture.agent.agent.as_ref().context("fixture agent")?;
+    assert_eq!(preview.agents_disconnected, 1);
+    assert_eq!(preview.planned_tasks_returned, 1);
+    assert_eq!(preview.requests_withdrawn, 2);
+    assert_eq!(preview.goals_frozen, 1);
+    assert!(preview.tasks_canceled >= 1);
+    assert_eq!(
+        preview.agents,
+        vec![lorebay_core::ArchivedAgent {
+            id: agent.id.clone(),
+            name: agent.name.clone(),
+        }]
+    );
+    assert_eq!(
+        preview.goals,
+        vec![lorebay_core::FrozenGoal {
+            goal_id: goal.id.to_string(),
+            key: goal.key.clone(),
+            title: goal.title.clone(),
+        }]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn archive_preview_counts_frozen_goal_when_goal_read_refused() {
+    with_postgres(async |fixture| assert_hidden_archive_goal(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| assert_hidden_archive_goal(fixture).await.unwrap()).await;
+}
+
+async fn assert_hidden_archive_goal(fixture: &Fixture) -> anyhow::Result<()> {
+    fixture.space().await;
+    seed_archive_goal(&fixture.state, &fixture.person).await?;
+    let denied = fixture.state_with(Gates {
+        caller_policy: Some(Arc::new(RefuseRead {
+            operation: "get_goal",
+            space_id: None,
+        })),
+        ..Gates::default()
+    });
+    let error = archive_space(&denied, &fixture.person, SPACE, false)
+        .await
+        .err()
+        .context("expected archive preview")?;
+    let SpaceError::ArchiveConfirm(preview) = error else {
+        anyhow::bail!("expected an archive preview, got {error}");
+    };
+    assert_eq!(preview.goals_frozen, 1);
+    assert!(preview.goals.is_empty());
+    assert_eq!(preview.agents.len(), 1);
     Ok(())
 }
 

@@ -10,6 +10,7 @@ use url::{Host, Url};
 use uuid::Uuid;
 
 use crate::agent_shell::{AgentNames, AgentShell, AgentTokenState, Source};
+use crate::cli_env::CliEnv;
 use crate::commands::api_path;
 use crate::constants::{
     CLI_CONNECTION, CLI_LOGIN_REQUIRED, CLI_USAGE, CLIENT_ID_FIELD, CODE, GRANT_TYPE,
@@ -60,11 +61,14 @@ pub(crate) fn ended() -> Failure {
     )
 }
 
-pub(crate) async fn sign_in(value: &OsStr) -> Result<AgentShell> {
+pub(crate) async fn sign_in(value: &OsStr, env: CliEnv) -> Result<AgentShell> {
     let (client_id, credential) = split_credential(value)?;
     let server = run_server(RUN_CREDENTIAL_ENV)?;
-    let http = Http::new()?;
-    let discovery = http.discover(&server).await.map_err(name_server)?;
+    let discovery = Http::default_for(env)?
+        .discover(&server)
+        .await
+        .map_err(name_server)?;
+    let http = Http::for_discovery(env, &discovery)?;
     let grant = Grant::builder()
         .client_id(client_id)
         .credential(credential)
@@ -80,7 +84,7 @@ pub(crate) async fn sign_in(value: &OsStr) -> Result<AgentShell> {
     let start = http
         .get_with_token(&discovery.bases, secrets, &format!("{path}?check=true"))
         .await?;
-    run_shell(discovery, grant, token, &start)
+    run_shell(discovery, grant, token, &start, env)
 }
 
 fn run_shell(
@@ -88,6 +92,7 @@ fn run_shell(
     grant: Grant,
     token: Secret<String>,
     start: &Value,
+    env: CliEnv,
 ) -> Result<AgentShell> {
     let agent = &start["agent"];
     let id = Uuid::parse_str(required_text(agent, "id")?).map_err(|_| invalid_response())?;
@@ -108,6 +113,7 @@ fn run_shell(
         .source(Source::Run(
             Run::builder().grant(grant).names(names).build(),
         ))
+        .env(env)
         .token_state(AgentTokenState::shared(token))
         .build())
 }

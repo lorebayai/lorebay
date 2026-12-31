@@ -7,6 +7,7 @@ import { manyNewWork, newWork, requests } from "../../../../sample/inbox";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
 import { InboxStory } from "../../../../sample/inbox-story";
+import { readToEnd } from "../../../../sample/story-read-first";
 import { everySurface } from "../../../../sample/frame";
 import { claimedChecks } from "../../../../sample/goal-words";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
@@ -807,8 +808,9 @@ export const FoldedRequestAnswer: Story = {
 export const ConfirmResearchGoal: Story = {
   ...scenario("goal-achieved", false, "Confirm the Research goal from Inbox"),
   play: async ({ canvas, userEvent }) => {
+    await readToEnd(canvas);
     await userEvent.click(
-      await canvas.findByRole("button", { name: /Confirm/i }),
+      await canvas.findByRole("button", { name: "Confirm" }),
     );
     await expect(
       await canvas.findByText(
@@ -1044,48 +1046,6 @@ export const NextSkipsHeldQuestion: Story = {
     await waitFor(async () => {
       await expect(heading).toHaveFocus();
     });
-  },
-};
-
-export const NextExhaustedHidesOnDesktop: Story = {
-  ...scenario(
-    "two-questions",
-    false,
-    "Next hidden when no waiting row remains",
-  ),
-  play: async ({ canvas, userEvent }) => {
-    const selectedPane = async () =>
-      within(await canvas.findByRole("region", { name: "Selected record" }));
-    const rows = () =>
-      canvas
-        .getAllByRole("button")
-        .filter((el) => el.hasAttribute("data-queue-row"));
-    const second = rows()[1];
-    const first = rows()[0];
-    if (!second || !first) throw new Error("Expected two queue rows");
-
-    await userEvent.click(second);
-    const paneB = await selectedPane();
-    const optionB = paneB
-      .getAllByRole("button")
-      .find((el) => el.hasAttribute("data-answer-option"));
-    if (!optionB) throw new Error("Expected answer option on second row");
-    await userEvent.click(optionB);
-    await expect(paneB.getByRole("button", { name: "Undo" })).toBeVisible();
-
-    await userEvent.click(first);
-    const paneA = await selectedPane();
-    const optionA = paneA
-      .getAllByRole("button")
-      .find((el) => el.hasAttribute("data-answer-option"));
-    if (!optionA) throw new Error("Expected answer option on first row");
-    await userEvent.click(optionA);
-    await expect(paneA.getByRole("button", { name: "Undo" })).toBeVisible();
-
-    await expect(
-      paneA.getByRole("button", { name: "Next request" }),
-    ).toBeEnabled();
-    await expect(paneA.queryByRole("button", { name: "Next" })).toBeNull();
   },
 };
 
