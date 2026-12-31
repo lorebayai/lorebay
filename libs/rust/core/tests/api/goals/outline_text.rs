@@ -157,6 +157,19 @@ async fn seed_closed_chapter_parts(t: &super::findings::Team) {
     let as_of = chrono::DateTime::<chrono::Utc>::from(lorebay_types::Clock::now(t.clock.as_ref()))
         .to_rfc3339();
     let mut update = report(GoalHealthValue::OnTrack);
+    let task = super::tasks::start(&t.state, &t.quill, SPACE, "Delivered note", Some("G-1")).await;
+    super::updates::finish_result(&t.state, &t.quill, &task).await;
+    update.plan = Some("Deliver the remaining work".into());
+    update.verified.push(lorebay_core::GoalUpdateVerification {
+        check: "C-1".into(),
+        text: "Checked the complete release".into(),
+    });
+    update.remaining = Some("Publish the reviewed release".into());
+    update.next = Some("Ask the owner to review".into());
+    update.results.push(lorebay_core::NewRoundUsed {
+        task: task.task_id.expose().to_owned(),
+        version: 1,
+    });
     update.spend = Some(
         serde_json::from_value(json!({"amount":12,"unit":"USD","basis":"metered","as_of":as_of}))
             .unwrap(),
@@ -176,6 +189,17 @@ async fn closed_chapter_parts_keep_dates_plan_and_spend_after_new_work_and_time(
             .unwrap();
         assert!(first.parts > 1 && !first.chapters[0].dates.is_empty());
         assert!(first.text.contains("Spend:") && first.text.contains("+1"));
+        let all = read_all_parts(&t, &t.ana, input.clone(), &first).await;
+        for detail in [
+            "Health: on track",
+            "Plan: Deliver the remaining work",
+            "C-1: Checked the complete release",
+            "Remaining: Publish the reviewed release",
+            "Next: Ask the owner to review",
+            "Result: T-2 v1",
+        ] {
+            assert!(all.contains(detail), "Missing {detail}: {all}");
+        }
         let later = Input::builder()
             .chapter(Some(Json(json!(1))))
             .part(Some(Json(json!(2))))

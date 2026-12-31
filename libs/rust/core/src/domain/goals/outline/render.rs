@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use typed_builder::TypedBuilder;
 
 use super::super::{
-    GoalChapterEvent, GoalError, GoalFinding, GoalPlanCheckRef, GoalPlanItem, NewRoundFound,
-    bearings, spend_words,
+    GoalChapterEvent, GoalError, GoalFinding, GoalPlanCheckRef, GoalPlanItem, NewGoalUpdate,
+    NewRoundFound, bearings, spend_words,
 };
 use super::text::{Loaded, Query};
 use super::{GoalOutlineChapter, GoalOutlineContent as Content, GoalOutlineRound, Position, Read};
@@ -19,6 +19,7 @@ use crate::domain::outline_text::render::{
     truncate_chars,
 };
 use crate::domain::person_request_list::RequestWords;
+use crate::domain::stored::stored_id;
 use crate::{PersonRequestStatus, TaskState, TaskVerdict};
 
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -470,7 +471,7 @@ fn chapter(
             lines.extend(group);
         }
     }
-    lines.extend(chapter_tail(data, ch, &rows, forms));
+    lines.extend(chapter_tail(data, ch, &rows, forms, query));
     lines
 }
 
@@ -479,13 +480,24 @@ fn chapter_tail(
     ch: &GoalOutlineChapter,
     rows: &[(&Position, &Content)],
     forms: AgentForms<'_>,
+    query: &Query,
 ) -> Vec<Marked> {
     let mut lines = Vec::new();
     lines.extend(
         rows.iter()
             .filter(|(_, o)| section(o) == 3 && !matches!(o, Content::Task(_)))
             .map(|(_, o)| {
-                let line = object(data, o, forms, (None, false));
+                let line = match o {
+                    Content::Update {
+                        report,
+                        by,
+                        added_after_close,
+                        ..
+                    } if query.chapter.is_some() => {
+                        full_update(data, report, by, *added_after_close)
+                    }
+                    _ => object(data, o, forms, (None, false)),
+                };
                 match o {
                     Content::PlanRevision { number, .. } => {
                         line.then(plan_mark(data, *number, forms))
@@ -502,6 +514,52 @@ fn chapter_tail(
         .into(),
     );
     lines
+}
+
+fn full_update(data: &Loaded, report: &NewGoalUpdate, by: &str, added_after_close: bool) -> Marked {
+    let mut lines = vec![format!(
+        "Update: {} · {by}{}",
+        report.headline.as_deref().unwrap_or(""),
+        if added_after_close {
+            " · added after the close"
+        } else {
+            ""
+        },
+    )];
+    lines.extend(
+        report
+            .health
+            .iter()
+            .map(|h| format!("Health: {}", health_name(h))),
+    );
+    for (label, text) in [
+        ("Plan", &report.plan),
+        ("Remaining", &report.remaining),
+        ("Next", &report.next),
+        ("Stopped", &report.stopped),
+    ] {
+        lines.extend(text.iter().map(|text| format!("{label}: {text}")));
+    }
+    for verified in &report.verified {
+        let key = stored_id(&verified.check)
+            .and_then(|id| data.records.checks.get(&id))
+            .map(|&number| format_key(KeyKind::Check, number))
+            .unwrap_or_else(|| verified.check.clone());
+        lines.push(format!("{key}: {}", verified.text));
+    }
+    for result in &report.results {
+        let key = data
+            .tasks
+            .iter()
+            .find(|t| crate::encode_task_id(t.random_id) == result.task)
+            .map(|t| format_key(KeyKind::Task, t.number))
+            .unwrap_or_else(|| result.task.clone());
+        lines.push(format!("Result: {key} v{}", result.version));
+    }
+    if report.done {
+        lines.push("Reported done".into());
+    }
+    lines.join("\n").into()
 }
 
 fn chapter_preface(data: &Loaded, ch: &GoalOutlineChapter) -> Vec<Marked> {

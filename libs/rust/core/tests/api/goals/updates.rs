@@ -398,7 +398,11 @@ async fn record_work(f: &Fixture, state: &LibraryState) -> lorebay_core::NewRoun
     }
 }
 
-async fn finish_result(state: &LibraryState, caller: &Caller, task: &lorebay_core::CreatedTask) {
+pub(super) async fn finish_result(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &lorebay_core::CreatedTask,
+) {
     let result = lorebay_core::TaskResultInput::try_new(
         lorebay_core::TaskResultDraft::builder()
             .headline(Some("Launch preparation delivered".to_owned()))
