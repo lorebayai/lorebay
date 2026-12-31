@@ -67,49 +67,77 @@ async fn result_headline_copies(
     if result_ids.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(max_version) = result::Entity::find()
+    let results = result::Entity::find()
         .filter(result::Column::TenantId.eq(record.tenant_id))
         .filter(result::Column::Id.is_in(result_ids))
         .all(tx)
-        .await?
-        .into_iter()
-        .map(|r| r.version)
-        .max()
-    else {
-        return Ok(Vec::new());
-    };
-    let mut copies = Vec::new();
-    let ids = task::Entity::find()
-        .select_only()
-        .column(task::Column::Id)
-        .filter(task::Column::Id.eq(record.outermost_id))
-        .filter(task::Column::ResultVersion.lte(max_version))
-        .into_tuple()
-        .all(tx)
         .await?;
-    if !ids.is_empty() {
+    if results.is_empty() {
+        return Ok(Vec::new());
+    }
+    let active_draft_id: Option<Uuid> = result::Entity::find()
+        .select_only()
+        .column(result::Column::Id)
+        .filter(result::Column::TenantId.eq(record.tenant_id))
+        .filter(result::Column::TaskId.eq(record.outermost_id))
+        .filter(result::Column::Version.eq(0))
+        .filter(result::Column::CheckpointId.is_null())
+        .into_tuple()
+        .one(tx)
+        .await?;
+    let max_submitted = results
+        .iter()
+        .filter(|r| r.version > 0 && r.checkpoint_id.is_none())
+        .map(|r| r.version)
+        .max();
+    let mut copies = Vec::new();
+    let task_ids = match (active_draft_id, max_submitted) {
+        (Some(draft_id), _) => {
+            if results.iter().any(|r| r.id == draft_id) {
+                vec![record.outermost_id]
+            } else {
+                Vec::new()
+            }
+        }
+        (None, Some(max_version)) => {
+            task::Entity::find()
+                .select_only()
+                .column(task::Column::Id)
+                .filter(task::Column::TenantId.eq(record.tenant_id))
+                .filter(task::Column::Id.eq(record.outermost_id))
+                .filter(task::Column::ResultVersion.gt(0))
+                .filter(task::Column::ResultVersion.lte(max_version))
+                .into_tuple()
+                .all(tx)
+                .await?
+        }
+        (None, None) => Vec::new(),
+    };
+    if !task_ids.is_empty() {
         copies.push(FieldRows {
             table: FieldTable::Task,
             column: FieldColumn::ResultHeadline,
-            ids,
+            ids: task_ids,
         });
     }
-    let ids = request::Entity::find()
-        .select_only()
-        .column(request::Column::Id)
-        .filter(request::Column::TenantId.eq(record.tenant_id))
-        .filter(request::Column::FromTaskId.eq(record.outermost_id))
-        .filter(request::Column::Kind.eq("result"))
-        .filter(request::Column::TargetVersion.lte(max_version))
-        .into_tuple()
-        .all(tx)
-        .await?;
-    if !ids.is_empty() {
-        copies.push(FieldRows {
-            table: FieldTable::Request,
-            column: FieldColumn::Prompt,
-            ids,
-        });
+    if let Some(max_version) = max_submitted {
+        let ids = request::Entity::find()
+            .select_only()
+            .column(request::Column::Id)
+            .filter(request::Column::TenantId.eq(record.tenant_id))
+            .filter(request::Column::FromTaskId.eq(record.outermost_id))
+            .filter(request::Column::Kind.eq("result"))
+            .filter(request::Column::TargetVersion.lte(max_version))
+            .into_tuple()
+            .all(tx)
+            .await?;
+        if !ids.is_empty() {
+            copies.push(FieldRows {
+                table: FieldTable::Request,
+                column: FieldColumn::Prompt,
+                ids,
+            });
+        }
     }
     Ok(copies)
 }

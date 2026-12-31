@@ -3,10 +3,11 @@ use lorebay_core::{
     CheckpointResult, CheckpointResultAdded, ConfidenceLevel, CreatedTask, DecisionInput,
     HistoryPageInput, LinkAddress, NewAgentFile, NewAgentFileLink, NewAgentFileStore,
     NewCheckpoint, NotePassageInput, OpenNoteInput, OpenNoteKind, PersonRequestStatus,
-    ResultConfidence, ResultDeliverable, ResultSection, TaskChanges, TaskInclude, TaskResultDraft,
-    TaskResultInput, TaskState, VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint,
-    ask_question, change_task, decode_task_id, erase_record_field, link_agent_file,
-    read_person_request, read_task, read_task_history, read_task_results, resolve_operator_record,
+    ResultConfidence, ResultDeliverable, ResultSection, ReturnTaskInput, TaskChanges, TaskEnding,
+    TaskFinishInput, TaskInclude, TaskReason, TaskResultDraft, TaskResultInput, TaskState,
+    VerifiedAgentOutcome, VerifiedItemInput, add_checkpoint, ask_question, change_task, claim_task,
+    decode_task_id, erase_record_field, finish_task, link_agent_file, read_person_request,
+    read_task, read_task_history, read_task_results, resolve_operator_record, return_task,
     start_agent_file_store,
 };
 use sea_orm::ConnectionTrait;
@@ -44,6 +45,12 @@ async fn erase_draft_result_section_erases_checkpoint_snapshots() {
 async fn erase_checkpoint_snapshot_keeps_newer_snapshots_and_draft() {
     with_sqlite(async |fixture, _| verify_snapshot_chronology(fixture).await).await;
     with_postgres(verify_snapshot_chronology).await;
+}
+
+#[tokio::test]
+async fn erase_returned_draft_headline_clears_cached_task_headline() {
+    with_sqlite(async |fixture, _| verify_returned_draft_headline_erasure(fixture).await).await;
+    with_postgres(verify_returned_draft_headline_erasure).await;
 }
 
 async fn draft_result_id(fixture: &Fixture, task: &CreatedTask) -> Uuid {
@@ -138,6 +145,89 @@ async fn verify_snapshot_chronology(fixture: &Fixture) {
         read.task.result.as_ref().unwrap().headline.as_deref(),
         Some("Result C")
     );
+    finish_done(fixture, &task).await;
+    let finished = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        finished.task.result.as_ref().unwrap().headline.as_deref(),
+        Some("Result C")
+    );
+}
+
+async fn verify_returned_draft_headline_erasure(fixture: &Fixture) {
+    fixture.space().await;
+    let task = setup_returned_task(fixture, "Returned draft headline", result_a()).await;
+    change_result(fixture, &task, result_c()).await;
+    let draft_id = draft_result_id(fixture, &task).await;
+    erase_result_field(fixture, draft_id, "headline").await;
+    finish_done(fixture, &task).await;
+    let read = read_task(&fixture.state, &fixture.person, SPACE, &task.key, None)
+        .await
+        .unwrap();
+    let headline = read
+        .task
+        .result
+        .as_ref()
+        .and_then(|r| r.headline.as_deref())
+        .unwrap_or("");
+    assert!(
+        headline.starts_with("Erased by the server's operator"),
+        "{headline}"
+    );
+}
+
+async fn setup_returned_task(
+    fixture: &Fixture,
+    title: &str,
+    first_result: TaskResultInput,
+) -> CreatedTask {
+    let task = fixture.task(title).await;
+    change_result(fixture, &task, first_result).await;
+    finish_done(fixture, &task).await;
+    let ret = ReturnTaskInput::builder()
+        .version(1)
+        .reason(TaskReason::try_from("Revise".to_owned()).unwrap())
+        .build();
+    fixture
+        .state
+        .run_write(async |write| return_task(write, &fixture.person, target(&task), ret).await)
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+        .await
+        .unwrap();
+    task
+}
+
+async fn finish_done(fixture: &Fixture, task: &CreatedTask) {
+    let input = TaskFinishInput::builder().ending(TaskEnding::Done).build();
+    fixture
+        .state
+        .run_write(async |write| finish_task(write, &fixture.agent, target(task), input).await)
+        .await
+        .unwrap();
+}
+
+async fn erase_result_field(fixture: &Fixture, result_id: Uuid, field: &str) {
+    let record = resolve_operator_record(&fixture.database, &result_id.to_string())
+        .await
+        .unwrap();
+    fixture
+        .state
+        .run_write(async |write| {
+            erase_record_field(
+                write,
+                &record,
+                field,
+                (Uuid::now_v7(), lorebay_types::now_millis()?),
+            )
+            .await
+        })
+        .await
+        .unwrap();
 }
 
 async fn verify_draft_snapshot_erasure(fixture: &Fixture) {
