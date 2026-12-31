@@ -330,12 +330,16 @@ function GoalPage(input: GoalPageViewProps) {
         }
       : undefined;
 
+  const isProposal = Boolean(details.recorded) || waiting?.id === "proposal";
   const [prevTab, setPrevTab] = useState(tab);
   const [checksOpenPhone, setChecksOpenPhone] = useState(false);
   const [openedWaitingId, setOpenedWaitingId] = useState<string>();
   const [checksShownOnReady, setChecksShownOnReady] = useState(false);
   const [detailsSheetOpen, setDetailsSheetOpen] = useState(
-    () => phone && (tab === "work" || tab === "updates" || tab === "details"),
+    () =>
+      phone &&
+      !isProposal &&
+      (tab === "work" || tab === "updates" || tab === "details"),
   );
   const [openFolds, setOpenFolds] = useState(() => ({
     tasks: tab === "work",
@@ -353,7 +357,7 @@ function GoalPage(input: GoalPageViewProps) {
         activity: current.activity || tab === "updates",
         details: current.details || tab === "details",
       }));
-      if (phone) setDetailsSheetOpen(true);
+      if (phone && !isProposal) setDetailsSheetOpen(true);
     }
   }
 
@@ -765,12 +769,12 @@ function GoalPage(input: GoalPageViewProps) {
     waiting && (isDirectPhoneWait || waitingOpenPhone),
   );
   const phoneNoDock = showPhoneWaiting;
+  const isWarningTone = status.tone === "off" || status.tone === "risk";
   const showStatusReason = Boolean(
-    status.reason && (!readyInfo || status.tone !== "on"),
+    status.reason && (!readyInfo || isWarningTone),
   );
   const showPhoneWaitingWarning = Boolean(
-    (status.tone !== "on" && status.tone !== "neutral" && status.reason) ||
-    status.additional,
+    (isWarningTone && status.reason) || status.additional,
   );
   const phoneDateText = dateText?.replace(/^(Due|Every) /u, (match) =>
     match.toLowerCase(),
@@ -900,18 +904,14 @@ function GoalPage(input: GoalPageViewProps) {
               <div className={css.phoneAsk}>
                 {showPhoneWaitingWarning && (
                   <div className={css.phoneWarning}>
-                    {status.tone !== "on" &&
-                      status.tone !== "neutral" &&
-                      status.reason && (
-                        <p
-                          data-tone={status.tone === "off" ? "off" : undefined}
-                        >
-                          <StateChip tone={toChipTone(status.tone)}>
-                            {status.word}
-                          </StateChip>{" "}
-                          {status.reason}
-                        </p>
-                      )}
+                    {isWarningTone && status.reason && (
+                      <p data-tone={status.tone === "off" ? "off" : undefined}>
+                        <StateChip tone={toChipTone(status.tone)}>
+                          {status.word}
+                        </StateChip>{" "}
+                        {status.reason}
+                      </p>
+                    )}
                     {statusAdditionalBlock}
                   </div>
                 )}
@@ -973,9 +973,7 @@ function GoalPage(input: GoalPageViewProps) {
                       {status.word}
                       {phoneDateText ? `, ${phoneDateText}` : ""}
                     </p>
-                    {status.tone !== "on" && status.reason && (
-                      <p>{status.reason}</p>
-                    )}
+                    {isWarningTone && status.reason && <p>{status.reason}</p>}
                     {statusAdditionalBlock}
                   </>
                 ) : (
