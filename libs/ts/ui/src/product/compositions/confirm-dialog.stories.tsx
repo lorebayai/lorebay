@@ -3,7 +3,7 @@ import { refundEntries } from "../story-data/work-examples";
 import { larkDeparture } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import {
   ConfirmDialog,
   type ConfirmDialogProps,
@@ -488,9 +488,11 @@ export const RemovalLongName: Story = {
     const dialog = await within(canvasElement.ownerDocument.body).findByRole(
       "alertdialog",
     );
-    await expect(
-      within(dialog).getByText("more take over 1 goal each", { exact: true }),
-    ).toBeVisible();
+    await waitFor(async () => {
+      await expect(
+        within(dialog).getByText("more take over 1 goal each", { exact: true }),
+      ).toBeVisible();
+    });
   },
 };
 export const RemovalLongNameOnPhone: Story = {
