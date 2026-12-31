@@ -226,6 +226,17 @@
   translate: none;
   border-radius: var(--phone-sheet-rounded) var(--phone-sheet-rounded) 0 0;
 }
+/* The library draws a handle on a sheet only. */
+.dialog[data-answer][data-phone][data-presentation="dialog"]::before {
+  content: "";
+  display: block;
+  flex-shrink: 0;
+  width: var(--phone-sheet-grip-width);
+  height: var(--phone-sheet-grip-height);
+  margin-inline: auto;
+  border-radius: var(--sheet-handle-rounded);
+  background: var(--sheet-handle-background-color);
+}
 .dialog[data-answer]:not([data-phone])[data-presentation="dialog"] {
   inline-size: min(var(--confirm-dialog-width), calc(100vw - var(--space-2xl)));
 }
