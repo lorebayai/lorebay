@@ -131,7 +131,7 @@ import {
   withSettledProposals,
   type SettledProposals,
 } from "./inbox-projection";
-import { answerResult, useHeldNotes } from "./request-held";
+import { useDecisionOutcomes } from "./request-held";
 import { handOffHistoryEntry, movedReasonForRequest } from "./request-move";
 import { networkResult } from "./network-result";
 import {
@@ -507,15 +507,33 @@ type Accepted = {
   respond: (receipt: InboxReceipt) => void;
   execute?: () => Promise<InboxSubmission>;
   pending: boolean;
-  /** An answer sent while online whose reply never came. */
-  lost?: boolean;
+  askOnly?: boolean;
 };
 
-/** An Undo of a held answer or of a held Not me. */
-function isUndo(intent: InboxIntent) {
-  return intent.kind === "decision"
-    ? intent.undo === true
-    : intent.kind === "not-me" && intent.phase === "undo";
+function isDecision(intent: InboxIntent) {
+  return (
+    intent.kind === "goal-confirm" ||
+    (intent.kind === "not-me" && intent.phase !== "preview") ||
+    (intent.kind === "decision" &&
+      ![
+        "hand_off_request",
+        "reassign_request",
+        "ack_request",
+        "ack_goal",
+      ].includes(intent.operation))
+  );
+}
+
+function decisionTargets(intent: InboxIntent, row: string) {
+  if (intent.kind === "not-me")
+    return [row, reversalBinding(intent.target).targetId ?? row];
+  if (intent.kind === "decision" || intent.kind === "goal-confirm")
+    return [
+      row,
+      intent.request.id,
+      intent.kind === "goal-confirm" ? intent.goal : intent.targetId,
+    ];
+  return [row];
 }
 
 function sameReversal(left: NotMe, right: NotMe) {
@@ -758,7 +776,7 @@ export function InboxClient({
     syncHolds({}, data, Date.now(), true),
   );
   const [listReadAt, setListReadAt] = useState(() => Date.now());
-  const heldNotes = useHeldNotes();
+  const heldNotes = useDecisionOutcomes(scope.namespaceId);
   const [errorRows, setErrors] = useState<
     Readonly<Record<string, ClientProblem>>
   >({});
@@ -908,37 +926,6 @@ export function InboxClient({
     selectedRef.current = selected;
   }, [selected]);
 
-  // A row past the first page is not in the read, which then says nothing about its answer.
-  function settleAnswers(rows: readonly InboxRequest[]) {
-    const covered = new Set(rows.map(({ id }) => id));
-    const unanswered = new Set(
-      rows.flatMap((row) =>
-        row.state === "open" && row.hold?.state !== "held" ? [row.id] : [],
-      ),
-    );
-    setFailedWrites((previous) =>
-      previous.filter(
-        ({ accepted }) =>
-          !accepted.lost ||
-          !covered.has(accepted.row) ||
-          unanswered.has(accepted.row),
-      ),
-    );
-    heldNotes.read(
-      (id) => !unanswered.has(id),
-      (id) => unanswered.has(id),
-      (id) => covered.has(id),
-    );
-  }
-
-  // Only the record's own read reaches such a row; for the others the list read is the later word.
-  const settleFocused = useEffectEvent((row: InboxRequest) => {
-    const listed = requestRowsOf(latest.current.data).some(
-      ({ id }) => id === row.id,
-    );
-    if (!listed && heldNotes.notes[row.id] === "unknown") settleAnswers([row]);
-  });
-
   function evictRow(id: string, keepSelection = false) {
     const window = latest.current;
     const { items, waiting } = window.data;
@@ -1082,7 +1069,6 @@ export function InboxClient({
                 ...b,
                 [holdKey(id, hold.deadline)]: { state: "undone" },
               }));
-            settleFocused(result.value.row);
           }
         } else {
           setFocus(undefined);
@@ -1182,7 +1168,6 @@ export function InboxClient({
     const now = Date.now();
     setListReadAt(now);
     setHolds((before) => syncHolds(before, read, now, true, gen, keepPicks));
-    settleAnswers(requestRowsOf(read));
   }
 
   async function refresh(
@@ -1298,9 +1283,7 @@ export function InboxClient({
         }
       }
     }
-    // The page an action sends back may predate a lost reply; only a new read settles one.
-    const unknown = Object.values(heldNotes.notes).includes("unknown");
-    if (wanted.unread || unknown) {
+    if (wanted.unread) {
       void refresh(wanted, changedSelection, data);
       return;
     }
@@ -1741,54 +1724,84 @@ export function InboxClient({
   }
 
   async function send(accepted: Accepted) {
-    if (accepted.pending) return false;
+    if (
+      accepted.pending ||
+      (isDecision(accepted.intent) && heldNotes.locked(accepted.row))
+    )
+      return false;
     accepted.pending = true;
     const { intent, key, row } = accepted;
     clearRefusal(row);
     try {
-      const deliver = async (): Promise<InboxSubmission> => {
-        if (!accepted.execute) {
-          const prepared = await prepare(intent, key);
-          if (!prepared.ok) return prepared;
-          if ("kind" in prepared.value)
-            return { ok: true, value: prepared.value };
-          accepted.execute = prepared.value.execute;
-        }
-        return accepted.execute();
-      };
-      let response: InboxSubmission | undefined;
-      if (isUndo(intent)) {
-        const notMe = intent.kind === "not-me";
-        const held = notMe ? heldNotMe(intent.target) : undefined;
-        const rec = held && holdOf(holds, held.request.id, held.hold.deadline);
-        const until = notMe
-          ? rec?.state !== "undone"
-            ? rec?.until
-            : undefined
-          : heldEntries.get(row)?.until;
-        const late = notMe ? "lateNotMe" : "late";
-        response = await heldNotes.undo(row, until ?? 0, deliver, late);
-      } else {
-        const sent = await answerResult(deliver);
-        response = sent.result;
-        // A drop while still preparing never sent the answer.
-        accepted.lost =
-          sent.lost &&
-          accepted.execute !== undefined &&
-          intent.kind === "decision" &&
-          intent.operation === "answer_request";
-        if (accepted.lost) {
-          heldNotes.note(row, "unknown");
-          void refresh(latest.current.filters);
+      const decision = isDecision(intent);
+      if (decision && !accepted.askOnly && !navigator.onLine) {
+        heldNotes.notSent(decisionTargets(intent, row));
+        acceptedWrites.current.delete(accepted);
+        finishApprovalResume(key);
+        return false;
+      }
+      const prepared =
+        accepted.execute || accepted.askOnly
+          ? undefined
+          : await networkResult(() => prepare(intent, key));
+      if (
+        decision &&
+        prepared &&
+        !prepared.ok &&
+        prepared.code === "unavailable"
+      ) {
+        heldNotes.notSent(decisionTargets(intent, row));
+        acceptedWrites.current.delete(accepted);
+        finishApprovalResume(key);
+        return false;
+      }
+      if (prepared?.ok && !("kind" in prepared.value) && !decision) {
+        accepted.execute = prepared.value.execute;
+      }
+      const execute =
+        accepted.execute ??
+        (prepared?.ok && !("kind" in prepared.value)
+          ? prepared.value.execute
+          : undefined);
+      if (decision && resumedKey.current === key && execute) {
+        const resume = readResume(key, isInboxApprovalResume);
+        if (resume) {
+          const sent: InboxApprovalResume = { ...resume, sent: true };
+          saveResume(sent);
         }
       }
+      const response: InboxSubmission | undefined =
+        prepared && !prepared.ok
+          ? prepared
+          : prepared?.ok && "kind" in prepared.value
+            ? { ok: true, value: prepared.value }
+            : decision
+              ? await heldNotes.run(decisionTargets(intent, row), key, execute)
+              : execute && (await networkResult(execute));
       if (!response) {
-        // The card's note says it, and nothing is left to send.
         acceptedWrites.current.delete(accepted);
-        return true;
+        finishApprovalResume(key);
+        if (heldNotes.status(row) === "accepted") {
+          if (
+            intent.kind === "decision" &&
+            !intent.undo &&
+            (intent.operation === "answer_request" ||
+              intent.operation === "decline_request")
+          )
+            answeredHere.current.add(row);
+          setReceipt({
+            row,
+            message: { kind: "key", key: "web.catchUp.inbox.decisionRecorded" },
+            refused: false,
+          });
+          setPreview(undefined);
+          setGoalConsent(undefined);
+        }
+        void refresh(latest.current.filters);
+        return false;
       }
       if (!response.ok) {
-        if (response.code === "unavailable") {
+        if (response.code === "unavailable" && !decision) {
           const failure = {
             accepted,
             detail: {
@@ -1874,6 +1887,7 @@ export function InboxClient({
         );
         // A refused pick rereads too, to show the pick another tab holds.
         if (
+          decision ||
           refreshErrorCodes.has(response.code) ||
           (intent.kind === "decision" &&
             (intent.operation === "answer_request" ||
@@ -1947,6 +1961,7 @@ export function InboxClient({
       },
       key,
       row: entry.request.id,
+      askOnly: entry.sent,
       pending: false,
       respond: () => {
         setReceipt({
@@ -1975,6 +1990,11 @@ export function InboxClient({
     row: string,
     respond: Accepted["respond"],
   ) {
+    if (
+      isDecision(intent) &&
+      decisionTargets(intent, row).some(heldNotes.locked)
+    )
+      return Promise.resolve(false);
     const earlier = [...acceptedWrites.current].filter(
       (accepted) => accepted.row === row,
     );
@@ -1982,7 +2002,7 @@ export function InboxClient({
       sameSubmission(accepted.intent, intent),
     );
     if (same) {
-      if (same.pending || intent.kind !== "decision")
+      if (same.pending || isDecision(intent) || intent.kind !== "decision")
         return Promise.resolve(false);
       same.respond = respond;
       return send(same);
@@ -2412,6 +2432,8 @@ export function InboxClient({
       }
       void refresh(latest.current.filters);
     });
+    if (!applied && heldNotes.status(subject.id) === "accepted")
+      details?.onRecorded?.();
     return applied;
   }
 
@@ -3015,24 +3037,6 @@ export function InboxClient({
     alsoDecide: waiting.also_decide_count,
     resolved: waiting.resolved_today_count,
   };
-  const failedGoal = goalConsent
-    ? failedWrites.findLast(
-        ({ accepted: { intent, row } }) =>
-          intent.kind === "goal-confirm" &&
-          row === goalConsent.intent.request.id &&
-          intent.preview.revision === goalConsent.preview.revision,
-      )
-    : undefined;
-  const failedReversal = preview
-    ? failedWrites.findLast(
-        ({ accepted: { intent, row } }) =>
-          intent.kind === "not-me" &&
-          intent.phase === "confirm" &&
-          row === preview.row &&
-          sameReversal(intent.target, preview.target) &&
-          samePayload(intent.preview, preview.items),
-      )
-    : undefined;
   const closed =
     focusedRow?.kind === "proposal" &&
     focusedRow.target?.kind === "goal" &&
@@ -3057,15 +3061,11 @@ export function InboxClient({
           message: showText(t, receipt.message),
         }
       : undefined;
-  let reversalOutcome: WriteOutcome | undefined;
-  if (preview && !sendingPreview) {
+  let reversalOutcome: WriteOutcome | undefined =
+    preview && heldNotes.outcome(preview.row);
+  if (preview && !sendingPreview && !reversalOutcome) {
     const refusal = shownErrors[preview.row];
-    if (failedReversal)
-      reversalOutcome = {
-        kind: "failed",
-        message: showText(t, failedReversal.detail),
-      };
-    else if (refusal) reversalOutcome = { kind: "refused", message: refusal };
+    if (refusal) reversalOutcome = { kind: "refused", message: refusal };
     else if (preview.changed)
       reversalOutcome = {
         kind: "refused",
@@ -3107,19 +3107,11 @@ export function InboxClient({
             }
             spaceId={goalConsent.intent.request.space.id}
             pending={sendingPreview}
+            outcome={heldNotes.outcome(goalConsent.intent.request.id)}
             error={
               sendingPreview
                 ? undefined
-                : failedGoal
-                  ? showText(t, failedGoal.detail)
-                  : shownErrors[goalConsent.intent.request.id]
-            }
-            retry={
-              failedGoal
-                ? () => {
-                    retryWrite(failedGoal.accepted);
-                  }
-                : undefined
+                : shownErrors[goalConsent.intent.request.id]
             }
             handoff={
               focusedRequest?.row.id === goalConsent.intent.request.id
@@ -3146,10 +3138,6 @@ export function InboxClient({
               pending={sendingPreview}
               outcome={reversalOutcome}
               onConfirm={() => {
-                if (failedReversal) {
-                  retryWrite(failedReversal.accepted);
-                  return;
-                }
                 setSendingPreview(true);
                 void reverse(preview, "confirm", preview.items).finally(() => {
                   setSendingPreview(false);
@@ -3164,11 +3152,8 @@ export function InboxClient({
         }
       : undefined;
   const writeRetries = failedWrites
-    .filter((failure) => failure !== failedGoal && failure !== failedReversal)
-    // No retry until a read says whether the answer arrived.
     .filter(
       ({ accepted }) =>
-        heldNotes.notes[accepted.row] !== "unknown" &&
         !(closedCard?.reason === "no-access" && closedCard.id === accepted.row),
     )
     .map(({ accepted, detail }) => ({
@@ -3178,11 +3163,6 @@ export function InboxClient({
       detail: showText(t, detail),
       disabled: sendingPreview,
       sending: accepted.pending,
-      declines:
-        accepted.intent.kind === "decision" &&
-        accepted.intent.operation === "decline_knowledge"
-          ? String(accepted.intent.bound.proposal)
-          : undefined,
       run: () => {
         retryWrite(accepted);
       },
@@ -3367,7 +3347,9 @@ export function InboxClient({
       errors={shownErrors}
       shortErrors={shortErrors}
       heldNotes={Object.fromEntries(
-        Object.keys(heldNotes.notes).map((id) => [id, heldNotes.outcome(id)]),
+        Object.entries(heldNotes.notes).filter(
+          ([, note]) => note?.kind !== "accepted",
+        ),
       )}
       lostReplies={heldNotes.lost}
       focusRetry={retryFocus || undefined}

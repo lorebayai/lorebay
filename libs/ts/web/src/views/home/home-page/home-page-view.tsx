@@ -1633,6 +1633,7 @@ function HomePageContent({
         actor={agentEntry(contributors, waitingLead?.askerId)}
         first={waitingLead}
         refreshing={queue.refreshing}
+        decisionNotes={queue.decisionNotes}
         requestInboxHref={
           waitingLead ? requestInboxHref(waitingLead) : undefined
         }

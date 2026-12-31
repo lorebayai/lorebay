@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import {
   requestWrites,
+  writeKeyOutcome,
   type RequestWriteResult,
 } from "../../api/inbox-decisions";
 import { notMeTask, taskId } from "../../api/tasks";
@@ -324,4 +325,22 @@ export async function decideApprovalAction(
     },
   );
   return normalizeWriteResult(result);
+}
+
+export async function writeKeyOutcomeAction(input: {
+  namespace: string;
+  key: string;
+}) {
+  const checked = writeKeyOutcome.input.safeParse(input);
+  if (!checked.success)
+    return { ok: false, code: "validation.failed" } as const;
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      const outcome = await call(writeKeyOutcome, checked.data);
+      return outcome.state;
+    },
+    "",
+    "idempotency.in_progress",
+  );
 }

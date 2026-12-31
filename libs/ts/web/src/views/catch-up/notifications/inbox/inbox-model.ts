@@ -46,8 +46,6 @@ export type InboxWriteRetry = {
   disabled?: boolean;
   /** This write is being sent again. */
   sending?: boolean;
-  /** The Knowledge change this write declines. */
-  declines?: string;
 };
 export type InboxWriteReceipt = {
   row: string;

@@ -100,6 +100,10 @@ import {
   type JoinCardProps,
   type JoinFlowProps,
 } from "../join-prompt/join-view";
+import {
+  OutcomeLine as WriteLine,
+  type WriteOutcome,
+} from "@lorebay/ui/outcome-line";
 import { useTranslations } from "#translator";
 
 import { AgentDetail, statusTones } from "./agent-detail";
@@ -192,6 +196,8 @@ export interface MyAgentsViewProps {
   canAnswer?: (requestId: string) => boolean;
   actionsFor?: (id: string) => AgentActions | undefined;
   decisions?: Readonly<Record<string, AgentDecision | undefined>>;
+  decisionNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
+  decisionLocks?: ReadonlySet<string>;
   onDecision?: (
     requestId: string,
     ...details: Parameters<Decide>
@@ -520,6 +526,8 @@ function RosterDecision({
   record,
   phone,
   held,
+  note,
+  locked,
   offline,
   canAnswer,
   onDecision,
@@ -528,6 +536,8 @@ function RosterDecision({
   record: AgentRecord;
   phone: boolean;
   held?: AgentDecision;
+  note?: WriteOutcome;
+  locked?: boolean;
   offline: boolean;
   canAnswer?: boolean;
   onDecision?: MyAgentsViewProps["onDecision"];
@@ -537,7 +547,7 @@ function RosterDecision({
   const region = useRef<HTMLDivElement>(null);
   const request = record.request;
   const onUndo =
-    request?.kind === "Question" && canAnswer && !offline
+    request?.kind === "Question" && canAnswer && !offline && !locked
       ? held?.undo
       : undefined;
   const undo = Boolean(onUndo);
@@ -559,6 +569,7 @@ function RosterDecision({
         request={request}
         navigation={inline ? navigation : { ...navigation, restrictedTo: [] }}
       />
+      <WriteLine outcome={note} />
       {outcome ? (
         <div className={styles.outcome} data-phone={phone || undefined}>
           <Check size={18} aria-hidden="true" />
@@ -582,10 +593,11 @@ function RosterDecision({
           request={inline}
           phone={phone}
           shortcuts={false}
+          disabled={locked}
           holdKeyboardPicks
           askerTint={record.decisionTint}
           onDecision={(...details) => {
-            if (!offline && canAnswer)
+            if (!locked && !offline && canAnswer)
               return onDecision?.(request.id, ...details);
           }}
           navigation={navigation}
@@ -614,6 +626,8 @@ function WaitingAttentionCard({
   record,
   phone,
   held,
+  note,
+  locked,
   offline,
   canAnswer,
   onDecision,
@@ -622,6 +636,8 @@ function WaitingAttentionCard({
   record: AgentRecord;
   phone: boolean;
   held?: AgentDecision;
+  note?: WriteOutcome;
+  locked?: boolean;
   offline: boolean;
   canAnswer?: boolean;
   onDecision?: MyAgentsViewProps["onDecision"];
@@ -632,7 +648,7 @@ function WaitingAttentionCard({
   const headingId = useId();
   const request = record.request;
   const onUndo =
-    request?.kind === "Question" && canAnswer && !offline
+    request?.kind === "Question" && canAnswer && !offline && !locked
       ? held?.undo
       : undefined;
   const undo = Boolean(onUndo);
@@ -655,7 +671,7 @@ function WaitingAttentionCard({
     inline?.kind === "Question"
       ? inline.options?.find((option) => option.recommended)
       : undefined;
-  const canSubmit = Boolean(canAnswer && onDecision && !offline);
+  const canSubmit = Boolean(canAnswer && onDecision && !offline && !locked);
   return (
     <section
       ref={cardRef}
@@ -676,6 +692,7 @@ function WaitingAttentionCard({
             {space && <span>{space.name}</span>}
           </div>
         </div>
+        <WriteLine outcome={note} />
         {outcome ? (
           <Receipt
             receipt={{
@@ -771,6 +788,8 @@ export function MyAgentsView({
   onSelection,
   canAnswer,
   decisions,
+  decisionNotes,
+  decisionLocks,
   onDecision,
   actionsFor,
   join,
@@ -1176,6 +1195,8 @@ export function MyAgentsView({
         phone={phone}
         held={decisions?.[request.id]}
         canAnswer={canAnswer?.(request.id)}
+        note={decisionNotes?.[record.request?.id ?? ""]}
+        locked={decisionLocks?.has(record.request?.id ?? "")}
         onDecision={onDecision}
         navigation={navigation}
         offline={offline}
@@ -1504,6 +1525,8 @@ export function MyAgentsView({
                       held={decisions?.[item.record.request.id]}
                       offline={offline}
                       canAnswer={canAnswer?.(item.record.request.id)}
+                      note={decisionNotes?.[item.record.request.id]}
+                      locked={decisionLocks?.has(item.record.request.id)}
                       onDecision={onDecision}
                       onMore={() => {
                         if (item.record.request) {
@@ -1571,6 +1594,8 @@ export function MyAgentsView({
                       held={decisions?.[item.request.id]}
                       offline={offline}
                       canAnswer={canAnswer?.(item.request.id)}
+                      note={decisionNotes?.[item.request.id]}
+                      locked={decisionLocks?.has(item.request.id)}
                       onDecision={onDecision}
                       onMore={() => {
                         if (item.request) {

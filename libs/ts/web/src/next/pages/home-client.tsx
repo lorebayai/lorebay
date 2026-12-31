@@ -1,5 +1,6 @@
 "use client";
 
+import { useDecisionOutcomes } from "./request-held";
 import { useTranslations } from "#translator";
 import { useRouter } from "next/navigation";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -229,6 +230,7 @@ export function HomeClient({
   inboxEmpty,
 }: HomeClientProps) {
   const t = useTranslations();
+  const decisions = useDecisionOutcomes(namespace.id);
   const frameContext = useContext(FrameContext);
   if (!frameContext) {
     throw new Error("HomeClient requires FrameContext from FrameRoute.");
@@ -927,9 +929,10 @@ export function HomeClient({
       queue={{
         requests: reads.queue,
         total: reads.waitingTotal,
+        decisionNotes: decisions.notes,
         refreshing: refreshingRequest
-          ? new Set([refreshingRequest.id])
-          : undefined,
+          ? new Set([...decisions.lost, refreshingRequest.id])
+          : decisions.lost,
         onAnswer: async (request, _label, _held, optionId) => {
           const version = request.answerVersion;
           if (version === undefined || optionId === undefined) {
@@ -937,19 +940,20 @@ export function HomeClient({
               request.heldSpaceDetail ?? t("web.shell.home.saveError"),
             );
           }
-          let result: Awaited<ReturnType<typeof answerRequestAction>>;
-          try {
-            result = await answerRequestAction({
+          const idempotencyKey = newIdempotencyKey();
+          const result = await decisions.run(request.id, idempotencyKey, () =>
+            answerRequestAction({
               namespace: namespace.id,
               space: request.target.spaceId,
               request: request.id,
               version,
               option: optionId,
-              idempotencyKey: newIdempotencyKey(),
-            });
-          } catch {
+              idempotencyKey,
+            }),
+          );
+          if (!result) {
             retry();
-            throw new SaveRefused(t("web.shell.home.saveError"));
+            return decisions.status(request.id) === "accepted";
           }
           if (!result.ok) {
             retry();

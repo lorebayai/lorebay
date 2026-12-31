@@ -1,21 +1,17 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { Notice } from "@lorebay/ui/notice";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import type { GoalConfirmation } from "../../api/goal-confirmation";
 import { isReleased } from "../../capabilities";
-import {
-  newIdempotencyKey,
-  refusalText,
-  type ActionResult,
-} from "../../shell/action-result";
+import { newIdempotencyKey, refusalText } from "../../shell/action-result";
 import { useAppRefresh } from "../../shell/navigation";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
   ConfirmAchievedView,
-  GoalDecisionNotice,
   type GoalDecisionOutcome,
 } from "../../views/spaces/goals/confirm-achieved/confirm-achieved-view";
 import { ReasonDecision } from "../../views/spaces/goals/confirm-achieved/reason-decision";
@@ -31,20 +27,11 @@ import {
   previewConfirmGoalAction,
 } from "../actions/goal";
 import { achievementRequestFor, hasGoalBackedWait } from "./goal-projection";
-import { refreshErrorCodes } from "./request-decision";
+import { useDecisionOutcomes } from "./request-held";
 import { canActInSpace } from "./task-projection";
 
-const goalRefreshCodes = new Set([
-  ...refreshErrorCodes,
-  "goal.check_changed",
-  "goal.state_invalid",
-  "goal.not_ready",
-  "space.held",
-  "space.archived",
-]);
-
 type CheckSnap = { id: string; state: string; wording_version: number };
-type RetryPayload =
+type DecisionPayload =
   | {
       kind: "confirm";
       requestId?: string;
@@ -60,13 +47,6 @@ type RetryPayload =
       checks: CheckSnap[];
       reason: string;
     };
-
-type Attempt = {
-  payload: RetryPayload;
-  key: string;
-  pending: boolean;
-  outcome?: GoalDecisionOutcome;
-};
 
 export function useGoalDecision(
   {
@@ -104,8 +84,7 @@ export function useGoalDecision(
   const inFlight = useRef(false);
   const previewing = useRef<string | undefined>(undefined);
   const accepted = useRef<string | undefined>(undefined);
-  const [attempt, setAttempt] = useState<Attempt | undefined>();
-  const retry = attempt?.outcome?.kind === "unknown" ? attempt : undefined;
+  const decisions = useDecisionOutcomes(namespaceId);
 
   const achievement = achievementRequestFor(goal, reader);
   const currentHasWait = achievement !== undefined || hasGoalBackedWait(goal);
@@ -115,15 +94,9 @@ export function useGoalDecision(
     state,
     wording_version,
   }));
-  const unknownAttemptSuperseded =
-    retry &&
-    (goal.revision !== retry.payload.reviewedGoalRevision ||
-      activeRequestId !== retry.payload.requestId ||
-      JSON.stringify(currentChecks) !== JSON.stringify(retry.payload.checks));
-  if (unknownAttemptSuperseded) {
-    setAttempt(undefined);
-    setNotice(t("web.goalPages.page.decisionChanged"));
-  }
+  const lockId = activeRequestId ?? goal.id;
+  const decisionStatus = decisions.outcome(lockId);
+  const locked = decisions.locked(lockId) || decisions.locked(goal.id);
   const canWrite =
     canActInSpace(space) &&
     Boolean(scene.navigation.permissions?.has("write_content"));
@@ -143,7 +116,7 @@ export function useGoalDecision(
     scene.navigation.released,
   );
   function openDialog(next: GoalDialog) {
-    if (inFlight.current) {
+    if (inFlight.current || locked) {
       setNotice(t("web.goalPages.page.pendingDecision"));
       return undefined;
     }
@@ -166,26 +139,8 @@ export function useGoalDecision(
     setPreview(undefined);
     setDialogOutcome(undefined);
   }
-  function classifyFailure(
-    result: Extract<ActionResult, { ok: false }> | undefined,
-  ): GoalDecisionOutcome {
-    if (!result || result.code === "unavailable") {
-      refresh();
-      return {
-        kind: "unknown",
-        message: t("web.goalPages.page.decisionUnknown"),
-      };
-    }
-    if (goalRefreshCodes.has(result.code)) refresh();
-    return {
-      kind: "refused",
-      message:
-        refusalText(t, result) ??
-        t("web.goalPages.page.decisionUnavailable", { brand: t("brand") }),
-    };
-  }
   async function sendDecision(
-    payload: RetryPayload,
+    payload: DecisionPayload,
   ): Promise<GoalDecisionOutcome | undefined> {
     if (!canAct || changed || !currentHasWait) {
       const outcome: GoalDecisionOutcome = {
@@ -201,24 +156,8 @@ export function useGoalDecision(
         message: t("web.goalPages.page.pendingDecision"),
       };
     }
-    const samePayload =
-      retry && JSON.stringify(retry.payload) === JSON.stringify(payload);
-    if (
-      retry &&
-      retry.payload.requestId === payload.requestId &&
-      !samePayload
-    ) {
-      const outcome: GoalDecisionOutcome = {
-        kind: "refused",
-        message: t("web.goalPages.page.retryPendingDecision"),
-      };
-      setDialogOutcome({ dialogId, outcome });
-      refresh();
-      return outcome;
-    }
-    const key = samePayload ? retry.key : newIdempotencyKey();
+    const key = newIdempotencyKey();
     setDialogOutcome(undefined);
-    setAttempt({ payload, key, pending: true });
     inFlight.current = true;
     const target = {
       namespace: namespaceId,
@@ -229,31 +168,34 @@ export function useGoalDecision(
       checks: payload.checks,
       idempotencyKey: key,
     };
-    const req =
-      payload.kind === "confirm"
-        ? confirmGoalAction({
-            ...target,
-            requestRevision: payload.requestRevision,
-            passes: payload.passes,
-          })
-        : notYetGoalAction({ ...target, reason: payload.reason });
-    const answer = await req.catch(() => undefined);
-    inFlight.current = false;
-    if (answer?.ok) {
-      accepted.current = dialogId;
-      setAttempt(undefined);
-      closeDialog();
+    try {
+      const answer = await decisions.run([lockId, goal.id], key, () =>
+        payload.kind === "confirm"
+          ? confirmGoalAction({
+              ...target,
+              requestRevision: payload.requestRevision,
+              passes: payload.passes,
+            })
+          : notYetGoalAction({ ...target, reason: payload.reason }),
+      );
+      if (answer?.ok || (!answer && decisions.status(lockId) === "accepted")) {
+        accepted.current = dialogId;
+        closeDialog();
+        refresh();
+        return;
+      }
+      const outcome: GoalDecisionOutcome = {
+        kind: "refused",
+        message:
+          (answer ? refusalText(t, answer) : decisions.message(lockId)) ??
+          t("web.goalPages.page.decisionUnavailable", { brand: t("brand") }),
+      };
+      setDialogOutcome({ dialogId, outcome });
       refresh();
-      return undefined;
+      return outcome;
+    } finally {
+      inFlight.current = false;
     }
-    const outcome = classifyFailure(answer);
-    setDialogOutcome({ dialogId, outcome });
-    setAttempt(
-      outcome.kind === "unknown"
-        ? { payload, key, pending: false, outcome }
-        : undefined,
-    );
-    return outcome;
   }
   async function openConfirm() {
     if (!currentHasWait || !canAct || inFlight.current || previewing.current)
@@ -286,28 +228,17 @@ export function useGoalDecision(
     previewing.current = undefined;
     if (!answer?.ok) {
       closeDialog();
-      setNotice(classifyFailure(answer).message);
+      setNotice(
+        refusalText(t, answer ?? {}) ??
+          t("web.goalPages.page.decisionUnavailable", { brand: t("brand") }),
+      );
       return;
     }
-    if (
-      retry?.payload.kind === "confirm" &&
-      retry.payload.requestId === activeRequestId &&
-      retry.payload.requestRevision !== answer.value.revision
-    )
-      setAttempt(undefined);
     setPreview(answer.value);
   }
 
-  const savedNotYet =
-    !unknownAttemptSuperseded &&
-    retry?.payload.kind === "not-yet" &&
-    retry.payload.requestId === activeRequestId
-      ? { reason: retry.payload.reason, outcome: retry.outcome }
-      : undefined;
   const currentOutcome =
-    dialogOutcome?.dialogId === dialogId
-      ? dialogOutcome.outcome
-      : savedNotYet?.outcome;
+    dialogOutcome?.dialogId === dialogId ? dialogOutcome.outcome : undefined;
   const reviewed = {
     requestId: activeRequestId,
     reviewedGoalRevision: dialogRevision,
@@ -351,7 +282,8 @@ export function useGoalDecision(
           context={`${goal.key} ${goal.title}`}
           agent={goal.pursuer?.agent.name ?? ""}
           preview={preview}
-          retryOnUnknown
+          decisionStatus={decisionStatus}
+          decisionLocked={locked}
           phone={phone}
           fallback={confirmRefusal}
           onClose={closeDialog}
@@ -379,7 +311,6 @@ export function useGoalDecision(
           context={`${goal.key} ${goal.title}`}
           label={t("web.goals.confirmAchieved.whatRemains")}
           submit={t("web.goals.confirmAchieved.keepGoalOpen")}
-          initialReason={savedNotYet?.reason}
           hint={
             goal.pursuer
               ? t("web.goals.confirmAchieved.notYetHint", {
@@ -388,10 +319,7 @@ export function useGoalDecision(
               : undefined
           }
           phone={phone}
-          disabled={
-            changed ||
-            (attempt?.pending && attempt.payload.requestId === activeRequestId)
-          }
+          disabled={changed || locked}
           onClose={closeDialog}
           onSend={(reason) => {
             void sendDecision({
@@ -406,7 +334,7 @@ export function useGoalDecision(
               {t("web.goalPages.page.decisionChanged")}
             </Notice>
           ) : (
-            <GoalDecisionNotice outcome={currentOutcome} />
+            <OutcomeLine outcome={decisionStatus ?? currentOutcome} />
           )}
         </ReasonDecision>
       )}
@@ -419,6 +347,8 @@ export function useGoalDecision(
     dialog,
     decisionDialog,
     notice,
+    decisionStatus,
+    decisionLocked: locked,
     setNotice,
     canWrite,
     canAct,

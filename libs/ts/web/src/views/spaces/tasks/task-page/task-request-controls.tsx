@@ -265,7 +265,7 @@ export function TaskQuestionControls({
       <div className={css.questionOptions}>
         <div
           ref={options}
-          inert={Boolean(answer) || busy || view.answerNote?.kind === "unknown"}
+          inert={Boolean(answer) || busy}
           data-resolved={Boolean(answer) || undefined}
         >
           <AnswerOptions
@@ -487,6 +487,7 @@ function ScopedApproval({
     <div className={css.content}>
       <TaskApprovalEvidence approval={approval} meanwhile={ask.meanwhile} />
       <TextEnd textKey={readKey} />
+      <OutcomeLine outcome={view.answerNote} />
       <OutcomeLine
         outcome={
           view.requestError

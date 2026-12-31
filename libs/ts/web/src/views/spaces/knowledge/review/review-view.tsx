@@ -17,7 +17,7 @@ import { knowledgeAddress } from "../health/health-model";
 import { Button } from "@lorebay/ui/button";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import { HarnessLogo } from "@lorebay/ui/harness-logo";
-import { OutcomeLine } from "@lorebay/ui/outcome-line";
+import { OutcomeLine, type WriteOutcome } from "@lorebay/ui/outcome-line";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import {
   SegmentedControl,
@@ -72,6 +72,8 @@ export interface ReviewViewProps extends SceneNavigation {
     decisions: Decisions,
     subject: { namespace: string; spaceId: string; proposalId: string },
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
+  decisionStatus?: (proposal: ReviewProposal) => WriteOutcome | undefined;
+  decisionLocked?: (proposal: ReviewProposal) => boolean;
   onTakeBack?: TakeBackChange;
   onNotMe?: StartReviewNotMe;
   completedAction?: ReactNode;
@@ -172,6 +174,8 @@ function KnowledgeReview({
   onEntry,
   onBack,
   onSettle,
+  decisionStatus,
+  decisionLocked,
   onTakeBack,
   onNotMe,
   completedAction,
@@ -199,7 +203,7 @@ function KnowledgeReview({
     byFolder === undefined ? localGrouping : byFolder ? "folder" : "batch";
   const canWrite = navigation.permissions?.has("write_content") === true;
   function settle(proposal: ReviewProposal, results: Decisions) {
-    if (!canWrite) return;
+    if (!canWrite || decisionLocked?.(proposal)) return;
     const changes = proposal.changes.filter((change) => !!results[change.id]);
     const keys = changes.map((change) =>
       viewStateKey(namespace, spaceId, reviewChangeKey(proposal.id, change)),
@@ -311,7 +315,8 @@ function KnowledgeReview({
   const paneReadOnly = writesClosed || !liveProposal;
   const outcome =
     current &&
-    capture.results.get(viewStateKey(namespace, spaceId, current.id));
+    (decisionStatus?.(current) ??
+      capture.results.get(viewStateKey(namespace, spaceId, current.id)));
   const currentComments =
     current && !current.erasure ? comments(current) : undefined;
   const revision = current && proposalRevision(current);
@@ -580,6 +585,7 @@ function KnowledgeReview({
                 : current
             }
             writesClosed={paneReadOnly}
+            decisionsSuspended={decisionLocked?.(current)}
             onDeclineDraftChange={(written) => {
               setDeclineDraft((previous) => {
                 if (written)

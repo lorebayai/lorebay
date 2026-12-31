@@ -1,5 +1,7 @@
 "use client";
 
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+
 import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
@@ -79,6 +81,8 @@ export function GoalClient({
     openConfirm,
     dialog,
     decisionDialog,
+    decisionStatus,
+    decisionLocked,
     notice,
     setNotice,
     canWrite,
@@ -119,7 +123,7 @@ export function GoalClient({
     canWrite && goal.no_agent && goal.state === "active" && !goal.pursuer;
   let waiting:
     (WaitingAction & { spaceId: string; goalId: string }) | undefined;
-  if (canAct && confirmable && currentHasWait) {
+  if (canAct && confirmable && currentHasWait && !decisionLocked) {
     const canConfirmAction = claimedCount === 0 || Boolean(stepUpToken);
     const doneReport = goal.latest_update?.done
       ? goal.latest_update
@@ -281,7 +285,7 @@ export function GoalClient({
   const notYetPresent =
     goal.confirmation !== null && "not_yet" in goal.confirmation;
   const spaceBanner =
-    inboxNoticeHref || notice || manual ? (
+    inboxNoticeHref || notice || manual || decisionStatus ? (
       <>
         {inboxNoticeHref && (
           <Notice role="status">
@@ -290,6 +294,7 @@ export function GoalClient({
             </Link>
           </Notice>
         )}
+        {!dialog && <OutcomeLine outcome={decisionStatus} />}
         {notice && <Notice role="status">{notice}</Notice>}
         {manual && <ManualCopy label={manual.label} value={manual.value} />}
       </>

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { goalEdits } from "./decision-review";
-import type { Endpoint } from "./endpoint";
+import { endpoint, type Endpoint } from "./endpoint";
 import { requestHold, reversalTaskId } from "./requests";
 
 const id = z.uuidv7();
@@ -44,6 +44,21 @@ function write<Input extends z.ZodType>(path: string, input: Input) {
 }
 
 const namespacePath = "/v1/namespaces/{namespace}";
+export const writeKeyOutcome = endpoint({
+  method: "POST",
+  path: namespacePath + "/write-keys/{key}/outcome",
+  input: z.strictObject({ namespace: id, key: id }),
+  answer: z.object({
+    outcome: z.literal("done"),
+    namespace_id: id,
+    key: id,
+    state: z.enum(["accepted", "refused", "not_received"]),
+  }),
+  surface: "inbox",
+  caller: "web_session",
+  noIdempotencyKey: true,
+});
+
 const spacePath = namespacePath + "/spaces/{space}";
 const taskPath = spacePath + "/tasks/{task}";
 const proposalPath = spacePath + "/knowledge/proposals/{proposal}";

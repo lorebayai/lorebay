@@ -334,12 +334,16 @@ const cutOffNotes: Partial<
 > = {
   "undo-offline": {
     kind: "pending",
-    key: "web.requests.heldAnswer.offline",
+    key: "web.requests.heldAnswer.askOffline",
   },
-  "undo-late": { kind: "refused", key: "web.requests.heldAnswer.late" },
+  "undo-late": { kind: "refused", key: "web.requests.heldAnswer.notReceived" },
+  "decision-refused": {
+    kind: "refused",
+    key: "web.requests.heldAnswer.refusedFallback",
+  },
   "answer-unknown": {
-    kind: "unknown",
-    key: "web.requests.heldAnswer.unknown",
+    kind: "pending",
+    key: "web.requests.heldAnswer.asking",
   },
 };
 
@@ -1365,6 +1369,7 @@ export function InboxStory({
         receiptTrails={receiptTrails}
         notes={notes}
         takenBack={takenBack}
+        lostReplies={cutOff?.kind === "pending" ? new Set(["R-31"]) : undefined}
         heldNotes={
           cutOff && {
             "R-31": {

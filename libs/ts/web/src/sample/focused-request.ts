@@ -279,20 +279,8 @@ export const focusedStaleOutcome: Outcome = {
   channel: "on the web",
 };
 
-export const focusedRecoverySample = {
-  detail: "We couldn’t reach the server, so your answer hasn’t been saved yet.",
-  unsentLabel: "Your answer",
-  unsentText: "Send Starter on Dec 10 and Fleet on Dec 12.",
-  outcome: {
-    verb: "Answered",
-    answer: "Send Starter on Dec 10 and Fleet on Dec 12.",
-  } satisfies Outcome,
-  receipt: {
-    words: "You answered “Send Starter on Dec 10 and Fleet on Dec 12.”",
-    detail: "on the web",
-    when: "9:22 AM",
-  } satisfies Receipt,
-};
+export const focusedUnsentAnswer =
+  "Send Starter on Dec 10 and Fleet on Dec 12.";
 
 export const focusedRelayedReceipt: Receipt = {
   words: "You answered “Dec 10”",

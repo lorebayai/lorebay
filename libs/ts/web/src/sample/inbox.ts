@@ -1529,6 +1529,7 @@ type BaseInboxState =
   | "undo-offline"
   | "undo-late"
   | "answer-unknown"
+  | "decision-refused"
   | "lost"
   | "resolved-elsewhere"
   | "folds"

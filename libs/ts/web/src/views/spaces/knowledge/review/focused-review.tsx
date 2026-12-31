@@ -265,6 +265,7 @@ export function FocusedReview({
   approveAll = true,
   outcome,
   writesClosed = false,
+  decisionsSuspended = false,
   onDeclineDraftChange,
 }: {
   proposal: Proposal;
@@ -289,6 +290,7 @@ export function FocusedReview({
   approveAll?: boolean;
   outcome?: WriteOutcome;
   writesClosed?: boolean;
+  decisionsSuspended?: boolean;
   onDeclineDraftChange?: (written: boolean) => void;
 }) {
   const t = useTranslations();
@@ -685,7 +687,12 @@ export function FocusedReview({
       batchReady,
       pending,
       approvalAllowed: !ownParty && !reversalBlocked,
-      decisionAllowed: !held && !writesClosed && !viewer && !decidedElsewhere,
+      decisionAllowed:
+        !held &&
+        !decisionsSuspended &&
+        !writesClosed &&
+        !viewer &&
+        !decidedElsewhere,
     };
     if (lostViewed) onViewedChange?.([...seen.keys()]);
   });
@@ -1660,7 +1667,7 @@ export function FocusedReview({
       relay={proposal.approvalRelay}
       phone={phone}
       closingApproval={closingApproval}
-      startNotMe={onNotMe}
+      startNotMe={decisionsSuspended ? undefined : onNotMe}
     />
   );
   const header = (

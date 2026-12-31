@@ -28,7 +28,6 @@ import type {
 } from "../../views/spaces/requests/request";
 import {
   FailedRequestDrawer,
-  FocusedRequestRecovery,
   FocusedRequestView,
 } from "../../views/spaces/requests/focused-request/focused-request-view";
 import {
@@ -39,7 +38,7 @@ import type { KnowledgeReviewActions } from "../../views/spaces/requests/waiting
 import type { DecisionReview } from "../../api/decision-review";
 import { mergeKnowledgeEntries } from "./inbox-projection";
 import { HoldMove } from "../layouts/moved-address";
-import { answerResult, useHeldNotes } from "./request-held";
+import { useDecisionOutcomes } from "./request-held";
 import {
   clientHold,
   clientNotMeHold,
@@ -95,67 +94,6 @@ type OptimisticOutcome = {
   answer: string;
   reason?: string;
 };
-
-type FailedWrite = {
-  intent: WriteIntent;
-  idempotencyKey: string;
-  error: ClientError;
-};
-
-function sameWriteIntent(
-  left: WriteIntent | undefined,
-  right: WriteIntent,
-): boolean {
-  if (!left || left.kind !== right.kind) return false;
-  switch (right.kind) {
-    case "approve_knowledge":
-      return (
-        left.kind === "approve_knowledge" &&
-        left.proposal === right.proposal &&
-        left.hash === right.hash
-      );
-    case "decline_knowledge":
-      return (
-        left.kind === "decline_knowledge" &&
-        left.proposal === right.proposal &&
-        left.hash === right.hash &&
-        left.selectedId === right.selectedId &&
-        left.text === right.text
-      );
-    case "undo":
-      return (
-        left.kind === "undo" &&
-        left.version === right.version &&
-        left.held === right.held
-      );
-    case "approve":
-      return (
-        left.kind === "approve" &&
-        left.version === right.version &&
-        left.preview === right.preview
-      );
-    case "option":
-      return (
-        left.kind === "option" &&
-        left.version === right.version &&
-        left.optionId === right.optionId
-      );
-    case "text":
-      return (
-        left.kind === "text" &&
-        left.version === right.version &&
-        left.text === right.text &&
-        left.held === right.held
-      );
-    case "decline":
-      return (
-        left.kind === "decline" &&
-        left.version === right.version &&
-        left.reason === right.reason &&
-        left.held === right.held
-      );
-  }
-}
 
 type KnowledgeProposal = Extract<
   DecisionReview,
@@ -243,7 +181,7 @@ export function FocusedRequestClient({
   const [notMeHold, setNotMeHold] = useState<
     { id: string; decisionId: string; until?: number } | undefined
   >(() => clientNotMeHold(model?.notMeHold));
-  const heldNotes = useHeldNotes();
+  const heldNotes = useDecisionOutcomes(model?.writeTarget.namespace ?? "");
   const [notMePreview, setNotMePreview] = useState<{
     decisionId: string;
     items: unknown[];
@@ -259,9 +197,6 @@ export function FocusedRequestClient({
   const [closedCard, setClosedCard] = useState<
     ClosedQuestion & { id: string }
   >();
-  const [failedWrite, setFailedWrite] = useState<FailedWrite>();
-  const failedDecline =
-    failedWrite?.intent.kind === "decline" && failedWrite.intent.reason;
   const [error, setError] = useState<ClientError>();
   const [errorCode, setErrorCode] = useState<string>();
   const [errorIntent, setErrorIntent] = useState<WriteIntent["kind"]>();
@@ -278,7 +213,6 @@ export function FocusedRequestClient({
       setErrorIntent(undefined);
       setAcceptedSend(undefined);
       setClosedCard(undefined);
-      setFailedWrite(undefined);
       setNotMePreview(undefined);
       setNotMeDialogOutcome(undefined);
       setSettled({});
@@ -293,8 +227,8 @@ export function FocusedRequestClient({
             acceptedSend !== model.id &&
             !optimisticOutcome &&
             !hold &&
-            !heldNotes.lost.has(model.id) &&
-            heldNotes.notes[model.id] !== "unknown"))
+            !heldNotes.locked(model.id) &&
+            heldNotes.outcome(model.id)?.kind !== "accepted"))
       ) {
         setClosedCard(
           closedCardFor(
@@ -308,8 +242,6 @@ export function FocusedRequestClient({
           ),
         );
       }
-      if (model?.status !== "pending" && !failedDecline)
-        setFailedWrite(undefined);
       if (
         model?.erasedKnowledge &&
         (errorIntent === "approve_knowledge" ||
@@ -323,23 +255,13 @@ export function FocusedRequestClient({
     setHold(clientHold(model?.hold));
     setNotMeHold(clientNotMeHold(model?.notMeHold));
     setOptimisticOutcome(undefined);
-    if (model) {
-      if (heldNotes.notes[model.id] === "unknown" && model.hold)
-        setFailedWrite(undefined);
-      heldNotes.read(
-        () =>
-          Boolean(model.hold) ||
-          (model.status !== "pending" && !model.notMeHold),
-      );
-    }
   }
 
   const holdMove = useContext(HoldMove);
   const keepingWork =
     (model?.status === "pending" && hold !== undefined) ||
     notMeHold?.until !== undefined ||
-    (failedWrite !== undefined &&
-      (model?.status === "pending" || Boolean(closed && failedDecline)));
+    heldNotes.lost.size > 0;
   useEffect(
     () => (keepingWork ? holdMove() : undefined),
     [keepingWork, holdMove],
@@ -429,40 +351,25 @@ export function FocusedRequestClient({
     const send = () =>
       sendDecision(currentModel.writeTarget, intent, idempotencyKey);
     try {
-      let result: Awaited<ReturnType<typeof send>>;
-      if (intent.kind === "undo") {
-        const until = hold?.until ?? 0;
-        const sent = await heldNotes.undo(currentModel.id, until, send);
-        if (!sent) return;
-        result = sent;
-      } else {
-        const sent = await answerResult(send);
-        result = sent.result;
-        if (sent.lost && (intent.kind === "option" || intent.kind === "text")) {
-          heldNotes.note(currentModel.id, "unknown");
-          refresh();
+      const result = await heldNotes.run(currentModel.id, idempotencyKey, send);
+      if (!result) {
+        if (heldNotes.status(currentModel.id) === "accepted") {
+          setAcceptedSend(currentModel.id);
+          if (intent.kind === "undo") setHold(undefined);
+          if (intent.kind === "text" || intent.kind === "decline")
+            forgetDraft(
+              currentModel.request.recordId ?? currentModel.request.id,
+            );
         }
+        refresh();
+        return;
       }
-
       if (!result.ok) {
-        if (result.code === "unavailable") {
-          setFailedWrite({
-            intent,
-            idempotencyKey,
-            error: {
-              messageKey: result.messageKey,
-              detail: result.detail,
-              fallback: "decision",
-            },
-          });
-          return;
-        }
         const closedReason =
           intent.kind !== "undo" && currentModel.request.kind === "Question"
             ? closedQuestionReason(result.code)
             : undefined;
         if (closedReason) {
-          setFailedWrite(undefined);
           setError(undefined);
           setErrorCode(undefined);
           setErrorIntent(undefined);
@@ -476,7 +383,6 @@ export function FocusedRequestClient({
           if (closedReason !== "no-access") router.refresh();
           return;
         }
-        setFailedWrite(undefined);
         setErrorCode(result.code);
         setErrorIntent(intent.kind);
         setError({
@@ -484,19 +390,10 @@ export function FocusedRequestClient({
           detail: result.detail,
           fallback: "decision",
         });
-        // A refused pick rereads too, to show the pick another tab holds.
-        if (
-          refreshErrorCodes.has(result.code) ||
-          intent.kind === "option" ||
-          intent.kind === "approve_knowledge" ||
-          intent.kind === "decline_knowledge"
-        ) {
-          router.refresh();
-        }
+        refresh();
         return;
       }
 
-      setFailedWrite(undefined);
       setClosedCard((before) =>
         before?.id === currentModel.id ? undefined : before,
       );
@@ -596,12 +493,8 @@ export function FocusedRequestClient({
   }
 
   function submitIntent(intent: WriteIntent) {
-    if (busy) return;
-    const key =
-      failedWrite && sameWriteIntent(failedWrite.intent, intent)
-        ? failedWrite.idempotencyKey
-        : newIdempotencyKey();
-    return runWrite(intent, key);
+    if (busy || heldNotes.locked(currentModel.id)) return;
+    return runWrite(intent, newIdempotencyKey());
   }
 
   function handleUndo() {
@@ -647,16 +540,16 @@ export function FocusedRequestClient({
         idempotencyKey,
       });
     try {
-      const result =
-        phase === "undo"
-          ? await heldNotes.undo(
-              currentModel.id,
-              notMeHold?.until ?? 0,
-              send,
-              "lateNotMe",
-            )
-          : await send();
-      if (!result) return;
+      const result = await heldNotes.run(currentModel.id, idempotencyKey, send);
+      if (!result) {
+        if (
+          phase === "undo" &&
+          heldNotes.status(currentModel.id) === "accepted"
+        )
+          setNotMeHold(undefined);
+        refresh();
+        return;
+      }
       if (!result.ok) {
         setError({
           messageKey: result.messageKey,
@@ -743,15 +636,24 @@ export function FocusedRequestClient({
     setBusy(true);
     setNotMeDialogOutcome(undefined);
     try {
-      const result = await notMeRequestAction({
-        namespace: currentModel.writeTarget.namespace,
-        space,
-        request: currentModel.writeTarget.request,
-        decision: notMePreview.decisionId,
-        phase: "confirm",
-        preview: notMePreview.items,
-        idempotencyKey: newIdempotencyKey(),
-      });
+      const idempotencyKey = newIdempotencyKey();
+      const result = await heldNotes.run(currentModel.id, idempotencyKey, () =>
+        notMeRequestAction({
+          namespace: currentModel.writeTarget.namespace,
+          space,
+          request: currentModel.writeTarget.request,
+          decision: notMePreview.decisionId,
+          phase: "confirm",
+          preview: notMePreview.items,
+          idempotencyKey,
+        }),
+      );
+      if (!result) {
+        if (heldNotes.status(currentModel.id) === "accepted")
+          setNotMePreview(undefined);
+        refresh();
+        return;
+      }
       if (!result.ok) {
         if (refreshErrorCodes.has(result.code)) {
           setNotMePreview(undefined);
@@ -842,53 +744,8 @@ export function FocusedRequestClient({
       : undefined;
 
   const note = heldNotes.outcome(currentModel.id);
-  const unknown = note?.kind === "unknown";
-  const retry =
-    failedWrite &&
-    !unknown &&
-    ((!closed && currentModel.status === "pending") ||
-      (closed && failedDecline)) ? (
-      <FocusedRequestRecovery
-        detail={
-          closed
-            ? undefined
-            : (showClientError(t, failedWrite.error) ?? requestUnavailable(t))
-        }
-        unsentLabel={
-          failedWrite.intent.kind === "text"
-            ? t("web.focusedRequest.focused.unsentAnswer")
-            : failedWrite.intent.kind === "decline" && failedWrite.intent.reason
-              ? t("web.focusedRequest.focused.unsentReason")
-              : undefined
-        }
-        unsentText={
-          failedWrite.intent.kind === "text"
-            ? failedWrite.intent.text
-            : failedWrite.intent.kind === "decline"
-              ? failedWrite.intent.reason
-              : undefined
-        }
-        busy={busy}
-        phone={phone}
-        onRetry={
-          closed
-            ? undefined
-            : () => {
-                if (busy) return;
-                void runWrite(failedWrite.intent, failedWrite.idempotencyKey);
-              }
-        }
-      />
-    ) : undefined;
-
-  const recovery = note ? (
-    <>
-      <OutcomeLine outcome={note} />
-      {retry}
-    </>
-  ) : (
-    retry
-  );
+  const locked = heldNotes.locked(currentModel.id);
+  const recovery = note && <OutcomeLine outcome={note} />;
 
   const renderedError = showClientError(t, error);
   const displayedError =
@@ -967,7 +824,7 @@ export function FocusedRequestClient({
         !optimisticOutcome &&
         currentModel.allowedVerbs.includes(verb)
       }
-      actionsSuspended={busy || Boolean(closed) || unknown}
+      actionsSuspended={busy || Boolean(closed) || locked}
       writesClosed={Boolean(closed)}
       answerSent={acceptedSend === currentModel.id}
       answerMayHaveArrived={heldNotes.lost.has(currentModel.id)}
@@ -1014,8 +871,8 @@ export function FocusedRequestClient({
             (item): item is string => typeof item === "string",
           )}
           phone={phone}
-          pending={busy}
-          outcome={renderedNotMeDialogOutcome}
+          pending={busy || locked}
+          outcome={note ?? renderedNotMeDialogOutcome}
           onConfirm={() => {
             void confirmNotMePreview();
           }}

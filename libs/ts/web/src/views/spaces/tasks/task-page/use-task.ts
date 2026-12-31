@@ -388,6 +388,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   answerRecord?: AnswerRecord | null;
   /** Why the answer or its Undo is cut off; "unknown" holds the options back. */
   answerNote?: WriteOutcome;
+  verdictStatus?: WriteOutcome;
   /** Requests where a reply was lost: their written words may be recorded. */
   lostReplies?: ReadonlySet<string>;
   undoable?: boolean;
@@ -1559,7 +1560,8 @@ export function useTask(
     requestError: requestFailure,
     requestOutcomeKind: requestError?.outcomeKind,
     taskConflictNotice,
-    requestPending,
+    requestPending:
+      requestPending || Boolean(request && props.lostReplies?.has(request.id)),
     draftRestored: restoredDrafts.has(decisionAsk?.id ?? ""),
     answerDraft:
       decisionAsk?.kind === "answer"
@@ -1632,6 +1634,7 @@ export function useTask(
     decisionAsk,
     answerRecord,
     answerNote: props.answerNote,
+    verdictStatus: props.verdictStatus,
     stepUp: stepUp && !!approvalStepUp && focusKey === focusIdentity,
     approvalStepUp,
     canAcceptFocusedPayment,

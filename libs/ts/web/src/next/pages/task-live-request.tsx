@@ -96,7 +96,13 @@ export function LiveRequest({
   };
   // What the reader decided here stays theirs to read, and their own reply may
   // still be on its way when the request leaves.
-  if (closed && !view.requestPending && !view.answerRecord && !receipt) {
+  if (
+    closed &&
+    !view.requestPending &&
+    !view.answerRecord &&
+    !receipt &&
+    !view.answerNote
+  ) {
     const said =
       closed.outcome ??
       view.requestError ??
