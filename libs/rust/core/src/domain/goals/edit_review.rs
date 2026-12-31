@@ -77,6 +77,9 @@ pub struct EditReview {
     pub difference: Vec<String>,
     pub effects: Vec<String>,
     pub preview: Option<Box<GoalHealth>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub terms: Option<Box<super::GoalTerms>>,
     pub requires_step_up: bool,
     pub edit_hash: Option<String>,
 }
@@ -239,6 +242,7 @@ pub(super) async fn review_edits(
             difference,
             effects,
             preview: Some(Box::new(preview.health)),
+            terms: Some(Box::new(preview.terms)),
             requires_step_up,
             edit_hash,
         },
@@ -264,6 +268,7 @@ async fn drop_review(
         ),
         effects: super::change_proposal::drop_effects(context, goal).await?,
         preview: None,
+        terms: None,
         requires_step_up: false,
         edit_hash: None,
     })

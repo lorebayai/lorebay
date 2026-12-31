@@ -236,8 +236,8 @@ pub async fn read_request_step_up(
         row.as_ref().and_then(|row| row.edit.clone()),
     )
     .await?;
-    if edit.as_ref().is_some_and(|e| e.review.requires_step_up) {
-        upgrade_approval(&mut decisions, request);
+    if let Some(edit) = edit.as_ref() {
+        sync_approval_step_up(&mut decisions, request, edit.review.requires_step_up);
     }
     for decision in &mut decisions {
         decision.fresh_sign_in = decision.decision.requires_step_up && !session_is_fresh;
@@ -737,18 +737,23 @@ async fn carried_edit(
     Ok(None)
 }
 
-fn upgrade_approval(decisions: &mut Vec<StepUpDecision>, request: &PersonRequest) {
+fn sync_approval_step_up(
+    decisions: &mut Vec<StepUpDecision>,
+    request: &PersonRequest,
+    requires_step_up: bool,
+) {
     if let Some(decision) = decisions
         .iter_mut()
         .find(|d| d.decision.operation == "approve_goal")
     {
-        decision.decision.requires_step_up = true;
-    } else if let Some(mut decision) = request
-        .details
-        .decisions
-        .iter()
-        .find(|d| d.operation == "approve_goal")
-        .cloned()
+        decision.decision.requires_step_up = requires_step_up;
+    } else if requires_step_up
+        && let Some(mut decision) = request
+            .details
+            .decisions
+            .iter()
+            .find(|d| d.operation == "approve_goal")
+            .cloned()
     {
         decision.requires_step_up = true;
         decisions.push(StepUpDecision {
