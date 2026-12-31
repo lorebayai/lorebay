@@ -312,7 +312,11 @@ pub(super) fn validate(input: &NewToken, name_length: usize) -> Result<i64, Pers
     {
         return Err(PersonalTokenError::Invalid("name"));
     }
-    match input.expires.as_str() {
+    parse_expiry_days(&input.expires)
+}
+
+pub(super) fn parse_expiry_days(expires: &str) -> Result<i64, PersonalTokenError> {
+    match expires {
         "7d" => Ok(7),
         "30d" => Ok(30),
         "90d" => Ok(90),

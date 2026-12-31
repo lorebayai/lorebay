@@ -23,8 +23,8 @@ use uuid::Uuid;
 use super::access::{AccessError, lock_account_link, reads_only};
 use super::control_operations::{gone, invalid_arguments, stored};
 use super::personal_tokens::{
-    NewToken, PersonalTokenError, check_token_life, create_new, lock_owner, record,
-    require_fresh_token, revoke_owned, validate,
+    NewToken, PersonalTokenError, check_token_life, create_new, lock_owner, parse_expiry_days,
+    record, require_fresh_token, revoke_owned, validate,
 };
 use super::stored::{require_stored_id, stored_time};
 use crate::messages;
@@ -166,8 +166,7 @@ impl ControlOperation for CreateTokenOperation {
         async move {
             let stored: StoredCreateToken =
                 serde_json::from_value(arguments.clone()).map_err(anyhow::Error::from)?;
-            let days = validate(&stored.as_new_token(), self.token_name_length)
-                .map_err(token_request_error)?;
+            let days = parse_expiry_days(&stored.expires).map_err(token_request_error)?;
             check_token_life(write.state(), write.transaction(), approver, days)
                 .await
                 .map_err(token_request_error)
@@ -306,8 +305,7 @@ impl CreateTokenOperation {
         row: &ControlRequest,
     ) -> Result<Option<ChangeReading>, PersonRequestError> {
         let stored: StoredCreateToken = stored(row)?;
-        let days = validate(&stored.as_new_token(), self.token_name_length)
-            .map_err(token_request_error)?;
+        let days = parse_expiry_days(&stored.expires).map_err(token_request_error)?;
         let Some(place) =
             read_where_text(write.transaction(), write.state(), viewer, stored.space).await?
         else {
