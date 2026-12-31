@@ -555,7 +555,7 @@ function KnowledgeReview({
       )}
       {also.length > 0 ? (
         <Disclosure defaultOpen={first?.proposal.group === "also"}>
-          <DisclosureTrigger variant="detail">
+          <DisclosureTrigger className={css.also} variant="detail">
             {t("web.knowledgeReview.queue.waitingOnOthers", {
               count: alsoCount,
             })}
