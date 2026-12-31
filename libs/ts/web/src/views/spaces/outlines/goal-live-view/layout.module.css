@@ -100,6 +100,10 @@
   pointer-events: auto;
 }
 
+.workArea > .overlay[data-linked-request] {
+  inset-block-end: auto;
+}
+
 .workArea {
   --overlay-width: min(clamp(310px, 35%, 420px), calc(100% - 16px));
 }

@@ -448,7 +448,7 @@ export function RequestPanel({
   const formats = useFormats();
   const [notYet, setNotYet] = useState(false);
   const [restore, setRestore] = useState<QuestionPick>();
-  const { request } = ask;
+  const { request, requestHref } = ask;
   // The panel shows the next request where the decided one stood.
   const tooSoon = usePressHold(request.id);
   const question = request.kind === "Question";
@@ -528,24 +528,30 @@ export function RequestPanel({
   );
   const attempted = useRef<string | undefined>(undefined);
   const [refusal, setRefusal] = useState<string>();
-  if (ask.requestHref) {
+  if (requestHref) {
     return frame(
       ask.title,
       requestKindLabel(t, request.kind),
-      <>
-        {ask.waitsOn && (
-          <PersonLine
-            name={ask.waitsOn}
-            words={(person) =>
-              t.rich("web.goalOutlines.record.decides", {
-                person: () => person,
-              })
-            }
-          />
-        )}
-        <p className={css.paragraph}>{ask.age}</p>
-      </>,
-      <Link href={ask.requestHref}>{outlineWords.openRequest(t)}</Link>,
+      ask.waitsOn && (
+        <PersonLine
+          name={ask.waitsOn}
+          words={(person) =>
+            t.rich("web.goalOutlines.request.waitingFor", {
+              person: () => person,
+              age: isolateText(ask.age),
+            })
+          }
+        />
+      ),
+      <Button
+        size={view.phone ? "touch" : "page-action"}
+        render={<a href={requestHref} />}
+        onClick={(event) => {
+          followRouteLink(event, requestHref, view.navigate);
+        }}
+      >
+        {outlineWords.openRequest(t)}
+      </Button>,
     );
   }
   const confirmPayment =

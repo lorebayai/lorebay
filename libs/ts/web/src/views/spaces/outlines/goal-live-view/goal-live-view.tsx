@@ -1795,7 +1795,13 @@ function LiveSurface({
               </div>
             )}
             {selected && !phone && (
-              <div data-canvas-overlay className={local.overlay}>
+              <div
+                data-canvas-overlay
+                data-linked-request={
+                  Boolean(openRequest?.requestHref) || undefined
+                }
+                className={local.overlay}
+              >
                 <Opened
                   key={readerScope}
                   view={view}

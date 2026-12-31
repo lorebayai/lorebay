@@ -241,24 +241,18 @@ const chapter = z.object({
   tasks: z.object({ done: z.number(), failed: z.number(), open: z.number() }),
 });
 
-const outlineRequest = requestDetail
-  .pick({
-    id: true,
-    key: true,
-    status: true,
-    kind: true,
-    words: true,
-    requested_by: true,
-    requester_agent_name: true,
-    waits_on: true,
-    created_at: true,
-  })
-  .extend({ due: time.nullable() });
-const historyEvent = z.object({
-  kind: z.string(),
-  by: z.string(),
-  words: z.string(),
+const outlineRequest = requestDetail.pick({
+  id: true,
+  key: true,
+  status: true,
+  kind: true,
+  words: true,
+  requested_by: true,
+  requester_agent_name: true,
+  waits_on: true,
+  created_at: true,
 });
+const historyEvent = z.object({ by: z.string(), words: z.string() });
 const outlineItem = z.object({
   id: z.string(),
   chapter: z.number().int(),
@@ -276,15 +270,8 @@ const outlineObject = z.union([
       decisions: z.record(z.string(), z.object({ choice: z.string() })),
     }),
   ),
-  event("finding", goalFinding.extend({ check: z.string(), goal: z.string() })),
-  event("plan_revision", z.object({ number: z.number(), reason: z.string() })),
-  event(
-    "update",
-    z.object({
-      report: z.object({ headline: z.string().nullable() }),
-      by: z.string(),
-    }),
-  ),
+  event("finding", goalFinding.extend({ check: z.string() })),
+  outlineItem.extend({ kind: z.enum(["plan_revision", "update"]) }),
   event("request", z.union([outlineRequest, historyEvent])),
   event("outcome", z.union([outlineRequest, historyEvent])),
   event("request_link", z.string()),
@@ -343,8 +330,6 @@ const goalPlan = z.object({
 
 const goalOutline = z.object({
   id: z.string(),
-  key: z.string(),
-  revision: z.string(),
   header: z
     .object({
       goal: goalRead,
