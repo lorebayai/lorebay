@@ -741,6 +741,7 @@ function OverviewStory({
       who: authority.assigned,
       age: record.age,
       minutes: record.minutes,
+      request: record,
     }));
   const waitCount = pending.length;
   const verbCounts = countPeopleRequestVerbs(

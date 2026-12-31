@@ -1783,7 +1783,7 @@ function HomePageContent({
         ? sortedAgents.filter((agent) => agent.state === "Failed").length
         : 0;
     const headingNote =
-      kind === "agents" && !phone && !preview && agentFailedCount > 0 ? (
+      kind === "agents" && !phone && agentFailedCount > 0 ? (
         agentsHref ? (
           <a
             className={css.headFailedLink}

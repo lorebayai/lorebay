@@ -270,11 +270,9 @@ export function HomeGoals({
             ? format.monthDay(new Date(Date.parse(goal.due)))
             : goal.due
           : undefined;
-        const isFeatured = Boolean(featureFirst && index === 0 && !phone);
-        const isCompactSecondary = Boolean(featureFirst && index > 0 && !phone);
-        const isHomeSummary = Boolean(
-          !phone && !detail && variant !== "check-progress",
-        );
+        const isFeatured = featureFirst && index === 0 && !phone;
+        const isCompactSecondary = featureFirst && index > 0 && !phone;
+        const isHomeSummary = !phone && !detail && variant !== "check-progress";
         const body = phone ? (
           <>
             <span className={css.goalText}>

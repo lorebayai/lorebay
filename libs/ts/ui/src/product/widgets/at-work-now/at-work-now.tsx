@@ -550,7 +550,10 @@ export function AtWorkNow({
                   count: failedRows.length,
                 })}
               </span>
-              <ChevronRight className={styles.failedChevron} aria-hidden="true" />
+              <ChevronRight
+                className={styles.failedChevron}
+                aria-hidden="true"
+              />
             </a>
           ) : (
             <p className={styles.failedCount}>

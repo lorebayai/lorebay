@@ -732,8 +732,14 @@ button.changeRow:hover .changedSpace strong {
   white-space: nowrap;
 }
 
-.goalSecondaryRow .checkFigure {
+.goalList[data-variant="check-progress"] .goalSecondaryRow .checkFigure {
   flex: none;
+  flex-direction: row;
+  gap: var(--space-xs);
+}
+
+.goalList:not([data-feature-first]) .goalRow:has(.checkBarRow) {
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-xs);
 }
 

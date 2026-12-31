@@ -255,10 +255,7 @@ export function HomeLatestResults({
               )}
               {!fullList && !phone && record.cantOpenNotice && (
                 <span
-                  className={[
-                    css.resultCantOpenNotice,
-                    css.resultCantOpenWrap,
-                  ]
+                  className={[css.resultCantOpenNotice, css.resultCantOpenWrap]
                     .filter(Boolean)
                     .join(" ")}
                 >
