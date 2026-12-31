@@ -502,17 +502,23 @@ pub(super) async fn create_new(
     if input.can == TokenGrant::ReadWrite && read_only {
         return Err(PersonalTokenError::ViewerReadOnly);
     }
-    if let Some(reference) = input.space.as_deref() {
-        let (_, role, _) = check_personal_token_space_membership(write, caller, reference).await?;
-        if input.can == TokenGrant::ReadWrite && role == SpaceRole::Viewer {
-            return Err(PersonalTokenError::ViewerReadOnly);
+    let precheck_space = match input.space.as_deref() {
+        Some(reference) => {
+            let (id, role, _) =
+                check_personal_token_space_membership(write, caller, reference).await?;
+            if input.can == TokenGrant::ReadWrite && role == SpaceRole::Viewer {
+                return Err(PersonalTokenError::ViewerReadOnly);
+            }
+            Some(id)
         }
-    }
+        None => None,
+    };
     if let Some(keyed) = fresh {
         require_fresh_token(write.state(), write, caller, (&input.name, keyed)).await?;
     }
     let token_id = primary_key();
-    let hold_request = open_token_hold(write, caller, token_id, input, held).await?;
+    let hold_request =
+        open_token_hold(write, caller, (token_id, precheck_space), input, held).await?;
     let space = match input.space.as_deref() {
         Some(reference) => {
             let (id, role) = check_personal_token_space(write, caller, reference).await?;
@@ -549,7 +555,7 @@ pub(super) async fn create_new(
 async fn open_token_hold<'a>(
     write: &mut Write<'_>,
     caller: &Caller,
-    token_id: Uuid,
+    (token_id, space): (Uuid, Option<Uuid>),
     input: &NewToken,
     held: Option<&'a HeldJoin>,
 ) -> Result<Option<(Uuid, &'a HeldJoin)>, PersonalTokenError> {
@@ -559,7 +565,7 @@ async fn open_token_hold<'a>(
     let token = TokenIdentity::builder()
         .id(token_id.to_string())
         .name(input.name.clone())
-        .space(None)
+        .space(space)
         .can(input.can)
         .build();
     let request = hold_personal_token(write, caller, &token, held).await?;
