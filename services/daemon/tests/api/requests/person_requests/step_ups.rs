@@ -512,6 +512,13 @@ async fn step_up_password_covers_token_creation_on_same_browser() {
         "session.fresh_sign_in_required",
     )
     .await;
+    age_browser_proof(&team.server, &web).await;
+    assert_problem(
+        create_token(&web, "later-reviewer").await,
+        StatusCode::FORBIDDEN,
+        "session.fresh_sign_in_required",
+    )
+    .await;
     team.server.stop().await;
 }
 
