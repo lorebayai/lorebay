@@ -74,6 +74,15 @@ MAX_SESSIONS = 128
 MAX_REPO_AGENTS = 128
 GIT_TIMEOUT_SECONDS = 0.5
 STOP_REMINDER_COOLDOWN_SECONDS = 1800.0
+_DURATION_UNITS = {"ms": 1, "s": 1_000, "m": 60_000, "h": 3_600_000, "d": 86_400_000}
+_DURATION_RE = re.compile(r"^([0-9]+)(ms|s|m|h|d)$")
+_U64_MAX = (1 << 64) - 1
+_DEFAULT_HOOK_LIMITS = {
+    "renewal_every": RENEWAL_INTERVAL_SECONDS,
+    "reminder_every": STOP_REMINDER_COOLDOWN_SECONDS,
+    "pause_after_failure": BACKOFF_SECONDS,
+    "refresh_every": DISCOVERY_TTL_SECONDS,
+}
 ANTIGRAVITY_SIGN_INS = "mcp_oauth_tokens.json"
 SAVED_RESULT_MAX_BYTES = 2 * 1024 * 1024
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -958,6 +967,83 @@ def _alarm_budget(remaining: float):
         signal.signal(signal.SIGALRM, prev_handler)
 
 
+def _parse_duration_seconds(text: Any) -> float | None:
+    if not isinstance(text, str):
+        return None
+    match = _DURATION_RE.fullmatch(text)
+    if not match:
+        return None
+    millis = int(match.group(1)) * _DURATION_UNITS[match.group(2)]
+    if millis > _U64_MAX:
+        return None
+    return millis / 1000.0
+
+
+def _positive_duration_seconds(text: Any) -> float | None:
+    seconds = _parse_duration_seconds(text)
+    return seconds if seconds is not None and seconds > 0.0 else None
+
+
+def _positive_seconds(raw: Any) -> float | None:
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        val = float(raw)
+        if math.isfinite(val) and val > 0.0:
+            return val
+    return None
+
+
+def _extract_hook_limits(body: Any) -> dict[str, float] | None:
+    limits = body.get("limits") if isinstance(body, dict) else None
+    if not isinstance(limits, dict):
+        return None
+    hook = limits.get("hook") if isinstance(limits.get("hook"), dict) else {}
+    claim_lease = _positive_duration_seconds(limits.get("claim_lease"))
+    reminder_every = _positive_duration_seconds(hook.get("reminder_every"))
+    pause_after_failure = _positive_duration_seconds(hook.get("pause_after_failure"))
+    refresh_every = _positive_duration_seconds(hook.get("refresh_every"))
+    return {
+        "renewal_every": (claim_lease / 6.0) if claim_lease is not None else RENEWAL_INTERVAL_SECONDS,
+        "reminder_every": reminder_every if reminder_every is not None else STOP_REMINDER_COOLDOWN_SECONDS,
+        "pause_after_failure": pause_after_failure if pause_after_failure is not None else BACKOFF_SECONDS,
+        "refresh_every": refresh_every if refresh_every is not None else DISCOVERY_TTL_SECONDS,
+    }
+
+
+def _read_hook_limits(discovery_path: Path, mcp_url: str) -> dict[str, float]:
+    servers = read_json(discovery_path).get("servers")
+    entry = servers.get(mcp_url) if isinstance(servers, dict) else None
+    raw_limits = entry.get("limits") if isinstance(entry, dict) else None
+    if not isinstance(raw_limits, dict):
+        return dict(_DEFAULT_HOOK_LIMITS)
+    return {
+        key: val if (val := _positive_seconds(raw_limits.get(key))) is not None else default
+        for key, default in _DEFAULT_HOOK_LIMITS.items()
+    }
+
+
+def _valid_discovery_entry(cached: Any, now: float) -> str | None:
+    if not isinstance(cached, dict):
+        return None
+    base = _normalize_url(cached.get("api_base"))
+    expires_at = cached.get("expires_at", 0)
+    if (
+        base
+        and is_allowed_url(base)
+        and cached.get("limits_checked") is True
+        and isinstance(expires_at, (int, float))
+        and not isinstance(expires_at, bool)
+        and float(expires_at) > now
+    ):
+        return base
+    return None
+
+
+def _discovery_needs_refresh(discovery_path: Path, mcp_url: str, now: float) -> bool:
+    cache = read_json(discovery_path).get("servers", {})
+    cached = cache.get(mcp_url) if isinstance(cache, dict) else None
+    return _valid_discovery_entry(cached, now) is None
+
+
 def discover_api_base(
     mcp_url: str,
     discovery_path: Path,
@@ -967,19 +1053,16 @@ def discover_api_base(
     now = time.time()
     cache = read_json(discovery_path).get("servers", {})
     if isinstance(cache, dict):
-        cached = cache.get(mcp_url)
-        if isinstance(cached, dict):
-            base = _normalize_url(cached.get("api_base"))
-            expires_at = cached.get("expires_at", 0)
-            if base and is_allowed_url(base) and isinstance(expires_at, (int, float)) and expires_at > now:
-                return base, False
+        base = _valid_discovery_entry(cache.get(mcp_url), now)
+        if base:
+            return base, False
 
     parts = urllib.parse.urlsplit(mcp_url)
     origin = f"{parts.scheme}://{parts.netloc}"
     path = parts.path.rstrip("/")
     candidates = [
-        (f"{origin}/.well-known/oauth-protected-resource{path}", "authorization_servers"),
         (f"{origin}/v1/discovery", "bases"),
+        (f"{origin}/.well-known/oauth-protected-resource{path}", "authorization_servers"),
     ]
     network_failed = False
     for url, kind in candidates:
@@ -1005,11 +1088,19 @@ def discover_api_base(
             if isinstance(bases, dict):
                 api_base = _normalize_url(bases.get("api"))
         if api_base and is_allowed_url(api_base):
+            limits = _extract_hook_limits(body) if kind == "bases" else None
+            refresh_every = limits["refresh_every"] if limits else DISCOVERY_TTL_SECONDS
+
             def save_cache(data: dict[str, Any]) -> dict[str, Any]:
                 servers = data.get("servers")
                 if not isinstance(servers, dict):
                     servers = {}
-                servers[mcp_url] = {"api_base": api_base, "expires_at": time.time() + DISCOVERY_TTL_SECONDS}
+                servers[mcp_url] = {
+                    "api_base": api_base,
+                    "expires_at": time.time() + refresh_every,
+                    "limits_checked": True,
+                    "limits": limits,
+                }
                 return {"version": 1, "servers": servers}
 
             update_json_file(discovery_path, save_cache)
@@ -1449,7 +1540,7 @@ def _get_api_json(
 ) -> tuple[int, dict[str, Any] | None] | None:
     remaining = deadline - time.monotonic()
     if remaining <= 0.05:
-        _trip_circuit(paths["circuit"], mcp_url)
+        _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
         return None
 
     ssl_ctx = build_ssl_context()
@@ -1458,12 +1549,12 @@ def _get_api_json(
             api_base, discovery_failed = discover_api_base(mcp_url, paths["discovery"], deadline, ssl_ctx)
             if not api_base:
                 if discovery_failed:
-                    _trip_circuit(paths["circuit"], mcp_url)
+                    _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
                 return None
 
             remaining = deadline - time.monotonic()
             if remaining <= 0.05:
-                _trip_circuit(paths["circuit"], mcp_url)
+                _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
                 return None
 
             try:
@@ -1474,21 +1565,21 @@ def _get_api_json(
                     ssl_ctx,
                 )
             except (OSError, TimeoutError, urllib.error.URLError, http.client.HTTPException):
-                _trip_circuit(paths["circuit"], mcp_url)
+                _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
                 return None
     except _DeadlineExceeded:
-        _trip_circuit(paths["circuit"], mcp_url)
+        _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
         return None
 
     if status >= 500:
-        _trip_circuit(paths["circuit"], mcp_url)
+        _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
         return None
     _note_reached(paths["sessions"], mcp_url)
     return status, body
 
 
-def _trip_circuit(circuit_path: Path, mcp_url: str) -> None:
-    skip_until = time.time() + BACKOFF_SECONDS
+def _trip_circuit(circuit_path: Path, mcp_url: str, discovery_path: Path) -> None:
+    skip_until = time.time() + _read_hook_limits(discovery_path, mcp_url)["pause_after_failure"]
 
     def mutate(data: dict[str, Any]) -> dict[str, Any]:
         servers = data.get("servers")
@@ -2377,7 +2468,7 @@ def handle_session_start(payload: dict[str, Any], *, at_prompt: bool = False) ->
                         sessions_path=paths["sessions"],
                     )
                 elif discovery_failed:
-                    _trip_circuit(paths["circuit"], mcp_url)
+                    _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
         except _DeadlineExceeded:
             pass
     return 0
@@ -3814,7 +3905,14 @@ def _record_lorebay_tool_use(
     update_json_file(paths["choices"], update_choices)
 
 
-def _renewal_due(entry: Any, mcp_url: str, now: float) -> bool:
+def _renewal_due(entry: Any, now: float, interval: float = RENEWAL_INTERVAL_SECONDS) -> bool:
+    last_renewed = entry.get("last_renewed_at") if isinstance(entry, dict) else None
+    if isinstance(last_renewed, (int, float)) and not isinstance(last_renewed, bool):
+        return now - float(last_renewed) >= interval
+    return True
+
+
+def _can_spawn_renewal(entry: Any, mcp_url: str, now: float) -> bool:
     if not isinstance(entry, dict):
         return False
     if not _same_organization(entry.get("server"), mcp_url):
@@ -3822,11 +3920,8 @@ def _renewal_due(entry: Any, mcp_url: str, now: float) -> bool:
     tasks = entry.get("tasks")
     if not isinstance(tasks, dict) or not tasks:
         return False
-    last_renewed = entry.get("last_renewed_at")
-    if isinstance(last_renewed, (int, float)) and now - float(last_renewed) < RENEWAL_INTERVAL_SECONDS:
-        return False
     in_flight_until = entry.get("renewal_in_flight_until")
-    if isinstance(in_flight_until, (int, float)) and now < float(in_flight_until):
+    if isinstance(in_flight_until, (int, float)) and not isinstance(in_flight_until, bool) and now < float(in_flight_until):
         return False
     return True
 
@@ -3910,27 +4005,37 @@ def _finish_renewal(
 
 
 def _maybe_spawn_renewal(harness: str, paths: dict[str, Path], session_id: str, mcp_url: str) -> None:
+    now = time.time()
     sessions_doc = read_json(paths["sessions"])
     sessions = sessions_doc.get("sessions") if isinstance(sessions_doc.get("sessions"), dict) else {}
-    if not _renewal_due(sessions.get(session_id), mcp_url, time.time()):
+    entry = sessions.get(session_id)
+    if not _can_spawn_renewal(entry, mcp_url, now):
         return
     if _circuit_open(paths["circuit"], mcp_url):
+        return
+    interval = _read_hook_limits(paths["discovery"], mcp_url)["renewal_every"]
+    if not (_discovery_needs_refresh(paths["discovery"], mcp_url, now) or _renewal_due(entry, now, interval)):
         return
 
     claimed = {"ok": False}
 
     def claim_renewal(doc: dict[str, Any]) -> dict[str, Any]:
         current = doc.get("sessions") if isinstance(doc.get("sessions"), dict) else {}
-        entry = current.get(session_id)
-        now = time.time()
-        if not _renewal_due(entry, mcp_url, now):
+        cur_entry = current.get(session_id)
+        claim_now = time.time()
+        if not _can_spawn_renewal(cur_entry, mcp_url, claim_now):
             return doc
-        updated = dict(entry)
-        updated["renewal_in_flight_until"] = now + RENEWAL_IN_FLIGHT_SECONDS
+        if not (
+            _discovery_needs_refresh(paths["discovery"], mcp_url, claim_now)
+            or _renewal_due(cur_entry, claim_now, interval)
+        ):
+            return doc
+        updated = dict(cur_entry)
+        updated["renewal_in_flight_until"] = claim_now + RENEWAL_IN_FLIGHT_SECONDS
         # Take the 0 an answer left, so a 0 found when this renewal ends is from a later answer.
         if updated.get("last_renewed_at") == 0:
             del updated["last_renewed_at"]
-        updated["updated_at"] = now
+        updated["updated_at"] = claim_now
         current[session_id] = updated
         claimed["ok"] = True
         return _sessions_doc(doc, current)
@@ -4204,7 +4309,7 @@ def handle_mint_renewal_token(harness: str, mcp_url: str) -> int:
         network_failed = True
         _clear_mint_in_flight(paths["renewal"], mcp_url)
     if network_failed:
-        _trip_circuit(paths["circuit"], mcp_url)
+        _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
     return 0
 
 
@@ -4275,8 +4380,19 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         discovery_failed = True
     if not api_base:
         if discovery_failed:
-            _trip_circuit(paths["circuit"], mcp_url)
+            _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
         _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=not discovery_failed)
+        return 0
+
+    latest_sessions = read_json(paths["sessions"]).get("sessions")
+    latest_entry = (
+        latest_sessions.get(session_id)
+        if isinstance(latest_sessions, dict) and isinstance(latest_sessions.get(session_id), dict)
+        else entry
+    )
+    interval = _read_hook_limits(paths["discovery"], mcp_url)["renewal_every"]
+    if not _renewal_due(latest_entry, time.time(), interval):
+        _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=False)
         return 0
 
     renewal_entry = _read_renewal_entry(paths["renewal"], mcp_url)
@@ -4310,7 +4426,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
             renewal_sid = _nonempty_str(updated_entry.get("sign_in_id")) if updated_entry else None
         if not renewal_token:
             if mint_failed:
-                _trip_circuit(paths["circuit"], mcp_url)
+                _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
             _finish_renewal(paths["sessions"], session_id, mcp_url, advance_last_renewed=not mint_failed)
             return 0
 
@@ -4458,7 +4574,7 @@ def handle_renew_session(harness: str, session_id: str, mcp_url: str) -> int:
         ordered = task_items[resume_idx:] + task_items[:resume_idx]
         next_cursor = next((tid for tid, _agent in ordered if tid not in pruned), None)
     if network_failed:
-        _trip_circuit(paths["circuit"], mcp_url)
+        _trip_circuit(paths["circuit"], mcp_url, paths["discovery"])
     if reached:
         _note_reached(paths["sessions"], mcp_url)
     _finish_renewal(
@@ -4873,6 +4989,8 @@ def handle_stop(payload: dict[str, Any]) -> int:
 
     raw_reminders = sessions_doc.get("stop_reminders")
     stop_reminders = raw_reminders if isinstance(raw_reminders, dict) else {}
+    reminder_every = _read_hook_limits(paths["discovery"], mcp_url)["reminder_every"]
+    server_prefix = f"{mcp_url}|"
     now = time.time()
 
     def _touched_key(item: tuple[str, Any]) -> float:
@@ -4886,12 +5004,12 @@ def handle_stop(payload: dict[str, Any]) -> int:
             continue
         if rec.get("state") == "waiting" or rec.get("needs_checkpoint") is not True:
             continue
-        cooldown_key = f"{mcp_url}|{tid}"
+        cooldown_key = f"{server_prefix}{tid}"
         last_reminded = stop_reminders.get(cooldown_key)
         if (
             isinstance(last_reminded, (int, float))
             and not isinstance(last_reminded, bool)
-            and now - float(last_reminded) < STOP_REMINDER_COOLDOWN_SECONDS
+            and now - float(last_reminded) < reminder_every
         ):
             continue
         key = _clean_line(_nonempty_str(rec.get("key")) or "")
@@ -4915,10 +5033,10 @@ def handle_stop(payload: dict[str, Any]) -> int:
             if isinstance(k, str)
             and isinstance(v, (int, float))
             and not isinstance(v, bool)
-            and now - float(v) < STOP_REMINDER_COOLDOWN_SECONDS
+            and (not k.startswith(server_prefix) or now - float(v) < reminder_every)
         }
         for tid, _line in reminded:
-            next_rem[f"{mcp_url}|{tid}"] = now
+            next_rem[f"{server_prefix}{tid}"] = now
         next_doc = dict(doc)
         next_doc["stop_reminders"] = next_rem
         return _sessions_doc(next_doc, current)
