@@ -578,6 +578,11 @@ export function WaitingContents({
                 {first.question}
               </h3>
             )}
+            {first.movedReason && (
+              <p className={css.heldDetail} dir="auto">
+                {first.movedReason}
+              </p>
+            )}
           </div>
           {first.hold ? (
             <div className={css.heldAnswer} role="status">
