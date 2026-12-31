@@ -636,10 +636,7 @@ async fn not_me_reopens_fallback_gate_approval_for_current_goal_owner() {
     .await;
 }
 
-async fn setup_held_fallback_gate_transfer(f: &Fixture, priya: &Caller) -> (String, String) {
-    change_space_member_role(&f.state, &f.person, SPACE, "morgan", SpaceRole::Viewer)
-        .await
-        .unwrap();
+async fn hold_declined_gate_request(f: &Fixture, decider: &Caller) -> (String, String) {
     let (state, agent) = relay_state(f, Gates::default());
     let asked = ask(
         f,
@@ -657,7 +654,7 @@ async fn setup_held_fallback_gate_transfer(f: &Fixture, priya: &Caller) -> (Stri
         .run_write(async |w| decline_request(w, &agent, SPACE, &key, decline).await)
         .await
         .unwrap();
-    let declined = read_person_request(&state, &browser(&f.person), SPACE, &key)
+    let declined = read_person_request(&state, &browser(decider), SPACE, &key)
         .await
         .unwrap();
     let decision = serde_json::to_value(declined).unwrap()["resolution"]["not_me"]["decision"]
@@ -670,14 +667,22 @@ async fn setup_held_fallback_gate_transfer(f: &Fixture, priya: &Caller) -> (Stri
         request: &key,
     };
     state
-        .run_write(async |w| not_me_request(w, &browser(&f.person), target, hold).await)
+        .run_write(async |w| not_me_request(w, &browser(decider), target, hold).await)
         .await
         .unwrap();
+    (id, key)
+}
+
+async fn setup_held_fallback_gate_transfer(f: &Fixture, priya: &Caller) -> (String, String) {
+    change_space_member_role(&f.state, &f.person, SPACE, "morgan", SpaceRole::Viewer)
+        .await
+        .unwrap();
+    let (id, key) = hold_declined_gate_request(f, &f.person).await;
     let offer = GoalOffer {
         to: priya.person_id.clone(),
         quote: None,
     };
-    state
+    f.state
         .run_write(async |w| offer_goal(w, &f.person, super::pursuit::at("G-1"), offer).await)
         .await
         .unwrap();
@@ -685,7 +690,7 @@ async fn setup_held_fallback_gate_transfer(f: &Fixture, priya: &Caller) -> (Stri
         request: None,
         quote: None,
     };
-    state
+    f.state
         .run_write(async |w| accept_goal(w, priya, super::pursuit::at("G-1"), accept).await)
         .await
         .unwrap();
@@ -738,6 +743,35 @@ async fn expired_held_not_me_projects_fallback_gate_approval_for_current_goal_ow
             priya_waiting.items[0].waits_on.as_ref().unwrap().id,
             priya.person_id
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn expired_held_not_me_projects_stale_timestamp_when_gate_changed() {
+    databases(async |f| {
+        setup(f).await;
+        change_space_member_role(&f.state, &f.person, SPACE, "morgan", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let (id, key) = hold_declined_gate_request(f, &f.person).await;
+        let changes = GoalGateChanges {
+            edit: Some(GoalGateEdit {
+                gate: "1".into(),
+                wording: Some("Send the revised print order".into()),
+                person: None,
+            }),
+            ..Default::default()
+        };
+        f.state
+            .run_write(async |w| change_goal_gates(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        let deadline = backdate(f, &id).await.unwrap();
+        let projected = read(f, &key).await;
+        assert_eq!(projected.details.status, PersonRequestStatus::Stale);
+        assert_eq!(projected.decided_by, None);
+        assert_eq!(projected.decided_at, Some(deadline.timestamp_millis()));
     })
     .await;
 }

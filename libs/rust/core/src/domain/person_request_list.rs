@@ -761,6 +761,10 @@ pub struct PersonRequestListItem {
     #[serde(skip)]
     #[builder(default = None)]
     pub(super) goal_change: Option<bool>,
+    /// Projected decision or stale time, used when a caller still holds the pre-projection row.
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub(super) decided_at: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
@@ -2250,6 +2254,7 @@ impl RequestProjection<'_> {
             achievement_title: self.achievement_title(row),
             goal_change: matches!(row.kind.as_str(), "goal_proposal" | "goal_change")
                 .then(|| row.kind == "goal_change"),
+            decided_at: row.decided_at.map(wire_time),
         })
     }
 

@@ -1565,7 +1565,8 @@ async fn project_request_result_mode(
 }
 
 /// A request's decider and decision time. A due Not me reads as open before its row says so, so
-/// the row's decision then no longer stands.
+/// the row's decision then no longer stands, and an expired hold that staled a gate uses the
+/// projected timestamp from `details`.
 pub(super) fn decided(
     row: &person_request::Model,
     details: &PersonRequestListItem,
@@ -1588,7 +1589,12 @@ pub(super) fn decided(
     let decider = decider.map(|person| agent.unwrap_or(person));
     (
         decider.filter(|_| !withheld && !stale_from_hold),
-        row.decided_at.map(wire_time),
+        details.decided_at.or_else(|| {
+            (!stale_from_hold)
+                .then_some(row.decided_at)
+                .flatten()
+                .map(wire_time)
+        }),
     )
 }
 
