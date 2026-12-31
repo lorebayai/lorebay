@@ -232,6 +232,80 @@ test("core/spaces/goals: Confirm a goal from the CLI and answer Not yet on anoth
   expect(answered.confirmation?.not_yet?.reason).toBe("Not live yet");
 });
 
+test("web/spaces/goals: Confirmation stays in place while checking a lost reply", async ({
+  target,
+  discovery,
+  page,
+  signIn,
+  connect,
+}) => {
+  if (
+    !test.needs("surface.space_pages") ||
+    !test.needs("surface.achievement_requests")
+  )
+    return;
+  const ctx = await setupGoalSpace({
+    target,
+    discovery,
+    page,
+    signIn,
+    connect,
+  });
+  if (!ctx) return;
+  const { org, session, space, passed } = ctx;
+  const goal = await passed("Publish the release notes");
+  expect(goal.waiting.length).toBeGreaterThan(0);
+  const tab = session.page;
+  await tab.setViewportSize({ width: 390, height: 844 });
+  await tab.goto(
+    at(
+      org.web ?? discovery.bases.web,
+      `${org.slug}/${space.slug}/goals/${goal.key}`,
+    ).href,
+  );
+  const notYet = tab.getByRole("button", { name: "Not yet", exact: true });
+  const confirm = tab.getByRole("button", { name: "Confirm", exact: true });
+  const decisionButtons = notYet.locator("..");
+  const reason = "The final accessibility check is tomorrow.";
+  const release = Promise.withResolvers<undefined>();
+  let key: string | undefined;
+  await tab.route("**/*", async (route) => {
+    const request = route.request();
+    const body = request.headers()["next-action"] && request.postData();
+    if (!key && body?.includes(`"reason":"${reason}"`)) {
+      key = /"idempotencyKey":"([^"]+)"/u.exec(body)?.[1];
+      await route.abort("connectionreset");
+      return;
+    }
+    if (key && body?.includes(`"key":"${key}"`)) await release.promise;
+    await route.fallback();
+  });
+  try {
+    await notYet.click();
+    const dialog = tab.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "What remains?" }).fill(reason);
+    await dialog.getByRole("button", { name: "Keep goal open" }).click();
+    await expect(
+      dialog.getByText(/Checking whether your decision reached/u),
+    ).toBeVisible();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(
+      decisionButtons.getByText(/Checking whether your decision reached/u),
+    ).toBeVisible();
+    await expect(tab.locator("[data-waiting-title]")).toBeVisible();
+    await expect(notYet).toBeDisabled();
+    await expect(confirm).toBeDisabled();
+  } finally {
+    release.resolve(undefined);
+  }
+  await expect(
+    decisionButtons.getByText("Your decision didn’t arrive. Choose again."),
+  ).toBeVisible();
+  await expect(notYet).toBeEnabled();
+  await expect(confirm).toBeEnabled();
+  await tab.unrouteAll({ behavior: "wait" });
+});
+
 test("core/spaces/goals: Relay a goal confirmation and undo it with Not me", async ({
   target,
   discovery,

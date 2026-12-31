@@ -923,7 +923,14 @@ export default async function LinkNoticePage() {
         reader={page.value.viewerId}
         returnPath={address}
       >
-        <Messages areas={["web.stepUp", "web.goalStepUp", "web.requestStepUp"]}>
+        <Messages
+          areas={[
+            "web.stepUp",
+            "web.goalStepUp",
+            "web.requestStepUp",
+            "web.requests",
+          ]}
+        >
           <RequestStepUpLost
             token={page.value.token}
             viewerId={page.value.viewerId}
