@@ -2390,15 +2390,7 @@ pub(super) async fn decide_proposal(
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
         let target = proposal_target(space, current.as_ref(), version, &write).await?;
-        let mut body = json!({"version":target.version,"request":target.request,"quote":quote});
-        if let Some(edit) = &edit {
-            body.as_object_mut()
-                .ok_or_else(invalid_response)?
-                .extend(edit.as_object().ok_or_else(invalid_response)?.clone());
-        }
-        if let Some(reason) = reason {
-            body["reason"] = json!(reason);
-        }
+        let body = proposal_decision_body(&target, edit.as_ref(), reason, quote)?;
         let path = space.path(&[GOALS, &target.id.to_string(), action])?;
         let answer = Http::new()?
             .keyed_decision(&space.session, &path, &body, &write)
@@ -2425,6 +2417,24 @@ pub(super) async fn decide_proposal(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     proposal_decision_outcome(space, result?, (action, no_wait)).await
+}
+
+fn proposal_decision_body(
+    target: &WriteTarget,
+    edit: Option<&Value>,
+    reason: Option<&str>,
+    quote: Option<&str>,
+) -> Result<Value> {
+    let mut body = json!({"version":target.version,"request":target.request,"quote":quote});
+    if let Some(edit) = edit {
+        body.as_object_mut()
+            .ok_or_else(invalid_response)?
+            .extend(edit.as_object().ok_or_else(invalid_response)?.clone());
+    }
+    if let Some(reason) = reason {
+        body["reason"] = json!(reason);
+    }
+    Ok(body)
 }
 
 async fn proposal_decision_outcome(

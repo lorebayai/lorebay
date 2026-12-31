@@ -996,10 +996,9 @@ impl<'a> CallAuth<'a> {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 enum InProgress {
     Poll,
-    #[default]
     Replay,
     Return,
 }
@@ -1015,7 +1014,7 @@ struct ApiRequest<'a> {
     path: &'a str,
     body: Option<&'a Value>,
     write: Option<&'a WriteKey>,
-    #[builder(default)]
+    #[builder(default = InProgress::Replay)]
     in_progress: InProgress,
 }
 

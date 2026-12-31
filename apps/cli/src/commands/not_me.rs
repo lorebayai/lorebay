@@ -200,11 +200,7 @@ async fn offered(
     let RequestPlace::Space(space) = place else {
         return Err(decision.map_or_else(nothing, |_| Failure::not_found()));
     };
-    let not_me = if current["resolution"].is_null() {
-        &current["acknowledged"]["not_me"]
-    } else {
-        &current["resolution"]["not_me"]
-    };
+    let not_me = request_not_me(&current);
     let available = matches!(not_me["state"].as_str(), Some("available" | "held"));
     if available && decision.is_none() && not_me["operation"] == "not_me_knowledge" {
         let entry = &not_me["entry"];
@@ -247,6 +243,14 @@ async fn offered(
             Confirmation::TryWrite
         })
         .build())
+}
+
+fn request_not_me(current: &Value) -> &Value {
+    if current["resolution"].is_null() {
+        &current["acknowledged"]["not_me"]
+    } else {
+        &current["resolution"]["not_me"]
+    }
 }
 
 /// The relayed approval of one version, which always lists what it undoes first.

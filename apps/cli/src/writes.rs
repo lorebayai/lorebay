@@ -19,7 +19,7 @@ use crate::error::{Failure, Result};
 pub(crate) struct WriteKey {
     sign_in: Uuid,
     pub key: Uuid,
-    #[builder(default)]
+    #[builder(default = false)]
     pub reused: bool,
     #[builder(default = None)]
     users: Option<Arc<File>>,
