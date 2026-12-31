@@ -889,8 +889,10 @@ export function FocusedReview({
     current?.folderPath?.[0] ??
     current?.destinationPath?.[0] ??
     proposal.folder;
+  // A decided proposal has no end screen, so its changes and menu stay on screen.
+  const atEnd = phone && phoneEnd && !decidedElsewhere;
   const hue =
-    (phone && phoneEnd) ||
+    atEnd ||
     (current && ruleIds.has(current.id)) ||
     segment === "rules" ||
     segment === "view/rules"
@@ -905,8 +907,10 @@ export function FocusedReview({
   };
 
   function goNext() {
+    const first = changes[0];
     if (after) revealChange(after.id);
     else if (firstUnread) revealChange(firstUnread.id);
+    else if (phone && decidedElsewhere && first) revealChange(first.id);
     else if (phone) {
       leaveComments();
       focusNext.current = true;
@@ -930,7 +934,6 @@ export function FocusedReview({
       rule: ruleIds.has(current.id),
       folders: context.folders,
     });
-  const atEnd = phone && phoneEnd;
   const more = !atEnd && (editable || (comments && !proposal.erasure)) && (
     <Menu presentation={phone ? "sheet" : "auto"}>
       <MenuTrigger
@@ -1022,7 +1025,7 @@ export function FocusedReview({
               changes.length > 1
                 ? t(
                     "web.knowledgeReview.queue.position",
-                    phoneEnd
+                    atEnd
                       ? { ...position, position: position.total }
                       : position,
                   )
@@ -1031,7 +1034,7 @@ export function FocusedReview({
               changes.length > 1
                 ? t(
                     "web.knowledgeReview.queue.back",
-                    phoneEnd
+                    atEnd
                       ? { ...position, position: position.total }
                       : position,
                   )

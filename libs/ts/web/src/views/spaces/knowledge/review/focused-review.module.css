@@ -31,11 +31,11 @@
 
 .column {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, var(--knowledge-pane-reading-width));
   align-content: start;
   gap: var(--space-md);
   inline-size: 100%;
-  max-inline-size: var(--knowledge-pane-reading-width);
+  max-inline-size: calc(var(--knowledge-pane-width) - 2 * var(--pane-gutter));
   margin-inline: auto;
 }
 
@@ -48,7 +48,6 @@
       minmax(0, var(--knowledge-pane-reading-width))
       var(--knowledge-pane-side-width);
     column-gap: var(--space-3xl);
-    max-inline-size: calc(var(--knowledge-pane-width) - 2 * var(--pane-gutter));
   }
 
   .column > .main {
