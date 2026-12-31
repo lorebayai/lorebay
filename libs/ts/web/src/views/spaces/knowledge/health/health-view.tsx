@@ -32,7 +32,7 @@ import { StackedBar } from "@lorebay/ui/stacked-bar";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, FileText } from "lucide-react";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { NoListMatches } from "../../../../shell/state-view";
+import { NoListMatches, PageListState } from "../../../../shell/state-view";
 import { AgeLine } from "@lorebay/ui/age-line";
 import {
   displayDate,
@@ -362,7 +362,7 @@ function HealthContents({
       data-health-view=""
       data-phone={phone || undefined}
     >
-      {phone && (
+      {phone && needsCare && (
         <Button
           className={css.back}
           variant="ghost"
@@ -373,12 +373,14 @@ function HealthContents({
           {t("web.library.health.backToKnowledge")}
         </Button>
       )}
-      <header className={css.title}>
-        <h1 ref={heading} tabIndex={headingOverflows ? 0 : undefined}>
-          {t("web.library.health.title")}
-        </h1>
-        <AgeLine hours={waits} phone={phone} />
-      </header>
+      {needsCare && (
+        <header className={css.title}>
+          <h1 ref={heading} tabIndex={headingOverflows ? 0 : undefined}>
+            {t("web.library.health.title")}
+          </h1>
+          <AgeLine hours={waits} phone={phone} />
+        </header>
+      )}
       {spaceBanner}
       <FrameOfflineNotice />
       {(hasFlags || driftTotals.length > 0) && (
@@ -584,7 +586,16 @@ function HealthContents({
         </>
       )}
       {!needsCare && (
-        <p role="status">{t("web.library.health.noneNeedCare")}</p>
+        <div className={css.emptyState}>
+          <PageListState
+            title={t("web.library.health.noneNeedCare")}
+            line={t("web.library.health.noneNeedCareLine")}
+            action={{
+              label: t("web.library.health.backToKnowledge"),
+              onClick: onBack,
+            }}
+          />
+        </div>
       )}
     </article>
   );

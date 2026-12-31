@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::feed::FeedError;
 use crate::entity::{member, seen_position as position};
-use crate::repository::reader_active_spaces;
+use crate::repository::reader_spaces_within;
 use crate::{Caller, CallerError, LibraryState, lock_tenant_for_write, messages};
 
 pub(super) const PART: usize = 1_000;
@@ -174,6 +174,7 @@ pub(super) async fn next_part(
     position: Uuid,
     tenant: Uuid,
     person: Uuid,
+    token_space: Option<Uuid>,
 ) -> Result<Option<CoveragePart>, FeedError> {
     use position::Column as P;
     // The header serializes retries even when the host has no account row.
@@ -182,7 +183,7 @@ pub(super) async fn next_part(
         header = header.lock_exclusive();
     }
     let header = header.one(tx).await?.ok_or_else(invalid_position)?;
-    let mut spaces = reader_active_spaces(person);
+    let mut spaces = reader_spaces_within(person, token_space);
     spaces.and_where(member::Column::TenantId.eq(tenant));
     let mut query = position::Entity::find()
         .filter(P::PositionId.eq(position))

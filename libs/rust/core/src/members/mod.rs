@@ -65,6 +65,7 @@ pub async fn read_memberships(
         require_stored_id(position.space_id)?;
     }
     let rows = MemberRepository::builder()
+        .token_space(request.token_space)
         .connection(handle.transaction())
         .build()
         .person_membership_page(request)

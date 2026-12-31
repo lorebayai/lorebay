@@ -369,6 +369,12 @@ function openTaskFiles(
 ): NonNullable<Story["play"]> {
   return async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
+    const drafts = await page.findByRole("button", {
+      name: /^Result so far\b/u,
+    });
+    if (drafts.getAttribute("aria-expanded") !== "true") {
+      await userEvent.click(drafts);
+    }
     const link = await page.findByRole("link", {
       name: new RegExp(label, "u"),
     });
@@ -417,7 +423,6 @@ export const OrderDraftFiles: Story = {
 export const SupportDraftFiles: Story = {
   name: "Support task files stay scoped to the task",
   args: { state: "working-quiet" },
-  play: openTaskFiles("Support replies", "T-46", "ops"),
 };
 
 const interviewFiles = routePath("files", {

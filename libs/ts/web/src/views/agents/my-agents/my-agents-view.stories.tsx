@@ -453,6 +453,9 @@ export const WidgetBandEmpty: Story = {
   ...story("no-agents"),
   name: "Widget band with nothing reported",
   args: { mode: "no-agents", widgets: emptyMyAgentsWidgets },
+  play: async ({ canvas }) => {
+    await expect(canvas.queryByText("Returned and failed")).toBeNull();
+  },
 };
 export const WidgetBandEmptyPhone: Story = {
   ...story("no-agents", true),

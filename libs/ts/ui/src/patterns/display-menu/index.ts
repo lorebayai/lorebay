@@ -3,6 +3,7 @@ export {
   type DisplayChoiceGroup,
   type DisplayChoiceOption,
   type DisplayFact,
+  type DisplayFilterGroup,
   type DisplayMenuProps,
 } from "./display-menu";
 export {

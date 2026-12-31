@@ -210,6 +210,9 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
                 "hash_key": TEST_HASH_KEY,
             },
             "sign_in": {"advanced": {"device": {"code": "30s", "poll": "1m"}}},
+            "agents": {"advanced": {"hook": {
+                "reminder_every":"30s", "pause_after_failure":"0s", "refresh_every":"48h"
+            }}},
             "live": {"replay_seconds": 0},
             "capacity": {"advanced": {"paces": {
                 "extract_retry": "0s", "office_report_poll": "3s"
@@ -233,6 +236,9 @@ async fn load_reports_a_wrong_number_of_three_crates_in_one_error() {
         "capacity.advanced.paces.extract_retry is \"0s\". Allowed: 1s to 1h.",
         "capacity.advanced.paces.office_report_poll is \"3s\". Allowed: 50ms to 2s.",
         "telemetry.export_every is \"0s\". Allowed: 1s to 3650d.",
+        "agents.advanced.hook.reminder_every is \"30s\". Allowed: 1m to 24h.",
+        "agents.advanced.hook.pause_after_failure is \"0s\". Allowed: 1s to 1h.",
+        "agents.advanced.hook.refresh_every is \"48h\". Allowed: 1m to 24h.",
     ] {
         assert!(message.contains(line), "{message}");
     }

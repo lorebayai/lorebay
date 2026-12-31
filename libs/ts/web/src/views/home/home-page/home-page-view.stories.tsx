@@ -571,15 +571,29 @@ async function attemptHomePin({
   userEvent,
 }: Parameters<NonNullable<Story["play"]>>[0]) {
   const page = within(canvasElement.ownerDocument.body);
-  const goal = requiredFixture(
-    canvas
-      .getAllByRole("link")
-      .find((link) => link.getAttribute("href")?.endsWith("/goals/G-1")),
-    "Pinned Crew launch goal",
-  );
-  await userEvent.click(goal);
+  const existingGoal = canvas
+    .queryAllByRole("link")
+    .find((link) => link.getAttribute("href")?.endsWith("/goals/G-1"));
+  if (existingGoal) {
+    await userEvent.click(existingGoal);
+  } else {
+    const goalsRow = requiredFixture(
+      canvasElement.querySelector<HTMLElement>('[data-layout-kind="goals"]'),
+      "Phone Goals summary row",
+    );
+    await userEvent.click(goalsRow);
+    const panel = await page.findByRole("complementary", { name: "Goals" });
+    const goalButton = await waitFor(() =>
+      requiredFixture(
+        panel.querySelector<HTMLElement>('[data-goal-key="G-1"] button'),
+        "Pinned Crew launch goal",
+      ),
+    );
+    await userEvent.click(goalButton);
+    await userEvent.click(await page.findByRole("link", { name: "View goal" }));
+  }
   await userEvent.click(
-    await canvas.findByRole("button", {
+    await page.findByRole("button", {
       name: "Goal actions",
     }),
   );
@@ -755,6 +769,37 @@ export const AnswerableWithFailedPhone: Story = {
     "Home answerable question with failed agent on phone",
   ),
   render: () => <HomeAnswerStory phone />,
+};
+
+export const EmptyWithFailedPhone: Story = {
+  ...story("empty", true, "Home nothing waiting with failed task on phone"),
+  render: () => (
+    <HomePageView
+      {...homeProps()}
+      phone
+      agents={[
+        ...homeData.agents,
+        {
+          id: "agent-failed-pip",
+          name: "Pip",
+          space: "crew",
+          harness: "claude",
+          tint: 2 as const,
+          state: "Failed" as const,
+          task: {
+            title: "Sync launch sheet",
+            update: "API rate limit reached",
+            step: 2,
+            total: 5,
+          },
+        },
+      ]}
+      canAnswer
+      canEdit
+      layout={homeData.layout}
+      queue={{ requests: [], total: 0 }}
+    />
+  ),
 };
 
 export const AnsweredHomeCard: Story = {

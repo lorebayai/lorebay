@@ -49,6 +49,8 @@ pub struct Model {
     pub created_at: Option<DateTimeWithTimeZone>,
     pub completed_at: Option<DateTimeWithTimeZone>,
     pub refused_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub chosen_name: Option<String>,
     pub scanned: Option<bool>,
     #[sea_orm(column_type = "Text", nullable, unique)]
     pub text_storage_key: Option<String>,

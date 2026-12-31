@@ -182,7 +182,7 @@ export class KnowledgePage {
     else await this.openEntryAction(entryName, "History");
     await expect(this.page).toHaveURL(/\/history$/);
     await expect(
-      this.page.getByRole("button", { name: /^v1\b/ }),
+      this.page.getByText("Versions", { exact: true }).first(),
     ).toBeVisible();
   }
 
@@ -250,10 +250,10 @@ export class KnowledgePage {
   async restoreFromHistory(entryName: string, version: number): Promise<void> {
     await this.openHistory(entryName);
     await this.page
-      .getByRole("button", { name: new RegExp(`^v${String(version)}\\b`) })
+      .getByRole("button", { name: new RegExp(`\\bv${String(version)}\\b`) })
       .click();
     await this.page
-      .getByRole("button", { name: "Restore", exact: true })
+      .getByRole("button", { name: /^(Use this version again|Restore)$/ })
       .click();
     const confirm = this.page
       .getByRole("region", { name: "Restore this version?", exact: true })

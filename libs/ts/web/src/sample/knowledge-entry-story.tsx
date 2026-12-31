@@ -52,8 +52,6 @@ import {
   EntryEditorActions,
   EntryEditorPage,
   EntryHistory,
-  EntryHistoryActions,
-  historyActionsFor,
   type EntryDialog,
   type EntryHistoryDialog,
   type EntryVersion,
@@ -2555,19 +2553,6 @@ function KnowledgeRecordStory({
       />
     );
 
-  const historyActions =
-    phone &&
-    mode === "history" &&
-    !addressBlocked &&
-    !dialog &&
-    !takeBackEffects
-      ? historyActionsFor(
-          chosen ?? versions[0],
-          versions.find(({ kind }) => kind !== "erased")?.n,
-          canEdit,
-          canVoid,
-        )
-      : undefined;
   const receiptMessage =
     typeof receipt === "string"
       ? receipt
@@ -2875,6 +2860,9 @@ function KnowledgeRecordStory({
                 ) : (
                   <EntryHistory
                     {...scopedNavigation}
+                    hue={
+                      levelsAt(projected, location.path).at(-1)?.hue ?? "rules"
+                    }
                     entry={{
                       ...currentEntry,
                       approver: (chosen ?? versions[0])?.relayApproval,
@@ -2949,13 +2937,21 @@ function KnowledgeRecordStory({
             spaceName={spaceName}
             waiting={waiting}
             changeLink={
-              viewer || contributor || addressedProposal?.group === "agents"
-                ? undefined
-                : {
-                    label: "Review",
+              state === "rule-sent" ||
+              (!viewer && !contributor && addressedProposal?.group === "agents")
+                ? {
+                    label: "See your change",
                     href: "#change",
+                    variant: "quiet" as const,
                     open: openReview,
                   }
+                : viewer || contributor
+                  ? undefined
+                  : {
+                      label: "Review",
+                      href: "#change",
+                      open: openReview,
+                    }
             }
             onHealth={() => {
               setInfo({
@@ -3084,17 +3080,6 @@ function KnowledgeRecordStory({
       spacePageLayout
       scrollPhoneWorkspace
       phonePage="full"
-      phoneWorkspaceFooter={
-        historyActions && (
-          <EntryHistoryActions
-            {...historyActions}
-            phone
-            asProposal={contributor}
-            disabled={off}
-            onDialog={handleHistoryDialog}
-          />
-        )
-      }
       singleKeyShortcuts={shortcut}
       onSingleKeyShortcutsChange={setShortcut}
       onNavigate={navigateRecord}

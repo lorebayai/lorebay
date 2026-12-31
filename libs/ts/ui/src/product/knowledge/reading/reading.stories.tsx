@@ -133,6 +133,19 @@ export const WaitingReview: Story = {
   },
 };
 
+export const WaitingSender: Story = {
+  ...Reference,
+  args: {
+    ...args,
+    changeWaiting: true,
+    changeWaitingActor: {
+      name: "Quill",
+      type: "agent",
+    },
+    changeLink: { label: "See your change", href: "#change", variant: "quiet" },
+  },
+};
+
 export const BrokenLinks: Story = {
   ...Reference,
   args: {

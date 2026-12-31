@@ -107,9 +107,7 @@ import {
   EntryEditorActions,
   EntryEditorPage,
   EntryHistory,
-  EntryHistoryActions,
   EntryRemovalNotice,
-  historyActionsFor,
   type EntryDialog,
   type EntryHistoryDialog,
 } from "../../views/spaces/knowledge/editor/entry-workflow";
@@ -966,15 +964,21 @@ function KnowledgeWorkspace({
 
   const waitingChanges =
     wayToChange?.entryId === currentEntry?.id ? wayToChange : undefined;
-  const changeHref = waitingChanges?.link
-    ? waitingChanges.link.request && entryHref
-      ? `${entryHref}?request=${encodeURIComponent(waitingChanges.link.request)}`
+  const waitingTarget = waitingChanges?.link ?? waitingChanges?.ownLink;
+  const changeHref = waitingTarget
+    ? waitingTarget.request && entryHref
+      ? `${entryHref}?request=${encodeURIComponent(waitingTarget.request)}`
       : `${knowledgeBase}?view=review`
     : undefined;
   const changeLink = changeHref
     ? {
-        label: t("web.library.client.review"),
+        label: waitingChanges?.link
+          ? t("web.library.client.review")
+          : t("web.library.client.seeYourChange"),
         href: changeHref,
+        variant: waitingChanges?.link
+          ? ("primary" as const)
+          : ("quiet" as const),
         open: () => {
           leaveWithConfirm(changeHref);
         },
@@ -1111,15 +1115,6 @@ function KnowledgeWorkspace({
   const historySelection =
     resolved.mode === "history"
       ? resolved.versions.find((item) => item.n === resolved.selected)
-      : undefined;
-  const historyActions =
-    phone && resolved.mode === "history" && entryHref && !dialog
-      ? historyActionsFor(
-          historySelection ?? resolved.versions[0],
-          resolved.currentVersion,
-          canWrite,
-          (version) => Boolean(version.mayTakeBack),
-        )
       : undefined;
   const confirmationBaseDraft: Draft | undefined =
     editor?.base ??
@@ -2896,7 +2891,8 @@ function KnowledgeWorkspace({
         search={search}
         phone={phone}
         canReview={canWrite && Boolean(review)}
-        waiting={review?.waiting}
+        waiting={resolved.mode === "entry" ? undefined : review?.waiting}
+        waitingActor={waitingChanges?.actor}
         own={canWrite ? review?.own : undefined}
         changeLink={changeLink}
         versionCount={resolved.mode === "entry" ? resolved.version : undefined}
@@ -3164,6 +3160,10 @@ function KnowledgeWorkspace({
               <EntryHistory
                 {...scene}
                 webBase={webBase}
+                hue={
+                  levelsAt(resolved.root, resolved.path).at(-1)?.hue ?? "rules"
+                }
+                initialStep={resolved.hasVersionQuery ? "detail" : undefined}
                 entry={resolved.entry}
                 versions={resolved.versions}
                 currentVersion={resolved.currentVersion}
@@ -3178,7 +3178,7 @@ function KnowledgeWorkspace({
                 onSelect={(version) => {
                   const base = `${entryHref}/history`;
                   navigate(
-                    version === resolved.currentVersion
+                    !phone && version === resolved.currentVersion
                       ? base
                       : `${base}?r=${String(version)}`,
                   );
@@ -3188,15 +3188,6 @@ function KnowledgeWorkspace({
                 }}
                 onDialog={handleHistoryDialog}
               />
-              {historyActions && (
-                <EntryHistoryActions
-                  {...historyActions}
-                  phone
-                  asProposal={contributor}
-                  disabled={!canWrite}
-                  onDialog={handleHistoryDialog}
-                />
-              )}
             </>
           ) : undefined
         }

@@ -145,7 +145,7 @@ export const SuggestAddressFromName: Story = {
     await expect(form.getByText(/grossbackerei/u)).toBeVisible();
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "東京チーム");
-    await userEvent.click(form.getByRole("button", { name: "Edit address" }));
+    await userEvent.click(form.getByRole("button", { name: "Change address" }));
     const addressInput = form.getByRole("textbox", { name: "Address" });
     await expect(addressInput).toHaveValue("space");
     await expect(addressInput).toBeEnabled();

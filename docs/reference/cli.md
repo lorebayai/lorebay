@@ -41,6 +41,7 @@ Pass these flags with any `lorebay` command.
 | [`lorebay space`](#lorebay-space) | Manage your spaces |
 | [`lorebay status`](#lorebay-status) | Show the server and whom the CLI acts as |
 | [`lorebay task`](#lorebay-task) | Read and manage a space's tasks |
+| [`lorebay token`](#lorebay-token) | Create, list and revoke your personal tokens |
 
 ## `lorebay account`
 
@@ -1500,7 +1501,7 @@ Usage: `lorebay open [OPTIONS] <LINK>`
 
 | Argument or flag | Required | Description |
 | --- | --- | --- |
-| `<LINK>` | Yes | Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#T-1 |
+| `<LINK>` | Yes | Short link, address or text reference, such as lorebay.example.com/t/9kd3mx2q or acme/team#S-4 |
 | `--space <SPACE>` | No | Space of a #key reference, as a slug or namespace/space |
 
 ## `lorebay person`
@@ -2419,6 +2420,43 @@ Usage: `lorebay task withdraw [OPTIONS] <SUGGESTION>`
 | --- | --- | --- |
 | `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the suggestion |
+
+## `lorebay token`
+
+Create, list and revoke your personal tokens
+
+### `lorebay token create`
+
+Create a named personal token and show its secret once
+
+Usage: `lorebay token create [OPTIONS] <NAME>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<NAME>` | Yes |  |
+| `--space <SPACE>` | No |  |
+| `--can <CAN>` | No | [default: read] [possible values: read, read-write] |
+| `--expires <EXPIRES>` | No | [default: 30d] [possible values: 7d, 30d, 90d, 365d] |
+
+### `lorebay token list`
+
+List your tokens and CLI sign-ins in this namespace
+
+Usage: `lorebay token list [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay token revoke`
+
+Revoke a personal token by ID or name
+
+Usage: `lorebay token revoke [OPTIONS] <TOKEN>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TOKEN>` | Yes |  |
 
 ## Server executable (`lorebayd`)
 

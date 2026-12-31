@@ -36,10 +36,12 @@ Stories in Storybook
 
 ## A change waiting on the entry
 
-A band in the folder's tint above the Byline says a change is waiting for
-review. Someone who may approve one gets Review at its end, which opens the
-entry with the request, or Review when several wait. Anyone else, the sender
-included, gets the words alone.
+A band in the folder's color mixed lightly into the sheet above the Byline
+stays on one row on computer and phone (wrapping only at 320px or enlarged
+text): the actor's mark and short words (`<name> wants to change this`) when
+known, then `Review` for someone who may approve one, or a quiet
+`See your change` link for the sender. A quiet line notes that agents read this
+version.
 
 Stories in Storybook
 
@@ -47,7 +49,19 @@ Stories in Storybook
 
 ## Entry history
 
-History shows versions newest first, with their difference and provenance. An approved version reads "Approved on the web", "Approved on the CLI", "Approved in chat, relayed by Juno (Claude)" or, when the way isn't known, "Approved", then who wrote it and for whom. A version written directly shows "Written by" and the writer's name in its row. A removal row shows "Removed by" and the remover's name. A relayed approval offers Not me to the person it was recorded for. A removed entry keeps History at its address and names who removed it.
+History opens one step deeper in the Knowledge sheet: the folder becomes a
+spine strip beside the `Versions` column showing dates, `Now`, and faces or
+agent marks (with clock time when two versions share the same day). The
+folder-colored head shows the version date and `Show what is different now`
+(on by default for older versions, comparing against `Now`). An approved version
+reads "Approved on the web", "Approved on the CLI", "Approved in chat, relayed
+by Juno (Claude)" or, when the way isn't known, "Approved", then who wrote it
+and for whom. Closed `Details` holds the version number, provenance and a
+toggle to compare with the previous version. `Use this version again` restores
+an older or removed version. A relayed approval offers Not me to the person it
+was recorded for. A removed entry keeps History at its address and names who
+removed it. On a phone, History steps from the flat `Versions` list to one
+version's detail view with a single bottom action bar.
 
 Stories in Storybook
 
