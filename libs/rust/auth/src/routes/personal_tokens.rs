@@ -114,7 +114,6 @@ pub(crate) async fn create(
     let created = personal_tokens::create(&state, &caller, input, key)
         .await
         .map_err(problem)?;
-    let waiting = created.row.request_id.is_some() && created.row.ended_at.is_none();
     let token = token_records(&state, &caller.library_caller(), vec![created.row])
         .await
         .map_err(|e| internal_problem(e.as_ref(), "created token"))?
@@ -125,6 +124,7 @@ pub(crate) async fn create(
                 "created token",
             )
         })?;
+    let waiting = token.state == "waiting";
     let response = CreateTokenResponse {
         outcome: if waiting {
             WriteOutcome::Waiting

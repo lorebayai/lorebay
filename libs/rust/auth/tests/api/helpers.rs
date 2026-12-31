@@ -238,6 +238,7 @@ pub(super) struct AuthHarness {
 pub(super) struct CommitHold {
     pub refused_operation: Mutex<Option<WriteOperation>>,
     commit_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    read_pause: Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
     target: AtomicUsize,
     count: AtomicUsize,
     write_attempts: AtomicUsize,
@@ -903,6 +904,23 @@ impl AuthHarness {
         )
     }
 
+    pub fn with_policy_and_kinds(
+        &self,
+        state: &AuthState,
+        policy: Arc<dyn CallerPolicy>,
+        request_kinds: RequestKinds,
+    ) -> Result<AuthState> {
+        self.with_overrides(
+            state,
+            LibraryOverrides {
+                policy: Some(policy),
+                request_kinds: Some(request_kinds),
+                released: Some(state.library.settings().released.clone()),
+                ..Default::default()
+            },
+        )
+    }
+
     pub fn with_personal_spaces(&self, state: &AuthState) -> Result<AuthState> {
         self.with_overrides(
             state,
@@ -1354,6 +1372,16 @@ impl CommitHold {
         let (resume_tx, resume_rx) = oneshot::channel();
         *self
             .commit_pause
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
+        (entered_rx, resume_tx)
+    }
+
+    pub fn pause_next_read(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (resume_tx, resume_rx) = oneshot::channel();
+        *self
+            .read_pause
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some((entered_tx, resume_rx));
         (entered_rx, resume_tx)
@@ -2415,7 +2443,10 @@ impl Drop for DropSignal {
 
 impl DatabaseTransactions for RecordingTransactions {
     fn begin_read(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(begin_read(self.database.connection()).await?) })
+        Box::pin(async {
+            wait_for_resume(take_hold(&self.hold.read_pause)).await;
+            Ok(begin_read(self.database.connection()).await?)
+        })
     }
 
     fn end_read(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
