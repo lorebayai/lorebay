@@ -247,6 +247,8 @@
     "close": "Close"
   },
   "client": {
+    "commentEntryLabel": "the entry {title}",
+    "commentProposalLabel": "the proposal {title}",
     "viewerReason": "Viewer in {space} · set by {space}. You can only read Personal context.",
     "readOnly": "This space is read-only.",
     "archivedSpaceReason": "{space} is archived, so this can’t be published.",

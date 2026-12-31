@@ -17,9 +17,9 @@ use crate::args::{
     OutputMode, Page, PersonRequestCommand, PersonRequestStatus,
 };
 use crate::constants::{
-    AGENT_NOT_WAITING, CLI_CANCELLED, CLI_USAGE, CODE, DESTINATION, NAMESPACES, OUTCOME_WAITING,
-    REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE, REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP,
-    USAGE_EXIT,
+    AGENT_NOT_WAITING, CLI_CANCELLED, CLI_DECISION_REFUSED, CLI_USAGE, CODE, DESTINATION,
+    NAMESPACES, OUTCOME_WAITING, REQUEST_ALREADY_DECIDED, REQUEST_ALREADY_STALE,
+    REQUEST_ALREADY_WITHDRAWN, REQUEST_GROUP, USAGE_EXIT,
 };
 use crate::credentials::{
     ReviewedProposal, Session, StateAccess, Store, WriteTarget, WriteTargetKind,
@@ -1532,6 +1532,7 @@ enum Watched {
     Join,
     /// One change: its request stays open while another change in it is pending.
     Proposal(Uuid),
+    Request,
 }
 
 const DEFAULT_POLL_INTERVAL: Duration = Duration::from_secs(1);
@@ -1606,11 +1607,28 @@ async fn poll_approval_status(
         Watched::Join => join_poll(body),
         Watched::Goal => goal_poll(body),
         Watched::Proposal(proposal) => change_poll(body, proposal),
+        Watched::Request => request_poll(body),
     }?;
     Ok(match result {
         ApprovalPoll::Pending(_) => ApprovalPoll::Pending(Some(next_interval)),
         other => other,
     })
+}
+
+fn request_poll(body: Value) -> Result<ApprovalPoll> {
+    match body["status"].as_str() {
+        Some("pending") => Ok(ApprovalPoll::Pending(None)),
+        Some("resolved") => {
+            let text = receipt_line(&body, "approve");
+            Ok(ApprovalPoll::Done(Box::new(Outcome::sentence(body, text))))
+        }
+        Some("stale") => Err(Failure::local(
+            REQUEST_ALREADY_STALE,
+            "This request is already stale.",
+        )),
+        Some("withdrawn") => Err(withdrawn_while_waiting()),
+        _ => Err(invalid_response()),
+    }
 }
 
 fn goal_poll(body: Value) -> Result<ApprovalPoll> {
@@ -1729,9 +1747,27 @@ async fn approve(
     if is_agent_join(&current) {
         return approve_agent_join(place.session(), current, no_wait).await;
     }
+    let step_up_page_only = is_step_up_page_only(&current);
     let (target, body) =
         send_decision(store, (&place, &key), "approve", json!({}), Some(current)).await?;
-    approval_outcome(place.session(), target, body, (no_wait, mode)).await
+    approval_outcome(
+        place.session(),
+        target,
+        body,
+        (no_wait, mode, step_up_page_only),
+    )
+    .await
+}
+
+fn is_step_up_page_only(current: &Value) -> bool {
+    current["decisions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|decision| {
+            decision["operation"] == "approve_request"
+                && decision["channel_limit"] == "step_up_page"
+        })
 }
 
 async fn approve_with_edits(
@@ -1782,7 +1818,8 @@ async fn approve_with_edits(
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    approval_outcome(session, target, result.map_err(outdated_guidance)?, wait).await
+    let body = decision_result(place, key, result).await?;
+    approval_outcome(session, target, body, (wait.0, wait.1, false)).await
 }
 
 fn editable_review(
@@ -1810,11 +1847,21 @@ async fn approval_outcome(
     session: &Session,
     target: WriteTarget,
     body: Value,
-    wait: (bool, OutputMode),
+    (no_wait, mode, step_up_page_only): (bool, OutputMode, bool),
 ) -> Result<Outcome> {
+    if let Some(receipt) = Outcome::recovered_decision(&body) {
+        return Ok(receipt);
+    }
     // A plain Approval waits with a destination too, and must open nothing.
     if matches!(target.kind, WriteTargetKind::Proposal) && body[DESTINATION].is_string() {
-        return hand_off_step_up(session, body, target.id, wait).await;
+        return hand_off_step_up(session, body, target.id, (no_wait, mode)).await;
+    }
+    if step_up_page_only && body["outcome"] == "waiting" && body[DESTINATION].is_string() {
+        let line = body["detail"]
+            .as_str()
+            .ok_or_else(invalid_response)?
+            .to_owned();
+        return wait_in_browser(session, body, (line, Watched::Request), no_wait).await;
     }
     let text = receipt_line(&body, "approve");
     Ok(Outcome::sentence(body, text))
@@ -2125,6 +2172,9 @@ async fn decide_request(
     prefetched: Option<Value>,
 ) -> Result<Outcome> {
     let (_, body) = send_decision(store, (place, key), action, input, prefetched).await?;
+    if let Some(receipt) = Outcome::recovered_decision(&body) {
+        return Ok(receipt);
+    }
     let text = receipt_line(&body, action);
     Ok(Outcome::sentence(body, text))
 }
@@ -2162,7 +2212,23 @@ async fn send_decision(
     write
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
-    result.map_err(outdated_guidance)
+    decision_result(place, key, result).await
+}
+
+async fn decision_result<T>(place: &RequestPlace, key: &str, result: Result<T>) -> Result<T> {
+    match result.map_err(outdated_guidance) {
+        Err(error) if error.body()["code"] == CLI_DECISION_REFUSED => {
+            let Ok(current) = place.read(key).await else {
+                return Err(error);
+            };
+            Err(error.context(&format!(
+                "{} is {}.",
+                request_label(&current).unwrap_or(key),
+                person_request_field(&current, "status")
+            )))
+        }
+        result => result,
+    }
 }
 
 async fn post_decision(
@@ -2174,7 +2240,7 @@ async fn post_decision(
 ) -> Result<Value> {
     let (path, body) = decision_call(place, target, action, input)?;
     Http::for_session(place.session())?
-        .authorized_write(place.session(), (Method::POST, &path), &body, write)
+        .keyed_decision(place.session(), &path, &body, write)
         .await
 }
 
@@ -2211,7 +2277,15 @@ fn decision_target(current: &Value, action: &str) -> Result<WriteTarget> {
         .find(|decision| decision["operation"] == operation)
         .and_then(|decision| decision["bound"]["version"].as_i64())
         .filter(|version| *version > 0);
-    Ok(WriteTarget::builder().id(id).version(version).build())
+    let hold = &current["hold"];
+    let held = (hold["kind"] == "pick" && hold["state"] == "held")
+        .then(|| hold["id"].as_str().map(str::to_owned))
+        .flatten();
+    Ok(WriteTarget::builder()
+        .id(id)
+        .version(version)
+        .held(held)
+        .build())
 }
 
 async fn answer(
@@ -2282,6 +2356,9 @@ fn decision_call(
             if let Some(version) = target.version {
                 body["version"] = json!(version);
             }
+            if let Some(held) = &target.held {
+                body["held"] = json!(held);
+            }
             place.path(&[&id, action])?
         }
         WriteTargetKind::TaskVerdict => return Err(invalid_response()),
@@ -2341,6 +2418,7 @@ fn receipt_verb(body: &Value, action: &str) -> &'static str {
         }
         Some("decline_agent" | "decline_goal") => "declined",
         Some("decline_request") if body["kind"] == "question" => "dismissed",
+        Some("decline_request") => "declined",
         _ => match action {
             "answer" => "answered",
             "approve" => "approved",
@@ -2389,7 +2467,7 @@ fn receipt_line(body: &Value, action: &str) -> String {
     if (matches!(action, "answer" | "decline")
         || matches!(
             resolution["decision"].as_str(),
-            Some("not_yet_goal" | "decline_goal")
+            Some("not_yet_goal" | "decline_goal" | "decline_request")
         ))
         && let Some(reason) = reason.filter(|text| !text.is_empty())
     {

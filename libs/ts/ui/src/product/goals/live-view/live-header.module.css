@@ -476,6 +476,15 @@
     max(var(--space-sm), env(safe-area-inset-right));
 }
 
+.decisionNotice {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.compactHeader[data-phone] > .decisionNotice {
+  padding-block: var(--space-xs);
+}
+
 .compactInner {
   display: grid;
   gap: var(--space-xs);

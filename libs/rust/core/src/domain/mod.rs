@@ -126,7 +126,7 @@ mod goals;
 mod home;
 pub use goals::*;
 pub(crate) use goals::{
-    goal_successor, pass_ineligible_goals, pass_ineligible_goals_with_targets,
+    goal_successor, offer_goals_in, pass_ineligible_goals, pass_ineligible_goals_with_targets,
     preview_passing_goals, preview_passing_goals_with_targets,
 };
 pub use home::*;

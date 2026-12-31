@@ -1,15 +1,17 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use sea_orm::{DatabaseTransaction, DbErr};
 use uuid::Uuid;
 
-use super::request_ask::open_host_request;
+use super::PersonRequestError;
+use super::request_ask::{lock_tenant_opening, open_host_request};
 use super::stored::require_stored_id;
 use crate::entitlements::host_reason_values;
-use crate::repository::PersonRequestRepository;
+use crate::repository::{MemberRepository, PersonRepository, PersonRequestRepository};
 use crate::{
-    AskHostRequest, Caller, HeldJoin, HostRequestWords, HostTarget, RequestForm, RouteAsk,
-    TokenIdentity, Write, WriteOperation, notification_names_in,
+    AskHostRequest, Caller, HeldJoin, HostRequestKind, HostRequestWords, HostTarget, LibraryState,
+    RequestForm, RouteAsk, TokenIdentity, Write, WriteOperation, notification_names_in,
 };
 
 #[derive(Clone, Debug)]
@@ -19,15 +21,13 @@ pub enum TokenRequestState {
     Waiting(String),
 }
 
-/// Opens the Host's approval in the token creation transaction, with no agent or space.
-pub async fn hold_personal_token(
-    write: &mut Write<'_>,
+async fn hold_kind_and_waiter(
+    state: &LibraryState,
+    tx: &DatabaseTransaction,
     caller: &Caller,
-    token: &TokenIdentity,
     held: &HeldJoin,
-) -> anyhow::Result<Uuid> {
-    let kind = write
-        .state()
+) -> anyhow::Result<(Arc<dyn HostRequestKind>, Uuid)> {
+    let kind = state
         .settings()
         .request_kinds
         .get(&held.kind)
@@ -39,7 +39,7 @@ pub async fn hold_personal_token(
         "A new token hold must open its own request"
     );
     anyhow::ensure!(
-        host_reason_values(&write.state().settings().catalogs, held.code, &held.line).is_some(),
+        host_reason_values(&state.settings().catalogs, held.code, &held.line).is_some(),
         "Token hold reason must come from a registered catalog"
     );
     let ask = RouteAsk {
@@ -48,7 +48,52 @@ pub async fn hold_personal_token(
         sponsor: require_stored_id(caller.person_id())?,
         space: None,
     };
-    let waiter = kind.route(write.transaction(), &ask).await?;
+    let waiter = kind.route(tx, &ask).await?;
+    Ok((kind, waiter))
+}
+
+/// Takes the Host-hold locks for a token creation approval in the design's lock order.
+pub async fn lock_token_hold(
+    write: &Write<'_>,
+    caller: &Caller,
+    held: &HeldJoin,
+) -> Result<(), PersonRequestError> {
+    let (kind, waiter) =
+        hold_kind_and_waiter(write.state(), write.transaction(), caller, held).await?;
+    lock_tenant_opening(write, caller, kind.changes_people()).await?;
+    PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_ids(
+            &caller.tenant_id,
+            &[caller.person_id().to_owned(), waiter.to_string()],
+        )
+        .await?;
+    Ok(())
+}
+
+/// Locks a personal token's space roster for a control approval without refusing on missing rows.
+pub async fn lock_personal_token_space_roster(
+    write: &Write<'_>,
+    space: Uuid,
+) -> Result<(), PersonRequestError> {
+    MemberRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .share_space(&space.to_string())
+        .await?;
+    Ok(())
+}
+
+/// Opens the Host's approval in the token creation transaction, with no agent or space.
+pub async fn hold_personal_token(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    token: &TokenIdentity,
+    held: &HeldJoin,
+) -> anyhow::Result<Uuid> {
+    let (kind, waiter) =
+        hold_kind_and_waiter(write.state(), write.transaction(), caller, held).await?;
     let requested = open_host_request(
         write,
         caller,

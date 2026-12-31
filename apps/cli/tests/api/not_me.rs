@@ -637,72 +637,34 @@ async fn task_not_me_changes_nothing_without_terminal() {
 }
 
 #[tokio::test]
-async fn task_not_me_nonterminal_and_overlapping_retries_replay() {
+async fn task_not_me_checks_a_lost_reply() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let space = create(&proxy.server, "Team").await;
     let t = Team::new(&proxy.server, space).await;
-    let (_, key, vid) = t.delivered_verdict("Retry", &t.juno, "accept").await;
-    let expected = t.preview(&key, &vid).await;
+    let (_, key, vid) = t.delivered_verdict("Release", &t.juno, "accept").await;
     let args = task_args(&key, Some(&t.space), &vid, &[]);
     proxy.fault.store(LOSE_TASK_NOT_ME, Ordering::SeqCst);
-    let lost = terminal_answer(&proxy.server, &args, b"y\n").await;
-    assert_eq!(lost.status.code(), Some(8));
+    let out = terminal_answer(&proxy.server, &args, b"y\n").await;
+
+    assert_success(&out);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Your decision was accepted."));
     assert!(t.voided(&key, &vid).await);
-
-    let out = proxy.server.run(&args).await;
-    assert_eq!(out.status.code(), Some(2));
-    assert_stderr_lines(&out.stderr, &expected, &[CANCEL_LINE]);
-
-    let (mut first, mut first_keys, _) = asking(&proxy.server, &args).await;
-    let (mut second, mut second_keys, _) = asking(&proxy.server, &args).await;
-    first_keys.write_all(b"y\n").unwrap();
-    assert!(
-        timeout(WAIT, first.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success()
-    );
-    second_keys.write_all(b"y\n").unwrap();
-    assert!(
-        timeout(WAIT, second.wait())
-            .await
-            .unwrap()
-            .unwrap()
-            .success()
-    );
 }
 
 #[tokio::test]
-async fn task_not_me_rejected_overlap_retry_shows_new_preview() {
+async fn task_not_me_reports_a_decision_that_did_not_arrive() {
     let proxy = Proxy::start().await;
     proxy.login().await;
     let space = create(&proxy.server, "Team").await;
     let t = Team::new(&proxy.server, space).await;
-    let (tid, key, vid) = t
-        .delivered_verdict("Stale overlap", &t.juno, "return")
-        .await;
+    let (_, key, vid) = t.delivered_verdict("Release", &t.juno, "return").await;
     let args = task_args(&key, Some(&t.space), &vid, &[]);
     proxy.fault.store(DROP_TASK_NOT_ME, Ordering::SeqCst);
-    let lost = terminal_answer(&proxy.server, &args, b"y\n").await;
-    assert_eq!(lost.status.code(), Some(8));
+    let out = terminal_answer(&proxy.server, &args, b"y\n").await;
 
-    let (mut first, mut first_keys, _) = asking(&proxy.server, &args).await;
-    let (mut second, mut second_keys, _) = asking(&proxy.server, &args).await;
-    t.post(&t.harbor, &format!("tasks/{tid}/claim"), json!({}))
-        .await;
-    let fresh = t.preview(&key, &vid).await;
-    first_keys.write_all(b"y\n").unwrap();
-    let code = timeout(WAIT, first.wait()).await.unwrap().unwrap().code();
-    assert_eq!(code, Some(1));
-    second_keys.write_all(b"n\n").unwrap();
-    let code = timeout(WAIT, second.wait()).await.unwrap().unwrap().code();
-    assert_eq!(code, Some(2));
-
-    let next = proxy.server.run(&args).await;
-    assert_eq!(next.status.code(), Some(2));
-    assert_stderr_lines(&next.stderr, &fresh, &[CANCEL_LINE]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Your decision didn’t arrive."));
     assert!(!t.voided(&key, &vid).await);
 }
 

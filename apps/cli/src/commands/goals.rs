@@ -1211,8 +1211,11 @@ async fn confirm_bound(
         let path = space.path(&[GOALS, &target.id.to_string(), "confirm"])?;
         let input = confirm_body(request, target.version, true, quote);
         let body = http
-            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .keyed_decision(&space.session, &path, &input, &write)
             .await?;
+        if let Some(receipt) = Outcome::recovered_decision(&body) {
+            return Ok(receipt);
+        }
         let mut lines = vec![record_line(&body)];
         if let Some(words) = body["finished"]["words"].as_str() {
             lines.push(words.to_owned());
@@ -1411,8 +1414,11 @@ async fn send_not_yet(
             input["quote"] = json!(quote);
         }
         let body = http
-            .authorized_write(&space.session, (Method::POST, &path), &input, &write)
+            .keyed_decision(&space.session, &path, &input, &write)
             .await?;
+        if let Some(receipt) = Outcome::recovered_decision(&body) {
+            return Ok(receipt);
+        }
         if body["outcome"] == OUTCOME_WAITING {
             let line = body["detail"]
                 .as_str()
@@ -2358,19 +2364,14 @@ pub(super) async fn decide_proposal(
     let write = WriteKey::begin_with_target(store, &space.session.sign_in).await?;
     let result = async {
         let target = proposal_target(space, current.as_ref(), version, &write).await?;
-        let mut body = json!({"version":target.version,"request":target.request,"quote":quote});
-        if let Some(edit) = &edit {
-            body.as_object_mut()
-                .ok_or_else(invalid_response)?
-                .extend(edit.as_object().ok_or_else(invalid_response)?.clone());
-        }
-        if let Some(reason) = reason {
-            body["reason"] = json!(reason);
-        }
+        let body = proposal_decision_body(&target, edit.as_ref(), reason, quote)?;
         let path = space.path(&[GOALS, &target.id.to_string(), action])?;
         let answer = Http::for_session(&space.session)?
-            .authorized_write(&space.session, (Method::POST, &path), &body, &write)
+            .keyed_decision(&space.session, &path, &body, &write)
             .await?;
+        if let Some(receipt) = Outcome::recovered_decision(&answer) {
+            return Ok(receipt);
+        }
         if answer["outcome"] == OUTCOME_WAITING {
             return Ok(Outcome::sentence(answer, String::new()));
         }
@@ -2390,6 +2391,24 @@ pub(super) async fn decide_proposal(
         .finish(store, result.as_ref().err().map_or(0, Failure::exit_code))
         .await?;
     proposal_decision_outcome(space, result?, (action, no_wait)).await
+}
+
+fn proposal_decision_body(
+    target: &WriteTarget,
+    edit: Option<&Value>,
+    reason: Option<&str>,
+    quote: Option<&str>,
+) -> Result<Value> {
+    let mut body = json!({"version":target.version,"request":target.request,"quote":quote});
+    if let Some(edit) = edit {
+        body.as_object_mut()
+            .ok_or_else(invalid_response)?
+            .extend(edit.as_object().ok_or_else(invalid_response)?.clone());
+    }
+    if let Some(reason) = reason {
+        body["reason"] = json!(reason);
+    }
+    Ok(body)
 }
 
 async fn proposal_decision_outcome(
@@ -2839,9 +2858,16 @@ pub(super) async fn block_action(
     input: Value,
 ) -> Result<Outcome> {
     let path = space.path(&[GOALS, goal, action])?;
-    let body = Http::for_session(&space.session)?
-        .authorized(&space.session, Method::POST, &path, Some(&input))
-        .await?;
+    let http = Http::for_session(&space.session)?;
+    let body = if action == "ack" {
+        http.authorized(&space.session, Method::POST, &path, Some(&input))
+            .await?
+    } else {
+        http.decision(&space.session, &path, &input, None).await?
+    };
+    if let Some(receipt) = Outcome::recovered_decision(&body) {
+        return Ok(receipt);
+    }
     if body["outcome"] == OUTCOME_WAITING {
         let line = body["detail"]
             .as_str()

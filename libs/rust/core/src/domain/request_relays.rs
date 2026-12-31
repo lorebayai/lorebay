@@ -8,12 +8,13 @@ use super::key::{KeyKind, format_key};
 use super::person_request_apply::{StepUpWait, waiting_person_name};
 use super::person_requests::is_asking_agent;
 use super::request_ask::{
-    approval_page, clean_text, inbox_with_request, invalid, space_goal_destination,
-    space_request_destination, space_task_destination, unapprovable,
+    approval_page, clean_text, inbox_with_request, invalid, is_step_up_page_only,
+    space_goal_destination, space_request_destination, space_task_destination, unapprovable,
 };
 use super::request_decide::named_request;
 use super::short_links::request_short_link;
 use super::{PersonRequestError, agent_join_destination, agent_only, people_names};
+use crate::domain::control_operations::{ControlRequest, of as control_operation_of};
 use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{
     space_goal, space_knowledge, space_member_suggestion, space_person_request,
@@ -881,13 +882,20 @@ pub(super) async fn needs_click(
         };
         return Ok(PersonRequestError::RelayNotAllowed(detail));
     }
+    let step_up_page = is_step_up_page_only(write.state().settings(), row);
     let detail = match &page {
-        Some(link) => message!(
-            messages,
-            "core-caller-browser-only-request-click-refused",
-            request = named_request(row, "this"),
-            link = Value::Text(link.clone())
-        ),
+        Some(link) => {
+            if step_up_page {
+                step_up_page_click_detail(write, caller, row, link).await?
+            } else {
+                message!(
+                    messages,
+                    "core-caller-browser-only-request-click-refused",
+                    request = named_request(row, "this"),
+                    link = Value::Text(link.clone())
+                )
+            }
+        }
         None => unapprovable(row),
     };
     let wait = StepUpWait::builder()
@@ -899,6 +907,40 @@ pub(super) async fn needs_click(
         ))
         .detail(detail)
         .destination(page)
+        .step_up_page(step_up_page)
         .build();
     Ok(PersonRequestError::NeedsClick(Box::new(wait)))
+}
+
+async fn step_up_page_click_detail(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    link: &str,
+) -> Result<lorebay_messages::Message, PersonRequestError> {
+    if let Some(control) = control_operation_of(write.state().settings(), row)? {
+        let target = control
+            .target(
+                write.transaction(),
+                Some(caller),
+                &ControlRequest::from(row),
+            )
+            .await?;
+        let arguments = row.arguments.clone().unwrap_or_default();
+        if let Some(change) = control.step_up_clause(target.as_ref(), &arguments) {
+            return Ok(message!(
+                messages,
+                "core-caller-step-up-page-only-request-click-refused",
+                request = named_request(row, "this-start"),
+                change = Value::Text(change),
+                link = Value::Text(link.to_owned())
+            ));
+        }
+    }
+    Ok(message!(
+        messages,
+        "core-caller-browser-only-request-click-refused",
+        request = named_request(row, "this"),
+        link = Value::Text(link.to_owned())
+    ))
 }

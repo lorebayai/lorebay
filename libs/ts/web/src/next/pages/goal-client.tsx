@@ -1,5 +1,7 @@
 "use client";
 
+import { OutcomeLine } from "@lorebay/ui/outcome-line";
+
 import { useTranslations } from "#translator";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Button } from "@lorebay/ui/button";
@@ -82,6 +84,8 @@ export function GoalClient({
     openConfirm,
     dialog,
     decisionDialog,
+    decisionStatus,
+    decisionLocked,
     notice,
     setNotice,
     canWrite,
@@ -158,6 +162,7 @@ export function GoalClient({
         claimText: claimedCount > 0 ? projectGoalClaimText(goal) : undefined,
         hideFigure: true,
         phone,
+        disabled: decisionLocked,
         onReview: () => {
           void openConfirm();
         },
@@ -171,12 +176,21 @@ export function GoalClient({
         <Button
           data-opens-decision=""
           size={phone ? "touch" : "lg"}
+          disabled={decisionLocked}
           onClick={() => {
             openDialog({ kind: "not-yet" });
           }}
         >
           {t("web.goalPages.waiting.notYet")}
         </Button>
+      );
+    }
+    if (decisionStatus && !dialog) {
+      waiting.actions = (
+        <>
+          <OutcomeLine outcome={decisionStatus} />
+          {waiting.actions}
+        </>
       );
     }
   } else if (showNoAgent && goal.no_agent) {

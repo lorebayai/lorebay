@@ -26,6 +26,7 @@ import {
   decideTaskResultAction,
   verifyTaskAction,
 } from "../actions/task-review";
+import { useDecisionOutcomes } from "./request-held";
 import { networkResult } from "./network-result";
 import { oneLine, type TaskSource } from "./task-session";
 import type { VerdictConflict } from "./task-verdicts";
@@ -137,12 +138,12 @@ export function useTaskReview(
 
   const verdictPendingRef = useRef(false);
   const [verdictPending, setVerdictPending] = useState(false);
-  const [decidedNow, setDecidedNow] = useState(false);
+  const [decidedVersion, setDecidedVersion] = useState<number>();
   const { verdictState, setVerdictState } = callbacks;
   if (trackedTask !== source.task) {
     setTrackedTask(source.task);
     if (checkRecovery !== undefined) setCheckRecovery(undefined);
-    if (decidedNow) setDecidedNow(false);
+    if (decidedVersion !== undefined) setDecidedVersion(undefined);
     if (verdictState !== undefined) setVerdictState(undefined);
   } else if (
     verdictState?.conflict?.kind === "version_changed" &&
@@ -151,16 +152,8 @@ export function useTaskReview(
   ) {
     setVerdictState(undefined);
   }
-  const verdictAttempt = useRef<
-    { signature: string; key: string; uncertain: boolean } | undefined
-  >(undefined);
-  const verdictScope = callbacks.liveResult
-    ? `${callbacks.liveResult.taskId}:${String(callbacks.liveResult.version)}:${String(callbacks.liveResult.reviewRevision)}`
-    : `${source.task}:none`;
-  const activeVerdictScope = useRef(verdictScope);
-  useEffect(() => {
-    activeVerdictScope.current = verdictScope;
-  }, [verdictScope]);
+  const decisions = useDecisionOutcomes(source.namespace);
+  const verdictId = `verdict:${source.task}`;
 
   async function onTest(
     item: string,
@@ -341,30 +334,12 @@ export function useTaskReview(
       payload = { verdict: "declined", declineReason, ...(of && { of }) };
     }
 
-    const signature = JSON.stringify([
-      source.task,
-      submittedVersion,
-      revision,
-      payload,
-    ]);
-    if (
-      !verdictAttempt.current ||
-      !verdictAttempt.current.uncertain ||
-      verdictAttempt.current.signature !== signature
-    ) {
-      verdictAttempt.current = {
-        signature,
-        key: newIdempotencyKey(),
-        uncertain: false,
-      };
-    }
-    const { key } = verdictAttempt.current;
+    const key = newIdempotencyKey();
     const callTask = source.task;
-    const callScope = `${binding.taskId}:${String(binding.version)}:${String(revision)}`;
 
     verdictPendingRef.current = true;
     setVerdictPending(true);
-    setDecidedNow(false);
+    setDecidedVersion(undefined);
     setVerdictState((prior) =>
       prior?.conflict &&
       prior.taskId === callTask &&
@@ -379,24 +354,33 @@ export function useTaskReview(
     );
 
     try {
-      const answer = await networkResult(() =>
-        decideTaskResultAction({
-          namespace: source.namespace,
-          space: source.space,
-          task: callTask,
-          version: submittedVersion,
-          reviewRevision: revision,
-          idempotencyKey: key,
-          ...payload,
-        }),
+      const answer = await decisions.run(
+        verdictId,
+        key,
+        () =>
+          decideTaskResultAction({
+            namespace: source.namespace,
+            space: source.space,
+            task: callTask,
+            version: submittedVersion,
+            reviewRevision: revision,
+            idempotencyKey: key,
+            ...payload,
+          }),
+        `${verdictId}:${String(submittedVersion)}`,
       );
       if (activeTask.current !== callTask) {
         return { ok: false, error: verdictUnavailable };
       }
+      if (!answer || answer === "accepted") {
+        const accepted = answer === "accepted";
+        if (accepted) setDecidedVersion(submittedVersion);
+        callbacks.onRefresh();
+        return accepted ? { ok: true } : { ok: false, error: "" };
+      }
       if (!answer.ok) {
         const answerMessage = refusalText(t, answer);
         if (answer.code === "request.already_decided") {
-          verdictAttempt.current = undefined;
           const message =
             answerMessage ?? t("web.tasks.taskReview.alreadyDecidedConflict");
           setVerdictState({
@@ -410,12 +394,11 @@ export function useTaskReview(
               direct,
             },
           });
-          setDecidedNow(true);
+          setDecidedVersion(submittedVersion);
           callbacks.onRefresh();
           return { ok: false, error: message, conflict: "already_decided" };
         }
         if (answer.code === "request.version_changed") {
-          verdictAttempt.current = undefined;
           const message =
             answerMessage ?? t("web.tasks.taskReview.versionChangedConflict");
           setVerdictState({
@@ -432,21 +415,6 @@ export function useTaskReview(
           callbacks.onRefresh();
           return { ok: false, error: message, conflict: "version_changed" };
         }
-        if (answer.code === "unavailable") {
-          verdictAttempt.current =
-            activeVerdictScope.current === callScope
-              ? { signature, key, uncertain: true }
-              : undefined;
-          const message = answerMessage ?? verdictUnavailable;
-          setVerdictState({
-            taskId: callTask,
-            version: submittedVersion,
-            reviewRevision: revision,
-            error: message,
-          });
-          return { ok: false, error: message };
-        }
-        verdictAttempt.current = undefined;
         const message =
           answerMessage ??
           t("web.tasks.taskReview.saveVerdictFailed", { brand });
@@ -461,9 +429,8 @@ export function useTaskReview(
         }
         return { ok: false, error: message };
       }
-      verdictAttempt.current = undefined;
       setVerdictState(undefined);
-      setDecidedNow(true);
+      setDecidedVersion(submittedVersion);
       if (
         answer.value.task_id === callTask &&
         answer.value.version === submittedVersion
@@ -475,12 +442,6 @@ export function useTaskReview(
     } catch {
       if (activeTask.current !== callTask) {
         return { ok: false, error: verdictUnavailable };
-      }
-      if (
-        activeVerdictScope.current === callScope &&
-        verdictAttempt.current?.signature === signature
-      ) {
-        verdictAttempt.current.uncertain = true;
       }
       setVerdictState({
         taskId: callTask,
@@ -510,10 +471,11 @@ export function useTaskReview(
       setCheckRecovery(undefined);
     },
     onVerdict,
-    pendingVerdict: verdictPending,
-    decidedNow,
+    pendingVerdict: verdictPending || decisions.locked(verdictId),
+    verdictStatus: decisions.outcome(`${verdictId}:${String(viewedVersion)}`),
+    decidedNow: decidedVersion === viewedVersion,
     clearDecidedNow: () => {
-      setDecidedNow(false);
+      setDecidedVersion(undefined);
     },
     decisionError: activeError,
     clearError: () => {

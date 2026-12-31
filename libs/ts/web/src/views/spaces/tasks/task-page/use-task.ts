@@ -388,6 +388,7 @@ export interface TaskPageViewProps extends SceneNavigation {
   answerRecord?: AnswerRecord | null;
   /** Why the answer or its Undo is cut off; "unknown" holds the options back. */
   answerNote?: WriteOutcome;
+  verdictStatus?: WriteOutcome;
   /** Requests where a reply was lost: their written words may be recorded. */
   lostReplies?: ReadonlySet<string>;
   undoable?: boolean;
@@ -632,8 +633,10 @@ export function useTask(
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
   const acceptedUndo = useRef<string>(undefined);
-  const activeWrite = useRef(0);
-  const [requestPending, setRequestPending] = useState(false);
+  const latestRequestWrite = useRef(0);
+  const [pendingRequests, setPendingRequests] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
   const [checkDrafts, setCheckDrafts] = useState<
     Record<
       string,
@@ -1455,17 +1458,25 @@ export function useTask(
     onSuccess?: () => void,
   ) {
     const requestId = request?.id;
+    if (!requestId) return;
     const taskId = props.taskId;
-    const token = ++activeWrite.current;
+    const write = ++latestRequestWrite.current;
     setRequestError(undefined);
-    setRequestPending(true);
+    setPendingRequests((current) => new Set(current).add(requestId));
+    const finish = () => {
+      setPendingRequests((current) => {
+        const next = new Set(current);
+        next.delete(requestId);
+        return next;
+      });
+    };
     const release = (
       message: string,
       code?: string,
       outcomeKind?: "refused" | "pending",
     ) => {
       onFailure();
-      if (requestId)
+      if (latestRequestWrite.current === write)
         setRequestError({ requestId, taskId, code, outcomeKind, message });
     };
     try {
@@ -1482,12 +1493,10 @@ export function useTask(
             release(fallback);
           },
         )
-        .finally(() => {
-          if (activeWrite.current === token) setRequestPending(false);
-        });
+        .finally(finish);
     } catch {
       release(fallback);
-      if (activeWrite.current === token) setRequestPending(false);
+      finish();
     }
   }
 
@@ -1558,7 +1567,10 @@ export function useTask(
     requestError: requestFailure,
     requestOutcomeKind: requestError?.outcomeKind,
     taskConflictNotice,
-    requestPending,
+    requestPending: Boolean(
+      request &&
+      (pendingRequests.has(request.id) || props.lostReplies?.has(request.id)),
+    ),
     draftRestored: restoredDrafts.has(decisionAsk?.id ?? ""),
     answerDraft:
       decisionAsk?.kind === "answer"
@@ -1631,6 +1643,7 @@ export function useTask(
     decisionAsk,
     answerRecord,
     answerNote: props.answerNote,
+    verdictStatus: props.verdictStatus,
     stepUp: stepUp && !!approvalStepUp && focusKey === focusIdentity,
     approvalStepUp,
     canAcceptFocusedPayment,
