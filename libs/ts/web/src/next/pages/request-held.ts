@@ -27,7 +27,6 @@ const words = {
 type Status = keyof typeof words | "sending";
 type Records = {
   byId: ReadonlyMap<string, Status>;
-  activeIds: ReadonlySet<string>;
   lockedIds: ReadonlySet<string>;
 };
 const empty: ReadonlyMap<string, Records> = new Map();
@@ -65,12 +64,8 @@ function subscribe(listener: () => void) {
   };
 }
 
-function active(status: Status | undefined) {
+function locked(status: Status | undefined) {
   return status === "sending" || status === "asking" || status === "offline";
-}
-
-function unresolved(status: Status | undefined) {
-  return active(status) || status === "unverifiable";
 }
 
 function setStatus(
@@ -85,17 +80,10 @@ function setStatus(
       records.set(id, status);
     else records.delete(id);
   }
-  const activeIds = new Set(
-    [...records].flatMap(([id, status]) => (active(status) ? [id] : [])),
-  );
   const lockedIds = new Set(
-    [...records].flatMap(([id, status]) => (unresolved(status) ? [id] : [])),
+    [...records].flatMap(([id, status]) => (locked(status) ? [id] : [])),
   );
-  decisions = new Map(decisions).set(namespace, {
-    byId: records,
-    activeIds,
-    lockedIds,
-  });
+  decisions = new Map(decisions).set(namespace, { byId: records, lockedIds });
   for (const listener of listeners) listener();
 }
 
@@ -177,7 +165,7 @@ export function useDecisionOutcomes(namespace: string) {
   ) {
     const targets = typeof target === "string" ? [target] : target;
     const ids = outcomeId === undefined ? targets : [...targets, outcomeId];
-    if (ids.some((id) => unresolved(decisions.get(namespace)?.byId.get(id))))
+    if (ids.some((id) => locked(decisions.get(namespace)?.byId.get(id))))
       return;
     if (send && !navigator.onLine) {
       notSent(targets, outcomeId);
@@ -224,9 +212,8 @@ export function useDecisionOutcomes(namespace: string) {
     run,
     notSent,
     outcome,
-    locked: (id: string) => unresolved(records?.byId.get(id)),
+    locked: (id: string) => locked(records?.byId.get(id)),
     lost: records?.lockedIds ?? unlocked,
-    active: records?.activeIds ?? unlocked,
     status,
     message: (id: string) => describe(status(id))?.message,
     notes: Object.fromEntries(

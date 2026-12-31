@@ -488,7 +488,7 @@ export function RuleStepUpView({
                       solePrimaryFormId === change.id ? "primary" : "secondary"
                     }
                     size="page-action"
-                    loading={card.pending && decisionStatus?.kind !== "unknown"}
+                    loading={card.pending}
                     disabled={disabled}
                     focusableWhenDisabled
                   >
@@ -523,7 +523,7 @@ export function RuleStepUpView({
                         : "secondary"
                     }
                     size="page-action"
-                    loading={card.pending && decisionStatus?.kind !== "unknown"}
+                    loading={card.pending}
                     disabled={disabled}
                     focusableWhenDisabled
                     data-dialog-submit=""
