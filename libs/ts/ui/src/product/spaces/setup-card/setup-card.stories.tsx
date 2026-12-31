@@ -226,7 +226,7 @@ export const ZeroOfTwo: Story = {
       canvas.getByRole("button", { name: "Copy prompt" }),
     ).toBeEnabled();
     await expect(
-      canvas.getByRole("button", { name: "Connect your AI" }),
+      canvas.getByRole("button", { name: "Connect your AI", expanded: false }),
     ).toBeVisible();
   },
 };
