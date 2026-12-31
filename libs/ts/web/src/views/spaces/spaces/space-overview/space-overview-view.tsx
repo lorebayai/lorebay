@@ -998,6 +998,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
             <p className={css.waitingFirstMore}>
               {lineHref ? (
                 <Link
+                  className={css.waitingMoreLink}
                   href={lineHref}
                   onClick={(event) => {
                     followRouteLink(event, lineHref, navigation.onNavigate);
@@ -1006,12 +1007,18 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   {t("web.spaceOverview.overview.moreWaitingOnYou", {
                     count: line.count - 1,
                   })}
+                  <Icon icon={ChevronRight} className={css.failedChevron} />
                 </Link>
               ) : (
-                <Link render={<button type="button" />} onClick={line.onOpen}>
+                <Link
+                  className={css.waitingMoreLink}
+                  render={<button type="button" />}
+                  onClick={line.onOpen}
+                >
                   {t("web.spaceOverview.overview.moreWaitingOnYou", {
                     count: line.count - 1,
                   })}
+                  <Icon icon={ChevronRight} className={css.failedChevron} />
                 </Link>
               )}
             </p>
@@ -1160,6 +1167,16 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               } else if (content.type === "waiting") {
                 if (content.waitCount > 0) {
                   fact = format.number(content.waitCount);
+                  factTone = "muted";
+                }
+              } else if (content.type === "results") {
+                const newCount = content.data.results.filter(
+                  (result) => result.review === "to-review",
+                ).length;
+                if (newCount > 0) {
+                  fact = t("web.spaceOverview.overview.phoneNewResultsCount", {
+                    count: newCount,
+                  });
                   factTone = "muted";
                 }
               } else if (content.type === "knowledgeHealth") {

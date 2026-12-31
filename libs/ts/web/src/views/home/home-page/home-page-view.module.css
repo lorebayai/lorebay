@@ -489,9 +489,7 @@ button.requestLine:hover {
 
 .sentence a {
   color: inherit;
-  text-decoration: underline;
-  text-decoration-color: var(--color-outline);
-  text-decoration-thickness: 1px;
+  text-decoration: none;
   text-underline-offset: 0.17em;
 }
 
@@ -499,7 +497,9 @@ button.requestLine:hover {
   white-space: nowrap;
 }
 
-.sentence a:hover {
+.sentence a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
   text-decoration-color: currentcolor;
 }
 
@@ -586,8 +586,9 @@ button.requestLine:hover {
   display: flex;
   align-items: center;
   gap: var(--space-xs);
-  color: var(--color-on-surface-muted);
+  color: var(--color-on-surface);
   font: var(--type-label-md);
+  font-weight: 600;
 }
 
 .raisedHead > .widgetTitle {
@@ -602,7 +603,7 @@ button.requestLine:hover {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2xs);
-  color: var(--color-danger);
+  color: var(--color-on-surface);
   font: var(--type-label-sm);
   text-decoration: none;
   white-space: nowrap;
@@ -653,7 +654,7 @@ button.requestLine:hover {
 }
 
 .activeDecision {
-  gap: var(--space-xs);
+  gap: var(--space-md);
 }
 
 .activeDecision :is(h2, h3) {
@@ -805,7 +806,7 @@ button.requestLine:hover {
   box-sizing: border-box;
   min-block-size: var(--space-target-touch);
   padding-block: var(--space-xs) 20px;
-  color: inherit;
+  color: var(--color-on-surface-muted);
   font: var(--type-label-md);
   text-decoration: var(--link-decoration, none);
 }
@@ -848,6 +849,10 @@ button.requestLine:hover {
   display: inline-block;
   max-inline-size: 100%;
   margin-inline-end: 0.18em;
+}
+
+.page[data-phone] .sentenceClause + .sentenceClause {
+  display: none;
 }
 
 .host {

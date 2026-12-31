@@ -15,6 +15,7 @@ import { Avatar, AvatarFallback } from "../../../primitives/avatar";
 import { Tag } from "../../../primitives/tag";
 import { Tile, type TileProps } from "../../../primitives/tile";
 import { HarnessLogo } from "../../agents/harness-logo";
+import { AgentFace, AgentStatus, type AgentStatusTone } from "./agent-row";
 import { personInitials } from "../../shared/person-initials";
 import { StatusLabel } from "../../shared/status-label";
 import { TasksEnded, type AtWorkNowDay } from "./tasks-ended";
@@ -233,27 +234,42 @@ function WorkRow({
         </span>
       )
     ) : null;
+  const statusTone: AgentStatusTone =
+    record.state === "waiting"
+      ? "waiting"
+      : record.state === "working"
+        ? "working"
+        : record.state === "failed"
+          ? "failed"
+          : "neutral";
+  const statusWord =
+    record.state === "waiting"
+      ? t("ui.widgets.atWorkNow.stateWaiting")
+      : record.state === "working"
+        ? t("ui.widgets.atWorkNow.stateWorking")
+        : record.state === "failed"
+          ? t("ui.widgets.atWorkNow.stateFailed")
+          : record.state === "quiet"
+            ? t("ui.widgets.atWorkNow.stateQuiet")
+            : t("ui.widgets.atWorkNow.stateWaiting");
   const contents = singleLine ? (
     <>
-      <Tile
-        aria-hidden="true"
-        letter={Array.from(agent.bareName ?? agent.name)[0] ?? ""}
-        tone={agent.tone}
-        size="sm"
+      <AgentFace
+        agent={{
+          name: agent.bareName ?? agent.name,
+          harness: agent.harness,
+          tone: agent.tone,
+        }}
+        size="roster"
       />
       <span className={styles.singleLineBody}>
         <span className={styles.agent}>
           <strong>{agent.name}</strong>
-          {agent.harness && (
-            <HarnessLogo
-              harness={agent.harness}
-              namedBy={agent.bareName ?? agent.name}
-              presentation={onOpen ? "nested" : undefined}
-            />
-          )}
         </span>
         {update && <span className={styles.singleLineTask}>{update}</span>}
-        <span className={styles.singleLineStatus}>{status}</span>
+        <span className={styles.singleLineStatus}>
+          <AgentStatus label={statusWord} tone={statusTone} variant="home" />
+        </span>
       </span>
     </>
   ) : (
@@ -477,7 +493,10 @@ export function AtWorkNow({
   const rowLimit = frameProps.plainHeading ? limits.S : limits[size];
   const allRows = grouped.flatMap(({ records: rows }) => rows);
   const failedRows = allRows.filter(({ state }) => state === "failed");
-  const reservedFailed = failedRows.slice(0, rowLimit);
+  const hideFailedRows = Boolean(
+    frameProps.plainHeading && (headerNotice || failedRows.length > 0),
+  );
+  const reservedFailed = hideFailedRows ? [] : failedRows.slice(0, rowLimit);
   const joinsBudget = Math.max(0, rowLimit - reservedFailed.length);
   const shownJoins = joins.slice(0, joinsBudget);
   const otherBudget = Math.max(

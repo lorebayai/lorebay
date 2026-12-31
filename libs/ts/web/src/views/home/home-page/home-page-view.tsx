@@ -2021,6 +2021,16 @@ function HomePageContent({
           fact = t("web.home.view.phoneWorkingCount", { count: workingCount });
           factTone = "success";
         }
+      } else if (kind === "results") {
+        const newCount = widgets.latestResults.filter(
+          (result) =>
+            (!scopes.length || scopes.includes(result.spaceId)) &&
+            result.state === "to-review",
+        ).length;
+        if (newCount > 0) {
+          fact = t("web.home.view.phoneNewResultsCount", { count: newCount });
+          factTone = "muted";
+        }
       }
     }
 

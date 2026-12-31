@@ -210,8 +210,10 @@ const stressGoals: readonly HomeGoal[] = [
   })),
 ];
 
+const quill = agent("Quill");
+const harbor = agent("Harbor");
 const lark = agent("Lark");
-if (!lark) throw new Error("Missing Rowanfield agents");
+if (!lark || !quill || !harbor) throw new Error("Missing Rowanfield agents");
 const larkWork = {
   title: "Check launch assets",
   update: "Checking the launch checklist",
@@ -220,9 +222,32 @@ const larkWork = {
 };
 const myAgents: readonly HomeAgent[] = [
   {
+    ...quill,
+    state: "Waiting",
+    requestId: crewQuestion.id,
+    task: {
+      title: "Launch FAQ",
+      update: "Waiting on your answer",
+      step: 2,
+      total: 4,
+    },
+    spendLabel: "No spend reported today",
+  },
+  {
     ...lark,
     state: "Working",
     task: larkWork,
+    spendLabel: "No spend reported today",
+  },
+  {
+    ...harbor,
+    state: "Working",
+    task: {
+      title: "Update the support answers",
+      update: "Drafting support answers",
+      step: 3,
+      total: 5,
+    },
     spendLabel: "No spend reported today",
   },
 ];
@@ -413,7 +438,13 @@ export function sampleHomeData(state: keyof typeof states) {
         ? [larkQuestion]
         : state === "lead"
           ? requests.filter(({ id }) => id !== "R-35")
-          : requests;
+          : state === "default"
+            ? requests.map((req, idx) =>
+                idx === 0
+                  ? { ...req, answerVersion: req.answerVersion ?? 1 }
+                  : req,
+              )
+            : requests;
   const goals: readonly HomeGoal[] =
     state === "goal-prompt"
       ? [
@@ -451,7 +482,9 @@ export function sampleHomeData(state: keyof typeof states) {
                     ? ownedGoals.map((goal) => ({ ...goal, state: "on" }))
                     : state === "sentence-many"
                       ? ownedGoals.map((goal) => ({ ...goal, state: "off" }))
-                      : ownedGoals;
+                      : state === "default"
+                        ? currentGoals
+                        : ownedGoals;
   const recentChanges = (
     firstVisit ? [] : viewer || state === "left-space" ? viewerChanges : changes
   ).map((change) => ({ ...change, people: readersFor(change.space) }));

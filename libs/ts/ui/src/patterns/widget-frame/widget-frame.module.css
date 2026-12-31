@@ -40,6 +40,8 @@
 .header[data-plain] .heading,
 .header[data-plain] .heading > :where(h2, h3, h4, h5, h6) {
   flex: 1;
+  color: var(--color-on-surface);
+  font-weight: 600;
 }
 
 .plainTitleAction {

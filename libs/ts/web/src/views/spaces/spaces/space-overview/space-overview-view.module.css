@@ -111,10 +111,24 @@
   text-align: center;
 }
 
+.waitingMoreLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .waitingMoreLink:hover {
+    text-decoration: underline;
+  }
+}
+
 .failedLink {
   margin: 0;
   font: var(--type-label-md);
-  color: var(--color-danger);
+  color: var(--color-on-surface);
 }
 
 .failedLinkAnchor {
@@ -214,6 +228,22 @@
   flex-wrap: wrap;
   gap: var(--space-xs);
   margin-inline-start: auto;
+}
+
+.edit > span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.edit > span a {
+  color: inherit;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .edit > span a:hover {
+    text-decoration: underline;
+  }
 }
 
 .title {

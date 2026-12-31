@@ -2,12 +2,13 @@ import type { Translate } from "@lorebay/ui/messages";
 import {
   Activity,
   BookOpen,
+  Bot,
   CalendarDays,
   CircleCheck,
   Coins,
-  Folder,
   Hand,
   HardDrive,
+  Image,
   Inbox,
   Link2,
   Newspaper,
@@ -15,7 +16,6 @@ import {
   Plug,
   Radio,
   Target,
-  Users,
 } from "lucide-react";
 import type { LayoutItem, TemplateOption } from "./layout";
 
@@ -72,8 +72,8 @@ export const widgetIcons = {
   week: CalendarDays,
   goals: Target,
   done: CircleCheck,
-  results: Folder,
-  agents: Users,
+  results: Image,
+  agents: Bot,
   live: Radio,
   spend: Coins,
   changes: Activity,

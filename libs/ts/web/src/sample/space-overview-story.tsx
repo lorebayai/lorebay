@@ -38,14 +38,12 @@ import {
 import { entriesIn } from "../views/spaces/knowledge/library/model";
 import { spaceActivityAddress } from "../shell/app-frame";
 import { SampleAppFrame } from "./frame-search";
-import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { type DeadlineRecord } from "@lorebay/ui/deadlines";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { type StateChipTone } from "@lorebay/ui/state-chip";
 import {
-  agent,
   noKnowledgeHealthFlags,
   person,
   storyAgentSpendInput,
@@ -54,7 +52,6 @@ import {
   storyKnowledgeHealthTwoEntries,
   world,
 } from "@lorebay/ui/story-data";
-import { Tile } from "@lorebay/ui/tile";
 
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import { Coins, Tag, Wrench } from "lucide-react";
@@ -194,40 +191,6 @@ const galleryQuestions: Record<string, string> = {
   Shortcuts: "Where do I go next?",
 };
 const goalKeys = ["G-1", "G-4", "G-5"];
-
-function Faces({
-  names,
-  square,
-}: {
-  names: readonly string[];
-  square?: boolean;
-}) {
-  if (!names.length) return null;
-  return (
-    <span className={css.actor} role="img" aria-label={names.join(", ")}>
-      {names.map((name, index) =>
-        square ? (
-          <Tile
-            key={String(index) + name}
-            size="xs"
-            letter={Array.from(name)[0] ?? ""}
-            tone={
-              agent(name)?.tint === 2
-                ? "tint-2"
-                : agent(name)?.tint === 3
-                  ? "tint-3"
-                  : "tint-1"
-            }
-          />
-        ) : (
-          <Avatar key={String(index) + name} size="sm" aria-hidden="true">
-            <AvatarFallback>{name[0]}</AvatarFallback>
-          </Avatar>
-        ),
-      )}
-    </span>
-  );
-}
 const crewDeadlines: readonly DeadlineRecord[] = [
   {
     id: "R-34",
@@ -664,7 +627,6 @@ function OverviewStory({
   const setupVisible = setupEligible && !complete && !setupHidden;
   const setupRole = inheritedReader?.access.role ?? "Owner";
   const people = worldSpace ? localPeople : fresh ? partnerPeople : crewPeople;
-  const peopleFaces = people.slice(0, 3).map(({ name }) => name);
   const agentMembers = worldSpace
     ? localAgents.filter(({ join }) => !join)
     : fresh
@@ -1515,16 +1477,10 @@ function OverviewStory({
     },
     counts: state !== "loading" && (
       <span ref={countsFocus} tabIndex={-1} className={css.actor}>
-        <Faces names={peopleFaces} />
-        <Link href={`${href}/members`}>
-          {people.length} {people.length === 1 ? "person" : "people"}
-        </Link>{" "}
-        ·{" "}
-        <Faces
-          names={agentMembers.slice(0, 3).map(({ name }) => name)}
-          square
-        />
-        {agentMembers.length} {agentMembers.length === 1 ? "agent" : "agents"}
+        <Link className={css.countsLink} href={`${href}/members`}>
+          {people.length} {people.length === 1 ? "person" : "people"},{" "}
+          {agentMembers.length} {agentMembers.length === 1 ? "agent" : "agents"}
+        </Link>
       </span>
     ),
     headline: spaceContext?.archived
@@ -1602,13 +1558,15 @@ function OverviewStory({
             setReceipt("Setup steps hidden.");
           },
           defaultBringYourOwnOpen:
-            state === "setup-personal" || state === "setup-join",
+            state === "new-space" ||
+            state === "setup-personal" ||
+            state === "setup-join",
         }
       : undefined,
     waitingLine:
-      requestStates.includes(state) && !answer
+      requestStates.includes(state) && !answer && ownRequests.length > 0
         ? {
-            count: 1,
+            count: ownRequests.length,
             onOpen: () => {
               openRecord("waiting");
             },
@@ -1658,7 +1616,8 @@ function OverviewStory({
                     optionLabel: held.outcome.answer,
                   },
                 }
-              : state === "answerable"
+              : state === "answerable" ||
+                  (request.kind === "Question" && request.options?.length)
                 ? { ...request, answerVersion: request.answerVersion ?? 1 }
                 : request,
             actor: (() => {

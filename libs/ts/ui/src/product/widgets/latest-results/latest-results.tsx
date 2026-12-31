@@ -210,10 +210,15 @@ function ResultCard({
     result;
 
   return (
-    <a className={styles.result} href={href}>
+    <a
+      className={styles.result}
+      data-compact={compact || undefined}
+      href={href}
+    >
       <span className={styles.previewWell}>
         <FileThumbnail
           className={styles.preview}
+          fit={compact ? "wide" : undefined}
           preview={fallbackPreview(file)}
         />
       </span>
@@ -257,12 +262,9 @@ function ResultCard({
         </>
       ) : (
         (review === "to-review" || review === "returned") && (
-          <span className={styles.tags}>
-            <StatusLabel
-              className={styles.review}
-              object="review"
-              state={review}
-            />
+          <span className={styles.plainReview} data-review={review}>
+            {resolveStatusLabel(t, { object: "review", state: review })
+              ?.label ?? review}
           </span>
         )
       )}
@@ -593,6 +595,7 @@ export function LatestResults({
                 key={activeOrder}
                 role="list"
                 aria-label={t("ui.widgets.latestResults.deliveredResults")}
+                data-plain={frameProps.plainHeading || undefined}
                 className={isLarge ? styles.mosaic : styles.shelf}
               >
                 {displayed.map((result) => (

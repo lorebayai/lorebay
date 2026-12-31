@@ -12,6 +12,10 @@
   gap: 14px;
 }
 
+.pair strong {
+  font-family: var(--font-fraunces);
+}
+
 .pair [data-variant="pair"] > div {
   grid-template-columns: repeat(
     auto-fit,

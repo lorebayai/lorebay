@@ -7,13 +7,13 @@ import type { Translate } from "@lorebay/ui/messages";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
 import { requestAddress } from "@lorebay/ui/widget-content";
 import {
-  Activity,
+  Bot,
   Coins,
   Flag,
-  Folder,
   Hand,
   History,
   Hourglass,
+  Image,
   Newspaper,
   Pin,
   Tag,
@@ -648,7 +648,7 @@ export function OverviewClient(props: OverviewClientProps) {
     }),
     agents: widget(["tasks", "members"], {
       title: t("web.spaceOverview.client.atWorkNow"),
-      icon: Activity,
+      icon: Bot,
       content: {
         type: "agents",
         data: {
@@ -662,7 +662,7 @@ export function OverviewClient(props: OverviewClientProps) {
     results: {
       ...widget(["results"], {
         title: t("web.spaceOverview.client.latestResults"),
-        icon: Folder,
+        icon: Image,
         content: {
           type: "results",
           data: {

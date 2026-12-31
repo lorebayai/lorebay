@@ -240,7 +240,13 @@ export function LayoutList({
     label: entry.label,
     trailing: (
       <span className={css.rowActions}>
-        <ScopePicker entry={entry} disabled={controlsDisabled} phone={phone} />
+        {!entry.options && (
+          <ScopePicker
+            entry={entry}
+            disabled={controlsDisabled}
+            phone={phone}
+          />
+        )}
         {entry.options}
         <Switch
           checked

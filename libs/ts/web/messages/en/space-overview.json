@@ -22,6 +22,7 @@
     "phoneFailedTasks": "Failed tasks",
     "phoneGoalsOnTrack": "On track",
     "phoneWorkingCount": "{count, plural, one {# working} other {# working}}",
+    "phoneNewResultsCount": "{count, plural, one {# new} other {# new}}",
     "phoneLoadFailed": "Couldn’t load",
     "layoutUpdatesEveryone": "Saving updates the layout for everyone in this space.",
     "seeAllGoalsCount": "{count, plural, one {See # goal} other {See all # goals}}",
