@@ -7,6 +7,7 @@ use lorebay_types::{CursorBinding, Reference, SortKey, sha256_hex};
 use sea_orm::DatabaseTransaction;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use serde::{Serialize, Serializer};
+use serde_json::Value;
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -255,6 +256,9 @@ pub struct KnowledgeProposalChange {
     pub hash: String,
     pub entry: Option<KnowledgeProposalEntryAfter>,
     pub difference: Vec<String>,
+    /// The files the change attaches, as this reader may see them.
+    pub attached: Vec<KnowledgeProposalEntryFile>,
+    pub removed: Vec<KnowledgeProposalEntryFile>,
     pub folder: Vec<String>,
     /// The difference's last row compares the text.
     pub text_changed: bool,
@@ -1682,9 +1686,19 @@ fn build_change(
         hash,
         entry: entry_after,
         difference: diff.rows,
+        attached: listed_files(child.attached_file_ids.as_ref(), files),
+        removed: listed_files(child.removed_file_ids.as_ref(), files),
         folder,
         text_changed: diff.text_changed,
     }
+}
+
+fn listed_files(ids: Option<&Value>, files: &ReviewFiles) -> Vec<KnowledgeProposalEntryFile> {
+    file_ids(ids)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| files.get(&id).map(|file| file.file.clone()))
+        .collect()
 }
 
 fn files_after(
@@ -1693,7 +1707,12 @@ fn files_after(
     versions: &[version::Model],
     files: &ReviewFiles,
 ) -> Vec<KnowledgeProposalEntryFile> {
-    let current = find_content_version(versions, entry.id, entry.latest_version)
+    // Erasure and removal change the text in force, not the files, which only the latest row lists.
+    let current = versions
+        .iter()
+        .find(|version| {
+            version.knowledge_id == entry.id && entry.latest_version == Some(version.version)
+        })
         .and_then(|version| version.file_ids.as_ref());
     let removed = file_ids(child.removed_file_ids.as_ref()).unwrap_or_default();
     file_ids(current)

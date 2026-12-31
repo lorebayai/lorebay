@@ -74,7 +74,7 @@ links, see [Rules](../rules.md).
 | [`link_file`](#link_file) | Write | `task_id`, `address` | Record or update an external http or https link on a working or waiting task you hold. |
 | [`list_arrivals`](#list_arrivals) | Read | — | List what arrived for this session since its last call: handoffs, answers, decisions taken back, withdrawals, acceptances, returns and declines, cancellations, goal changes, goal check changes, goal drops and releases, planned task results, tasks left out of a goal's plan, and waiting requests, oldest first. |
 | [`list_feed`](#list_feed) | Read (`feed`) | — | See what people and their agents did over a period, across the spaces you've joined. |
-| [`list_files`](#list_files) | Read | — | List completed files and link records in a space's library, grouped by task, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. |
+| [`list_files`](#list_files) | Read | — | List completed files and link records in a space's library, grouped by task, or by the check or entry for files people attached, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. |
 | [`list_goals`](#list_goals) | Read | — | List a space's goals with their health, checks, budget and owner. |
 | [`list_knowledge`](#list_knowledge) | Read | — | List one level of a space's Knowledge with entry names, IDs, keys and summaries and next-level prefixes. |
 | [`list_members`](#list_members) | Read | — | List people by name with their agents, pending state and whole-space role counts. |
@@ -982,7 +982,7 @@ See what people and their agents did over a period, across the spaces you've joi
 
 **Annotations:** Read
 
-List completed files and link records in a space's library, grouped by task, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Leave out space_id when passing task_id or when you have only one space (active or waiting), and follow next_cursor with cursor and the same arguments. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.
+List completed files and link records in a space's library, grouped by task, or by the check or entry for files people attached, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Leave out space_id when passing task_id or when you have only one space (active or waiting), and follow next_cursor with cursor and the same arguments. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |

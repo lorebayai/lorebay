@@ -829,7 +829,7 @@ fn get_agent_file_url() -> (ToolName, Tool) {
 fn list_files() -> (ToolName, Tool) {
     tool(
         ToolName::ListFiles,
-        "List completed files and link records in a space's library, grouped by task, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Leave out space_id when passing task_id or when you have only one space (active or waiting), and follow next_cursor with cursor and the same arguments. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.",
+        "List completed files and link records in a space's library, grouped by task, or by the check or entry for files people attached, or pass task_id to list one task's files (requested first, then supporting, then links) with role, version, size and scanned on stored files or link metadata on links. Leave out space_id when passing task_id or when you have only one space (active or waiting), and follow next_cursor with cursor and the same arguments. State declined or canceled means the work that made this file was turned down or stopped: don't use or pass it on as a result unless asked.",
         paged(json!({
             "space_id": space_id(),
             "task_id": {"type":"string", "description":"Optional task ID from list_tasks or get_task to list one task's files."}

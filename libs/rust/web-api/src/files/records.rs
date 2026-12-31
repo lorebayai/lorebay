@@ -3,11 +3,11 @@ use std::collections::BTreeMap;
 use crate::tasks::mark_fields;
 use axum::{Json, extract::State};
 use lorebay_core::{
-    AgentFileRead, FileAdder, FileAt, FileDetailBody, FileTaskIdentity, FileVersion,
-    FileVersionAuthor, KnowledgeProposalVendor, Limit, PageOptions, PersonRef, RankedSpaceFile,
-    SpaceFileFilters, SpaceFileStorage, SpaceFileSummary, SpaceFileTasks, TaskFileGroup,
-    get_file_storage, list_space_file_tasks, list_space_files, list_space_files_ranked,
-    read_space_file,
+    AgentFileRead, AttachmentCheck, AttachmentEntry, AttachmentGoal, FileAdder, FileAt,
+    FileDetailBody, FileGroup, FileGroupHeading, FileTaskIdentity, FileVersion, FileVersionAuthor,
+    KnowledgeProposalVendor, Limit, PageOptions, PersonRef, RankedSpaceFile, SpaceFileFilters,
+    SpaceFileStorage, SpaceFileSummary, SpaceFileTasks, get_file_storage, list_space_file_tasks,
+    list_space_files, list_space_files_ranked, read_space_file,
 };
 use lorebay_http::{ApiTime, Page, PageQuery};
 use lorebay_messages::message;
@@ -41,7 +41,8 @@ pub(crate) struct FileFilters {
     pub(super) q: Option<String>,
     /// For search, `best` (the default) or `newest`.
     pub(super) sort: Option<String>,
-    /// Without `q`, `task` (default) returns task groups and `none` returns a ranked flat list
+    /// Without `q`, `task` (default) returns groups, each under its task or the check or entry
+    /// people attached its files to, and `none` returns a ranked flat list of task files
     /// (`to_review` first, then reported links, then newest, then stable ID). Search supports `task`.
     pub(super) group: Option<String>,
     #[param(ignore)]
@@ -175,8 +176,34 @@ impl TryFrom<SpaceFileSummary> for SpaceFileResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct FileGroupResponse {
-    task: FileTaskResponse,
+    #[serde(flatten)]
+    heading: FileGroupHeadingResponse,
     files: Vec<SpaceFileResponse>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum FileGroupHeadingResponse {
+    Check {
+        goal: AttachmentGoal,
+        check: AttachmentCheck,
+    },
+    Entry {
+        entry: AttachmentEntry,
+    },
+    Task {
+        task: FileTaskResponse,
+    },
+}
+
+impl From<FileGroupHeading> for FileGroupHeadingResponse {
+    fn from(heading: FileGroupHeading) -> Self {
+        match heading {
+            FileGroupHeading::Check { goal, check } => Self::Check { goal, check },
+            FileGroupHeading::Entry { entry } => Self::Entry { entry },
+            FileGroupHeading::Task { task } => Self::Task { task: task.into() },
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -207,11 +234,11 @@ pub(crate) enum FileListResponse {
     Search(FileSearchResponse),
 }
 
-impl TryFrom<TaskFileGroup> for FileGroupResponse {
+impl TryFrom<FileGroup> for FileGroupResponse {
     type Error = ApiProblem;
-    fn try_from(group: TaskFileGroup) -> Result<Self, Self::Error> {
+    fn try_from(group: FileGroup) -> Result<Self, Self::Error> {
         Ok(Self {
-            task: group.task.into(),
+            heading: group.heading.into(),
             files: group
                 .files
                 .into_iter()
@@ -553,7 +580,7 @@ pub(crate) async fn list<S: WebApiState>(
     params(
         ("namespace" = String, Path, description = "The namespace's slug or ID"),
         ("space" = String, Path, description = "The space's slug or ID"),
-        ("file" = String, Path, description = "The file's key, ID, or task key and file name in one encoded segment"),
+        ("file" = String, Path, description = "The file's key or ID, its task key and name, or its address under a check, entry or proposal, in one encoded segment"),
         ("v" = Option<u64>, Query, description = "The version to read. Defaults to the latest version."),
     ),
     responses(

@@ -11,13 +11,14 @@ use typed_builder::TypedBuilder;
 
 use super::agent_file_stores::FileAt;
 use super::agent_files::AgentFileError;
+use super::attached_addresses::attached_url;
 use super::goals::{Goal, GoalError, get_goal_by_id};
 use super::id::{CROCKFORD_ALPHABET, LINK_TOKEN_LENGTH, encode_task_id, random_link_token};
 use super::knowledge::{KnowledgeEntry, read_knowledge_entry_by_id};
 use super::knowledge_error::KnowledgeError;
 use super::person_requests::read_request_in_tenant;
 use super::space_access::{READ_ROLES, check_space};
-use super::space_files::{FileDetailBody, FileVersion, read_linked_file};
+use super::space_files::{AgentFileDetail, FileDetailBody, FileVersion, read_linked_file};
 use super::spaces::{
     SpaceIdentity, read_directory_space, read_space, space_address, space_namespace,
 };
@@ -469,18 +470,21 @@ pub fn task_link_value(
 /// Builds a resolved file link answer for either a short link or a web address.
 pub fn file_link_value(
     web_base: &str,
-    (namespace, space): (&SpaceNamespace, &SpaceIdentity),
-    (file, task_key): (&super::AgentFile, Option<&str>),
-    (versions, requested, not_kept): (&[FileVersion], Option<i64>, Option<u64>),
+    (namespace, detail): (&SpaceNamespace, &AgentFileDetail),
+    (requested, not_kept): (Option<i64>, Option<u64>),
     short_link: Option<&str>,
 ) -> Result<Value, LinkReadError> {
-    let prefix = [namespace.slug.as_str(), space.slug.as_str(), "files"];
-    let address = file_address(
-        web_base,
-        &prefix,
-        task_key,
-        (file.file_name.as_deref(), file.key.as_str()),
-    )
+    let (file, space) = (&detail.file.file, &detail.space);
+    let slugs = [namespace.slug.as_str(), space.slug.as_str()];
+    let address = match &detail.attached_to {
+        Some(attached) => attached_url(web_base, slugs, attached, &detail.file.name),
+        None => file_address(
+            web_base,
+            &[slugs[0], slugs[1], "files"],
+            detail.task.as_ref().map(|task| task.key.as_str()),
+            (file.file_name.as_deref(), file.key.as_str()),
+        ),
+    }
     .ok_or(LinkReadError::NotFound)?;
     let mut body = json!({
         "kind": "file",
@@ -506,7 +510,7 @@ pub fn file_link_value(
             .english()
         );
     } else if let Some(requested) = requested {
-        attach_file_version(&mut body, versions, requested);
+        attach_file_version(&mut body, &detail.versions, requested);
     }
     Ok(body)
 }
@@ -1137,12 +1141,10 @@ async fn read_file_or_miss(
     };
     let space = read_item_space(state, reader, space_id).await?;
     let link = short_link(state.settings(), LinkKind::File, token);
-    let task_key = detail.task.as_ref().map(|task| task.key.as_str());
     let value = file_link_value(
         &state.settings().web_base,
-        (&space.namespace, &detail.space),
-        (&detail.file.file, task_key),
-        (&detail.versions, version, not_kept),
+        (&space.namespace, &detail),
+        (version, not_kept),
         link.as_deref(),
     )?;
     Ok(ReadOutcome::Found(value))
@@ -1436,12 +1438,10 @@ async fn read_file_link(
     };
     let space = read_item_space(state, reader, space_id).await?;
     let link = short_link(state.settings(), LinkKind::File, token);
-    let task_key = detail.task.as_ref().map(|task| task.key.as_str());
     file_link_value(
         &state.settings().web_base,
-        (&space.namespace, &detail.space),
-        (&detail.file.file, task_key),
-        (&detail.versions, version, not_kept),
+        (&space.namespace, &detail),
+        (version, not_kept),
         link.as_deref(),
     )
 }

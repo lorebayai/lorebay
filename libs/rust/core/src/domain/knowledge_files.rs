@@ -52,8 +52,8 @@ use crate::entity::{
 };
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, KnowledgeProposalRepository,
-    KnowledgeRepository, KnowledgeVersionRepository, PinRepository, published_attachment_condition,
-    review_attachment_condition,
+    KnowledgeRepository, KnowledgeVersionRepository, PersonRequestRepository, PinRepository,
+    published_attachment_condition, review_attachment_condition,
 };
 use crate::{
     AgentFileError, AgentFileName, AgentFileStore, CallTarget, Caller, CompletedUpload,
@@ -830,9 +830,17 @@ async fn load_attachment_proposal(
         .in_tenant_by_id(file.tenant_id, id, Some((file.space_id, entry)))
         .await?
         .ok_or(AgentFileError::NotFound)?;
+    let number = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .read_in_tenant(&file.tenant_id.to_string(), &row.request_id.to_string())
+        .await?
+        .and_then(|request| request.number)
+        .ok_or(AgentFileError::NotFound)?;
     Ok(Some(AttachmentProposal {
         id,
         request_id: row.request_id,
+        request_key: format_key(KeyKind::Request, number),
     }))
 }
 

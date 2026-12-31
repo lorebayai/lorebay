@@ -151,14 +151,23 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     fn resolved_space_files(
         &self,
+        scope: (Uuid, Uuid),
+        task: Option<Uuid>,
+        files: Option<&[Uuid]>,
+    ) -> sea_orm::Select<Entity> {
+        self.listed_space_files(scope, task, files)
+            .filter(Column::TaskId.is_not_null())
+    }
+
+    fn listed_space_files(
+        &self,
         (tenant, space): (Uuid, Uuid),
         task: Option<Uuid>,
         files: Option<&[Uuid]>,
     ) -> sea_orm::Select<Entity> {
         let mut query = visible_files_query()
             .filter(Column::TenantId.eq(tenant))
-            .filter(Column::SpaceId.eq(space))
-            .filter(Column::TaskId.is_not_null());
+            .filter(Column::SpaceId.eq(space));
         if let Some(task) = task {
             query = query.filter(Column::TaskId.eq(task));
         }
@@ -172,12 +181,31 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         &self,
         request: SpaceFileListRequest<'_>,
     ) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, DbErr> {
-        let mut query = self
-            .resolved_space_files((request.tenant, request.space), request.task, request.files)
+        let query =
+            self.resolved_space_files((request.tenant, request.space), request.task, request.files);
+        self.newest_groups(query, request).await
+    }
+
+    /// Like `space_file_tasks`, with a group for each check and entry that holds attached files.
+    pub async fn space_file_groups(
+        &self,
+        request: SpaceFileListRequest<'_>,
+    ) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, DbErr> {
+        let query =
+            self.listed_space_files((request.tenant, request.space), request.task, request.files);
+        self.newest_groups(query, request).await
+    }
+
+    async fn newest_groups(
+        &self,
+        query: sea_orm::Select<Entity>,
+        request: SpaceFileListRequest<'_>,
+    ) -> Result<Vec<(Uuid, DateTime<FixedOffset>)>, DbErr> {
+        let mut query = query
             .select_only()
-            .column(Column::TaskId)
+            .column_as(file_group(), "group_id")
             .column_as(Column::CompletedAt.max(), "latest")
-            .group_by(Column::TaskId);
+            .group_by(file_group());
         if let Some(after) = request.after {
             let time = stored_time(after.completed_at)?;
             query = query.having(
@@ -186,13 +214,13 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
                     .add(
                         Condition::all()
                             .add(Column::CompletedAt.max().eq(time))
-                            .add(Column::TaskId.lt(after.task)),
+                            .add(file_group().lt(after.group)),
                     ),
             );
         }
         query
             .order_by_desc(Column::CompletedAt.max())
-            .order_by_desc(Column::TaskId)
+            .order_by_desc(file_group())
             .limit(request.limit)
             .into_tuple()
             .all(self.connection)
@@ -207,6 +235,24 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     ) -> Result<Vec<Model>, DbErr> {
         self.resolved_space_files((tenant, space), None, files_filter)
             .filter(Column::TaskId.is_in(tasks.iter().copied()))
+            .order_by_asc(Column::Number)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn files_in_groups(
+        &self,
+        scope: (Uuid, Uuid),
+        files_filter: Option<&[Uuid]>,
+        groups: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let of_group = [Column::TaskId, Column::CheckId, Column::KnowledgeId]
+            .into_iter()
+            .fold(Condition::any(), |any, column| {
+                any.add(column.is_in(groups.iter().copied()))
+            });
+        self.listed_space_files(scope, None, files_filter)
+            .filter(of_group)
             .order_by_asc(Column::Number)
             .all(self.connection)
             .await
@@ -378,6 +424,46 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
             query = query.lock_exclusive();
         }
         query.one(self.connection).await
+    }
+
+    pub async fn by_check_and_name(
+        &self,
+        (tenant, check): (Uuid, Uuid),
+        name: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::CheckId.eq(check))
+            .filter(Column::CheckName.eq(name))
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn by_entry_and_name(
+        &self,
+        (tenant, entry): (Uuid, Uuid),
+        name: &str,
+    ) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::KnowledgeId.eq(entry))
+            .filter(Column::KnowledgeReservedName.eq(name))
+            .filter(Column::KnowledgeName.is_not_null())
+            .one(self.connection)
+            .await
+    }
+
+    pub async fn by_proposals_and_name(
+        &self,
+        (tenant, proposals): (Uuid, &[Uuid]),
+        name: &str,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::ProposalId.is_in(proposals.iter().copied()))
+            .filter(Column::ProposalName.eq(name))
+            .all(self.connection)
+            .await
     }
 
     pub async fn check_file_names(
@@ -672,7 +758,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct SpaceFileAfter {
-    pub task: Uuid,
+    pub group: Uuid,
     pub completed_at: i64,
 }
 
@@ -753,6 +839,16 @@ pub(crate) fn listed_file_condition() -> Condition {
         Expr::col((Entity, Column::KnowledgeId)),
     ]);
     condition.add(scope_has_tombstone(ScopeKind::Record, record_id.into()).not())
+}
+
+/// The task, check or entry a file is listed under; the parent check lets a row have only one.
+fn file_group() -> SimpleExpr {
+    Func::coalesce([
+        Expr::col((Entity, Column::TaskId)),
+        Expr::col((Entity, Column::CheckId)),
+        Expr::col((Entity, Column::KnowledgeId)),
+    ])
+    .into()
 }
 
 fn attachment_entry() -> Select<knowledge::Entity> {
