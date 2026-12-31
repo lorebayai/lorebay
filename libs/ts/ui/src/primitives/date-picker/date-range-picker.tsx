@@ -134,7 +134,7 @@ export function DateRangePicker({
   const dirtyField =
     focusedField && text[focusedField] !== undefined ? focusedField : null;
   const liveResult = dirtyField
-    ? parseDateText(text[dirtyField] ?? "", today, "range")
+    ? parseDateText(text[dirtyField] ?? "", today, "range", locale)
     : null;
   const validLiveField =
     !liveResult ||
@@ -157,7 +157,7 @@ export function DateRangePicker({
   }
 
   function readField(field: Endpoint, raw: string): RangeDraft | null {
-    const result = parseDateText(raw, today, "range");
+    const result = parseDateText(raw, today, "range", locale);
     if (field === "to") {
       return result.status === "valid"
         ? sortRange(draft.from, result.date)
@@ -175,7 +175,7 @@ export function DateRangePicker({
     if (next) {
       replaceDraft(next);
     } else {
-      const result = parseDateText(raw, today, "range");
+      const result = parseDateText(raw, today, "range", locale);
       setError({
         field,
         code: result.status === "future" ? "future" : "invalid",
@@ -269,7 +269,11 @@ export function DateRangePicker({
         }
         finalFocus="trigger"
         onKeyDownCapture={(event) => {
-          if (event.key === "Escape" && pending) {
+          if (
+            event.key === "Escape" &&
+            pending &&
+            !event.nativeEvent.isComposing
+          ) {
             event.preventDefault();
             event.stopPropagation();
             setOpen(false);

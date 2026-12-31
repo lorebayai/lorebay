@@ -89,8 +89,25 @@
   border-radius: var(--radius-lg);
 }
 
-.section[data-comments-panel="result"] > .resultThread {
+.section[data-comments-panel="result"] .resultThread {
   background: transparent;
+}
+
+.body {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.body[data-manual-copy] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.manualCopy {
+  min-inline-size: 0;
+  padding: var(--comments-stream-padding);
+  padding-block-end: 0;
 }
 
 .section[data-phone] {

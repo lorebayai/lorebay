@@ -64,6 +64,7 @@ import {
   ruleImpact,
   sameEntryPath,
   seedDraft,
+  slugifyKnowledgeSegment,
   type Draft,
   type EntryParts,
 } from "../views/spaces/knowledge/editor/entry-draft";
@@ -634,7 +635,7 @@ function entryFolderPath(root: Folder, folderName: string) {
   const place = knowledgeFolderOptions(root, formats("en").compare).find(
     ({ label }) => label === folderName,
   )?.path;
-  return place ?? [folderName.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-")];
+  return place ?? [slugifyKnowledgeSegment(folderName)];
 }
 
 function replaceInTree(
@@ -1657,11 +1658,7 @@ function KnowledgeRecordStory({
   }
 
   function nextEntryId(name: string) {
-    const baseId =
-      name
-        .toLowerCase()
-        .trim()
-        .replace(/[^\p{L}\p{N}]+/gu, "-") || "entry";
+    const baseId = slugifyKnowledgeSegment(name) || "entry";
     const used = new Set([
       ...entriesIn(publishedRoot).flatMap(({ id, slug }) =>
         slug ? [id, slug] : [id],
@@ -1759,10 +1756,7 @@ function KnowledgeRecordStory({
         slug:
           value.name === replay.source.draft?.name
             ? replay.source.facts?.slug
-            : value.name
-                .toLowerCase()
-                .trim()
-                .replace(/[^\p{L}\p{N}]+/gu, "-") || undefined,
+            : slugifyKnowledgeSegment(value.name) || undefined,
         fresh: replay.source.facts?.fresh,
         flag: replay.source.facts?.flag,
       }),

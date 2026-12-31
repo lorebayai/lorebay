@@ -65,8 +65,12 @@ export type CommentComposerSubmission = {
 };
 
 export type CommentComposerProps = {
-  /** Eligible people in this context, excluding the author. */
-  members: readonly CommentComposerMember[];
+  /** Eligible people in this context, excluding the author. Omit while loading or unavailable. */
+  members?: readonly CommentComposerMember[];
+  /** Whether loading the eligible people list failed. */
+  membersFailed?: boolean;
+  /** Retries loading the eligible people list when membersFailed is true. */
+  onRetryMembers?: () => void;
   /** Resolve after the comment is committed. Rejection leaves the draft available to retry. */
   onSend?: (submission: CommentComposerSubmission) => void | Promise<void>;
   /** Keeps the draft editable and selectable while disabling sending and showing this reason ("" shows the Viewer notice). */
@@ -154,6 +158,7 @@ const getShortcut = () =>
   /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘" : "Ctrl";
 
 const maxCommentLength = 5_000;
+const noMembers: readonly CommentComposerMember[] = [];
 
 export function CommentComposer(props: CommentComposerProps) {
   return <ComposerForm {...props} />;
@@ -181,6 +186,8 @@ export function ReadOnlyCommentComposer({
 
 export function ComposerForm({
   members,
+  membersFailed = false,
+  onRetryMembers,
   onSend,
   blocked,
   outcome,
@@ -278,18 +285,35 @@ export function ComposerForm({
       },
     );
   }, [pendingSend]);
-  const memberById = useMemo(() => memberChoices(members), [members]);
+  const memberList = members ?? noMembers;
+  const membersUnknown = members === undefined;
+  const mentionBlocked = membersUnknown && text.includes("@");
+  const waitingForMembers = mentionBlocked && !membersFailed;
+  const showMembersFailed = membersUnknown && membersFailed;
+  const memberById = useMemo(() => memberChoices(memberList), [memberList]);
   const editPurpose = purpose === "edit";
+  // Keep untouched mentions of former or unpaged members bound to their IDs on edit.
+  const preservedIds = useMemo(
+    () => (editPurpose ? new Set(previousRecipientIds) : undefined),
+    [editPurpose, previousRecipientIds],
+  );
   const pendingLabel = editPurpose
     ? t("ui.comments.composer.saving")
     : t("ui.comments.composer.sending");
   const failedLabel = editPurpose
     ? t("ui.comments.composer.saveFailed")
     : t("ui.comments.composer.sendFailed");
-  const visibleMentions = selectedMentions(members, text, mentions, memberById);
+  const visibleMentions = selectedMentions(
+    memberList,
+    text,
+    mentions,
+    memberById,
+    preservedIds,
+  );
   const recipients = Array.from(
     new Set(visibleMentions.map(({ id }) => id)),
   ).filter((id) => !previousRecipientIds.includes(id));
+  const recipientList = recipientNames(memberList, recipients, memberById);
   const hasMentions = visibleMentions.length > 0;
   const syncMirror = useCallback(() => {
     const field = editor?.element;
@@ -374,6 +398,7 @@ export function ComposerForm({
       viewer ||
       readOnlyReason ||
       isBlocked ||
+      mentionBlocked ||
       pending ||
       sending.current
     )
@@ -393,10 +418,11 @@ export function ComposerForm({
     }
     const start = current.text.length - current.text.trimStart().length;
     const mentions = selectedMentions(
-      members,
+      memberList,
       current.text,
       current.mentions,
       memberById,
+      preservedIds,
     )
       .filter((span) => span.start >= start && span.end <= start + value.length)
       .map((span) => ({
@@ -504,7 +530,9 @@ export function ComposerForm({
     isBlocked ||
     pending ||
     (status === "failed" && !hasOutcome) ||
-    recipients.length > 0 ||
+    showMembersFailed ||
+    waitingForMembers ||
+    recipientList.length > 0 ||
     Boolean(text.trim());
   const replyPill = replyTo && (
     <div className={styles.replyPillRow}>
@@ -535,12 +563,20 @@ export function ComposerForm({
       className={styles.inlineSend}
       variant={submitVariant}
       size="sm"
-      disabled={pending || isBlocked || !onSend || !text.trim()}
+      disabled={
+        pending || isBlocked || mentionBlocked || !onSend || !text.trim()
+      }
       focusableWhenDisabled
-      aria-busy={pending || undefined}
-      aria-label={pending ? pendingLabel : t("ui.comments.composer.post")}
+      aria-busy={pending || waitingForMembers || undefined}
+      aria-label={
+        waitingForMembers
+          ? t("ui.comments.composer.loadingMembers")
+          : pending
+            ? pendingLabel
+            : t("ui.comments.composer.post")
+      }
     >
-      {pending ? <Spinner /> : <Icon icon={ArrowUp} />}
+      {pending || waitingForMembers ? <Spinner /> : <Icon icon={ArrowUp} />}
     </Button>
   );
 
@@ -613,12 +649,12 @@ export function ComposerForm({
                       false),
                   items: Array.from(
                     memberById.values(),
-                    ({ id, name, handle }) => ({
+                    ({ id, name, username }) => ({
                       value: id,
                       label: name,
                       keywords: [
                         ...name.split(/\s+/u),
-                        ...(handle ? [handle.replace(/^@/u, "")] : []),
+                        ...(username ? [username.replace(/^@/u, "")] : []),
                       ],
                     }),
                   ),
@@ -763,9 +799,9 @@ export function ComposerForm({
                                 </Avatar>
                                 <span className={styles.qualifiedName}>
                                   {member.name}
-                                  {member.handle && (
+                                  {member.username && (
                                     <span className={styles.detail}>
-                                      @{member.handle.replace(/^@/u, "")}
+                                      @{member.username.replace(/^@/u, "")}
                                     </span>
                                   )}
                                   {member.detail && (
@@ -828,44 +864,46 @@ export function ComposerForm({
                 pendingLabel
               ) : status === "failed" && !hasOutcome ? (
                 failedLabel
-              ) : recipients.length ? (
+              ) : showMembersFailed ? (
+                t("ui.comments.composer.membersFailed")
+              ) : waitingForMembers ? (
+                t("ui.comments.composer.loadingMembers")
+              ) : recipientList.length ? (
                 <span className={styles.recipients}>
                   <Icon icon={Bell} />
                   <span>
                     {t.rich("ui.comments.composer.willBeTold", {
                       recipients: () =>
                         format.list(
-                          recipientNames(members, recipients, memberById).map(
-                            ({ id, label, role, detail }) => (
-                              <Fragment key={id}>
-                                {detail && role ? (
-                                  t.rich(
-                                    "ui.comments.composer.recipientWithDetail",
-                                    {
-                                      name: label,
-                                      role,
-                                      detail,
-                                      v: (chunks) => <bdi>{chunks}</bdi>,
-                                      r: (chunks) => <bdi>{chunks}</bdi>,
-                                      d: (chunks) => <bdi>{chunks}</bdi>,
-                                    },
-                                  )
-                                ) : role ? (
-                                  t.rich(
-                                    "ui.comments.composer.recipientWithRole",
-                                    {
-                                      name: label,
-                                      role,
-                                      v: (chunks) => <bdi>{chunks}</bdi>,
-                                      r: (chunks) => <bdi>{chunks}</bdi>,
-                                    },
-                                  )
-                                ) : (
-                                  <bdi>{label}</bdi>
-                                )}
-                              </Fragment>
-                            ),
-                          ),
+                          recipientList.map(({ id, label, role, detail }) => (
+                            <Fragment key={id}>
+                              {detail && role ? (
+                                t.rich(
+                                  "ui.comments.composer.recipientWithDetail",
+                                  {
+                                    name: label,
+                                    role,
+                                    detail,
+                                    v: (chunks) => <bdi>{chunks}</bdi>,
+                                    r: (chunks) => <bdi>{chunks}</bdi>,
+                                    d: (chunks) => <bdi>{chunks}</bdi>,
+                                  },
+                                )
+                              ) : role ? (
+                                t.rich(
+                                  "ui.comments.composer.recipientWithRole",
+                                  {
+                                    name: label,
+                                    role,
+                                    v: (chunks) => <bdi>{chunks}</bdi>,
+                                    r: (chunks) => <bdi>{chunks}</bdi>,
+                                  },
+                                )
+                              ) : (
+                                <bdi>{label}</bdi>
+                              )}
+                            </Fragment>
+                          )),
                           "and",
                         ),
                     })}
@@ -899,14 +937,22 @@ export function ComposerForm({
               className={styles.send}
               variant={submitVariant}
               size={variant === "docked" ? "page-action" : "sm"}
-              disabled={pending || isBlocked || !onSend || !text.trim()}
+              disabled={
+                pending ||
+                isBlocked ||
+                mentionBlocked ||
+                !onSend ||
+                !text.trim()
+              }
               focusableWhenDisabled
-              aria-busy={pending || undefined}
+              aria-busy={pending || waitingForMembers || undefined}
             >
-              {pending ? (
+              {pending || waitingForMembers ? (
                 <span className={styles.sending}>
                   <Spinner />
-                  {pendingLabel}
+                  {waitingForMembers
+                    ? t("ui.comments.composer.loadingMembers")
+                    : pendingLabel}
                 </span>
               ) : (
                 t("ui.comments.composer.save")
@@ -914,6 +960,21 @@ export function ComposerForm({
             </Button>
           )}
           {editPurpose && docked && !error && secondaryAction}
+          {showMembersFailed &&
+            !error &&
+            !isBlocked &&
+            !(status === "failed" && !hasOutcome) &&
+            onRetryMembers && (
+              <Button
+                type="button"
+                size={variant === "docked" ? "page-action" : "sm"}
+                variant="ghost"
+                className={styles.retry}
+                onClick={onRetryMembers}
+              >
+                {t("ui.comments.composer.retry")}
+              </Button>
+            )}
           {status === "failed" &&
             !error &&
             !hasOutcome &&

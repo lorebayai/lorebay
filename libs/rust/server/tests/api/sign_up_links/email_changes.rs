@@ -136,7 +136,7 @@ async fn email_change_to_an_address_in_use_is_refused() {
 
 #[tokio::test]
 async fn email_change_asks_for_a_fresh_sign_in() {
-    let server = SignUpServer::start(|_| {}).await;
+    let server = SignUpServer::start(|config| config.sign_in.fresh_for = Some("0s".into())).await;
     let session = server.administrator().await;
     let key = Uuid::now_v7();
     assert_eq!(

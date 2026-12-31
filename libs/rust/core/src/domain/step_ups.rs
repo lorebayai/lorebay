@@ -34,6 +34,7 @@ const STEP_UP_WINDOW_MINUTES: i64 = 10;
 pub struct StepUpDecision {
     #[serde(flatten)]
     pub decision: RequestDecision,
+    /// True if the decision needs a proof the caller's browser does not already have.
     pub fresh_sign_in: bool,
 }
 
@@ -220,11 +221,12 @@ pub async fn read_request_step_up(
     }
     let request_id = require_stored_id(&request.details.id)?;
     let person_id = require_stored_id(caller.person_id())?;
-    let row = state
+    let (row, session_is_fresh) = state
         .run_server_read(async |handle| {
-            Ok::<_, PersonRequestError>(
+            Ok::<_, PersonRequestError>((
                 fresh_opener_in(handle.transaction(), request_id, person_id).await?,
-            )
+                state.session_is_fresh(handle.transaction(), caller).await?,
+            ))
         })
         .await?;
     let edit = carried_edit(
@@ -236,6 +238,9 @@ pub async fn read_request_step_up(
     .await?;
     if edit.as_ref().is_some_and(|e| e.review.requires_step_up) {
         upgrade_approval(&mut decisions, request);
+    }
+    for decision in &mut decisions {
+        decision.fresh_sign_in = decision.decision.requires_step_up && !session_is_fresh;
     }
     let opener = row.map(|row| match row.tool_name {
         Some(name) => StepUpOpener::Tool { name },

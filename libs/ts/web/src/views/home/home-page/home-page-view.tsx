@@ -1175,7 +1175,7 @@ function HomePageContent({
   const spaceName = (id?: string) =>
     spaceFor(id)?.name ?? id ?? t("web.home.view.yourSpace");
   const visibleSpaceIds = spaces.map(({ id }) => id);
-  const sentence = homeSentence(t, {
+  const sentence = homeSentence({
     name: firstName,
     loading,
     noSpace,

@@ -168,6 +168,7 @@ const owners = [
   [byName("space|unpin|join-space|namespace|notice-namespace"), "spaces"],
   [/^next\/pages\/(overview|use-setup-card)/, ["spaceOverview", "pageServer"]],
   [byName("member|people"), "people"],
+  [byName("comments|use-record-comments"), "comments"],
   [/^next\/pages\/(file|task)-panel-error\./, "spaces"],
   [byName("file|notice-files"), "files"],
   [byName("task-offer"), "taskOffer"],

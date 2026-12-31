@@ -16,8 +16,8 @@ use lorebay_core::{
     ask_control_operation, ask_goal_sponsor, ask_question, ask_task_sponsor, check_archive_asker,
     control_wait, decline_request, decline_request_in_namespace, hand_off_request, offer_task,
     prepare_control_approval, present_person_request, read_person_request,
-    read_person_request_by_id, read_person_request_in_namespace, read_space, resent_approval_words,
-    write_once_or_refuse,
+    read_person_request_by_id, read_person_request_in_namespace, read_space, reassign_request,
+    resent_approval_words, write_once_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, present};
 use lorebay_messages::{Message, message};
@@ -809,6 +809,47 @@ pub(crate) async fn hand_off_namespace<S: WebApiState>(
     .await
 }
 
+#[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/reassign", operation_id = "reassign_request",
+    params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = HandOffRequest, responses(
+        (status = 200, body = ActionResponse),
+        (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 401, description = "auth.unauthorized; agent_sign_in.ended; caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
+            headers(("WWW-Authenticate" = String, description = "Bearer"))),
+        (status = 403, description = "caller.person_only; access.role_not_allowed", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "request.already_decided; request.already_stale; request.already_withdrawn; space.archived; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 422, description = "validation.failed; idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 503, description = "server.timeout; idempotency.in_progress", body = ProblemDocument, content_type = "application/problem+json", headers(("Retry-After" = u64, description = "Seconds before retrying")))
+    ))]
+pub(crate) async fn reassign<S: WebApiState>(
+    State(state): State<S>,
+    NamespaceCaller(caller): NamespaceCaller,
+    ApiPath(path): ApiPath<ActionPath>,
+    key: Option<IdempotencyKey>,
+    ApiJson(body): ApiJson<Value>,
+) -> Result<Response, ApiProblem> {
+    perform(
+        &state,
+        &caller,
+        (
+            ActionTarget::Space {
+                space: &path.space,
+                request: &path.request,
+            },
+            key,
+        ),
+        (
+            WriteOperation::ReassignRequest,
+            "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/reassign",
+        ),
+        body,
+    )
+    .await
+}
+
 pub(crate) fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
         .route(
@@ -832,6 +873,15 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(ask_approval::<S>),
         )
         .route(
+            "/namespaces/{namespace}/requests/ask-approval",
+            post(ask_approval_in_namespace::<S>),
+        )
+        .merge(request_action_routes())
+}
+
+fn request_action_routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
             "/namespaces/{namespace}/spaces/{space}/requests/{request}/answer",
             post(answer::<S>),
         )
@@ -842,10 +892,6 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
         .route(
             "/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
             post(approve::<S>),
-        )
-        .route(
-            "/namespaces/{namespace}/requests/ask-approval",
-            post(ask_approval_in_namespace::<S>),
         )
         .route(
             "/namespaces/{namespace}/requests/{request}/approve",
@@ -864,6 +910,10 @@ pub(crate) fn routes<S: WebApiState>() -> Router<S> {
             post(decline_namespace::<S>),
         )
         .merge(hand_off_routes::<S>())
+        .route(
+            "/namespaces/{namespace}/spaces/{space}/requests/{request}/reassign",
+            post(reassign::<S>),
+        )
 }
 
 #[derive(Clone, Debug)]
@@ -879,6 +929,7 @@ enum Action {
     HandOff(HandOff),
     NotMe(NotMeRequestInput),
     Offer(OfferTask),
+    Reassign(HandOff),
 }
 
 impl Action {
@@ -907,12 +958,17 @@ impl Action {
             WriteOperation::ApproveRequest => {
                 Self::Approve(serde_json::from_value(body).map_err(error)?)
             }
-            WriteOperation::HandOffRequest => {
+            WriteOperation::HandOffRequest | WriteOperation::ReassignRequest => {
                 let body: HandOffRequest = serde_json::from_value(body).map_err(error)?;
-                Self::HandOff(HandOff {
+                let input = HandOff {
                     to: body.to.unwrap_or_default(),
                     reason: body.reason.unwrap_or_default(),
-                })
+                };
+                if operation == WriteOperation::HandOffRequest {
+                    Self::HandOff(input)
+                } else {
+                    Self::Reassign(input)
+                }
             }
             _ => Self::Decline(serde_json::from_value(body).map_err(error)?),
         })
@@ -933,7 +989,8 @@ impl Action {
             | Self::AskSponsor(..)
             | Self::HandOff(_)
             | Self::NotMe(_)
-            | Self::Offer(_) => None,
+            | Self::Offer(_)
+            | Self::Reassign(_) => None,
         };
         if version.is_some_and(|version| version < 1) {
             return Err(ApiProblem::invalid(
@@ -962,7 +1019,6 @@ impl Action {
             .await
             .map_err(ApiProblem::from)
             .map_err(ApproveExit::Problem)?,
-            (Self::NotMe(_), None) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
             (Self::Ask(input), Some(space)) => {
                 return asked(ask_question(write, caller, space, input).await);
             }
@@ -996,17 +1052,13 @@ impl Action {
             (Self::HandOff(input), space) => decided_exit(
                 hand_off_request(write, caller, request_target(space, request), input).await,
             )?,
+            (Self::Reassign(input), Some(space)) => {
+                decided_exit(reassign_request(write, caller, space, request, input).await)?
+            }
             (Self::Offer(input), Some(space)) => {
                 return asked(offer_task(write, caller, space, input).await);
             }
-            (
-                Self::Ask(_)
-                | Self::AskApproval(_)
-                | Self::AskGoalSponsor(..)
-                | Self::AskSponsor(..)
-                | Self::Offer(_),
-                None,
-            ) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
+            (_, None) => return Err(ApproveExit::Problem(ApiProblem::not_found())),
         };
         Ok(decided_action(decided))
     }

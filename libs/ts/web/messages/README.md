@@ -26,6 +26,7 @@ Where two rows match one path, the `owners` order in
 | `audit` | `views/people/audit-log/` and by name `audit*` |
 | `catchUp` | `views/catch-up/` and by name `inbox*`, `feed*` |
 | `charts` | `@lorebay/ui`: `patterns/{timeline-chart,line-chart,age-histogram,bar-series}/` |
+| `comments` | `views/spaces/comments/` and by name `comments*`, `use-record-comments*` |
 | `compositions` | `@lorebay/ui`, sent to no page, so a host that draws one adds `ui.compositions`: `product/compositions/`, `primitives/{qr-code,otp-input/backup-code-input,toggle-chips}*`, `patterns/{copy-field,danger-zone,dot-strip}/`, `product/files/{storage-bar,link-card/link-card}*`, `product/requests/{anchor-chip,answer-card,face-tab,request-row,suggest-composer,waiting-on-banner}/`, `product/shared/{actor-mark,agent-quote,halo,not-me-action,prompt-copy,provenance-line/relayed-decision,read-only-hold,sample-rows,step-up-gate,tombstone}*` |
 | `connectAi` | `views/agents/{connect-ai/,join-prompt/,joining/connector-view.*}` and by name `join-tools*`, `connect-ai*`, `use-join-control*` |
 | `dataExport` | `views/export/`, and by name `exports*`, `use-export*`, `export-{client,page,read}*`, `settings-export*`, `namespace-export*` |

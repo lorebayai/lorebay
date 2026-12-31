@@ -10,6 +10,7 @@ import {
 } from "@ui-sdk/react/number-input";
 import { mergeProps } from "@ui-sdk/react/primitive";
 import type { ComponentProps } from "react";
+import { useFormats } from "../../format";
 import { cx } from "../../styles/cx";
 import { focusOriginProps } from "../input/focus-origin";
 import styles from "./number-input.module.css";
@@ -21,7 +22,14 @@ export type NumberInputProps = Omit<
 > & { className?: string };
 
 export function NumberInput({ className, ...props }: NumberInputProps) {
-  return <UiNumberInput {...props} className={cx(styles.root, className)} />;
+  const { locale } = useFormats();
+  return (
+    <UiNumberInput
+      locale={locale}
+      {...props}
+      className={cx(styles.root, className)}
+    />
+  );
 }
 
 export type NumberInputGroupProps = Omit<

@@ -2,17 +2,47 @@ import {
   addDays,
   dateParts,
   isoDate,
-  monthNames,
   startOfMonth,
   weekday,
   type ISODate,
 } from "@ui-sdk/core/date";
 
 import type { Translate } from "../../../messages";
-import { formats } from "../../format";
+import { foldLetters, formats, type Formats } from "../../format";
 
-const months = monthNames("en-US");
-const weekdayPrefixes = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const englishWeekdays = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+];
+const englishMonths = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+const cjkWeekdays: Readonly<Record<string, number>> = {
+  日: 0,
+  天: 0,
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+};
 
 export function shortDate(locale: string, date: ISODate, today: ISODate) {
   return formats(locale).date(date, today);
@@ -90,85 +120,215 @@ type ParsedDate =
       status: "empty" | "invalid" | "past" | "future";
     };
 
-const monthNumber = (name: string) =>
-  name.length < 3
-    ? 0
-    : months.findIndex((month) => month.toLowerCase().startsWith(name)) + 1;
+const stripDot = (value: string) => foldLetters(value).replace(/\.+$/u, "");
 
-function absoluteParts(text: string) {
-  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
+function matchMonthIn(
+  clean: string,
+  names: { long: readonly string[]; short: readonly string[] },
+) {
+  const long = names.long.map(stripDot);
+  const short = names.short.map(stripDot);
+  const exact = long.findIndex((name) => name === clean);
+  if (exact >= 0) return exact + 1;
+  const exactShort = short.findIndex((name) => name === clean);
+  if (exactShort >= 0) return exactShort + 1;
+  if (clean.length < 3) return 0;
+  const prefix = long.findIndex((name) => name.startsWith(clean));
+  if (prefix >= 0) return prefix + 1;
+  return short.findIndex((name) => name.startsWith(clean)) + 1;
+}
+
+function monthNumber(token: string, meta: Formats) {
+  const clean = token.replace(/\.+$/u, "");
+  if (!clean) return 0;
+  const localized = matchMonthIn(clean, meta.monthNames);
+  if (localized > 0) return localized;
+  if (meta.locale.startsWith("en") || clean.length < 3) return 0;
+  return englishMonths.findIndex((month) => month.startsWith(clean)) + 1;
+}
+
+function matchWeekdayIn(
+  clean: string,
+  names: { long: readonly string[]; short: readonly string[] },
+) {
+  const long = names.long.map(stripDot);
+  const short = names.short.map(stripDot);
+  const exact = long.findIndex((name) => name === clean);
+  if (exact >= 0) return exact;
+  const exactShort = short.findIndex((name) => name === clean);
+  if (exactShort >= 0) return exactShort;
+  if (clean.length < 3) return -1;
+  const prefix = long.findIndex((name) => name.startsWith(clean));
+  if (prefix >= 0) return prefix;
+  return short.findIndex((name) => name.startsWith(clean));
+}
+
+function weekdayNumber(token: string, meta: Formats) {
+  const clean = token.replace(/\.+$/u, "");
+  if (!clean) return -1;
+  const localized = matchWeekdayIn(clean, meta.weekdayNames);
+  if (localized >= 0) return localized;
+  if (meta.locale.startsWith("en") || clean.length < 3) return -1;
+  return englishWeekdays.findIndex((day) => day.startsWith(clean));
+}
+
+function absoluteParts(text: string, meta: Formats) {
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/u.exec(text);
   if (iso)
     return { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) };
 
-  const numeric = /^(\d{1,2})[/.](\d{1,2})(?:[/.](\d{4}))?$/.exec(text);
-  if (numeric) {
-    return {
-      year: numeric[3],
-      month: Number(numeric[1]),
-      day: Number(numeric[2]),
-    };
-  }
-
-  const monthFirst =
-    /^(?:(?:sun|mon|tue|wed|thu|fri|sat)[a-z]* )?([a-z]+) (\d{1,2})(?: (\d{4}))?$/.exec(
+  const cjkFull =
+    /^(\d{4})年(\d{1,2})月(\d{1,2})日?(?:\s*(?:周|星期)[一二三四五六日天])?$/u.exec(
       text,
     );
-  if (monthFirst?.[1]) {
+  if (cjkFull) {
     return {
-      year: monthFirst[3],
-      month: monthNumber(monthFirst[1]),
-      day: Number(monthFirst[2]),
+      year: Number(cjkFull[1]),
+      month: Number(cjkFull[2]),
+      day: Number(cjkFull[3]),
     };
   }
 
-  const dayFirst = /^(\d{1,2}) ([a-z]+)(?: (\d{4}))?$/.exec(text);
-  if (dayFirst?.[2]) {
+  const cjkShort =
+    /^(\d{1,2})月(\d{1,2})日?(?:\s*(?:周|星期)[一二三四五六日天])?$/u.exec(
+      text,
+    );
+  if (cjkShort) {
     return {
-      year: dayFirst[3],
-      month: monthNumber(dayFirst[2]),
-      day: Number(dayFirst[1]),
+      year: undefined,
+      month: Number(cjkShort[1]),
+      day: Number(cjkShort[2]),
     };
+  }
+
+  const yearFirst = /^(\d{4})[/.](\d{1,2})[/.](\d{1,2})$/u.exec(text);
+  if (yearFirst) {
+    return {
+      year: Number(yearFirst[1]),
+      month: Number(yearFirst[2]),
+      day: Number(yearFirst[3]),
+    };
+  }
+
+  const threePart = /^(\d{1,2})[/.](\d{1,2})[/.](\d{4})$/u.exec(text);
+  if (threePart) {
+    const dmy = meta.dateOrder === "dmy";
+    return {
+      year: threePart[3],
+      month: Number(dmy ? threePart[2] : threePart[1]),
+      day: Number(dmy ? threePart[1] : threePart[2]),
+    };
+  }
+
+  const twoPart = /^(\d{1,2})[/.](\d{1,2})$/u.exec(text);
+  if (twoPart) {
+    const dmy = meta.dateOrder === "dmy";
+    return {
+      year: undefined,
+      month: Number(dmy ? twoPart[2] : twoPart[1]),
+      day: Number(dmy ? twoPart[1] : twoPart[2]),
+    };
+  }
+
+  const space = text.indexOf(" ");
+  const withoutWeekday =
+    space > 0 && weekdayNumber(text.slice(0, space), meta) >= 0
+      ? text.slice(space + 1)
+      : text;
+
+  const monthFirst = /^([\p{L}\p{M}\p{N}.]+) (\d{1,2})\.?(?: (\d{4}))?$/u.exec(
+    withoutWeekday,
+  );
+  if (monthFirst?.[1]) {
+    const month = monthNumber(monthFirst[1], meta);
+    if (month > 0) {
+      return {
+        year: monthFirst[3],
+        month,
+        day: Number(monthFirst[2]),
+      };
+    }
+  }
+
+  const dayFirst = /^(\d{1,2})\.? ([\p{L}\p{M}\p{N}.]+)(?: (\d{4}))?$/u.exec(
+    withoutWeekday,
+  );
+  if (dayFirst?.[2]) {
+    const month = monthNumber(dayFirst[2], meta);
+    if (month > 0) {
+      return {
+        year: dayFirst[3],
+        month,
+        day: Number(dayFirst[1]),
+      };
+    }
   }
 }
 
-function relativeDate(text: string, today: ISODate) {
-  if (text.length >= 3 && "today".startsWith(text)) return today;
-  if ((text.length >= 3 && "tomorrow".startsWith(text)) || text === "tmr")
+function relativeDate(text: string, today: ISODate, meta: Formats) {
+  const todayWord = foldLetters(meta.relativeDays.today);
+  const tomorrowWord = foldLetters(meta.relativeDays.tomorrow);
+  if (
+    text === todayWord ||
+    text === "今天" ||
+    (text.length >= 3 && "today".startsWith(text))
+  ) {
+    return today;
+  }
+  if (
+    text === tomorrowWord ||
+    text === "明天" ||
+    (text.length >= 3 && "tomorrow".startsWith(text)) ||
+    text === "tmr"
+  ) {
     return addDays(today, 1);
+  }
 
-  const weekdayMatch = /^(?:next )?(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/.exec(
-    text,
-  );
-  if (weekdayMatch?.[1])
-    return nextWeekday(today, weekdayPrefixes.indexOf(weekdayMatch[1]));
+  const cjkWeekday = /^(?:下)?(?:周|星期)([一二三四五六日天])$/u.exec(text);
+  if (cjkWeekday?.[1]) {
+    const target = cjkWeekdays[cjkWeekday[1]];
+    if (target !== undefined) return nextWeekday(today, target);
+  }
 
-  const relative = /^in (\d{1,3}) (days?|weeks?)$/.exec(text);
-  if (relative?.[2])
+  const cjkRelative = /^(\d{1,3})\s*(天|周)后$/u.exec(text);
+  if (cjkRelative?.[2]) {
+    return addDays(
+      today,
+      Number(cjkRelative[1]) * (cjkRelative[2] === "周" ? 7 : 1),
+    );
+  }
+
+  const withoutNext = text.startsWith("next ") ? text.slice(5) : text;
+  const target = weekdayNumber(withoutNext, meta);
+  if (target >= 0) return nextWeekday(today, target);
+
+  const relative = /^in (\d{1,3}) (days?|weeks?)$/u.exec(text);
+  if (relative?.[2]) {
     return addDays(
       today,
       Number(relative[1]) * (relative[2].startsWith("w") ? 7 : 1),
     );
+  }
 }
 
 export function parseDateText(
   input: string,
   today: ISODate,
   mode: "deadline" | "range" | "review",
+  locale: string,
 ): ParsedDate {
-  const text = input
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/[,\s]+/g, " ")
+  const text = foldLetters(input)
+    .replace(/[,\s]+/gu, " ")
     .trim();
   if (!text) return { status: "empty" };
 
+  const meta = formats(locale);
   if (mode === "deadline" || mode === "review") {
-    const relative = relativeDate(text, today);
+    const relative = relativeDate(text, today, meta);
     if (relative) return { status: "valid", date: relative };
   }
 
-  const parts = absoluteParts(text);
+  const parts = absoluteParts(text, meta);
   const todayParts = dateParts(today);
   if (!parts || !todayParts) return { status: "invalid" };
 

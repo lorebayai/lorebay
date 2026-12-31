@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Coins, Eye, HardDrive } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { expect, within } from "storybook/test";
 import { Figure, type FigureProps, type FigureTableData } from "./figure";
 import { FigureMark, FigureMarks } from "./figure-marks";
 import styles from "./figure-stories.module.css";
@@ -140,7 +141,7 @@ const meta = {
       return (
         <div className={styles.stage} data-frame={frame}>
           <FigureTray
-            title={args.title ?? "Agent spend"}
+            title={args.title ?? args.name}
             icon={icon}
             cardClassName={styles.card}
           >
@@ -212,4 +213,18 @@ export const TakeawayAsFootnote: Story = {
 };
 export const Phone: Story = {
   globals: { viewport: { value: "phone" } },
+};
+
+export const CommaInName: Story = {
+  args: {
+    name: "季度收入, 2026",
+    title: undefined,
+    state: { kind: "failed", onRetry: () => {} },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await expect(
+      canvas.getByText(/Couldn't load 季度收入, 2026\./u),
+    ).toBeVisible();
+  },
 };

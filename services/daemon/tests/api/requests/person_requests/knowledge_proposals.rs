@@ -36,7 +36,7 @@ fn assert_create_proposal_fields(group: &Value, review: &Value, agent_id: &str) 
     assert_eq!(group["kind"], "batch");
     assert_eq!(group["section"], "waiting_on_you");
     assert_eq!(group["title"], "1 Knowledge change from Harbor");
-    assert_eq!(group["viewed_count"], "1 of 1 viewed");
+    assert_eq!(group["viewed_count"], "0 of 1 viewed");
     assert_eq!(group["request"]["key"], request_key(1));
     assert!(group["request"]["short_link"].is_string());
     assert_eq!(review["title"], "Deploy");
@@ -55,7 +55,7 @@ fn assert_create_proposal_fields(group: &Value, review: &Value, agent_id: &str) 
     assert_eq!(review["state"], "open");
     assert_eq!(review["out_of_date"], false);
     assert_eq!(review["rule_change"], false);
-    assert_eq!(review["viewed"], true);
+    assert_eq!(review["viewed"], false);
     assert!(review.get("similar").is_none());
     assert_eq!(review["placement"], "Joins Guides (1), before Zebra");
     assert_eq!(review["effects"], json!([]));

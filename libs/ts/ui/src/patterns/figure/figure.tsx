@@ -235,7 +235,7 @@ function LoadingFigure({
 
 export function Figure({
   name,
-  title = name.split(",")[0] ?? name,
+  title = name,
   takeaway,
   continuation,
   takeawayPosition = "above",
