@@ -10,13 +10,6 @@
   margin-block-end: var(--space-md);
 }
 
-.spaceBanner {
-  display: grid;
-  gap: var(--space-xs);
-  padding-block: var(--space-xs);
-}
-
-.spaceBanner[data-linked],
 .copyFallback[data-linked] {
   padding-inline: var(--space-lg);
 }
@@ -88,7 +81,6 @@
   gap: var(--space-xs);
 }
 @media (max-width: 640px) {
-  .spaceBanner[data-linked],
   .copyFallback[data-linked],
   .gridArea {
     padding-inline: var(--space-xs);
