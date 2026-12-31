@@ -1177,7 +1177,13 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     </Dock>
   );
   return (
-    <div className={css.page} ref={next} tabIndex={-1} data-overview-root="">
+    <div
+      className={css.page}
+      ref={next}
+      tabIndex={-1}
+      data-overview-root=""
+      data-solo={(solo && !record) || undefined}
+    >
       <SidePanel
         open={!!record}
         list={canvas}
