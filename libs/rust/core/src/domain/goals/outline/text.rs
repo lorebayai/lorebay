@@ -193,26 +193,7 @@ async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
     if let Some(chapter) = chapters.values().next_back() {
         header.goal.checks.clone_from(&chapter.checks);
     }
-    let suggestions = if c.state.settings().released.contains(SUGGESTIONS_SURFACE) {
-        let rows = MemberSuggestionRepository::builder()
-            .connection(tx)
-            .build()
-            .for_goal(read.goal.tenant_id, read.goal.space_id, read.goal.id)
-            .await?;
-        outline_suggestions(
-            (c.state, tx),
-            c.caller,
-            SuggestionOwnerRef::Goal(read.goal),
-            rows,
-        )
-        .await
-        .map_err(from_task)?
-        .into_iter()
-        .filter(|suggestion| suggestion.waiting)
-        .collect()
-    } else {
-        Vec::new()
-    };
+    let suggestions = load_waiting_suggestions(read).await?;
     Ok(Loaded {
         header,
         chapters,
@@ -224,6 +205,35 @@ async fn load(read: &Read<'_>) -> Result<Loaded, GoalError> {
         suggestions,
         dead_ends: bearings::dead_ends(tx, read.goal.id).await?,
     })
+}
+
+async fn load_waiting_suggestions(read: &Read<'_>) -> Result<Vec<OutlineSuggestion>, GoalError> {
+    let c = &read.cursor;
+    if !c.state.settings().released.contains(SUGGESTIONS_SURFACE) {
+        return Ok(Vec::new());
+    }
+    let tx = c.handle.transaction();
+    let rows: Vec<_> = MemberSuggestionRepository::builder()
+        .connection(tx)
+        .build()
+        .for_goal(read.goal.tenant_id, read.goal.space_id, read.goal.id)
+        .await?
+        .into_iter()
+        .filter(|row| {
+            row.withdrawn_at.is_none() && row.addressed_at.is_none() && row.declined_at.is_none()
+        })
+        .collect();
+    Ok(outline_suggestions(
+        (c.state, tx),
+        c.caller,
+        SuggestionOwnerRef::Goal(read.goal),
+        rows,
+    )
+    .await
+    .map_err(from_task)?
+    .into_iter()
+    .filter(|suggestion| suggestion.waiting)
+    .collect())
 }
 
 fn serve(read: &Read<'_>, loaded: &Loaded, query: &Query) -> Result<GoalOutlineText, GoalError> {
