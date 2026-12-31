@@ -224,7 +224,7 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     if (hasPages && hasFocused) {
       await test.step("a lead approves from Review and declines from the request address", async () => {
         await knowledge.openReview(org.slug, space.slug);
-        await knowledge.openReviewRow("1 change to \u2068Checklist.md\u2069");
+        await knowledge.openReviewRow("Checklist.md");
         await revealAndClick(session.page, "Approve");
         await expect(session.page.getByText(/Approved by/i)).toBeVisible();
         await expect

@@ -108,6 +108,8 @@ export interface KnowledgeViewProps extends SceneNavigation {
   search?: KnowledgeSearch;
   phone: boolean;
   canReview: boolean;
+  /** The review sheet, shown in place of the folder under the same header. */
+  review?: React.ReactNode;
   canEdit: boolean;
   canFix: boolean;
   canSeeProposed?: boolean;
@@ -894,7 +896,7 @@ function KnowledgeLibrary(
       folder={path.length > 0}
       onCover={phone && folderCover}
       canEdit={canCreateFromMenu}
-      canReview={canReview && canWrite}
+      canReview={canReview && canWrite && !props.review}
       onAction={runAction}
       onNewFolder={
         canCreateFromMenu && (phone || !folderCover) ? newFolder : undefined
@@ -932,7 +934,8 @@ function KnowledgeLibrary(
     />
   );
   const header =
-    coverShown && !phoneSearchOpen ? (
+    (coverShown || (props.review && (phone || props.empty))) &&
+    !phoneSearchOpen ? (
       <VisuallyHidden render={<h1 />}>
         {t("web.library.header.title")}
       </VisuallyHidden>
@@ -1006,6 +1009,7 @@ function KnowledgeLibrary(
         !(phone && props.entryEditor) && <FrameOfflineNotice />
       )}
       {pendingReview &&
+        !props.review &&
         !searching &&
         !props.entryEditor &&
         !entry &&
@@ -1020,6 +1024,7 @@ function KnowledgeLibrary(
           />
         )}
       {own &&
+        !props.review &&
         canWrite &&
         !listBlocked &&
         !searching &&
@@ -1079,6 +1084,8 @@ function KnowledgeLibrary(
           }}
           onOpen={openHit}
         />
+      ) : props.review && !props.entryEditor ? (
+        props.review
       ) : props.empty ? (
         <PageListState
           title={t("web.library.view.emptyTitle")}

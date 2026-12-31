@@ -758,12 +758,9 @@ function Attached({
     <ul className={css.lines} role="list">
       {files.map((file) =>
         added.has(file.id) ? (
-          <FileChange
-            key={file.id}
-            {...context}
-            change="attaches"
-            file={file}
-          />
+          <li key={file.id} dir="auto">
+            <FileChange {...context} change="attaches" file={file} />
+          </li>
         ) : (
           <li key={file.id} dir="auto">
             <span className={css.key}>{file.key}</span>{" "}
@@ -772,7 +769,9 @@ function Attached({
         ),
       )}
       {removed.map((file) => (
-        <FileChange key={file.id} {...context} change="removes" file={file} />
+        <li key={file.id} dir="auto">
+          <FileChange {...context} change="removes" file={file} />
+        </li>
       ))}
       {rows.map((row) => (
         <li key={row} dir="auto">

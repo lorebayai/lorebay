@@ -9,7 +9,6 @@ import {
   followRouteLink,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
-import css from "../../requests/waiting-on-you/review-evidence.module.css";
 
 export type ReviewNavigation = {
   navigation: RouteNavigation;
@@ -64,35 +63,13 @@ export function FileChange({
 }: ReviewNavigation & { change: "attaches" | "removes"; file: ChangedFile }) {
   const t = useTranslations();
   return (
-    <li dir="auto">
+    <span>
       {t.rich(
         change === "attaches"
           ? "web.knowledge.attachesFile"
           : "web.knowledge.removesFile",
         { file: () => <FileLink {...props} /> },
       )}
-    </li>
-  );
-}
-
-/** The files a waiting change attaches and removes, each with its link. */
-export function ChangedFiles({
-  attached = [],
-  removed = [],
-  ...context
-}: ReviewNavigation & {
-  attached?: readonly ChangedFile[];
-  removed?: readonly ChangedFile[];
-}) {
-  if (!attached.length && !removed.length) return null;
-  return (
-    <ul className={css.lines} role="list">
-      {attached.map((file) => (
-        <FileChange key={file.id} {...context} change="attaches" file={file} />
-      ))}
-      {removed.map((file) => (
-        <FileChange key={file.id} {...context} change="removes" file={file} />
-      ))}
-    </ul>
+    </span>
   );
 }

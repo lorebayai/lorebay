@@ -64,6 +64,8 @@ export interface ReviewChange {
   effects: readonly string[];
   attached?: readonly ChangedFile[];
   removed?: readonly ChangedFile[];
+  /** Other entries whose links stop working once this is approved. */
+  breaks?: readonly { entry: string; links: number }[];
   similar?: readonly string[];
   stale?: boolean;
   staleReason?: "removed";
@@ -343,6 +345,9 @@ export function changeRevision(change: ReviewChange) {
       change.placement,
       ...(change.destinationPath ?? []),
       ...change.effects,
+      ...(change.breaks ?? []).map(
+        ({ entry, links }) => `${String(links)} ${entry}`,
+      ),
     ]
       .map((text) => `${String(text.length)}:${text}`)
       .join("")
