@@ -1,6 +1,6 @@
 "use client";
 
-import { useDecisionOutcomes } from "./request-held";
+import { entryTakeBackDecisionId, useDecisionOutcomes } from "./request-held";
 
 import { useProposalNotMe } from "./proposal-not-me";
 import type { WritesClosed } from "../../api/space-settings";
@@ -556,6 +556,10 @@ function KnowledgeWorkspace({
     resolved.mode === "entry" || resolved.mode === "history"
       ? resolved.entry
       : undefined;
+  const entryTakeBackLocked = Boolean(
+    currentEntry &&
+    decisionOutcomes.locked(entryTakeBackDecisionId(currentEntry.id)),
+  );
   const entryHref = useMemo(
     () =>
       currentEntry
@@ -1601,7 +1605,10 @@ function KnowledgeWorkspace({
     target: NotMeTarget,
     entryPath: string,
   ) {
-    if (takeBackRef.current || decisionOutcomes.locked(entryId))
+    if (
+      takeBackRef.current ||
+      decisionOutcomes.locked(entryTakeBackDecisionId(entryId))
+    )
       return undefined;
     takeBackRef.current = true;
     try {
@@ -1661,6 +1668,8 @@ function KnowledgeWorkspace({
     )
       return;
     const current = takeBackDialog;
+    const decisionId = entryTakeBackDecisionId(current.entryId);
+    if (decisionOutcomes.locked(decisionId)) return;
     takeBackRef.current = true;
     setTakeBackDialog((state) =>
       state === current
@@ -1669,7 +1678,7 @@ function KnowledgeWorkspace({
     );
     try {
       const key = newIdempotencyKey();
-      const result = await decisionOutcomes.run(current.entryId, key, () =>
+      const result = await decisionOutcomes.run(decisionId, key, () =>
         notMeKnowledgeAction({
           namespace: current.namespace,
           space: current.space,
@@ -1682,9 +1691,9 @@ function KnowledgeWorkspace({
         }),
       );
       if (!result) {
-        if (decisionOutcomes.status(current.entryId) === "accepted") {
+        if (decisionOutcomes.status(decisionId) === "accepted") {
           setTakeBackDialog(undefined);
-          const message = decisionOutcomes.message(current.entryId);
+          const message = decisionOutcomes.message(decisionId);
           if (message) setReceipt({ tone: "success", title: message });
         } else {
           setTakeBackDialog((state) =>
@@ -3105,17 +3114,18 @@ function KnowledgeWorkspace({
     !reviewMode && focusedRequestKey
       ? mergedProposals.find((p) => p.id === focusedRequestKey)
       : undefined;
+  const takeBackDialogId = takeBackDialog
+    ? entryTakeBackDecisionId(takeBackDialog.entryId)
+    : "";
   const notMeDialog = takeBackDialog && (
     <TakeBackDialog
       effects={takeBackDialog.effects}
       phone={phone}
       pending={
-        takeBackDialog.pending ||
-        decisionOutcomes.locked(takeBackDialog.entryId)
+        takeBackDialog.pending || decisionOutcomes.locked(takeBackDialogId)
       }
       outcome={
-        decisionOutcomes.outcome(takeBackDialog.entryId) ??
-        takeBackDialog.outcome
+        decisionOutcomes.outcome(takeBackDialogId) ?? takeBackDialog.outcome
       }
       onConfirm={() => {
         void confirmNotMe();
@@ -3441,6 +3451,7 @@ function KnowledgeWorkspace({
             onReviewDate={(entry) => {
               openReviewDateDialog(entry);
             }}
+            notMeDisabled={entryTakeBackLocked}
             onNotMeMark={(entry, mark) => {
               const entryPath = [
                 ...(entry.canonicalPath ?? []),
@@ -3669,6 +3680,7 @@ function KnowledgeWorkspace({
                     canErase={hasEraseAuthority}
                     eraseDisabled={false}
                     canVoid={(version) => Boolean(version.mayTakeBack)}
+                    notMeDisabled={entryTakeBackLocked}
                     disabled={!canWrite || inlineConfirmation}
                     entryLinks={entryLinks}
                     onSelect={(version) => {

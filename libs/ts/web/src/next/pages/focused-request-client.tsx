@@ -365,7 +365,9 @@ export function FocusedRequestClient({
       const result = await heldNotes.run(currentModel.id, idempotencyKey, send);
       if (!result) {
         if (heldNotes.status(currentModel.id) === "accepted") {
-          setAcceptedSend(currentModel.id);
+          if (intent.kind === "text") setAcceptedSend(currentModel.id);
+          else if (intent.kind === "undo" || intent.kind === "option")
+            setAcceptedSend(undefined);
           if (intent.kind === "undo") {
             setHold(undefined);
             setOptimisticOutcome(undefined);

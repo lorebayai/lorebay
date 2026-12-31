@@ -83,8 +83,6 @@ export function useProposalNotMe({
                 : await decisions.run(request, idempotencyKey, send);
             if (!result) {
               refresh();
-              if (decisions.status(request) !== "accepted")
-                return decisions.message(request);
               return;
             }
             if (!result.ok) {

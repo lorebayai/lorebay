@@ -123,7 +123,7 @@ export function GoalClient({
     canWrite && goal.no_agent && goal.state === "active" && !goal.pursuer;
   let waiting:
     (WaitingAction & { spaceId: string; goalId: string }) | undefined;
-  if (canAct && confirmable && currentHasWait && !decisionLocked) {
+  if (canAct && confirmable && currentHasWait) {
     const canConfirmAction = claimedCount === 0 || Boolean(stepUpToken);
     const doneReport = goal.latest_update?.done
       ? goal.latest_update
@@ -151,6 +151,7 @@ export function GoalClient({
         claimText: claimedCount > 0 ? projectGoalClaimText(goal) : undefined,
         hideFigure: true,
         phone,
+        disabled: decisionLocked,
         onReview: () => {
           void openConfirm();
         },
@@ -164,6 +165,7 @@ export function GoalClient({
         <Button
           data-opens-decision=""
           size={phone ? "touch" : "lg"}
+          disabled={decisionLocked}
           onClick={() => {
             openDialog({ kind: "not-yet" });
           }}

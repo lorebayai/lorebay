@@ -137,6 +137,7 @@ export interface KnowledgeViewProps extends SceneNavigation {
   onMarkUpToDate?: (entry: Entry) => void;
   onReviewDate?: (entry: Entry) => void;
   onNotMeMark?: (entry: Entry, mark: string) => void;
+  notMeDisabled?: boolean;
   pin?: RecordPinControls;
   readOnlyNotice?: React.ReactNode;
   spaceBanner?: React.ReactNode;
@@ -694,6 +695,7 @@ function KnowledgeLibrary(
           onMarkUpToDate: props.onMarkUpToDate,
           onReviewDate: props.onReviewDate,
           onNotMeMark: props.onNotMeMark,
+          notMeDisabled: props.notMeDisabled,
           markPending: props.markPending,
           provenanceOpen: props.provenanceOpen,
         }}

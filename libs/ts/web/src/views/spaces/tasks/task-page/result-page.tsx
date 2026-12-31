@@ -521,11 +521,21 @@ function ResultDecisionBar({
     view.verdictConflict?.kind === "version_changed"
       ? view.verdictConflict.message
       : view.decisionError;
+  const verdictOutcome =
+    view.verdictStatus?.kind === "accepted" &&
+    (view.currentVerdict === "accepted" || view.scene.status === "accepted")
+      ? undefined
+      : view.verdictStatus;
 
   return (
     <div className={css.pinnedFooter} data-result-decision-bar="">
-      {conflict && !view.reviewOpen && !view.verdictDialog && (
-        <OutcomeLine outcome={{ kind: "refused", message: conflict }} />
+      {!view.reviewOpen && !view.verdictDialog && (
+        <OutcomeLine
+          outcome={
+            verdictOutcome ??
+            (conflict ? { kind: "refused", message: conflict } : undefined)
+          }
+        />
       )}
       {showActions && !view.canAccept && view.acceptanceAuthority && (
         <p className={css.authorityNote}>{view.acceptanceAuthority}</p>
@@ -557,7 +567,7 @@ function ResultDecisionBar({
               size={view.phone ? "touch" : "lg"}
               data-main-action=""
               focusableWhenDisabled
-              loading={view.pendingVerdict}
+              loading={view.pendingVerdict && !view.verdictStatus}
               disabled={view.pendingVerdict || (!showReadRest && !canAcceptNow)}
               leadingIcon={showReadRest ? ChevronsDown : undefined}
               onKeyDown={(event) => {

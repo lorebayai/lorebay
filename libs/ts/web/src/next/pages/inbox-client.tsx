@@ -133,7 +133,7 @@ import {
   withSettledProposals,
   type SettledProposals,
 } from "./inbox-projection";
-import { useDecisionOutcomes } from "./request-held";
+import { entryTakeBackDecisionId, useDecisionOutcomes } from "./request-held";
 import { handOffHistoryEntry, movedReasonForRequest } from "./request-move";
 import { networkResult } from "./network-result";
 import {
@@ -541,7 +541,7 @@ function decisionTargets(intent: InboxIntent, row: string) {
     if (target.operation === "not_me_request") return [row, target.request.id];
     if (target.operation === "not_me_task")
       return [row, `not-me:${target.task.task_id}`];
-    return [row, `not-me:${target.entry.id}`];
+    return [row, entryTakeBackDecisionId(target.entry.id)];
   }
   if (intent.kind === "decision" || intent.kind === "goal-confirm")
     return [row, intent.request.id];

@@ -34,6 +34,10 @@ const unlocked: ReadonlySet<string> = new Set();
 let decisions = empty;
 const listeners = new Set<() => void>();
 
+export function entryTakeBackDecisionId(entryId: string) {
+  return `not-me:${entryId}`;
+}
+
 function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => {
