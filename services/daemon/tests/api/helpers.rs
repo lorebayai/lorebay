@@ -112,7 +112,14 @@ async fn confirmed_empty_write(
     method: reqwest::Method,
     path: &str,
 ) -> Value {
-    let preview = request(server, tokens, method.clone(), path, json!({"confirm":false})).await;
+    let preview = request(
+        server,
+        tokens,
+        method.clone(),
+        path,
+        json!({"confirm":false}),
+    )
+    .await;
     assert_eq!(preview.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
     let confirmation = preview.json::<Value>().await.unwrap()["confirmation"]
         .as_str()

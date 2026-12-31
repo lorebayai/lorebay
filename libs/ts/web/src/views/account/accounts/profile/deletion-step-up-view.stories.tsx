@@ -1,6 +1,7 @@
 import { useTranslations } from "#translator";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
+import { expect } from "storybook/test";
 import {
   deletionRefusalSample,
   deletionSample,
@@ -13,7 +14,9 @@ import { DeletionStepUpView } from "./deletion-step-up-view";
 
 function DeletionStory({
   state = "preview",
+  size,
 }: {
+  size?: "small" | "large";
   state?: "preview" | "mismatch" | "refusal" | "interrupted";
 }) {
   const t = useTranslations();
@@ -26,7 +29,7 @@ function DeletionStory({
   );
   return (
     <DeletionStepUpView
-      deletion={deletionSample(profileAccount, false)}
+      deletion={deletionSample(profileAccount, false, size)}
       webBase={sampleBases.web}
       exportHref={profileExportHref()}
       error={error}
@@ -58,6 +61,35 @@ export const DeleteFromCli: Story = {
 export const DeleteFromCliPhone: Story = {
   ...DeleteFromCli,
   name: "Delete your account from the CLI on a phone",
+  globals: phone,
+};
+export const DeleteFromCliSmall: Story = {
+  name: "CLI deletion with one agent",
+  args: { size: "small" },
+};
+export const DeleteFromCliSmallPhone: Story = {
+  ...DeleteFromCliSmall,
+  name: "CLI deletion with one agent on a phone",
+  globals: phone,
+};
+export const DeleteFromCliLarge: Story = {
+  name: "CLI deletion with many effects",
+  args: { size: "large" },
+  play: async ({ canvas, canvasElement }) => {
+    const viewport = canvasElement.ownerDocument.documentElement.clientHeight;
+    for (const action of [
+      canvas.getByRole("link", { name: "Cancel" }),
+      canvas.getByRole("button", { name: "Enter your email" }),
+    ]) {
+      await expect(action.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+        viewport,
+      );
+    }
+  },
+};
+export const DeleteFromCliLargePhone: Story = {
+  ...DeleteFromCliLarge,
+  name: "CLI deletion with many effects on a phone",
   globals: phone,
 };
 export const DeleteFromCliMismatch: Story = {

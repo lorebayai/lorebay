@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
@@ -8,7 +8,7 @@ use super::MemberRemovalPreview;
 use crate::PersonRequestError;
 use crate::domain::stored::require_stored_id;
 
-/// Destructive effect counts captured per sponsored agent, keyed by agent ID.
+/// Destructive effect counts and named work captured per sponsored agent, keyed by agent ID.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
@@ -17,15 +17,29 @@ pub(crate) struct AgentCounts {
     pub(crate) tasks_canceled: u64,
     pub(crate) planned_tasks_returned: u64,
     pub(crate) requests_withdrawn: u64,
+    #[builder(default = BTreeSet::new())]
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) canceled_tasks: BTreeSet<Uuid>,
+    #[builder(default = BTreeSet::new())]
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) returned_tasks: BTreeSet<Uuid>,
+    #[builder(default = BTreeSet::new())]
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) withdrawn_requests: BTreeSet<Uuid>,
 }
 
 impl AgentCounts {
-    /// Returns true when every current count stays at or below the shown count.
+    /// Returns true when every current count stays at or below the shown count and named work is a subset.
     pub(crate) fn covers(&self, current: &Self) -> bool {
         current.goals_released <= self.goals_released
             && current.tasks_canceled <= self.tasks_canceled
             && current.planned_tasks_returned <= self.planned_tasks_returned
             && current.requests_withdrawn <= self.requests_withdrawn
+            && current.canceled_tasks.is_subset(&self.canceled_tasks)
+            && current.returned_tasks.is_subset(&self.returned_tasks)
+            && current
+                .withdrawn_requests
+                .is_subset(&self.withdrawn_requests)
     }
 }
 
@@ -66,6 +80,21 @@ impl MemberFacts {
         }
         let mut agents = BTreeMap::new();
         for agent in &preview.agents {
+            let canceled_tasks = agent
+                .canceled_tasks
+                .iter()
+                .map(|item| require_stored_id(&item.id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let returned_tasks = agent
+                .returned_tasks
+                .iter()
+                .map(|item| require_stored_id(&item.id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
+            let withdrawn_requests = agent
+                .withdrawn_requests
+                .iter()
+                .map(|item| require_stored_id(&item.id))
+                .collect::<Result<BTreeSet<_>, _>>()?;
             agents.insert(
                 require_stored_id(&agent.agent_id)?,
                 AgentCounts {
@@ -73,6 +102,9 @@ impl MemberFacts {
                     tasks_canceled: agent.tasks_canceled,
                     planned_tasks_returned: agent.planned_tasks_returned,
                     requests_withdrawn: agent.requests_withdrawn,
+                    canceled_tasks,
+                    returned_tasks,
+                    withdrawn_requests,
                 },
             );
         }

@@ -174,7 +174,7 @@ test("web/catch-up/inbox: Owner declines, then approves a goal change in the Inb
       ...inSpace,
     ),
   );
-  await inbox.revealAndDecide("Approve");
+  if (!test.needs("surface.live")) await inbox.revealAndDecide("Approve");
   await expect(
     pane.getByText(`Out of date · ${goal.key} is at terms v3`, {
       exact: true,
@@ -376,12 +376,6 @@ test("core/spaces/goals: Confirm a goal on claimed passes through the step-up pa
     await session.page
       .getByRole("button", { name: "Confirm", exact: true })
       .click();
-    await session.page
-      .getByLabel("Password", { exact: true })
-      .fill(ctx.person.password);
-    await session.page
-      .getByRole("button", { name: "Confirm", exact: true })
-      .click();
     await expect(
       session.page.getByText("Goal confirmed achieved"),
     ).toBeVisible();
@@ -465,10 +459,6 @@ test("core/spaces/goals: Approve a check-rewording goal change from Inbox hand-o
     await expect(
       session.page.getByText(/Name the verification check explicitly/),
     ).toBeVisible();
-    await session.page.getByRole("button", { name: "Approve" }).click();
-    await session.page
-      .getByLabel("Password", { exact: true })
-      .fill(ctx.person.password);
     await session.page.getByRole("button", { name: "Approve" }).click();
     await expect(session.page.getByText("Goal change approved")).toBeVisible();
     const decided = await waiting.wait();

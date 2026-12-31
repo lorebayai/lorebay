@@ -19,7 +19,11 @@ export type ConnectSpace = { id: string; slug: string; name: string };
 
 export type ConnectState =
   | { readonly kind: "agents" }
-  | { readonly kind: "card"; readonly space?: ConnectSpace }
+  | {
+      readonly kind: "card";
+      readonly space?: ConnectSpace;
+      readonly prompt?: string;
+    }
   | {
       readonly kind: "next";
       readonly tool: JoinPromptTool;
@@ -64,7 +68,12 @@ async function readConnectState(
   const mayConnect = space !== undefined || account.prompt !== null;
   // A Viewer's agent only reads, so nothing of it ever waits on them.
   if (!mayConnect) return undefined;
-  if (account.connected_tool === null) return { kind: "card", space };
+  if (account.connected_tool === null) {
+    const answer = space
+      ? await call(getJoinPrompt, { namespace, space: space.id })
+      : account;
+    return { kind: "card", space, prompt: answer.prompt ?? undefined };
+  }
 
   const { items } = await call(listAgents, { namespace, limit: 100 });
   const working = items.filter(
@@ -83,7 +92,8 @@ async function readConnectState(
   const answer = space
     ? await call(getJoinPrompt, { namespace, space: space.id })
     : account;
-  if (answer.connected_tool === null) return { kind: "card", space };
+  if (answer.connected_tool === null)
+    return { kind: "card", space, prompt: answer.prompt ?? undefined };
   const tool = joinPromptTool.catch("other").parse(answer.connected_tool);
   return {
     kind: "next",

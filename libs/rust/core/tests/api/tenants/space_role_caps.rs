@@ -200,6 +200,7 @@ async fn lowers_and_restores(fixture: &Fixture) -> anyhow::Result<()> {
     let before = read_space(state, owner, SPACE).await?;
     let task = fixture.task("Collect field notes").await;
     let review_task = working_in_review(fixture, &admin).await?;
+    assert_reader_preview(fixture, &task.key).await?;
     let capped = set_cap(fixture, Some(SpaceRole::Viewer), true).await?;
     assert_capped_roles(
         &capped,
@@ -253,6 +254,58 @@ async fn lowers_and_restores(fixture: &Fixture) -> anyhow::Result<()> {
         SpaceRole::Admin
     );
     assert_cap_events(fixture).await
+}
+
+async fn assert_reader_preview(fixture: &Fixture, task_key: &str) -> anyhow::Result<()> {
+    let reader = Caller {
+        person_id: member(fixture, "cara", "Cara Diaz", SpaceRole::Viewer).await?,
+        ..fixture.person.clone()
+    };
+    let error = fixture
+        .state
+        .run_write(async |write| {
+            change_space_role_cap(
+                write,
+                &fixture.person.tenant_id,
+                TenantKind::Org,
+                &fixture.person.person_id,
+                Some(&reader),
+                SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policies")?,
+                false,
+            )
+            .await
+        })
+        .await
+        .err()
+        .context("expected a cap preview")?;
+    let items = error
+        .problem()
+        .and_then(|problem| problem.preview)
+        .context("preview")?;
+    let items: Vec<_> = items
+        .into_iter()
+        .filter_map(|item| match item {
+            lorebay_problem::PreviewItem::Record(record) => Some(json!(record)),
+            _ => None,
+        })
+        .collect();
+    let space_id = read_space(&fixture.state, &fixture.person, SPACE).await?.id;
+    let agent = items
+        .iter()
+        .find(|item| item["kind"] == "agent" && item["space_id"] == space_id)
+        .context("main space agent")?;
+    assert_eq!(agent["canceled_tasks"][0]["key"], task_key);
+    assert_eq!(agent["canceled_tasks"][0]["title"], "Collect field notes");
+    let review_id = read_space(&fixture.state, &fixture.person, "review")
+        .await?
+        .id;
+    let hidden = items
+        .iter()
+        .find(|item| item["kind"] == "agent" && item["space_id"] == review_id)
+        .context("Review agent")?;
+    assert_eq!(hidden["canceled_tasks"], json!([]));
+    assert_eq!(hidden["tasks_canceled"], 1);
+    Ok(())
 }
 
 fn assert_capped_roles(
@@ -360,6 +413,7 @@ async fn set_cap_on(
                 tenant,
                 TenantKind::Org,
                 person,
+                None,
                 SpaceRoleCapInput::new(role, " Team policies ")?,
                 confirm,
             )

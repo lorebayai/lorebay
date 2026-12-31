@@ -277,6 +277,7 @@ async fn assert_foreign_grants(fixture: &Fixture, other: &Caller) {
                 &fixture.person.tenant_id,
                 TenantKind::Org,
                 &other.person_id,
+                None,
                 SpaceRoleCapInput::new(Some(SpaceRole::Viewer), "Team policies")?,
                 true,
             )

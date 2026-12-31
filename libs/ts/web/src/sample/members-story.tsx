@@ -53,7 +53,12 @@ import {
   PersonRecordView,
   type PersonRecordViewProps,
 } from "../views/people/members/person-record-view";
-import { manyAgents, manyEffects, sampleOperation } from "./org-members-states";
+import {
+  fullDeparture,
+  manyAgents,
+  manyEffects,
+  sampleOperation,
+} from "./org-members-states";
 import {
   memberRole,
   roleImpact,
@@ -2179,6 +2184,10 @@ export function OrgMembersStory({
   const [page, setPage] = useState(
     state === "page-two" ? 2 : state === "page-three" ? 3 : 1,
   );
+  const expandedAgents =
+    state === "many-effects"
+      ? fullDeparture.agents.map(({ agent }) => agent)
+      : manyAgents;
   const records = world.members.flatMap(
     ({ id, role, joined }): MemberRecord[] => {
       const who = person(id);
@@ -2191,7 +2200,7 @@ export function OrgMembersStory({
       const sponsored = removed
         ? []
         : longAgentList
-          ? manyAgents
+          ? expandedAgents
           : world.agents
               .filter(({ sponsor }) => sponsor === who.name)
               .map(
@@ -2309,7 +2318,8 @@ export function OrgMembersStory({
   const admin = viewer?.role === "admin" && viewer.removed_at === null;
   const canManage = admin && !offline && !stale && state !== "read-only";
   function removalImpact(row: MemberRecord): RemovalImpact {
-    if (row.sponsoredAgents === manyAgents) return manyEffects;
+    if (row.sponsoredAgents === expandedAgents)
+      return state === "many-effects" ? fullDeparture : manyEffects;
     const successor = stepUpRecords.removal.subject.successor;
     const recipient = records.find(
       ({ id, name, removed_at }) =>
@@ -2361,6 +2371,7 @@ export function OrgMembersStory({
             {
               id: "priya-launch-faq",
               name: "Launch FAQ",
+              spaceId: "crew-launch",
               spaceName: "Crew launch",
               recipient: recipient.name,
               recipientId: recipient.id,
@@ -2373,6 +2384,7 @@ export function OrgMembersStory({
         ? [
             {
               id: "priya-crew-launch-requests",
+              spaceId: "crew-launch",
               name: "Crew launch",
               count: 1,
               recipient: recipient.name,

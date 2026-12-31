@@ -7,6 +7,7 @@ import { webMessages } from "../../messages";
 import { getConfig } from "../server/config";
 import { offeredLocales } from "../server/locale";
 import { requestLocale } from "../server/request-locale";
+import { currentRequest } from "../server/request-scope";
 import { noMessage, reportMessageError } from "./message-fallbacks";
 
 const ownKeys = ["brand", "ui", "web"];
@@ -30,7 +31,9 @@ async function hostMessages(locale: string): Promise<object> {
 }
 
 export default getRequestConfig(async () => {
-  const picked = await requestLocale(await headers());
+  const picked = await requestLocale(
+    currentRequest()?.headers ?? (await headers()),
+  );
   const offered = offeredLocales(host.locales, getConfig().localeFixture);
   const locale = picked && offered.includes(picked) ? picked : "en";
   return {

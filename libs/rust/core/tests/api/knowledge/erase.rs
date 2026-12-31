@@ -35,7 +35,7 @@ async fn removes_entry(f: &Fixture) {
         .await
         .unwrap();
     erase(f, &f.person, true, Some("Guide")).await.unwrap();
-    let file_id = attachment.file.id.parse::<Uuid>().unwrap();
+    let file_id = attachment.file.unwrap().id.parse::<Uuid>().unwrap();
     assert_attachment_rows_erased(&f.database, file_id).await;
     assert!(matches!(
         read_knowledge_entry(&f.state, &f.person, SPACE, target().unwrap()).await,

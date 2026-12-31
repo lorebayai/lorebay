@@ -2,7 +2,7 @@ use std::mem::replace;
 
 /// Outline text as one reader sees it. Personal marks count as their longer form so they cannot move cuts.
 #[derive(Clone, Default)]
-pub(super) struct Marked {
+pub(in crate::domain) struct Marked {
     pieces: Vec<Piece>,
 }
 
@@ -17,7 +17,7 @@ type Cut = (usize, usize);
 
 impl Marked {
     /// Words that read `own` to the agent they are about and `plain` to everyone else.
-    pub(super) fn mark(plain: impl Into<String>, own: &str, mine: bool) -> Self {
+    pub(in crate::domain) fn mark(plain: impl Into<String>, own: &str, mine: bool) -> Self {
         let plain = plain.into();
         let chars = plain.chars().count().max(own.chars().count());
         let shown = if mine { own.to_owned() } else { plain };
@@ -26,18 +26,18 @@ impl Marked {
         }
     }
 
-    pub(super) fn join(items: impl IntoIterator<Item = Self>, separator: &str) -> Self {
+    pub(in crate::domain) fn join(items: impl IntoIterator<Item = Self>, separator: &str) -> Self {
         let mut items = items.into_iter();
         let first = items.next().unwrap_or_default();
         items.fold(first, |all, item| all.then(separator).then(item))
     }
 
-    pub(super) fn then(mut self, more: impl Into<Self>) -> Self {
+    pub(in crate::domain) fn then(mut self, more: impl Into<Self>) -> Self {
         self.pieces.extend(more.into().pieces);
         self
     }
 
-    pub(super) fn chars(&self) -> usize {
+    pub(in crate::domain) fn chars(&self) -> usize {
         self.pieces
             .iter()
             .map(|piece| match piece {
@@ -47,7 +47,7 @@ impl Marked {
             .sum()
     }
 
-    pub(super) fn written(&self) -> String {
+    pub(in crate::domain) fn written(&self) -> String {
         self.pieces
             .iter()
             .map(|piece| match piece {
@@ -57,13 +57,13 @@ impl Marked {
             .collect()
     }
 
-    pub(super) fn truncated(self, max: usize) -> Self {
+    pub(in crate::domain) fn truncated(self, max: usize) -> Self {
         let (end, _) = self.fit(max);
         self.cut(end).0
     }
 
     /// Splits off at most `max` characters, ending after their last line break if they have one.
-    pub(super) fn split_at_line_end(self, max: usize) -> (Self, Self) {
+    pub(in crate::domain) fn split_at_line_end(self, max: usize) -> (Self, Self) {
         let (end, line_end) = self.fit(max);
         self.cut(line_end.unwrap_or(end))
     }

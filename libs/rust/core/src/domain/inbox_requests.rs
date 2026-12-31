@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::json;
 use typed_builder::TypedBuilder;
 
+use super::goals::{GateScope, reopened_gates};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::person_request_list::{RequestProjectionMode, project_requests_at};
 use super::request_decide::live_database_now;
@@ -149,12 +150,19 @@ pub async fn list_inbox_requests(
                     message!(messages, "core-validation-failed-as-of-time"),
                 )
             })?;
+            let reopened_gates = reopened_gates(
+                handle.transaction(),
+                GateScope::Tenant(&caller.tenant_id, space.or(caller.token_space())),
+                db_now,
+            )
+            .await?;
             let repository = WaitingRequestRepository::builder()
                 .token_space(caller.token_space())
                 .now(db_now)
                 .connection(handle.transaction())
                 .tenant(caller.tenant_id.as_str())
                 .person(caller.person_id())
+                .reopened_gates(reopened_gates)
                 .build();
             let selection = WaitingSelection {
                 space: space.map(WaitingSpace::Id),

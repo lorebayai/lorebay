@@ -527,11 +527,18 @@ async fn end_other_browsers(
         .ended_at(now.fixed_offset())
         .reason(reason)
         .build();
-    Ok(SessionRepository::builder()
-        .connection(transaction)
-        .build()
-        .end_others(&end)
-        .await?)
+    let repository = SessionRepository::builder().connection(transaction).build();
+    if let Some(kept) = input.except
+        && matches!(
+            input.reason,
+            SessionsEnd::PasswordChanged | SessionsEnd::PasswordRecovered
+        )
+    {
+        // Credential cleanup takes the same session locks in ID order.
+        repository.lock_open_for_account(input.account_id).await?;
+        repository.clear_proof(input.account_id, kept).await?;
+    }
+    Ok(repository.end_others(&end).await?)
 }
 
 async fn end_cli_sessions(

@@ -23,7 +23,7 @@ use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use super::start::FileAnswer;
+use super::start::{FileAnswer, StoreAnswer};
 use crate::WebApiState;
 use crate::extract::{ApiPath, ApiQuery, NamespaceCaller};
 use crate::idempotency::keyed_write;
@@ -118,6 +118,7 @@ enum ReportAnswer {
     File(Box<FileAnswer>),
     Finding(Box<WriteResult<RecordedFinding>>),
     Knowledge(Box<KnowledgeAttachResponse>),
+    Store(Box<StoreAnswer>),
 }
 
 #[utoipa::path(
@@ -140,7 +141,7 @@ enum ReportAnswer {
     ),
     responses(
         (status = 200, description = "The store's IDs and bytes received so far.", body = UploadProgress),
-        (status = 201, description = "The completed task file or recorded check finding after reporting the sent bytes.", body = ReportAnswer),
+        (status = 201, description = "The completed file, finding, Knowledge version or proposal, or a staged open store. A multi-file Knowledge call omits the top-level file and lands on the last report.", body = ReportAnswer),
         (status = 400, description = "validation.malformed (invalid query, a nonempty report body, or a report Content-Length other than 0)", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized (also an upload address that no longer works); caller.account_deleted; caller.account_stopped; cli_sign_in.ended; session.ended", body = ProblemDocument, content_type = "application/problem+json",
             headers(("WWW-Authenticate" = String, description = "Bearer"))),
@@ -148,7 +149,7 @@ enum ReportAnswer {
         (status = 403, description = "access.role_not_allowed; task.agent_only; a refusal's own code, for a rule", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "not_found.generic", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 408, description = "request.timeout", body = ProblemDocument, content_type = "application/problem+json"),
-        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.store_name_taken; file.version_deleted; goal.check_changed; goal.check_wording_removed; goal.state_invalid; knowledge.entry_removed; knowledge.version_changed; space.archived; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
+        (status = 409, description = "file.part_changed; file.store_ended; file.store_incomplete; file.store_name_taken; file.version_deleted; goal.check_changed; goal.check_wording_removed; goal.state_invalid; knowledge.entry_removed; knowledge.rules_limit_reached; knowledge.version_changed; space.archived; task.canceled; task.failed; task.not_holder; task.state_invalid; space.held", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 413, description = "file.larger_than_declared; validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 422, description = "file.secret_found; file.scan_unfinished; file.part_misaligned; validation.failed (sent below the received bytes, or malformed Idempotency-Key or Idempotency-Item); idempotency.key_reused; idempotency.key_expired", body = ProblemDocument, content_type = "application/problem+json"),
@@ -351,12 +352,18 @@ async fn completed_report_response<S: WebApiState>(
             StartedAgentFile::Completed(file) => CompletedUpload::Task(file),
             StartedAgentFile::Finding(finding) => CompletedUpload::Finding(finding),
             StartedAgentFile::Knowledge(upload) => CompletedUpload::Knowledge(upload),
+            StartedAgentFile::Staged(store) => CompletedUpload::Staged(store),
             StartedAgentFile::Open(_) => {
                 return Err(anyhow::anyhow!("Recorded file report is incomplete").into());
             }
         },
     };
     match completed {
+        CompletedUpload::Staged(store) => Ok((
+            StatusCode::CREATED,
+            Json(ReportAnswer::Store(Box::new(store.try_into()?))),
+        )
+            .into_response()),
         CompletedUpload::Task(file) => Ok((
             StatusCode::CREATED,
             Json(ReportAnswer::File(Box::new(FileAnswer::try_from(file)?))),

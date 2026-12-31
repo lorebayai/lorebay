@@ -145,6 +145,11 @@
   font: var(--confirm-dialog-fact-typography);
 }
 
+.content[data-changes] .facts > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+}
+
 .facts dt {
   display: flex;
   align-items: center;
@@ -259,7 +264,8 @@
   overflow-wrap: anywhere;
 }
 
-.sheetDetailsTrigger {
+.sheetDetailsTrigger,
+.changesTrigger {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -277,23 +283,26 @@
   transition: color var(--duration-fast) var(--easing-out);
 }
 
-.sheetDetailsTrigger:disabled {
+:is(.sheetDetailsTrigger, .changesTrigger):disabled {
   cursor: not-allowed;
   opacity: 0.6;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .sheetDetailsTrigger:hover:not(:disabled) {
+  :is(.sheetDetailsTrigger, .changesTrigger):hover:not(:disabled) {
     color: var(--color-on-surface);
   }
 }
 
-.sheetDetailsTrigger:focus-visible {
+:is(.sheetDetailsTrigger, .changesTrigger):focus-visible {
   outline: var(--space-focus-ring) solid var(--color-primary);
   outline-offset: var(--space-focus-offset);
 }
 
-.sheetDetailsTrigger[data-focus-origin="pointer"]:focus-visible {
+:is(
+    .sheetDetailsTrigger,
+    .changesTrigger
+  )[data-focus-origin="pointer"]:focus-visible {
   outline: none;
 }
 
@@ -803,4 +812,90 @@
 
 .content[data-width="reading"][data-presentation="dialog"] {
   inline-size: var(--confirm-dialog-reading-width);
+}
+
+.content[data-presentation="sheet"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.content[data-changes][data-presentation="dialog"] {
+  inset-block-start: var(--space-3xl);
+  margin-block-start: 0;
+  max-block-size: calc(
+    min(100dvh, var(--visual-viewport-height, 100dvh)) - var(--space-3xl) -
+      var(--space-gutter-phone)
+  );
+  overflow: hidden;
+}
+
+.content[data-changes-open][data-presentation="dialog"] {
+  inline-size: var(--confirm-dialog-reading-width);
+}
+
+.content[data-changes] > .summary {
+  flex: none;
+  margin-block: var(--space-2xs) var(--space-sm);
+}
+
+.content[data-presentation="sheet"] > :is(.details, .detailsView) {
+  margin-block-end: 0;
+}
+
+.content
+  > :is(
+    .title,
+    .departureHeader,
+    .actions,
+    .notice,
+    .sheetDetailsTrigger,
+    .changesFooter,
+    .confirmation
+  ) {
+  flex: none;
+}
+
+.content[data-changes] > :is(.details, .detailsView) {
+  scroll-padding-block: var(--space-lg);
+  background: var(--color-surface-raised);
+}
+
+.content[data-changes]
+  > :is(.details, .detailsView):is([data-fade-before], [data-fade-after]) {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    currentcolor var(--fade-before, 0px),
+    currentcolor calc(100% - var(--fade-after, 0px)),
+    transparent 100%
+  );
+}
+
+.content[data-changes] > :is(.details, .detailsView)[data-fade-before] {
+  --fade-before: var(--space-lg);
+}
+
+.content[data-changes] > :is(.details, .detailsView)[data-fade-after] {
+  --fade-after: var(--space-lg);
+}
+
+.content[data-changes-open] > .changesFooter {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.changesTrigger {
+  inline-size: auto;
+  min-block-size: 0;
+  padding: var(--space-2xs) 0;
+}
+
+@media (pointer: coarse) {
+  .changesTrigger {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.changesFooter + .confirmation {
+  margin-block-start: var(--space-xs);
 }

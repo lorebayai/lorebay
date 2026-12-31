@@ -69,13 +69,19 @@ export function linkRecord(reported: boolean): LinkCardRecord {
     href: "https://docs.google.com/document/",
     host: "docs.google.com",
     source: "Google Docs",
-    kind: "Document",
+    kind: "document",
     author: harbor,
     sponsor: harbor.sponsor,
     date: "Nov 24",
     summary: "The FAQ and both launch emails match the Crew plan sheet.",
     live: reported,
-    status: "Available, as of Nov 16",
+    status: "Available",
+    statusAt: "2026-11-16T16:15:00Z",
+    statusExact: "Nov 16, 2026, 4:15 PM",
+    statusStale: true,
+    recordedAt: "Nov 24, 2026, 10:31 AM",
+    copyDate: "Nov 24",
+    copyAt: "Nov 24, 2026, 10:30 AM",
     statusAge: "9 days ago",
     access: "Audience unknown",
     accessKind: "unknown",
@@ -98,6 +104,68 @@ export function linkRecord(reported: boolean): LinkCardRecord {
   };
 }
 
+export function stagedLinkRecord(state: string): LinkCardRecord {
+  const link = linkRecord(
+    state === "link-reported" ||
+      state === "link-reported-reader" ||
+      state === "link-long-reported",
+  );
+  switch (state) {
+    case "link-empty":
+      return {
+        ...link,
+        title: "Crew reference",
+        source: "",
+        kind: "",
+        summary: "",
+        sponsor: "",
+        date: "",
+        status: "",
+        access: "",
+        task: { title: "", key: "", href: "" },
+        check: undefined,
+        recordedAt: undefined,
+        copyAt: undefined,
+        statusExact: undefined,
+        sampleCopy: [],
+      };
+    case "link-summary":
+      return {
+        ...link,
+        sampleCopy: [],
+        copyAt: undefined,
+        copyDate: undefined,
+      };
+    case "link-long":
+    case "link-long-reported":
+      return {
+        ...link,
+        title:
+          "Crew plan sheet — usage limits, team access, and support handoff",
+        sampleCopy: [
+          ...link.sampleCopy,
+          ...downloadableText(
+            requiredFixture(recordsFor("review", false)[0], "Crew FAQ"),
+          )
+            .split("\n")
+            .filter(Boolean)
+            .slice(0, 28),
+        ],
+      };
+    case "link-reported-reader":
+      return {
+        ...link,
+        reportedOn: "Nov 23, Nov 24, today",
+        reporters: [
+          ...link.reporters,
+          { id: world.me.personal, name: world.me.name },
+        ],
+      };
+    default:
+      return link;
+  }
+}
+
 export function fileFixtures(state: string): FileViewRecord[] {
   const { checks } = goalSample("default");
   const verified = taskSample(
@@ -110,7 +178,9 @@ export function fileFixtures(state: string): FileViewRecord[] {
   ).tested;
   const attach = state === "attached" || state === "remove-attachment";
   const picture = state === "not-scanned" || state === "compare-picture";
-  const unsupported = state === "no-preview";
+  const sparsePreview = state === "no-preview-minimum";
+  const fullPreview = state === "no-preview-full";
+  const unsupported = state === "no-preview" || sparsePreview || fullPreview;
   const hidden = state === "hidden";
   const declined = state === "declined";
   const longWords =
@@ -267,28 +337,44 @@ export function fileFixtures(state: string): FileViewRecord[] {
     ];
   }
   if (unsupported) {
+    const copy: FileCopy = {
+      number: 1,
+      basis: 1,
+      date: "Nov 24",
+      size: sparsePreview
+        ? ""
+        : `${String(new TextEncoder().encode(previewSource).byteLength)} B`,
+      author: harbor,
+      source: previewSource,
+    };
     return [
       {
         id: previewFile.id,
         title: taskPreview.title,
-        filename: previewFile.name,
+        filename: fullPreview
+          ? "crew-launch-preview-for-the-customer-success-and-implementation-teams.key"
+          : previewFile.name,
         kind: "Presentation",
+        kindCode: "slides",
         detail: "KEY",
         href: sampleFileAddress(previewFile),
-        task: taskPreview,
-        goal,
-        versions: [
-          {
-            number: 1,
-            basis: 1,
-            date: "Nov 24",
-            size: `${String(new TextEncoder().encode(previewSource).byteLength)} B`,
-            author: harbor,
-            source: previewSource,
-          },
-        ],
-        scanReason:
-          "Lorebay doesn’t extract text from this file, so it can’t check it for secrets.",
+        task: sparsePreview ? undefined : taskPreview,
+        goal: sparsePreview ? undefined : goal,
+        role: fullPreview ? "Supporting" : undefined,
+        description: fullPreview
+          ? "The slides cover what changes for the customer success team at launch, who handles the first handoff, and where to find the rollout calendar."
+          : undefined,
+        versions: fullPreview
+          ? [4, 3, 2, 1].map((number) => ({
+              ...copy,
+              number,
+              basis: number,
+              date: `Nov ${String(20 + number)}`,
+            }))
+          : [copy],
+        scanReason: sparsePreview
+          ? undefined
+          : "Lorebay doesn’t extract text from this file, so it can’t check it for secrets.",
       },
       ...documents,
     ];

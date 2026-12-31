@@ -143,14 +143,18 @@ mod export;
 pub(crate) mod file_text;
 pub(crate) use export::{ExportContent, ExportRepository, contents_match, export_read_guard};
 mod knowledge;
+mod knowledge_approval_outcome;
 mod knowledge_mark;
 mod knowledge_proposal;
 mod knowledge_proposal_revision;
+mod knowledge_proposal_view;
 mod knowledge_read;
+pub(crate) use knowledge_approval_outcome::KnowledgeApprovalOutcomeRepository;
 pub(crate) use knowledge_proposal::{
     KnowledgeProposalRepository, OpenProposalMeta, ProposalRequester,
 };
 pub(crate) use knowledge_proposal_revision::KnowledgeProposalRevisionRepository;
+pub(crate) use knowledge_proposal_view::KnowledgeProposalViewRepository;
 mod knowledge_version;
 mod member;
 mod person;
@@ -190,7 +194,9 @@ mod tenant_slug;
 
 mod request_assignment;
 mod request_hold;
-pub(crate) use request_hold::{RequestHoldRepository, ResolvedPick, held_void_scope};
+pub(crate) use request_hold::{
+    PickDeadlines, RequestHoldRepository, ResolvedPick, held_void_scope, task_request_scope,
+};
 mod request_rotation;
 pub(crate) use request_assignment::RequestAssignmentRepository;
 pub(crate) use request_rotation::RequestRotationRepository;

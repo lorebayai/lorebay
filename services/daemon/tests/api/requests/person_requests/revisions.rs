@@ -661,6 +661,7 @@ fn assert_mcp_revision_record(
     expected["target"]["short_link"] = Value::Null;
     for child in expected["proposals"].as_array_mut().unwrap() {
         child["decisions"] = json!([]);
+        child.as_object_mut().unwrap().remove("viewed");
         assert!(child["target"]["short_link"].is_string());
         child["target"]["short_link"] = Value::Null;
     }

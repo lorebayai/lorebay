@@ -2,6 +2,11 @@ import { agentName, feedAgentName } from "../../agent-name";
 import type { AgentSpendDay, AgentSpendRecord } from "@lorebay/ui/agent-spend";
 import type { AtWorkNowRecord } from "@lorebay/ui/at-work-now";
 import type { LatestResult } from "@lorebay/ui/latest-results";
+import type {
+  KnowledgeHealthCoreCounts,
+  KnowledgeHealthDriftCounts,
+  KnowledgeHealthEntry,
+} from "@lorebay/ui/knowledge-health";
 import type { Translate } from "@lorebay/ui/messages";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
 import type { ReturnedAndFailedRecord } from "@lorebay/ui/returned-and-failed";
@@ -18,6 +23,10 @@ import {
 } from "../../api/catch-up";
 import { listNamespaceResults } from "../../api/files";
 import { getAgentSpend, getReturnedFailed } from "../../api/figures";
+import {
+  getKnowledgeHealth,
+  type KnowledgeHealthItem,
+} from "../../api/knowledge";
 import { listSpaceGoals } from "../../api/objects";
 import { listSpacePins } from "../../api/pins";
 import { listSpaceRequestRows } from "../../api/requests";
@@ -30,7 +39,7 @@ import {
 import type { RouteId } from "../../routes";
 import { call, WebApiError } from "../../server/caller";
 import { readConsistentPages } from "../../server/consistent-pages";
-import { readFrameTimeZone } from "../../server/frame";
+import { countFiveGroupEntries } from "../../server/knowledge-health";
 import { walkMembers } from "../../server/people-data";
 import { basedRouteHref } from "../../shell/route-navigation";
 import {
@@ -47,6 +56,7 @@ import {
   spaceFileDownloadHref,
 } from "./files-data";
 import { kindLabel } from "../../views/catch-up/notifications/inbox/inbox-model";
+import { deriveFolderName } from "../../views/spaces/knowledge/library/model";
 import { agePast, requestPage } from "./home-data";
 import { requestView } from "./inbox-projection";
 import { taskAgent } from "./task-projection";
@@ -60,6 +70,7 @@ export type OverviewContext = {
   readerPersonId?: string;
   space: { id: string; slug: string; name: string };
   locale: string;
+  timeZone: string;
   webBase: string;
   nowMs: number;
   t: Translate;
@@ -146,8 +157,7 @@ async function readGoals(context: OverviewContext): Promise<HomeGoal[]> {
 }
 
 async function readWaiting(context: OverviewContext) {
-  const { t, namespaceId, space, nowMs } = context;
-  const timeZone = await readFrameTimeZone();
+  const { t, namespaceId, space, nowMs, timeZone } = context;
   const scope = {
     namespace: context.namespace,
     namespaceId,
@@ -320,8 +330,7 @@ async function readMembers(context: OverviewContext) {
 }
 
 async function readResults(context: OverviewContext) {
-  const { namespaceId, space, webBase } = context;
-  const timeZone = await readFrameTimeZone();
+  const { namespaceId, space, webBase, timeZone } = context;
   const { items, next_cursor } = await call(listNamespaceResults, {
     namespace: namespaceId,
     view: "results",
@@ -598,6 +607,7 @@ export async function readPins(
 const sources = {
   feed: readActivity,
   goals: readGoals,
+  knowledgeHealth: readKnowledgeHealthSource,
   members: readMembers,
   pins: readPins,
   results: readResults,
@@ -610,6 +620,174 @@ const sources = {
   OverviewSource,
   (context: OverviewContext) => Promise<unknown>
 >;
+
+type OverviewKnowledgeHealth = {
+  counts: KnowledgeHealthCoreCounts;
+  driftCounts?: KnowledgeHealthDriftCounts;
+  entries: KnowledgeHealthEntry[];
+  totalFlagged?: number;
+};
+
+const coreFlagPriority = ["broken_link", "review_date_passed"] as const;
+
+type CoreHealthFlag = (typeof coreFlagPriority)[number];
+
+const healthFlagRank: Readonly<Record<CoreHealthFlag, number>> = {
+  broken_link: 0,
+  review_date_passed: 1,
+};
+
+function highestCoreFlag(item: KnowledgeHealthItem) {
+  for (const code of coreFlagPriority) {
+    const found = item.flags.find((flag) => flag.flag === code);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function compareHealthItems(a: KnowledgeHealthItem, b: KnowledgeHealthItem) {
+  const flagA = highestCoreFlag(a);
+  const flagB = highestCoreFlag(b);
+  const rankA =
+    flagA && flagA.flag in healthFlagRank
+      ? healthFlagRank[flagA.flag as CoreHealthFlag]
+      : 9;
+  const rankB =
+    flagB && flagB.flag in healthFlagRank
+      ? healthFlagRank[flagB.flag as CoreHealthFlag]
+      : 9;
+  if (rankA !== rankB) return rankA - rankB;
+  if (flagA?.flag === "review_date_passed") {
+    if (a.review_date && b.review_date) {
+      if (a.review_date < b.review_date) return -1;
+      if (a.review_date > b.review_date) return 1;
+    } else if (a.review_date) return -1;
+    else if (b.review_date) return 1;
+  }
+  if (a.agent_reads.reads !== b.agent_reads.reads)
+    return b.agent_reads.reads - a.agent_reads.reads;
+  if (a.id < b.id) return -1;
+  if (a.id > b.id) return 1;
+  return 0;
+}
+
+async function readKnowledgeHealthSource(
+  context: OverviewContext,
+): Promise<OverviewKnowledgeHealth> {
+  const first = await call(getKnowledgeHealth, {
+    namespace: context.namespaceId,
+    space: context.space.id,
+    limit: 100,
+  });
+  const counts: KnowledgeHealthCoreCounts = {
+    brokenLinks: first.counts.broken_link,
+    reviewDatesPassed: first.counts.review_date_passed,
+  };
+  const drift: KnowledgeHealthDriftCounts = {
+    ...(first.counts.changed_since_marked_up_to_date !== undefined
+      ? {
+          changedSinceMarkedUpToDate:
+            first.counts.changed_since_marked_up_to_date,
+        }
+      : {}),
+    ...(first.counts.orphaned !== undefined
+      ? { orphaned: first.counts.orphaned }
+      : {}),
+    ...(first.counts.unused !== undefined
+      ? { unused: first.counts.unused }
+      : {}),
+  };
+  const driftCounts = Object.keys(drift).length > 0 ? drift : undefined;
+  // Exclude change_waiting-only entries so totalFlagged matches /knowledge/health.
+  const totalFlagged =
+    first.next_cursor === null
+      ? countFiveGroupEntries(first.items)
+      : first.counts.change_waiting === 0
+        ? first.flagged
+        : undefined;
+  const coreTotal = counts.brokenLinks + counts.reviewDatesPassed;
+  if (coreTotal === 0) {
+    return { counts, driftCounts, entries: [], totalFlagged };
+  }
+
+  const byId = new Map<string, KnowledgeHealthItem>();
+  if (first.next_cursor === null) {
+    for (const item of first.items) {
+      if (highestCoreFlag(item) && !byId.has(item.id)) byId.set(item.id, item);
+    }
+  } else {
+    const collectFlag = async (flag: CoreHealthFlag, stopAt?: number) => {
+      const seenCursors = new Set<string>();
+      let cursor: string | undefined;
+      do {
+        const answer = await call(getKnowledgeHealth, {
+          namespace: context.namespaceId,
+          space: context.space.id,
+          flag,
+          limit: 100,
+          cursor,
+        });
+        for (const item of answer.items) {
+          if (!byId.has(item.id)) byId.set(item.id, item);
+        }
+        if (stopAt !== undefined && byId.size >= stopAt) break;
+        const next = answer.next_cursor ?? undefined;
+        if (!next || seenCursors.has(next)) break;
+        seenCursors.add(next);
+        cursor = next;
+      } while (cursor);
+    };
+
+    if (first.counts.broken_link > 0) await collectFlag("broken_link", 3);
+    // Walk all overdue pages so the true longest-past review date wins.
+    if (byId.size < 3 && first.counts.review_date_passed > 0)
+      await collectFlag("review_date_passed");
+  }
+
+  const folderNames = new Map(
+    first.folders.map((folder) => [folder.path, folder.name]),
+  );
+  const utcFormat = formats(context.locale, "UTC");
+  const displayPath = (item: KnowledgeHealthItem) => {
+    const segments = item.path.split("/").slice(0, -1).filter(Boolean);
+    const labels = segments.map((segment, index) =>
+      index === 0
+        ? (folderNames.get(segment) ?? deriveFolderName(segment))
+        : deriveFolderName(segment),
+    );
+    return [...labels, item.name].join(" \u203a ");
+  };
+
+  const entries = [...byId.values()]
+    .sort(compareHealthItems)
+    .slice(0, 3)
+    .flatMap((item): KnowledgeHealthEntry[] => {
+      const flag = highestCoreFlag(item);
+      if (!flag) return [];
+      const base = {
+        id: item.id,
+        name: item.name,
+        path: displayPath(item),
+        reads: item.agent_reads.reads,
+        href: page(context, "knowledge", { path: item.path }),
+      };
+      if (flag.flag === "broken_link") {
+        return [{ ...base, flag: "broken", linkCount: flag.count ?? 0 }];
+      }
+      return [
+        {
+          ...base,
+          flag: "review-passed",
+          reviewDate: item.review_date ?? undefined,
+          reviewSince: item.review_date
+            ? utcFormat.monthDay(item.review_date)
+            : undefined,
+        },
+      ];
+    });
+
+  return { counts, driftCounts, entries, totalFlagged };
+}
 
 async function readReturned({ namespaceId, space, t }: OverviewContext) {
   const result = await readConsistentPages(

@@ -33,7 +33,7 @@ pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) 
             disconnect(store, "sign-ins", &sign_in, None, yes).await
         }
         AgentCommand::List(page) => {
-            let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
+            let session = addressing::resolve_sign_in(store, AGENT_GROUP).await?;
             list_page_with_total(
                 &session,
                 page,
@@ -76,8 +76,8 @@ pub(super) async fn run(command: AgentCommand, store: &Store, mode: OutputMode) 
 }
 
 async fn show(store: &Store, agent: &str) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
-    let body = Http::new()?
+    let session = addressing::resolve_sign_in(store, AGENT_GROUP).await?;
+    let body = Http::for_session(&session)?
         .authorized(
             &session,
             Method::GET,
@@ -94,7 +94,7 @@ async fn sign_ins(
     sponsor: Option<String>,
     page: Page,
 ) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
+    let session = addressing::resolve_sign_in(store, AGENT_GROUP).await?;
     let namespace = session.sign_in.namespace.as_str();
     let slug = session.sign_in.slug.as_str();
     let mut command = format!("agent sign-ins --namespace {}", output::shell_word(slug));
@@ -208,7 +208,7 @@ pub(super) async fn post_ok(session: &Session, agent: &str, space: Option<&str>)
         Some(space) => json!({"space": space}),
         None => json!({}),
     };
-    Http::new()?
+    Http::for_session(session)?
         .authorized(session, Method::POST, &path, Some(&input))
         .await
 }
@@ -220,7 +220,7 @@ async fn space_target(store: &Store, space: Option<&str>) -> Result<(Session, Op
             let resolved = Space::resolve(store, space, AGENT_GROUP).await?;
             (resolved.session, Some(resolved.slug))
         }
-        None => (addressing::resolve_sign_in(store, AGENT_GROUP)?, None),
+        None => (addressing::resolve_sign_in(store, AGENT_GROUP).await?, None),
     })
 }
 
@@ -247,7 +247,7 @@ async fn add_run(store: &Store, agent: &str, space: Option<&str>) -> Result<Outc
 async fn post_run(session: &Session, path: &str, space: Option<&str>) -> Result<Value> {
     let input = space.map_or_else(|| json!({}), |space| json!({"space": space}));
     // The space is part of the retry key, so a rerun that asks again finds the run it added.
-    Http::new()?
+    Http::for_session(session)?
         .authorized_input(session, (Method::POST, path), Some(&input), space)
         .await
 }
@@ -262,7 +262,7 @@ fn asks_for_space(refusal: &Failure) -> bool {
 
 /// The ID of the agent's space the person picks by number, name or slug.
 async fn choose_space(session: &Session, record: &str, refusal: Failure) -> Result<String> {
-    let agent = Http::new()?
+    let agent = Http::for_session(session)?
         .authorized(session, Method::GET, record, None)
         .await?;
     let Some(spaces) = agent["spaces"].as_array().filter(|all| !all.is_empty()) else {
@@ -352,7 +352,7 @@ async fn decline(store: &Store, agent: &str, space: Option<&str>) -> Result<Outc
         agent,
         "decline",
     ])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -370,7 +370,7 @@ async fn disconnect(
     sponsor: Option<String>,
     yes: bool,
 ) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in(store, AGENT_GROUP)?;
+    let session = addressing::resolve_sign_in(store, AGENT_GROUP).await?;
     let path = api_path(&[
         NAMESPACES,
         &session.sign_in.namespace,
@@ -407,7 +407,7 @@ async fn control(
     sponsor: Option<String>,
     yes: bool,
 ) -> Result<Outcome> {
-    let http = Http::new()?;
+    let http = Http::for_session(session)?;
     let mut request = json!({});
     if let Some(sponsor) = sponsor {
         request["sponsor"] = json!(sponsor);
@@ -632,13 +632,13 @@ fn append_effects(
         ("Requests withdrawn", "requests", "withdrawn_request_keys"),
     ] {
         description.push_str(&format!("\n{label}: {}", effects[count]));
-        if let Some(keys) = effects[keys].as_array() {
-            for key in keys {
-                if let (Some(space), Some(key)) = (key["space_id"].as_str(), key["key"].as_str()) {
-                    let name = space_names.get(space).map_or(space, String::as_str);
-                    let (key, name) = (output::safe(key), output::safe(name));
-                    description.push_str(&format!("\n  {key} in {name}"));
-                }
+        for key in effects[keys].as_array().into_iter().flatten() {
+            if let (Some(space), Some(work_key)) = (key["space_id"].as_str(), key["key"].as_str()) {
+                let name = space_names.get(space).map_or(space, String::as_str);
+                let title = output::safe(key["title"].as_str().unwrap_or_default());
+                let (key, name) = (output::safe(work_key), output::safe(name));
+                let separator = if title.is_empty() { "" } else { " " };
+                description.push_str(&format!("\n  {key}{separator}{title} in {name}"));
             }
         }
     }

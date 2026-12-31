@@ -220,6 +220,10 @@ pub(crate) struct JoinResponse {
     previous_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     namespace: Option<SessionNamespaceResponse>,
+    /// The person's BCP 47 language tag.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sponsor: Option<NamedAgentResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -291,6 +295,8 @@ pub(crate) struct AgentEffectsResponse {
 pub(crate) struct AgentEffectKeyResponse {
     space_id: String,
     key: String,
+    /// The task's, request's or goal's title; given only where the caller may read it.
+    title: String,
 }
 
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
@@ -312,6 +318,7 @@ impl From<AgentDepartureKey> for AgentEffectKeyResponse {
         Self {
             space_id: value.space_id,
             key: value.key,
+            title: value.title,
         }
     }
 }
@@ -402,6 +409,10 @@ pub struct NamedStartResponse {
     agent: NamedAgentResponse,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     namespace: Option<SessionNamespaceResponse>,
+    /// The person's BCP 47 language tag.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
     sponsor: NamedAgentResponse,
     binding: SessionBindingResponse,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2660,8 +2671,8 @@ pub(crate) async fn join_org(
     request: Request,
 ) -> Result<Response, AuthProblem> {
     let settings = state.library.settings();
-    if !settings.server_words.offers(
-        lorebay_core::ServerWordPlace::AccountJoinPrompt,
+    if !settings.server_words.offers_message(
+        lorebay_core::PersonWordPlace::AccountJoinPrompt,
         &settings.released,
     ) {
         return Err(lorebay_http::feature_unsupported("org_join_prompt").into());

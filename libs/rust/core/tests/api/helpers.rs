@@ -928,12 +928,12 @@ impl<'a> Pc<'a> {
     }
     pub async fn rm(&self, by: &Caller, who: (&str, Option<Uuid>), c: RemovalConfirmation) -> SmR {
         let (s, sp) = (self.0, self.1);
-        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, c)).map(|_| ())
+        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, (c, None))).map(|_| ())
     }
     pub async fn rm_confirmed(&self, by: &Caller, who: (&str, Option<Uuid>)) -> SmR {
         let (s, sp) = (self.0, self.1);
         let confirmation = match pc_rw!(s, |w| {
-            remove_space_member_in(w, by, sp, who, RemovalConfirmation::Preview)
+            remove_space_member_in(w, by, sp, who, (RemovalConfirmation::Preview, None))
         }) {
             Err(SpaceMemberError::ConfirmPreview(preview)) => {
                 RemovalConfirmation::Confirmed(preview.confirmation)
@@ -941,7 +941,14 @@ impl<'a> Pc<'a> {
             Err(other) => return Err(other),
             Ok(()) => return Ok(()),
         };
-        pc_rw!(s, |w| remove_space_member_in(w, by, sp, who, confirmation)).map(|_| ())
+        pc_rw!(s, |w| remove_space_member_in(
+            w,
+            by,
+            sp,
+            who,
+            (confirmation, None)
+        ))
+        .map(|_| ())
     }
 }
 

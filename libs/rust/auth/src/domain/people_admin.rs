@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::slice::from_ref;
 
 use axum::http::{Method, StatusCode};
+use chrono::{DateTime, Utc};
 use lorebay_core::{
     AgentRemovalPreview, Caller, CallerError, CliSignInEndReason, FreshAction, FreshAsk, FreshNeed,
-    LibraryState, Namespace, OrgRole, Person, PersonChange, PersonDeparturePreview, PersonDetails,
-    PersonError, Preview, RoleChange, Tenant, TenantError, TenantKind, Write, WriteAsk,
-    WriteOperation, WriteSubject, change_person_approved, change_person_as, check_changed,
-    lock_tenant_for_person_change, lock_tenant_for_space_state, person_by_id,
-    preview_person_departure, preview_person_departure_in, remove_person_approved,
+    KnowledgeProposalVendor, LibraryState, Namespace, OrgRole, Person, PersonChange,
+    PersonDeparturePreview, PersonDetails, PersonError, Preview, RoleChange, Tenant, TenantError,
+    TenantKind, Write, WriteAsk, WriteOperation, WriteSubject, change_person_approved,
+    change_person_as, check_changed, lock_tenant_for_person_change, lock_tenant_for_space_state,
+    person_by_id, preview_person_departure, preview_person_departure_in, remove_person_approved,
     remove_person_as, resolve_tenant,
 };
 use lorebay_database::begin_read;
@@ -32,6 +33,7 @@ use super::tenant_deletion::{
     AgentTenantEnding, CliTenantEnding, end_locked_tenant_credentials, end_tenant_credentials,
     lock_tenant_credentials,
 };
+use crate::caller_resolver::load_agent_vendor_marks;
 use crate::entity::account_person;
 use crate::problem::{confirm_removal_message, name_or_role_message, name_too_long_message};
 use crate::repository::account::AccountRepository;
@@ -313,6 +315,7 @@ pub(crate) struct PersonRemovalPreview {
     pub(crate) org: String,
     pub(crate) leaving: bool,
     pub(crate) departure: PersonDeparturePreview,
+    pub(crate) vendors: BTreeMap<String, KnowledgeProposalVendor>,
     pub(crate) cli_sign_ins: u64,
     pub(crate) server: Preview,
 }
@@ -391,10 +394,17 @@ async fn preview_removal(
         &context.namespace.name,
         context.namespace.person_name.as_deref(),
     )?;
+    let now = DateTime::<Utc>::from(state.clock.now());
     let departure =
         preview_person_departure(&state.library, &tx, &context.library_caller, &person.id);
-    let (departure, cli_sign_ins) =
-        removal_effects(&tx, context, &person, target_link.account_id, departure).await?;
+    let (departure, vendors, cli_sign_ins) = removal_effects(
+        &tx,
+        context,
+        (&person, target_link.account_id),
+        now,
+        departure,
+    )
+    .await?;
     let server = removal_server_preview(&state.library, &tx, caller, &person.id).await?;
     tx.commit().await?;
     Ok(PersonRemovalPreview {
@@ -402,6 +412,7 @@ async fn preview_removal(
         org: namespace.name,
         leaving: context.target_id == context.actor_person_id,
         departure,
+        vendors,
         cli_sign_ins,
         server,
     })
@@ -410,18 +421,26 @@ async fn preview_removal(
 async fn removal_effects(
     tx: &DatabaseTransaction,
     context: &WriteContext,
-    person: &Person,
-    account_id: Uuid,
+    (person, account_id): (&Person, Uuid),
+    now: DateTime<Utc>,
     departure: impl Future<Output = anyhow::Result<PersonDeparturePreview>>,
-) -> Result<(PersonDeparturePreview, u64), PeopleError> {
+) -> Result<
+    (
+        PersonDeparturePreview,
+        BTreeMap<String, KnowledgeProposalVendor>,
+        u64,
+    ),
+    PeopleError,
+> {
     if person.removed_at.is_some() {
-        return Ok((PersonDeparturePreview::default(), 0));
+        return Ok((PersonDeparturePreview::default(), BTreeMap::new(), 0));
     }
     let mut departure = departure.await?;
-    merge_sponsored_agents(
+    let vendors = merge_sponsored_agents(
         tx,
         context.tenant_uuid,
         context.target_id,
+        now,
         &mut departure.agents,
     )
     .await?;
@@ -430,20 +449,20 @@ async fn removal_effects(
         .build()
         .count_unended_in_tenant(context.tenant_uuid, account_id)
         .await?;
-    Ok((departure, cli_sign_ins))
+    Ok((departure, vendors, cli_sign_ins))
 }
 
 pub(crate) async fn merge_sponsored_agents(
     tx: &DatabaseTransaction,
     tenant_id: Uuid,
     sponsor_id: Uuid,
+    now: DateTime<Utc>,
     previews: &mut Vec<AgentRemovalPreview>,
-) -> Result<BTreeMap<String, String>, DbErr> {
+) -> anyhow::Result<BTreeMap<String, KnowledgeProposalVendor>> {
     let mut agents: BTreeMap<_, _> = previews
         .drain(..)
         .map(|preview| (preview.agent_id.clone(), preview))
         .collect();
-    let mut harnesses = BTreeMap::new();
     for agent in (AgentRepository { connection: tx })
         .in_sponsor(tenant_id, sponsor_id)
         .await?
@@ -452,7 +471,6 @@ pub(crate) async fn merge_sponsored_agents(
             continue;
         }
         let id = agent.id.to_string();
-        harnesses.insert(id.clone(), agent.vendor_name);
         let entry = agents
             .entry(id.clone())
             .or_insert_with(|| AgentRemovalPreview {
@@ -462,12 +480,23 @@ pub(crate) async fn merge_sponsored_agents(
                 planned_tasks_returned: 0,
                 requests_withdrawn: 0,
                 goals_released: 0,
+                canceled_tasks: Vec::new(),
+                returned_tasks: Vec::new(),
+                withdrawn_requests: Vec::new(),
             });
         entry.agent_name = agent.name;
     }
     previews.extend(agents.into_values());
     previews.sort_by(|a, b| (&a.agent_name, &a.agent_id).cmp(&(&b.agent_name, &b.agent_id)));
-    Ok(harnesses)
+    let agent_ids = previews
+        .iter()
+        .filter_map(|preview| Uuid::parse_str(&preview.agent_id).ok())
+        .collect::<Vec<_>>();
+    let marks = load_agent_vendor_marks(tx, tenant_id, &agent_ids, now).await?;
+    Ok(marks
+        .into_iter()
+        .map(|(id, mark)| (id.to_string(), KnowledgeProposalVendor::from(&mark)))
+        .collect())
 }
 
 const PEOPLE_ROUTE: &str = "/v1/namespaces/{namespace}/people/{person}";
@@ -1400,6 +1429,7 @@ pub(crate) async fn person_control_preview(
     caller: &Caller,
     person: &Person,
     approval: Uuid,
+    now: DateTime<Utc>,
 ) -> Result<PersonRemovalPreview, PeopleError> {
     let context = control_context(write, caller, require_stored_id(&person.id)?).await?;
     let link = AccountPersonRepository {
@@ -1407,13 +1437,13 @@ pub(crate) async fn person_control_preview(
     }
     .by_person(context.tenant_uuid, context.target_id)
     .await?;
-    let (departure, cli_sign_ins) = if let Some(link) = link {
+    let (departure, vendors, cli_sign_ins) = if let Some(link) = link {
         let caller = &context.library_caller;
         let departure = preview_person_departure_in(write, caller, &person.id, Some(approval));
         let tx = write.transaction();
-        removal_effects(tx, &context, person, link.account_id, departure).await?
+        removal_effects(tx, &context, (person, link.account_id), now, departure).await?
     } else {
-        (PersonDeparturePreview::default(), 0)
+        (PersonDeparturePreview::default(), BTreeMap::new(), 0)
     };
     let server =
         removal_server_preview(write.state(), write.transaction(), caller, &person.id).await?;
@@ -1422,6 +1452,7 @@ pub(crate) async fn person_control_preview(
         org: context.namespace.name,
         leaving: caller.person_id == person.id,
         departure,
+        vendors,
         cli_sign_ins,
         server,
     })

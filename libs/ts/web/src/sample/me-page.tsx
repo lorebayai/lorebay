@@ -167,6 +167,8 @@ type ProfileScenario =
   | "time-zone-offer"
   | "me-index"
   | "delete"
+  | "delete-small"
+  | "delete-large"
   | "only-owner"
   | "worst-case"
   | "loading"
@@ -199,6 +201,8 @@ const firstPanel: Partial<Record<ProfileScenario, ProfilePanel>> = {
   "edit-email": "email",
   "time-zone": "zone",
   delete: "delete",
+  "delete-small": "delete",
+  "delete-large": "delete",
   "only-owner": "delete",
   "delete-recent": "delete",
   "delete-failed": "delete",
@@ -347,7 +351,15 @@ export function ProfileStory({
                 : [],
           })),
         }
-      : deletionSample(account, freshRequired);
+      : deletionSample(
+          account,
+          freshRequired,
+          initial === "delete-small"
+            ? "small"
+            : initial === "delete-large"
+              ? "large"
+              : undefined,
+        );
   const [shortcuts, setShortcuts] = useState(true);
   const [panel, setPanel] = useState<ProfilePanel | null>(
     firstPanel[initial] ?? null,

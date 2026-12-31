@@ -98,7 +98,12 @@ export function PhoneHeaderRow({ view }: { view: TaskView }) {
         </TaskLink>
       )}
       {showTitle ? (
-        <h1 className={css.phoneHeaderTitle} data-task-heading="" tabIndex={-1}>
+        <h1
+          className={css.phoneHeaderTitle}
+          data-phone-title=""
+          data-task-heading=""
+          tabIndex={-1}
+        >
           {view.scene.title}
         </h1>
       ) : (

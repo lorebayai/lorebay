@@ -17,10 +17,12 @@ The defaults give unlimited quotas, allow everyone to create, and allow admins t
 With `org.bootstrap` on, `finish_write` creates or renames the org and writes an empty batch
 when unchanged. A `users_file` needs `users_file_accounts` without a custom `account_store`.
 `FileStreams` seal content; `jobs` uses opened parts, `initialize` binds host adapters and `mcp_server_name` defaults to `Lorebay`.
+Hosts use `AppState::host_files(tenant_id)` to read, write and delete sealed files
+under `ext/tenants/<tenant_id>/`. The Host authorizes access and owns the file metadata.
 `run()` parses `serve`, `allowlist add|remove <address>`,
 `rotate-signing-key`, `restore hold|status|release <hold_id>`,
 `account export|close`, `email test --to <address>`, `message send`,
-`org owner` or `act finish|cancel|list`
+`org owner|delete` or `act finish|cancel|list`
 ([operator commands](../../../docs/operator.md)) unless
 `.command(ServerCommand)` is set. `try_parse_from` returns clap errors.
 `sign_in.advanced.operator_wait` sets the wait for every waiting operator act.
@@ -31,9 +33,11 @@ URLs describe Public `/v1` alone; Internal `/openapi.json` includes Internal rou
 may change people, show details to its parties alone, or ask a fresh sign-in.
 Auth registers disconnect and add/change/remove-person `control_operations`.
 `.widget_kinds(kinds)` adds kinds to Home's gallery, each named `<prefix>.<name>`.
-`.server_words(ServerWords)` overrides or skips `ServerWordPlace` words (missing
-uses Core's). `AccountJoinPrompt` turns on `org_join_prompt` (empty gives null);
-`entry_with_surface` gates it. `RouteAsk.space` is optional for org joins.
+`.server_words(ServerWords)` takes English strings for `ServerWordPlace` and
+catalog messages for `PersonWordPlace`. Missing entries use Core's words.
+`PersonWordPlace::AccountJoinPrompt` turns on `org_join_prompt` (empty gives
+null). `entry_message_with_surface` gates it. `RouteAsk.space` is optional for
+org joins.
 Register a host migrator with `.migrations(HostMigrations::of::<M>())` from
 `lorebay-database`. `OssMigrator` applies every numbered migration into
 `lorebay_migration`; the host's migrator uses its own prefixed history table.

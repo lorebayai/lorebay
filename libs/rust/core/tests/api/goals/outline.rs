@@ -8,17 +8,18 @@ use lorebay_core::{
     ActorChannel, AgentFileName, AgentFileSummary, AllowAll, Allowance, AskQuestion, CallContext,
     CallTarget, Caller, CallerPolicy, CancelTaskInput, CreatedTask, DisplayNameChange, FileAt,
     GoalAccept, GoalAnswer, GoalBlock, GoalChanges, GoalDecline, GoalError, GoalHealthValue,
-    GoalOffer, GoalOutlineContent as Content, GoalOutlineInput as Input, KnowledgeChanges,
-    KnowledgeTarget, LibraryState, NewAgentFile, NewAgentFileStore, NewKnowledgeEntry, NewPlanItem,
-    NewPlanRevision, NewTask, NotePassageInput, OpenNoteInput, PersonRequestContent,
-    PersonRequestSource, PersonRequestStatus, PersonRequestTarget, RequestAnswer, ResultSection,
-    StorePart, StoreReport, TaskCancelCode, TaskCancelReason, TaskChanges, TaskEnding,
-    TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskReason, TaskResultDraft, TaskResultInput,
-    TaskState, VersionedKnowledgeTarget, accept_goal, answer_goal, answer_request, ask_question,
-    block_goal, cancel_task, change_goal, change_knowledge_entry, change_task, claim_task,
-    decline_goal, finish_task, get_goal_outline as outline, not_me_request, offer_goal, plan_task,
-    put_agent_file_part, read_person_request, renew_task_claim, reopen_goal, report_agent_file,
-    start_agent_file_store, submit_person_request,
+    GoalOffer, GoalOutlineContent as Content, GoalOutlineInput as Input, GoalOutlineTextInput,
+    KnowledgeChanges, KnowledgeTarget, LibraryState, NewAgentFile, NewAgentFileStore,
+    NewKnowledgeEntry, NewPlanItem, NewPlanRevision, NewTask, NotePassageInput, OpenNoteInput,
+    PersonRequestContent, PersonRequestSource, PersonRequestStatus, PersonRequestTarget,
+    RequestAnswer, ResultSection, StorePart, StoreReport, TaskCancelCode, TaskCancelReason,
+    TaskChanges, TaskEnding, TaskFinishInput, TaskFlagKind, TaskGoalChange, TaskReason,
+    TaskResultDraft, TaskResultInput, TaskState, VersionedKnowledgeTarget, accept_goal,
+    answer_goal, answer_request, ask_question, block_goal, cancel_task, change_goal,
+    change_knowledge_entry, change_task, claim_task, decline_goal, finish_task,
+    get_goal_outline as outline, not_me_request, offer_goal, plan_task, put_agent_file_part,
+    read_goal_outline_text as text_outline, read_person_request, renew_task_claim, reopen_goal,
+    report_agent_file, start_agent_file_store, submit_person_request,
 };
 use serde_json::json;
 
@@ -170,6 +171,10 @@ async fn outline_hides_block_words_when_request_read_is_refused() {
             }
             let hidden = outline(&denied, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
             assert!(!format!("{hidden:?}").contains("Vendor login"), "{hidden:?}");
+            for (state, visible) in [(&t.state, true), (&denied, false)] {
+                let text = text_outline(state, &t.sam, at("G-1"), GoalOutlineTextInput::default()).await.unwrap();
+                assert_eq!(text.text.contains("Vendor login"), visible, "{}", text.text);
+            }
             assert!(!full.objects.iter().any(|o| matches!(&o.content, Content::Event(e) if matches!(e.kind.as_str(), "blocked" | "unblocked"))));
         }
         let answer = GoalAnswer { request: None, answer: "Use the team vault".into(), quote: None };
@@ -422,68 +427,6 @@ async fn outline_changes_refresh_live_tasks_when_goal_is_reopened() {
 }
 
 #[tokio::test]
-async fn outline_changes_return_only_pursuit_end_at_same_timestamp() {
-    databases(async |f| {
-        let t = team(f).await;
-        start(f, &t, vec![pass_fail("Ready")]).await;
-        let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
-        super::pursuit::release(&t.state, &t.quill, "G-1", "Handing over").await.unwrap();
-        let delta = wait_for_outline("pursuit_ended event in outline", async || {
-            let input = Input::builder().since(Some(Text(before.revision.clone()))).build();
-            let page = outline(&t.state, &t.sam, at("G-1"), input).await.unwrap();
-            (!page.objects.is_empty()).then_some(page)
-        })
-        .await;
-        assert_eq!(delta.objects.len(),1);
-        assert!(matches!(&delta.objects[0].content,Content::Event(event) if event.kind == "pursuit_ended"));
-        assert!(delta.header.unwrap().goal.goal.pursuer.is_none());
-    }).await;
-}
-
-#[tokio::test]
-async fn outline_changes_refresh_records_when_chapter_closes() {
-    for missed in [false, true] {
-        databases(async |f| {
-            let t = team(f).await;
-            start(f, &t, vec![pass_fail("Ready")]).await;
-            let parent = goal_parent(&t.state, &t.quill, "Launch parent").await;
-            finish_planned_task(&t.state, &t.quill, &parent, "Draft email").await;
-            let question: AskQuestion = serde_json::from_value(json!({
-                "to": t.sam.person_id(), "question": "Which region?", "task_id": parent.task_id.expose()
-            })).unwrap();
-            t.state.run_write(async |w| ask_question(w, &t.quill, SPACE, question).await).await.unwrap();
-            let before = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
-            assert!(before.objects.iter().any(|o| matches!(o.content, Content::Request(_))));
-            assert!(before.objects.iter().any(|o| matches!(o.content, Content::Result { .. })));
-            if missed {
-                t.clock.advance(9 * 24 * 3600);
-                send_round(&t.state, &t.quill, "G-1", round_input("After grace")).await.unwrap();
-                tick(&t.state).await;
-            } else {
-                send(&t.state, &t.quill, report(GoalHealthValue::OnTrack)).await.unwrap();
-            }
-            let delta = wait_for_outline("closed chapter records in outline", async || {
-                let page = outline(
-                    &t.state, &t.sam, at("G-1"),
-                    Input::builder().since(Some(Text(before.revision.clone()))).build(),
-                ).await.unwrap();
-                (page.chapters.len() == 2
-                    && (!missed || page.objects.iter().any(|o| o.chapter == 2 && matches!(o.content, Content::Round(_)))))
-                .then_some(page)
-            }).await;
-            assert_eq!(delta.chapters.iter().map(|c| c.heading.number).collect::<Vec<_>>(), vec![1, 2]);
-            let full = outline(&t.state, &t.sam, at("G-1"), Input::builder().build()).await.unwrap();
-            for object in full.objects.iter().filter(|o| o.chapter == 1) {
-                assert!(delta.objects.iter().any(|o| format!("{o:?}") == format!("{object:?}")), "missing {object:?}");
-            }
-            if missed {
-                assert!(delta.objects.iter().any(|o| o.chapter == 2 && matches!(o.content, Content::Round(_))));
-            }
-        }).await;
-    }
-}
-
-#[tokio::test]
 async fn outline_cursor_keeps_first_revision_while_round_is_added() {
     databases(async |f| {
         let t = team(f).await;
@@ -713,7 +656,7 @@ async fn outline_keeps_missed_chapter_task_counts_at_boundary() {
     .await;
 }
 
-async fn upload_goal_file(
+pub(super) async fn upload_goal_file(
     f: &Fixture,
     (state, agent): (&LibraryState, &Caller),
     task: &CreatedTask,

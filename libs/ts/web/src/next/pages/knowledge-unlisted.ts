@@ -1,3 +1,4 @@
+import { getTranslations } from "next-intl/server";
 import type {
   DecisionReview,
   KnowledgeReview,
@@ -15,6 +16,7 @@ import {
 } from "../../server/knowledge-own-change";
 import { namesOf, whoseChange } from "../../server/knowledge-review";
 import { proposalDifference } from "../../views/spaces/requests/knowledge-batch-receipt";
+import { projectProposalDecision } from "../../views/spaces/requests/proposal-decision";
 
 function reviewState(
   status: KnowledgeProposalItem["status"],
@@ -39,7 +41,7 @@ function reviewState(
 /** Adds the changes the open proposals list leaves out for this reader: Rule changes and those already decided. The reader can decide none of them here. */
 export async function withUnlisted(
   namespace: string,
-  space: SpaceStanding & { slug: string },
+  space: SpaceStanding & { id: string },
   row: {
     id: string;
     words: InboxRequest["words"];
@@ -51,11 +53,11 @@ export async function withUnlisted(
   const asked =
     row.words && "proposals" in row.words ? row.words.proposals : [];
   if (asked.length <= listed.length) return review;
-  const scope = { namespace, space: space.slug };
-  const request = await call(getKnowledgeRequest, {
-    ...scope,
-    request: row.id,
-  });
+  const scope = { namespace, space: space.id };
+  const [request, t] = await Promise.all([
+    call(getKnowledgeRequest, { ...scope, request: row.id }),
+    getTranslations(),
+  ]);
   const mine = whoseChange(request, viewerPersonId);
   const unlisted = await Promise.all(
     request.proposals
@@ -134,6 +136,7 @@ export async function withUnlisted(
             written_for: item.base_version,
             state: reviewState(item.status),
             takenBackBy: item.taken_back_by,
+            decision: projectProposalDecision(t, request.id, item),
             out_of_date: pending && item.outdated === true,
             rule_change: item.rule_change === true,
             viewed: false,

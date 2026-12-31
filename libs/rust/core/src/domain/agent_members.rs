@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::slice::{from_mut, from_ref};
 
-use lorebay_messages::{Catalogs, Message, Value, message};
+use lorebay_messages::{Catalogs, Locale, Message, Value, message};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use serde::Serialize;
@@ -342,6 +342,8 @@ pub struct JoinPromptRequest<'a> {
     pub tool: Option<&'a str>,
     pub connect_step: ConnectStep,
     pub naming: ToolNaming,
+    #[builder(default = Locale::ENGLISH)]
+    pub locale: Locale,
 }
 
 /// Adds a connect step and message, preferring the caller's most recently used live tool.
@@ -386,6 +388,7 @@ pub async fn get_space_join_prompt_for_tool(
             tool,
             &prompt.namespace.slug,
             &prompt.mcp_address,
+            request.locale,
         );
         prompt.connect_step = Some(step);
         prompt.connect_note = note.filter(|_| caller.channel == Some(ActorChannel::Web));
@@ -2957,6 +2960,7 @@ async fn save_agent_membership(
         removed_cause: Set(None),
         removed_actor_name: Set(returning.and_then(|member| member.removed_actor_name.clone())),
         removed_actor_at: Set(returning.and_then(|member| member.removed_actor_at)),
+        owner_transferred_at: Set(None),
         return_needs_ok: Set(returning.is_some()),
         removed_at: Set(None),
         admitted_at: Set((state == "active").then_some(now).or(admitted_at)),

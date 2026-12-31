@@ -16,9 +16,9 @@ import { ManualCopy } from "../manual-copy";
 import styles from "./sample-rows.module.css";
 
 const descriptionKeys = {
-  tasks: "ui.shared.sampleRows.tasksDescription",
-  files: "ui.shared.sampleRows.filesDescription",
-  spend: "ui.shared.sampleRows.spendDescription",
+  tasks: "ui.compositions.sampleRows.tasksDescription",
+  files: "ui.compositions.sampleRows.filesDescription",
+  spend: "ui.compositions.sampleRows.spendDescription",
 } as const;
 const fileIcons = [Presentation, Sheet, Link] as const;
 const taskWidths = ["62%", "44%", "74%"];
@@ -52,14 +52,14 @@ export function SampleRows({
 }: SampleRowsProps) {
   const t = useTranslations();
   const labels: SampleRowsLabels = {
-    sample: t("ui.shared.sampleRows.sample"),
+    sample: t("ui.compositions.sampleRows.sample"),
     description: t(descriptionKeys[variant]),
     fileTypes: [
-      t("ui.shared.sampleRows.deck"),
-      t("ui.shared.sampleRows.sheet"),
-      t("ui.shared.sampleRows.link"),
+      t("ui.compositions.sampleRows.deck"),
+      t("ui.compositions.sampleRows.sheet"),
+      t("ui.compositions.sampleRows.link"),
     ],
-    filesNote: t("ui.shared.sampleRows.filesNote"),
+    filesNote: t("ui.compositions.sampleRows.filesNote"),
     ...customLabels,
   };
   return renderElement(
@@ -162,15 +162,17 @@ function CopyPrompt({
   const labels: SamplePromptActionLabels = {
     copy: (name) =>
       name
-        ? t.markup("ui.shared.samplePromptAction.copyFor", {
+        ? t.markup("ui.compositions.samplePromptAction.copyFor", {
             agent: name,
             v: (text) => text,
           })
-        : t("ui.shared.samplePromptAction.copy"),
-    copied: t("ui.shared.samplePromptAction.copied"),
-    retry: t("ui.shared.samplePromptAction.retry"),
-    copiedAnnouncement: t("ui.shared.samplePromptAction.copiedAnnouncement"),
-    manual: t("ui.shared.samplePromptAction.manual"),
+        : t("ui.compositions.samplePromptAction.copy"),
+    copied: t("ui.compositions.samplePromptAction.copied"),
+    retry: t("ui.compositions.samplePromptAction.retry"),
+    copiedAnnouncement: t(
+      "ui.compositions.samplePromptAction.copiedAnnouncement",
+    ),
+    manual: t("ui.compositions.samplePromptAction.manual"),
     ...customLabels,
   };
   const [feedback, setFeedback] = useState<"copied" | "failed">();
@@ -229,7 +231,7 @@ function CopyPrompt({
             : customLabels?.copy
               ? labels.copy(agentName)
               : agentName
-                ? t.rich("ui.shared.samplePromptAction.copyFor", {
+                ? t.rich("ui.compositions.samplePromptAction.copyFor", {
                     agent: agentName,
                     v: (value) => <bdi>{value}</bdi>,
                   })

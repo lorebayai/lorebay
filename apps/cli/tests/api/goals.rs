@@ -717,6 +717,7 @@ async fn assert_cli_handover(server: &Server, space: &str, env_q: &[(String, Str
     let pursued = run_shell(server, &env_l, &["goal", "pursue", "G-1"]).await;
     assert_success(&pursued);
     let out = String::from_utf8_lossy(&pursued.stdout);
+    assert_cli_pursue_outline(server, &env_l, &out).await;
     assert!(out.contains("Plan rev 1 · 0 of 1 items done"), "{out}");
     assert!(
         out.contains(
@@ -749,6 +750,20 @@ async fn assert_cli_handover(server: &Server, space: &str, env_q: &[(String, Str
         )
         .await,
     );
+}
+
+async fn assert_cli_pursue_outline(server: &Server, env: &[(String, String)], out: &str) {
+    assert!(out.contains("Chapter 1 · "), "{out}");
+    assert!(!out.contains("G-1 · terms v1"), "{out}");
+    let pursued_json = run_shell(server, env, &["goal", "pursue", "G-1", "--json"]).await;
+    assert_success(&pursued_json);
+    let pursued_body = body(&pursued_json);
+    let outline_text = pursued_body["outline"]["text"].as_str().unwrap_or_default();
+    let bearings_text = pursued_body["bearings"]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(!outline_text.is_empty(), "{pursued_body}");
+    assert!(!bearings_text.is_empty(), "{pursued_body}");
 }
 
 #[tokio::test]
@@ -2006,6 +2021,36 @@ async fn goal_decline_infers_change_version_while_offer_waits_on_another_member(
 }
 
 #[tokio::test]
+async fn goal_outline_prints_the_same_text_and_chapter_as_the_web_api() {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    for chapter in [false, true] {
+        let path = format!(
+            "{}/goals/G-1/outline?text=true{}",
+            space_path(&space),
+            if chapter { "&chapter=1" } else { "" }
+        );
+        let web = get(&server, &path).await;
+        let mut args = vec!["--json"];
+        if chapter {
+            args.extend(["--chapter", "1"]);
+        }
+        let output = goal_command(&server, &space, "outline", &args).await;
+        assert_success(&output);
+        assert_eq!(body(&output), web);
+        let plain = goal_command(
+            &server,
+            &space,
+            "outline",
+            if chapter { &["--chapter", "1"] } else { &[] },
+        )
+        .await;
+        assert_success(&plain);
+        assert!(String::from_utf8_lossy(&plain.stdout).contains(web["text"].as_str().unwrap()));
+    }
+}
+
+#[tokio::test]
 async fn goal_suggestions_withdraw_read_back_correct_address_and_decline_work_from_cli() {
     let (server, space, agent_id, env, agent) = setup_cli_goal_suggestions().await;
     let s1 = server
@@ -2343,4 +2388,29 @@ async fn goal_decide_after_not_me_exits_without_opening_browser() {
             .contains("took this answer back")
     );
     assert!(!marker.exists());
+}
+
+#[tokio::test]
+async fn goal_set_derives_title_up_to_server_texts_title_limit() {
+    let server = Server::signed_in_with(json!({"texts": {"title": 400}})).await;
+    let space = create(&server, "Long titles").await;
+    let outcome = format!("{}end", "word ".repeat(59));
+    assert_eq!(outcome.chars().count(), 298);
+    let output = server
+        .run(&[
+            "goal",
+            "set",
+            "--space",
+            &space,
+            "--outcome",
+            &outcome,
+            "--check",
+            "Ready",
+            "--due",
+            "2027-01-15",
+            "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(body(&output)["title"], outcome);
 }

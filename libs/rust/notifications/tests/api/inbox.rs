@@ -10,10 +10,10 @@ use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_auth::display_revisions_in;
 use lorebay_core::{
-    Applied, Caller, Event, KnowledgeTarget, LiveBus, LiveMessage, LogHandler, NewKnowledgeEntry,
-    OrgRole, PersonRequestContent, PersonRequestSource, RecordRef, Scope, TenantKind,
-    VersionedKnowledgeTarget, create_knowledge_entry, delete_knowledge_entry, people_in_tenant,
-    submit_person_request,
+    Actor, ActorChannel, ActorKind, Applied, Caller, Event, KnowledgeTarget, LiveBus, LiveMessage,
+    LogHandler, NewKnowledgeEntry, OrgRole, PersonRequestContent, PersonRequestSource, RecordRef,
+    Scope, TenantKind, VersionedKnowledgeTarget, create_knowledge_entry, delete_knowledge_entry,
+    people_in_tenant, submit_person_request,
 };
 use lorebay_database::Database;
 use lorebay_live::InProcessLiveBus;
@@ -76,6 +76,74 @@ async fn inbox_counts_leave_out_spaces_reader_cant_open() -> Result<()> {
         let (status, body) = harness.get("alice", "password:bob").await?;
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["code"], "not_found.generic");
+        Ok(())
+    })
+    .await
+}
+
+async fn set_space_private(db: &TestDatabase, space: Uuid) -> Result<()> {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+    let tx = db.database.begin_write().await?;
+    tx.execute(
+        Query::update()
+            .table(Alias::new("space"))
+            .value(Alias::new("visibility"), "private")
+            .and_where(Expr::col(Alias::new("id")).eq(space)),
+    )
+    .await?;
+    db.database.commit_write(tx).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn former_owner_returned_reaches_inviter_shows_members_link_and_skips_mail() -> Result<()> {
+    with_database(async |db| {
+        let harness = InboxHarness::new(db).await?;
+        let space = harness.space("alice").await?;
+        set_space_private(db, space).await?;
+        let (mut event, mut directory) = fan_out(1)?;
+        let person = event.recipients[0];
+        event.kind = "member.former_owner_returned".into();
+        event.tenant_id = Some(harness.tenant);
+        event.actor = Some(
+            Actor::builder()
+                .kind(ActorKind::Person)
+                .person_id(harness.person)
+                .channel(ActorChannel::WebApi)
+                .build(),
+        );
+        event.recipients = vec![harness.person];
+        event.refs.space_id = Some(space);
+        event.refs.record = Some(RecordRef::builder().kind("person").id(person).build());
+        directory.accounts = HashMap::from([(harness.person, harness.account)]);
+        let producer = consumer(
+            core_types(),
+            directory,
+            Arc::new(InProcessLiveBus::new(100)),
+            0,
+        )?;
+        project(db, &producer, &[event]).await?;
+        let row = only_update(&db.database, harness.account, harness.tenant).await?;
+        assert_eq!(row.type_key, "spaces.former_owner_returned");
+        assert!(
+            list_deliveries(db.database.connection(), harness.account)
+                .await?
+                .is_empty(),
+            "former-owner notice must never queue email"
+        );
+        let uri = format!("/namespaces/team/inbox/{}", row.code);
+        let (status, shown) = harness.get_uri(&uri, "password:alice").await?;
+        assert_eq!(status, StatusCode::OK, "{shown}");
+        let text = shown["text"].as_str().context("text")?;
+        assert!(text.contains("is back\nThey owned "), "{text}");
+        assert_eq!(shown["action"]["label"], "Open Members");
+        assert!(
+            shown["action"]["url"]
+                .as_str()
+                .is_some_and(|url| url.ends_with("/members")),
+            "{shown}"
+        );
         Ok(())
     })
     .await

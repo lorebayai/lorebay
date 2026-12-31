@@ -204,7 +204,14 @@ async fn waiting_token_departure_notice_names_the_space() {
 }
 
 async fn remove_member_confirmed(internal: SocketAddr, path: &str, actor: &str) {
-    let preview = json_call(internal, ("DELETE", path), actor, json!({"confirm":false}), 422).await;
+    let preview = json_call(
+        internal,
+        ("DELETE", path),
+        actor,
+        json!({"confirm":false}),
+        422,
+    )
+    .await;
     let confirmation = preview["confirmation"].as_str().unwrap().to_owned();
     json_call(
         internal,

@@ -18,9 +18,10 @@ use lorebay_http::{
 };
 use lorebay_messages::{Message, Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, InvalidField, PreviewItem, Problem, ProblemMembers};
-use serde_json::{Map, json};
+use serde_json::{Map, Value, json};
 
 use crate::messages;
+use crate::spaces::ArchivePreviewRecord;
 
 pub(crate) const ACCESS_ROLE_NOT_ALLOWED: ErrorCode = ErrorCode {
     code: "access.role_not_allowed",
@@ -75,6 +76,12 @@ pub(crate) const KNOWLEDGE_RULES_LIMIT_REACHED: ErrorCode = ErrorCode {
     code: "knowledge.rules_limit_reached",
     status: 409,
     title: "Rules limit reached",
+    exit_code: 1,
+};
+const KNOWLEDGE_STEP_UP_REQUIRED: ErrorCode = ErrorCode {
+    code: "knowledge.step_up_required",
+    status: 409,
+    title: "Step-up required",
     exit_code: 1,
 };
 pub(crate) const KNOWLEDGE_VERSION_CHANGED: ErrorCode = ErrorCode {
@@ -530,21 +537,16 @@ impl From<SpaceError> for ApiProblem {
         match error {
             SpaceError::Access(error) => error.into(),
             SpaceError::ArchiveConfirm(preview) => {
-                let mut problem = validation_failed(Vec::new());
-                problem.detail = detail;
-                problem.confirmation = Some(preview.confirmation.clone());
-                problem.preview = Some(vec![archive_preview_item(&preview)]);
-                problem.into()
+                archive_problem(validation_failed(Vec::new()), detail, preview)
             }
-            SpaceError::PreviewChanged(preview) => {
-                let mut problem = Problem::builder()
+            SpaceError::PreviewChanged(preview) => archive_problem(
+                Problem::builder()
                     .code(REQUEST_PREVIEW_CHANGED)
-                    .detail(detail)
-                    .build();
-                problem.confirmation = Some(preview.confirmation.clone());
-                problem.preview = Some(vec![archive_preview_item(&preview)]);
-                problem.into()
-            }
+                    .detail(detail.clone())
+                    .build(),
+                detail,
+                *preview,
+            ),
             SpaceError::DeleteConfirm(preview) => delete_space_preview(preview, detail),
             SpaceError::NameChanged { .. } => Problem::builder()
                 .code(SPACE_NAME_CHANGED)
@@ -907,7 +909,8 @@ impl From<PersonRequestError> for ApiProblem {
             return Self::new(code, error.message());
         }
         match error {
-            error @ (PersonRequestError::ConfirmRequired { .. }
+            error @ (PersonRequestError::BatchNotViewed { .. }
+            | PersonRequestError::ConfirmRequired { .. }
             | PersonRequestError::LeavePreviewChanged { .. }
             | PersonRequestError::PreviewChanged { .. }
             | PersonRequestError::ProposalChanged { .. }) => error
@@ -970,6 +973,7 @@ fn person_request_code(error: &PersonRequestError) -> Option<ErrorCode> {
         }
         PersonRequestError::OwnParty { .. } => ACCESS_ROLE_NOT_ALLOWED,
         PersonRequestError::ProposalStale => KNOWLEDGE_PROPOSAL_STALE,
+        PersonRequestError::StepUpRequired => KNOWLEDGE_STEP_UP_REQUIRED,
         _ => return None,
     })
 }
@@ -1078,24 +1082,21 @@ fn invalid_request_input(error: PersonRequestError) -> ApiProblem {
     ApiProblem::invalid(field, code, error.message())
 }
 
-fn archive_preview_item(preview: &lorebay_core::ArchivePreview) -> PreviewItem {
-    let record = BTreeMap::from([
-        (
-            "agents_disconnected".into(),
-            preview.agents_disconnected.into(),
-        ),
-        ("tasks_canceled".into(), preview.tasks_canceled.into()),
-        (
-            "planned_tasks_returned".into(),
-            preview.planned_tasks_returned.into(),
-        ),
-        (
-            "requests_withdrawn".into(),
-            preview.requests_withdrawn.into(),
-        ),
-        ("goals_frozen".into(), preview.goals_frozen.into()),
-    ]);
-    PreviewItem::Record(record)
+fn archive_problem(
+    mut problem: Problem,
+    detail: Message,
+    preview: lorebay_core::ArchivePreview,
+) -> ApiProblem {
+    problem.detail = detail;
+    problem.confirmation = Some(preview.confirmation.clone());
+    let record = ArchivePreviewRecord::from(preview);
+    let map = match serde_json::to_value(record) {
+        Ok(Value::Object(map)) => map.into_iter().collect(),
+        Ok(_) => BTreeMap::new(),
+        Err(error) => return ApiProblem::internal(&error),
+    };
+    problem.preview = Some(vec![PreviewItem::Record(map)]);
+    problem.into()
 }
 
 fn confirm_member_change(
@@ -1138,7 +1139,7 @@ fn render_member_removal_preview(preview: lorebay_core::MemberRemovalPreview) ->
 fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<PreviewItem> {
     let person = |person: lorebay_core::PreviewPerson| {
         let (id, username, name) = (person.id, person.username, person.name);
-        serde_json::json!({"id": id, "username": username, "name": name})
+        json!({"id": id, "username": username, "name": name})
     };
     let mut items: Vec<_> = preview
         .goals
@@ -1148,25 +1149,19 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
     items.extend(preview.agents.into_iter().map(|agent| {
         PreviewItem::Record(
             [
-                ("kind".into(), serde_json::json!("agent")),
-                ("agent_id".into(), serde_json::json!(agent.agent_id)),
-                ("agent_name".into(), serde_json::json!(agent.agent_name)),
-                (
-                    "tasks_canceled".into(),
-                    serde_json::json!(agent.tasks_canceled),
-                ),
+                ("kind".into(), json!("agent")),
+                ("agent_id".into(), json!(agent.agent_id)),
+                ("agent_name".into(), json!(agent.agent_name)),
+                ("tasks_canceled".into(), json!(agent.tasks_canceled)),
                 (
                     "planned_tasks_returned".into(),
-                    serde_json::json!(agent.planned_tasks_returned),
+                    json!(agent.planned_tasks_returned),
                 ),
-                (
-                    "requests_withdrawn".into(),
-                    serde_json::json!(agent.requests_withdrawn),
-                ),
-                (
-                    "goals_released".into(),
-                    serde_json::json!(agent.goals_released),
-                ),
+                ("requests_withdrawn".into(), json!(agent.requests_withdrawn)),
+                ("goals_released".into(), json!(agent.goals_released)),
+                ("canceled_tasks".into(), json!(agent.canceled_tasks)),
+                ("returned_tasks".into(), json!(agent.returned_tasks)),
+                ("withdrawn_requests".into(), json!(agent.withdrawn_requests)),
             ]
             .into(),
         )
@@ -1174,8 +1169,8 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
     items.extend(preview.requests.into_iter().map(|group| {
         PreviewItem::Record(
             [
-                ("kind".into(), serde_json::json!("requests")),
-                ("count".into(), serde_json::json!(group.count)),
+                ("kind".into(), json!("requests")),
+                ("count".into(), json!(group.count)),
                 ("recipient".into(), person(group.recipient)),
             ]
             .into(),
@@ -1184,11 +1179,8 @@ fn render_member_effects(preview: lorebay_core::MemberRemovalPreview) -> Vec<Pre
     if preview.requests_withdrawn > 0 {
         items.push(PreviewItem::Record(
             [
-                ("kind".into(), serde_json::json!("withdrawn_requests")),
-                (
-                    "count".into(),
-                    serde_json::json!(preview.requests_withdrawn),
-                ),
+                ("kind".into(), json!("withdrawn_requests")),
+                ("count".into(), json!(preview.requests_withdrawn)),
             ]
             .into(),
         ));

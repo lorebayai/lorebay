@@ -82,34 +82,6 @@
   padding: var(--space-xl) var(--space-gutter-phone);
 }
 
-.onlyFinished {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm) var(--space-md);
-  padding-block: var(--space-lg);
-  padding-inline: var(--space-md);
-  border: var(--space-border) solid var(--color-outline-subtle);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-sheet);
-  color: var(--color-on-surface-muted);
-  font: var(--type-body-md);
-}
-
-.onlyFinished p {
-  margin: 0;
-}
-
-.page[data-space-phone] .onlyFinished {
-  border-inline: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  padding-inline: var(--space-gutter-phone);
-}
-
 .loadingSheet {
   display: grid;
   overflow: hidden;
@@ -386,6 +358,30 @@
   display: grid;
   gap: var(--space-sm);
   min-inline-size: 0;
+}
+
+.page[data-space-phone] .list {
+  container: goals-phone-list / inline-size;
+}
+
+/* Large text leaves a name no room beside its status, so the status goes under it. */
+@container goals-phone-list (inline-size < 18rem) {
+  .phoneTop {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .phoneTitle {
+    display: -webkit-box;
+    flex: none;
+    align-self: stretch;
+    min-inline-size: 0;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .phoneViewSwitch {

@@ -46,7 +46,7 @@ pub(super) async fn health(
         }
         format!("{path}?{}", ser.finish())
     };
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &url, None)
         .await?;
     let next = body["next_cursor"]
@@ -56,6 +56,15 @@ pub(super) async fn health(
     let mut outcome = render_health(body);
     outcome.next = next;
     Ok(outcome)
+}
+
+pub(super) async fn reads(store: &Store, supplied: Option<&str>) -> Result<Outcome> {
+    let space = Space::required(store, supplied, KNOWLEDGE_GROUP).await?;
+    let url = space.path(&[KNOWLEDGE_GROUP, "health", "reads"])?;
+    let body = Http::for_session(&space.session)?
+        .authorized(&space.session, Method::GET, &url, None)
+        .await?;
+    Ok(render_reads(body))
 }
 
 fn health_query(
@@ -129,6 +138,45 @@ fn format_counts_line(counts: &Value) -> String {
     parts.join(" · ")
 }
 
+fn render_reads(body: Value) -> Outcome {
+    let mut lines = vec![output::safe(&format!(
+        "Agent reads over {} days, {} to {}",
+        body["days"],
+        body["first_day"].as_str().unwrap_or_default(),
+        body["last_day"].as_str().unwrap_or_default(),
+    ))];
+    if let Some(entries) = body["entries"]
+        .as_array()
+        .filter(|entries| !entries.is_empty())
+    {
+        lines.push("KEY  PATH  READS  DAYS".to_owned());
+        for entry in entries {
+            let key = entry["key"].as_str().unwrap_or_default();
+            let path = entry["path"].as_str().unwrap_or_default();
+            let daily = entry["daily"]
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let reads: u64 = daily.iter().filter_map(|day| day["reads"].as_u64()).sum();
+            let days = daily
+                .iter()
+                .map(|day| {
+                    format!(
+                        "{} {}",
+                        day["day"].as_str().unwrap_or_default(),
+                        day["reads"]
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" · ");
+            lines.push(output::safe(&format!("{key}  {path}  {reads}  {days}")));
+        }
+    } else {
+        lines.push("No agent reads.".to_owned());
+    }
+    Outcome::text(body, lines.join("\n"))
+}
+
 fn render_health(body: Value) -> Outcome {
     let counts = &body["counts"];
     let mut lines = vec![format!(
@@ -186,7 +234,7 @@ pub(super) async fn up_to_date(
     let (space, entry, link_revision) =
         entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
     let chosen_version = records::merge_version(link_revision, version)?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
     let result = async {
         let target = resolve_write_target(
@@ -228,7 +276,7 @@ pub(super) async fn review_date(
     on: Option<String>,
 ) -> Result<Outcome> {
     let (space, entry, _) = entry_named(store, supplied, entry, KNOWLEDGE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let write = WriteKey::begin(store, &space.session.sign_in, None).await?;
     let result = async {
         let target = resolve_write_target(

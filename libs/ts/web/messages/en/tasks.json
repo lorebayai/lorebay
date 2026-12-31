@@ -150,7 +150,6 @@
     "agentHarness": "{agent}, {harness}"
   },
   "fold": {
-    "count": "<label></label> <number>{count, number}</number>",
     "fewer": "Show fewer",
     "oldest": "{count, plural, one {+ # more, oldest first} other {+ # more, oldest first}}",
     "more": "{count, plural, one {+ # more} other {+ # more}}"
@@ -264,6 +263,7 @@
     "cantOpenLabel": "Can’t open",
     "verifiedItem": "- {key} {what} ({stateLine})",
     "verifiedItemEvidence": "- {key} {what} ({stateLine}) — {evidence}",
+    "verifiedItemSummary": "- {what} ({stateLine})",
     "addressedWhen": "Addressed · {when} · <link></link>",
     "agentAskedPerson": "<agent></agent> asked <who></who>",
     "agentReportsFailed": "<agent></agent> reports it failed:",

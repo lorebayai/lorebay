@@ -79,11 +79,12 @@ export function WaitingRequestBar({
     >
       {quiet ? (
         <span className={css.otherAnswerer}>
-          <RecordMark actor={actor} />
+          {actor.name && <RecordMark actor={actor} />}
           <span data-request-words="">{title}</span>
         </span>
       ) : (
         !held &&
+        actor.name &&
         (taskRequest && !actor.harness && !actor.tint ? (
           <span role="img" aria-label={actor.name}>
             <RecordMark actor={actor} />

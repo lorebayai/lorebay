@@ -58,6 +58,7 @@ fn add_operator_act_checks(mut table: TableCreateStatement) -> TableCreateStatem
                 "account_export",
                 "account_close",
                 "message_send",
+                "org_delete",
                 "org_owner",
                 "record_erase",
             ]),
@@ -86,11 +87,15 @@ fn add_operator_act_checks(mut table: TableCreateStatement) -> TableCreateStatem
         ))
         .check((
             "operator_act_proof_one_check",
-            length(A::ProofOne).between(1, MAX_TEXT),
+            Expr::col(A::ProofOne)
+                .is_null()
+                .or(length(A::ProofOne).between(1, MAX_TEXT)),
         ))
         .check((
             "operator_act_proof_two_check",
-            length(A::ProofTwo).between(1, MAX_TEXT),
+            Expr::col(A::ProofTwo)
+                .is_null()
+                .or(length(A::ProofTwo).between(1, MAX_TEXT)),
         ))
         .check((
             "operator_act_by_name_check",
@@ -114,7 +119,7 @@ fn add_message_checks(mut table: TableCreateStatement) -> TableCreateStatement {
                 .and(Expr::col(A::ProofOne).is_not_null())
                 .and(Expr::col(A::ProofTwo).is_not_null())
                 .or(Expr::col(A::Command)
-                    .is_in(["message_send", "record_erase"])
+                    .is_in(["message_send", "org_delete", "record_erase"])
                     .and(Expr::col(A::AccountId).is_null())
                     .and(Expr::col(A::ProofOne).is_null())
                     .and(Expr::col(A::ProofTwo).is_null())),

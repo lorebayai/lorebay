@@ -24,7 +24,7 @@ use super::{AgentMark, KnowledgeTarget, Task, TaskError, TaskFlag, TaskFlagKind,
 use crate::entity::{space_task as task, space_task_blocker as blocker, space_task_knowledge};
 use crate::repository::{
     GoalPursuitRepository, KnowledgeRepository, TaskBlockerRepository, TaskKnowledgeRepository,
-    TaskRepository, TaskSnapshot,
+    TaskRepository,
 };
 use crate::{Caller, LibraryState, TextSanitizer, Write, messages};
 
@@ -558,7 +558,7 @@ async fn linked_tasks(
         return Ok(HashMap::new());
     }
     // Waiting is derived from open requests, so a stored state can't be shown.
-    let snapshot = Box::pin(TaskSnapshot::for_tasks(tx, ids, db_now, lease)).await?;
+    let snapshot = Box::pin(super::task_snapshot::for_tasks(tx, ids, db_now, lease)).await?;
     let rows = Box::pin(
         TaskRepository::builder()
             .connection(tx)

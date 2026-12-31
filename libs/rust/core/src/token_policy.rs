@@ -38,6 +38,13 @@ impl TokenIdentity {
         )
     }
 
+    pub(crate) fn personal_context() -> Refusal {
+        refusal(
+            "token.personal_context_not_allowed",
+            message!(messages, "token-personal-context-not-allowed"),
+        )
+    }
+
     pub fn space_only(&self, space: &str) -> Refusal {
         refusal(
             "token.space_only",
@@ -74,6 +81,11 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         return Ok(false);
     };
     let namespace = match operation {
+        WriteOperation::ApprovePersonalContextProposal
+        | WriteOperation::DeclinePersonalContextProposal
+        | WriteOperation::DeletePersonalContext
+        | WriteOperation::ProposePersonalContext
+        | WriteOperation::SetPersonalContext => return Err(TokenIdentity::personal_context()),
         WriteOperation::AddAccountEvent
         | WriteOperation::AddExportContents
         | WriteOperation::AddFileTexts
@@ -84,7 +96,6 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::AddRenditions
         | WriteOperation::AddRequestReminders
         | WriteOperation::AddRun
-        | WriteOperation::ApprovePersonalContextProposal
         | WriteOperation::ArchiveSpace
         | WriteOperation::BindAgentSession
         | WriteOperation::ChangeAccountStop
@@ -123,7 +134,6 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::CreateStepUp
         | WriteOperation::CreateTenant
         | WriteOperation::DeclineAgent
-        | WriteOperation::DeclinePersonalContextProposal
         | WriteOperation::DeleteAccount
         | WriteOperation::DeleteFile
         | WriteOperation::DeleteCliSignIn
@@ -132,7 +142,6 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::DeleteExpiredDeviceSignInRequests
         | WriteOperation::DeleteExpiredHandOffs
         | WriteOperation::DeleteExpiredSignIns
-        | WriteOperation::DeletePersonalContext
         | WriteOperation::DeleteReadyExports
         | WriteOperation::DeleteReplacedRefreshTokens
         | WriteOperation::DeleteSession
@@ -151,7 +160,6 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::LeaveSpace
         | WriteOperation::MarkUnusedAgentSignIn
         | WriteOperation::OkAgent
-        | WriteOperation::ProposePersonalContext
         | WriteOperation::RecordKeyOutcome
         | WriteOperation::RecordSpaceContextDelivery
         | WriteOperation::RecordStepUpOpener
@@ -166,8 +174,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::RestoreSpace
         | WriteOperation::RestoreSpaceLayout
         | WriteOperation::RevokeExports
-        | WriteOperation::RotateJoinCode
-        | WriteOperation::SetPersonalContext => return Err(token.control()),
+        | WriteOperation::RotateJoinCode => return Err(token.control()),
         WriteOperation::AcceptGoal
         | WriteOperation::AcceptTask
         | WriteOperation::AckGoal
@@ -230,6 +237,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::ProposeGoalChange
         | WriteOperation::PursueGoal
         | WriteOperation::ReadBackSuggestion
+        | WriteOperation::ReassignRequest
         | WriteOperation::RecordRequestPickup
         | WriteOperation::RecordKnowledgeReads
         | WriteOperation::RecordSuggestionPickup
@@ -253,6 +261,7 @@ fn local(call: &CallContext<'_>) -> Result<bool, Refusal> {
         | WriteOperation::SuggestTask
         | WriteOperation::UpToDateKnowledge
         | WriteOperation::VerifyTask
+        | WriteOperation::ViewKnowledge
         | WriteOperation::WithdrawPersonRequest
         | WriteOperation::WithdrawReport
         | WriteOperation::WithdrawRequest

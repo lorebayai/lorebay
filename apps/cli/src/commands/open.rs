@@ -342,7 +342,7 @@ fn later_version(outcome: Outcome, latest: Option<i64>, requested: i64) -> Outco
 }
 
 async fn suggestion_and_target(space: &Space, key: &str) -> Result<Outcome> {
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::GET,

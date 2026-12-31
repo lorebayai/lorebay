@@ -228,14 +228,14 @@ export function AnchorChipList({
   const t = useTranslations();
   const labels: AnchorChipLabels = {
     selectedIn: (version, latest) =>
-      t("ui.requests.anchorChip.selectedIn", { version, latest }),
-    lookAt: (latest) => t("ui.requests.anchorChip.lookAt", { latest }),
-    remove: (name) => t("ui.requests.anchorChip.remove", { name }),
-    removeQuote: t("ui.requests.anchorChip.removeQuote"),
-    removeSelection: t("ui.requests.anchorChip.removeSelection"),
-    quoteRemoved: t("ui.requests.anchorChip.quoteRemoved"),
-    anchorRemoved: t("ui.requests.anchorChip.anchorRemoved"),
-    deleted: t("ui.requests.anchorChip.deleted"),
+      t("ui.compositions.anchorChip.selectedIn", { version, latest }),
+    lookAt: (latest) => t("ui.compositions.anchorChip.lookAt", { latest }),
+    remove: (name) => t("ui.compositions.anchorChip.remove", { name }),
+    removeQuote: t("ui.compositions.anchorChip.removeQuote"),
+    removeSelection: t("ui.compositions.anchorChip.removeSelection"),
+    quoteRemoved: t("ui.compositions.anchorChip.quoteRemoved"),
+    anchorRemoved: t("ui.compositions.anchorChip.anchorRemoved"),
+    deleted: t("ui.compositions.anchorChip.deleted"),
     ...labelOverrides,
   };
   const [leaving, setLeaving] = useState<LeavingAnchor[]>([]);

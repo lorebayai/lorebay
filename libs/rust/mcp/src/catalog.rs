@@ -58,6 +58,7 @@ pub(crate) enum ToolName {
     GetGoalDeadEnds,
     GetGoalDoneCondition,
     GetGoalHistory,
+    GetGoalOutline,
     GetKnowledge,
     GetLink,
     GetPersonRequest,
@@ -156,6 +157,7 @@ impl ToolName {
             Self::GetGoalDeadEnds => "get_goal_dead_ends",
             Self::GetGoalDoneCondition => "get_goal_done_condition",
             Self::GetGoalHistory => "get_goal_history",
+            Self::GetGoalOutline => "get_goal_outline",
             Self::GetGoal => "get_goal",
             Self::GetKnowledge => "get_knowledge",
             Self::GetLink => "get_link",
@@ -237,6 +239,7 @@ pub(crate) fn tool_target(
         | ToolName::BindGoal
         | ToolName::GetGoalBearings
         | ToolName::GetGoalDeadEnds
+        | ToolName::GetGoalOutline
         | ToolName::GetGoalHistory
         | ToolName::GetGoalDoneCondition
         | ToolName::GetGoal
@@ -557,7 +560,7 @@ fn get_task(checkpoint_preview: usize) -> (ToolName, Tool) {
     tool(
         ToolName::GetTask,
         format!(
-            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({{headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections}} or null), result_version (count of done versions; 0 before done), failure ({{reason, source, tried, needs, next}} or null), cancel_reason ({{code, words, of}} or null), side_effects, state_reason, files with the agent or person who added them and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in {preview} characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one."
+            "Read a task by task_id, including parent (task_id and key, or null), latest_checkpoint, who set its state and when, result ({{headline, deliverables, decisions, verified, verified_count?, open, next, confidence, empty_sections}} or null), result_version (count of done versions; 0 before done), failure ({{reason, source, tried, needs, next}} or null), cancel_reason ({{code, words, of}} or null), side_effects, state_reason, files with the agent or person who added them and subtasks, the tasks already planned under it (task_id, key, title, state and agent_name, the agent that holds it or held it last, null while it is Planned; more_subtasks counts those left out). With a result, stepped_in names addressed suggestions and the answers people gave to the task's requests; shared-channel sign-ins receive generic notices. Before planning or starting a job, read them and offer the sub-task already planned for it. Set include_outline for its structured checkpoints (headline, body, steps, chapter, agent and at), newest first: as many whole ones as fit in {preview} characters, with omitted counting those left out, the newest always there, its body cut to fit when it alone is longer, which body_cut says; read the rest with get_task_history. Set include_results instead for result history, newest first with each version, result, writer and time; limit and cursor page that history. Choose at most one."
         ),
         paged(
             json!({"task_id":{"type":"string"}, "include_outline":{"type":"boolean", "default":false}, "include_results":{"type":"boolean", "default":false}}),

@@ -24,7 +24,7 @@ use crate::repository::{
     GoalPursuitRepository, GoalRepository, KnowledgeProposalRepository, MemberRepository,
     PersonRequestRepository, RequestAssignmentRepository, RequestHoldRepository,
     RequestRelayRepository, SpaceSlugRepository, TaskRepository, TaskResultRepository,
-    TaskVerdictRepository, WaitingAccess, WaitingRequestRepository, unique_uuids,
+    TaskVerdictRepository, WaitingRequestRepository, unique_uuids,
 };
 use crate::{
     ActorChannel, CallContext, CallOperation, CallTarget, Caller, LibrarySettings, LibraryState,
@@ -1181,15 +1181,13 @@ async fn load_context(
     let spaces =
         load_agent_arrival_spaces(state, tx, caller, (agent_id, person_id), &space_ids).await?;
     let archive_spaces = archive_notice_spaces(tx, caller, person_id, (rows, &spaces)).await?;
-    let eligible = WaitingRequestRepository::builder()
-        .now(now)
-        .connection(tx)
-        .tenant(caller.tenant_id.as_str())
-        .person(caller.person_id())
-        .access(WaitingAccess::EligibleSponsor)
-        .build()
-        .sponsor_spaces()
-        .await?;
+    let eligible = WaitingRequestRepository::sponsor_spaces_for(
+        tx,
+        caller.tenant_id.as_str(),
+        caller.person_id(),
+        None,
+    )
+    .await?;
     let readable = readable_waiting_spaces(state, tx, caller, "list_arrivals", &eligible).await?;
     Ok(ArrivalContext {
         agent_id,
@@ -2593,11 +2591,11 @@ async fn load_suggestion_reads(
             })
         })
         .collect();
-    hydrate_suggestion_reads((state, caller), write, lookups, delivered).await
+    hydrate_suggestion_reads(state, write, lookups, delivered).await
 }
 
 async fn hydrate_suggestion_reads(
-    (state, caller): (&LibraryState, &Caller),
+    state: &LibraryState,
     write: &mut Write<'_>,
     lookups: &mut LoadedLookups,
     delivered: Vec<space_member_suggestion::Model>,
@@ -2615,7 +2613,6 @@ async fn hydrate_suggestion_reads(
     let reads = super::suggestions::hydrate_suggestions(
         state,
         write.transaction(),
-        caller,
         (&tasks, &goals),
         delivered,
     )

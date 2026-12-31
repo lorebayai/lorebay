@@ -20,7 +20,7 @@ use lorebay_http::OutcomeResponse;
 use lorebay_http::WriteResult;
 use lorebay_http::{ApiTime, PageQuery, present};
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
-use lorebay_messages::message;
+use lorebay_messages::{Message, message};
 use lorebay_problem::ProblemDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -759,6 +759,11 @@ async fn agent_change_outcome(
 #[builder(field_defaults(setter(into)))]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RemoveMemberRequest {
+    /// Person ID or username to take open requests.
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub requests: Option<String>,
     /// True with `confirmation` confirms the removal. An agent leaves it out.
     #[serde(
         default,
@@ -815,14 +820,7 @@ pub(crate) async fn remove<S: WebApiState>(
     ApiJson(request): ApiJson<RemoveMemberRequest>,
 ) -> Result<Response, ApiProblem> {
     if caller.is_agent() {
-        return member_as_agent(
-            &state,
-            &caller,
-            (&path, key),
-            ("DELETE", "remove_member"),
-            &request,
-        )
-        .await;
+        return remove_as_agent(&state, &caller, (&path, key), &request).await;
     }
     let (space, person, ids) = resolve_member_write(&state, &caller, &path, key).await?;
     let person_target = (
@@ -841,8 +839,16 @@ pub(crate) async fn remove<S: WebApiState>(
         operation: WriteOperation::RemoveMember,
         target: CallTarget::Space(&space),
     };
+    let requests = request.requests.as_deref();
     write_once(state.library(), call, async |write| {
-        remove_space_member_in(write, &caller, &space, person_target, confirmation.clone()).await?;
+        remove_space_member_in(
+            write,
+            &caller,
+            &space,
+            person_target,
+            (confirmation.clone(), requests),
+        )
+        .await?;
         Ok::<_, ApiProblem>((
             (),
             RecordedOutcome {
@@ -854,6 +860,30 @@ pub(crate) async fn remove<S: WebApiState>(
     })
     .await?;
     Ok(Json(OutcomeResponse::done()).into_response())
+}
+
+async fn remove_as_agent<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, key): (&MemberPath, Option<IdempotencyKey>),
+    request: &RemoveMemberRequest,
+) -> Result<Response, ApiProblem> {
+    if request.requests.is_some() {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "only an agent reads this refusal"
+        )]
+        let detail = Message::verbatim("Agents cannot send requests.");
+        return Err(ApiProblem::invalid("requests", "unsupported", detail));
+    }
+    member_as_agent(
+        state,
+        caller,
+        (path, key),
+        ("DELETE", "remove_member"),
+        request,
+    )
+    .await
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, TypedBuilder)]

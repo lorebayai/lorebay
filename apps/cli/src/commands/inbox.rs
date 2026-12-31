@@ -15,7 +15,8 @@ use super::search::Lines;
 use super::{api_path, display_time, display_value, shown_of_total};
 
 pub(super) async fn run(command: InboxCommand, store: &Store) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in_for_surface(store, INBOX_GROUP, INBOX_SURFACE)?;
+    let session =
+        addressing::resolve_sign_in_for_surface(store, INBOX_GROUP, INBOX_SURFACE).await?;
     if let Some(agent) = &store.agent {
         let sponsor = agent_shell::read_names(store, agent).await?.sponsor_name;
         return Err(Failure::local(
@@ -41,7 +42,7 @@ async fn list(session: &Session, page: &Page) -> Result<Outcome> {
     if let Some(after) = &page.after {
         query.append_pair("after", after);
     }
-    let body = Http::new()?
+    let body = Http::for_session(session)?
         .authorized(
             session,
             Method::GET,
@@ -82,7 +83,7 @@ async fn list(session: &Session, page: &Page) -> Result<Outcome> {
 
 async fn show(session: &Session, update: &str) -> Result<Outcome> {
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace, INBOX_GROUP, update])?;
-    let body = Http::new()?
+    let body = Http::for_session(session)?
         .authorized(session, Method::GET, &path, None)
         .await?;
     let records = body["records"].as_array().ok_or_else(invalid_response)?;

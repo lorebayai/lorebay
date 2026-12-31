@@ -9,7 +9,7 @@ use lorebay_core::{
     TenantKind, add_space_member, ask_question, change_space, change_space_hold,
     change_space_member_role_in, create_space_as_owner, finish_task, get_goal, join_space_in,
     leave_space, offer_task, read_departure_notice, read_person_request, read_space,
-    remove_space_member, set_goal,
+    remove_space_member, remove_space_member_in, set_goal,
 };
 use lorebay_types::Secret;
 use uuid::Uuid;
@@ -286,7 +286,7 @@ async fn leave_preview_for(
 
 async fn withdrawn_offer_preview(fixture: &Fixture) -> anyhow::Result<()> {
     fixture.space().await;
-    let bob = add_member(fixture, "bob", SpaceRole::Contributor).await;
+    let bob = add_member(fixture, "bob", SpaceRole::Admin).await;
     let carol = add_member(fixture, "carol", SpaceRole::Admin).await;
     let task = fixture.task("Hand over").await;
     let state = &fixture.state;
@@ -306,6 +306,25 @@ async fn withdrawn_offer_preview(fixture: &Fixture) -> anyhow::Result<()> {
     let to_admin = leave_preview_for(state, &bob, Some("carol")).await?;
     assert_eq!(to_admin.requests_withdrawn, 0);
     assert_eq!(to_admin.requests[0].recipient.id, carol.person_id());
+    let self_removal = state
+        .run_write(async |write| {
+            remove_space_member_in(
+                write,
+                &bob,
+                SPACE,
+                ("bob", None),
+                (RemovalConfirmation::Preview, Some("carol")),
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    let SpaceMemberError::ConfirmPreview(preview) = self_removal else {
+        anyhow::bail!("expected self-removal preview, got {self_removal}");
+    };
+    assert_eq!(preview.requests_withdrawn, to_admin.requests_withdrawn);
+    assert_eq!(preview.requests[0].recipient.id, carol.person_id());
+    assert_eq!(preview.requests[0].count, to_admin.requests[0].count);
     let to_asker = leave_preview_for(state, &bob, Some("alice")).await?;
     assert_eq!(to_asker.requests_withdrawn, 1);
 

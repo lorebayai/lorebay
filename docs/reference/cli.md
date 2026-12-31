@@ -1303,6 +1303,16 @@ Usage: `lorebay knowledge proposals [OPTIONS]`
 | `--folder <FOLDER>` | No | Filter to proposals targeting one folder |
 | `--after <AFTER>` | No | Continue after the cursor from a previous part |
 
+### `lorebay knowledge reads`
+
+Show agents' reads per day of each entry over the reads window
+
+Usage: `lorebay knowledge reads [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--space <SPACE>` | No | Space to inspect |
+
 ### `lorebay knowledge remove`
 
 Remove an entry directly or open a removal proposal as a Contributor
@@ -2156,7 +2166,7 @@ Usage: `lorebay task address [OPTIONS] --by <ID> <SUGGESTION>`
 
 ### `lorebay task ask-sponsor`
 
-Ask the sponsor of a working or failed task's agent a question
+Ask the sponsor of a task's agent a question
 
 Usage: `lorebay task ask-sponsor [OPTIONS] --words <WORDS> <TASK>`
 

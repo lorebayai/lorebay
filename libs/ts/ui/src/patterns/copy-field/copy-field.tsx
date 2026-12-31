@@ -51,6 +51,9 @@ export type CopyFieldProps = SharedCopyFieldProps &
 
 const headLength = 18;
 const tailLength = 6;
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
 
 export function CopyField(props: CopyFieldProps) {
   const t = useTranslations();
@@ -65,7 +68,7 @@ export function CopyField(props: CopyFieldProps) {
   const copy = {
     text: value,
     label: props.copyLabel,
-    failedLabel: copyFailedLabel ?? t("ui.patterns.copyField.copyFailed"),
+    failedLabel: copyFailedLabel ?? t("ui.compositions.copyField.copyFailed"),
     defaultState,
     disabled,
   };
@@ -112,13 +115,13 @@ export function CopyField(props: CopyFieldProps) {
             {...copy}
             idleAccessibleLabel={
               props.copyLabel ??
-              t("ui.patterns.copyField.copyItem", {
+              t("ui.compositions.copyField.copyItem", {
                 label: locale.startsWith("en")
                   ? props.label.toLowerCase()
                   : props.label,
               })
             }
-            copiedAnnouncement={t("ui.patterns.copyField.copied", {
+            copiedAnnouncement={t("ui.compositions.copyField.copied", {
               label: props.label,
             })}
             size="lg"
@@ -155,10 +158,14 @@ export function CopyField(props: CopyFieldProps) {
     );
   }
 
+  const segments =
+    props.truncate === "middle"
+      ? Array.from(graphemeSegmenter.segment(value), ({ segment }) => segment)
+      : undefined;
   const shorten =
-    props.truncate === "middle" && value.length > headLength + tailLength + 1;
+    segments !== undefined && segments.length > headLength + tailLength + 1;
   const shortened = shorten
-    ? `${value.slice(0, headLength)}…${value.slice(-tailLength)}`
+    ? `${segments.slice(0, headLength).join("")}…${segments.slice(-tailLength).join("")}`
     : undefined;
 
   return (

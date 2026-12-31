@@ -36,7 +36,8 @@ locally over HTTPS.
 
 ## Repository layout
 
-- `apps/`: `cli/` (`lorebay` client) and `app/` (`@lorebay/app` web host).
+- `apps/`: `cli/` (`lorebay` client), `app/` (`@lorebay/app` web host) and
+  `docs/` (`@lorebay/docs`, the user-manual site).
 - `ci/`: CI checks, entity-generation and toolchain scripts.
 - `deploy/`: systemd and Docker Compose guides, nginx policy and TLS tools.
 - `docs/`: user, operator and contributor manuals ([index](docs/README.md)).

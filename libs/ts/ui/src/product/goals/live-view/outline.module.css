@@ -512,3 +512,62 @@
   inline-size: 100%;
   min-block-size: 48px;
 }
+
+/* At large text one line cuts step names before they differ. */
+@container live-outline (inline-size < 18rem) {
+  .nowTitle {
+    font: var(--phone-title-narrow-typography);
+    font-variation-settings: var(--type-headline-md-variation);
+  }
+
+  .nowTrailing {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .doneTrigger {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: 0;
+    padding-block: var(--space-2xs);
+  }
+
+  .doneTitle {
+    grid-column: 2;
+  }
+
+  .doneTrigger:not([data-open]) .doneTitle {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+  }
+
+  .failedLabel,
+  .doneAge {
+    grid-column: 2;
+    justify-self: start;
+  }
+
+  .chevron {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .nowFile {
+    flex-wrap: wrap;
+  }
+
+  .nowFileName {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+  }
+}

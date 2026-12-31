@@ -1,8 +1,11 @@
+use std::collections::BTreeSet;
+
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::ArchivePreview;
+use super::stored::require_stored_id;
 use crate::members::MemberFacts;
 
 /// Identifies the operation that produced a confirmation token.
@@ -32,7 +35,7 @@ pub(crate) enum ConfirmationTarget {
     },
 }
 
-/// Five counts shown before archiving a space.
+/// Counts and named items shown before archiving a space.
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ArchiveFacts {
@@ -41,27 +44,43 @@ pub(crate) struct ArchiveFacts {
     pub(crate) planned_tasks_returned: u64,
     pub(crate) requests_withdrawn: u64,
     pub(crate) goals_frozen: u64,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) agents: BTreeSet<Uuid>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) goals: BTreeSet<Uuid>,
 }
 
-impl From<&ArchivePreview> for ArchiveFacts {
-    fn from(preview: &ArchivePreview) -> Self {
-        Self {
+impl ArchiveFacts {
+    pub(crate) fn capture(preview: &ArchivePreview) -> anyhow::Result<Self> {
+        let agents = preview
+            .agents
+            .iter()
+            .map(|agent| require_stored_id(&agent.id))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        let goals = preview
+            .goals
+            .iter()
+            .map(|goal| require_stored_id(&goal.goal_id))
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        Ok(Self {
             agents_disconnected: preview.agents_disconnected,
             tasks_canceled: preview.tasks_canceled,
             planned_tasks_returned: preview.planned_tasks_returned,
             requests_withdrawn: preview.requests_withdrawn,
             goals_frozen: preview.goals_frozen,
-        }
+            agents,
+            goals,
+        })
     }
-}
 
-impl ArchiveFacts {
     fn covers(&self, current: &Self) -> bool {
         current.agents_disconnected <= self.agents_disconnected
             && current.tasks_canceled <= self.tasks_canceled
             && current.planned_tasks_returned <= self.planned_tasks_returned
             && current.requests_withdrawn <= self.requests_withdrawn
             && current.goals_frozen <= self.goals_frozen
+            && current.agents.is_subset(&self.agents)
+            && current.goals.is_subset(&self.goals)
     }
 }
 

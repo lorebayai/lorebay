@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::pin::pin;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -9,28 +10,33 @@ use lorebay_auth::{
     create_setup_link, live_setup_link_ids_in, read_setup_link_in, setup_link_offers_in,
 };
 use lorebay_core::{
-    ActorChannel, Caller, NewSpace, OperationWriteRecord, OrgRole, SetupLinkSpace,
-    SetupLinkSpaceOffer, SpaceChanges, SpaceRole, SpaceVisibility, add_space_member, change_space,
-    create_space_as_owner, join_space_in,
+    ActorChannel, Caller, NewSpace, OrgRole, PageOptions, SetupLinkSpace, SetupLinkSpaceOffer,
+    SpaceChanges, SpaceMemberFilters, SpaceRole, SpaceVisibility, add_space_member, change_space,
+    create_space_as_owner, delete_space, join_space_in, list_space_members,
 };
 use lorebay_database::begin_read;
+use lorebay_http::PageSizes;
+use sea_orm::sea_query::{Alias, Expr, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::account_deletion::org_person_identity;
 use super::helpers::{
     AuthHarness, TestDatabase, auth_request, auth_request_with_headers, change_space_member_role,
-    create_browser_session, create_password_account, response_json, token, with_database,
+    create_browser_session, create_password_account, response_json, token,
+    wait_for_database_lock_waiters, with_database,
 };
 use super::org_people::make_org;
 
 #[tokio::test]
-async fn setup_link_adds_its_spaces() -> Result<()> {
+async fn setup_link_adds_only_its_spaces_for_existing_org_member() -> Result<()> {
     with_database(async |db| {
         let team = Team::new(db).await?;
         let design = team.space("design", &[]).await?;
         let retired = team.space("retired", &[]).await?;
         let launch = team.space("launch", &[]).await?;
+        let further = team.space("general", &[]).await?;
         let alice = team.person("alice").await?;
         let offers = [
             offer(design, SpaceRole::Viewer, Some(alice)),
@@ -40,10 +46,164 @@ async fn setup_link_adds_its_spaces() -> Result<()> {
         let link = team.give(&offers).await?;
         super::helpers::archive_space_confirmed(&team.state.library, &team.alice, "retired")
             .await?;
-        let accepted = team.accept("dana", &link).await?;
+        let mut request = team.request("bob", &link).await?;
+        request.spaces = vec![further];
+        let accepted = team.accept_request(request).await?;
+        assert!(accepted.space_unavailable);
         assert_eq!(
             held(&accepted.spaces),
             [("design", SpaceRole::Viewer), ("launch", SpaceRole::Viewer)]
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_joins_only_eligible_further_spaces() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let design = team.space("design", &[]).await?;
+        let launch = team.space("launch", &[]).await?;
+        let retired = team.space("retired", &[]).await?;
+        let deleted = team.space("discarded", &[]).await?;
+        let (private, foreign) = private_and_foreign_spaces(&team).await?;
+        let (library, alice) = (&team.state.library, &team.alice);
+        super::helpers::archive_space_confirmed(library, alice, "retired").await?;
+        super::helpers::archive_space_confirmed(library, alice, "discarded").await?;
+        delete_space(library, alice, "discarded", true, Some("discarded")).await?;
+        let link = team
+            .give(&[offer(
+                design,
+                SpaceRole::Viewer,
+                Some(team.person("alice").await?),
+            )])
+            .await?;
+        let mut request = team.request("dana", &link).await?;
+        request.spaces = vec![foreign, launch, private, retired, design, deleted, launch];
+        let accepted = team.accept_request(request).await?;
+        assert_eq!(
+            held(&accepted.spaces),
+            [
+                ("design", SpaceRole::Viewer),
+                ("launch", SpaceRole::Contributor)
+            ]
+        );
+        assert!(!accepted.space_unavailable);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_skips_further_spaces_when_sole_offer_archived() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let design = team.space("design", &[]).await?;
+        let launch = team.space("launch", &[]).await?;
+        let link = team
+            .give(&[offer(design, SpaceRole::Contributor, None)])
+            .await?;
+        super::helpers::archive_space_confirmed(&team.state.library, &team.alice, "design").await?;
+        let mut request = team.request("dana", &link).await?;
+        request.spaces = vec![launch];
+        let accepted = team.accept_request(request).await?;
+        assert!(accepted.spaces.is_empty());
+        assert!(accepted.space_unavailable);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_caps_further_spaces_at_acceptance_role_ceiling() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let launch = team.space("launch", &[]).await?;
+        let retired = team.space("retired", &[]).await?;
+        let design = team.space("design", &[]).await?;
+        let link = team
+            .give(&[
+                offer(retired, SpaceRole::Contributor, None),
+                offer(design, SpaceRole::Contributor, None),
+                offer(
+                    launch,
+                    SpaceRole::Contributor,
+                    Some(team.person("bob").await?),
+                ),
+            ])
+            .await?;
+        super::helpers::archive_space_confirmed(&team.state.library, &team.alice, "retired")
+            .await?;
+        let mut request = team.request("dana", &link).await?;
+        request.spaces = vec![launch];
+        request.space_role_ceiling = Some(SpaceRole::Viewer);
+        let accepted = team.accept_request(request).await?;
+        assert_eq!(
+            held(&accepted.spaces),
+            [("design", SpaceRole::Viewer), ("launch", SpaceRole::Viewer)]
+        );
+        assert!(accepted.space_unavailable);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn setup_link_is_consumed_once_with_further_spaces() -> Result<()> {
+    with_database(async |db| {
+        let team = Team::new(db).await?;
+        let launch = team.space("launch", &[]).await?;
+        let link = team.give(&[]).await?;
+        let mut request = team.request("dana", &link).await?;
+        request.spaces = vec![launch];
+        let (accepted, repeated) = if let Some(observer) = &db.observer {
+            let first_tx = team.race_transaction().await?;
+            let second_tx = team.race_transaction().await?;
+            let (entered, resume) = team.harness.hold.pause_next_commit();
+            let mut first = pin!(team.accept_on(first_tx, request.clone()));
+            tokio::select! {
+                entered = entered => entered?,
+                result = &mut first => {
+                    result?;
+                    anyhow::bail!("acceptance finished before the commit gate");
+                }
+            }
+            let second = team.accept_on(second_tx, request);
+            let waiting = wait_for_database_lock_waiters(observer, 1, |queries| {
+                queries[0].contains("FOR NO KEY UPDATE") && queries[0].contains("\"account\"")
+            });
+            let release = async {
+                let waiting = waiting.await;
+                let _ = resume.send(());
+                waiting
+            };
+            let (first, second, waiting) = tokio::join!(first, second, release);
+            waiting?;
+            (first?, second)
+        } else {
+            (
+                team.accept_request(request.clone()).await?,
+                team.accept_request(request).await,
+            )
+        };
+        assert!(matches!(repeated, Err(SetupLinkError::Ended)));
+        assert_eq!(held(&accepted.spaces), [("launch", SpaceRole::Contributor)]);
+        let roster = list_space_members(
+            &team.state.library,
+            &team.alice,
+            "launch",
+            PageOptions::new(None, None, PageSizes::default())?,
+            SpaceMemberFilters::default(),
+        )
+        .await?;
+        assert_eq!(
+            roster
+                .items
+                .iter()
+                .filter(|row| row.person.username == "dana")
+                .count(),
+            1
         );
         Ok(())
     })
@@ -320,34 +480,64 @@ impl Team {
         username: &str,
         link: &SetupLinkGiven,
     ) -> Result<SetupLinkAccepted, SetupLinkError> {
-        Ok(self.accept_recorded(username, link).await?.0)
+        self.accept_request(self.request(username, link).await?)
+            .await
     }
 
-    async fn accept_recorded(
+    async fn request(
         &self,
         username: &str,
         link: &SetupLinkGiven,
-    ) -> Result<(SetupLinkAccepted, Vec<OperationWriteRecord>), SetupLinkError> {
-        let state = &self.harness.state;
-        let request = SetupLinkAcceptance::builder()
+    ) -> Result<SetupLinkAcceptance, SetupLinkError> {
+        Ok(SetupLinkAcceptance::builder()
             .account_id(self.account(username).await?)
             .tenant_id(self.tenant)
             .link(link.id)
             .revision(link.revision)
             .code(link.code.clone())
             .channel(ActorChannel::Web)
-            .build();
-        let tx = state
+            .build())
+    }
+
+    async fn accept_request(
+        &self,
+        request: SetupLinkAcceptance,
+    ) -> Result<SetupLinkAccepted, SetupLinkError> {
+        let tx = self
+            .harness
+            .state
             .database
             .begin_write()
             .await
             .map_err(anyhow::Error::from)?;
+        self.accept_on(tx, request).await
+    }
+
+    async fn race_transaction(&self) -> Result<DatabaseTransaction> {
+        let tx = self.harness.state.database.begin_write().await?;
+        // The commit gate must remain open while observing the second caller's lock wait.
+        let timeout = Func::cust(Alias::new("set_config")).args([
+            "transaction_timeout".into(),
+            "0".into(),
+            true.into(),
+        ]);
+        tx.execute(&Query::select().expr(Expr::from(timeout)).to_owned())
+            .await?;
+        Ok(tx)
+    }
+
+    async fn accept_on(
+        &self,
+        tx: DatabaseTransaction,
+        request: SetupLinkAcceptance,
+    ) -> Result<SetupLinkAccepted, SetupLinkError> {
+        let state = &self.harness.state;
         let outcome = accept_setup_link_in_transaction(state, &tx, request).await?;
         state
             .library
             .finish_write(tx, &outcome.records, outcome.rate_limit_reservation)
             .await?;
-        Ok((outcome.value, outcome.records))
+        Ok(outcome.value)
     }
 
     /// Neither the link's view nor its acceptance names a space for this account.
@@ -357,7 +547,9 @@ impl Team {
         let view = read_setup_link_in(&read, &self.harness.state, self.tenant, link.id, account);
         assert!(view.await?.spaces.is_empty());
         read.commit().await?;
-        assert!(self.accept(username, link).await?.spaces.is_empty());
+        let accepted = self.accept(username, link).await?;
+        assert!(accepted.spaces.is_empty());
+        assert!(accepted.space_unavailable);
         Ok(())
     }
 }

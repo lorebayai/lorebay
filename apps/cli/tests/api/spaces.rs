@@ -270,7 +270,9 @@ async fn member_change_changes_role_in_member_list() {
                 .run(&["member", "remove", SECOND_USERNAME, "--space", &space])
                 .await;
             assert_eq!(non_tty.status.code(), Some(2));
-            assert!(String::from_utf8_lossy(&non_tty.stderr).contains("Confirm with --confirmation "));
+            assert!(
+                String::from_utf8_lossy(&non_tty.stderr).contains("Confirm with --confirmation ")
+            );
             run_confirmed_with_preview(
                 &server,
                 &output_args(

@@ -82,7 +82,7 @@ use crate::repository::{
     AgentFileVersionRepository, CheckpointRepository, CommentRepository, CommentTargetRepository,
     GoalFilter, GoalRepository, MemberRepository, NamespaceTaskAfter, NamespaceTaskQuery,
     PersonRequestRepository, RequestAssignmentRepository, SpaceRepository, TaskListFilter,
-    TaskRepository, TaskResultRepository, TaskSnapshot, TaskVerdictRepository,
+    TaskRepository, TaskResultRepository, TaskVerdictRepository,
 };
 use crate::{
     ActorChannel, AgentIdentity, CallContext, CallTarget, Caller, Entitlements, LibrarySettings,
@@ -416,6 +416,8 @@ pub struct Task {
     pub planner: Option<String>,
     pub planner_agent_id: Option<String>,
     pub result: Option<TaskResult>,
+    #[builder(default = None)]
+    pub stepped_in: Option<super::SteppedIn>,
     pub result_version: i64,
     pub failure: Option<TaskFailure>,
     pub cancel_reason: Option<TaskCancellation>,
@@ -1813,7 +1815,7 @@ pub async fn list_namespace_tasks(
             let spaces = namespace_task_spaces(state, handle, caller, LIST_TASKS, &query).await?;
             let now = state.now_millis()?;
             let db_now = live_database_now(handle.transaction()).await?;
-            let snapshot = TaskSnapshot::for_namespace(
+            let snapshot = super::task_snapshot::for_namespace(
                 handle.transaction(),
                 &query,
                 &spaces,
@@ -2775,7 +2777,7 @@ async fn read_full_task(
         (now, timers.stalled_after),
     )
     .await?;
-    let suggestions = super::suggestions::suggestions_for_task(state, tx, caller, &task).await?;
+    let suggestions = super::suggestions::suggestions_for_task(state, tx, &task).await?;
     let (task_id, planner_id) = (task.id, task.planner_person_id);
     let filing = (task.space_id, task_id, task.goal_id);
     let (mut task, claim) = named_task(
@@ -2805,7 +2807,7 @@ async fn read_full_task(
     read.offering = task_offering(caller, &read, goal_rows.first(), (claim, now));
     complete_read(
         (state, caller, marks),
-        tx,
+        (handle, task_id, db_now),
         &mut read,
         (holding, (&names, &former)),
     )
@@ -2852,11 +2854,14 @@ async fn load_full_task_requests(
     ),
     TaskError,
 > {
+    let reopened =
+        super::goals::reopened_gates(tx, super::goals::GateScope::Tasks(&[task.id]), db_now)
+            .await?;
     let holding = PersonRequestRepository::builder()
         .token_space(caller.token_space())
         .connection(tx)
         .build()
-        .effective_open_for_tasks(&[task.id], db_now)
+        .effective_open_for_tasks(&[task.id], db_now, &reopened)
         .await?;
     let open_result = open_result_for_done(tx, task).await?;
     let latest = latest_offer(tx, task, db_now).await?;
@@ -2894,7 +2899,7 @@ async fn load_snapshot_task(
     db_now: chrono::DateTime<chrono::Utc>,
     claim_lease: Duration,
 ) -> Result<task::Model, TaskError> {
-    let snapshot = TaskSnapshot::for_tasks(tx, &[task_id], db_now, claim_lease).await?;
+    let snapshot = super::task_snapshot::for_tasks(tx, &[task_id], db_now, claim_lease).await?;
     TaskRepository::builder()
         .connection(tx)
         .snapshot(Some(snapshot))
@@ -2945,10 +2950,19 @@ type PeopleWithFormer<'a> = (&'a HashMap<String, String>, &'a HashSet<String>);
 
 async fn complete_read(
     (state, caller, marks): (&LibraryState, &Caller, ToolMarks),
-    tx: &DatabaseTransaction,
+    (handle, task_id, db_now): (OperationHandle<'_>, Uuid, chrono::DateTime<chrono::Utc>),
     read: &mut TaskRead,
     (holding, people): (Vec<space_person_request::Model>, PeopleWithFormer<'_>),
 ) -> Result<(), TaskError> {
+    let tx = handle.transaction();
+    super::task_stepped_in::load_stepped_in(
+        (handle, state),
+        caller,
+        (task_id, &mut read.task),
+        &read.suggestions,
+        db_now,
+    )
+    .await?;
     read.waiting_requests = waiting_request_records(holding, people, state.settings())?;
     if let Some(words) = task_request_words((state, tx), caller).await? {
         let slug = &read.space.slug;
@@ -2959,6 +2973,13 @@ async fn complete_read(
         {
             conceal_task_request(request, &words, slug);
         }
+        if let Some(stepped_in) = &mut read.task.stepped_in {
+            for answer in &mut stepped_in.answers {
+                if let RequestRead::Full(full) = answer {
+                    *answer = waiting_notice((&full.id, Some(slug)), &words, full.status);
+                }
+            }
+        }
         read.offer = read.offer.take().and_then(|offer| match offer {
             RequestRead::Full(offer) if !offer.taken => Some(waiting_notice(
                 (&offer.request_id, Some(slug)),
@@ -2968,6 +2989,19 @@ async fn complete_read(
             _ => None,
         });
     }
+    conceal_task_suggestions((state, caller), tx, read).await?;
+    if marks == ToolMarks::Fill {
+        let slots = read_slots(read);
+        add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
+    }
+    Ok(())
+}
+
+async fn conceal_task_suggestions(
+    (state, caller): (&LibraryState, &Caller),
+    tx: &DatabaseTransaction,
+    read: &mut TaskRead,
+) -> Result<(), TaskError> {
     if !read.suggestions.is_empty()
         && super::suggestions::is_shared_channel(state, tx, caller).await?
     {
@@ -2979,6 +3013,14 @@ async fn complete_read(
             &read.task.key,
         )
         .await?;
+        if let Some(stepped_in) = &mut read.task.stepped_in {
+            for suggestion in &mut stepped_in.suggestions {
+                *suggestion = RequestRead::Waiting {
+                    say: super::agent_waiting::generic_suggestion_notice(&address, false),
+                    address: address.clone(),
+                };
+            }
+        }
         let task_open = matches!(read.task.state, TaskState::Working | TaskState::Waiting);
         for suggestion in &mut read.suggestions {
             let waiting = task_open
@@ -2994,10 +3036,6 @@ async fn complete_read(
                 address: address.clone(),
             };
         }
-    }
-    if marks == ToolMarks::Fill {
-        let slots = read_slots(read);
-        add_agent_marks(state, tx, &caller.tenant_id, slots).await?;
     }
     Ok(())
 }
@@ -3857,11 +3895,17 @@ pub(super) async fn waiting_holding_for(
     if waiting_ids.is_empty() {
         return Ok(HashMap::new());
     }
+    let reopened = super::goals::reopened_gates(
+        handle.transaction(),
+        super::goals::GateScope::Tasks(&waiting_ids),
+        db_now,
+    )
+    .await?;
     let mut waiting_holding = HashMap::new();
     for row in PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .effective_holding(&waiting_ids, db_now)
+        .effective_holding(&waiting_ids, db_now, &reopened)
         .await?
     {
         if let Some(task_id) = row.from_task_id {
@@ -3890,10 +3934,16 @@ pub(super) async fn open_requests_for_web_tasks(
     if open_ids.is_empty() {
         return Ok(HashMap::new());
     }
+    let reopened = super::goals::reopened_gates(
+        handle.transaction(),
+        super::goals::GateScope::Tasks(&open_ids),
+        db_now,
+    )
+    .await?;
     let rows = PersonRequestRepository::builder()
         .connection(handle.transaction())
         .build()
-        .effective_open_for_tasks_with_waits_on(&open_ids, db_now)
+        .effective_open_for_tasks_with_waits_on(&open_ids, db_now, &reopened)
         .await?;
     let mut picked: HashMap<Uuid, space_person_request::Model> = HashMap::new();
     for row in rows {

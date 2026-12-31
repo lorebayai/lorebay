@@ -370,7 +370,11 @@ export function useJoinControl({
         : "ready";
 
   const startPanel = useCallback(
-    (nextView: "prompt" | "connect", targetSpaceId?: string) => {
+    (
+      nextView: "prompt" | "connect",
+      targetSpaceId?: string,
+      tool?: JoinPromptTool,
+    ) => {
       const target = targetSpaceId ?? cardSpaceId;
       const seed = cardReq.answer?.data;
       setView(nextView);
@@ -382,8 +386,8 @@ export function useJoinControl({
       if (target)
         panelReq.send(
           target,
-          presetOf(seed, rememberedTool, nextView),
-          false,
+          tool ?? presetOf(seed, rememberedTool, nextView),
+          tool !== undefined,
           "load",
         );
       else panelReq.clear();

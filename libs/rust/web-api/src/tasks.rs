@@ -8,12 +8,12 @@ use std::fmt::{self, Formatter};
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
-use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::http::request::Parts;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use lorebay_core::{
     AcceptTaskInput, AgentCheckpointPreview, AgentFile, AgentFileRole, AgentIdentity, AgentMark,
     AgentMembershipError, Caller, CancelTaskInput, Checkpoint, CheckpointAdded, CheckpointLack,
@@ -52,10 +52,11 @@ use lorebay_core::{
 use lorebay_http::WriteOutcome;
 use lorebay_http::WriteResult;
 use lorebay_http::{
-    ApiTime, HttpLimits, Page, PageQuery, ProblemResponse, malformed, missing_content_type,
-    payload_too_large, present, unsupported_media_type, validation_failed,
+    ApiTime, HttpLimits, Page, PageQuery, ProblemResponse, RequestLanguage, malformed,
+    missing_content_type, payload_too_large, present, unsupported_media_type, validation_failed,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome};
+use lorebay_messages::Locale;
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{InvalidField, ProblemDocument};
 use lorebay_types::Secret;
@@ -75,6 +76,7 @@ use crate::messages;
 use crate::pagination::{api_items, api_page, page_argument, page_options};
 use crate::person_requests::{PersonRequestResponse, WaitingApprovalResponse};
 use crate::problems::{ApiProblem, text_problem};
+use crate::spaces::join_prompt_language;
 use crate::spaces::{AgentIdentityResponse, SpacePath};
 use crate::task_outline::{OutlineOrderParam, TaskOutlineAnswer};
 use crate::times::{api_time, optional_time};
@@ -1312,6 +1314,8 @@ pub(crate) struct TaskResponse {
     state_changed_agent_sponsor: Option<PersonRef>,
     #[schema(required = true)]
     result: Option<TaskResultResponse>,
+    #[schema(required = true)]
+    stepped_in: Option<SteppedInResponse>,
     result_version: i64,
     verdicts: Vec<TaskVerdictResponse>,
     #[schema(required = true)]
@@ -1348,6 +1352,22 @@ pub(crate) struct TaskResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     results: Option<Page<TaskResultVersionResponse>>,
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct SteppedInResponse {
+    suggestions: Vec<RequestRead<lorebay_core::Suggestion>>,
+    answers: Vec<RequestRead<lorebay_core::SteppedInAnswer>>,
+}
+
+impl From<lorebay_core::SteppedIn> for SteppedInResponse {
+    fn from(value: lorebay_core::SteppedIn) -> Self {
+        Self {
+            suggestions: value.suggestions,
+            answers: value.answers,
+        }
+    }
 }
 
 /// A person's page of checkpoints, oldest first, or an agent's preview, newest first.
@@ -2648,6 +2668,7 @@ impl TryFrom<TaskRead> for TaskResponse {
                     .map(TaskResultResponse::try_from)
                     .transpose()?,
             )
+            .stepped_in(task.stepped_in.map(Into::into))
             .result_version(task.result_version)
             .verdicts(api_items(task.verdicts)?)
             .used_by(
@@ -2914,11 +2935,11 @@ pub(crate) async fn list_namespace<S: WebApiState>(
 )]
 pub(crate) async fn list<S: WebApiState>(
     State(state): State<S>,
-    NamespaceCaller(caller): NamespaceCaller,
+    (NamespaceCaller(caller), language): (NamespaceCaller, Option<Extension<RequestLanguage>>),
     ApiPath(path): ApiPath<SpacePath>,
     query: ListTasksQuery,
     page: PageQuery,
-) -> Result<Json<TaskGroupsResponse>, ApiProblem> {
+) -> Result<(HeaderMap, Json<TaskGroupsResponse>), ApiProblem> {
     let tool = state.library().settings().core.pages.tool;
     let options = PageOptions::builder()
         .page_size(u64::from(page.limit_or(tool)))
@@ -2951,9 +2972,13 @@ pub(crate) async fn list<S: WebApiState>(
     let space = page_space
         .as_ref()
         .map_or(path.space.as_str(), |space| space.id.as_str());
-    fill_connect_prompt(&state, &caller, space, &mut prompt).await?;
+    let language = join_prompt_language(language);
+    let mut headers = HeaderMap::new();
+    if fill_connect_prompt(&state, &caller, space, &mut prompt, language.locale()).await? {
+        language.apply(&mut headers);
+    }
     response.prompt = prompt.map(TaskListPromptResponse::from);
-    Ok(Json(response))
+    Ok((headers, Json(response)))
 }
 
 async fn fill_connect_prompt<S: WebApiState>(
@@ -2961,7 +2986,8 @@ async fn fill_connect_prompt<S: WebApiState>(
     caller: &Caller,
     space: &str,
     prompt: &mut Option<TaskListPrompt>,
-) -> Result<(), ApiProblem> {
+    locale: Locale,
+) -> Result<bool, ApiProblem> {
     let Some(TaskListPrompt::Connect {
         connect_message,
         connect_step,
@@ -2970,7 +2996,7 @@ async fn fill_connect_prompt<S: WebApiState>(
         ..
     }) = prompt
     else {
-        return Ok(());
+        return Ok(false);
     };
     let tools = state
         .live_agent_tools(&caller.tenant_id, caller.person_id())
@@ -2982,6 +3008,7 @@ async fn fill_connect_prompt<S: WebApiState>(
         space,
         JoinPromptRequest::builder()
             .tool(None)
+            .locale(locale)
             .connect_step(ConnectStep::UnlessLive)
             .naming(ToolNaming::Look)
             .build(),
@@ -2994,7 +3021,7 @@ async fn fill_connect_prompt<S: WebApiState>(
             *connect_step = join.connect_step;
             *connected_tool = join.connected_tool;
             *join_prompt = connected_tool.is_some().then_some(join.prompt);
-            Ok(())
+            Ok(connect_step.is_some())
         }
         Err(
             error @ (AgentMembershipError::Database(_)
@@ -3006,7 +3033,7 @@ async fn fill_connect_prompt<S: WebApiState>(
                 | SpaceAccessError::Tenant(TenantError::Database(_) | TenantError::Internal(_)),
             )),
         ) => Err(error.into()),
-        Err(_) => Ok(()),
+        Err(_) => Ok(false),
     }
 }
 
@@ -3667,7 +3694,7 @@ pub(crate) async fn outline<S: WebApiState>(
 ) -> Result<Json<TaskOutlineAnswer>, ApiProblem> {
     let library = state.library();
     let task = path.task.expose();
-    let as_text = match outline_form(&query) {
+    let as_text = match outline_form(&query, &["part", "revision"]) {
         Ok(as_text) => as_text,
         Err(field) => {
             // Access comes before arguments, so a task out of reach stays not found.
@@ -3709,7 +3736,10 @@ pub(crate) async fn outline<S: WebApiState>(
 }
 
 /// Whether the query asks for the text, or the argument that the asked form doesn't take.
-fn outline_form(query: &[(String, String)]) -> Result<bool, &'static str> {
+pub(crate) fn outline_form(
+    query: &[(String, String)],
+    text_only: &[&'static str],
+) -> Result<bool, &'static str> {
     let sent = |name: &str| query.iter().any(|(key, _)| key == name);
     let as_text = match page_argument(query, "text") {
         None => false,
@@ -3717,10 +3747,10 @@ fn outline_form(query: &[(String, String)]) -> Result<bool, &'static str> {
         Some(PageArgument::Text(value)) if value == "true" => true,
         Some(_) => return Err("text"),
     };
-    let others: &[&str] = if as_text {
+    let others = if as_text {
         &["since", "limit", "cursor"]
     } else {
-        &["part", "revision"]
+        text_only
     };
     match others.iter().find(|name| sent(name)) {
         Some(name) => Err(name),

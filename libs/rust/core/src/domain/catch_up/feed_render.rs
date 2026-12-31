@@ -477,6 +477,11 @@ impl Records {
             .chain(rows.clone().filter_map(|row| row.actor_person_id))
             .chain(agents.values().map(|member| member.account_id))
             .chain(findings.values().map(|finding| finding.person_id))
+            .chain(rows.clone().filter_map(|row| value_id(row, "owner")))
+            .chain(
+                rows.clone()
+                    .filter_map(|row| value_id(row, "previous_owner")),
+            )
             .chain(
                 findings
                     .values()
@@ -706,6 +711,8 @@ impl Records {
             }
             "goal_update" => return self.goal_update_words(row),
             "spend_passed_budget" => message!(messages, "goal-spend-passed-budget").english(),
+            "goal_set" => message!(messages, "core-feed-goal-set").english(),
+            "goal_passed_on" => return self.goal_passed_words(row, key),
             "goal_achieved" => message!(messages, "core-feed-goal-achieved").english(),
             "goal_dropped" => message!(messages, "core-feed-goal-dropped").english(),
             "goal_reopened" => message!(messages, "core-feed-goal-reopened").english(),
@@ -732,6 +739,26 @@ impl Records {
             .english(),
             _ => return None,
         })
+    }
+
+    fn goal_passed_words(&self, row: &change::Model, key: String) -> Option<String> {
+        let name = |id| {
+            self.person(id).map_or_else(
+                || message!(messages, "core-feed-removed").english(),
+                |person| former_person_name(&person.name, person.former),
+            )
+        };
+        Some(
+            message!(
+                messages,
+                "core-feed-goal-passed-on",
+                goal = MessageValue::Text(key),
+                owner = MessageValue::Text(name(value_id(row, "owner")?)),
+                previous = MessageValue::Text(name(value_id(row, "previous_owner")?)),
+                cause = MessageValue::Text(row.values.get("cause")?.as_str()?.to_owned())
+            )
+            .english(),
+        )
     }
 
     fn goal_update_words(&self, row: &change::Model) -> Option<String> {
@@ -1874,8 +1901,8 @@ impl Records {
             let goal_label = goal_title.unwrap_or("a goal");
             return format!("Offered ownership of {goal_label}{suffix}");
         }
-        let goal_label = goal_title.or(prompt).unwrap_or("a goal");
         if matches!(request.kind.as_str(), "goal_proposal" | "goal_change") {
+            let goal_label = goal_title.unwrap_or("a goal");
             return format!("Proposed {goal_label}{suffix}");
         }
         let task_title = self
@@ -2032,41 +2059,60 @@ impl Records {
                 .english(),
                 None => format!("{answer} v{}", request.target_version),
             },
-            "knowledge" => match self.proposal_title(row, request).as_deref() {
-                Some(title) if answer == "Approved" || answer == "Dismissed" => {
-                    format!("{answer} {title}")
-                }
-                Some(title) if answer == "Declined" => format!("Declined {title}"),
-                Some(title) => format!("Declined {title} · {answer}"),
-                None if answer == "Approved" || answer == "Dismissed" => {
-                    format!("{answer} a Knowledge proposal")
-                }
-                None if answer == "Declined" => "Declined a Knowledge proposal".into(),
-                None => format!("Declined a Knowledge proposal · {answer}"),
-            },
+            "knowledge" => self.knowledge_answer_sentence(row, request, &answer),
             "agent_join" => match join_action {
                 Some(action) => format!("{answer} {action}"),
                 None => format!("{answer} a request"),
             },
             "approval" => self.approval_answer_sentence(row, request, prompt),
-            "goal_proposal" => self.goal_proposal_answer_sentence(row, request, (&answer, prompt)),
-            _ => {
-                let goal = request
-                    .goal_id
-                    .and_then(|id| self.goals.get(&id))
-                    .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
-                    .map(|goal| goal.title.as_str());
-                let title = if request.kind == "ownership" {
-                    goal
-                } else {
-                    goal.or(prompt)
-                };
-                match title {
-                    Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
-                    Some(title) => format!("{answer} {title}"),
-                    None => format!("{answer} a request"),
-                }
+            "goal_proposal" => self.goal_proposal_answer_sentence(row, request, &answer),
+            _ => self.default_answer_sentence(request, &answer, prompt),
+        }
+    }
+
+    fn default_answer_sentence(
+        &self,
+        request: &request::Model,
+        answer: &str,
+        prompt: Option<&str>,
+    ) -> String {
+        let goal = request
+            .goal_id
+            .and_then(|id| self.goals.get(&id))
+            .filter(|goal| self.words.cause([record_scope(goal.id)]).is_none())
+            .map(|goal| goal.title.as_str());
+        let title = if matches!(
+            request.kind.as_str(),
+            "ownership" | "goal_proposal" | "goal_change"
+        ) {
+            goal
+        } else {
+            goal.or(prompt)
+        };
+        match title {
+            Some(title) if answer == "Not yet" => format!("Not yet · {title}"),
+            Some(title) => format!("{answer} {title}"),
+            None => format!("{answer} a request"),
+        }
+    }
+
+    fn knowledge_answer_sentence(
+        &self,
+        row: &change::Model,
+        request: &request::Model,
+        answer: &str,
+    ) -> String {
+        match self.proposal_title(row, request).as_deref() {
+            Some(title) if answer == "Approved" || answer == "Dismissed" => {
+                format!("{answer} {title}")
             }
+            Some(title) if answer == "Declined" => format!("Declined {title}"),
+            Some(title) => format!("Declined {title} · {answer}"),
+            None if answer == "Approved" || answer == "Dismissed" => {
+                format!("{answer} a Knowledge proposal")
+            }
+            None if answer == "Declined" => "Declined a Knowledge proposal".into(),
+            None => format!("Declined a Knowledge proposal · {answer}"),
         }
     }
 
@@ -2114,9 +2160,9 @@ impl Records {
         &self,
         row: &change::Model,
         request: &request::Model,
-        (answer, prompt): (&str, Option<&str>),
+        answer: &str,
     ) -> String {
-        let title = self.request_goal_title(request).or(prompt);
+        let title = self.request_goal_title(request);
         let voided = stored_decision(row).is_some_and(|id| request.decision_id != Some(id));
         let declined = !voided && request.resolution_decision.as_deref() == Some("decline_goal");
         let reason = declined
@@ -2193,7 +2239,10 @@ impl Records {
             .filter(|text| !text.trim().is_empty());
         let title = if request.kind == "knowledge" {
             knowledge_title.as_deref()
-        } else if request.kind == "ownership" {
+        } else if matches!(
+            request.kind.as_str(),
+            "ownership" | "goal_proposal" | "goal_change"
+        ) {
             self.request_goal_title(request)
         } else if request.kind == "result" && naming == TaskNaming::Named {
             self.request_task_title(row).or(prompt)

@@ -513,6 +513,15 @@ pub(crate) enum GoalCommand {
         #[arg(long, help = QUOTE_HELP)]
         quote: Option<String>,
     },
+    /// Read a goal's outline as text, or one chapter or round in full.
+    Outline {
+        #[command(flatten)]
+        target: GoalReference,
+        #[arg(long)]
+        round: Option<u64>,
+        #[command(flatten)]
+        options: OutlineOptions,
+    },
     /// Submit a revised plan for a goal you pursue.
     Plan(GoalPlan),
     /// Propose a goal when asked; quote your person and mark inferred fields with --inferred.
@@ -1337,6 +1346,11 @@ pub(crate) enum KnowledgeCommand {
     },
     /// List open Knowledge proposals with full review details.
     Proposals(ProposalListOptions),
+    /// Show agents' reads per day of each entry over the reads window.
+    Reads {
+        #[arg(long, help = "Space to inspect")]
+        space: Option<String>,
+    },
     /// Remove an entry directly or open a removal proposal as a Contributor.
     Remove {
         #[arg(long, help = "Space containing the entry")]
@@ -2280,7 +2294,7 @@ pub(crate) enum TaskCommand {
         #[arg(long, value_name = "ID", help = "Checkpoint or result decision ID")]
         by: String,
     },
-    /// Ask the sponsor of a working or failed task's agent a question.
+    /// Ask the sponsor of a task's agent a question.
     AskSponsor {
         #[arg(long, help = "Space containing the task")]
         space: Option<String>,

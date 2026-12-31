@@ -144,6 +144,9 @@ notifications-space-added = You were added to { $spaces }
 notifications-space-added-by = You were added to { $spaces } by { $actor }
 notifications-space-archived = { $actor } archived { $space }
 notifications-space-archived-at = The archive took effect at { $time }.
+notifications-space-former-owner-returned-subject = { $person } is back
+notifications-space-former-owner-returned-line = They owned { $space } before they left.
+notifications-open-members = Open Members
 notifications-space-removed = You were removed from { $space }
 notifications-space-removed-by = You were removed from { $space } by { $actor }
 notifications-space-viewer = You were made a Viewer of { $space }
@@ -193,7 +196,9 @@ notifications-space-removed-by-canceled-untitled = { $count ->
 # Organization notices.
 notifications-org-added = You were added to { $org }
 notifications-org-added-by = You were added to { $org } by { $actor }
+notifications-org-rejoined-private-spaces = Owned a private space before? Its Owner can add you back.
 notifications-org-deleted = { $org } was deleted by { $actor }
+notifications-org-deleted-operator = { $org } was deleted by the server's operator
 notifications-org-left = You left { $org }
 notifications-org-removed = You were removed from { $org } by { $actor }
 # A removal that canceled tasks names them, or counts them where the reader can't open them.
@@ -303,6 +308,10 @@ notifications-request-approval-target = { $asker } asks you to approve: { $words
 notifications-request-unblock-place = { $asker } asks you to unblock { $place }: "{ $words }"
 notifications-request-unblock-target = { $asker } asks you to unblock { $title }: "{ $words }"
 notifications-request-unblock-target-place = { $asker } asks you to unblock { $title }: "{ $words }" · { $place }
+notifications-request-ownership = { $asker } offered you ownership of a goal
+notifications-request-ownership-place = { $asker } offered you ownership of a goal · { $place }
+notifications-request-ownership-target-place = { $asker } offered you ownership of { $title } · { $place }
+notifications-request-ownership-words = { $words }
 # $kind is the request's kind, which picks the sentence.
 notifications-request-handed-off = { $kind ->
         [achievement] { $actor } handed you { $asker }'s achievement
@@ -398,7 +407,7 @@ notifications-request-reminder = { $kind ->
         [achievement] Still waiting on you since { $since }: { $asker } asks to confirm
         [approval] Still waiting on you since { $since }: { $asker }'s approval
         [blocked_goal] Still waiting on you since { $since }: { $asker }'s blocked goal
-        [ownership] Still waiting on you since { $since }: { $asker }'s ownership
+        [ownership] Still waiting on you since { $since }: { $asker } offered you ownership
         [proposal] Still waiting on you since { $since }: { $asker }'s proposal
         [question] Still waiting on you since { $since }: { $asker }'s question
         [result] Still waiting on you since { $since }: { $asker }'s result
@@ -408,7 +417,7 @@ notifications-request-reminder-place = { $kind ->
         [achievement] Still waiting on you since { $since }: { $asker } asks to confirm on { $place }
         [approval] Still waiting on you since { $since }: { $asker }'s approval on { $place }
         [blocked_goal] Still waiting on you since { $since }: { $asker }'s blocked goal on { $place }
-        [ownership] Still waiting on you since { $since }: { $asker }'s ownership on { $place }
+        [ownership] Still waiting on you since { $since }: { $asker } offered you ownership on { $place }
         [proposal] Still waiting on you since { $since }: { $asker }'s proposal on { $place }
         [question] Still waiting on you since { $since }: { $asker }'s question on { $place }
         [result] Still waiting on you since { $since }: { $asker }'s result on { $place }
@@ -418,7 +427,7 @@ notifications-request-reminder-target = { $kind ->
         [achievement] Still waiting on you since { $since }: { $asker } asks to confirm on { $title } · { $place }
         [approval] Still waiting on you since { $since }: { $asker }'s approval on { $title } · { $place }
         [blocked_goal] Still waiting on you since { $since }: { $asker }'s blocked goal on { $title } · { $place }
-        [ownership] Still waiting on you since { $since }: { $asker }'s ownership on { $title } · { $place }
+        [ownership] Still waiting on you since { $since }: { $asker } offered you ownership of { $title } · { $place }
         [proposal] Still waiting on you since { $since }: { $asker }'s proposal on { $title } · { $place }
         [question] Still waiting on you since { $since }: { $asker }'s question on { $title } · { $place }
         [result] Still waiting on you since { $since }: { $asker }'s result on { $title } · { $place }
@@ -650,7 +659,7 @@ notifications-relay-entry-answer =
 
 notifications-relay-entry-space = This decision was recorded in { $space }.
 
-notifications-request-passed-goal-owner = It was waiting on { $from }, who no longer owns the goal.
+notifications-request-passed-goal-owner = It was waiting on { $from }: the goal changed owners.
 notifications-always-operator-message = Lorebay always sends messages from the server's operator.
 notifications-why-operator-message = You're receiving this email because you have an account with a verified address on this server.
 

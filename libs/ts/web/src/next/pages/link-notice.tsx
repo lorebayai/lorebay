@@ -904,7 +904,7 @@ export default async function LinkNoticePage() {
         reader={page.value.viewerId}
         returnPath={address}
       >
-        <Messages areas={["web.account", "web.stepUp"]}>
+        <Messages areas={["web.account", "web.changeSummary", "web.stepUp"]}>
           <AccountDeletionStepUpClient
             viewerId={page.value.viewerId}
             webBase={host.bases.web}
@@ -982,7 +982,7 @@ export default async function LinkNoticePage() {
     const { viewerId, join } = page.value;
     const isFramedJoin = frame === "shell" && match.id !== "request_link";
     const offer = (
-      <Messages areas={["spaces", "ui.files"]}>
+      <Messages areas={["spaces", "ui.spaceParts", "ui.files"]}>
         {isFramedJoin && (
           <DrawnNamespace id={join.namespace} address={address} />
         )}

@@ -31,16 +31,18 @@ use crate::entity::{
     space_goal_term_check as term_check, space_goal_terms as terms,
     space_goal_update as goal_update, space_goal_update_result as update_result,
     space_goal_verifier as verifier, space_hold as hold, space_knowledge as knowledge,
-    space_knowledge_mark as knowledge_mark, space_knowledge_mark_outcome as knowledge_mark_outcome,
-    space_knowledge_proposal as proposal, space_knowledge_proposal_revision as proposal_revision,
-    space_knowledge_read as knowledge_read, space_knowledge_version as knowledge_version,
-    space_member_suggestion as suggestion, space_member_suggestion_anchor as suggestion_anchor,
-    space_person_request as request, space_personal_context as context,
-    space_personal_context_proposal as context_proposal, space_request_assignment as assignment,
-    space_request_attachment_span as span, space_request_hold as request_hold,
-    space_request_opener as request_opener, space_request_relay as relay,
-    space_request_rotation as rotation, space_search_name as search_name, space_slug as slug,
-    space_step_up as step_up, space_task as task, space_task_blocker as blocker,
+    space_knowledge_approval_outcome as approval_outcome, space_knowledge_mark as knowledge_mark,
+    space_knowledge_mark_outcome as knowledge_mark_outcome, space_knowledge_proposal as proposal,
+    space_knowledge_proposal_revision as proposal_revision,
+    space_knowledge_proposal_view as proposal_view, space_knowledge_read as knowledge_read,
+    space_knowledge_version as knowledge_version, space_member_suggestion as suggestion,
+    space_member_suggestion_anchor as suggestion_anchor, space_person_request as request,
+    space_personal_context as context, space_personal_context_proposal as context_proposal,
+    space_request_assignment as assignment, space_request_attachment_span as span,
+    space_request_hold as request_hold, space_request_opener as request_opener,
+    space_request_relay as relay, space_request_rotation as rotation,
+    space_search_name as search_name, space_slug as slug, space_step_up as step_up,
+    space_task as task, space_task_blocker as blocker,
     space_task_goal_history as task_goal_history, space_task_knowledge as task_knowledge,
     space_task_result as result, space_task_result_decision as decision,
     space_task_result_deliverable as deliverable, space_task_result_open_note as note,
@@ -543,13 +545,28 @@ async fn clear_proposals(tx: &DatabaseTransaction, id: Uuid, limit: u64) -> Resu
         return Ok(removed);
     }
     let scope = proposal::Column::SpaceId.eq(id);
+    let proposal_scope = ids(proposal::Entity, proposal::Column::Id, scope.clone());
+    let approval_outcomes = delete_batch(
+        approval_outcome::Entity,
+        approval_outcome::Column::SpaceId.eq(id),
+        limit,
+    );
+    let removed = tx.execute(&approval_outcomes).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
+    let views = delete_batch(
+        proposal_view::Entity,
+        proposal_view::Column::ProposalId.in_subquery(proposal_scope.clone()),
+        limit,
+    );
+    let removed = tx.execute(&views).await?.rows_affected();
+    if removed != 0 {
+        return Ok(removed);
+    }
     let revisions = delete_batch(
         proposal_revision::Entity,
-        proposal_revision::Column::ProposalId.in_subquery(ids(
-            proposal::Entity,
-            proposal::Column::Id,
-            scope.clone(),
-        )),
+        proposal_revision::Column::ProposalId.in_subquery(proposal_scope),
         limit,
     );
     let removed = tx.execute(&revisions).await?.rows_affected();

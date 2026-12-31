@@ -202,6 +202,7 @@ const baseTemplates = [
     "knowledge_hub",
     "web.spaceOverview.layout.templateKnowledgeHubName",
     "web.spaceOverview.layout.templateKnowledgeHubDescription",
+    ["knowledge_health", "l"],
     ["waiting_on_people", "m"],
     ["feed", "s"],
     ["pinned", "m"],
@@ -287,6 +288,12 @@ const gallery = [
     "shortcuts",
     "web.spaceOverview.layout.galleryPinnedDescription",
   ],
+  [
+    "knowledgeHealth",
+    "web.spaceOverview.client.knowledgeHealth",
+    "knowledge",
+    "web.spaceOverview.layout.galleryKnowledgeHealthDescription",
+  ],
 ] as const;
 
 const groups = [
@@ -309,6 +316,11 @@ const groups = [
     "catchUp",
     "web.spaceOverview.layout.groupCatchUpTitle",
     "web.spaceOverview.layout.groupCatchUpQuestion",
+  ],
+  [
+    "knowledge",
+    "web.spaceOverview.layout.groupKnowledgeTitle",
+    "web.spaceOverview.layout.groupKnowledgeQuestion",
   ],
   [
     "shortcuts",

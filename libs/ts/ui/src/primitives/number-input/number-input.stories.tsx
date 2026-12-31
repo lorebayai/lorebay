@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, within } from "storybook/test";
 import {
   NumberInput,
   NumberInputGroup,
@@ -74,4 +75,29 @@ export const LongContent: Story = {
       </FieldDescription>
     </Field>
   ),
+};
+
+export const Chinese: Story = {
+  globals: { locale: "zh-CN" },
+  args: {
+    step: 0.01,
+    defaultValue: 1234.5,
+    format: { style: "currency", currency: "CNY" },
+  },
+  render: (args) => (
+    <Field>
+      <FieldLabel>Goal budget in CNY</FieldLabel>
+      <NumberInput {...args}>
+        <NumberInputGroup>
+          <NumberInputDecrement aria-label="Decrease goal budget" />
+          <NumberInputControl />
+          <NumberInputIncrement aria-label="Increase goal budget" />
+        </NumberInputGroup>
+      </NumberInput>
+    </Field>
+  ),
+  play: async ({ canvasElement }) => {
+    const input = within(canvasElement).getByRole("textbox");
+    await expect(input).toHaveValue("¥1,234.50");
+  },
 };

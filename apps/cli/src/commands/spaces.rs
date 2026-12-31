@@ -110,7 +110,7 @@ async fn create_fields(
 }
 
 pub(super) async fn read(space: &Space, member_only: bool) -> Result<Outcome> {
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, Method::GET, &space.path(&[])?, None)
         .await?;
     if let Some(command) = outside_join_command(&body) {
@@ -154,7 +154,7 @@ pub(super) async fn space_name(space: &Space) -> String {
 }
 
 pub(super) async fn best_effort_get(space: &Space, path: Result<String>) -> Option<Value> {
-    Http::new()
+    Http::for_session(&space.session)
         .ok()?
         .authorized(&space.session, Method::GET, &path.ok()?, None)
         .await
@@ -203,7 +203,7 @@ async fn list(
     view: SpaceView,
     visibility: Option<SpaceVisibility>,
 ) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in(store, SPACE_GROUP)?;
+    let session = addressing::resolve_sign_in(store, SPACE_GROUP).await?;
     let namespace = &session.sign_in.namespace;
     let mut command = format!(
         "space list --namespace {}",
@@ -274,7 +274,7 @@ fn space_list_field(item: &Value, field: &str) -> String {
 
 async fn join(store: &Store, target: &str) -> Result<Outcome> {
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -287,7 +287,7 @@ async fn join(store: &Store, target: &str) -> Result<Outcome> {
 
 async fn join_as_owner(store: &Store, space: &str, yes: bool, mode: OutputMode) -> Result<Outcome> {
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let (space, _) = super::pin_target(&http, &space, None).await?;
     let path = space.path(&["join-as-owner"])?;
     let preview = match http
@@ -348,7 +348,7 @@ async fn leave(
 ) -> Result<Outcome> {
     let goals = parse_goal_recipients(&goals)?;
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let mut body = json!({});
     if !goals.is_empty() {
         body["goals"] = json!(goals);
@@ -428,7 +428,7 @@ fn parse_goal_recipients(entries: &[String]) -> Result<serde_json::Map<String, V
 
 async fn change(store: &Store, space: &str, request: Value) -> Result<Outcome> {
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::PATCH,
@@ -441,9 +441,9 @@ async fn change(store: &Store, space: &str, request: Value) -> Result<Outcome> {
 }
 
 async fn create(store: &Store, request: Value) -> Result<Outcome> {
-    let session = addressing::resolve_sign_in(store, SPACE_GROUP)?;
+    let session = addressing::resolve_sign_in(store, SPACE_GROUP).await?;
     let namespace = &session.sign_in.namespace;
-    let body = Http::new()?
+    let body = Http::for_session(&session)?
         .authorized(
             &session,
             Method::POST,
@@ -523,7 +523,7 @@ async fn rotate_prompt(store: &Store, space: &str) -> Result<Outcome> {
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
     let method = Method::POST;
     let path = space.path(&["rotate-join-code"])?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(&space.session, method, &path, None)
         .await?;
     let fields = Fields::builder()
@@ -654,7 +654,7 @@ async fn archive(
     mode: OutputMode,
 ) -> Result<Outcome> {
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     // An agent's call raises an Approval for its person, so it sends no confirm and has no preview.
     if store.agent.is_some() {
         let path = space.path(&["archive"])?;
@@ -714,6 +714,11 @@ fn render_archive_preview(preview: &Value, mode: OutputMode, _: &str) -> Result<
         "Agents to disconnect: {}",
         counts["agents_disconnected"]
     )?;
+    for agent in counts["agents"].as_array().into_iter().flatten() {
+        if let Some(name) = agent["name"].as_str() {
+            writeln!(stderr, "  {}", output::safe(name))?;
+        }
+    }
     writeln!(stderr, "Tasks to cancel: {}", counts["tasks_canceled"])?;
     writeln!(
         stderr,
@@ -725,6 +730,15 @@ fn render_archive_preview(preview: &Value, mode: OutputMode, _: &str) -> Result<
         "Requests to withdraw: {}",
         counts["requests_withdrawn"]
     )?;
+    writeln!(stderr, "Goals to freeze: {}", counts["goals_frozen"])?;
+    for goal in counts["goals"].as_array().into_iter().flatten() {
+        if let Some(key) = goal["key"].as_str() {
+            let key = output::safe(key);
+            let title = output::safe(goal["title"].as_str().unwrap_or_default());
+            let separator = if title.is_empty() { "" } else { " " };
+            writeln!(stderr, "  {key}{separator}{title}")?;
+        }
+    }
     Ok(())
 }
 
@@ -736,7 +750,7 @@ async fn delete(
     mode: OutputMode,
 ) -> Result<Outcome> {
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let (space, _) = super::pin_target(&http, &space, None).await?;
     let path = space.path(&[])?;
     let response = http
@@ -835,7 +849,7 @@ fn delete_needs_confirmation() -> Failure {
 
 async fn restore(store: &Store, target: &str) -> Result<Outcome> {
     let space = Space::resolve(store, target, SPACE_GROUP).await?;
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::POST,
@@ -867,7 +881,7 @@ async fn join_prompt(
     prompt_only: bool,
 ) -> Result<Outcome> {
     let space = Space::resolve(store, space, SPACE_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let base = space.path(&["join-prompt"])?;
     let path = tool
         .as_ref()

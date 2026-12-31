@@ -458,13 +458,85 @@ async fn goal_outline_reads_typed_records_through_web_api() {
     assert_eq!(outline["kind"], "goal");
     assert_eq!(outline["key"], "G-1");
     assert_eq!(outline["chapters"][0]["name"], "Drafting launch email");
-    assert!(
-        outline["objects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|o| o["kind"] == "round")
-    );
+    assert_eq!(outline["objects"][0]["kind"], "round");
+    for query in ["round=1", "part=1", "revision=x", "text=true&since=x"] {
+        let response = request(
+            &server,
+            &agent,
+            Method::GET,
+            &format!("{GOALS}/G-1/outline?{query}"),
+            Value::Null,
+        )
+        .await;
+        assert_problem(
+            response,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "validation.failed",
+        )
+        .await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn goal_outline_text_matches_mcp_and_defers_arguments() {
+    let (server, person, agent) = setup().await;
+    let goal: Value = request(&server, &person, Method::POST, GOALS, input())
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let pursued = call(
+        &server,
+        &agent,
+        "pursue_goal",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    let initial_outline = call(
+        &server,
+        &agent,
+        "get_goal_outline",
+        json!({"goal_id":goal["id"]}),
+    )
+    .await;
+    assert_eq!(pursued["outline"], initial_outline);
+    call(
+        &server,
+        &agent,
+        "add_round",
+        json!({"goal_id":goal["id"],"headline":"Drafting launch email"}),
+    )
+    .await;
+    for chapter in [None, Some("1")] {
+        let mut query = vec![("text", "true")];
+        if let Some(chapter) = chapter {
+            query.push(("chapter", chapter));
+        }
+        let text = list_page(&server, &agent, &format!("{GOALS}/G-1/outline"), &query).await;
+        assert!(
+            text["text"]
+                .as_str()
+                .is_some_and(|s| s.contains("Drafting launch email")),
+            "{text}"
+        );
+        let mut args = json!({"goal_id":goal["id"]});
+        if chapter.is_some() {
+            args["chapter"] = json!(1);
+        }
+        let mcp = call(&server, &agent, "get_goal_outline", args).await;
+        assert_eq!(text, mcp);
+    }
+    let error = call_error(
+        &server,
+        &agent,
+        "get_goal_outline",
+        json!({"goal_id":Uuid::now_v7(), "round":{}, "part":0}),
+    )
+    .await;
+    assert_eq!(error["code"], "not_found.generic");
     server.stop().await;
 }
 

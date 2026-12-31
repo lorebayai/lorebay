@@ -125,7 +125,7 @@ async fn add(
     }
     let path = space.path(&[SPACE_MEMBERS])?;
     let target = (Method::POST, path.as_str());
-    let (status, body) = Http::new()?
+    let (status, body) = Http::for_session(&space.session)?
         .authorized_status(&space.session, target, Some(&request), None)
         .await?;
     // The server answers 201 for a new member, and 200 for one already in, whom it leaves alone.
@@ -167,7 +167,7 @@ async fn remove(
 ) -> Result<Outcome> {
     api_path(&[username])?;
     let space = Space::required(store, space, MEMBER_GROUP).await?;
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     // An agent's call asks its person, so it has no preview to confirm.
     if store.agent.is_some() {
         let path = space.path(&[SPACE_MEMBERS, username])?;
@@ -250,7 +250,7 @@ pub(super) async fn replay_saved_confirmation(
     };
     let path = target.path.as_deref().ok_or_else(invalid_response)?;
     let body = confirmed_body(base_body, target.confirmation.as_deref());
-    let result = Http::new()?
+    let result = Http::for_session(session)?
         .authorized_keyed(session, (method, path), Some(&body), &write)
         .await;
     let exit = result.as_ref().err().map_or(0, Failure::exit_code);
@@ -291,7 +291,7 @@ async fn send_explicit_confirmation(
     let write = WriteKey::begin_with_target(&target.session.store, &target.session.sign_in).await?;
     let bound = bind_confirmation_target(&write, target, token).await?;
     let body = confirmed_body(&target.base_body, bound.confirmation.as_deref());
-    let result = Http::new()?
+    let result = Http::for_session(target.session)?
         .authorized_keyed(
             target.session,
             (target.method.clone(), target.path),
@@ -322,7 +322,7 @@ fn hint_preview_changed(result: &Result<Value>, view: PreviewRender) -> Result<(
 async fn fetch_preview(target: &ConfirmTarget<'_>) -> Result<PreviewStep> {
     let mut body = target.base_body.clone();
     body["confirm"] = json!(false);
-    let response = Http::new()?
+    let response = Http::for_session(target.session)?
         .authorized_without_key(
             target.session,
             target.method.clone(),
@@ -354,7 +354,7 @@ async fn interactive_confirm_loop(
     mut preview: Value,
     mut confirmation: String,
 ) -> Result<Value> {
-    let http = Http::new()?;
+    let http = Http::for_session(target.session)?;
     let mut write: Option<WriteKey> = None;
     loop {
         show_interactive_preview(&preview, &confirmation, prompt.view)?;
@@ -533,6 +533,25 @@ fn print_list(preview: &Value, (mode, yes): (OutputMode, bool), agent_verb: &str
             item.to_string()
         };
         output::hint(&line)?;
+        if item["kind"] == "agent" {
+            print_agent_work(item)?;
+        }
+    }
+    Ok(())
+}
+
+fn print_agent_work(item: &Value) -> Result<()> {
+    for (field, label) in [
+        ("canceled_tasks", "Canceled"),
+        ("returned_tasks", "Returned"),
+        ("withdrawn_requests", "Withdrawn"),
+    ] {
+        for work in item[field].as_array().into_iter().flatten() {
+            let key = output::safe(work["key"].as_str().unwrap_or_default());
+            let title = output::safe(work["title"].as_str().unwrap_or_default());
+            let separator = if title.is_empty() { "" } else { " " };
+            output::hint(&format!("  {label}: {key}{separator}{title}"))?;
+        }
     }
     Ok(())
 }
@@ -558,7 +577,7 @@ async fn make_viewer(
     {
         return Ok(space_member_output(body));
     }
-    let http = Http::new()?;
+    let http = Http::for_session(&space.session)?;
     let (space, path, member_id) = pinned_member_path(&http, &space, username).await?;
     let target_label = format!("{username} a Viewer of {}", space.slug);
     let body = confirmed_write(
@@ -646,7 +665,7 @@ async fn set_role(
         request["confirm"] = json!(true);
         request["confirmation"] = json!(confirmation);
     }
-    let body = Http::new()?
+    let body = Http::for_session(&space.session)?
         .authorized(
             &space.session,
             Method::PATCH,

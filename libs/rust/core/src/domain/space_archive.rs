@@ -6,6 +6,7 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel, Set};
 use serde::Serialize;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::agent_departure::SpaceDeparture;
@@ -32,6 +33,21 @@ use crate::{
     TextSanitizer, Write, WriteOperation, lock_tenant_for_space_state,
 };
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ArchivedAgent {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FrozenGoal {
+    pub goal_id: String,
+    pub key: String,
+    pub title: String,
+}
+
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ArchivePreview {
@@ -40,6 +56,8 @@ pub struct ArchivePreview {
     pub planned_tasks_returned: u64,
     pub requests_withdrawn: u64,
     pub goals_frozen: u64,
+    pub agents: Vec<ArchivedAgent>,
+    pub goals: Vec<FrozenGoal>,
     #[builder(default = String::new())]
     pub confirmation: String,
 }
@@ -76,13 +94,13 @@ pub async fn archive_space_in(
         .map_err(anyhow::Error::from)?;
     let authorized = match confirmation {
         RemovalConfirmation::Preview => {
-            let preview = archive_preview(write, &plan, id).await?;
+            let preview = archive_preview(write, caller, &plan, id).await?;
             return Err(SpaceError::ArchiveConfirm(preview));
         }
         RemovalConfirmation::Confirmed(token) => {
             plan.lock(write.transaction(), reason_limit).await?;
-            let preview = archive_preview(write, &plan, id).await?;
-            let expected = archive_confirmation(id, &preview);
+            let preview = archive_preview(write, caller, &plan, id).await?;
+            let expected = archive_confirmation(id, &preview)?;
             if !Confirmation::verify(&token, &expected) {
                 return Err(SpaceError::PreviewChanged(Box::new(preview)));
             }
@@ -95,20 +113,21 @@ pub async fn archive_space_in(
 
 async fn archive_preview(
     write: &Write<'_>,
+    caller: &Caller,
     plan: &SpaceDeparture,
     space: Uuid,
 ) -> anyhow::Result<ArchivePreview> {
-    let mut preview = plan.preview(write, space).await?;
-    preview.confirmation = archive_confirmation(space, &preview).encode()?;
+    let mut preview = plan.preview(write, caller, space).await?;
+    preview.confirmation = archive_confirmation(space, &preview)?.encode()?;
     Ok(preview)
 }
 
-fn archive_confirmation(space: Uuid, preview: &ArchivePreview) -> Confirmation {
-    Confirmation {
+fn archive_confirmation(space: Uuid, preview: &ArchivePreview) -> anyhow::Result<Confirmation> {
+    Ok(Confirmation {
         operation: ConfirmationOperation::ArchiveSpace,
         target: ConfirmationTarget::Space(space),
-        facts: ConfirmationFacts::Archive(ArchiveFacts::from(preview)),
-    }
+        facts: ConfirmationFacts::Archive(ArchiveFacts::capture(preview)?),
+    })
 }
 
 /// Restores writes with a fresh join code while preserving ended work and memberships.
@@ -275,7 +294,7 @@ impl ControlOperation for ArchiveControl {
     ) -> BoxFuture<'a, Result<Option<ChangeReading>, PersonRequestError>> {
         async move {
             let (space, kind) = (row_space(row)?, approver.tenant_kind);
-            let lines = archive_lines(write, space, kind, Some(row.id)).await?;
+            let lines = archive_lines(write, approver, space, kind, Some(row.id)).await?;
             let action = message!(messages, "request-archive-prompt").english();
             Ok(Some(
                 ChangeReading::builder().action(action).lines(lines).build(),
@@ -328,7 +347,7 @@ async fn resolve_archive(
 ) -> Result<ResolvedAsk, PersonRequestError> {
     let space = ask.space()?;
     let NoArguments {} = parse(ask.arguments)?;
-    let lines = archive_lines(write, space, ask.tenant_kind, None).await?;
+    let lines = archive_lines(write, ask.approver, space, ask.tenant_kind, None).await?;
     // Named by its target alone, so no stored or shown wording goes stale when the space is renamed.
     let prompt = message!(messages, "request-archive-prompt");
     Ok(ResolvedAsk::builder()
@@ -343,6 +362,7 @@ async fn resolve_archive(
 /// What archiving would end now, then what it means for the space and who hears of it.
 async fn archive_lines(
     write: &Write<'_>,
+    caller: &Caller,
     space: Uuid,
     tenant_kind: TenantKind,
     approval: Option<Uuid>,
@@ -357,7 +377,7 @@ async fn archive_lines(
     if let Some(approval) = approval {
         departure.leave_out(approval);
     }
-    let preview = departure.preview(write, space).await?;
+    let preview = departure.preview(write, caller, space).await?;
     let mut lines = [
         (
             message!(messages, "request-archive-label-agents"),
@@ -383,6 +403,7 @@ async fn archive_lines(
     .into_iter()
     .map(|(label, count)| ReadingLine::counted(label.english(), count.to_string(), [("", count)]))
     .collect::<Vec<_>>();
+    push_archive_named_lines(&preview, &mut lines);
     lines.push(ReadingLine::stated(
         message!(messages, "request-archive-label-effect").english(),
         message!(messages, "request-archive-effect").english(),
@@ -394,6 +415,37 @@ async fn archive_lines(
         ));
     }
     Ok(lines)
+}
+
+fn push_archive_named_lines(preview: &ArchivePreview, lines: &mut Vec<ReadingLine>) {
+    if !preview.agents.is_empty() {
+        let names = preview
+            .agents
+            .iter()
+            .map(|agent| agent.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let claims = preview.agents.iter().map(|agent| (agent.id.clone(), 1));
+        lines.push(ReadingLine::counted(
+            message!(messages, "request-archive-label-named-agents").english(),
+            names,
+            claims,
+        ));
+    }
+    if !preview.goals.is_empty() {
+        let items = preview
+            .goals
+            .iter()
+            .map(|goal| format!("{} {}", goal.key, goal.title))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let claims = preview.goals.iter().map(|goal| (goal.goal_id.clone(), 1));
+        lines.push(ReadingLine::counted(
+            message!(messages, "request-archive-label-named-goals").english(),
+            items,
+            claims,
+        ));
+    }
 }
 
 async fn approve_archive(

@@ -29,6 +29,145 @@ pub(crate) mod helpers;
 mod identification;
 
 #[tokio::test]
+async fn create_knowledge_accepts_text_and_inline_files_in_one_entry() {
+    let (server, owner) = setup().await;
+    let body = json!({
+        "path": "Guide",
+        "summary": "Summary",
+        "content": "Body",
+        "files": [
+            {"name": "first.txt", "content": BASE64_STANDARD.encode("a".repeat(ENTRY_BODY_LIMIT)), "encoding": "base64"},
+            {"name": "second.txt", "content": "Second", "encoding": "utf-8"}
+        ]
+    });
+    let key = Uuid::now_v7().to_string();
+    let mut created_key = String::new();
+    for _ in 0..2 {
+        let response = idempotency::send(
+            &server,
+            &owner,
+            (Method::POST, &knowledge_path(), &key),
+            body.clone(),
+        )
+        .await;
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{text}");
+        let created: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(created["version"], 1);
+        assert_eq!(created["files"].as_array().unwrap().len(), 2);
+        assert!(created.get("file").is_none());
+        created_key = created["key"].as_str().unwrap().to_owned();
+    }
+    let current = read(&server, &owner, &by_key(&created_key)).await;
+    assert_eq!(current["version"], 1);
+    assert_eq!(current["files"].as_array().unwrap().len(), 2);
+    let sizes =
+        lorebay_core::RequestSizes::new(&lorebay_core::Settings::default(), ENTRY_BODY_LIMIT);
+    let cap = sizes.knowledge.max(sizes.comment).max(sizes.file_start);
+    let body = padded_body(
+        json!({"path":"Other","summary":"Summary","content":"Body"}).to_string(),
+        cap + 1,
+    );
+    assert_problem(
+        raw(&server, &owner, Method::POST, &knowledge_path(), body).await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "validation.payload_too_large",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn edit_knowledge_accepts_text_and_inline_files_in_one_version() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = by_key(entry["key"].as_str().unwrap());
+    let attachment = request(
+        &server,
+        &owner,
+        Method::POST,
+        &resource(&path, "attach"),
+        json!({"version":1,"name":"kept.txt","content":"Keep this","encoding":"utf-8"}),
+    )
+    .await;
+    let kept: Value = attachment.json().await.unwrap();
+    let body = json!({"version":2,"content":"Updated guide","files":[kept["file"]["id"],
+        {"name":"note.txt","content":BASE64_STANDARD.encode("a".repeat(ENTRY_BODY_LIMIT)),"encoding":"base64"}
+    ]});
+    let key = Uuid::now_v7().to_string();
+    for _ in 0..2 {
+        let response =
+            idempotency::send(&server, &owner, (Method::PATCH, &path, &key), body.clone()).await;
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{text}");
+        let edited: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(edited["version"], 3);
+        assert!(edited.get("file").is_none());
+    }
+    let current = read(&server, &owner, &path).await;
+    assert_eq!(current["version"], 3);
+    assert_eq!(current["content"], "Updated guide");
+    assert_eq!(current["files"].as_array().unwrap().len(), 2);
+    let sizes =
+        lorebay_core::RequestSizes::new(&lorebay_core::Settings::default(), ENTRY_BODY_LIMIT);
+    let cap = sizes.knowledge.max(sizes.comment).max(sizes.file_start);
+    let body = padded_body(
+        json!({"version":3,"content":"Updated"}).to_string(),
+        cap + 1,
+    );
+    assert_problem(
+        raw(&server, &owner, Method::PATCH, &path, body).await,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "validation.payload_too_large",
+    )
+    .await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn edit_knowledge_upload_stores_land_the_version_on_last_report() {
+    let (server, owner) = setup().await;
+    let entry = seed(&server, &owner, "Guide").await;
+    let path = by_key(entry["key"].as_str().unwrap());
+    let body =
+        json!({"version":1,"content":"Updated guide","files":[{"name":"note.txt","size":5}]});
+    let key = Uuid::now_v7().to_string();
+    let call = (Method::PATCH, path.as_str(), key.as_str());
+    let response = idempotency::send(&server, &owner, call.clone(), body.clone()).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let started: Value = response.json().await.unwrap();
+    let upload = started["stores"][0]["upload"].as_str().unwrap();
+    let response = server
+        .client
+        .post(format!("{upload}&offset=0"))
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .header("Content-Type", "application/octet-stream")
+        .body("hello")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response = server
+        .client
+        .post(format!("{upload}&sent=5"))
+        .bearer_auth(owner["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let landed: Value = response.json().await.unwrap();
+    assert_eq!(landed["version"], 2);
+    assert!(landed.get("file").is_none());
+    let response = idempotency::send(&server, &owner, call, body).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let repeated: Value = response.json().await.unwrap();
+    assert_eq!(repeated["version"], 2);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn waiting_knowledge_file_preview_stays_out_of_shared_audit() {
     let server = Server::configured_with_users(
         &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],

@@ -4413,9 +4413,10 @@ async fn assert_unselected_and_posting_starts(
     unknown_id: &str,
 ) -> Result<()> {
     let multi = start_query(auth, token(tool)?, "", StatusCode::OK).await?;
+    assert_eq!(multi["language"], "en");
     assert_eq!(
         multi["text"],
-        "Harbor works in Annual plans and Ops; ask alice which one this session is for."
+        "Harbor works in Annual plans and Ops; ask alice which one this session is for.\n\nWrite your questions, results and Knowledge for alice in English (en), unless the space or alice says otherwise."
     );
     assert_absent_fields(
         &multi,

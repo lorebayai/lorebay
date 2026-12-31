@@ -338,6 +338,8 @@ test("core/spaces/knowledge: Exclude another party, a team bot and a token, lose
     );
   });
 
+  // Token creation can replace the browser session cached by the connect fixture.
+  const helper = await connect(org, owner, "Helper");
   if (await needsWithRefusals(surfaces, "surface.tokens")) {
     const folder = await mkdtemp(
       join(tmpdir(), "lorebay-e2e-token-isolation-"),
@@ -454,7 +456,6 @@ test("core/spaces/knowledge: Exclude another party, a team bot and a token, lose
   });
 
   await test.step("removing an agent cuts off Personal context access", async () => {
-    const helper = await connect(org, owner, "Helper");
     await joinSpace(owners, helper, space, "Helper");
     const readable = toolRecord<PersonalContextView>(
       await helper.call("get_personal_context", { space_id: space.id }),

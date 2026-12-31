@@ -16,6 +16,7 @@ import { nativeFocusOriginProps } from "../../../styles/focus-origin";
 import { partClassName } from "../../../styles/part-class-name";
 import { ScanNotice } from "../../knowledge/scan-notice";
 import { ActorMark, type ActorIdentity } from "../../shared/actor-mark";
+import { personFirstName } from "../../shared/person-initials";
 import { StatusLabel, type StatusState } from "../../shared/status-label";
 import { FileThumbnail, type FileThumbnailPreview } from "../file-thumbnail";
 import { Figures } from "../file-thumbnail/figures";
@@ -43,6 +44,10 @@ export type FileTileProps = Omit<PartProps<"a">, "children"> & {
   onDownload?: () => void;
 };
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
 function wrappedName(name: string) {
   return name.split(/(?<=[./])/u).map((part, index) => (
     <Fragment key={index}>
@@ -68,7 +73,10 @@ function FileName({
     if (!label || wrap) return;
     const dot = name.lastIndexOf(".");
     const extension = dot > 0 && name.length - dot <= 9 ? name.slice(dot) : "";
-    const stem = Array.from(extension ? name.slice(0, dot) : name);
+    const stem = Array.from(
+      graphemeSegmenter.segment(extension ? name.slice(0, dot) : name),
+      ({ segment }) => segment,
+    );
 
     function fit(element: HTMLSpanElement) {
       if (element.clientWidth === 0) return;
@@ -111,9 +119,10 @@ function FileName({
 
   return (
     <span className={styles.name} title={name}>
-      <VisuallyHidden>{name}</VisuallyHidden>
+      <VisuallyHidden dir="auto">{name}</VisuallyHidden>
       <span
         key={wrap ? "wrap" : "clip"}
+        dir="auto"
         aria-hidden="true"
         className={styles.visibleName}
         ref={visible}
@@ -171,7 +180,7 @@ export function FileTile({
     .join(" · ");
   const facts = [
     size,
-    author?.kind === "person" ? author.name.split(/\s+/u)[0] : author?.name,
+    author?.kind === "person" ? personFirstName(author.name) : author?.name,
     age,
   ]
     .filter(Boolean)

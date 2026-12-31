@@ -32,7 +32,7 @@ impl Space {
             return Self::named(store, namespace, slug, group).await;
         }
         api_path(&[input])?;
-        let session = resolve_sign_in(store, group)?;
+        let session = resolve_sign_in(store, group).await?;
         Ok(Self::builder().session(session).slug(input).build())
     }
 
@@ -43,7 +43,7 @@ impl Space {
     }
 
     /// The space `space use` kept for the picked sign-in; never one for an agent.
-    pub fn kept(store: &Store, group: &str) -> Result<Option<Self>> {
+    pub async fn kept(store: &Store, group: &str) -> Result<Option<Self>> {
         if store.agent.is_some() || store.token.is_some() {
             return Ok(None);
         }
@@ -65,7 +65,8 @@ impl Space {
         if let Some(supplied) = supplied {
             return Self::resolve(store, supplied, group).await;
         }
-        Self::kept(store, group)?
+        Self::kept(store, group)
+            .await?
             .ok_or_else(|| missing(store, "This command needs a space.".to_owned()))
     }
 
@@ -79,7 +80,9 @@ impl Space {
         if let Some(supplied) = supplied.or_else(|| store.agent_space()) {
             return Self::resolve(store, supplied, group).await;
         }
-        Self::kept(store, group)?.ok_or_else(|| missing(store, format!("{key} needs its space.")))
+        Self::kept(store, group)
+            .await?
+            .ok_or_else(|| missing(store, format!("{key} needs its space.")))
     }
 
     pub async fn knowledge(
@@ -198,7 +201,7 @@ pub(crate) async fn resolve_namespace_sign_in(
 ) -> Result<Session> {
     let path = api_path(&[NAMESPACES, namespace])?;
     if store.token.is_some() {
-        let session = resolve_sign_in(store, group)?;
+        let session = resolve_sign_in(store, group).await?;
         personal_token::check_namespace(&session, namespace).await?;
         return Ok(session);
     }
@@ -212,7 +215,7 @@ pub(crate) async fn resolve_namespace_sign_in(
         }
         let mut store = store.clone();
         store.namespace = Some(namespace.to_owned());
-        return resolve_sign_in(&store, group);
+        return resolve_sign_in(&store, group).await;
     }
     let mut session = match store.select(&store.read()?, Some(namespace))? {
         Selection::Picked(sign_in) => {
@@ -243,7 +246,6 @@ pub(crate) async fn read_with_each(
     (group, surfaces): (&str, &[&str]),
     path: impl Fn(&SignIn) -> Result<String>,
 ) -> Result<(Session, Value)> {
-    let http = Http::new()?;
     let (mut listed, mut refused) = (false, None);
     for sign_in in sign_ins {
         let sign_in = SignIn::from(sign_in);
@@ -256,7 +258,10 @@ pub(crate) async fn read_with_each(
             .sign_in(sign_in)
             .build();
         let path = path(&session.sign_in)?;
-        match http.authorized(&session, Method::GET, &path, None).await {
+        match Http::for_session(&session)?
+            .authorized(&session, Method::GET, &path, None)
+            .await
+        {
             Ok(body) => return Ok((session, body)),
             Err(error) if error.body()[CODE] == NOT_FOUND_GENERIC => {}
             // One stopped or ended sign-in must not block what another one can read.
@@ -272,19 +277,28 @@ pub(crate) async fn read_with_each(
     Err(refused.unwrap_or_else(Failure::not_found))
 }
 
-pub(crate) fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
-    let session = store.session()?;
-    require_web_api(&session, group)?;
-    Ok(session)
+pub(crate) async fn resolve_sign_in(store: &Store, group: &str) -> Result<Session> {
+    check_and_refresh_sign_in(store, group, None).await
 }
 
-pub(crate) fn resolve_sign_in_for_surface(
+pub(crate) async fn resolve_sign_in_for_surface(
     store: &Store,
     group: &str,
     surface: &str,
 ) -> Result<Session> {
-    let session = resolve_sign_in(store, group)?;
-    if !session.sign_in.lists(surface) {
+    check_and_refresh_sign_in(store, group, Some(surface)).await
+}
+
+async fn check_and_refresh_sign_in(
+    store: &Store,
+    group: &str,
+    surface: Option<&str>,
+) -> Result<Session> {
+    let session = store.session()?;
+    require_web_api(&session, group)?;
+    if let Some(surface) = surface
+        && !session.sign_in.lists(surface)
+    {
         return Err(unsupported(&[group.to_owned()]));
     }
     Ok(session)

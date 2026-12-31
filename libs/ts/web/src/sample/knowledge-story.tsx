@@ -1,3 +1,4 @@
+import { sampleProposalNotMe } from "./proposal-decisions";
 import { formats } from "@lorebay/ui/format";
 import { person, world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
@@ -25,7 +26,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { HealthView } from "../views/spaces/knowledge/health/health-view";
+import { HealthStoryView } from "./health-story";
 import { KnowledgeView } from "../views/spaces/knowledge/library/knowledge-view";
 import {
   entriesIn,
@@ -244,7 +245,6 @@ function KnowledgeScenario({
           ],
     [decisions, review, state],
   );
-  const waits = openChanges.map(({ hours }) => hours);
   const changesByEntry: Record<string, number> = {};
   for (const { entryId } of openChanges) {
     changesByEntry[entryId] = (changesByEntry[entryId] ?? 0) + 1;
@@ -648,7 +648,7 @@ function KnowledgeScenario({
                   surface === "review"
                     ? "Review"
                     : surface === "health"
-                      ? "Knowledge health"
+                      ? "Needs a look"
                       : !phone && trail.length
                         ? folder.name
                         : "Knowledge",
@@ -673,6 +673,19 @@ function KnowledgeScenario({
             proposals={queue}
             decisions={decisions}
             approveAll={state === "review-withdrawn" ? false : undefined}
+            renderChangeAction={
+              state === "review-withdrawn"
+                ? () => (
+                    <Button
+                      variant="secondary"
+                      size={phone ? "touch" : "md"}
+                      onClick={() => {}}
+                    >
+                      Erase for good…
+                    </Button>
+                  )
+                : undefined
+            }
             initial={target}
             otherWaits={review.others.map(({ hours }) => hours)}
             phone={phone}
@@ -683,6 +696,7 @@ function KnowledgeScenario({
             hiddenRules={review.hiddenRules}
             context={reviewContext}
             onTakeBack={() => Promise.resolve(undefined)}
+            onNotMe={sampleProposalNotMe}
             onEntry={openEntry}
             onBack={() => {
               setSurface("browse");
@@ -700,16 +714,11 @@ function KnowledgeScenario({
             }
           />
         ) : surface === "health" ? (
-          <HealthView
-            root={root}
+          <HealthStoryView
+            scenario={state === "health-empty" ? "empty" : "default"}
             phone={phone}
-            waits={waits}
-            changesByEntry={changesByEntry}
-            asOf={knowledgeDate}
-            canFix={fixture.canFix}
-            onEntry={openEntry}
+            onOpenEntry={openEntry}
             {...scopedNavigation}
-            onMark={mark}
             onBack={() => {
               setSurface("browse");
             }}
@@ -718,6 +727,7 @@ function KnowledgeScenario({
           <KnowledgeView
             {...scopedNavigation}
             root={root}
+            activity={state !== "activity-hidden"}
             location={location}
             query={query}
             search={{
@@ -751,6 +761,11 @@ function KnowledgeScenario({
             canReview={fixture.canReview}
             canEdit={fixture.canEdit}
             canFix={fixture.canFix}
+            entryActions={
+              state === "removed"
+                ? [{ id: "/erase", label: "Erase for good" }]
+                : undefined
+            }
             empty={fixture.isEmpty}
             onConnectTool={
               state === "empty-connect"

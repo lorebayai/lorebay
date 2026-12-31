@@ -8,6 +8,7 @@ Fixes #
 
 - **Before:**
   **After:**
+- **Manual page updated:** <!-- the page, or "none" and why -->
 
 ## Merge Danger
 

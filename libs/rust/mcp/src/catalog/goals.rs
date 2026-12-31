@@ -12,6 +12,7 @@ pub(super) fn tools(limits: &TaskSettings, texts: &TextSettings) -> Vec<(ToolNam
         decline_goal(texts),
         get_goal(),
         get_goal_history(),
+        get_goal_outline(),
         goal_context(
             ToolName::GetGoalBearings,
             "Read the goal's bearings: current checks, recent decisions, dead ends and requests, under 4,000 characters.",
@@ -116,7 +117,7 @@ pub(super) fn get_goal() -> (ToolName, Tool) {
 pub(super) fn pursue_goal() -> (ToolName, Tool) {
     tool(
         ToolName::PursueGoal,
-        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, bearings, and say, a handover read-back instruction when taking over with a plan, or null.",
+        "Start working on an active goal by goal_id; one agent pursues a goal at a time. Asking again while you pursue it changes nothing. While another agent pursues it the call is refused with goal.pursued, naming that agent and the person it works for. A goal you verify is refused with goal.role_held. Returns outcome done, the goal with its pursuer, its current plan or null, outline, bearings, and say, a handover read-back instruction when taking over with a plan, or null.",
         json!({"goal_id":{"type":"string"}}),
         &["goal_id"],
         false,
@@ -376,6 +377,16 @@ fn add_goal_update(texts: &TextSettings) -> (ToolName, Tool) {
             "spend":spend_schema(texts)}),
         &["goal_id", "headline", "health"],
         false,
+    )
+}
+
+fn get_goal_outline() -> (ToolName, Tool) {
+    tool(
+        ToolName::GetGoalOutline,
+        "Read a goal's outline as text under 8,000 characters, with its header and last two chapters. chapter or round reads one in full; order is oldest or newest. Waiting requests, large chapters and rounds come in revision-pinned parts. Read every part before acting; fetch chapters and rounds named by cuts. Text revision is not a typed since position.",
+        json!({"goal_id":{"type":"string"}, "chapter":{"type":"integer","minimum":1}, "round":{"type":"integer","minimum":1}, "part":{"type":"integer","minimum":1}, "revision":{"type":"string"}, "order":{"type":"string","enum":["oldest","newest"]}}),
+        &["goal_id"],
+        true,
     )
 }
 

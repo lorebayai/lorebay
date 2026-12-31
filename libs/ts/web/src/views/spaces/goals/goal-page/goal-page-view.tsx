@@ -115,7 +115,7 @@ export interface GoalPageViewProps extends SceneNavigation {
   commentCount?: number;
   onComments?: () => void;
   menu?: readonly {
-    id?: "copy_link" | "copy_done_condition";
+    id?: "copy_link" | "copy_done_condition" | "open_live_view";
     label: string;
     run: () => void;
   }[];
@@ -216,9 +216,11 @@ function GoalPage(input: GoalPageViewProps) {
     menu: input.menu?.filter(
       ({ id }) =>
         id === "copy_link" ||
-        (id === "copy_done_condition"
-          ? isReleased("copy_done_condition", navigation.released)
-          : canWrite),
+        (id === "open_live_view"
+          ? isReleased("live_view", navigation.released)
+          : id === "copy_done_condition"
+            ? isReleased("copy_done_condition", navigation.released)
+            : canWrite),
     ),
     pin: readerPin(
       isReleased("pins", navigation.released) ? input.pin : undefined,
@@ -873,7 +875,11 @@ function GoalPage(input: GoalPageViewProps) {
               ) : (
                 <span className={css.phoneBack} aria-hidden="true" />
               )}
-              <h1 className={css.phoneHeaderTitle}>
+              <h1
+                className={css.phoneHeaderTitle}
+                data-phone-title=""
+                data-long={title.length > 40 || undefined}
+              >
                 {checksOpenPhone ? t("web.goalPages.page.checksTitle") : title}
               </h1>
               <span className={css.phoneHeaderActions}>{tools}</span>
@@ -920,6 +926,9 @@ function GoalPage(input: GoalPageViewProps) {
                   <p className={css.waitingHint}>{waiting.hint}</p>
                 )}
                 {receiptBlock}
+                {title.length > 40 && (
+                  <h2 className={css.wholeName}>{title}</h2>
+                )}
               </div>
               <div className={css.phoneFoot}>
                 {readyLabel ? (
@@ -975,6 +984,11 @@ function GoalPage(input: GoalPageViewProps) {
                     </p>
                     {isWarningTone && status.reason && <p>{status.reason}</p>}
                     {statusAdditionalBlock}
+                    {title.length > 40 && (
+                      <h2 className={css.wholeName} data-long="">
+                        {title}
+                      </h2>
+                    )}
                   </>
                 ) : (
                   <>

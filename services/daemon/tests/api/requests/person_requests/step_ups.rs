@@ -1,16 +1,20 @@
 use crate::accounts::personal_tokens;
 use std::time::Duration;
 
+use chrono::{TimeDelta, Utc};
 use lorebay_testkit::age_step_up_windows;
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, Query};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::helpers::{
     DEVICE_A, Server, TEST_PASSWORD, TEST_USERNAME, assert_problem, authorize_for, call,
     call_error, create_password_session_for, create_password_session_ok, create_space, done_result,
-    list_page, login, namespace_path, namespace_space_path, password_session, request,
+    list_page, login, namespace_path, namespace_space_path, password_session, request, web_page,
 };
+use crate::idempotency::send as send_keyed;
 use crate::tasks::helpers as tasks;
 
 use super::arrivals::connect_shared_agent;
@@ -21,6 +25,7 @@ const APPROVED_CHANNEL: &str = "on the step-up page";
 
 enum RuleMode {
     Off,
+    SingleAction,
     StepUp,
     TokenStepUp,
 }
@@ -37,9 +42,10 @@ impl RuleTeam {
         let server = Server::configured_with_users(
             &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
             |config| match mode {
+                RuleMode::Off => config["release"]["step_up"] = json!(false),
+                RuleMode::SingleAction => config["sign_in"]["fresh_for"] = json!("0s"),
                 RuleMode::StepUp => {}
                 RuleMode::TokenStepUp => config["sign_in"]["fresh_for"] = json!("15m"),
-                RuleMode::Off => config["release"]["step_up"] = json!(false),
             },
         )
         .await;
@@ -360,7 +366,7 @@ async fn approval_waits_without_a_matching_step_up() {
 
 #[tokio::test]
 async fn sign_in_from_request_link_replaces_the_password_once() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let team = RuleTeam::start(RuleMode::SingleAction).await;
     let req1 = propose_rule_via_mcp(&team, "Link one").await;
     let req2 = propose_rule_via_mcp(&team, "Link two").await;
     let tok1 = link_token(&req1["short_link"]);
@@ -432,6 +438,91 @@ async fn assert_password_required_problem(server: &Server, web: &Value, req: &Va
     assert_eq!(problem["errors"][0]["field"], "password");
 }
 
+async fn age_browser_proof(server: &Server, web: &Value) {
+    use sea_orm::sea_query::ExprTrait as _;
+
+    let session = Uuid::parse_str(web["session"]["id"].as_str().unwrap()).unwrap();
+    let database = server.open_database().await;
+    let old = (Utc::now() - TimeDelta::hours(2)).fixed_offset();
+    database
+        .execute(
+            &Query::update()
+                .table(Alias::new("session"))
+                .value(Alias::new("proved_at"), old)
+                .value(Alias::new("qualifying_signed_in_at"), old)
+                .and_where(Expr::col(Alias::new("id")).eq(session))
+                .to_owned(),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn step_up_decision_reports_expired_browser_proof() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = propose_rule_via_mcp(&team, "Release checklist").await;
+    let web = create_session_with_link(&team.server, Some(link_token(&req["short_link"]))).await;
+    let path = by_key(req["id"].as_str().unwrap());
+    let read = || web_page(&team.server, &web, &path, &[]);
+    assert_eq!(
+        read().await["step_up"]["decisions"][0]["fresh_sign_in"],
+        false
+    );
+    age_browser_proof(&team.server, &web).await;
+    assert_eq!(
+        read().await["step_up"]["decisions"][0]["fresh_sign_in"],
+        true
+    );
+    assert_password_required_problem(&team.server, &web, &req).await;
+    team.server.stop().await;
+}
+
+#[tokio::test]
+async fn step_up_password_covers_token_creation_on_same_browser() {
+    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let req = propose_rule_via_mcp(&team, "Release checklist").await;
+    let web = create_password_session_ok(&team.server, DEVICE_A).await;
+    let other = create_password_session_ok(&team.server, DEVICE_A).await;
+    age_browser_proof(&team.server, &web).await;
+    age_browser_proof(&team.server, &other).await;
+    create_step_up_ok(&team.server, &web, &req, 0).await;
+    body(
+        web_approve(&team.server, &web, &req, 0, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    let path = namespace_path("/tokens");
+    let create_token = async |session: &Value, name: &str| {
+        let key = Uuid::now_v7().to_string();
+        send_keyed(
+            &team.server,
+            session,
+            (Method::POST, &path, &key),
+            json!({"name":name}),
+        )
+        .await
+    };
+    assert_eq!(
+        create_token(&web, "release-reviewer").await.status(),
+        StatusCode::CREATED,
+    );
+    assert_problem(
+        create_token(&other, "second-reviewer").await,
+        StatusCode::FORBIDDEN,
+        "session.fresh_sign_in_required",
+    )
+    .await;
+    age_browser_proof(&team.server, &web).await;
+    assert_problem(
+        create_token(&web, "later-reviewer").await,
+        StatusCode::FORBIDDEN,
+        "session.fresh_sign_in_required",
+    )
+    .await;
+    team.server.stop().await;
+}
+
 #[tokio::test]
 async fn step_up_route_takes_only_the_deciders_browser() {
     let team = RuleTeam::start(RuleMode::StepUp).await;
@@ -444,7 +535,7 @@ async fn step_up_route_takes_only_the_deciders_browser() {
             .server
             .internal(Method::POST, &path, "127.0.0.1")
             .bearer_auth(non_browser["access_token"].as_str().unwrap())
-            .json(&payload)
+            .json(&step_up_body(&req, 0, None))
             .send()
             .await
             .unwrap();
@@ -539,7 +630,7 @@ async fn step_up_checks_approval_right_before_password() {
 
 #[tokio::test]
 async fn step_up_refuses_stale_hash_without_consuming_request_link() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let team = RuleTeam::start(RuleMode::SingleAction).await;
     let req = propose_rule_via_mcp(&team, "Stale hash").await;
     let tok = link_token(&req["short_link"]);
     let link_web = create_session_with_link(&team.server, Some(tok)).await;
@@ -660,7 +751,7 @@ async fn goal_step_up_is_only_for_the_owner_of_a_claimed_goal() {
 
 #[tokio::test]
 async fn sign_in_from_a_goals_link_steps_up_once() {
-    let team = RuleTeam::start(RuleMode::StepUp).await;
+    let team = RuleTeam::start(RuleMode::SingleAction).await;
     let req = claimed_goal(&team, "Link proof").await;
     let web = create_session_with_link(&team.server, Some(link_token(&req["short_link"]))).await;
     let key = Uuid::now_v7().to_string();

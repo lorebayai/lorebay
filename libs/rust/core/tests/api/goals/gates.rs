@@ -5,15 +5,18 @@ use std::time::Duration;
 use lorebay_core::{
     AskApproval, AskedRequest, GoalAccept, GoalGateChanges, GoalGateEdit, GoalHealthValue,
     GoalOffer, LibraryState, PersonRequest, PersonRequestError, PersonRequestStatus,
-    RequestApproval, RequestWords, SpendInput, TaskChanges, TaskGoalChange, TaskSettings,
-    accept_goal, add_spend_report, approve_request, ask_approval, change_goal_gates, change_task,
-    offer_goal, read_person_request,
+    PersonRequestTarget, RequestApproval, RequestDecline, RequestWords, SpendInput, TaskChanges,
+    TaskGoalChange, TaskSettings, WaitingRequestFilters, accept_goal, add_spend_report,
+    approve_request, ask_approval, change_goal_gates, change_task, count_waiting_requests,
+    decline_request, list_waiting_requests, not_me_request, offer_goal, read_person_request,
 };
 use lorebay_types::Clock;
 
 use super::*;
 use crate::catch_up::shared_channel_state;
 use crate::helpers::{Gates, browser, change_space_member_role, target};
+use crate::person_requests::backdate;
+use crate::person_requests::relays::relay_state;
 use crate::request_reads::RequestReadExt;
 use crate::task_claims::StepClock;
 
@@ -554,6 +557,210 @@ async fn accept_goal_moves_fallback_gate_approval_to_new_owner() {
         assert_eq!(moved.details.waits_on.unwrap().id, priya.person_id);
         let kept = read(f, owner_gate.request.details.key.as_deref().unwrap()).await;
         assert_eq!(kept.details.waits_on.unwrap().id, taylor.person_id);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn not_me_reopens_fallback_gate_approval_for_current_goal_owner() {
+    databases(async |f| {
+        setup(f).await;
+        let priya = member(f, "priya", SpaceRole::Admin).await;
+        change_space_member_role(&f.state, &f.person, SPACE, "morgan", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let (state, agent) = relay_state(f, Gates::default());
+        let asked = ask(
+            f,
+            json!({"goal":"G-1", "gate":"1", "action":"Send October print order"}),
+        )
+        .await
+        .unwrap();
+        let key = asked.request.details.key.as_deref().unwrap();
+        let decline = RequestDecline {
+            quote: Some("Keep the print order on hold.".into()),
+            ..Default::default()
+        };
+        state
+            .run_write(async |w| decline_request(w, &agent, SPACE, key, decline).await)
+            .await
+            .unwrap();
+        let declined = read_person_request(&state, &browser(&f.person), SPACE, key)
+            .await
+            .unwrap();
+        let declined = serde_json::to_value(declined).unwrap();
+        let undo = super::confirming::void_input(
+            declined["resolution"]["not_me"]["decision"]
+                .as_str()
+                .unwrap(),
+        );
+        let offer = GoalOffer {
+            to: priya.person_id.clone(),
+            quote: None,
+        };
+        state
+            .run_write(async |w| offer_goal(w, &f.person, super::pursuit::at("G-1"), offer).await)
+            .await
+            .unwrap();
+        let accept = GoalAccept {
+            request: None,
+            quote: None,
+        };
+        state
+            .run_write(async |w| accept_goal(w, &priya, super::pursuit::at("G-1"), accept).await)
+            .await
+            .unwrap();
+        let target = PersonRequestTarget::Space {
+            space: SPACE,
+            request: key,
+        };
+        state
+            .run_write(async |w| not_me_request(w, &browser(&f.person), target, undo).await)
+            .await
+            .unwrap();
+        let reopened = read(f, key).await;
+        assert_eq!(reopened.details.status, PersonRequestStatus::Pending);
+        assert_eq!(reopened.details.waits_on.unwrap().id, priya.person_id);
+    })
+    .await;
+}
+
+async fn hold_declined_gate_request(f: &Fixture, decider: &Caller) -> (String, String) {
+    let (state, agent) = relay_state(f, Gates::default());
+    let asked = ask(
+        f,
+        json!({"goal":"G-1", "gate":"1", "action":"Send October print order"}),
+    )
+    .await
+    .unwrap();
+    let id = asked.request.details.id;
+    let key = asked.request.details.key.unwrap();
+    let decline = RequestDecline {
+        quote: Some("Keep the print order on hold.".into()),
+        ..Default::default()
+    };
+    state
+        .run_write(async |w| decline_request(w, &agent, SPACE, &key, decline).await)
+        .await
+        .unwrap();
+    let declined = read_person_request(&state, &browser(decider), SPACE, &key)
+        .await
+        .unwrap();
+    let decision = serde_json::to_value(declined).unwrap()["resolution"]["not_me"]["decision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let hold = serde_json::from_value(json!({"decision": decision, "hold": true})).unwrap();
+    let target = PersonRequestTarget::Space {
+        space: SPACE,
+        request: &key,
+    };
+    state
+        .run_write(async |w| not_me_request(w, &browser(decider), target, hold).await)
+        .await
+        .unwrap();
+    (id, key)
+}
+
+async fn setup_held_fallback_gate_transfer(f: &Fixture, priya: &Caller) -> (String, String) {
+    change_space_member_role(&f.state, &f.person, SPACE, "morgan", SpaceRole::Viewer)
+        .await
+        .unwrap();
+    let (id, key) = hold_declined_gate_request(f, &f.person).await;
+    let offer = GoalOffer {
+        to: priya.person_id.clone(),
+        quote: None,
+    };
+    f.state
+        .run_write(async |w| offer_goal(w, &f.person, super::pursuit::at("G-1"), offer).await)
+        .await
+        .unwrap();
+    let accept = GoalAccept {
+        request: None,
+        quote: None,
+    };
+    f.state
+        .run_write(async |w| accept_goal(w, priya, super::pursuit::at("G-1"), accept).await)
+        .await
+        .unwrap();
+    (id, key)
+}
+
+#[tokio::test]
+async fn expired_held_not_me_projects_fallback_gate_approval_for_current_goal_owner() {
+    databases(async |f| {
+        setup(f).await;
+        let priya = member(f, "priya", SpaceRole::Admin).await;
+        let (id, key) = setup_held_fallback_gate_transfer(f, &priya).await;
+        backdate(f, &id).await.unwrap();
+        let projected = read(f, &key).await;
+        assert_eq!(projected.details.status, PersonRequestStatus::Pending);
+        assert_eq!(projected.details.waits_on.unwrap().id, priya.person_id);
+        let waiting = goal(f).await.waiting;
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(
+            waiting[0].expect_full().waits_on.id.to_string(),
+            priya.person_id
+        );
+        assert_eq!(
+            count_waiting_requests(&f.state, &priya)
+                .await
+                .unwrap()
+                .values()
+                .sum::<u64>(),
+            1
+        );
+        assert_eq!(
+            count_waiting_requests(&f.state, &f.person)
+                .await
+                .unwrap()
+                .values()
+                .sum::<u64>(),
+            0
+        );
+        let priya_waiting = list_waiting_requests(
+            &f.state,
+            &priya,
+            page(),
+            WaitingRequestFilters::default(),
+            Some("UTC"),
+        )
+        .await
+        .unwrap();
+        assert_eq!(priya_waiting.items.len(), 1);
+        assert_eq!(
+            priya_waiting.items[0].waits_on.as_ref().unwrap().id,
+            priya.person_id
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn expired_held_not_me_projects_stale_timestamp_when_gate_changed() {
+    databases(async |f| {
+        setup(f).await;
+        change_space_member_role(&f.state, &f.person, SPACE, "morgan", SpaceRole::Viewer)
+            .await
+            .unwrap();
+        let (id, key) = hold_declined_gate_request(f, &f.person).await;
+        let changes = GoalGateChanges {
+            edit: Some(GoalGateEdit {
+                gate: "1".into(),
+                wording: Some("Send the revised print order".into()),
+                person: None,
+            }),
+            ..Default::default()
+        };
+        f.state
+            .run_write(async |w| change_goal_gates(w, &f.person, SPACE, "G-1", changes).await)
+            .await
+            .unwrap();
+        let deadline = backdate(f, &id).await.unwrap();
+        let projected = read(f, &key).await;
+        assert_eq!(projected.details.status, PersonRequestStatus::Stale);
+        assert_eq!(projected.decided_by, None);
+        assert_eq!(projected.decided_at, Some(deadline.timestamp_millis()));
     })
     .await;
 }

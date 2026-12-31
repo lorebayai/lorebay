@@ -286,7 +286,8 @@ this section wins.
    by side, equally wide, edge to edge when labels fit (stacking main-first if a label wraps). On a
    phone: main button on top (see Phones below).
 3. **Two widths:** on a computer, 460px to answer, 560px to read, centered, everything inside
-   sharing both edges. On a phone: a sheet from the bottom, as wide as the screen.
+   sharing both edges. On a phone, a sheet opens from the bottom at full width.
+   New goal uses a full-height form in two steps.
 4. **Important things first, and visual.** The rest starts off screen, one click away. One count per
    page. No internals, nothing the person can't act on.
 
@@ -335,8 +336,8 @@ page's question, never a row of numbers.
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 392px list beside open card adds a second line for who). A goal's bar
-  of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
+  (Inbox desktop exception: 392px list beside open card adds a second line for who; for large text
+  see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
   View, Group, Sort, Show, Reset — applied at once, remembered per person and list. **Edit layout**
@@ -526,6 +527,7 @@ button labels only.
 | `home-sentence` | Unused legacy token. |
 | `headline-lg` | Unused legacy token. |
 | `headline-md` | Section and empty-state titles. |
+| `task-phone-status` | Status headings and the main question of each phone goal form step. |
 | `headline-sm` | Card, panel and dialog titles, and prose headings below the second level. |
 | `body-lg` | Long-form reading. |
 | `body-md` | Interface text. |
@@ -641,7 +643,9 @@ controls.
 - **Scrolling** is the platform's own, with its momentum. Scrolling inside a
   sheet, drawer, menu or other scroll area never moves the page behind it.
 - **Text size and zoom.** Type follows the browser's text size setting, and
-  every screen works at 200% text. Pinch zoom is never turned off.
+  every screen works at 200% text. Where that leaves a name no room, it takes
+  two lines with its status under it, and a number that no longer fits its ring
+  stands beside it. Pinch zoom is never turned off.
 - **Orientation.** Every screen works in portrait and landscape.
 - **The browser's toolbar** takes the theme's `surface` color.
 
@@ -1022,7 +1026,8 @@ here.
 - **Disclosure.** One closed gray facts line per view ("See what changes",
   "See details", "What it does"), arrow down opening in place above buttons on
   a computer, arrow to side on a phone (opens a page, or from a question opens a
-  second sheet with `Back`). Label-value rows only, never paragraphs; no costs,
+  second sheet with `Back`). A change summary replaces the short facts on a
+  computer, keeping “Hide changes” above the actions. No costs,
   deletion or access solely inside. Whole texts to read and closed counted
   sections ("Activity 24") are not such a line. Keyboard activation and reduced
   motion reveal it immediately.
@@ -1269,8 +1274,16 @@ here.
 - **Task file list.** Use one row form in For review or Requested,
   Supporting, and Links. Each row starts with its cover; a draft uses a dashed
   cover.
-- **Link cards.** Name, "Opens in `<host>`", and one button "Open"; when it
-  can't open, who to ask.
+- **Link cards.** The linked document page and the stored file page without a
+  preview share a 560px raised sheet centered on the sunken tray. A slim bar
+  holds Back and More. Use the same edges for the source or kind, title,
+  sunken reading well, label and value rows, and actions. A link shows its
+  domain, saved copy and agent summary when recorded. Put access reports before
+  the copy and give long copies an in-place disclosure. A stored file shows
+  its filename, available storage and secret-check facts, and Download.
+  Keep versions and exact times behind See details. On a phone, the title
+  moves to the bar and repeats in the sheet if truncated. The action dock
+  above the tabs puts the main action first, and See details opens its own page.
 - **File previews.** Keep the file first in a sunken frame; in the single-file
   viewer, source and storage details open at the side on request (embedded link
   or preview surfaces that are not the single-file viewer may show source
@@ -1416,9 +1429,11 @@ here.
 - **This week and Deadlines.** Upcoming deadlines and overdue goals in date
   order.
 - **Pinned.** Saved pins in order; editors can unpin with 10s Undo.
-- **Get started.** Centered 460px column with 112px seal, title, one sentence
-  and the first steps (Connect your AI, Paste the join prompt, optional Set a
-  goal). No progress bar, no empty card; "Hide" sits in ⋯.
+- **First steps.** An empty page centers the welcome seal at 112px wide,
+  title, one line and a 460px checklist. Step 1 opens with tools in two
+  columns, full rows on a phone. A completed step has a green check.
+  Selecting step 2 opens its prompt. Set a goal has no number. The space
+  menu holds Hide. An embedded checklist omits the seal.
 - **Waiting on you.** Heading links the count to Inbox; shows the first
   request in the one waiting card, with "N more waiting on you" below it.
 - **Waiting on people and Asked by you.** People are never ranked: "You" first,
@@ -1457,9 +1472,17 @@ here.
   `Join or create a space`, and trailing chevron (a two-choice bottom sheet
   when both apply, direct action when only one applies, omitted when neither
   applies). Create a space uses a 460px dialog (`--confirm-dialog-width`) with
-  `Name`, `Who can find it`, and the address behind `Change address`, with
+  `Name`, `Who can find it`, and the address behind `Change address` (opening
+  automatically with a free suggestion and explanation when the name has no
+  Latin letters or numbers), with
   equal full-width footer buttons that stack when narrow or at 200% text size
   and no × button on its phone sheet.
+- **New goal.** The 460px form opens with the outcome, an editable short
+  name derived from its first sentence, checks and a date four weeks ahead.
+  The footer shares its width equally between Cancel and Create goal.
+  The full-height phone form asks for the outcome first, then for checks
+  and a date. It keeps a single full-width action at the foot of each step.
+  Proof and further goal settings open from one disclosure.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
   row on desktop, five from 1500px), files waiting on the reader (`To review`)
   first, then reported links marked `Can’t open`, then newest, then stable ID.
@@ -1913,6 +1936,14 @@ here.
   only behind the disclosure), and one closed line "See what changes" (above
   buttons on computer, under buttons on phone). Notices about a changed
   preview or refusal stay pinned above the buttons while details scroll.
+  An expanded change summary grows below the stationary title. The scroll
+  edge fades where more content remains, while the confirmation field and
+  actions stay in sight. “Passes on”, “Stops”, “Gone for good” and “Stays”
+  appear in that order when they have content. Use one divider between
+  groups and align the two columns across groups. On a phone, stack the
+  recipient above their items. Lead each recipient with spaces and keep
+  new private access visible. “N more” reveals additional items in place
+  and moves focus to the first revealed item.
   Focus starts on Cancel (or the field). On a phone it is a bottom sheet with
   a handle, main button on top (48px), Cancel below, no ×, and the quiet line
   opening details on a second bottom sheet with `Back`. Outside press cancels
@@ -2411,12 +2442,8 @@ components:
   asked-by-you-story-phone-narrow: {width: 278px}
   asked-by-you-story-case: {width: 860px}
   asked-by-you-compact-state: {height: 230px}
-  knowledge-health-column: {width: 260px}
-  knowledge-health-pending: {height: 249px}
-  knowledge-health-story-medium: {width: 770px}
   knowledge-health-story-phone: {width: 346px}
   knowledge-health-story-phone-narrow: {width: 278px}
-  knowledge-health-story-case: {width: 860px}
   latest-results-shelf: {width: 164px, padding: 18px}
   latest-results-card: {rounded: "{spacing.xs}", size: 5px}
   latest-results-preview: {height: 104px}
@@ -2483,7 +2510,6 @@ components:
   done-lately-story-shell: {width: 388px, height: 560px}
   done-lately-story-phone: {width: 346px}
   done-lately-story-phone-narrow: {width: 278px}
-  get-started-hide: {height: 26px}
   get-started-loading: {height: 180px}
   get-started-failed: {height: 152px}
   get-started-undo: {size: 10000ms}
@@ -2529,7 +2555,9 @@ components:
   setup-card-marker: {size: 22px}
   setup-card-marker-outline: {width: 1.5px}
   setup-card-small-icon: {size: 14px}
-  setup-card-progress: {width: 220px}
+  setup-card-solo: {width: 460px, height: 72dvh, typography: "400 0.9375rem/1.4 var(--font-instrument-sans)"}
+  setup-card-seal: {width: 112px}
+  setup-card-step: {size: 28px}
   setup-card-story: {width: 1160px}
   setup-card-phone: {width: 338px}
   feed-card-figure: {width: 300px}
@@ -2613,6 +2641,7 @@ components:
   sample-rows-state: {width: 132px}
   sample-rows-chip: {width: 84px}
   sample-rows-title: {height: 10px}
+  phone-title-narrow: {typography: "600 1rem/1.25 var(--font-fraunces)"}
   sample-rows-agent: {width: 18px, rounded: 5px}
   sample-rows-meta: {width: 90px}
   sample-rows-file: {width: 60px, height: 76px}
@@ -3534,6 +3563,8 @@ components:
   provider-mark-phone-story: {width: 390px, height: "{spacing.dialog-max}"}
   confirm-dialog: {width: 460px, padding: 24px}
   confirm-dialog-reading: {width: 560px}
+  change-summary: {width: 42%}
+  change-summary-picker: {width: 14rem}
   confirm-dialog-title: {typography: "600 1.125rem/1.35 var(--font-instrument-sans)"}
   confirm-dialog-sheet-title: {typography: "600 1.375rem/1.25 var(--font-instrument-sans)"}
   confirm-dialog-summary: {typography: "400 0.9375rem/1.5 var(--font-instrument-sans)"}

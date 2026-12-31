@@ -287,7 +287,7 @@ async fn change_direct_entry(
     }))
 }
 
-async fn prepare_entry_changes(
+pub(super) async fn prepare_entry_changes(
     tx: &DatabaseTransaction,
     entry: &entry::Model,
     version: i64,
@@ -972,7 +972,7 @@ pub(super) async fn ensure_path_available(
             });
         }
         return Err(KnowledgeError::NameTaken {
-            deleted: holder.deleted_at.is_some(),
+            deleted: holder.latest_version.is_some() && holder.deleted_at.is_some(),
         });
     }
     Ok(())
@@ -1008,7 +1008,7 @@ pub(super) async fn insert_entry(
     (tenant_id, space_id): (Uuid, &str),
     path: &str,
     (display_name, derived_display_name): (Option<String>, Option<String>),
-    latest_version: Option<i64>,
+    (latest_version, hidden): (Option<i64>, bool),
 ) -> Result<entry::Model, KnowledgeError> {
     let link_token = reserve_link_token(transaction, LinkKind::Knowledge, tries).await?;
     let number = SpaceRepository::builder()
@@ -1018,6 +1018,7 @@ pub(super) async fn insert_entry(
         .await?;
     let now = now_millis()?;
     let name_folded = folded_entry_name(path, display_name.as_deref());
+    let deleted_at = hidden.then(|| stored_time(now)).transpose()?;
     let model = entry::Model {
         name_folded,
         text_folded: None,
@@ -1035,7 +1036,7 @@ pub(super) async fn insert_entry(
         review_date_version: None,
         review_date_id: None,
         rule: false,
-        deleted_at: None,
+        deleted_at,
         created_at: stored_time(now)?,
         updated_at: stored_time(now)?,
     };
@@ -1263,14 +1264,28 @@ async fn create_direct_entry(
         (require_stored_id(&caller.tenant_id)?, space_id),
         &input.path,
         (input.display_name, derived),
-        Some(1),
+        (Some(1), false),
     )
     .await?;
+    let result = finish_direct_create(write, caller, entry, input.summary, input.content).await?;
+    Ok(KnowledgeEntryWrite {
+        entry: result,
+        removed: sanitizer.into_removals(),
+    })
+}
+
+pub(super) async fn finish_direct_create(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    entry: entry::Model,
+    summary: String,
+    content: String,
+) -> Result<KnowledgeEntry, KnowledgeError> {
     let version = append_version(
         write.transaction(),
         caller,
         &entry,
-        Some((input.summary, input.content)),
+        Some((summary, content)),
         (None, None),
     )
     .await?;
@@ -1284,10 +1299,7 @@ async fn create_direct_entry(
         vec![refs],
         [("version_id".into(), serde_json::json!(version_id))].into(),
     );
-    Ok(KnowledgeEntryWrite {
-        entry: result,
-        removed: sanitizer.into_removals(),
-    })
+    Ok(result)
 }
 
 async fn delete_direct_entry(
@@ -1447,7 +1459,7 @@ pub(super) enum SpaceWriteLock {
     SharePins,
 }
 
-async fn lock_changed_entry(
+pub(super) async fn lock_changed_entry(
     write: &Write<'_>,
     caller: &Caller,
     space: &str,

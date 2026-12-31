@@ -8,19 +8,25 @@ Elena Ortiz starts on Balanced. The heading says what needs her.
 With no unseen changes, Since you looked leads with the current goals
 of Crew launch, the space she joined last, worst health first.
 Its heading opens the space's Goals list. While the setup card is
-incomplete, [Get started](../../../spaces/spaces/get-started/wireframes.md#get-started-1)
+incomplete, [First steps](../../../spaces/spaces/get-started/wireframes.md#first-steps-1)
 sits above it. While a request waits, Waiting on you takes first place.
 In a Personal namespace with no space and no Connect your AI card, the
 `homeEmpty` place sits below what Home shows there, where a server may add
 its own content.
+
+While there is nothing waiting and no goal, agent or populated widget, the
+first steps center on the page below “Hello, Elena.” The first sentence says
+where the agents' questions and results will show. A phone gives the shorter
+computer hint and uses full-width tool rows. See the First visit · First steps
+story and its phone state.
 
 Story: Home, a first visit.
 
 ## With a space and no tool
 
 A person with a space and no tool signed in gets the same Connect your AI card
-where Get started stands, below Waiting on you while a request waits. A Viewer
-never gets it, and a shown invitation keeps Get started there instead. A tool
+where First steps stands, below Waiting on you while a request waits. A Viewer
+never gets it, and a shown invitation keeps First steps there instead. A tool
 connected from the card leaves its next step there until the person leaves
 Home.
 
@@ -155,8 +161,7 @@ Stories in Storybook
 ## A personal namespace with no space
 
 The page says there are no spaces yet and offers to create one. With
-nothing else on it, the whole page is empty and centered. A banner, a
-Connect your AI card or what a server adds below keeps the normal layout.
+nothing else on it, first steps center under a welcome seal.
 
 Stories in Storybook
 

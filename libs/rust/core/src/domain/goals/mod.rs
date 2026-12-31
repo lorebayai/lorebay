@@ -103,11 +103,14 @@ pub(in crate::domain) use change::require_state as require_goal_state;
 mod outline;
 pub use outline::{
     GoalOutline, GoalOutlineChapter, GoalOutlineContent, GoalOutlineHeader, GoalOutlineInput,
-    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, get_goal_outline,
+    GoalOutlineObject, GoalOutlineRound, GoalOutlineTasks, GoalOutlineText, GoalOutlineTextChapter,
+    GoalOutlineTextInput, get_goal_outline, read_goal_outline_text,
 };
 mod gates;
 pub(in crate::domain) use gates::{
-    approval_gate, approval_goal, gate_recipient, stale_reopened_gate,
+    GateScope, approval_gate, approval_goal, gate_recipient, lock_gate_approval_tasks,
+    project_reopened_gates, reopened_gates, reopened_gates_for_rows, request_picks,
+    stale_reopened_gate,
 };
 mod chapters;
 mod history;
@@ -817,6 +820,8 @@ pub struct PursuedGoal {
     /// The goal record as it stands now.
     #[serde(flatten)]
     pub goal: Goal,
+    /// The goal's outline as it stands now, as `get_goal_outline` gives it.
+    pub outline: GoalOutlineText,
     /// The goal's current plan, or null while none exists.
     #[schema(required = true)]
     pub plan: Option<GoalPlan>,

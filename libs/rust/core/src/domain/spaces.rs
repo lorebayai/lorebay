@@ -2204,7 +2204,7 @@ fn repeat_roles(
         HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner, LeaveSpace,
         LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn, MovePin,
         NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, ReadBackSuggestion, RecordKeyOutcome,
+        ProposePersonalContext, PursueGoal, ReadBackSuggestion, ReassignRequest, RecordKeyOutcome,
         RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
         RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
         ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemovePerson, RemovePin,
@@ -2212,7 +2212,7 @@ fn repeat_roles(
         ReviewDateKnowledge, ReviewTask, RevisePersonRequest, RevokeExports, RevokeToken,
         RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal, SetPersonalContext,
         StartTask, SubmitPersonRequest, SuggestGoal, SuggestTask, UpToDateKnowledge, VerifyTask,
-        WithdrawPersonRequest, WithdrawReport, WithdrawRequest, WithdrawSuggestion,
+        ViewKnowledge, WithdrawPersonRequest, WithdrawReport, WithdrawRequest, WithdrawSuggestion,
     };
     match operation {
         WriteOperation::MakeGoalStanding
@@ -2259,7 +2259,7 @@ fn repeat_roles(
         AddMember | ChangeMember | ChangeSpace | RemoveMember | RotateJoinCode => {
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
-        RestoreFile | ReviewDateKnowledge => {
+        RestoreFile | ReviewDateKnowledge | ReassignRequest => {
             caller.person()?;
             Ok(RepeatAccess::Roles(CHANGE_ROLES))
         }
@@ -2268,6 +2268,7 @@ fn repeat_roles(
         | SuggestTask
         | AddComment
         | DismissKnowledge
+        | ViewKnowledge
         | ChangeKnowledgeEntry
         | WriteOperation::AttachKnowledge
         | CreateKnowledgeEntry

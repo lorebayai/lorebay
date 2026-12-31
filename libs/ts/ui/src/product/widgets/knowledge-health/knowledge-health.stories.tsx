@@ -9,7 +9,10 @@ import {
 } from "./knowledge-health";
 import {
   noKnowledgeHealthFlags,
+  storyKnowledgeHealthDuplicateNames,
   storyKnowledgeHealthInput,
+  storyKnowledgeHealthOneEntry,
+  storyKnowledgeHealthTwoEntries,
   storyKnowledgeHealthWorstCase,
 } from "./knowledge-health.fixtures";
 import styles from "./knowledge-health.stories.module.css";
@@ -41,10 +44,8 @@ export const OverviewSummaryOnPhone: Story = {
 const emptyData = {
   counts: noKnowledgeHealthFlags,
   driftCounts: undefined,
-  folders: [],
-  waits: undefined,
-  oldest: undefined,
   entries: [],
+  totalFlagged: 0,
 } satisfies Partial<KnowledgeHealthProps>;
 
 const meta = {
@@ -52,17 +53,13 @@ const meta = {
   component: KnowledgeHealth,
   args: {
     ...storyKnowledgeHealthInput,
-    onOrderChange: fn(),
     seeAll: { onClick: fn() },
   },
   decorators: [
-    (Story, { args, id }) => (
+    (Story, { id }) => (
       <div
         className={styles.story}
-        data-size={args.size ?? "M"}
-        data-wide={
-          id.endsWith("--viewer") || id.endsWith("--worst-case") || undefined
-        }
+        data-phone={id.endsWith("--phone") || undefined}
       >
         <Story />
       </div>
@@ -73,19 +70,21 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-export const Small: Story = { args: { size: "S" } };
-export const Medium: Story = { args: { size: "M" } };
-export const Large: Story = { args: { size: "L" } };
-export const Phone: Story = {
-  args: { size: "phone", menu: { onAddToHome: fn() } },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-export const Empty: Story = { args: { ...emptyData, size: "S" } };
-export const Stale: Story = {
-  args: { size: "S", state: { kind: "stale", age: "2 h" } },
-};
+export const Default: Story = {};
+export const TwoEntries: Story = { args: storyKnowledgeHealthTwoEntries };
+export const MoreThanThree: Story = { args: storyKnowledgeHealthInput };
+export const OneEntry: Story = { args: storyKnowledgeHealthOneEntry };
+export const Viewer: Story = { args: { viewer: true } };
+export const Empty: Story = { args: emptyData };
+export const Stale: Story = { args: { state: { kind: "stale", age: "2 h" } } };
 export const Loading: Story = {
-  args: { ...emptyData, size: "S", state: { kind: "loading" } },
+  args: { ...emptyData, state: { kind: "loading" } },
+};
+export const DuplicateNames: Story = {
+  args: storyKnowledgeHealthDuplicateNames,
+};
+export const Phone: Story = {
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 function RetryKnowledgeHealth(args: KnowledgeHealthProps) {
@@ -109,12 +108,10 @@ function RetryKnowledgeHealth(args: KnowledgeHealthProps) {
 }
 
 export const FailedThenRetry: Story = {
-  args: { size: "S" },
   render: (args) => <RetryKnowledgeHealth {...args} />,
 };
-export const Viewer: Story = { args: { size: "M", viewer: true } };
+
 export const WorstCase: Story = { args: storyKnowledgeHealthWorstCase };
-export const Alphabetical: Story = { args: { defaultOrder: "alphabetical" } };
 
 function ScopedKnowledgeHealth(args: KnowledgeHealthProps) {
   const [scoped, setScoped] = useState(true);

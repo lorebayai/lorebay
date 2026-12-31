@@ -23,7 +23,7 @@ pub(super) async fn run(command: FeedCommand, store: &Store) -> Result<Outcome> 
     };
     let session = match &space {
         Some(space) => space.session.clone(),
-        None => resolve_sign_in(store, FEED_GROUP)?,
+        None => resolve_sign_in(store, FEED_GROUP).await?,
     };
     if !session.sign_in.lists(FEED_SURFACE) {
         return Err(unsupported(&[FEED_GROUP.to_owned()]));
@@ -35,7 +35,7 @@ pub(super) async fn run(command: FeedCommand, store: &Store) -> Result<Outcome> 
         since.as_ref().map(|(utc, _)| utc.as_str()),
     );
     let path = api_path(&[NAMESPACES, &session.sign_in.namespace, FEED_GROUP])?;
-    let body = Http::new()?
+    let body = Http::for_session(&session)?
         .authorized(&session, Method::GET, &format!("{path}?{query}"), None)
         .await?;
     render_page(

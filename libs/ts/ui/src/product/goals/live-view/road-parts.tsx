@@ -11,6 +11,20 @@ import type { Chapter, CheckState, GoalRoad, Step, Thing } from "./records";
 import type { NowCanvasLayout } from "./now-chapter-card";
 import css from "./road.module.css";
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+function shortenChapterName(name: string, limit: number) {
+  const graphemes = Array.from(
+    graphemeSegmenter.segment(name),
+    ({ segment }) => segment,
+  );
+  if (graphemes.length <= 70) return name;
+  const cut = graphemes.slice(0, limit).join("");
+  return `${cut.replace(/\s+\S*$/u, "") || cut}…`;
+}
+
 export function ChapterStation({
   chapter,
   open,
@@ -51,11 +65,9 @@ export function ChapterStation({
   };
 }) {
   const t = useTranslations();
-  const label =
-    task && chapter.name.length > 70
-      ? chapter.name.slice(0, compactCaption ? 22 : 52).replace(/\s+\S*$/, "") +
-        "…"
-      : chapter.name;
+  const label = task
+    ? shortenChapterName(chapter.name, compactCaption ? 22 : 52)
+    : chapter.name;
   return (
     <button
       type="button"

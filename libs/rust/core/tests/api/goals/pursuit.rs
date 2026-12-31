@@ -4,10 +4,10 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use lorebay_core::{
-    AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalChanges, GoalDrop, LibraryState,
-    PursuedGoal, PursuitTarget, WriteOperation, change_agent_member_role, change_goal, drop_goal,
-    end_agent_work, list_arrivals, pursue_goal, release_goal, remove_agent, remove_person_as,
-    reopen_goal,
+    AgentDepartureInput, AgentMembershipEffect, CallTarget, GoalChanges, GoalDrop,
+    GoalOutlineTextInput, LibraryState, PursuedGoal, PursuitTarget, WriteOperation,
+    change_agent_member_role, change_goal, drop_goal, end_agent_work, list_arrivals, pursue_goal,
+    read_goal_outline_text, release_goal, remove_agent, remove_person_as, reopen_goal,
 };
 use sea_orm::TransactionTrait;
 
@@ -104,7 +104,13 @@ pub(super) async fn arrivals(f: &Fixture, agent: &Caller) -> Vec<(String, String
 async fn pursue_goal_names_pursuer_on_goal_and_lists() {
     databases(async |f| {
         let (sam, quill) = sam_and_quill(f).await;
-        let goal = pursue(&f.state, &quill, "G-1").await.unwrap();
+        let pursued = pursue_full(&f.state, &quill, "G-1").await.unwrap();
+        let goal = pursued.goal;
+        let outline =
+            read_goal_outline_text(&f.state, &quill, at("G-1"), GoalOutlineTextInput::default())
+                .await
+                .unwrap();
+        assert_eq!(pursued.outline.text, outline.text);
         let pursuer = goal.pursuer.unwrap();
         assert_eq!(pursuer.agent.id, uid(quill.agent().unwrap()));
         assert_eq!(pursuer.sponsor.id, uid(sam.person_id()));
@@ -135,9 +141,10 @@ async fn pursue_goal_names_pursuer_on_goal_and_lists() {
             value["health"]["reason"]
         );
         assert_pursuer_lists(f, &quill, goal.id).await;
-        let again = pursue(&f.state, &quill, "G-1").await.unwrap();
-        assert_eq!(again.revision, goal.revision);
-        assert_eq!(again.pursuer.unwrap().words, pursuer.words);
+        let again = pursue_full(&f.state, &quill, "G-1").await.unwrap();
+        assert_eq!(again.goal.revision, goal.revision);
+        assert_eq!(again.goal.pursuer.unwrap().words, pursuer.words);
+        assert_eq!(again.outline.text, outline.text);
     })
     .await;
 }
@@ -499,7 +506,7 @@ async fn cap(f: &Fixture, person: &Caller, role: SpaceRole) {
     let (tenant, id) = (&person.tenant_id, person.person_id());
     f.state
         .run_write(async |write| {
-            change_space_role_cap(write, tenant, TenantKind::Org, id, input, true).await
+            change_space_role_cap(write, tenant, TenantKind::Org, id, None, input, true).await
         })
         .await
         .unwrap();
