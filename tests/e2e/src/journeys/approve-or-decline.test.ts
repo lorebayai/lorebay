@@ -150,6 +150,54 @@ test("core/spaces/knowledge: Approve or decline an agent's change before it appl
     });
   });
 
+  if (test.needs("surface.space_pages")) {
+    await test.step("a lead edits a proposed change on the web, approves it, and the entry names them", async () => {
+      const rollback = await createEntry(
+        session,
+        space,
+        "release/rollback.md",
+        "Rollback steps",
+        "# Rollback\n\n1. Revert the tag.",
+      );
+      await proposeEntryChange(
+        agent,
+        task_id,
+        rollback.id,
+        rollback.version,
+        "# Rollback\n\n1. Delete the tag.",
+      );
+      const edited = "# Rollback\n\n1. Delete the tag.\n2. Tell the team.";
+      const knowledge = new KnowledgePage(
+        session.page,
+        org.web ?? discovery.bases.web,
+      );
+      await knowledge.openReview(org.slug, space.slug);
+      await knowledge.openReviewRow("Rollback.md");
+      await session.page
+        .getByRole("button", { name: "More for this change", exact: true })
+        .click();
+      await session.page
+        .getByRole("menuitem", { name: "Edit first", exact: true })
+        .click();
+      await knowledge.write().fill(edited);
+      await session.page
+        .getByRole("button", { name: "Review my edits", exact: true })
+        .click();
+      await revealAndClick(session.page, "Approve");
+      await expect
+        .poll(
+          async () => (await showEntry(session, space, rollback.key)).content,
+        )
+        .toBe(edited);
+      await session.page.goto(
+        knowledge.address(org.slug, space.slug, "release", "rollback.md").href,
+      );
+      await expect(
+        session.page.getByText(/Edited by .+ before approving/).first(),
+      ).toBeVisible();
+    });
+  }
+
   await test.step("an action Approval holds work, while a Knowledge proposal leaves it Working", async () => {
     const spaces = toolRecord<{
       items: readonly { caller_person_id: string }[];
