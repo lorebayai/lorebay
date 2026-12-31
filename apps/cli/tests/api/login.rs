@@ -283,14 +283,10 @@ async fn login_ends_new_sign_in_when_it_cannot_be_saved() {
     fake.mount_device_login("team", &fake.namespace_id, "unsaved-new-tok")
         .await;
     let folder = fake.home.home();
-    let child = fake
-        .cli(&["login", "--server", &fake.url, "--device", "--no-browser"])
-        .spawn()
-        .unwrap();
-    let login = DeviceSigningIn::start(child).await;
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
-
-    let output = login.finish().await;
+    let output = fake
+        .run(&["login", "--server", &fake.url, "--device", "--no-browser"])
+        .await;
 
     fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
     assert!(!output.status.success());
