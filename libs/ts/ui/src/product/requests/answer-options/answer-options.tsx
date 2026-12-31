@@ -754,7 +754,7 @@ export function AnswerOptions({
                 <Button
                   type="submit"
                   variant="primary"
-                  disabled={disabled || !canSendWrittenAnswer}
+                  disabled={disabled || !canSendWrittenAnswer || !text.trim()}
                 >
                   {editor.submitLabel}
                 </Button>
