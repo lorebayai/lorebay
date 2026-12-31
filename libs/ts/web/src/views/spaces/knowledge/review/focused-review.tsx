@@ -259,6 +259,7 @@ export function FocusedReview({
   focusOnOpen,
   ruleSnapshot,
   completedAction,
+  renderChangeAction,
   paneRef,
   comments: recordComments,
   editOnApprove = true,
@@ -283,6 +284,7 @@ export function FocusedReview({
   focusOnOpen: boolean;
   ruleSnapshot?: Omit<RuleConfirmationSnapshot, "proposal" | "agent">;
   completedAction?: ReactNode;
+  renderChangeAction?: (change: Change) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
   editOnApprove?: boolean;
@@ -1000,8 +1002,10 @@ export function FocusedReview({
   function renderPane(body: ReactNode, foot?: ReactNode) {
     const completed =
       !proposal.erasure &&
+      !proposal.erasedAt &&
+      !proposal.changes.every((change) => change.erasure) &&
       pending.length === 0 &&
-      stale.length === 0 &&
+      stale.every((change) => change.staleReason === "removed") &&
       completedAction;
     const pinned = (held || foot || completed) && (
       <>
@@ -1825,6 +1829,7 @@ export function FocusedReview({
                   </p>
                 ) : null}
                 {!proposal.rationale && quoted(change.rationale)}
+                {!single && renderChangeAction?.(change)}
               </Fragment>
             );
           })}
@@ -1858,6 +1863,7 @@ export function FocusedReview({
           >
             {changes.map((change) => {
               const status = statusFor(change);
+              const changeAction = renderChangeAction?.(change);
               return (
                 <li key={change.id}>
                   <Button
@@ -1872,6 +1878,7 @@ export function FocusedReview({
                       {status && <span>{status}</span>}
                     </span>
                   </Button>
+                  {changeAction}
                 </li>
               );
             })}
@@ -1972,6 +1979,7 @@ export function FocusedReview({
       ) : (
         <div className={css.phoneStack}>
           {changeFoot(phoneChange)}
+          {renderChangeAction?.(phoneChange)}
           <Button
             variant="ghost"
             size="touch"
@@ -2097,6 +2105,7 @@ export function FocusedReview({
                       onViewed={markViewed}
                     />
                     {changeFoot(change)}
+                    {renderChangeAction?.(change)}
                   </div>
                 )}
               </AccordionPanel>

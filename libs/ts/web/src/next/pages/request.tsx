@@ -84,6 +84,7 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
   const unpublished =
     only?.action === "create" &&
     (only.status === "rejected" || only.status === "withdrawn");
+  const pending = req.status === "pending";
   const approvedDeletion =
     only?.action === "delete" && only.status === "approved";
   if (
@@ -100,13 +101,18 @@ async function RequestPage({ params }: { params: Promise<Params> }) {
         path: approvedDeletion ? `${req.target.path}/history` : req.target.path,
       }),
     );
-    if (!approvedDeletion || req.resolution?.relay)
+    if (
+      !approvedDeletion ||
+      req.resolution?.relay ||
+      page.space.role === "owner"
+    )
       target.searchParams.set("request", requestKey);
   } else if (
     focused &&
     (isKnowledgeProposal(req) || req.proposals.length > 0)
   ) {
-    const taskKey = req.task && !unpublished ? req.task.key : undefined;
+    const taskKey =
+      req.task && !unpublished && pending ? req.task.key : undefined;
     target = taskKey
       ? webAddress(host.bases, routePath("task", { ...scope, key: taskKey }))
       : webAddress(host.bases, routePath("knowledge", scope));

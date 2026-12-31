@@ -455,28 +455,30 @@ export function EntryHistory({
                     {...{ asProposal, disabled, onDialog }}
                   />
                 )}
-                {canWrite && canErase && chosenDraft && (
-                  <Menu presentation={phone ? "sheet" : "popover"}>
-                    <MenuTrigger
-                      render={
-                        <IconButton
-                          icon={Ellipsis}
-                          label={t("web.library.history.versionActionsLabel")}
-                        />
-                      }
-                    />
-                    <MenuContent>
-                      <MenuItem
-                        disabled={eraseDisabled}
-                        onSelect={() => {
-                          onDialog("erase-version");
-                        }}
-                      >
-                        {t("web.library.history.eraseVersionForGood")}
-                      </MenuItem>
-                    </MenuContent>
-                  </Menu>
-                )}
+                {canErase &&
+                  Boolean(chosenDraft) &&
+                  chosen.kind !== "removed" && (
+                    <Menu presentation={phone ? "sheet" : "popover"}>
+                      <MenuTrigger
+                        render={
+                          <IconButton
+                            icon={Ellipsis}
+                            label={t("web.library.history.versionActionsLabel")}
+                          />
+                        }
+                      />
+                      <MenuContent>
+                        <MenuItem
+                          disabled={eraseDisabled}
+                          onSelect={() => {
+                            onDialog("erase-version");
+                          }}
+                        >
+                          {t("web.library.history.eraseVersionForGood")}
+                        </MenuItem>
+                      </MenuContent>
+                    </Menu>
+                  )}
               </div>
             </div>
             {chosen.kind !== "erased" && chosen.ownParty && (
@@ -889,6 +891,10 @@ export type EntryConfirmationProps = SceneNavigation & {
   disabled?: boolean;
   /** Current Owner authority to erase this record. */
   canErase?: boolean;
+  /** Whether the server sends email (adds email recall warning on erase). */
+  emailOffered?: boolean;
+  /** Whether the selected version is the only remaining content version. */
+  onlyVersion?: boolean;
   contributor: boolean;
   pathTaken?: boolean;
   pathConflict?: (name: string) => boolean;
@@ -929,6 +935,8 @@ export function EntryConfirmation({
   phone,
   disabled,
   canErase,
+  emailOffered = false,
+  onlyVersion = false,
   contributor,
   pathTaken,
   pathConflict,
@@ -970,10 +978,12 @@ export function EntryConfirmation({
   const allowed =
     (sendingPublish ||
       dialog === "discard" ||
+      erasing ||
       navigation.permissions?.has("write_content") === true) &&
     (!erasing || canErase === true) &&
     (!versionAction || version?.kind !== "erased") &&
-    (dialog !== "erase-version" || !!version);
+    (dialog !== "erase-version" ||
+      (version !== undefined && version.kind !== "removed"));
   const cannotSubmit =
     !allowed ||
     disabled ||
@@ -1028,8 +1038,24 @@ export function EntryConfirmation({
       }
     });
   }
-  const close = (open: boolean) => {
-    if (!open) onClose();
+  const close = (
+    open: boolean,
+    details?: {
+      reason?: string;
+      returnValue?: string;
+      cancel?: () => void;
+    },
+  ) => {
+    if (open) return;
+    if (
+      outcome?.kind === "pending" ||
+      (erasing &&
+        (details?.reason === "action" || details?.returnValue === "confirm"))
+    ) {
+      details?.cancel?.();
+      return;
+    }
+    onClose();
   };
   const presentation = phone ? "sheet" : "dialog";
   if (erasing) {
@@ -1057,7 +1083,15 @@ export function EntryConfirmation({
         consequences={
           <p>
             {t("web.library.confirm.eraseConsequences", {
-              kind: versionOnly ? "version" : proposal ? "proposal" : "entry",
+              kind:
+                versionOnly && onlyVersion
+                  ? "onlyVersion"
+                  : versionOnly
+                    ? "version"
+                    : proposal
+                      ? "proposal"
+                      : "entry",
+              email: emailOffered ? "yes" : "no",
               brand,
             })}
           </p>
@@ -1072,6 +1106,8 @@ export function EntryConfirmation({
         blockedLabel={eraseVerb}
         confirmLabel={eraseVerb}
         confirmDisabled={cannotSubmit}
+        confirmLoading={outcome?.kind === "pending"}
+        dismissible={outcome?.kind !== "pending"}
         cancelLabel={
           proposal
             ? t("web.library.confirm.keepProposal")
