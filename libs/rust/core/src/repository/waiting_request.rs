@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, due_voided_decisions, effective_request_status,
-    effective_waits_on, expired_holds, held_not_me_by,
+    effective_waits_on, expired_holds, held_not_me_by, held_not_me_requests,
 };
 use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{Column, Entity, Model, Relation};
@@ -126,11 +126,16 @@ impl<C: ConnectionTrait> WaitingRequestRepository<'_, C> {
             )
     }
 
-    /// Every row that can wait on the person, those their own due Not me reopens included.
+    /// Every row that can wait on the person, those a due Not me reopens included.
     fn waiting_scope(&self) -> Condition {
         Condition::any()
             .add(self.waiting(Expr::col((Entity, Column::WaitsOn))))
             .add(Column::Id.in_subquery(held_not_me_by(stored_id(self.person))))
+            .add(
+                Condition::all()
+                    .add(Column::Gate.is_not_null())
+                    .add(Column::Id.in_subquery(held_not_me_requests())),
+            )
     }
 
     async fn effectively_waiting(&self, query: Select<Entity>) -> Result<Select<Entity>, DbErr> {

@@ -211,7 +211,7 @@ impl Askers {
 }
 
 /// The IDs of `rows` that a Not me closes rather than reopens.
-pub(super) async fn closing_voids(
+pub(crate) async fn closing_voids(
     c: &impl ConnectionTrait,
     rows: &[&request::Model],
 ) -> Result<HashSet<Uuid>, DbErr> {

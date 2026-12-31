@@ -4536,7 +4536,8 @@ pub(super) async fn computed_requests(
         .filter(|row| due(row).is_some_and(|(hold, _)| hold.kind == "not_me"))
         .collect();
     let closing = closing_voids(tx, &voided).await?;
-    let computed = rows
+    let mut reopened_deadlines = Vec::new();
+    let mut computed: Vec<_> = rows
         .iter()
         .map(|row| {
             let mut row = row.clone();
@@ -4549,6 +4550,9 @@ pub(super) async fn computed_requests(
                     close_void(&mut row, hold.holder_person_id);
                 }
                 apply_offer_void_meta(&mut row, deadline, None);
+                if row.status == "pending" && row.kind == "approval" && row.gate.is_some() {
+                    reopened_deadlines.push((row.id, deadline));
+                }
             } else if row.host_kind.is_none() && row.status == "pending" {
                 row.status = "resolved".into();
                 row.decided_by = Some(hold.holder_person_id);
@@ -4560,6 +4564,14 @@ pub(super) async fn computed_requests(
             row
         })
         .collect();
+    if !reopened_deadlines.is_empty() {
+        let deadlines: HashMap<Uuid, DateTime<Utc>> = reopened_deadlines.into_iter().collect();
+        let mut gate_rows: Vec<_> = computed
+            .iter_mut()
+            .filter_map(|row| deadlines.get(&row.id).map(|&at| (row, at)))
+            .collect();
+        super::goals::project_reopened_gates(tx, &mut gate_rows).await?;
+    }
     Ok(computed)
 }
 

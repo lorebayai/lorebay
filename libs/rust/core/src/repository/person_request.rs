@@ -24,7 +24,7 @@ use super::knowledge::folded_condition;
 use super::member::{active_writer_ids, readable_spaces_subquery, reader_active_spaces};
 use super::request_hold::{
     PickDeadlines, RequestHoldRepository, effective_request_status, effective_waits_on,
-    expired_holds, held_not_me_by, held_void_scope,
+    expired_holds, held_not_me_by, held_not_me_requests, held_void_scope,
 };
 use super::space::addressable_space;
 use super::task_snapshot::not_superseded_not_me;
@@ -1317,7 +1317,12 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
             Condition::any()
                 .add(Column::WaitsOn.eq(person))
                 .add(Column::Id.in_subquery(pending_approvals(person)))
-                .add(Column::Id.in_subquery(held_not_me_by(Some(person)))),
+                .add(Column::Id.in_subquery(held_not_me_by(Some(person))))
+                .add(
+                    Condition::all()
+                        .add(Column::Gate.is_not_null())
+                        .add(Column::Id.in_subquery(held_not_me_requests())),
+                ),
         );
         let picks = self.picks(&query, now).await?;
         Ok(query

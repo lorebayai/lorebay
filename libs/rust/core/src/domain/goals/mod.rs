@@ -94,6 +94,7 @@ mod bearings;
 mod block;
 mod change;
 mod gates;
+pub(crate) use gates::project_reopened_gates;
 pub(in crate::domain) use gates::{
     approval_gate, approval_goal, gate_recipient, lock_gate_approval_tasks, stale_reopened_gate,
 };

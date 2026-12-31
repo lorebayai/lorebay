@@ -38,24 +38,27 @@ enum TaskRequestScope {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PickDeadlines(BTreeMap<Uuid, Option<DateTime<Utc>>>);
+pub(crate) struct PickDeadlines {
+    deadlines: BTreeMap<Uuid, Option<DateTime<Utc>>>,
+    reopened_gates: BTreeMap<Uuid, Option<Uuid>>,
+}
 
 impl PickDeadlines {
     pub fn deadline_sql(&self) -> SimpleExpr {
         let stored = Expr::col((Entity, Column::DeadlineAt));
-        if self.0.is_empty() {
+        if self.deadlines.is_empty() {
             return stored;
         }
         let mut cases = CaseStatement::new();
-        for (&id, &deadline) in &self.0 {
+        for (&id, &deadline) in &self.deadlines {
             cases = cases.case(Column::Id.eq(id), deadline);
         }
         cases.finally(stored).into()
     }
 
     fn from_resolved(picks: impl IntoIterator<Item = ResolvedPick>) -> Self {
-        Self(
-            picks
+        Self {
+            deadlines: picks
                 .into_iter()
                 .filter_map(|pick| {
                     let deadline = match pick.effective {
@@ -68,7 +71,8 @@ impl PickDeadlines {
                         .then_some((pick.hold.id, deadline))
                 })
                 .collect(),
-        )
+            reopened_gates: BTreeMap::new(),
+        }
     }
 }
 
@@ -337,9 +341,32 @@ impl<C: ConnectionTrait> RequestHoldRepository<'_, C> {
         scope: Select<request::Entity>,
         now: DateTime<Utc>,
     ) -> Result<PickDeadlines, DbErr> {
-        Ok(PickDeadlines::from_resolved(
-            self.resolve_scope(scope, now).await?,
-        ))
+        let mut picks = PickDeadlines::from_resolved(self.resolve_scope(scope.clone(), now).await?);
+        let mut gate_rows = scope
+            .filter(request::Column::Kind.eq("approval"))
+            .filter(request::Column::Gate.is_not_null())
+            .filter(request::Column::Status.eq("resolved"))
+            .filter(request::Column::Id.in_subquery(expired_holds(now, &picks, "not_me")))
+            .all(self.connection)
+            .await?;
+        if !gate_rows.is_empty() {
+            let refs: Vec<_> = gate_rows.iter().collect();
+            let closing = crate::closing_voids(self.connection, &refs).await?;
+            gate_rows.retain(|row| !closing.contains(&row.id));
+            if !gate_rows.is_empty() {
+                for row in &mut gate_rows {
+                    row.status = "pending".into();
+                    row.waits_on = None;
+                }
+                let mut paired: Vec<_> = gate_rows.iter_mut().map(|row| (row, now)).collect();
+                crate::project_reopened_gates(self.connection, &mut paired).await?;
+                for row in gate_rows {
+                    let recipient = (row.status == "pending").then_some(row.waits_on).flatten();
+                    picks.reopened_gates.insert(row.id, recipient);
+                }
+            }
+        }
+        Ok(picks)
     }
 
     pub async fn task_deadlines(
@@ -517,6 +544,10 @@ fn held_not_me(column: Column) -> SelectStatement {
         .to_owned()
 }
 
+pub(super) fn held_not_me_requests() -> SelectStatement {
+    held_not_me(Column::RequestId)
+}
+
 /// Request ids this person's held Not me names.
 pub(super) fn held_not_me_by(person: Option<Uuid>) -> SelectStatement {
     held_not_me(Column::RequestId)
@@ -558,7 +589,7 @@ fn id_is_in(rows: SelectStatement) -> SimpleExpr {
 
 pub(super) fn effective_request_status(now: DateTime<Utc>, picks: &PickDeadlines) -> SimpleExpr {
     let status = Expr::col((request::Entity, request::Column::Status));
-    Expr::case(
+    let mut expr = Expr::case(
         status
             .clone()
             .eq("pending")
@@ -573,8 +604,22 @@ pub(super) fn effective_request_status(now: DateTime<Utc>, picks: &PickDeadlines
             .and(Expr::col((request::Entity, request::Column::TakeOptionId)).is_not_null())
             .and(id_is_in(expired_holds(now, picks, "not_me"))),
         "withdrawn",
-    )
-    .case(
+    );
+    let stale_gates: Vec<Uuid> = picks
+        .reopened_gates
+        .iter()
+        .filter_map(|(&id, recipient)| recipient.is_none().then_some(id))
+        .collect();
+    if !stale_gates.is_empty() {
+        expr = expr.case(
+            status
+                .clone()
+                .eq("resolved")
+                .and(Expr::col((request::Entity, request::Column::Id)).is_in(stale_gates)),
+            "stale",
+        );
+    }
+    expr.case(
         status
             .clone()
             .eq("resolved")
@@ -585,7 +630,8 @@ pub(super) fn effective_request_status(now: DateTime<Utc>, picks: &PickDeadlines
     .into()
 }
 
-/// Who a request waits on once a due Not me has reopened it: its holder, where no one else was asked.
+/// Who a request waits on once a due Not me has reopened it: the current gate decider for gate
+/// approvals, or its holder where no one else was asked.
 pub(super) fn effective_waits_on(now: DateTime<Utc>, picks: &PickDeadlines) -> SimpleExpr {
     let waits_on = Expr::col((request::Entity, request::Column::WaitsOn));
     let holder = held_not_me(Column::HolderPersonId)
@@ -593,13 +639,23 @@ pub(super) fn effective_waits_on(now: DateTime<Utc>, picks: &PickDeadlines) -> S
             Expr::col((Entity, Column::RequestId)).equals((request::Entity, request::Column::Id)),
         )
         .to_owned();
-    Expr::case(
-        Expr::col((request::Entity, request::Column::Status))
-            .eq("resolved")
-            .or(waits_on.clone().is_null())
-            .and(id_is_in(expired_holds(now, picks, "not_me"))),
-        SimpleExpr::SubQuery(None, Box::new(holder.into())),
-    )
-    .finally(waits_on)
-    .into()
+    let reopened = Expr::col((request::Entity, request::Column::Status))
+        .eq("resolved")
+        .or(waits_on.clone().is_null());
+    let mut cases = CaseStatement::new();
+    for (&id, &recipient) in &picks.reopened_gates {
+        cases = cases.case(
+            reopened
+                .clone()
+                .and(Expr::col((request::Entity, request::Column::Id)).eq(id)),
+            recipient,
+        );
+    }
+    cases
+        .case(
+            reopened.and(id_is_in(expired_holds(now, picks, "not_me"))),
+            SimpleExpr::SubQuery(None, Box::new(holder.into())),
+        )
+        .finally(waits_on)
+        .into()
 }
