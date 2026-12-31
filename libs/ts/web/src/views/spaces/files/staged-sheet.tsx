@@ -30,6 +30,7 @@ export function StagedSheet({
   headingLevel,
   back,
   toolbar,
+  glyph,
   meta,
   end,
   warning,
@@ -48,6 +49,7 @@ export function StagedSheet({
   headingLevel?: 1 | 2;
   back?: ReactNode;
   toolbar?: ReactNode;
+  glyph: ReactNode;
   meta: ReactNode;
   end?: string;
   warning?: ReactNode;
@@ -153,24 +155,40 @@ export function StagedSheet({
       <div className={css.stage} data-details={detailPage || undefined}>
         {phone && !detailPage && warning}
         <div className={css.sheet}>
-          <div className={css.meta}>
-            {meta}
-            {end && <bdi className={css.metaEnd}>{end}</bdi>}
-          </div>
-          {(!phone || clipped || detailPage) && (
-            <Heading
-              id={phone ? undefined : id}
-              aria-hidden={phone || undefined}
-              className={css.title}
-              dir="auto"
-            >
-              {title}
-            </Heading>
-          )}
           {detailPage ? (
-            details
+            <>
+              <div className={css.detailHeader}>
+                {glyph}
+                <div>
+                  <p className={css.detailTitle} dir="auto">
+                    {title}
+                  </p>
+                  <div>{end ? <bdi>{end}</bdi> : meta}</div>
+                </div>
+              </div>
+              {details}
+            </>
           ) : (
             <>
+              <div className={css.meta}>
+                {glyph}
+                {meta}
+                {end && (
+                  <bdi className={[css.metaEnd, css.metaValue].join(" ")}>
+                    {end}
+                  </bdi>
+                )}
+              </div>
+              {(!phone || clipped) && (
+                <Heading
+                  id={phone ? undefined : id}
+                  aria-hidden={phone || undefined}
+                  className={css.title}
+                  dir="auto"
+                >
+                  {title}
+                </Heading>
+              )}
               {!phone && warning}
               {children}
               {facts && <SheetFacts facts={facts} />}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
+import { AgentMark } from "@lorebay/ui/agent-mark";
 import { useFormats } from "@lorebay/ui/format";
 import { personLabel } from "@lorebay/ui/person-label";
 import { isReleased } from "../../../../capabilities";
@@ -41,7 +42,7 @@ import {
   readerPin,
 } from "@lorebay/ui/pin-button";
 import { useSidePanelClose } from "@lorebay/ui/side-panel";
-import { Agent, Face } from "@lorebay/ui/space-list";
+import { Face } from "@lorebay/ui/space-list";
 import { Notice } from "@lorebay/ui/notice";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@lorebay/ui/tooltip";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -50,6 +51,7 @@ import { OfflineNotice } from "../../../../shell/state-view";
 import { FrameOfflineNotice } from "../../../../shell/frame-offline-notice";
 import {
   ArrowLeft,
+  ChevronDown,
   Clock,
   Link2Off,
   Copy,
@@ -114,7 +116,7 @@ export interface LinkCardViewProps extends SceneNavigation {
   panel?: boolean;
   headingLevel?: 1 | 2;
   pin?: RecordPinControls;
-  hideTitle?: boolean;
+  hideFrameNotices?: boolean;
   hideBack?: boolean;
   spaceBanner?: ReactNode;
   fileContext?: {
@@ -208,7 +210,7 @@ function LinkCard({
   panel,
   headingLevel,
   pin: offeredPin,
-  hideTitle,
+  hideFrameNotices,
   hideBack,
   spaceBanner,
   fileContext,
@@ -327,7 +329,6 @@ function LinkCard({
       key="report"
       size="page-action"
       variant="secondary"
-      aria-pressed={reported}
       disabled={submission.pending}
       focusableWhenDisabled
       onClick={() => {
@@ -412,44 +413,63 @@ function LinkCard({
       variant="tinted"
       icon={Link2Off}
     >
-      <span className={css.byline}>
-        {record.reporters.map(({ id, name }) => (
-          <Face key={id} name={name} size="sm" />
-        ))}
-        {reported && !otherReporters.length
-          ? t("web.files.linkCard.cantOpenYou")
-          : t.rich(
-              reported
-                ? "web.files.linkCard.cantOpenWithYou"
-                : "web.files.linkCard.cantOpenNotice",
-              {
-                reporters: () =>
-                  format.list(
-                    otherReporters.map(({ id, name, former }) => (
-                      <bdi key={id}>
-                        {linkReportDisplayName(t, { name, former })}
-                      </bdi>
-                    )),
-                    "and",
-                  ),
-              },
-            )}
-      </span>
-      {record.reportedOn && <div>{record.reportedOn}</div>}
-      {ask && (
-        <div>
-          {t.rich("web.files.linkCard.askFor", {
-            name: record.sponsor,
-            v: (chunks) => <bdi>{chunks}</bdi>,
-          })}
+      <div className={css.warningBody}>
+        <div className={[css.byline, css.reportHead].join(" ")}>
+          {record.reporters.map(({ id, name }) => (
+            <Face key={id} name={name} size="sm" />
+          ))}
+          <strong>
+            {reported && !otherReporters.length
+              ? t("web.files.linkCard.cantOpenYou")
+              : t.rich("web.files.linkCard.cantOpenNotice", {
+                  reporters: () =>
+                    format.list(
+                      [
+                        ...otherReporters.map(({ id, name, former }) => (
+                          <bdi key={id}>
+                            {linkReportDisplayName(t, { name, former })}
+                          </bdi>
+                        )),
+                        ...(reported
+                          ? [t("web.files.linkCard.reporterYou")]
+                          : []),
+                      ],
+                      "and",
+                    ),
+                })}
+          </strong>
         </div>
-      )}
+        {record.reportedOn && (
+          <bdi className={css.reportDate}>{record.reportedOn}</bdi>
+        )}
+        {ask && (
+          <div className={[css.muted, css.reportAsk].join(" ")}>
+            {t.rich("web.files.linkCard.askFor", {
+              name: record.sponsor,
+              v: (chunks) => <bdi>{chunks}</bdi>,
+            })}
+          </div>
+        )}
+      </div>
     </Notice>
   );
   const summary = record.summary && (
     <div>
-      <div className={css.byline}>
-        {record.author.name && <Agent {...record.author} small />}
+      <div className={[css.byline, css.summaryByline].join(" ")}>
+        {record.author.name &&
+          (record.author.agent === false ? (
+            <Face size="sm" name={record.author.name} />
+          ) : (
+            <AgentMark
+              name={record.author.name}
+              bareName={record.author.bareName}
+              harness={record.author.harness}
+              tone={`tint-${record.author.tint ?? 1}`}
+              badge="corner"
+              hideName
+              nested
+            />
+          ))}
         <strong>
           {record.author.name
             ? t.rich("web.files.linkCard.agentSummary", {
@@ -458,18 +478,24 @@ function LinkCard({
               })
             : t("web.files.linkCard.summary")}
         </strong>
-        {record.sponsor
-          ? t.rich("web.files.linkCard.forSponsorOnDate", {
-              sponsor: personLabel(t, {
-                name: record.sponsor,
-                former: record.sponsorFormer,
-              }),
-              date: keepTogether(record.date),
-              v: (chunks) => <bdi>{chunks}</bdi>,
-            })
-          : record.date}
+        <span className={css.muted}>
+          {record.sponsor
+            ? t.rich("web.files.linkCard.forSponsorOnDate", {
+                sponsor: personLabel(t, {
+                  name: record.sponsor,
+                  former: record.sponsorFormer,
+                }),
+                date: keepTogether(record.date),
+                v: (chunks) => <bdi>{chunks}</bdi>,
+              })
+            : record.date}
+        </span>
       </div>
-      <bdi>{record.summary}</bdi>
+      <div className={css.summaryQuote}>
+        {t.rich("web.files.linkCard.summaryQuote", {
+          quote: () => <bdi>{record.summary}</bdi>,
+        })}
+      </div>
     </div>
   );
   const status = record.status && (
@@ -592,20 +618,21 @@ function LinkCard({
       toolbar={more}
       end={record.source && record.kind ? record.host : undefined}
       warning={warning}
+      glyph={
+        record.source && record.kind ? (
+          <LinkGlyph href={record.href} />
+        ) : (
+          <Icon icon={LinkIcon} />
+        )
+      }
       meta={
         record.source && record.kind ? (
-          <>
-            <LinkGlyph href={record.href} />
-            {t("web.files.linkCard.sourceKind", {
-              source: record.source,
-              kind: record.kind,
-            })}
-          </>
+          t("web.files.linkCard.sourceKind", {
+            source: record.source,
+            kind: record.kind,
+          })
         ) : (
-          <>
-            <Icon icon={LinkIcon} />
-            <bdi>{record.host}</bdi>
-          </>
+          <bdi className={css.metaValue}>{record.host}</bdi>
         )
       }
       primary={open}
@@ -618,11 +645,11 @@ function LinkCard({
       }
       banner={
         <>
-          {!hideTitle && spaceBanner}
+          {!hideFrameNotices && spaceBanner}
           {offline ? (
             <OfflineNotice onRetry={onRetry} />
           ) : (
-            !hideTitle && !(panel && !phone) && <FrameOfflineNotice />
+            !hideFrameNotices && !(panel && !phone) && <FrameOfflineNotice />
           )}
           <VisuallyHidden role="status">
             {copyStatus && t("web.files.linkCard.linkCopied")}
@@ -683,6 +710,7 @@ function LinkCard({
               {longCopy && (
                 <Link
                   render={<button type="button" />}
+                  className={css.copyToggle}
                   aria-expanded={showCopy}
                   onClick={() => {
                     setShowCopy(!showCopy);
@@ -691,20 +719,25 @@ function LinkCard({
                   {showCopy
                     ? t("web.files.linkCard.showLess")
                     : t("web.files.linkCard.showAll")}
+                  <Icon icon={ChevronDown} />
                 </Link>
               )}
             </>
           ) : (
-            <>
-              {summary}
-              <p>{t("web.files.linkCard.noSavedCopy")}</p>
-            </>
+            summary
           )}
         </div>
       ) : (
         !record.status && (
-          <p className={css.well}>{t("web.files.linkCard.nothingRecorded")}</p>
+          <p className={[css.well, css.emptyWell].join(" ")}>
+            {t("web.files.linkCard.nothingRecorded")}
+          </p>
         )
+      )}
+      {!sampleText && summary && (
+        <small className={css.readingNote}>
+          {t("web.files.linkCard.noSavedCopy")}
+        </small>
       )}
       {sampleText && summary}
     </StagedSheet>

@@ -539,11 +539,14 @@
   font: var(--type-headline-md);
 }
 
-.previewUnsupported {
-  min-block-size: 0;
-  padding-block: var(--space-md);
-  padding-inline: var(--space-md);
-  text-align: start;
+section > .sheetVersions {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.sheetVersions > [data-selected] {
+  border-radius: 0;
 }
 
 .previewMark {

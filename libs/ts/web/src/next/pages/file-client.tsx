@@ -773,8 +773,12 @@ function FileDetailView({
       ? sentReports.reports
       : (file.link?.reports ?? []);
   const reportDates: string[] = [];
+  const dayOfRead = format.isoDay(readAt);
   for (const entry of linkReports) {
-    const day = formats(locale, timeZone).monthDay(entry.reported_at);
+    const day =
+      format.isoDay(entry.reported_at) === dayOfRead
+        ? t("web.files.linkCard.today")
+        : format.monthDay(entry.reported_at);
     if (day && !reportDates.includes(day)) reportDates.push(day);
   }
   const linkCard: LinkCardRecord | undefined = file.link
@@ -788,9 +792,10 @@ function FileDetailView({
         source: file.link.source ?? "",
         kind: file.link.source_kind ?? "",
         // The card's "for" line names the sponsor, so only it carries the mark.
-        author: file.link.recorded_for_former
-          ? { ...actor, name: file.agent_name ?? "" }
-          : actor,
+        author:
+          file.link.recorded_for_name && actor.agent
+            ? { ...actor, name: actor.bareName ?? actor.name }
+            : actor,
         sponsor: file.link.recorded_for_name,
         sponsorFormer: file.link.recorded_for_former,
         date: created,

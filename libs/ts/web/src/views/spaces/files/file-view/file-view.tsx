@@ -64,6 +64,7 @@ import {
 } from "../../comments/comments-panel";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { AgentMark } from "@lorebay/ui/agent-mark";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { usePinUndoOrigin } from "../../../../shell/pin-undo";
@@ -80,6 +81,7 @@ import {
   File as FileIcon,
   FileX2,
   LoaderCircle,
+  Presentation,
 } from "lucide-react";
 import {
   useContext,
@@ -1075,7 +1077,7 @@ function FileRecordView({
           !inactive && canLead,
         )}
         headingLevel={headingLevel}
-        hideTitle={paneHeader}
+        hideFrameNotices={paneHeader}
         hideBack={hideBack}
         panel={panel}
         spaceBanner={spaceBanner}
@@ -1450,10 +1452,6 @@ function FileRecordView({
       !version.deleted && !version.tombstone && version.verdict === "to review",
   );
   function openSection(section: "versions" | "details") {
-    if (staged) {
-      setDetailsOpen(true);
-      return;
-    }
     if (section === "versions") {
       setVersionsOpen(true);
       setScrollSection((prev) => ({
@@ -1470,7 +1468,7 @@ function FileRecordView({
   }
   const versionRows = showVersions && (
     <section aria-label={t("web.files.fileView.versionsLabel")}>
-      <RowGroup>
+      <RowGroup className={staged ? css.sheetVersions : undefined}>
         {file.versions.map((version) => (
           <Row
             key={version.number}
@@ -1606,7 +1604,9 @@ function FileRecordView({
       </FoldRow>
     </div>
   );
-  const sheetFacts = roleFact ? [roleFact, ...relatedFacts] : relatedFacts;
+  const sheetFacts = (
+    roleFact ? [roleFact, ...relatedFacts] : relatedFacts
+  ).map(({ label, value }) => ({ label, value }));
   const sheetDetails =
     versionRows ||
     sheetFacts.length > 0 ||
@@ -2069,14 +2069,14 @@ function FileRecordView({
         move(1);
       },
     });
-  if (showVersions)
+  if (!staged && showVersions)
     fileActions.push({
       label: t("web.files.fileView.versionsLabel"),
       run: () => {
         openSection("versions");
       },
     });
-  if (!wide)
+  if (!staged && !wide)
     fileActions.push({
       label: t("web.files.fileView.detailsLabel"),
       run: () => {
@@ -2461,6 +2461,11 @@ function FileRecordView({
   const earlierNote = copy.verdict === "returned" && file.earlierNote && (
     <Notice>{file.earlierNote}</Notice>
   );
+  const storedFor = file.attached ? undefined : task?.sponsor;
+  const storedByAgent = copy.author.agent || copy.author.harness;
+  const storedBy = storedFor
+    ? (copy.author.bareName ?? copy.author.name)
+    : copy.author.name;
   const page = staged ? (
     <StagedSheet
       title={file.filename || file.title}
@@ -2481,30 +2486,59 @@ function FileRecordView({
           {newerVersion}
         </>
       }
-      meta={
-        <>
-          <Icon icon={FileIcon} />
-          {file.kind}
-        </>
+      glyph={
+        <Icon icon={file.kindCode === "slides" ? Presentation : FileIcon} />
       }
+      meta={file.kind}
       end={copy.size}
       facts={[
         {
-          label: t("web.files.stagedSheet.storedBy"),
+          label: file.attached
+            ? t("web.files.fileView.factAttachedBy")
+            : t("web.files.stagedSheet.storedBy"),
           value: (
             <span className={sheetCss.byline}>
-              <Author actor={copy.author} />
+              {storedByAgent ? (
+                <AgentMark
+                  name={storedBy}
+                  bareName={copy.author.bareName}
+                  harness={copy.author.harness}
+                  tone={`tint-${copy.author.tint ?? 1}`}
+                  badge="corner"
+                  hideName
+                  nested
+                />
+              ) : (
+                <Face name={storedBy} size="sm" />
+              )}
               <span>
-                {task?.sponsor && !file.attached
-                  ? t.rich("web.files.stagedSheet.storedFor", {
-                      sponsor: personLabel(t, {
-                        name: task.sponsor,
-                        former: task.sponsorFormer,
-                      }),
-                      date: copy.date,
-                      v: (chunks) => <bdi>{chunks}</bdi>,
+                <strong>
+                  <bdi>
+                    {personLabel(t, {
+                      name: storedBy,
+                      former: copy.author.former,
+                    })}
+                  </bdi>
+                </strong>
+                <span className={sheetCss.muted}>
+                  {storedFor ? (
+                    <>
+                      {" "}
+                      {t.rich("web.files.stagedSheet.storedFor", {
+                        sponsor: personLabel(t, {
+                          name: storedFor,
+                          former: task?.sponsorFormer,
+                        }),
+                        date: keepTogether(copy.date),
+                        v: (chunks) => <bdi>{chunks}</bdi>,
+                      })}
+                    </>
+                  ) : (
+                    t("web.files.stagedSheet.storedOn", {
+                      date: keepTogether(copy.date),
                     })
-                  : copy.date}
+                  )}
+                </span>
               </span>
             </span>
           ),
@@ -2531,9 +2565,9 @@ function FileRecordView({
       primary={primary}
       secondary={reviewing && downloadButton}
     >
-      <div className={sheetCss.well}>
+      <p className={[sheetCss.well, sheetCss.emptyWell].join(" ")}>
         {t("web.files.stagedSheet.noPreview")}
-      </div>
+      </p>
       {descriptionBlock}
       {earlierNote}
     </StagedSheet>

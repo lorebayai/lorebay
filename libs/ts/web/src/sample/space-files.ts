@@ -155,6 +155,7 @@ export function stagedLinkRecord(state: string): LinkCardRecord {
     case "link-reported-reader":
       return {
         ...link,
+        reportedOn: "Nov 23, Nov 24, today",
         reporters: [
           ...link.reporters,
           { id: world.me.personal, name: world.me.name },
@@ -354,6 +355,7 @@ export function fileFixtures(state: string): FileViewRecord[] {
           ? "crew-launch-preview-for-the-customer-success-and-implementation-teams.key"
           : previewFile.name,
         kind: "Presentation",
+        kindCode: "slides",
         detail: "KEY",
         href: sampleFileAddress(previewFile),
         task: sparsePreview ? undefined : taskPreview,

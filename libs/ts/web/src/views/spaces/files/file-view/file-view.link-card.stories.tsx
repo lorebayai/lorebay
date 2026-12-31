@@ -177,8 +177,14 @@ export const SummaryOnlyPhone: Story = {
 export const ReportedByReader: Story = {
   ...story("link-reported-reader"),
   name: "Reported by the reader",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText("and you can’t open this", { exact: false }),
+    ).toHaveTextContent("Priya Nair, Dana Brooks, and you can’t open this");
+  },
 };
 export const ReportedByReaderPhone: Story = {
+  ...ReportedByReader,
   ...story("link-reported-reader", true),
   name: "Reported by the reader on a phone",
 };
@@ -207,7 +213,7 @@ export const ReportAndWithdraw: Story = {
     const withdraw = await canvas.findByRole("button", {
       name: "I can open it now",
     });
-    await expect(withdraw).toHaveAttribute("aria-pressed", "true");
+    await expect(withdraw).toBeEnabled();
     await expect(canvas.getByRole("link", { name: /^Open\b/ })).toHaveAttribute(
       "href",
       recorded.href,
@@ -215,7 +221,7 @@ export const ReportAndWithdraw: Story = {
     await userEvent.click(withdraw);
     await expect(
       await canvas.findByRole("button", { name: "I can’t open this" }),
-    ).toHaveAttribute("aria-pressed", "false");
+    ).toBeEnabled();
   },
 };
 
@@ -370,7 +376,7 @@ export const AcceptedReportSurvivesVersionChange: Story = {
     );
     await expect(
       await canvas.findByRole("button", { name: "I can open it now" }),
-    ).toHaveAttribute("aria-pressed", "true");
+    ).toBeEnabled();
     await expect(canvas.getByLabelText("Report deliveries")).toHaveTextContent(
       /^1$/,
     );
