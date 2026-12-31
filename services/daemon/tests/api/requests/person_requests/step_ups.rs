@@ -24,8 +24,8 @@ const APPROVED_CHANNEL: &str = "on the step-up page";
 
 enum RuleMode {
     Off,
-    StepUp,
     SingleAction,
+    StepUp,
 }
 
 struct RuleTeam {
@@ -40,9 +40,9 @@ impl RuleTeam {
         let server = Server::configured_with_users(
             &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
             |config| match mode {
-                RuleMode::StepUp => {}
                 RuleMode::Off => config["release"]["step_up"] = json!(false),
                 RuleMode::SingleAction => config["sign_in"]["fresh_for"] = json!("0s"),
+                RuleMode::StepUp => {}
             },
         )
         .await;
