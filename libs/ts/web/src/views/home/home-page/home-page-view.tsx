@@ -2663,7 +2663,11 @@ function HomePageContent({
           }
         />
         <MenuContent align="end" aria-label={t("web.home.view.homeMenu")}>
-          <MenuItem onSelect={() => onStartEdit(null)}>
+          <MenuItem
+            onSelect={() => {
+              onStartEdit(null);
+            }}
+          >
             {t("web.home.view.editLayout")}
           </MenuItem>
         </MenuContent>

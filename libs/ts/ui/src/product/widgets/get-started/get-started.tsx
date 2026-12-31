@@ -322,7 +322,9 @@ function GetStartedFrame({
                 ref={visibility?.hideRef}
                 variant="ghost"
                 size="sm"
-                onClick={(event) => hide(event.detail === 0)}
+                onClick={(event) => {
+                  hide(event.detail === 0);
+                }}
               >
                 {words.hide}
               </Button>
