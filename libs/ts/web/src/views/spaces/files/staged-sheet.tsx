@@ -9,7 +9,6 @@ import {
 } from "@lorebay/ui/disclosure";
 import { FactList, type Fact } from "@lorebay/ui/fact-list";
 import { IconButton } from "@lorebay/ui/icon-button";
-import { Dock } from "@lorebay/ui/space-list";
 import { ArrowLeft, ChevronRight } from "lucide-react";
 import {
   useId,
@@ -103,25 +102,23 @@ export function StagedSheet({
   }, [detailPage, footerReady, panel]);
 
   const dock = (
-    <Dock>
-      <div className={css.dock}>
-        {primary}
-        {secondary}
-        {details && (
-          <Button
-            ref={trigger}
-            variant="ghost"
-            size="page-action"
-            trailingIcon={ChevronRight}
-            onClick={() => {
-              change(true);
-            }}
-          >
-            {t("web.files.stagedSheet.seeDetails")}
-          </Button>
-        )}
-      </div>
-    </Dock>
+    <div className={css.dock}>
+      {primary}
+      {secondary}
+      {details && (
+        <Button
+          ref={trigger}
+          variant="ghost"
+          size="page-action"
+          trailingIcon={ChevronRight}
+          onClick={() => {
+            change(true);
+          }}
+        >
+          {t("web.files.stagedSheet.seeDetails")}
+        </Button>
+      )}
+    </div>
   );
   return (
     <article
@@ -158,7 +155,7 @@ export function StagedSheet({
         <div className={css.sheet}>
           <div className={css.meta}>
             {meta}
-            {end && <bdi>{end}</bdi>}
+            {end && <bdi className={css.metaEnd}>{end}</bdi>}
           </div>
           {(!phone || clipped || detailPage) && (
             <Heading
@@ -176,11 +173,13 @@ export function StagedSheet({
             <>
               {!phone && warning}
               {children}
-              {facts?.some(({ value }) => Boolean(value)) && (
-                <SheetFacts facts={facts} />
-              )}
+              {facts && <SheetFacts facts={facts} />}
               {!phone && details && (
-                <Disclosure open={expanded} onOpenChange={change}>
+                <Disclosure
+                  className={css.disclosure}
+                  open={expanded}
+                  onOpenChange={change}
+                >
                   <DisclosureTrigger variant="detail">
                     {expanded
                       ? t("web.files.stagedSheet.hideDetails")
@@ -216,12 +215,13 @@ export function StagedSheet({
 }
 
 export function SheetFacts({ facts }: { facts: readonly Fact[] }) {
-  return (
+  const visible = facts.filter(({ value }) => Boolean(value));
+  return visible.length ? (
     <FactList
       className={css.facts}
       variant="sheet"
       valueStyle="plain"
-      facts={facts.filter(({ value }) => Boolean(value))}
+      facts={visible}
     />
-  );
+  ) : null;
 }

@@ -222,7 +222,6 @@ export const StandaloneLink: Story = {
       spaceId="crew"
       spaceSlug="crew"
       phone={false}
-      viewer={sharedFrame.viewer.name}
       viewerId={world.me.personal}
       onReport={() => ({ kind: "refused" })}
       onRetry={() => undefined}
@@ -297,7 +296,6 @@ function HeldLinkReport() {
         spaceId="crew"
         spaceSlug="crew"
         phone={false}
-        viewer={sharedFrame.viewer.name}
         viewerId={world.me.personal}
         mayReport
         onRetry={() => undefined}

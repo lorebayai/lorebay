@@ -55,6 +55,7 @@ import {
   Copy,
   Ellipsis,
   ExternalLink,
+  Link as LinkIcon,
 } from "lucide-react";
 import {
   useContext,
@@ -126,7 +127,6 @@ export interface LinkCardViewProps extends SceneNavigation {
   offline?: boolean;
   mayReport?: boolean;
   namespaceId: string;
-  viewer: string;
   viewerId: string;
   onReport: (
     reported: boolean,
@@ -188,6 +188,7 @@ export function LinkCardView(props: LinkCardViewProps) {
     <LinkCard
       key={sceneScopeKey(scope, record.id) + ":" + String(record.version)}
       {...scope}
+      reported={reported}
       submission={reportOperation(reportKey, reported)}
       onRefreshReport={props.onCheckReport}
     />
@@ -200,6 +201,7 @@ function LinkCard({
   webBase,
   navigation,
   submission,
+  reported,
   onRefreshReport,
   record,
   phone,
@@ -219,6 +221,7 @@ function LinkCard({
   onRetry,
 }: LinkCardViewProps & {
   webBase: string;
+  reported: boolean;
   submission: ReturnType<ReturnType<typeof useFileOperations>["operation"]>;
   onRefreshReport?: () => void;
 }) {
@@ -278,7 +281,6 @@ function LinkCard({
   const [reportStatus, setReportStatus] = useState<"reported" | "withdrew">();
   const [copyStatus, setCopyStatus] = useState(false);
   const closePanel = useSidePanelClose();
-  const reported = record.reporters.some(({ id }) => id === viewerId);
   const pinMore = phone ? pin : undefined;
   const moreButton = useRef<HTMLButtonElement>(null);
   const withPinOrigin = usePinUndoOrigin(moreButton);
@@ -588,18 +590,21 @@ function LinkCard({
       headingLevel={headingLevel}
       back={back || undefined}
       toolbar={more}
-      end={record.host}
+      end={record.source && record.kind ? record.host : undefined}
       warning={warning}
       meta={
-        record.source && (
+        record.source && record.kind ? (
           <>
             <LinkGlyph href={record.href} />
-            {record.kind
-              ? t("web.files.linkCard.sourceKind", {
-                  source: record.source,
-                  kind: record.kind,
-                })
-              : record.source}
+            {t("web.files.linkCard.sourceKind", {
+              source: record.source,
+              kind: record.kind,
+            })}
+          </>
+        ) : (
+          <>
+            <Icon icon={LinkIcon} />
+            <bdi>{record.host}</bdi>
           </>
         )
       }
@@ -661,7 +666,7 @@ function LinkCard({
                     })
                   : t("web.files.linkCard.savedCopy")}
                 {longCopy && (
-                  <bdi>
+                  <bdi className={css.metaEnd}>
                     {t("web.files.linkCard.copyLines", {
                       count: record.sampleCopy.length,
                     })}
@@ -697,8 +702,7 @@ function LinkCard({
           )}
         </div>
       ) : (
-        !warning &&
-        !facts.some(({ value }) => Boolean(value)) && (
+        !record.status && (
           <p className={css.well}>{t("web.files.linkCard.nothingRecorded")}</p>
         )
       )}

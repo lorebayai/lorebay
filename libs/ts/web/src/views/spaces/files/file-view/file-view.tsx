@@ -1105,7 +1105,6 @@ function FileRecordView({
           }
         }
         namespaceId={namespaceId}
-        viewer={viewer}
         viewerId={viewerId}
         phone={phone}
         offline={offline}
@@ -1276,42 +1275,11 @@ function FileRecordView({
   const pinned = pinsReleased
     ? file.pins?.find(({ version }) => version === copy.number)
     : undefined;
-  const facts: Fact[] = [
-    {
-      label: t("web.files.fileView.factKind"),
-      value: file.kind,
-      detail: file.detail && keepTogether(file.detail),
-    },
-    ...(copy.size
-      ? [
-          {
-            label: t("web.files.fileView.factSize"),
-            value: keepTogether(copy.size),
-            detail:
-              copy.size === "Stored"
-                ? undefined
-                : t("web.files.fileView.stored"),
-          },
-        ]
-      : []),
-    ...(file.role
-      ? [{ label: t("web.files.fileView.factRole"), value: file.role }]
-      : []),
-    {
-      label: file.attached
-        ? t("web.files.fileView.factAttachedBy")
-        : t("web.files.fileView.factMadeBy"),
-      value: <Author actor={copy.author} />,
-      detail: keepTogether(copy.date),
-    },
-    ...(task?.sponsor && !file.attached
-      ? [
-          {
-            label: t("web.files.fileView.factFor"),
-            value: <Person name={task.sponsor} former={task.sponsorFormer} />,
-          },
-        ]
-      : []),
+  const roleFact = file.role && {
+    label: t("web.files.fileView.factRole"),
+    value: file.role,
+  };
+  const relatedFacts: Fact[] = [
     ...(task
       ? [
           {
@@ -1337,6 +1305,42 @@ function FileRecordView({
           },
         ]
       : []),
+  ];
+  const facts: Fact[] = [
+    {
+      label: t("web.files.fileView.factKind"),
+      value: file.kind,
+      detail: file.detail && keepTogether(file.detail),
+    },
+    ...(copy.size
+      ? [
+          {
+            label: t("web.files.fileView.factSize"),
+            value: keepTogether(copy.size),
+            detail:
+              copy.size === "Stored"
+                ? undefined
+                : t("web.files.fileView.stored"),
+          },
+        ]
+      : []),
+    ...(roleFact ? [roleFact] : []),
+    {
+      label: file.attached
+        ? t("web.files.fileView.factAttachedBy")
+        : t("web.files.fileView.factMadeBy"),
+      value: <Author actor={copy.author} />,
+      detail: keepTogether(copy.date),
+    },
+    ...(task?.sponsor && !file.attached
+      ? [
+          {
+            label: t("web.files.fileView.factFor"),
+            value: <Person name={task.sponsor} former={task.sponsorFormer} />,
+          },
+        ]
+      : []),
+    ...relatedFacts,
   ];
   const verifiedChecks: GoalCheck[] = (copy.verified ?? []).map((entry) => {
     const who = entry.state === "unchecked" ? undefined : entry.who;
@@ -1602,14 +1606,7 @@ function FileRecordView({
       </FoldRow>
     </div>
   );
-  const sheetFacts = facts.filter(({ label }) =>
-    [
-      t("web.files.fileView.factRole"),
-      t("web.files.fileView.factTask"),
-      t("web.files.fileView.factGoal"),
-      t("web.files.fileView.factRelated"),
-    ].includes(label),
-  );
+  const sheetFacts = roleFact ? [roleFact, ...relatedFacts] : relatedFacts;
   const sheetDetails =
     versionRows ||
     sheetFacts.length > 0 ||
@@ -1620,7 +1617,7 @@ function FileRecordView({
   const detailsBody = (
     <>
       {staged ? (
-        sheetFacts.length > 0 && <SheetFacts facts={sheetFacts} />
+        <SheetFacts facts={sheetFacts} />
       ) : (
         <FactList
           variant="detail"
@@ -1722,9 +1719,10 @@ function FileRecordView({
     onDownload?.(file, copy);
     setAnnouncement(file.filename);
   };
+  const actionSize = phone || staged ? "page-action" : "sm";
   const downloadButton = opening && onDownload && (
     <Button
-      size={phone || staged ? "page-action" : "sm"}
+      size={actionSize}
       variant={reviewing ? "secondary" : phone ? "primary" : "secondary"}
       leadingIcon={Download}
       onClick={download}
@@ -1734,7 +1732,7 @@ function FileRecordView({
   );
   const primary = opening && (reviewing || onDownload) && (
     <Button
-      size={phone || staged ? "page-action" : "sm"}
+      size={actionSize}
       variant="primary"
       leadingIcon={reviewing ? undefined : Download}
       render={
@@ -2120,6 +2118,7 @@ function FileRecordView({
   const scanNotice = file.scanReason && opening && (
     <ScanNotice
       variant="header"
+      className={staged ? sheetCss.scanNotice : undefined}
       presentation={phone ? "sheet" : "popover"}
       reason={file.scanReason}
     />
@@ -2224,31 +2223,61 @@ function FileRecordView({
       {commentsCount > 0 ? commentsCount : undefined}
     </Button>
   );
+  const desktopBack = (
+    <Button
+      className={css.back}
+      size="sm"
+      variant="ghost"
+      leadingIcon={ArrowLeft}
+      onClick={backHref ? undefined : back}
+      render={
+        backHref ? (
+          <a
+            href={backHref}
+            onClick={(event) => {
+              followRouteLink(event, backHref, onNavigate);
+            }}
+          />
+        ) : undefined
+      }
+    >
+      {backLabel}
+    </Button>
+  );
+  const phoneBack =
+    closePanel && !comparing ? (
+      <button
+        type="button"
+        className={css.phoneBack}
+        aria-label={backLabel}
+        onClick={closePanel}
+      >
+        <Icon icon={ArrowLeft} />
+      </button>
+    ) : backHref ? (
+      <a
+        className={css.phoneBack}
+        href={backHref}
+        aria-label={backLabel}
+        onClick={(event) => {
+          followRouteLink(event, backHref, onNavigate);
+        }}
+      >
+        <Icon icon={ArrowLeft} />
+      </a>
+    ) : (
+      <button
+        type="button"
+        className={css.phoneBack}
+        aria-label={backLabel}
+        onClick={back}
+      >
+        <Icon icon={ArrowLeft} />
+      </button>
+    );
   const desktopBar = !paneHeader && !phone && (
     <div className={css.topBar}>
-      {(!hideBack || comparing) && (
-        <div>
-          <Button
-            className={css.back}
-            size="sm"
-            variant="ghost"
-            leadingIcon={ArrowLeft}
-            onClick={backHref ? undefined : back}
-            render={
-              backHref ? (
-                <a
-                  href={backHref}
-                  onClick={(event) => {
-                    followRouteLink(event, backHref, onNavigate);
-                  }}
-                />
-              ) : undefined
-            }
-          >
-            {backLabel}
-          </Button>
-        </div>
-      )}
+      {(!hideBack || comparing) && <div>{desktopBack}</div>}
       <div className={css.barRow}>
         {headingLevel === 2 ? (
           <h2 id={fileId} className={css.pageTitle}>
@@ -2284,36 +2313,7 @@ function FileRecordView({
   );
   const phoneHeader = phone && !paneHeader && (
     <div className={css.phoneHeaderRow} data-phone-header="">
-      {closePanel && !comparing ? (
-        <button
-          type="button"
-          className={css.phoneBack}
-          aria-label={backLabel}
-          onClick={closePanel}
-        >
-          <Icon icon={ArrowLeft} />
-        </button>
-      ) : backHref ? (
-        <a
-          className={css.phoneBack}
-          href={backHref}
-          aria-label={backLabel}
-          onClick={(event) => {
-            followRouteLink(event, backHref, onNavigate);
-          }}
-        >
-          <Icon icon={ArrowLeft} />
-        </a>
-      ) : (
-        <button
-          type="button"
-          className={css.phoneBack}
-          aria-label={backLabel}
-          onClick={back}
-        >
-          <Icon icon={ArrowLeft} />
-        </button>
-      )}
+      {phoneBack}
       {headingLevel === 2 ? (
         <h2 id={fileId} className={css.phoneHeaderTitle}>
           {file.title}
@@ -2458,244 +2458,219 @@ function FileRecordView({
         </div>
       </div>
     );
+  const earlierNote = copy.verdict === "returned" && file.earlierNote && (
+    <Notice>{file.earlierNote}</Notice>
+  );
+  const page = staged ? (
+    <StagedSheet
+      title={file.filename || file.title}
+      phone={phone}
+      panel={panel}
+      headingLevel={headingLevel}
+      back={phone ? phoneBack : !hideBack && desktopBack}
+      toolbar={
+        <div className={css.barActions}>
+          {!phone && commentsAction}
+          {more}
+        </div>
+      }
+      banner={
+        <>
+          {readOnly}
+          {notices}
+          {newerVersion}
+        </>
+      }
+      meta={
+        <>
+          <Icon icon={FileIcon} />
+          {file.kind}
+        </>
+      }
+      end={copy.size}
+      facts={[
+        {
+          label: t("web.files.stagedSheet.storedBy"),
+          value: (
+            <span className={sheetCss.byline}>
+              <Author actor={copy.author} />
+              <span>
+                {task?.sponsor && !file.attached
+                  ? t.rich("web.files.stagedSheet.storedFor", {
+                      sponsor: personLabel(t, {
+                        name: task.sponsor,
+                        former: task.sponsorFormer,
+                      }),
+                      date: copy.date,
+                      v: (chunks) => <bdi>{chunks}</bdi>,
+                    })
+                  : copy.date}
+              </span>
+            </span>
+          ),
+        },
+        {
+          label: t("web.files.stagedSheet.secretCheck"),
+          value:
+            scanNotice ||
+            (copy.scanned === false
+              ? t("web.files.fileView.notScanned")
+              : copy.scanned === true && t("web.files.stagedSheet.checked")),
+        },
+      ]}
+      details={
+        Boolean(sheetDetails) && (
+          <>
+            {detailsBody}
+            {versionRows}
+          </>
+        )
+      }
+      detailsOpen={detailsOpen}
+      onDetailsOpenChange={setDetailsOpen}
+      primary={primary}
+      secondary={reviewing && downloadButton}
+    >
+      <div className={sheetCss.well}>
+        {t("web.files.stagedSheet.noPreview")}
+      </div>
+      {descriptionBlock}
+      {earlierNote}
+    </StagedSheet>
+  ) : (
+    <article
+      ref={rootRef}
+      className={css.root}
+      data-phone={phone || undefined}
+      data-panel={panel || undefined}
+      data-wide={wide || undefined}
+      aria-labelledby={fileId}
+    >
+      <div className={css.inner}>
+        {readOnly}
+        {paneHeader ? (
+          <div className={css.barRow}>
+            <VisuallyHidden id={fileId}>{file.title}</VisuallyHidden>
+            {scanNotice}
+            <div className={css.barActions}>{more}</div>
+          </div>
+        ) : (
+          <>
+            {phoneHeader}
+            {desktopBar}
+          </>
+        )}
+        {notices}
+        {scanNotice && !paneHeader && scanNotice}
+        {newerVersion}
+        {comparison && address.compare && comparing && (
+          <FileComparisonControls
+            versions={versions}
+            pair={address.compare}
+            markdown={renderedComparison}
+            source={source}
+            phone={phone}
+            onPair={(compare) => {
+              change({ record: file.id, compare });
+            }}
+            onSource={() => {
+              setSource((shown) => !shown);
+            }}
+          />
+        )}
+        {comparing && comparingImages && (
+          <div className={css.compareTools}>
+            <Button
+              size={size}
+              aria-pressed={!sideBySide}
+              onClick={() => {
+                setSideBySide(false);
+                setFlipped((value) => !value);
+              }}
+            >
+              {t("web.files.fileView.flip")}
+            </Button>
+            <Button
+              size={size}
+              aria-pressed={sideBySide}
+              onClick={() => {
+                setSideBySide(!sideBySide);
+              }}
+            >
+              {t("web.files.fileView.sideBySide")}
+            </Button>
+            <span className={css.pictureLegend} aria-live="polite">
+              {sideBySide
+                ? t("web.files.fileView.bothVersions")
+                : t("web.files.fileView.showingVersion", {
+                    version: flipped ? first.number : last.number,
+                  })}
+            </span>
+          </div>
+        )}
+        <div className={css.layout}>
+          <div className={css.previewColumn}>
+            {opening &&
+              !comparing &&
+              file.text !== undefined &&
+              (Boolean(file.hiddenRuns) || file.textCut) && (
+                <Notice>
+                  {file.hiddenRuns
+                    ? `${t("web.files.fileView.hiddenRunsLeftOut", {
+                        count: file.hiddenRuns,
+                      })} `
+                    : ""}
+                  {file.textCut}
+                </Notice>
+              )}
+            <section
+              className={isNoPreview ? undefined : css.tray}
+              aria-label={t("web.files.fileView.filePreviewLabel")}
+            >
+              {preview}
+            </section>
+            {descriptionBlock}
+            {earlierNote}
+            {!wide && (
+              <div className={css.folds}>
+                {versionsList}
+                <div ref={detailsRef}>
+                  <FoldRow
+                    open={detailsOpen}
+                    onOpenChange={setDetailsOpen}
+                    label={t("web.files.fileView.detailsLabel")}
+                  >
+                    {detailsBody}
+                  </FoldRow>
+                </div>
+              </div>
+            )}
+          </div>
+          {wide && (
+            <aside
+              className={css.rail}
+              aria-label={t("web.files.fileView.fileDetailsLabel")}
+            >
+              {detailsBody}
+              {versionsList}
+            </aside>
+          )}
+        </div>
+      </div>
+      {phone &&
+        primary &&
+        (panel ? (
+          <Dock>{primary}</Dock>
+        ) : (
+          <PhoneWorkspaceFooter>
+            <Dock>{primary}</Dock>
+          </PhoneWorkspaceFooter>
+        ))}
+    </article>
+  );
   return (
     <>
-      {staged ? (
-        <StagedSheet
-          title={file.filename || file.title}
-          phone={phone}
-          panel={panel}
-          headingLevel={headingLevel}
-          back={
-            (!hideBack || phone) && (
-              <Button
-                variant="ghost"
-                size={phone ? "touch" : "sm"}
-                leadingIcon={ArrowLeft}
-                aria-label={backLabel}
-                onClick={
-                  phone && closePanel ? closePanel : backHref ? undefined : back
-                }
-                render={
-                  backHref && !(phone && closePanel) ? (
-                    <a
-                      href={backHref}
-                      onClick={(event) => {
-                        followRouteLink(event, backHref, onNavigate);
-                      }}
-                    />
-                  ) : undefined
-                }
-              >
-                {!phone && backLabel}
-              </Button>
-            )
-          }
-          toolbar={
-            <div className={css.barActions}>
-              {!phone && commentsAction}
-              {more}
-            </div>
-          }
-          banner={
-            <>
-              {readOnly}
-              {notices}
-              {newerVersion}
-            </>
-          }
-          meta={
-            <>
-              <Icon icon={FileIcon} />
-              {file.kind}
-            </>
-          }
-          end={copy.size}
-          facts={[
-            {
-              label: t("web.files.stagedSheet.storedBy"),
-              value: (
-                <span className={sheetCss.byline}>
-                  <Author actor={copy.author} />
-                  <span>
-                    {task?.sponsor && !file.attached
-                      ? t.rich("web.files.stagedSheet.storedFor", {
-                          sponsor: personLabel(t, {
-                            name: task.sponsor,
-                            former: task.sponsorFormer,
-                          }),
-                          date: copy.date,
-                          v: (chunks) => <bdi>{chunks}</bdi>,
-                        })
-                      : copy.date}
-                  </span>
-                </span>
-              ),
-            },
-            {
-              label: t("web.files.stagedSheet.secretCheck"),
-              value:
-                scanNotice ||
-                (copy.scanned === false
-                  ? t("web.files.fileView.notScanned")
-                  : copy.scanned === true &&
-                    t("web.files.stagedSheet.checked")),
-            },
-          ]}
-          details={
-            Boolean(sheetDetails) && (
-              <>
-                {detailsBody}
-                {versionRows}
-              </>
-            )
-          }
-          detailsOpen={detailsOpen}
-          onDetailsOpenChange={setDetailsOpen}
-          primary={primary}
-          secondary={reviewing && downloadButton}
-        >
-          <div className={sheetCss.well}>
-            {t("web.files.stagedSheet.noPreview")}
-          </div>
-          {descriptionBlock}
-          {copy.verdict === "returned" && file.earlierNote && (
-            <Notice>{file.earlierNote}</Notice>
-          )}
-        </StagedSheet>
-      ) : (
-        <article
-          ref={rootRef}
-          className={css.root}
-          data-phone={phone || undefined}
-          data-panel={panel || undefined}
-          data-wide={wide || undefined}
-          aria-labelledby={fileId}
-        >
-          <div className={css.inner}>
-            {readOnly}
-            {paneHeader ? (
-              <div className={css.barRow}>
-                <VisuallyHidden id={fileId}>{file.title}</VisuallyHidden>
-                {scanNotice}
-                <div className={css.barActions}>{more}</div>
-              </div>
-            ) : (
-              <>
-                {phoneHeader}
-                {desktopBar}
-              </>
-            )}
-            {notices}
-            {scanNotice && !paneHeader && scanNotice}
-            {newerVersion}
-            {comparison && address.compare && comparing && (
-              <FileComparisonControls
-                versions={versions}
-                pair={address.compare}
-                markdown={renderedComparison}
-                source={source}
-                phone={phone}
-                onPair={(compare) => {
-                  change({ record: file.id, compare });
-                }}
-                onSource={() => {
-                  setSource((shown) => !shown);
-                }}
-              />
-            )}
-            {comparing && comparingImages && (
-              <div className={css.compareTools}>
-                <Button
-                  size={size}
-                  aria-pressed={!sideBySide}
-                  onClick={() => {
-                    setSideBySide(false);
-                    setFlipped((value) => !value);
-                  }}
-                >
-                  {t("web.files.fileView.flip")}
-                </Button>
-                <Button
-                  size={size}
-                  aria-pressed={sideBySide}
-                  onClick={() => {
-                    setSideBySide(!sideBySide);
-                  }}
-                >
-                  {t("web.files.fileView.sideBySide")}
-                </Button>
-                <span className={css.pictureLegend} aria-live="polite">
-                  {sideBySide
-                    ? t("web.files.fileView.bothVersions")
-                    : t("web.files.fileView.showingVersion", {
-                        version: flipped ? first.number : last.number,
-                      })}
-                </span>
-              </div>
-            )}
-            <div className={css.layout}>
-              <div className={css.previewColumn}>
-                {opening &&
-                  !comparing &&
-                  file.text !== undefined &&
-                  (Boolean(file.hiddenRuns) || file.textCut) && (
-                    <Notice>
-                      {file.hiddenRuns
-                        ? `${t("web.files.fileView.hiddenRunsLeftOut", {
-                            count: file.hiddenRuns,
-                          })} `
-                        : ""}
-                      {file.textCut}
-                    </Notice>
-                  )}
-                <section
-                  className={isNoPreview ? undefined : css.tray}
-                  aria-label={t("web.files.fileView.filePreviewLabel")}
-                >
-                  {preview}
-                </section>
-                {descriptionBlock}
-                {copy.verdict === "returned" && file.earlierNote && (
-                  <Notice>{file.earlierNote}</Notice>
-                )}
-                {!wide && (
-                  <div className={css.folds}>
-                    {versionsList}
-                    <div ref={detailsRef}>
-                      <FoldRow
-                        open={detailsOpen}
-                        onOpenChange={setDetailsOpen}
-                        label={t("web.files.fileView.detailsLabel")}
-                      >
-                        {detailsBody}
-                      </FoldRow>
-                    </div>
-                  </div>
-                )}
-              </div>
-              {wide && (
-                <aside
-                  className={css.rail}
-                  aria-label={t("web.files.fileView.fileDetailsLabel")}
-                >
-                  {detailsBody}
-                  {versionsList}
-                </aside>
-              )}
-            </div>
-          </div>
-          {phone &&
-            primary &&
-            (panel ? (
-              <Dock>{primary}</Dock>
-            ) : (
-              <PhoneWorkspaceFooter>
-                <Dock>{primary}</Dock>
-              </PhoneWorkspaceFooter>
-            ))}
-        </article>
-      )}
+      {page}
       <OverlayPresence
         selectionKey={
           commentRecord
