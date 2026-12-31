@@ -79,6 +79,7 @@
   "confirmDialog": {
     "close": "Close",
     "seeChanges": "See what changes",
+    "hideChanges": "Hide changes",
     "whatChanges": "What changes",
     "back": "Back"
   },

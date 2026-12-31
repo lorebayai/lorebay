@@ -804,3 +804,77 @@
 .content[data-width="reading"][data-presentation="dialog"] {
   inline-size: var(--confirm-dialog-reading-width);
 }
+
+.content[data-presentation="sheet"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.content[data-changes][data-presentation="dialog"] {
+  inset-block-start: var(--space-3xl);
+  margin-block-start: 0;
+  max-block-size: calc(
+    min(100dvh, var(--visual-viewport-height, 100dvh)) - var(--space-3xl) -
+      var(--space-gutter-phone)
+  );
+  overflow: hidden;
+}
+
+.content[data-changes-open][data-presentation="dialog"] {
+  inline-size: var(--confirm-dialog-reading-width);
+}
+
+.content[data-changes] > .summary {
+  flex: none;
+  margin-block: var(--space-2xs) var(--space-sm);
+}
+
+.content[data-presentation="sheet"] > :is(.details, .detailsView) {
+  margin-block-end: 0;
+}
+
+.content
+  > :is(
+    .title,
+    .departureHeader,
+    .actions,
+    .notice,
+    .sheetDetailsTrigger,
+    .changesTrigger,
+    .confirmation
+  ) {
+  flex: none;
+}
+
+.content[data-changes] > :is(.details, .detailsView) {
+  scroll-padding-block: var(--space-lg);
+  --fade-before: 0px;
+  --fade-after: 0px;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    var(--color-on-surface) var(--fade-before),
+    var(--color-on-surface) calc(100% - var(--fade-after)),
+    transparent
+  );
+}
+
+.content[data-changes] > [data-fade-before] {
+  --fade-before: var(--space-lg);
+}
+
+.content[data-changes] > [data-fade-after] {
+  --fade-after: var(--space-xl);
+}
+
+.changesTrigger {
+  composes: sheetDetailsTrigger;
+  justify-content: flex-start;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: 0;
+}
+
+.changesTrigger + .confirmation {
+  margin-block-start: var(--space-xs);
+}
