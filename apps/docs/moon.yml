@@ -1,0 +1,52 @@
+language: "typescript"
+layer: "application"
+
+dependsOn: ["@lorebay/ui"]
+
+tasks:
+  brand-assets:
+    toolchains: ["system"]
+    script: "mkdir -p static/brand && cp ../../libs/ts/ui/design/brand/logo/src/lorebay-lockup-light.svg ../../libs/ts/ui/design/brand/logo/src/lorebay-lockup-dark.svg ../../libs/ts/ui/design/brand/logo/src/lorebay-mark.svg static/brand/"
+    inputs:
+      - project: "@lorebay/ui"
+        filter:
+          [
+            "design/brand/logo/src/lorebay-lockup-light.svg",
+            "design/brand/logo/src/lorebay-lockup-dark.svg",
+            "design/brand/logo/src/lorebay-mark.svg",
+          ]
+    outputs:
+      - "static/brand/lorebay-lockup-light.svg"
+      - "static/brand/lorebay-lockup-dark.svg"
+      - "static/brand/lorebay-mark.svg"
+  build:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "docusaurus build"
+    deps: ["@lorebay/ui:tokens", "~:brand-assets"]
+    inputs:
+      - "@group(typescript)"
+      - "static/**/*"
+      - "/docs/**/*"
+      - "/Cargo.toml"
+      - project: "^"
+        filter: ["src/**/*", "messages/**/*", "package.json"]
+      - project: "@lorebay/ui"
+        filter:
+          ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/logo/src/*"]
+    outputs:
+      - "build"
+  dev:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "docusaurus start"
+    deps: ["@lorebay/ui:tokens", "~:brand-assets"]
+    preset: "server"
+    inputs:
+      - "@group(typescript)"
+      - "static/**/*"
+      - "/docs/**/*"
+      - "/Cargo.toml"
+      - project: "^"
+        filter: ["src/**/*", "messages/**/*", "package.json"]
+      - project: "@lorebay/ui"
+        filter:
+          ["design/DESIGN.md", "scripts/tokens.ts", "design/brand/logo/src/*"]

@@ -11,6 +11,7 @@ rules. For tool setup, workflow and pull request steps, see
 | --- | --- |
 | `apps/cli/` | `lorebay-cli`, the `lorebay` command-line client |
 | `apps/app/` | `@lorebay/app`, the Next.js web host of the self-hosted server |
+| `apps/docs/` | `@lorebay/docs`, the Docusaurus static user-manual site |
 | `services/daemon/` | `lorebay-daemon`, the `lorebayd` server executable |
 | `libs/rust/` | Shared Rust library crates and their migrations |
 | `libs/ts/` | Shared TypeScript packages (`@lorebay/ui` and `@lorebay/web`) |
@@ -23,7 +24,7 @@ rules. For tool setup, workflow and pull request steps, see
 
 The workspace manifests are [Cargo.toml](../Cargo.toml) (`libs/rust/*`,
 `services/daemon`, `apps/cli`) and [pnpm-workspace.yaml](../pnpm-workspace.yaml)
-(`libs/ts/*`, `apps/app`, `tests/e2e`, `tests/host-pages`).
+(`libs/ts/*`, `apps/app`, `apps/docs`, `tests/e2e`, `tests/host-pages`).
 
 ## Project kinds
 
@@ -40,6 +41,8 @@ The workspace manifests are [Cargo.toml](../Cargo.toml) (`libs/rust/*`,
   client and message catalogs).
 - **Web host (`apps/app/`):** `@lorebay/app` wires `@lorebay/web` to serve
   pages beside `lorebayd`.
+- **Manual site (`apps/docs/`):** `@lorebay/docs` builds the user manuals in
+  `docs/` into a static site using tokens from `@lorebay/ui`.
 - **Test suites (`tests/<name>/`):** `e2e` (Playwright journeys and story
   sweep), `host-pages` (minimal Next.js contract host), `deploy` (Compose and
   native systemd qualification) and `skill` (real-harness acceptance).

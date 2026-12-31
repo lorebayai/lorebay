@@ -36,7 +36,6 @@ written.
   definitions.
 - [Connect agents](connect-agents.md): one message into your agent's chat,
   consent, the MCP address per namespace, join prompts and manual commands.
-- Web guide: not written yet. <!-- TODO(#358) -->
 - [Extending Lorebay](extending.md): ports, registries, hooks, capabilities,
   release gates and the reference host.
 - [Contributing](contributing.md): repository layout, project kinds, crate
