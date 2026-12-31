@@ -336,8 +336,8 @@ page's question, never a row of numbers.
 
 - Rank facts *first*, *second*, *rarely*. Rows show title and ≤2 facts by default (one a mark, face,
   dot or bar); third/fourth only for comparison. One line, same height, long names end with `…`
-  (Inbox desktop exception: 392px list beside open card adds a second line for who). A goal's bar
-  of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
+  (Inbox desktop exception: 392px list beside open card adds a second line for who; for large text
+  see [Devices and input](#devices-and-input)). A goal's bar of checks stands in the row, at the side. One list holds one kind of thing (no folders in entries,
   no agents in people); what waits stands above.
 - Second facts start off and toggle in the shared **Display** menu (sliders icon) in the title row:
   View, Group, Sort, Show, Reset — applied at once, remembered per person and list. **Edit layout**
@@ -643,7 +643,9 @@ controls.
 - **Scrolling** is the platform's own, with its momentum. Scrolling inside a
   sheet, drawer, menu or other scroll area never moves the page behind it.
 - **Text size and zoom.** Type follows the browser's text size setting, and
-  every screen works at 200% text. Pinch zoom is never turned off.
+  every screen works at 200% text. Where that leaves a name no room, it takes
+  two lines with its status under it, and a number that no longer fits its ring
+  stands beside it. Pinch zoom is never turned off.
 - **Orientation.** Every screen works in portrait and landscape.
 - **The browser's toolbar** takes the theme's `surface` color.
 
@@ -2639,6 +2641,7 @@ components:
   sample-rows-state: {width: 132px}
   sample-rows-chip: {width: 84px}
   sample-rows-title: {height: 10px}
+  phone-title-narrow: {typography: "600 1rem/1.25 var(--font-fraunces)"}
   sample-rows-agent: {width: 18px, rounded: 5px}
   sample-rows-meta: {width: 90px}
   sample-rows-file: {width: 60px, height: 76px}
