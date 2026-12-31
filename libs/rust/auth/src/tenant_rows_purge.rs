@@ -7,7 +7,7 @@ use lorebay_core::{
 use lorebay_storage::{
     ErasureCause, KeyRange, PurgeFunction, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
 };
-use sea_orm::sea_query::SelectStatement;
+use sea_orm::sea_query::{DeleteStatement, SelectStatement};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QuerySelect,
     QueryTrait,
@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::entity::{
     agent, agent_session, agent_sign_in, agent_sign_in_agent as sign_in_link,
-    device_sign_in_request as device_request, hand_off, oauth_code, person_sign_in,
+    device_sign_in_request as device_request, hand_off, oauth_code, person_sign_in, personal_token,
     refresh_token_history as history, setup_link, setup_link_confirm as confirm,
 };
 use crate::repository::account::AccountRepository;
@@ -28,7 +28,7 @@ pub fn tenant_purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     vec![Arc::new(TenantSignInRows), Arc::new(TenantAccounts)]
 }
 
-const SIGN_IN_STEPS: usize = 13;
+const SIGN_IN_STEPS: usize = 14;
 
 struct TenantSignInRows;
 
@@ -129,15 +129,22 @@ async fn remove_sign_in_batch(
     step: usize,
     limit: u64,
 ) -> Result<u64, StorageError> {
-    let id = scope.id;
+    if step == 1 {
+        return delete_scope_agent_deliveries(tx, scope, limit).await;
+    }
+    let delete = sign_in_delete_statement(scope.id, step, limit).ok_or(StorageError::Corrupt)?;
+    let deleted = tx.execute(&delete).await.map_err(anyhow::Error::from)?;
+    Ok(deleted.rows_affected())
+}
+
+fn sign_in_delete_statement(id: Uuid, step: usize, limit: u64) -> Option<DeleteStatement> {
     // The purge cursor persists these step numbers across restarts.
-    let delete = match step {
+    Some(match step {
         0 => delete_batch(
             agent_session::Entity,
             agent_session::Column::TenantId.eq(id),
             limit,
         ),
-        1 => return delete_scope_agent_deliveries(tx, scope, limit).await,
         2 => delete_batch(
             sign_in_link::Entity,
             sign_in_link::Column::TenantId.eq(id),
@@ -183,10 +190,13 @@ async fn remove_sign_in_batch(
             setup_link::Column::TenantId.eq(id),
             limit,
         ),
-        _ => return Err(StorageError::Corrupt),
-    };
-    let deleted = tx.execute(&delete).await.map_err(anyhow::Error::from)?;
-    Ok(deleted.rows_affected())
+        13 => delete_batch(
+            personal_token::Entity,
+            personal_token::Column::TenantId.eq(id),
+            limit,
+        ),
+        _ => return None,
+    })
 }
 
 fn agent_sign_in_ids(tenant: Uuid) -> SelectStatement {

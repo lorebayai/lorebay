@@ -1,5 +1,7 @@
 //! Accounts, sign-in, sessions, tokens and the OAuth server.
 
+use std::sync::Arc;
+
 pub use account_mail::*;
 pub use account_store::*;
 pub use bot_check::*;
@@ -155,3 +157,11 @@ mod space_rows_purge;
 mod state;
 mod tenant_rows_purge;
 mod token_verifier;
+
+/// Registers token stopping beside the consumers that receive its emitted events.
+pub fn personal_token_consumer(
+    log: lorebay_core::EventLog,
+    clock: Arc<dyn lorebay_types::Clock>,
+) -> Arc<dyn lorebay_core::ChangeConsumer> {
+    domain::personal_token_lifecycle::consumer(log, clock)
+}

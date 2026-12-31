@@ -902,7 +902,7 @@ async fn space_owner_visibility(
     Ok(load_findable_ids(
         tx,
         &caller.tenant_id,
-        (viewer, &joined),
+        (viewer, &joined, caller.token_space()),
         open,
         state.sees_open_spaces(tx, caller).await?,
     )

@@ -331,6 +331,7 @@ core-suggestion-by-invalid = Choose a checkpoint or result decision of this task
 core-suggestion-goal-by-invalid = Choose a plan revision ID or D-key decision of this goal.
 core-suggestion-reason-invalid = Write a reason of 1 to { $limit } characters.
 core-suggestion-read-back-invalid = Write a one-line read-back of 1 to { $limit } characters.
+core-suggestion-next-step-read-back = { $suggestion } from { $author } is picked up and not yet read back.
 core-suggestion-next-step = { $suggestion } ({ $id }) from { $author } is picked up and unanswered. Call address_suggestion or decline_suggestion.
 core-suggestion-words-invalid = Write a suggestion of 1 to { $limit } characters.
 core-suggestion-anchor-invalid = Choose a record on this task, at its current revision or an earlier one.

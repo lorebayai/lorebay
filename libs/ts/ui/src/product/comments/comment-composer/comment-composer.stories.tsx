@@ -196,7 +196,7 @@ const firstAuthor = world.comments[0]?.by;
 function openMentionAtEnd(canvasElement: HTMLElement) {
   const field = within(canvasElement).getByRole<HTMLTextAreaElement>(
     "textbox",
-    { name: "Add a comment" },
+    { name: "Write a comment" },
   );
   field.focus({ preventScroll: true });
   field.setSelectionRange(field.value.length, field.value.length);
@@ -354,28 +354,6 @@ export const EditMention: Story = {
     },
   },
 };
-
-function DismissibleComposer() {
-  const [open, setOpen] = useState(true);
-  return open ? (
-    <Specimen
-      members={people}
-      onDone={() => {
-        setOpen(false);
-      }}
-    />
-  ) : (
-    <Button
-      onClick={() => {
-        setOpen(true);
-      }}
-    >
-      Open comments
-    </Button>
-  );
-}
-
-export const WithDone: Story = { render: () => <DismissibleComposer /> };
 
 function ControlledPendingComposer() {
   const [draft, setDraft] = useState<CommentComposerDraft>({

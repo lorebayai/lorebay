@@ -197,9 +197,6 @@ type CountsScope = {
   full: boolean;
 };
 
-// No Goals list page is on the web, so search leads to none.
-const unbuiltRoutes: ReadonlySet<string> = new Set(["goals"]);
-
 function canOpen(
   audience: Audience,
   permissions: ReadonlySet<string>,
@@ -1189,7 +1186,6 @@ export default function FrameRoute({
     const found = pageRoute(route, pages);
     return (
       !!found &&
-      !unbuiltRoutes.has(route) &&
       !(personalOff && route === "namespace") &&
       routeIsVisible(navigation, route) &&
       (typeof found.audience !== "object" ||

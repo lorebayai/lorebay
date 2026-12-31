@@ -2190,6 +2190,11 @@ async fn lock_outside_space(
     check_active_person(write.handle(), caller)
         .await
         .map_err(|err| unknown_request(err.into()))?;
+    if let Some(error) =
+        super::space_access::token_outside_space(write.transaction(), caller, None).await?
+    {
+        return Err(error.into());
+    }
     if let Some(kind) = kind
         && operation == WriteOperation::ApproveRequest
         && !caller.is_agent()
@@ -3220,7 +3225,7 @@ async fn resolve_immediate(
     }
     host_effect(write, row, &decider, (operation, &input)).await?;
     if let Prepared::Change(control, approver) = change {
-        control_operations::make_change(write, (control.as_ref(), approver), row).await?;
+        control_operations::make_change(write, (control.as_ref(), *approver), row).await?;
         reload_control_row(write, row).await?;
     }
     request_event(write, caller, row, operation, Some("pending")).await?;
@@ -3573,6 +3578,9 @@ async fn close_single_sibling_join(
 }
 
 pub(super) fn decided_channel_and_device(caller: &Caller) -> (&'static str, Option<String>) {
+    if let Some(token) = &caller.token {
+        return ("cli_token", Some(token.name.clone()));
+    }
     // A person's agent decides only by relaying.
     if caller.is_agent() {
         return ("relay", None);

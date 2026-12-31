@@ -57,6 +57,34 @@ async fn approve(
         .await
 }
 
+async fn approve_stepped_change(
+    state: &LibraryState,
+    browser: &Caller,
+    proposed: &Goal,
+) -> ConfirmGoalOutcome {
+    let id = proposed.waiting[0].expect_full().request.id;
+    let input = CreateStepUpInput::builder()
+        .request_id(id)
+        .goal_id(None)
+        .target(StepUpTarget::GoalChange {
+            version: 1,
+            edit_hash: None,
+        })
+        .build();
+    state
+        .run_write(async |w| create_step_up(w, browser, input).await)
+        .await
+        .unwrap();
+    let approval = GoalApproval {
+        edit: Default::default(),
+        from_step_up_page: true,
+        request: Some(request(proposed)),
+        version: 1,
+        quote: None,
+    };
+    approve_edit(state, browser, approval).await.unwrap()
+}
+
 fn request(goal: &Goal) -> String {
     goal.waiting
         .iter()
@@ -310,10 +338,12 @@ async fn change_preview_clears_update_health_when_checks_reset() {
         databases(async |f| {
             f.space().await;
             let clock = super::health::clock();
-            let state = f.state_with(Gates {
+            let mut gates = Gates {
                 clock: Some(clock.clone()),
                 ..Gates::default()
-            });
+            };
+            gates.decision_pages.step_up = true;
+            let state = f.state_with(gates);
             let mut terms = input();
             terms.cadence = Some("daily".into());
             state
@@ -340,18 +370,22 @@ async fn change_preview_clears_update_health_when_checks_reset() {
             };
             let proposed = propose(&state, &f.agent, change(1, fields)).await;
             let key = request(&proposed);
-            let detail = serde_json::to_value(
-                read_person_request(&state, &f.person, SPACE, &key)
-                    .await
-                    .unwrap(),
-            )
-            .unwrap();
+            let detail = read_person_request(&state, &f.person, SPACE, &key)
+                .await
+                .unwrap();
+            let detail = serde_json::to_value(detail).unwrap();
             let preview = &detail["words"]["proposals"][0]["preview"];
             assert!(preview["health"].is_null(), "{preview}");
             assert!(preview["stated"].is_null(), "{preview}");
-            let ConfirmGoalOutcome::Done(saved) =
+            let outcome = if added {
                 approve(&state, &f.person, &key, 1, None).await.unwrap()
-            else {
+            } else {
+                let mut browser = f.person.clone();
+                browser.channel = Some(ActorChannel::Web);
+                browser.person_sign_in_id = Some(Uuid::now_v7().to_string());
+                approve_stepped_change(&state, &browser, &proposed).await
+            };
+            let ConfirmGoalOutcome::Done(saved) = outcome else {
                 panic!("unexpected wait")
             };
             assert_eq!(*preview, serde_json::to_value(saved.health).unwrap());
@@ -436,10 +470,75 @@ async fn agent_may_add_a_gate_but_not_edit_one() {
         let edits = serde_json::from_value(json!({"request":request(&proposed),"version":1,"title":"Launch plan","gates":{"edit":{"gate":"1","wording":"Before public release","person":outsider.person_id()}}})).unwrap();
         let review = edit_review(&f.state, &f.person, edits).await.unwrap();
         assert!(review.edit_hash.is_some());
-        for value in ["Before publishing", "Before public release", f.person.person_id(), outsider.person_id()] {
+        for value in ["Before publishing", "Before public release", "alice", "other"] {
             assert!(review.difference.iter().any(|line| line.contains(value)), "missing {value}: {:?}", review.difference);
         }
+        assert!(review.difference.iter().filter(|line| line.contains("decider")).all(|line| !line.contains(f.person.person_id()) && !line.contains(outsider.person_id())));
     }).await;
+}
+
+#[tokio::test]
+async fn approve_goal_waits_for_step_up_when_change_moves_check_decider() {
+    databases(async |f| {
+        f.space().await;
+        let state = f.state_with(Gates {
+            decision_pages: DecisionPages {
+                step_up: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        });
+        state
+            .run_write(async |w| set_goal(w, &f.person, SPACE, input()).await)
+            .await
+            .unwrap();
+        let dana = member(f, "dana", SpaceRole::Contributor).await;
+        let proposed = propose(
+            &state,
+            &f.agent,
+            change(
+                1,
+                json!({"checks":[{"check":"C-1","kind":"judgment","decider":dana.person_id()}]}),
+            ),
+        )
+        .await;
+        let key = request(&proposed);
+        let detail = read_person_request(&state, &f.person, SPACE, &key)
+            .await
+            .unwrap();
+        let words = serde_json::to_value(detail.details.words).unwrap();
+        assert!(
+            words
+                .to_string()
+                .contains("C-1 decider:  → dana · reworded · review it as making it easier"),
+            "{words}"
+        );
+        for (operation, step_up) in [("approve_goal", true), ("decline_goal", false)] {
+            let offer = detail
+                .details
+                .decisions
+                .iter()
+                .find(|d| d.operation == operation)
+                .unwrap();
+            assert_eq!(offer.requires_step_up, step_up);
+        }
+        assert!(matches!(
+            approve(&state, &f.person, &key, 1, None).await.unwrap(),
+            ConfirmGoalOutcome::Waiting(_)
+        ));
+        let refusal = GoalDecline {
+            from_step_up_page: false,
+            request: Some(key),
+            version: Some(1),
+            reason: "Keep the current check".into(),
+            quote: None,
+        };
+        state
+            .run_write(async |w| decline_goal(w, &f.person, at("G-1"), refusal).await)
+            .await
+            .unwrap();
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -458,9 +557,7 @@ async fn reworded_check_needs_a_step_up() {
         let id = proposed.waiting[0].expect_full().request.id;
         let stale = state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:2 , edit_hash: None}).build()).await).await.unwrap_err();
         assert_eq!(stale.problem().unwrap().code.code, "goal.version_changed");
-        state.run_write(async |w| create_step_up(w, &browser, CreateStepUpInput::builder().request_id(id).goal_id(None).target(StepUpTarget::GoalChange { version:1 , edit_hash: None}).build()).await).await.unwrap();
-        let approval = GoalApproval { edit: Default::default(), from_step_up_page:true, request:Some(key), version:1, quote:None };
-        let saved = state.run_write(async |w| approve_goal(w, &browser, at("G-1"), approval).await).await.unwrap();
+        let saved = approve_stepped_change(&state, &browser, &proposed).await;
         assert!(matches!(saved, ConfirmGoalOutcome::Done(_)));
         assert_eq!(read(&state, &f.person).await.terms.version, 2);
     }).await;
@@ -1165,11 +1262,12 @@ async fn reworded_passing_check_shows_reset_and_effects_in_request_detail() {
 async fn generated_target_words_stay_inferred_after_approval() {
     databases(async |f| {
         f.space().await;
-        let original = set(f, &f.person, SPACE, input()).await.unwrap();
+        let state = f.state_with(Gates { decision_pages: DecisionPages { step_up: true, ..Default::default() }, ..Default::default() });
+        let original = state.run_write(async |w| set_goal(w, &f.person, SPACE, input()).await).await.unwrap();
         let mut target = json!({"name":"Load time","unit":"ms","direction":"at_most","baseline":180,"target":120});
-        let proposed = propose(&f.state, &f.agent, change(1, json!({"checks":[{"kind":"target","target":target},{"kind":"target","target":target,"wording":{"parts":[{"quoted":"Load is fast"}]}}]}))).await;
+        let proposed = propose(&state, &f.agent, change(1, json!({"checks":[{"kind":"target","target":target},{"kind":"target","target":target,"wording":{"parts":[{"quoted":"Load is fast"}]}}]}))).await;
         let key = request(&proposed);
-        let detail = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &key).await.unwrap()).unwrap();
+        let detail = serde_json::to_value(read_person_request(&state, &f.person, SPACE, &key).await.unwrap()).unwrap();
         let draft = &detail["words"]["proposals"][0]["goal"];
         let checks = &draft["terms"]["checks"];
         let inferred = checks[1]["wording"].clone();
@@ -1180,17 +1278,18 @@ async fn generated_target_words_stay_inferred_after_approval() {
         let quoted = checks[2]["wording"].clone();
         assert!(!quoted["parts"][0]["by"].is_null());
         assert_eq!(draft["checks_passed"], "Checks 0 of 3");
-        approve(&f.state, &f.person, &key, 1, None).await.unwrap();
-        assert_eq!(serde_json::to_value(read(&f.state, &f.person).await).unwrap()["terms"]["checks"][1]["wording"], inferred);
+        approve(&state, &f.person, &key, 1, None).await.unwrap();
+        assert_eq!(serde_json::to_value(read(&state, &f.person).await).unwrap()["terms"]["checks"][1]["wording"], inferred);
         target["target"] = json!(100);
-        let proposed = propose(&f.state, &f.agent, change(2, json!({"checks":[{"check":"C-3","target":target}]}))).await;
+        let proposed = propose(&state, &f.agent, change(2, json!({"checks":[{"check":"C-3","target":target}]}))).await;
         let key = request(&proposed);
-        let detail = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &key).await.unwrap()).unwrap();
+        let detail = serde_json::to_value(read_person_request(&state, &f.person, SPACE, &key).await.unwrap()).unwrap();
         assert_eq!(detail["words"]["proposals"][0]["goal"]["terms"]["checks"][2]["wording"], quoted);
-        approve(&f.state, &f.person, &key, 1, None).await.unwrap();
-        assert_eq!(serde_json::to_value(read(&f.state, &f.person).await).unwrap()["terms"]["checks"][2]["wording"], quoted);
-        let proposed = propose(&f.state, &f.agent, change(3, json!({"checks":[{"check":"C-2","target":target}]}))).await;
-        let detail = serde_json::to_value(read_person_request(&f.state, &f.person, SPACE, &request(&proposed)).await.unwrap()).unwrap();
+        let browser = Caller { channel: Some(ActorChannel::Web), person_sign_in_id: Some(Uuid::now_v7().to_string()), ..f.person.clone() };
+        assert!(matches!(approve_stepped_change(&state, &browser, &proposed).await, ConfirmGoalOutcome::Done(_)));
+        assert_eq!(serde_json::to_value(read(&state, &f.person).await).unwrap()["terms"]["checks"][2]["wording"], quoted);
+        let proposed = propose(&state, &f.agent, change(3, json!({"checks":[{"check":"C-2","target":target}]}))).await;
+        let detail = serde_json::to_value(read_person_request(&state, &f.person, SPACE, &request(&proposed)).await.unwrap()).unwrap();
         let wording = &detail["words"]["proposals"][0]["goal"]["terms"]["checks"][1]["wording"];
         assert!(wording["parts"][0]["inferred"].is_string());
         assert_ne!(*wording, inferred);
@@ -1257,34 +1356,26 @@ async fn reversing_change_cannot_remove_last_check() {
 
 #[tokio::test]
 async fn reversing_change_restores_budget_and_check_requirements_together() {
-    for change_kind in [true, false] {
-        databases(async |f| {
+    databases(async |f| {
         let r = super::confirming::relay_setup(f, vec![super::findings::pass_fail("The release is usable")], (false,false)).await;
         let mut terms = input();
         terms.budget = Some(lorebay_core::NewGoalBudget { amount:400.0, unit:"USD".into(), words:None });
-        terms.checks[0].kind = Some(lorebay_core::GoalCheckKind::Judgment);
-        terms.checks[0].decider = Some(r.sam.person_id().into());
         r.state.run_write(async |w| set_goal(w, &r.sam, SPACE, terms).await).await.unwrap();
         let goal = super::pursuit::at("G-2");
-        let proposed = r.state.run_write(async |w| propose_goal_change(w, &r.quill, goal, change(1, json!({"checks":[{"check":"C-1","decider":f.person.person_id()}],"budget":{"amount":200,"unit":"USD"}}))).await).await.unwrap();
+        let proposed = r.state.run_write(async |w| propose_goal_change(w, &r.quill, goal, change(1, json!({"checks":[{"check":"C-1","evidence_needed":{"parts":[{"quoted":"Link the release notes"}]}}],"budget":{"amount":200,"unit":"USD"}}))).await).await.unwrap();
         let key = request(&proposed);
         let approval = GoalApproval { edit: Default::default(), from_step_up_page:false, request:Some(key.clone()), version:1, quote:Some("Approved".into()) };
         r.state.run_write(async |w| approve_goal(w, &r.juno, goal, approval).await).await.unwrap();
-        r.state.run_write(async |w| add_finding(w, &f.person, goal, "C-1", NewFinding { wording_version:Some(2), ..super::findings::pass() }).await).await.unwrap();
-        let checks = if change_kind { vec![GoalCheckChange { check:Some("C-1".into()), kind:Some(lorebay_core::GoalCheckKind::PassFail), ..Default::default() }] } else { Vec::new() };
-        r.state.run_write(async |w| change_goal(w, &r.sam, SPACE, "G-2", GoalChanges { version:2, checks, cadence:Some("monthly".into()), budget:Some(None), ..Default::default() }).await).await.unwrap();
+        r.state.run_write(async |w| change_goal(w, &r.sam, SPACE, "G-2", GoalChanges { version:2, cadence:Some("monthly".into()), budget:Some(None), ..Default::default() }).await).await.unwrap();
         let decision = super::proposing::relayed_decision(&r, &key).await;
         super::confirming::confirm_not_me(&r, &key, decision).await;
         let current = get_goal(&r.state, &r.sam, SPACE, "G-2", None).await.unwrap().goal;
         let approval = GoalApproval { edit: Default::default(), from_step_up_page:false, request:Some(request(&current)), version:1, quote:None };
         let ConfirmGoalOutcome::Done(saved) = r.state.run_write(async |w| approve_goal(w, &r.sam, goal, approval).await).await.unwrap() else { panic!("unexpected wait") };
-        assert_eq!(saved.terms.checks[0].kind, lorebay_core::GoalCheckKind::Judgment);
-        assert_eq!(saved.terms.checks[0].decider.as_ref().unwrap().id.to_string(), r.sam.person_id());
         assert_eq!(saved.terms.budget.as_ref().unwrap().amount, 400.0);
         assert_eq!(saved.terms.budget.as_ref().unwrap().unit, "USD");
-        assert_eq!(saved.terms.checks[0].state, "not_checked");
+        assert_eq!(serde_json::to_value(&saved.terms.checks[0].evidence_needed).unwrap(), serde_json::to_value(&proposed.terms.checks[0].evidence_needed).unwrap());
     }).await;
-    }
 }
 
 #[tokio::test]
@@ -1401,7 +1492,7 @@ async fn edited_rewording_waits_for_exact_review_and_keeps_proposal() {
             review
                 .difference
                 .iter()
-                .any(|line| line.contains("gate decider") && line.contains(dana.person_id())),
+                .any(|line| line.contains("gate decider") && line.contains("dana") && !line.contains(dana.person_id())),
             "{:?}",
             review.difference
         );

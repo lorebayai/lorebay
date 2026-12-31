@@ -415,6 +415,15 @@ impl Http {
                 self.request_agent(&agent, &sign_in.bases, request, retry)
                     .await
             }
+            Credential::Token(token) => {
+                let auth = CallAuth {
+                    bases: &sign_in.bases,
+                    access_token: token.secret.expose(),
+                    refresh_token: "",
+                    agent: None,
+                };
+                self.call(&auth, request, retry).await
+            }
             Credential::Person(mut person) => {
                 self.request_person(store, &mut person, request, retry)
                     .await

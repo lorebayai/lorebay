@@ -44,6 +44,9 @@ impl WriteKey {
     ) -> Result<Self> {
         let _lock = store.lock().await?;
         let mut write = Self::pending_key(store, sign_in, input_digest)?;
+        if store.token.is_some() {
+            return Ok(write);
+        }
         let users = OpenOptions::new()
             .read(true)
             .write(true)

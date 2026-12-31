@@ -46,6 +46,12 @@ pub enum Relation {
     RefreshTokenHistory,
 }
 
+impl Related<super::account::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Account.def()
+    }
+}
+
 impl Related<super::account_person::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AccountPerson.def()
@@ -55,15 +61,6 @@ impl Related<super::account_person::Entity> for Entity {
 impl Related<super::refresh_token_history::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::RefreshTokenHistory.def()
-    }
-}
-
-impl Related<super::account::Entity> for Entity {
-    fn to() -> RelationDef {
-        super::account_person::Relation::Account.def()
-    }
-    fn via() -> Option<RelationDef> {
-        Some(super::account_person::Relation::PersonSignIn.def().rev())
     }
 }
 

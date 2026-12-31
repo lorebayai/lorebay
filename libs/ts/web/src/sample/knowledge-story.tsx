@@ -783,7 +783,7 @@ function KnowledgeScenario({
                     label: "Review",
                     href: "#change",
                     open: () => {
-                      openReview();
+                      openReview(entry);
                     },
                   }
                 : undefined

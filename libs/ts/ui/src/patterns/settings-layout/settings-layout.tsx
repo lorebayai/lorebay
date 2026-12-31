@@ -132,9 +132,7 @@ function ShellSettingsLayout({
                 className={styles.shellHeading}
                 data-phone-header={compact ? "" : undefined}
               >
-                {compact && back != null && (
-                  <div className={styles.shellBack}>{back}</div>
-                )}
+                {back != null && <div className={styles.shellBack}>{back}</div>}
                 <InlineOverflow as="h1" className={styles.shellTitle}>
                   {title}
                   {count !== undefined && (

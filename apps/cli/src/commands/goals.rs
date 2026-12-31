@@ -167,11 +167,19 @@ pub(super) fn gate_lines(body: &Value) -> Vec<String> {
         .flatten()
         .enumerate()
         .flat_map(|(index, gate)| {
+            let decider = gate["in_place"]["words"].as_str().map_or_else(
+                || {
+                    format!(
+                        "asks {}",
+                        person_name(&gate["person"]["name"], gate["person"]["former"] == true)
+                    )
+                },
+                str::to_owned,
+            );
             let mut lines = vec![format!(
-                "{}. {} · asks {}",
+                "{}. {} · {decider}",
                 index + 1,
                 attributed_text(&gate["wording"]),
-                person_name(&gate["person"]["name"], gate["person"]["former"] == true)
             )];
             lines.extend(
                 gate["approvals"]
@@ -345,7 +353,7 @@ async fn decline_named(
         .await?;
     let person = match &space.session.sign_in.credential {
         Credential::Person(person) if person.person_id.is_some() => person.person_id.clone(),
-        Credential::Person(_) => {
+        Credential::Person(_) | Credential::Token(_) => {
             super::status::run(&space.session.store).await?.body["sign_in"]["person"]["id"]
                 .as_str()
                 .map(str::to_owned)
@@ -1475,7 +1483,10 @@ async fn check(store: &Store, options: GoalCheck, mode: OutputMode) -> Result<Ou
             .authorized(&space.session, Method::POST, &path, Some(&request))
             .await?
     };
-    let lines = vec![display_value(&body["say"])];
+    let mut lines = vec![display_value(&body["say"])];
+    if let Some(next) = body["next"].as_str() {
+        lines.push(format!("Next: {next}"));
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -1603,6 +1614,9 @@ async fn round(store: &Store, options: GoalRound) -> Result<Outcome> {
     for item in body["findings"].as_array().into_iter().flatten() {
         lines.push(display_value(&item["say"]));
     }
+    if let Some(next) = body["next"].as_str() {
+        lines.push(format!("Next: {next}"));
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -1633,6 +1647,9 @@ async fn plan(store: &Store, options: GoalPlan) -> Result<Outcome> {
     }
     if let Some(progress) = body["plan"]["progress_words"].as_str() {
         lines.push(progress.to_owned());
+    }
+    if let Some(next) = body["next"].as_str() {
+        lines.push(format!("Next: {next}"));
     }
     Ok(Outcome::new(
         body,
@@ -2502,12 +2519,15 @@ async fn spend(store: &Store, options: GoalSpendOptions) -> Result<Outcome> {
         request["as_of"] = json!(as_of);
     }
     let body = super::spend::send(&space.session, (Method::POST, &path), request, None).await?;
-    let lines = vec![format!(
+    let mut lines = vec![format!(
         "Spend {} {} · {}",
         display_value(&body["amount"]),
         display_value(&body["unit"]),
         display_value(&body["basis"])
     )];
+    if let Some(next) = body["next"].as_str() {
+        lines.push(format!("Next: {next}"));
+    }
     Ok(Outcome::new(
         body,
         GoalLines::builder().lines(lines).build(),
@@ -2699,6 +2719,9 @@ async fn update(store: &Store, options: GoalUpdateOptions) -> Result<Outcome> {
     }
     if let Some(due) = body["next_update_due"].as_str() {
         lines.push(format!("Next update due {}", display_time(&json!(due))));
+    }
+    if let Some(next) = body["next"].as_str() {
+        lines.push(format!("Next: {next}"));
     }
     Ok(Outcome::new(
         body,

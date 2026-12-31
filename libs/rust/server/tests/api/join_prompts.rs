@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+
 use lorebay_core::{ServerWordPlace, ServerWords};
 use serde_json::{Value, json};
 
@@ -8,6 +10,95 @@ use crate::helpers::{
 use crate::listeners::{configure, request_headers, serve};
 
 const ACCOUNT_PROMPT: &str = "/v1/namespaces/team/join-prompt";
+
+#[tokio::test]
+async fn space_token_excludes_org_admission_facts_from_agent_list_and_detail() {
+    use lorebay_core::{ServerWordPlace, ServerWords};
+
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.sign_in.fresh_for = Some("15m".into());
+    fixture.config.users_file = Some(write_users_file(
+        fixture.directory.path(),
+        "users.json",
+        &["alice"],
+    ));
+    let words = ServerWords::default().entry(ServerWordPlace::AccountJoinPrompt, |_| None);
+    let (serving, (public, internal, _)) =
+        serve(users_file_builder(fixture.config.clone()).server_words(words)).await;
+    let public = public.unwrap();
+    let alice = browser_session(internal, "alice").await;
+    let joined = seed_org_agent_in_sales((public, internal), &alice).await;
+    let token = json_call(
+        internal,
+        ("POST", "/v1/namespaces/team/tokens"),
+        &alice,
+        json!({"name":"ops-bot","space":"ops"}),
+        201,
+    )
+    .await;
+    assert_scoped_org_agent(
+        internal,
+        (&alice, token["secret"].as_str().unwrap()),
+        joined["agent"]["id"].as_str().unwrap(),
+    )
+    .await;
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn seed_org_agent_in_sales(
+    (public, internal): (SocketAddr, SocketAddr),
+    alice: &str,
+) -> Value {
+    let spaces = "/v1/namespaces/team/spaces";
+    for name in ["Ops", "Sales"] {
+        json_call(internal, ("POST", spaces), alice, json!({"name":name}), 201).await;
+    }
+    let prompt = json_call(internal, ("GET", ACCOUNT_PROMPT), alice, Value::Null, 200).await;
+    let agent = oauth_agent_connection((public, internal), alice, &prompt, "Codex").await;
+    let joined = json_call(
+        public,
+        ("POST", "/api/v1/namespaces/team/join"),
+        &agent,
+        json!({"name":"Harbor"}),
+        201,
+    )
+    .await;
+    let prompt = json_call(
+        internal,
+        ("GET", &format!("{spaces}/sales/join-prompt?tool=codex")),
+        alice,
+        Value::Null,
+        200,
+    )
+    .await;
+    join_space_agent(
+        public,
+        &agent,
+        prompt["space"]["id"].as_str().unwrap(),
+        ("Harbor", prompt["join_code"].as_str().unwrap(), 200),
+    )
+    .await;
+    joined
+}
+
+async fn assert_scoped_org_agent(internal: SocketAddr, (alice, token): (&str, &str), id: &str) {
+    let agents = "/v1/namespaces/team/agents";
+    let detail = format!("{agents}/{id}");
+    let unscoped = json_call(internal, ("GET", &detail), alice, Value::Null, 200).await;
+    assert_eq!(unscoped["awaiting_first_space"], false);
+    assert_eq!(unscoped["spaces"][0]["slug"], "sales");
+    let list = json_call(internal, ("GET", agents), token, Value::Null, 200).await;
+    let record = json_call(internal, ("GET", &detail), token, Value::Null, 200).await;
+    for record in [&list["items"][0], &record] {
+        assert_eq!(record["name"], "Harbor");
+        assert_eq!(record["awaiting_first_space"], false, "{record}");
+        assert_eq!(record["spaces"], json!([]));
+        assert_ne!(record["connection"], "waiting_for_ok");
+    }
+}
 
 #[tokio::test]
 async fn get_account_join_prompt_uses_host_goal_in_connection_message() {

@@ -5,11 +5,22 @@ import {
   goalConfirmationPreview,
   type GoalConfirmation,
 } from "../../api/goal-confirmation";
-import { getGoalPage, type GoalRead } from "../../api/goals";
+import {
+  getGoalPage,
+  setGoal,
+  setGoalInput,
+  type GoalRead,
+  type SetGoalAnswer,
+} from "../../api/goals";
 import { targetWrites } from "../../api/inbox-decisions";
 import { isReleased } from "../../capabilities";
 import { requestAddress } from "../../server/address";
-import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
+import {
+  call,
+  newIdempotencyKey,
+  WebApiError,
+  type WebApiFieldError,
+} from "../../server/caller";
 import { readReleasedSurfaces } from "../../server/discovery";
 import { requireViewer } from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
@@ -242,4 +253,36 @@ export async function notYetGoalAction(
       );
     return { done: true as const };
   });
+}
+
+const setGoalActionSchema = setGoalInput.extend({
+  namespace: z.uuid(),
+  space: z.uuid(),
+  idempotencyKey: z.uuidv7(),
+  title: z.string().trim().min(1),
+  outcome: z.string().trim().min(1),
+  due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u),
+});
+
+export type SetGoalActionInput = z.input<typeof setGoalActionSchema>;
+
+export async function setGoalAction(
+  input: SetGoalActionInput,
+): Promise<ActionResult<SetGoalAnswer> & { fieldErrors?: WebApiFieldError[] }> {
+  const parsed = setGoalActionSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, code: "rejected" };
+  const { idempotencyKey, ...body } = parsed.data;
+  return answerAction(
+    async () => {
+      await requireViewer(await requestAddress());
+      if (!isReleased("space_pages", await readReleasedSurfaces()))
+        throw problem(
+          403,
+          "access.denied",
+          "web.goalPages.list.createUnavailable",
+        );
+      return call(setGoal, body, { idempotencyKey });
+    },
+    { messageKey: "web.goalPages.list.createUnavailable" },
+  );
 }

@@ -72,17 +72,6 @@ export const LoadingPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const Muted: Story = {
-  name: "Muted",
-  args: { state: "muted", activity: true },
-};
-
-export const MutedPhone: Story = {
-  name: "Muted on a phone",
-  args: { state: "muted", phone: true, activity: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
 export const NoAccess: Story = {
   name: "No access",
   args: { state: "no-access", activity: true },
@@ -122,17 +111,6 @@ export const Phone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const PhoneFilters: Story = {
-  name: "Filters and mutes",
-  args: { state: "phone-filters", activity: true },
-};
-
-export const PhoneFiltersPhone: Story = {
-  name: "Phone filters and mutes",
-  args: { state: "phone-filters", phone: true, activity: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
 export const ReadOnly: Story = {
   name: "Read-only hold",
   args: { state: "read-only", activity: true },
@@ -141,17 +119,6 @@ export const ReadOnly: Story = {
 export const ReadOnlyPhone: Story = {
   name: "Read-only hold on a phone",
   args: { state: "read-only", phone: true, activity: true },
-  globals: { viewport: { value: "phone", isRotated: false } },
-};
-
-export const Record: Story = {
-  name: "Opened change",
-  args: { state: "record", activity: true },
-};
-
-export const RecordPhone: Story = {
-  name: "Opened change on a phone",
-  args: { state: "record", phone: true, activity: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 

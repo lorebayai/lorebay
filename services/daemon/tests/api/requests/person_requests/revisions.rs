@@ -481,6 +481,7 @@ async fn assert_waiting_rule_approval(
     let web_waiting = web_response.json::<Value>().await.unwrap();
     assert_eq!(web_waiting["outcome"], "waiting");
     assert!(web_waiting.get("destination").is_none());
+    assert!(web_waiting.get("interval").is_none());
 
     let refused = assert_problem(
         request(
@@ -647,6 +648,7 @@ fn assert_mcp_revision_record(
     from_task_id: &Value,
 ) {
     let mut expected = without_marks(web_record.clone());
+    expected.as_object_mut().unwrap().remove("interval");
     expected["space"] = json!({
         "id": server.space_id(), "slug": "team", "name": "Team",
         "state": "active", "archived_by": null, "archived_at": null, "hold": null,

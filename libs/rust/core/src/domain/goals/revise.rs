@@ -134,7 +134,15 @@ pub(super) async fn refresh(
         json!({"lines":super::proposal::lines(&preview)})
     } else {
         let base = change::draft(write.transaction(), goal).await?;
-        json!({"lines":saved.drop_reason.as_deref().map_or_else(|| draft.map_or_else(Vec::new, |d| super::difference::lines(&base, d)), |r| super::change_proposal::drop_lines(goal, r)),
+        let lines = if let Some(reason) = saved.drop_reason.as_deref() {
+            super::change_proposal::drop_lines(goal, reason)
+        } else if let Some(draft) = draft {
+            super::difference::named_lines(write.transaction(), &caller.tenant_id, &base, draft)
+                .await?
+        } else {
+            Vec::new()
+        };
+        json!({"lines":lines,
             "requires_step_up":saved.drop_reason.is_none() && draft.is_some_and(|d| super::difference::reworded(&base, d)),
             "base_version":saved.base_terms_version,"rationale":saved.rationale,"drop_reason":saved.drop_reason})
     });
