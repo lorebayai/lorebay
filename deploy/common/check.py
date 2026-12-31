@@ -37,6 +37,7 @@ assert rows == [
     ('"~^/previews/"', "unmatched"),
 ], rows
 assert re.search(r"log_format lorebay_redacted [^;]*\$lorebay_logged_uri\b", rendered), "log_format"
+assert re.search(r"log_format lorebay_redacted [^;]*\$request_id\b", rendered), "log_format"
 for name in ("docker/lorebayd.json", "native/install.py"):
     assert "wrong_codes_per_minute" not in (HERE.parent / name).read_text(), name
 dockerfile = (HERE.parent / "docker/Dockerfile").read_text()
@@ -125,5 +126,8 @@ with tempfile.TemporaryDirectory(prefix="lorebay-nginx-") as temporary:
         header = r"\bproxy_set_header\s+X-Forwarded-For\s+\$remote_addr\s*;"
         if len(re.findall(header, locations.get(location, ""))) != 1:
             raise SystemExit(f"nginx must forward the client address in location {location}")
+        request_id = r"\bproxy_set_header\s+X-Request-Id\s+\$request_id\s*;"
+        if len(re.findall(request_id, locations.get(location, ""))) != 1:
+            raise SystemExit(f"nginx must set X-Request-Id in location {location}")
 run("sh", "-n", HERE.parent / "docker/start-nginx.sh")
 print("Deployment Python syntax, device map, default wrong-code limit, trusted Compose subnet and nginx forwarded-header checks passed")

@@ -59,8 +59,9 @@ export class WebApiError extends Error {
     challenge?: string,
     members?: Record<string, unknown>,
     retryAt?: string,
+    options?: ErrorOptions,
   ) {
-    super("Web API request failed");
+    super("Web API request failed", options);
     this.name = "WebApiError";
     this.status = status;
     this.code = code;
@@ -132,6 +133,28 @@ const idempotencyKey = z.uuidv7();
 
 function invalidInput(): never {
   throw new WebApiError(422, "validation.failed", "problem");
+}
+
+function webApiFailure(
+  status: number,
+  code: string,
+  kind: ErrorKind,
+  cause?: unknown,
+): WebApiError {
+  return new WebApiError(
+    status,
+    code,
+    kind,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 function addressAndBody(
@@ -255,6 +278,8 @@ async function send(
   if (agent) requestHeaders.set("Lorebay-Client-Agent", clientAgent(agent));
   const address = clientAddress(incoming);
   if (address) requestHeaders.set("Lorebay-Client-Address", address);
+  const requestId = incoming.get("x-request-id");
+  if (requestId) requestHeaders.set("X-Request-Id", requestId);
   if (options.timeZone)
     requestHeaders.set("Lorebay-Time-Zone", options.timeZone);
   if (options.range) requestHeaders.set("Range", options.range);
@@ -279,8 +304,8 @@ async function send(
     };
     if (streamBody) (init as RequestInit & { duplex: "half" }).duplex = "half";
     response = await fetch(url, init);
-  } catch {
-    throw new WebApiError(0, "server.unreachable", "unreachable");
+  } catch (cause) {
+    throw webApiFailure(0, "server.unreachable", "unreachable", cause);
   }
 
   const mediaType = response.headers
@@ -338,21 +363,32 @@ async function readJson(
   let body: string;
   try {
     body = await response.text();
-  } catch {
-    throw new WebApiError(response.status, "server.unreachable", "unreachable");
+  } catch (cause) {
+    throw webApiFailure(
+      response.status,
+      "server.unreachable",
+      "unreachable",
+      cause,
+    );
   }
   if (signal.aborted) {
-    throw new WebApiError(response.status, "server.unreachable", "unreachable");
+    throw webApiFailure(
+      response.status,
+      "server.unreachable",
+      "unreachable",
+      signal.reason,
+    );
   }
   if (body === "") return undefined;
 
   try {
     return JSON.parse(body);
-  } catch {
-    throw new WebApiError(
+  } catch (cause) {
+    throw webApiFailure(
       response.status,
       "server.invalid_answer",
       "invalid_answer",
+      cause,
     );
   }
 }

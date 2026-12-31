@@ -64,7 +64,24 @@ Process lifecycle and panic logs:
 HTTP requests, except `/healthz` and `/readyz`, emit a `request finished`
 summary with `http_request_id`, `method`, `http.route`, `status`, `duration_ms`,
 `listener`, `error_code` for problem responses, and `trace_id`/`span_id` when
-the request span has a sampled OpenTelemetry context.
+the request span has a sampled OpenTelemetry context. `request finished` logs
+at `WARN` on `503` or when `duration_ms` exceeds half the request's deadline,
+`ERROR` on other `5xx` statuses except `501`, and `INFO` otherwise; problem
+refusals log at `DEBUG` (`request refused`), and `WebProxy` upstream failures
+log at `ERROR` with `http_request_id`.
+
+Request correlation uses `X-Request-Id`:
+
+- nginx overwrites `X-Request-Id` with `$request_id` on every `proxy_pass`
+  location and records `$request_id` in `lorebay_redacted`.
+- `lorebayd` keeps an inbound `X-Request-Id` only when it parses as a UUID on
+  the Internal listener or from a Public peer in `http.trusted_proxies` (never
+  on Render); otherwise it generates a UUIDv7. Every observed response echoes
+  `X-Request-Id`.
+- `WebProxy` replaces any inbound `X-Request-Id` with the request's ID before
+  forwarding to the BFF, and the BFF forwards it to the Internal API.
+- BFF `500`, `502`, and `503` responses emit one JSON line (`level`, `message`,
+  `http_request_id`, `status`, `code`, `cause` with `name`/`code` only).
 
 Structured telemetry omits secrets, passwords, tokens and raw configs, and
 filters out `rmcp` payload fields (`result`, `request`, `message`,

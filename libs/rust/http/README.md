@@ -14,8 +14,11 @@ use `idempotency_layer` to read idempotency headers and `claim_write` to record
 or replay committed writes. `serve` takes a `ListenerKind` and
 `ConnectionLimits`: open connections, health-only places, request-head deadlines
 and `accept_retry`.
-`observe_requests` logs request summaries and records HTTP metrics; `mark_route`
-preserves matched templates on responses. `admit_requests` counts until
+`observe_requests` takes `trusted_proxies`, logs request summaries (`WARN` past
+half the request deadline), propagates and echoes `X-Request-Id` (keeping valid
+UUIDs only from trusted Public proxies or Internal requests), and records HTTP
+metrics; `mark_route` preserves matched templates on responses. `admit_requests`
+counts until
 the answer begins; `count_open_answers` until its last byte. Each refuses
 `server.timeout` past the number or a client share. Reserve health-only places
 only with `count_open_answers`, and merge health routes outside both layers.
