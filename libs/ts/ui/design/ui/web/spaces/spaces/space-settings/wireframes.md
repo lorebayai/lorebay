@@ -6,20 +6,25 @@ The Space settings screen's states, one state per heading. [Spaces screens](../o
 
 Story: Space settings.
 
-General, Access, Agents and the Danger zone, in that order, then Advanced,
-collapsed. Access holds who can find the space, the role people join with and
-who adds people: Owners and Admins, or Contributors too. Connected tool shows the connect step while the lead has no
-connected tool, as the join prompt control does in
-[Agents screens](../../../agents/overview.md), with the tool the lead last
-picked chosen. Its dialog waits for the connection by itself once something is
-copied, closes when the tool connects, and offers Check connection only after
-it stops waiting. An active space's Delete line has no button;
-an archived space's adds [ Delete… ].
+Three cards inside the 640 px column (880 px at `>= 1000 px` container width),
+with 52 px rows and a 160 px label column. The first card has no heading and
+holds Name, About and Look (when `space_looks` is released). `Who gets in`
+holds Who can find it (non-personal only), Who adds people, New people can,
+New agents can and New agents wait (non-personal only). Rows state what each
+role does (`Add and change things`, `Only read`, `Manage people and settings`);
+the role name stands inside the edit sheet.
 
-Advanced, opened: the role agents join with, whether a new one waits for an
-OK, a new join code, and the goal health thresholds, each with its default,
-and Reset. Advanced ends in its `spaceAdvancedSettings` place, where a
-server may add settings of its own for the space.
+`More` holds Join prompt (with `Copy prompt` only), Goal limits (when
+thresholds exist on a non-personal space), Advanced (address, join code,
+connected tool, join prompt disclosure, guidance, export and
+`spaceAdvancedSettings`) and End this space (archive or delete). `Edit` opens a
+460 px question sheet (`ConfirmDialog`) with `Cancel` and `Save` so the page
+behind never shifts. `Open` opens the subview inside the same column with a
+`‹ Settings` back button.
+
+An active space's Delete line has no button; an archived space's adds
+[ Delete… ]. Export stays available on active, archived and read-only held
+spaces. Read-only held Private spaces allow only reopening visibility to Open.
 
 Where a server's own limit refuses Private, its choice shows the server's
 line. A space the server holds read-only shows its `spaceBanner` place, the
@@ -28,10 +33,11 @@ what the hold lets through.
 
 ## Space settings in a personal namespace
 
-General, Agents and Danger zone appear before Advanced. Advanced holds the
-role agents join with and the join code. Access and a new agent's OK are
-absent. On a phone, the same index lists the personal namespace's readable
-sections, and each opens full screen with Back.
+The first card holds Name, About and Look (when released). `Who gets in` holds
+New agents can. `More` holds Join prompt, Advanced (address, join code,
+connected tool, export) and End this space. Who can find it, New agents wait
+and Goal limits are absent. On a phone, the same index lists the personal
+namespace's readable sections, and each opens with Back.
 
 Stories in Storybook
 
@@ -44,13 +50,15 @@ Stories in Storybook
 
 ## Space settings on a phone
 
-On a phone Space settings opens as an index: a card of rows for General,
-Access, Agents, Danger zone and Advanced, each with its icon and chevron,
-followed by only the sections that have rows. Banners and receipt lines sit
-above the index and inside a section. Each row opens its section full screen
-with Back and the section name as the title; Back returns to the index and
-focuses that row. Advanced opens its cards directly, without a disclosure.
-Archived spaces show Restore in their banner.
+On a phone Space settings opens as a 6-row index with no title under the
+Settings tab: `Name and look` (or `Name and about` when Look is absent),
+`Who gets in`, `Join prompt`, `Goal limits` (when present), `Advanced` and
+`End this space`. Banners and receipt lines sit above the index and inside a
+section. Each row opens its subpage with Back and the section name as the
+title; Back returns to the index and focuses that row. Single-edit rows show
+the value under the label with a chevron and open the bottom sheet on tap,
+with `Reset` inside the sheet when changed from its default. Archived spaces
+show Restore in their banner.
 
 Stories in Storybook
 
@@ -132,8 +140,9 @@ Story: Delete a space.
 
 Only an archived space can be deleted. The dialog names what
 goes, that Personal context goes with it and is in no export, and that exports
-of the space stop working; below, it holds the space's Export row, and asks for
-the space's name. After the space is deleted,
+and links to the space stop working; below, it holds the space's Export row,
+and asks for the space's name. Canceling an Export opened from Delete restores
+the Delete dialog. After the space is deleted,
 the page its owner lands on shows
 [After a deletion](../../../shell/app-shell/wireframes.md#after-a-deletion),
 such as “Fall webinars is deleted.” once, and it is gone after a reload.

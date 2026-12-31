@@ -1959,27 +1959,35 @@ here.
   for viewers. Empty Files omits the page title and centers a 112 px seal
   with `No files yet`, one line, and one action (`Connect your AI` for a
   writer without an agent, otherwise `See the tasks`).
-- **Comment threads.** List comments in chronological order and indent
-  replies one level. Only roots take replies, and only an author edits or
-  deletes a comment. Before deleting a comment on the web, ask “Delete this
-  comment?” and say “It can't be brought back.” If live replies remain, say
-  how many stay. The actions are Cancel and Delete. When the
-  author deletes a thread's first comment with live replies, keep its
-  avatar, name and time above “Comment deleted” and keep the replies beneath
-  it. Any other deleted comment leaves the list.
-  A root with more than four replies shows the last three with an
-  earlier-replies disclosure. A folded thread shows the count and speakers
-  under its object. An anchored thread opens with a CommentThreadAnchor:
-  the file and quoted line in a sunken block (exact version lives in Details). Reply focuses the
-  composer, docked below the scrolling thread on a phone, and shows its
-  reply bar.
+- **Comment threads.** List comments in chronological order with a 32px
+  avatar, name, time and body, and indent replies one level. On desktop, entry,
+  file and proposal threads open in a 400px overlay panel over the page so
+  the underlying layout never shifts (and proposal buttons never sit exposed
+  under the composer). Each comment puts its actions in a trailing `⋯` menu
+  (44px on phone): `Reply` (live roots), `Edit`, `Copy link`, `Remove text…`
+  (Owner) and `Delete` (no “Close this thread”). Clicking a root thread picks
+  it with a soft tint as the reply target; the newest thread is never
+  pre-selected. Scrolling lists fade at their clipped edges. Before deleting a
+  comment on the web, ask “Delete this comment?” and say “It can't be brought
+  back.” If live replies remain, say how many stay. The actions are Cancel and
+  Delete. When the author deletes a thread's first comment with live replies,
+  keep its avatar, name and time above “Comment deleted” and keep the replies
+  beneath it. Any other deleted comment leaves the list.
+  On a phone, threads open in a bottom sheet with a handle showing the last two
+  root threads and “See N older” (auto-expanding for a linked, edited or
+  replied target). A root with more than four replies shows the last three with
+  an earlier-replies disclosure. A folded thread shows the count and speakers
+  under its object. An anchored thread opens with a CommentThreadAnchor: the
+  file and quoted line in a sunken block (exact version lives in Details).
 - **Comment composer.** In a comments tray, the field grows with the
-  draft, with the recipient or keyboard hint and Post comment below it. A reply
-  puts “Replying to” and the author's name with Cancel above the field,
-  and the placeholder reads “Reply to” and their first name. On a phone,
-  the composer docks at the bottom and uses 16px editing text. Typing `@`
-  lists eligible people, and the hint names who will be told before
-  sending. Viewers see a lock and a read-only notice.
+  draft, defaulting to “Write a comment” (“Write a reply” while replying). A
+  selected thread shows a compact “Reply to” pill with the author's first name
+  and a small `×` to return to a new thread. Focusing an empty field shows
+  “Type @ to tell someone” inside the field; there is no “Done” button (close
+  via `×` or the sheet handle). On a phone, the composer docks at the bottom
+  and uses 16px editing text. Typing `@` lists eligible people, and the hint
+  names who will be told before sending. Viewers see a lock and a read-only
+  notice.
 - **Inline mentions.** The knowledge comment field inserts one tinted pill
   per accepted mention. The suggestion list opens at `@` with the first
   eligible person ready, and above the composer on phones with up to four
