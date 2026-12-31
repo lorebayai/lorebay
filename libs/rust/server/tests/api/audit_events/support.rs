@@ -933,17 +933,29 @@ pub async fn wait_for_items(
     path: &str,
     min_items: usize,
 ) -> Value {
+    wait_for_audit_page(address, token, path, |page| {
+        page["items"].as_array().unwrap().len() >= min_items
+    })
+    .await
+}
+
+pub async fn wait_for_audit_page(
+    address: SocketAddr,
+    token: &str,
+    path: &str,
+    matches: impl Fn(&Value) -> bool,
+) -> Value {
     timeout(WAIT_TIMEOUT, async {
         loop {
             let page = json_get(address, path, token).await;
-            if page["items"].as_array().unwrap().len() >= min_items {
+            if matches(&page) {
                 return page;
             }
             sleep(POLL_DELAY).await;
         }
     })
     .await
-    .expect("audit entries should appear within timeout")
+    .unwrap_or_else(|_| panic!("expected audit entries for {path} to appear within timeout"))
 }
 
 pub async fn wait_for_export_count_until(

@@ -13,15 +13,16 @@ use crate::auth_boundary::mounted_body;
 use crate::helpers::{Commit, Records, observed_library};
 
 use self::list::{
-    assert_actor_variants_and_nulls, assert_deleted_task_and_file_names, assert_filters_and_bounds,
-    assert_host_named_reader, assert_pagination_and_binding, assert_paused_read_and_hidden_move,
-    assert_removed_person_history, assert_targets_and_links,
+    assert_actor_variants_and_nulls, assert_deleted_task_and_file_names,
+    assert_filtered_space_pages, assert_filters_and_bounds, assert_host_named_reader,
+    assert_kind_filters, assert_pagination_and_binding, assert_paused_read_and_hidden_move,
+    assert_removed_person_history, assert_targets_and_links, page_target_ids,
 };
 use self::support::{
     AuditedWorld, ExpectedEvents, HostSetupIds, WEB_BASE, connect_agent, create_knowledge,
     create_space, create_task, delete_knowledge, json_get, propose_knowledge, raw_get,
     seed_host_records, start_audited_server, start_audited_server_with_tenants, stop_server,
-    upload_task_file, wait_for_events, wait_for_hidden_events, wait_for_items,
+    upload_task_file, wait_for_audit_page, wait_for_events, wait_for_hidden_events, wait_for_items,
 };
 
 #[tokio::test]
@@ -40,6 +41,53 @@ async fn list_audit_events_returns_filtered_pages_for_admin() {
     assert_paused_read_and_hidden_move(&world, &expected).await;
     assert_host_named_reader(world.internal, &world.bob, &world.policy).await;
 
+    world.shutdown().await;
+}
+
+#[tokio::test]
+async fn list_audit_events_preserves_visible_history() {
+    let mut world = start_audited_server().await;
+    let expected = seed_filtered_world(&world).await;
+    wait_for_events(world.internal, &world.alice, &expected).await;
+    let page = wait_for_hidden_events(world.internal, &world.alice, 2).await;
+
+    assert_actor_variants_and_nulls(&page, &expected);
+    assert_targets_and_links(&page, &expected, WEB_BASE);
+    assert_kind_filters(&world).await;
+    assert_deleted_task_and_file_names(&world, &expected).await;
+    assert_removed_person_history(&mut world, &expected).await;
+    assert_paused_read_and_hidden_move(&world, &expected).await;
+    assert_host_named_reader(world.internal, &world.bob, &world.policy).await;
+    world.shutdown().await;
+}
+
+#[tokio::test]
+async fn list_audit_events_pages_filtered_space_creations() {
+    let world = start_audited_server().await;
+    let older = create_space(world.public, &world.alice, "Earlier Space").await;
+    let newer = create_space(world.public, &world.alice, "Later Space").await;
+    let other = create_space(world.public, &world.bob, "Other Author's Space").await;
+    support::add_space_member(
+        world.public,
+        &world.bob,
+        other["slug"].as_str().unwrap(),
+        "alice",
+        "viewer",
+    )
+    .await;
+    wait_for_audit_page(
+        world.internal,
+        &world.alice,
+        "/v1/namespaces/team/audit-events?kind=space.created",
+        |page| {
+            let ids = page_target_ids(page);
+            [&older, &newer, &other]
+                .iter()
+                .all(|space| ids.contains(&&space["id"]))
+        },
+    )
+    .await;
+    assert_filtered_space_pages(&world, &newer, &older).await;
     world.shutdown().await;
 }
 

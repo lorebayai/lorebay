@@ -14,8 +14,8 @@ use super::export::{assert_csv_headers, assert_hidden_csv_counts};
 use super::support::{
     AuditedWorld, ExpectedEvents, create_space, decode_http_body, delete_file_version_in_host,
     delete_task_in_host, erase_scope_in_host, json_get, parse_csv_rows, problem_get, raw_get,
-    remove_space_member, rename_knowledge, restart_with_accounts, wait_for_hidden_events,
-    wait_for_items,
+    remove_space_member, rename_knowledge, restart_with_accounts, wait_for_audit_page,
+    wait_for_hidden_events, wait_for_items,
 };
 use crate::helpers::{ConfigurableReadPolicy, json_call};
 
@@ -168,6 +168,58 @@ pub async fn assert_filters_and_bounds(
     assert_time_window_and_max_bound(world, first_page).await;
 }
 
+pub async fn assert_filtered_space_pages(world: &AuditedWorld, newer: &Value, older: &Value) {
+    let path = "/v1/namespaces/team/audit-events?kind=space.created&person=alice&actor=people";
+    let page_one = json_get(world.internal, &format!("{path}&limit=1"), &world.alice).await;
+    assert_eq!(
+        page_one["hidden"],
+        json!({"events": 0, "private_spaces": 0})
+    );
+    assert_eq!(page_target_ids(&page_one), [&newer["id"]]);
+    let cursor = page_one["next_cursor"].as_str().unwrap();
+
+    let appended = create_space(world.public, &world.alice, "Appended Space").await;
+    let with_max = wait_for_audit_page(
+        world.internal,
+        &world.alice,
+        &format!("{path}&to=9999-12-31T23:59:59.999Z"),
+        |page| page_target_ids(page).contains(&&appended["id"]),
+    )
+    .await;
+    assert_eq!(
+        page_target_ids(&with_max),
+        [&appended["id"], &newer["id"], &older["id"]]
+    );
+
+    let page_two = json_get(
+        world.internal,
+        &format!("{path}&limit=1&cursor={cursor}"),
+        &world.alice,
+    )
+    .await;
+    assert_eq!(page_target_ids(&page_two), [&older["id"]]);
+    assert!(page_two["next_cursor"].is_null());
+    assert!(page_two.get("hidden").is_none());
+
+    let wrong_cursor = problem_get(
+        world.internal,
+        &format!("/v1/namespaces/team/audit-events?kind=space.created&person=bob&actor=people&cursor={cursor}"),
+        &world.alice,
+        422,
+    )
+    .await;
+    assert_eq!(wrong_cursor["errors"][0]["field"], "cursor");
+}
+
+pub fn page_target_ids(page: &Value) -> Vec<&Value> {
+    page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["target"]["id"])
+        .collect()
+}
+
 fn assert_request_target(items: &[Value], expected: &ExpectedEvents, web_base: &str) {
     let req = items
         .iter()
@@ -268,7 +320,7 @@ async fn assert_actor_and_kind_filters(world: &AuditedWorld, first_page: &Value)
     assert_kind_filters(world).await;
 }
 
-async fn assert_kind_filters(world: &AuditedWorld) {
+pub async fn assert_kind_filters(world: &AuditedWorld) {
     let multi_kind = json_get(
         world.internal,
         "/v1/namespaces/team/audit-events?kind=space.created&kind=knowledge.written&limit=100",
