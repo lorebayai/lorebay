@@ -395,11 +395,6 @@ function CheckRow({
         ? "passed"
         : "unchecked";
   const { finding, summary } = checkWords(t, check);
-  const inlineCheckable =
-    inlineMode &&
-    Boolean(check.canCheck && onCheck) &&
-    Boolean(check.mayDecide) &&
-    check.state === "unchecked";
   const inlineSummary =
     inlineMode && check.state === "unchecked" && check.defaultSummary
       ? check.mayDecide
@@ -482,16 +477,7 @@ function CheckRow({
   );
   return (
     <li className={css.item} data-inline={inlineMode || undefined}>
-      {inlineCheckable ? (
-        <div className={css.inlineRow}>
-          {trigger}
-          <Button className={css.inlineCheckBtn} size="sm" onClick={onCheck}>
-            {t("web.goals.checksTab.checkAction")}
-          </Button>
-        </div>
-      ) : (
-        trigger
-      )}
+      {trigger}
       <div id={id} className={css.evidence} hidden={!expanded}>
         {expanded && (
           <CheckEvidence
@@ -515,7 +501,6 @@ function CheckRow({
               )
             }
             action={
-              !inlineCheckable &&
               check.canCheck &&
               onCheck && (
                 <Button
@@ -559,9 +544,20 @@ export function ChecksTab({
 }: ChecksTabProps) {
   const t = useTranslations();
   const formats = useFormats();
+  const [prevOpenCheck, setPrevOpenCheck] = useState(openCheck);
   const [expandedOverrides, setExpandedOverrides] = useState<
     ReadonlyMap<string, boolean>
   >(() => new Map());
+  if (prevOpenCheck !== openCheck) {
+    setPrevOpenCheck(openCheck);
+    if (openCheck && expandedOverrides.get(openCheck) === false) {
+      setExpandedOverrides((current) => {
+        const updated = new Map(current);
+        updated.delete(openCheck);
+        return updated;
+      });
+    }
+  }
   const left = remainingChecks(checks);
   const passed = checks.filter(({ state }) => state === "passed");
   const isInlineExpanded = (check: GoalCheck) => {
@@ -670,7 +666,7 @@ export function ChecksTab({
       <ul className={css.rows} data-inline={phone ? undefined : ""}>
         {left.map(row)}
         {passed.map(row)}
-        {finalStep && (
+        {!phone && finalStep && (
           <li className={css.item} data-inline="">
             <div className={css.row} data-inline="">
               <span className={css.mark}>

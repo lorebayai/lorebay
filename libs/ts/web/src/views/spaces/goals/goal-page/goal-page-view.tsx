@@ -8,6 +8,7 @@ import {
   DisclosurePanel,
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
+import { DrawerClose } from "@lorebay/ui/drawer";
 import type { Fact } from "@lorebay/ui/fact-list";
 import { formats, useFormats } from "@lorebay/ui/format";
 import { Icon } from "@lorebay/ui/icon";
@@ -331,9 +332,11 @@ function GoalPage(input: GoalPageViewProps) {
 
   const [prevTab, setPrevTab] = useState(tab);
   const [checksOpenPhone, setChecksOpenPhone] = useState(false);
-  const [waitingOpenPhone, setWaitingOpenPhone] = useState(false);
+  const [openedWaitingId, setOpenedWaitingId] = useState<string>();
   const [checksShownOnReady, setChecksShownOnReady] = useState(false);
-  const [detailsSheetOpen, setDetailsSheetOpen] = useState(false);
+  const [detailsSheetOpen, setDetailsSheetOpen] = useState(
+    () => phone && (tab === "work" || tab === "updates" || tab === "details"),
+  );
   const [openFolds, setOpenFolds] = useState(() => ({
     tasks: tab === "work",
     activity: tab === "updates",
@@ -753,6 +756,7 @@ function GoalPage(input: GoalPageViewProps) {
     </div>
   );
 
+  const waitingOpenPhone = Boolean(waiting && openedWaitingId === waiting.id);
   const isDirectPhoneWait = Boolean(
     waiting &&
     (readyInfo || waiting.id === "proposal" || checks.checks.length === 0),
@@ -761,6 +765,27 @@ function GoalPage(input: GoalPageViewProps) {
     waiting && (isDirectPhoneWait || waitingOpenPhone),
   );
   const phoneNoDock = showPhoneWaiting;
+  const showStatusReason = Boolean(
+    status.reason && (!readyInfo || status.tone !== "on"),
+  );
+  const showPhoneWaitingWarning = Boolean(
+    (status.tone !== "on" && status.tone !== "neutral" && status.reason) ||
+    status.additional,
+  );
+  const phoneDateText = dateText?.replace(/^(Due|Every) /u, (match) =>
+    match.toLowerCase(),
+  );
+  const statusAdditionalBlock = status.additional && (
+    <div className={css.additionalReasons}>
+      <Disclosure>
+        <DisclosureTrigger variant="inline">
+          {status.additionalLabel ??
+            t("web.goalPages.page.moreReasons", { count: 1 })}
+        </DisclosureTrigger>
+        <DisclosurePanel>{status.additional}</DisclosurePanel>
+      </Disclosure>
+    </div>
+  );
   const waitingBody = waiting && (
     <>
       <div className={css.waitingHead}>
@@ -768,7 +793,13 @@ function GoalPage(input: GoalPageViewProps) {
           {waiting.actor}
           <div className={css.waitingActorText}>
             <strong>{waiting.lead ?? waiting.heading}</strong>
-            {spaceName && <span>{spaceName}</span>}
+            {(spaceName || waiting.subtitle) && (
+              <span>
+                {spaceName}
+                {spaceName && waiting.subtitle ? " · " : null}
+                {waiting.subtitle}
+              </span>
+            )}
           </div>
         </div>
         {pager}
@@ -815,14 +846,14 @@ function GoalPage(input: GoalPageViewProps) {
         <>
           {!opened && (
             <div className={css.phoneHeaderRow} data-phone-header="">
-              {checksOpenPhone || (waitingOpenPhone && !isDirectPhoneWait) ? (
+              {checksOpenPhone || (showPhoneWaiting && !isDirectPhoneWait) ? (
                 <button
                   type="button"
                   className={css.phoneBack}
                   aria-label={t("web.goalPages.page.backLabel")}
                   onClick={() => {
                     if (checksOpenPhone) setChecksOpenPhone(false);
-                    else setWaitingOpenPhone(false);
+                    else setOpenedWaitingId(undefined);
                   }}
                 >
                   <Icon icon={ArrowLeft} />
@@ -867,6 +898,23 @@ function GoalPage(input: GoalPageViewProps) {
           ) : showPhoneWaiting && waiting ? (
             <div className={css.phoneScreen}>
               <div className={css.phoneAsk}>
+                {showPhoneWaitingWarning && (
+                  <div className={css.phoneWarning}>
+                    {status.tone !== "on" &&
+                      status.tone !== "neutral" &&
+                      status.reason && (
+                        <p
+                          data-tone={status.tone === "off" ? "off" : undefined}
+                        >
+                          <StateChip tone={toChipTone(status.tone)}>
+                            {status.word}
+                          </StateChip>{" "}
+                          {status.reason}
+                        </p>
+                      )}
+                    {statusAdditionalBlock}
+                  </div>
+                )}
                 {waitingBody}
                 {waiting.hint && (
                   <p className={css.waitingHint}>{waiting.hint}</p>
@@ -921,12 +969,14 @@ function GoalPage(input: GoalPageViewProps) {
                         total: periodsTotal,
                       })}
                     </h2>
-                    <p>
+                    <p data-tone={status.tone === "off" ? "off" : undefined}>
                       {status.word}
-                      {dateText
-                        ? `, ${dateText.replace(/^Due /u, "due ")}`
-                        : ""}
+                      {phoneDateText ? `, ${phoneDateText}` : ""}
                     </p>
+                    {status.tone !== "on" && status.reason && (
+                      <p>{status.reason}</p>
+                    )}
+                    {statusAdditionalBlock}
                   </>
                 ) : (
                   <>
@@ -937,18 +987,14 @@ function GoalPage(input: GoalPageViewProps) {
                       ) : (
                         <>
                           {status.word}
-                          {dateText
-                            ? `, ${dateText.replace(/^Due /u, "due ")}`
-                            : ""}
+                          {phoneDateText ? `, ${phoneDateText}` : ""}
                         </>
                       )}
                     </h2>
                     {title.length > 40 && (
                       <p data-tone={status.tone === "off" ? "off" : undefined}>
                         {status.word}
-                        {dateText
-                          ? `, ${dateText.replace(/^Due /u, "due ")}`
-                          : ""}
+                        {phoneDateText ? `, ${phoneDateText}` : ""}
                       </p>
                     )}
                     {status.reason && (
@@ -962,17 +1008,7 @@ function GoalPage(input: GoalPageViewProps) {
                         {status.reason}
                       </p>
                     )}
-                    {status.additional && (
-                      <div className={css.additionalReasons}>
-                        <Disclosure>
-                          <DisclosureTrigger variant="inline">
-                            {status.additionalLabel ??
-                              t("web.goalPages.page.moreReasons", { count: 1 })}
-                          </DisclosureTrigger>
-                          <DisclosurePanel>{status.additional}</DisclosurePanel>
-                        </Disclosure>
-                      </div>
-                    )}
+                    {statusAdditionalBlock}
                   </>
                 )}
                 {receiptBlock}
@@ -984,7 +1020,7 @@ function GoalPage(input: GoalPageViewProps) {
                     size="touch"
                     onClick={() => {
                       if (waiting.openDirect) waiting.openDirect();
-                      else setWaitingOpenPhone(true);
+                      else setOpenedWaitingId(waiting.id);
                     }}
                   >
                     {waiting.openLabel}
@@ -1021,9 +1057,12 @@ function GoalPage(input: GoalPageViewProps) {
             <PhoneSheetContent
               title={t("web.goalPages.page.detailsFold")}
               titleAction={
-                <PhoneSheetAction>
+                <DrawerClose
+                  className={css.sheetDone}
+                  render={<Button variant="ghost" size="sm" />}
+                >
                   {t("web.goalPages.page.doneAction")}
-                </PhoneSheetAction>
+                </DrawerClose>
               }
             >
               <div className={css.phoneSheetFolds}>{foldsContent}</div>
@@ -1051,20 +1090,10 @@ function GoalPage(input: GoalPageViewProps) {
             </div>
             {spaceBanner}
             {availability}
-            {!readyInfo && status.reason && (
+            {showStatusReason && (
               <p className={css.statusReason}>{status.reason}</p>
             )}
-            {status.additional && (
-              <div className={css.additionalReasons}>
-                <Disclosure>
-                  <DisclosureTrigger variant="inline">
-                    {status.additionalLabel ??
-                      t("web.goalPages.page.moreReasons", { count: 1 })}
-                  </DisclosureTrigger>
-                  <DisclosurePanel>{status.additional}</DisclosurePanel>
-                </Disclosure>
-              </div>
-            )}
+            {statusAdditionalBlock}
           </header>
           <div className={css.bodyGrid}>
             <div className={css.main}>

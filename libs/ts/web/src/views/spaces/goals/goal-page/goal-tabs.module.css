@@ -11,21 +11,6 @@
   min-block-size: 52px;
   padding-inline: var(--space-md);
 }
-.inlineRow {
-  display: flex;
-  align-items: center;
-  min-inline-size: 0;
-  padding-inline-end: var(--space-md);
-  gap: var(--space-xs);
-}
-.inlineRow .row[data-inline] {
-  flex: 1 1 auto;
-  min-inline-size: 0;
-  padding-inline-end: 0;
-}
-.inlineCheckBtn {
-  flex: none;
-}
 .phoneFlatRow {
   display: flex;
   align-items: center;

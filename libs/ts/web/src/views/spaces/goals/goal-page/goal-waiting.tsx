@@ -72,23 +72,18 @@ export function waitingRequest(
     id: request.id,
     heading: t("web.goalPages.waiting.heading"),
     actor,
-    lead: (
-      <>
-        <span>
-          {goalChange
-            ? who()
-            : t.rich(
-                payment
-                  ? "web.goalPages.waiting.asksToPay"
-                  : "web.goalPages.waiting.asks",
-                { who },
-              )}
-        </span>
-        <small>
-          {t.rich("web.goalPages.waiting.ageAgo", { age: request.age, v: bdi })}
-        </small>
-      </>
-    ),
+    lead: goalChange
+      ? who()
+      : t.rich(
+          payment
+            ? "web.goalPages.waiting.asksToPay"
+            : "web.goalPages.waiting.asks",
+          { who },
+        ),
+    subtitle: t.rich("web.goalPages.waiting.ageAgo", {
+      age: request.age,
+      v: bdi,
+    }),
     title: goalChange
       ? t.rich("web.goalPages.waiting.proposesChange", { who })
       : request.question,
@@ -176,20 +171,15 @@ export function waitingConfirmation(
     id: "confirm",
     heading: t("web.goalPages.waiting.heading"),
     actor,
-    lead: agent ? (
-      <>
-        <span>
-          {t.rich("web.goalPages.waiting.reportsDone", {
-            who: () => <bdi>{byline}</bdi>,
-          })}
-        </span>
-        {age && hideFigure && (
-          <small>
-            {t.rich("web.goalPages.waiting.ageAgo", { age, v: bdi })}
-          </small>
-        )}
-      </>
-    ) : undefined,
+    lead: agent
+      ? t.rich("web.goalPages.waiting.reportsDone", {
+          who: () => <bdi>{byline}</bdi>,
+        })
+      : undefined,
+    subtitle:
+      agent && age && hideFigure
+        ? t.rich("web.goalPages.waiting.ageAgo", { age, v: bdi })
+        : undefined,
     title: t.rich("web.goalPages.waiting.isGoalAchieved", { goal, v: bdi }),
     short: t("web.goalPages.waiting.isThisGoalAchieved"),
     figure:
