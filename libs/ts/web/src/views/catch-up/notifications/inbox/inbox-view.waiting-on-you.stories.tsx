@@ -1161,7 +1161,10 @@ export const RelayBatchPending: Story = {
   tags: ["rtl"],
   args: {
     state: "knowledge-review",
-    request: { review: focusedPendingRelayBatch.review },
+    request: {
+      question: focusedPendingRelayBatch.question,
+      review: focusedPendingRelayBatch.review,
+    },
   },
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);

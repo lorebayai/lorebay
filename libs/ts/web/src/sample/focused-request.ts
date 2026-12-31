@@ -432,6 +432,16 @@ export const focusedResolvedRelayBatch: Request = {
 export const focusedRelayBatchOutcome: Outcome = {
   verb: "Resolved",
   channel: "",
+  closingKnowledgeDecision: englishTranslator(
+    "web.requests.resolved.closingKnowledgeDecision",
+    {
+      decision: "approve_knowledge",
+      named: "yes",
+      title: requiredFixture(mixedProposals[0], "closing batch approval").title,
+      takeBack: "none",
+      name: "",
+    },
+  ),
   answer: "2 approved · 1 declined · 1 taken back",
   message: "2 approved · 1 declined · 1 taken back",
   knowledgeDecisions: mixedProposals.map(

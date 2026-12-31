@@ -1,4 +1,4 @@
-import { sampleProposalDecision } from "./proposal-decisions";
+import { relaySponsor, sampleProposalDecision } from "./proposal-decisions";
 import { sampleBases } from "./ways-in";
 import { routePath } from "../routes";
 import { basedRouteHref } from "../shell/route-navigation";
@@ -1732,7 +1732,20 @@ export function initialDecisions(state: string): Record<string, Decision> {
     return Object.fromEntries(
       crew.changes.map(({ id }, index) => [
         id,
-        { kind: index === 1 ? "declined" : "approved" },
+        {
+          kind: index === 1 ? "declined" : "approved",
+          recordedBy: {
+            reviewer:
+              index < 2
+                ? {
+                    kind: "person",
+                    name: relaySponsor,
+                    initials: world.worstCase.long.initial,
+                  }
+                : elenaReviewer,
+            at: knowledgeDate,
+          },
+        },
       ]),
     );
   if (state === "review-mixed")
