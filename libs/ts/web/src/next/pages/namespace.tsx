@@ -1,16 +1,19 @@
 import { formats } from "@lorebay/ui/format";
 import { host } from "@host";
-import { notFound } from "next/navigation";
+import { notFound, unstable_rethrow } from "next/navigation";
 import { getLocale, getTranslations } from "next-intl/server";
 import { Suspense } from "react";
 import { pageTitleMetadata } from "../page-metadata";
 
+import { listGoalsPage } from "../../api/goals";
 import { getNamespacePersonRequest } from "../../api/requests";
+import { isMemberSpace, type ListedSpace } from "../../api/spaces";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { redirectWithPageQuery } from "../../server/page-routes";
 import { call, WebApiError } from "../../server/caller";
+import { getConfig } from "../../server/config";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import {
   readAllSpaces,
@@ -21,7 +24,8 @@ import {
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { readNamespaceNavigation } from "../../server/namespace-navigation";
-import { viewStateKey } from "../../shell/route-navigation";
+import { endSessionOnRefusal } from "../../server/session";
+import { routeIsVisible, viewStateKey } from "../../shell/route-navigation";
 import { slotContext } from "../../slots";
 import { DrawnNamespace } from "../layouts/current-namespace";
 import { Messages } from "../messages";
@@ -38,6 +42,7 @@ import {
 import { NamespaceClient, NamespaceLoading } from "./namespace-client";
 import { PersonalNamespaceUpdatesClient } from "./personal-namespace-client";
 import { PersonalUpdatesLoading } from "../../views/catch-up/catch-up/personal-namespace/personal-namespace-updates-view";
+import { goalHealthForDirectory, walkGoalsPage } from "./goals-data";
 import {
   directorySpace,
   namespaceQuery,
@@ -53,6 +58,41 @@ import {
 import { SpacePageFailure } from "./space-page";
 
 export const generateMetadata = pageTitleMetadata("spaces");
+
+async function readSpacesGoalHealth(
+  namespaceId: string,
+  spaces: readonly ListedSpace[],
+  address: string,
+) {
+  const joined = spaces.filter(isMemberSpace);
+  const healthBySpace = new Map<
+    string,
+    ReturnType<typeof goalHealthForDirectory>
+  >();
+  const batchSize = getConfig().lists.spacesAtOnce;
+  for (let start = 0; start < joined.length; start += batchSize) {
+    const batch = joined.slice(start, start + batchSize);
+    await Promise.all(
+      batch.map(async (space) => {
+        try {
+          const { items } = await walkGoalsPage((cursor) =>
+            call(listGoalsPage, {
+              namespace: namespaceId,
+              space: space.id,
+              limit: 100,
+              cursor,
+            }),
+          );
+          healthBySpace.set(space.id, goalHealthForDirectory(items));
+        } catch (error) {
+          unstable_rethrow(error);
+          endSessionOnRefusal(error, address);
+        }
+      }),
+    );
+  }
+  return healthBySpace;
+}
 
 async function Spaces({
   namespaceId,
@@ -84,9 +124,13 @@ async function Spaces({
       getLocale(),
       readFrameTimeZone(),
     ]);
+    const healthBySpace = routeIsVisible(navigation, "goals")
+      ? await readSpacesGoalHealth(namespaceId, listed, address)
+      : new Map<string, ReturnType<typeof goalHealthForDirectory>>();
     return {
       listed,
       archived,
+      healthBySpace,
       format: formats(locale, timeZone),
       readAt,
       waiting: frame.counts.spaces,
@@ -107,6 +151,7 @@ async function Spaces({
   const {
     listed,
     archived,
+    healthBySpace,
     format,
     readAt,
     waiting,
@@ -132,7 +177,12 @@ async function Spaces({
   }));
   const spaces = [
     ...listed.map((space) =>
-      directorySpace(space, waiting[space.id] ?? 0, href(space)),
+      directorySpace(
+        space,
+        waiting[space.id] ?? 0,
+        href(space),
+        healthBySpace.get(space.id),
+      ),
     ),
     ...archivedSpaces,
   ];
