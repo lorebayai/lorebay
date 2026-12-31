@@ -72,7 +72,7 @@ SSL_CERT_FILE=/path/to/bundle.pem agy
 - A stop is held when a task the session works on has no checkpoint, once per
   task every `agents.advanced.hook.reminder_every` (30 minutes by default).
 - A hook gives Lorebay requests a 5-second budget, within its 10-second limit.
-  After a timeout it makes no call for
+  After a timeout, a network error or a 5xx answer, it makes no call for
   `agents.advanced.hook.pause_after_failure` (60 seconds by default), and the
   agent works on.
 - A `lorebay` command the agent runs in a shell outside `agy`'s sandbox acts as
@@ -123,7 +123,7 @@ means no sign-in.
 | `~/.gemini/antigravity-cli/plugin_data/lorebay/choices.json` | Each repository's or folder's agent and space; you can edit it |
 | `sessions.json`, beside it | Each conversation's agent, space and tasks |
 | `renewal.json`, beside it | A token that can only renew claims |
-| `discovery.json` and `circuit.json`, beside it | The server's API address and any pause after a timeout |
+| `discovery.json` and `circuit.json`, beside it | The server's API address and any pause after a failed call |
 | `~/.lorebay/agent-shells/<conversation ID>.json` | How `lorebay` in that conversation's shells gets the agent's sign-in; no token |
 
 ## Update and remove
