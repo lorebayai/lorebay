@@ -37,21 +37,22 @@ export function CompactVerdictEffect({ scene }: { scene: Scene }) {
   );
 }
 
-export function Verdict({
-  view,
-  onLeave,
-  inline,
-  standalone,
-}: {
+type VerdictProps = {
   view: TaskView;
   onLeave?: () => void;
   inline?: boolean;
   standalone?: boolean;
-}) {
+};
+
+function SheetVerdict(props: VerdictProps) {
+  useReadFirstVersion();
+  return <Verdict {...props} />;
+}
+
+function Verdict({ view, onLeave, inline, standalone }: VerdictProps) {
   const t = useTranslations();
   const { canAccept, scene, version, acceptanceAuthority, latestVersion } =
     view;
-  useReadFirstVersion();
   const isSheet = view.layout === "sheet";
   const unread = unreadResultPart(view, version);
   const mode =
@@ -302,8 +303,10 @@ export function Controls({
   inline?: boolean;
   initialDeclining?: boolean;
 }) {
-  if (ask.kind === "verdict")
-    return <Verdict view={view} onLeave={onLeave} inline={inline} />;
+  if (ask.kind === "verdict") {
+    const Review = view.layout === "sheet" ? SheetVerdict : Verdict;
+    return <Review view={view} onLeave={onLeave} inline={inline} />;
+  }
   if (ask.kind === "prompt") return <Prompt view={view} ask={ask} />;
   if (ask.kind === "approval")
     return (

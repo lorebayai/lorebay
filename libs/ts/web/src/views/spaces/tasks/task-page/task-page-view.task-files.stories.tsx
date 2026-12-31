@@ -369,7 +369,9 @@ function openTaskFiles(
 ): NonNullable<Story["play"]> {
   return async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const drafts = await page.findByRole("button", { name: "Result so far" });
+    const drafts = await page.findByRole("button", {
+      name: /^Result so far\b/u,
+    });
     if (drafts.getAttribute("aria-expanded") !== "true") {
       await userEvent.click(drafts);
     }

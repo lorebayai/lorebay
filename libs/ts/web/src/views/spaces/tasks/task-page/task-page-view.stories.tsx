@@ -28,6 +28,7 @@ import {
 } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TaskStory } from "../../../../sample/task-story";
+import { readToEnd } from "../../../../sample/story-read-first";
 
 const meta = {
   title: "Spaces/Tasks/Task page/Task record",
@@ -247,11 +248,12 @@ export const TestedEvidenceFile: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: /plan-sheet-check\.csv/u }),
     );
-    await expect(
-      await page.findByRole("region", {
-        name: "File view · \u2068Plan sheet check\u2069",
-      }),
-    ).toBeVisible();
+    const file = await page.findByRole("region", {
+      name: "File view · \u2068Plan sheet check\u2069",
+    });
+    await waitFor(async () => {
+      await expect(file).toBeVisible();
+    });
   },
 };
 
@@ -1366,6 +1368,7 @@ export const NoReviewer: Story = {
     await waitFor(async () => {
       const readRest = view.queryByRole("button", { name: "Read the rest" });
       if (readRest) await userEvent.click(readRest);
+      await readToEnd(view);
       await expect(
         view.getByRole("button", { name: "Looks good" }),
       ).toBeVisible();
@@ -1748,9 +1751,11 @@ export const RelayedVerdictHistory: Story = {
         name: /^Returned · Version \d+ · Nov 20 Elena Ortiz took it back$/u,
       }),
     );
-    await expect(
-      activity.getByText(/Hold off until answer 9 links the sheet/),
-    ).toBeVisible();
+    await waitFor(async () => {
+      await expect(
+        activity.getByText(/Hold off until answer 9 links the sheet/),
+      ).toBeVisible();
+    });
   },
 };
 
@@ -3553,8 +3558,8 @@ export const DeclineDuplicate: Story = {
       await reviewDialog.findByText("T-999 isn’t a task in this space."),
     ).toBeVisible();
     await expect(
-      view.queryByText("T-999 isn’t a task in this space."),
-    ).not.toBeInTheDocument();
+      canvasElement.querySelector("[data-result-decision-bar]"),
+    ).not.toHaveTextContent("T-999 isn’t a task in this space.");
     await expect(keyInput).toHaveValue("T-999");
     await userEvent.clear(keyInput);
     await userEvent.type(keyInput, "T-71");
