@@ -251,6 +251,7 @@ export function FocusedReview({
   editOnApprove = true,
   approveAll = true,
   outcome,
+  formOutcome,
   writesClosed = false,
   onDeclineDraftChange,
 }: {
@@ -282,6 +283,8 @@ export function FocusedReview({
   editOnApprove?: boolean;
   approveAll?: boolean;
   outcome?: WriteOutcome;
+  /** The last write's outcome, for a form that covers the page's own line. */
+  formOutcome?: WriteOutcome;
   writesClosed?: boolean;
   onDeclineDraftChange?: (written: boolean) => void;
 }) {
@@ -874,6 +877,7 @@ export function FocusedReview({
       setFormDraft(next);
       setReason(decline);
     },
+    declineOutcome: formOutcome,
     onCancelForm: () => {
       if (form === "decline") setReason(emptyReason);
       restoreForm.current = form;

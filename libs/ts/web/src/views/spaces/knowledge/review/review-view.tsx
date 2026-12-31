@@ -646,6 +646,7 @@ function KnowledgeReview({
       onNotMe={onNotMe}
       // The phone's pane covers the page's line.
       outcome={phone ? (refusal ?? outcome) : undefined}
+      formOutcome={refusal ?? outcome}
       onApproveAll={(results) => {
         setSelected({ proposal: current.id, change: activeChange });
         advanceAfter(current.id, Object.keys(results));

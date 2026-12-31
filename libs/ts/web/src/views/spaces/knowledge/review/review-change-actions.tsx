@@ -154,6 +154,7 @@ export function ReviewChangeActions({
   ruleDrafts,
   ruleIds,
   declineTrigger,
+  declineOutcome,
   isViewed,
   onOpenForm,
   onDraftChange,
@@ -185,6 +186,7 @@ export function ReviewChangeActions({
   isViewed: (id: string) => boolean;
   onOpenForm: (form: FormMode) => void;
   onDraftChange: (draft: FormDraft) => void;
+  declineOutcome?: WriteOutcome;
   onCancelForm: () => void;
   onConfirm: (change: ReviewChange, edits?: ReviewEdits) => void;
   onDecision: (change: ReviewChange, decision: Decision) => void;
@@ -196,6 +198,7 @@ export function ReviewChangeActions({
   /** The text shown is older than the change, so nothing is decided. */
   held?: boolean;
 }) {
+  const [declineSent, setDeclineSent] = useState(false);
   const t = useTranslations();
   const { id, stale, withdrawn } = change;
   const decision = decisions[id];
@@ -304,7 +307,9 @@ export function ReviewChangeActions({
                 onDraftChange({ ...draft, decline });
               },
             }}
+            outcome={declineSent ? declineOutcome : undefined}
             send={(reason, declineValue) => {
+              setDeclineSent(true);
               onDecision(change, { kind: "declined", reason, declineValue });
             }}
             cancel={onCancelForm}
@@ -331,6 +336,7 @@ export function ReviewChangeActions({
       size={actionSize}
       disabled={held}
       onClick={() => {
+        setDeclineSent(false);
         onOpenForm("decline");
       }}
     >

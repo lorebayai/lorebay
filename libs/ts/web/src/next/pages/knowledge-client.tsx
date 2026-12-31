@@ -3216,6 +3216,7 @@ function KnowledgeWorkspace({
       editOnApprove={false}
       approveAll={false}
       outcome={phone ? focusOutcome : undefined}
+      formOutcome={focusOutcome}
       backHref={currentUrlPath}
       onBack={() => {
         navigate(currentUrlPath);
