@@ -417,8 +417,8 @@ export async function writeKeyOutcomeAction(input: {
   key: string;
 }) {
   const checked = writeKeyOutcome.input.safeParse({
-    namespace: input.namespace,
-    write_key: input.key,
+    namespace: input?.namespace,
+    write_key: input?.key,
   });
   if (!checked.success)
     return { ok: false, code: "validation.failed" } as const;
