@@ -393,12 +393,13 @@ async fn lead_raises_role(fixture: &Fixture) -> anyhow::Result<()> {
     fixture
         .state
         .run_write(async |write| {
+            let empty = BTreeMap::new();
             change_space_member_role_in(
                 write,
                 &fixture.person,
                 SPACE,
                 ("bob", None),
-                (SpaceRole::Contributor, RemovalConfirmation::Preview),
+                (SpaceRole::Contributor, RemovalConfirmation::Preview, &empty),
             )
             .await
         })

@@ -19,6 +19,8 @@ use crate::error::{Failure, Result};
 pub(crate) struct WriteKey {
     sign_in: Uuid,
     pub key: Uuid,
+    #[builder(default = false)]
+    pub reused: bool,
     #[builder(default = None)]
     users: Option<Arc<File>>,
 }
@@ -70,12 +72,12 @@ impl WriteKey {
             state
                 .pending
                 .retain(|pending| pending.is_within_replay(now_ms));
-            let key = if let Some(pending) = state.pending.iter().find(|pending| {
+            let (key, reused) = if let Some(pending) = state.pending.iter().find(|pending| {
                 pending.command == command
                     && pending.kept_space == sign_in.kept_space
                     && pending.input_digest.as_deref() == input_digest
             }) {
-                pending.key
+                (pending.key, true)
             } else {
                 let key = Uuid::now_v7();
                 state.pending.push(
@@ -89,9 +91,16 @@ impl WriteKey {
                         .replay_for_ms(Some(replay_for_ms))
                         .build(),
                 );
-                key
+                (key, false)
             };
-            Ok((true, Self::builder().sign_in(sign_in.id).key(key).build()))
+            Ok((
+                true,
+                Self::builder()
+                    .sign_in(sign_in.id)
+                    .key(key)
+                    .reused(reused)
+                    .build(),
+            ))
         })
     }
 
@@ -155,7 +164,11 @@ impl WriteKey {
                         && pending.input_digest.as_deref() == input_digest
                         && pending.is_within_replay(now_ms)
                 })?;
-                let write = Self::builder().sign_in(sign_in.id).key(pending.key).build();
+                let write = Self::builder()
+                    .sign_in(sign_in.id)
+                    .key(pending.key)
+                    .reused(true)
+                    .build();
                 Some((write, pending.write_target.clone()?))
             });
             Ok((false, found))

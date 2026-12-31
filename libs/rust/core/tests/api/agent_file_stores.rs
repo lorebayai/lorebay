@@ -837,6 +837,7 @@ async fn erase_fixture_tenant(fixture: &Fixture) {
         &tx,
         &fixture.registry,
         &[Erasure {
+            covers_record: None,
             scope: Scope {
                 kind: ScopeKind::Tenant,
                 id: TENANT_ID.parse().unwrap(),
@@ -3626,6 +3627,7 @@ pub(super) async fn erase_storage_scope(
         tx,
         &registry(),
         &[Erasure {
+            covers_record: None,
             scope,
             tenant_id: Some(tenant.parse().unwrap()),
             space_id: (scope.kind == ScopeKind::Space).then_some(scope.id),

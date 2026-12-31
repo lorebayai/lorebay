@@ -32,6 +32,7 @@ pub(crate) mod oauth_token;
 pub(crate) mod operator;
 pub(crate) mod operator_message;
 pub(crate) mod operator_org;
+pub(crate) mod operator_record;
 pub(crate) mod password;
 pub(crate) mod password_change;
 pub(crate) mod password_setup;
@@ -76,3 +77,6 @@ pub use control_people::person_control_operations;
 
 mod control_person_add;
 pub use control_person_add::add_person_control_operation;
+
+mod control_tokens;
+pub use control_tokens::token_control_operations;

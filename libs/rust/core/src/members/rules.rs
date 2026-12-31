@@ -13,7 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::departure::{assign_owners, planned_owner_promotions};
-use super::leave::{LeaveRecipients, resolve_leave_recipients};
+use super::leave::{LeaveRecipients, resolve_leave_recipients, resolve_viewer_goal_targets};
 use super::person_roles::returning_role;
 use super::{MemberFacts, PersonMemberRoles, parse_role};
 use crate::domain::pagination::{cursor_binding, decode_keyset, encode_keyset};
@@ -1112,7 +1112,7 @@ pub async fn change_space_member_role_in(
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
-    (role, confirmation): (SpaceRole, RemovalConfirmation),
+    (role, confirmation, goals): (SpaceRole, RemovalConfirmation, &BTreeMap<String, String>),
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
     write
@@ -1122,7 +1122,7 @@ pub async fn change_space_member_role_in(
             CallTarget::Space(slug),
         )
         .await??;
-    change_member_role(write, caller, slug, person, (role, confirmation)).await
+    change_member_role(write, caller, slug, person, (role, confirmation, goals)).await
 }
 
 /// The role change in the current write, for the person's own call or their agent's approval.
@@ -1131,7 +1131,7 @@ pub(crate) async fn change_member_role(
     caller: &Caller,
     slug: &str,
     person: (&str, Option<Uuid>),
-    (role, confirmation): (SpaceRole, RemovalConfirmation),
+    (role, confirmation, goals): (SpaceRole, RemovalConfirmation, &BTreeMap<String, String>),
 ) -> Result<SpaceMember, SpaceMemberError> {
     let (target, account, space_name) =
         mutation_target(write, caller, slug, person, Some(role)).await?;
@@ -1139,6 +1139,18 @@ pub(crate) async fn change_member_role(
         write.finish_without_record();
         return Ok(person_member(account, role, target.through_reach));
     }
+    let goal_targets = if role == SpaceRole::Viewer {
+        if account.id.to_string() == caller.person_id() && !goals.is_empty() {
+            return Err(SpaceMemberError::InvalidInput {
+                field: "goals",
+                code: "invalid",
+                detail: message!(messages, "core-validation-failed-member-viewer-self-goals"),
+            });
+        }
+        resolve_viewer_goal_targets(write.transaction(), caller, &target, goals).await?
+    } else {
+        BTreeMap::new()
+    };
     let roles = PersonMemberRoles::of(&account, role)?;
     if role == SpaceRole::Viewer {
         verify_person_viewer_confirmation(
@@ -1172,18 +1184,20 @@ pub(crate) async fn change_member_role(
         .update(model)
         .await?;
     let authorized = (roles.authorized(), previous);
-    apply_role_effects(write, &caller.tenant_id, changed, authorized).await?;
+    apply_role_effects(write, caller, changed, authorized, &goal_targets).await?;
     Ok(person_member(account, role, roles.through_reach()))
 }
 
 async fn apply_role_effects(
     write: &mut Write<'_>,
-    tenant: &str,
+    caller: &Caller,
     (affected_space, changed_person): (Uuid, Uuid),
     (authorized, previous): (SpaceRole, SpaceRole),
+    goal_targets: &BTreeMap<Uuid, Uuid>,
 ) -> Result<(), SpaceMemberError> {
+    let tenant = &caller.tenant_id;
     let refs = object_refs("person", changed_person, Some(affected_space));
-    if authorized != SpaceRole::Owner {
+    let transfers = if authorized != SpaceRole::Owner {
         pass_ineligible_goals(
             write,
             tenant,
@@ -1191,8 +1205,10 @@ async fn apply_role_effects(
             (changed_person, None),
             ("role_changed", None),
         )
-        .await?;
-    }
+        .await?
+    } else {
+        Vec::new()
+    };
     let effects = if authorized == SpaceRole::Viewer {
         end_locked_space_sponsored_agent_work(
             write,
@@ -1213,6 +1229,21 @@ async fn apply_role_effects(
         ("role_changed", None),
     )
     .await?;
+    let offers: Vec<(Uuid, Uuid)> = transfers
+        .into_iter()
+        .filter_map(|(_, goal_id, _, to)| {
+            goal_targets
+                .get(&goal_id)
+                .copied()
+                .filter(|&recipient| recipient != to)
+                .map(|recipient| (goal_id, recipient))
+        })
+        .collect();
+    if !offers.is_empty() {
+        offer_goals_in(write, caller, affected_space, &offers)
+            .await
+            .map_err(goal_offer_error)?;
+    }
     let metadata = match previous {
         SpaceRole::Viewer => Some((ALREADY_VIEWER.into(), json!(true))),
         SpaceRole::Owner => Some((ALREADY_OWNER.into(), json!(true))),

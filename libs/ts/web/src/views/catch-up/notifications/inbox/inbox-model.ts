@@ -47,8 +47,6 @@ export type InboxWriteRetry = {
   disabled?: boolean;
   /** This write is being sent again. */
   sending?: boolean;
-  /** The Knowledge change this write declines. */
-  declines?: string;
 };
 export type InboxWriteReceipt = {
   row: string;
@@ -226,11 +224,14 @@ interface InboxContentProps {
     answer: string,
     details?: DecisionDetails,
   ) =>
-    InboxDecisionResult | undefined | Promise<InboxDecisionResult | undefined>;
+    | InboxDecisionResult
+    | true
+    | undefined
+    | Promise<InboxDecisionResult | true | undefined>;
   onUndo: (
     subject: InboxRequestSubject,
     binding: InboxDecisionBinding,
-  ) => void | Promise<void>;
+  ) => boolean | undefined | Promise<boolean> | Promise<void>;
   onTakeBack?: (
     subject: InboxSubject,
     binding: InboxDecisionBinding,

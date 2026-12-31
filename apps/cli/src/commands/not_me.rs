@@ -89,7 +89,7 @@ pub(super) async fn task(
         if let Some(saved) =
             WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
         {
-            return retry_task(&session, saved, (yes, mode)).await;
+            return retry_task(&session, saved).await;
         }
         let path = api_path(&[NAMESPACES, &session.sign_in.namespace, TASKS, &named.item])?;
         let current = Http::for_session(&session)?
@@ -104,7 +104,7 @@ pub(super) async fn task(
         if let Some(saved) =
             WriteKey::saved_with_target(&session.store, &session.sign_in, None).await?
         {
-            return retry_task(&session, saved, (yes, mode)).await;
+            return retry_task(&session, saved).await;
         }
         let path = space.path(&[TASKS, &item])?;
         let current = Http::for_session(&session)?
@@ -132,15 +132,7 @@ pub(super) async fn task(
     agreed(&session, choice, (yes, mode)).await
 }
 
-async fn retry_task(
-    session: &Session,
-    (write, bound): (WriteKey, WriteTarget),
-    (yes, mode): (bool, OutputMode),
-) -> Result<Outcome> {
-    let preview = bound.preview.as_ref().ok_or_else(invalid_response)?;
-    let label = bound.label.as_deref().unwrap_or("the task");
-    let named = format!("verdict {} on {label}", bound.id);
-    confirm_list(json!(preview), (mode, yes), "", ("Take back", &named))?;
+async fn retry_task(session: &Session, (write, bound): (WriteKey, WriteTarget)) -> Result<Outcome> {
     send_with_key(session, &write, &bound).await
 }
 
@@ -208,11 +200,7 @@ async fn offered(
     let RequestPlace::Space(space) = place else {
         return Err(decision.map_or_else(nothing, |_| Failure::not_found()));
     };
-    let not_me = if current["resolution"].is_null() {
-        &current["acknowledged"]["not_me"]
-    } else {
-        &current["resolution"]["not_me"]
-    };
+    let not_me = request_not_me(&current);
     let available = matches!(not_me["state"].as_str(), Some("available" | "held"));
     if available && decision.is_none() && not_me["operation"] == "not_me_knowledge" {
         let entry = &not_me["entry"];
@@ -236,6 +224,11 @@ async fn offered(
     let path = space.path(&[REQUESTS, id, NOT_ME])?;
     let target = WriteTarget::builder()
         .id(decision)
+        .held(if chosen && not_me["state"] == "held" {
+            not_me["hold"]["id"].as_str().map(str::to_owned)
+        } else {
+            None
+        })
         .path(Some(path))
         .label(Some(named.clone()))
         .build();
@@ -250,6 +243,14 @@ async fn offered(
             Confirmation::TryWrite
         })
         .build())
+}
+
+fn request_not_me(current: &Value) -> &Value {
+    if current["resolution"].is_null() {
+        &current["acknowledged"]["not_me"]
+    } else {
+        &current["resolution"]["not_me"]
+    }
 }
 
 /// The relayed approval of one version, which always lists what it undoes first.
@@ -353,7 +354,7 @@ async fn send(
     confirmed: bool,
 ) -> Result<Value> {
     let path = target.path.as_deref().ok_or_else(invalid_response)?;
-    let input = match (target.version, &target.mark, &target.preview) {
+    let mut input = match (target.version, &target.mark, &target.preview) {
         (Some(version), _, _) => json!({"version": version, "confirm": confirmed}),
         (None, Some(mark), _) => json!({"mark": mark, "confirm": confirmed}),
         (None, None, Some(preview)) => {
@@ -361,12 +362,12 @@ async fn send(
         }
         (None, None, None) => json!({"decision": target.id}),
     };
+    if let Some(held) = &target.held {
+        input["held"] = json!(held);
+    }
     let http = Http::for_session(session)?;
     match write {
-        Some(write) => {
-            http.authorized_write(session, (Method::POST, path), &input, write)
-                .await
-        }
+        Some(write) => http.keyed_decision(session, path, &input, write).await,
         None => {
             http.authorized_without_key(session, Method::POST, path, Some(&input))
                 .await
@@ -383,6 +384,7 @@ async fn deliver(session: &Session, target: WriteTarget) -> Result<Outcome> {
         || bound.version != target.version
         || bound.mark != target.mark
         || bound.preview != target.preview
+        || bound.held != target.held
     {
         return Err(bound_elsewhere());
     }
@@ -404,6 +406,9 @@ async fn send_with_key(
 
 /// What was taken back and where that leaves the entry and the request.
 fn receipt(body: Value, target: &WriteTarget) -> Outcome {
+    if let Some(receipt) = Outcome::recovered_decision(&body) {
+        return receipt;
+    }
     let label = target.label.as_deref().unwrap_or_default();
     let lines = if matches!(target.kind, WriteTargetKind::TaskVerdict) {
         task_receipt(&body, target.id)

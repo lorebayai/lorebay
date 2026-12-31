@@ -500,6 +500,55 @@ async fn remove_space_member_blocks_person_and_their_agent() {
     server.stop().await;
 }
 
+#[tokio::test]
+async fn change_space_member_to_viewer_offers_named_goals() {
+    let (server, owner) = setup().await;
+    let carol = login(&server, "carol").await;
+    add(&server, &owner, "carol", "contributor").await;
+    add(&server, &owner, "dave", "contributor").await;
+    let dave_id = person_id(&server, &owner, "dave").await;
+    let goal = set_goal(&server, &carol, "Viewer goal").await;
+    let goal_key = goal["key"].as_str().unwrap();
+    let goals_base = format!("{}/goals", namespace_space_path("team"));
+    let member_path = format!("{}/carol", members_path());
+    let preview = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &member_path,
+        json!({"role":"viewer","confirm":false,"goals":{goal_key:dave_id}}),
+    )
+    .await;
+    assert_eq!(preview.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let confirmation = preview.json::<Value>().await.unwrap()["confirmation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let ok = request(
+        &server,
+        &owner,
+        Method::PATCH,
+        &member_path,
+        json!({"role":"viewer","confirm":true,"confirmation":confirmation,"goals":{goal_key:dave_id}}),
+    )
+    .await;
+    assert_eq!(ok.status(), StatusCode::OK);
+    let read = list_page(&server, &owner, &format!("{goals_base}/{goal_key}"), &[]).await;
+    assert_eq!(
+        read["owner"]["id"],
+        person_id(&server, &owner, "alice").await
+    );
+    assert!(
+        read["waiting"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kind"] == "ownership" && i["waits_on"]["id"] == dave_id),
+        "{read}"
+    );
+    server.stop().await;
+}
+
 async fn assert_remove_member_with_goals(server: &Server, owner: &Value) {
     let (carol, dave) = (login(server, "carol").await, login(server, "dave").await);
     add(server, owner, "carol", "contributor").await;

@@ -960,6 +960,44 @@ async fn request_answer_records_text_and_replays_receipt() {
     );
 }
 
+#[tokio::test]
+async fn request_answer_replaces_the_observed_browser_hold() {
+    let (server, space) = knowledge_context().await;
+    let agent = server.agent("Release agent").await;
+    let question = ask_request(
+        &server,
+        &space,
+        &agent,
+        (
+            "ask",
+            json!({"question":"Which release?", "options":[{"label":"Stable"}]}),
+        ),
+    )
+    .await;
+    let key = question["key"].as_str().unwrap();
+    let option = &question["words"]["options"][0]["id"];
+    let person = server.web_session(&server.username).await;
+    let held = server
+        .internal_json(
+            Method::POST,
+            &format!("/v1/namespaces/team/spaces/{space}/requests/{key}/answer"),
+            json!({"option": option, "hold": true, "version": 1}),
+            Some(&person),
+        )
+        .await;
+    assert_eq!(held["hold"]["state"], "held");
+
+    assert_success(
+        &server
+            .run(&["request", "answer", key, "Next release", "--space", &space])
+            .await,
+    );
+    let shown = person_request_json(&server, &["show", key, "--space", &space]).await;
+    assert_eq!(shown["resolution"]["outcome"], "Next release");
+    assert_eq!(shown["hold"]["id"], held["hold"]["id"]);
+    assert_eq!(shown["hold"]["state"], "beaten");
+}
+
 #[cfg_attr(
     target_os = "macos",
     ignore = "webbrowser opens the real default browser on macOS and ignores BROWSER"

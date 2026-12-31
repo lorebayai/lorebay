@@ -427,3 +427,43 @@ async fn search_records_omits_a_task_denied_by_host_policy() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn erasing_a_task_title_keeps_its_numeric_search_key() {
+    both(async |fixture| {
+        fixture.space().await;
+        // 32 is never a day-of-month in the erasure marker date.
+        for number in 1..=31 {
+            fixture.task(&format!("Other {number}")).await;
+        }
+        let target = fixture.task("Private title").await;
+        assert_eq!(target.key, "T-32");
+        let record =
+            lorebay_core::resolve_operator_record(&fixture.database, target.task_id.expose())
+                .await
+                .unwrap();
+        let now = (Uuid::now_v7(), lorebay_types::now_millis().unwrap());
+        fixture
+            .state
+            .run_write(async |write| {
+                lorebay_core::erase_record_field(write, &record, "title", now).await
+            })
+            .await
+            .unwrap();
+        for q in ["32", "erased"] {
+            let hits = search(fixture, &fixture.person, q, None).await;
+            let item = hits
+                .groups
+                .iter()
+                .flat_map(|group| &group.items)
+                .find(|item| item.key.as_deref() == Some("T-32"));
+            assert!(item.is_some(), "expected T-32 for query {q:?}: {hits:?}");
+        }
+        assert!(
+            found(fixture, &fixture.person, "Private", None)
+                .await
+                .is_empty()
+        );
+    })
+    .await;
+}

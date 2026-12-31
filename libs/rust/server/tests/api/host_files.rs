@@ -90,6 +90,7 @@ async fn host_files_unreadable_after_tenant_erasure() {
     let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
     let erasure = Erasure {
         scope,
+        covers_record: None,
         tenant_id: Some(tenant),
         space_id: None,
         cause: ErasureCause::Deletion,

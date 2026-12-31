@@ -1646,6 +1646,7 @@ fn test_erasure_registry() -> ErasureRegistry {
                 Arc::new(AllowAll),
                 lorebay_core::TextSettings::default().rules as u64,
             ),
+            lorebay_core::record_field_erasure_purge_functions(),
             lorebay_core::trim_purge_functions(),
             lorebay_core::space_rows_purge_functions(),
         ]
@@ -1944,7 +1945,7 @@ pub async fn change_space_member_role(
                     caller,
                     slug,
                     (username, None),
-                    (role, RemovalConfirmation::Preview),
+                    (role, RemovalConfirmation::Preview, &BTreeMap::new()),
                 )
                 .await
             })
@@ -1961,12 +1962,13 @@ pub async fn change_space_member_role(
     };
     state
         .run_retrying_write(async |write| {
+            let empty = BTreeMap::new();
             change_space_member_role_in(
                 write,
                 caller,
                 slug,
                 (username, None),
-                (role, confirmation.clone()),
+                (role, confirmation.clone(), &empty),
             )
             .await
         })

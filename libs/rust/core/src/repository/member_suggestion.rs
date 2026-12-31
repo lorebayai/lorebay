@@ -244,14 +244,15 @@ impl<C: ConnectionTrait> MemberSuggestionRepository<'_, C> {
 
     pub async fn decline(
         &self,
-        tenant: Uuid,
-        id: Uuid,
+        (tenant, id): (Uuid, Uuid),
         reason: String,
+        answering_agent: Option<Uuid>,
         now: DateTimeWithTimeZone,
     ) -> Result<Option<Model>, DbErr> {
         Ok(Entity::update_many()
             .col_expr(Column::DeclinedAt, Expr::value(now))
             .col_expr(Column::DeclineReason, Expr::value(reason))
+            .col_expr(Column::AnsweringAgentId, Expr::value(answering_agent))
             .col_expr(Column::UpdatedAt, Expr::value(now))
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::Id.eq(id))

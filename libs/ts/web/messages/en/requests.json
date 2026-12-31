@@ -1,9 +1,10 @@
 {
   "heldAnswer": {
-    "offline": "You’re offline. Your Undo hasn’t reached {brand} yet.",
-    "late": "Your Undo didn’t reach {brand} in time, so your answer stands.",
-    "lateNotMe": "Your Undo didn’t reach {brand} in time, so Not me stands.",
-    "unknown": "Not clear yet whether your answer reached {brand}. This page will check."
+    "asking": "Checking whether your decision reached {brand}.",
+    "askOffline": "{brand} will check when you reconnect.",
+    "notReceived": "Your decision didn’t arrive. Choose again.",
+    "refusedFallback": "That didn’t go through.",
+    "unverifiable": "{brand} couldn’t check whether your decision was recorded."
   },
   "decisionView": {
     "reviewTested": "{totalNumber, plural, other {Tested · {checked} of {total} checked}}",
@@ -115,12 +116,11 @@
     "writeOwnAnswer": "Write another answer",
     "sendAnswer": "Send",
     "undo": "Undo",
-    "sendFailed": "Couldn’t send your decision. Try again."
+    "sendFailed": "That didn’t go through."
   },
   "goalConfirmation": {
     "title": "Confirm",
     "backToInbox": "Back to Inbox",
-    "tryAgain": "Try again",
     "remainingToCheck": "{countNumber, plural, other {{count} to check}}",
     "reportedSpend": "Reported spend",
     "checkPassed": ". Passed",

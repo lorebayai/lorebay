@@ -1,3 +1,4 @@
+import type { WriteOutcome } from "@lorebay/ui/outcome-line";
 import type { Request } from "../../spaces/requests/request";
 import { matchRoute, type RouteId } from "../../../routes";
 import {
@@ -126,6 +127,7 @@ export type HomeQueue = {
   pending?: ReadonlySet<string>;
   /** Requests whose answer succeeded and whose waiting list read has not finished yet. */
   refreshing?: ReadonlySet<string>;
+  decisionNotes?: Readonly<Record<string, WriteOutcome | undefined>>;
   onAnswer?: HomeAction<
     [
       request: Request,

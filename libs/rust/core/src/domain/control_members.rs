@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
@@ -976,12 +976,13 @@ async fn approve_role_change(
         .await?;
     } else {
         let target = (person.as_str(), Some(stored.person));
+        let empty = BTreeMap::new();
         change_member_role(
             write,
             approver,
             &space,
             target,
-            (role, RemovalConfirmation::Approved),
+            (role, RemovalConfirmation::Approved, &empty),
         )
         .await?;
     }

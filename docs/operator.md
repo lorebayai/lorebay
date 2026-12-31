@@ -205,6 +205,44 @@ lease, wait until the printed time: a lease lasts the provider timeout plus
 60 seconds and is renewed before every send. A completed message prints its
 final counts without taking a lease or sending again.
 
+### Erase one record field
+
+```bash
+lorebayd record erase <record> --field <field> --by <name> --reason <text> --config /etc/lorebay/lorebayd.json
+lorebayd record erase <record> --field <field> --by <name> --reason <text> --confirm <record-id> --config /etc/lorebay/lorebayd.json
+```
+
+The first form prints the record ID, key, kind, space ID and field without
+changing content. Use a task's public ID, a task, checkpoint or result UUID,
+or a task or suggestion short link. Confirm with the record ID it prints.
+An unknown field is refused with the supported fields. Goals and requests
+are refused as not yet erasable.
+
+Task fields include `title`, `brief`, `state_reason`, `failure.tried`,
+`failure.needs`, `failure.next`, `side_effects`, `cancel_words`, and
+`suggestions.<n>.words` or `.reason`. Checkpoints support `headline` and
+`body`. Results support `headline`, `next`, `confidence_reason`, and text
+in `decisions.<n>`, `open_notes.<n>`, `verified.<n>`, their
+`outcomes.<m>`, and `verdicts.<n>.reason`. List numbers are the record's
+stored numbers or sequences. Codes and empty fields cannot be erased.
+
+Confirmation permanently replaces the field, its earlier versions and stored
+copies with `Erased by the server's operator · <Mon D>`, using the UTC date.
+Keys, state, authors and verdict choices stay. Archived and held spaces are
+included. Exports containing the record are refused immediately; future
+exports contain the replacement. Sent mail cannot be recalled.
+
+The space's Owners and the writer, or the writing agent's sponsor, receive
+an Inbox notice with the reason. Removed and stopped recipients are included;
+accounts being deleted are excluded. Verified addresses also receive
+Transactional email when available. Notices identify no record or space.
+`unmailed=<address>` means a notice remains pending. Repeat the command to
+finish pending notices and journal writes without erasing again.
+
+With an erasure journal, replay after a restore reapplies the replacement to
+the rows the backup holds. Without one, the preview warns that an older backup
+brings the text back. Purge leaves edits made after erasure alone.
+
 ### Restoring a database
 
 Before releasing a restored database, copy operator act records and message
@@ -221,4 +259,5 @@ lorebayd act list --by <name> --reason <text> --config /etc/lorebay/lorebayd.jso
 Lists every recorded operator act in ID order with its state, command, account
 ID, org ID when present, operator name, reason, proofs when present, and
 timestamps. Messages show `account=-`, their hash, fixed recipient count, and
-recipient account IDs and delivery states.
+recipient account IDs and delivery states. Erasures show `target=<kind>:<id>`
+and `field=<field>`.

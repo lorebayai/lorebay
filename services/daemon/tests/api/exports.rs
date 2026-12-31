@@ -270,6 +270,7 @@ async fn erase_task_record(db: &(impl ConnectionTrait + TransactionTrait), task_
         &tx,
         &registry,
         &[Erasure {
+            covers_record: None,
             scope: Scope {
                 kind: ScopeKind::Record,
                 id,
@@ -1375,6 +1376,7 @@ async fn stage_export_erasure(
         tx,
         &registry,
         &[Erasure {
+            covers_record: None,
             scope,
             tenant_id: (scope.kind != ScopeKind::Account).then_some(tenant),
             space_id: space,

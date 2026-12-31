@@ -1,5 +1,7 @@
-use crate::helpers;
+use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
+
+use crate::helpers;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -71,12 +73,13 @@ async fn preview_agent_work(fixture: &Fixture) -> anyhow::Result<()> {
     for (state, readable) in [(&fixture.state, true), (&denied, false)] {
         let preview = state
             .run_write(async |write| {
+                let empty = BTreeMap::new();
                 change_space_member_role_in(
                     write,
                     &fixture.person,
                     SPACE,
                     ("bob", None),
-                    (SpaceRole::Viewer, RemovalConfirmation::Preview),
+                    (SpaceRole::Viewer, RemovalConfirmation::Preview, &empty),
                 )
                 .await
             })

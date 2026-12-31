@@ -330,6 +330,7 @@ async fn journal_and_lose(
 ) -> ErasureRecord {
     let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
     let erasure = Erasure {
+        covers_record: None,
         scope,
         tenant_id: Some(scope.id),
         space_id: None,
