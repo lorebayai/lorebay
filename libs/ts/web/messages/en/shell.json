@@ -1,4 +1,7 @@
 {
+  "fold": {
+    "count": "<label></label> <number>{count, number}</number>"
+  },
   "agentPane": {
     "back": "Back to My agents",
     "close": "Close",

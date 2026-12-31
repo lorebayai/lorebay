@@ -46,6 +46,7 @@ export interface Thing {
   line: string;
   /** A person or an agent. */
   who?: string;
+  byAgent?: boolean;
   date?: string;
   check?: string;
   key?: string;
@@ -81,6 +82,7 @@ export interface ChapterEvent {
     | "plan"
     | "update"
     | "read-back"
+    | "history"
     | "pursuit"
     | "check"
     | "terms"
@@ -106,7 +108,7 @@ export interface Chapter {
   ended?: string;
   live?: boolean;
   hasFailure?: boolean;
-  /** Who sent the update that closed it. */
+  /** The chapter's recorded author, when available. */
   by?: string;
   events?: readonly ChapterEvent[];
   spend?: string;

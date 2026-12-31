@@ -3470,9 +3470,9 @@ export const CheckCouldNotBeSavedPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   async play(context) {
     const view = within(context.canvasElement);
-    const checksBtn = view.queryByRole("button", { name: /checked/i });
-    if (checksBtn && checksBtn.getAttribute("aria-expanded") !== "true") {
-      await context.userEvent.click(checksBtn);
+    const checks = view.getByRole("button", { name: /^1 of 2 checked$/u });
+    if (checks.getAttribute("aria-expanded") !== "true") {
+      await context.userEvent.click(checks);
     }
     const { view: checkView } = await submitFailedCheck(context);
     await expect(

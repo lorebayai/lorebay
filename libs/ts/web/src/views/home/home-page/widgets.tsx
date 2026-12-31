@@ -15,6 +15,7 @@ import {
   MenuContent,
   MenuGroup,
   MenuGroupLabel,
+  MenuItem,
   MenuRadioGroup,
   MenuRadioItem,
   MenuSeparator,
@@ -125,6 +126,8 @@ export function WidgetCard({
   scopes,
   onClear,
   onRetry,
+  onHide,
+  phone,
   loading = false,
   preview = false,
   waiting = false,
@@ -145,6 +148,8 @@ export function WidgetCard({
   onClear?: (scope: string) => void;
   /** The widget couldn't load; this replaces its children with the failure. */
   onRetry?: () => void;
+  onHide?: () => void;
+  phone?: boolean;
   loading?: boolean;
   waiting?: boolean;
   preview?: boolean;
@@ -198,14 +203,32 @@ export function WidgetCard({
   // A space the reader left has no name here, so it gets no chip.
   const knownScopes =
     scopes?.filter((scope) => spaces.some(({ id }) => id === scope)) ?? [];
-  const menu = onPrefs && !preview && (
-    <WidgetOptions
-      title={title}
-      prefs={prefs}
-      onPrefs={onPrefs}
-      orders={orders}
-      filters={filters}
-    />
+  const menu = onHide ? (
+    <Menu presentation={phone ? "sheet" : undefined}>
+      <MenuTrigger
+        render={
+          <IconButton
+            className={css.touchIcon}
+            icon={Ellipsis}
+            label={t("web.home.widgets.optionsLabel", { title })}
+          />
+        }
+      />
+      <MenuContent align="end">
+        <MenuItem onSelect={onHide}>{t("web.home.widgets.hideSetup")}</MenuItem>
+      </MenuContent>
+    </Menu>
+  ) : (
+    onPrefs &&
+    !preview && (
+      <WidgetOptions
+        title={title}
+        prefs={prefs}
+        onPrefs={onPrefs}
+        orders={orders}
+        filters={filters}
+      />
+    )
   );
   const content = (
     <>

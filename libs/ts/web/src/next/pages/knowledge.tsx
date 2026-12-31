@@ -6,7 +6,7 @@ import { pageTitleMetadata } from "../page-metadata";
 import { formats } from "@lorebay/ui/format";
 import { listAgents } from "../../api/agents";
 import { getKnowledgeRequest } from "../../api/knowledge";
-import { isReleased } from "../../capabilities";
+import { emailOffered, isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { decodeSegment } from "../../routes/web-address";
 import { requestAddress, webAddress } from "../../server/address";
@@ -139,7 +139,7 @@ async function readKnowledgePage(params: Params, search: Search) {
     readFrameProjection(),
     readSpacePage({ namespace: params.namespace, space: params.space }),
     readFrameTimeZone(),
-    host.slots.spaceBanner ? readDiscovery() : undefined,
+    readDiscovery(),
   ]);
   const requestedVersion = parseVersionQuery(search.r);
   const viewQuery = singleQuery(search.view);
@@ -474,17 +474,15 @@ async function KnowledgePage({
           focusedRequestKey={focusedRequestKey}
           today={today}
           needsTool={needsTool}
-          hostBanner={
-            discovery &&
-            host.slots.spaceBanner?.(
-              slotContext(
-                discovery,
-                namespace,
-                { id: space.id, slug: space.slug },
-                locale,
-              ),
-            )
-          }
+          emailOffered={emailOffered(discovery.capabilities)}
+          hostBanner={host.slots.spaceBanner?.(
+            slotContext(
+              discovery,
+              namespace,
+              { id: space.id, slug: space.slug },
+              locale,
+            ),
+          )}
         />
       </PinUndoScope>
     </>

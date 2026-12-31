@@ -14,6 +14,6 @@ The shell around the pages is drawn in
 | [Remove someone](remove-someone/overview.md) | Remove someone or make them a Viewer, and pass on their work. |
 | [Spaces](org-spaces/overview.md) | Every space of a namespace you're in or could join. |
 | [Overview](space-overview/overview.md) | A space's shared widgets, and how its leads arrange them. |
-| [Get started](get-started/overview.md) | The setup card for a new space's or Personal namespace's first steps. |
+| [First steps](get-started/overview.md) | The setup card for a new space's or Personal namespace's first steps. |
 | [Activity](activity/overview.md) | What changed in this space, as cards. |
 | [Space settings](space-settings/overview.md) | A space's name, access and agent rules, and archiving or deleting it. |

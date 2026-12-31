@@ -9,7 +9,7 @@ import { TaskPageView } from "../views/spaces/tasks/task-page/task-page-view";
 import { sampleNavigation, sharedFrame } from "./frame";
 import { SampleAppFrame } from "./frame-search";
 import { requests } from "./inbox";
-import { agentServer, joinTools } from "./people";
+import { agentServer, joinTargets, joinTools } from "./people";
 import { requiredFixture } from "./required-fixture";
 import { taskSample } from "./task";
 import { taskAddress, taskShortLink } from "./task-address";
@@ -92,6 +92,7 @@ export function TaskOfferStory({
         : undefined,
   };
   const taskHref = taskAddress({ key: scene.key, space: scene.space });
+  const joinTarget = joinTargets().find(({ id }) => id === scene.spaceId);
   const link = taskShortLink(scene.key);
   const requestHref = `${taskHref}?request=${question.id}`;
   const taking = state === "taken" || state === "connect";
@@ -198,7 +199,9 @@ export function TaskOfferStory({
               organization={world.org.name}
               tools={joinTools(agentServer)}
               phone={phone}
-              address={sampleBases.web + taskHref}
+              address={sampleBases.web.replace(/^https:\/\//u, "") + taskHref}
+              prompt={joinTarget?.prompt}
+              space={joinTarget?.name}
               onChoose={noop}
             />
           )

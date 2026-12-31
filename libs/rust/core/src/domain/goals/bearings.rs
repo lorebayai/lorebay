@@ -364,7 +364,8 @@ async fn requests(
     }
     let repo = PersonRequestRepository::builder().connection(tx).build();
     let now = live_database_now(tx).await?;
-    let open = repo.open_on_goal(goal.id, now).await?;
+    let reopened = super::reopened_gates(tx, super::GateScope::Goals(&[goal.id]), now).await?;
+    let open = repo.open_on_goal(goal.id, now, &reopened).await?;
     if open.is_empty() {
         return Ok((None, None));
     }
@@ -378,7 +379,9 @@ async fn requests(
         return Ok((Some(base.clone()), Some(base)));
     }
     let person = require_stored_id(caller.person_id())?;
-    let own = repo.waiting_on_goal(goal.id, person, now).await?;
+    let own = repo
+        .waiting_on_goal(goal.id, person, now, &reopened)
+        .await?;
     if own.is_empty() {
         return Ok((Some(base.clone()), Some(base)));
     }

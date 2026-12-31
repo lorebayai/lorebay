@@ -5,15 +5,12 @@ import { pageTitleMetadata } from "../page-metadata";
 
 import { readTaskOutline } from "../../api/outlines";
 import { readTask } from "../../api/tasks";
-import {
-  DEFAULT_LIVE_VIEW_CHOICE,
-  getLiveViewChoice,
-  type LiveViewChoice,
-} from "../../api/view-choices";
+import { readLiveChapter } from "./live-chapter";
+import { readViewChoice } from "./live-view-choice";
 import { isReleased } from "../../capabilities";
 import { routePath } from "../../routes";
 import { requestAddress } from "../../server/address";
-import { call, WebApiError } from "../../server/caller";
+import { call } from "../../server/caller";
 import { getConfig } from "../../server/config";
 import { readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
@@ -35,41 +32,6 @@ import { TaskLiveClient } from "./task-live-client";
 import { CHAPTER } from "./task-live-projection";
 
 export const generateMetadata = pageTitleMetadata("task");
-
-/** A whole chapter, or null when the task has none by that number. */
-async function readChapter(
-  scope: { namespace: string; space: string; task: string },
-  number: string,
-  order: LiveViewChoice["twin_order"],
-) {
-  const input = { ...scope, chapter: number, order, limit: "100" };
-  try {
-    const answer = await call(readTaskOutline, input);
-    let cursor = answer.next_cursor;
-    while (cursor !== null) {
-      const page = await call(readTaskOutline, { ...input, cursor });
-      answer.objects.push(...page.objects);
-      cursor = page.next_cursor;
-    }
-    return { ...answer, next_cursor: null };
-  } catch (error) {
-    if (
-      error instanceof WebApiError &&
-      error.fieldErrors?.some(({ field }) => field === "chapter")
-    )
-      return null;
-    throw error;
-  }
-}
-
-async function readViewChoice(namespace: string): Promise<LiveViewChoice> {
-  try {
-    return await call(getLiveViewChoice, { namespace });
-  } catch (error) {
-    if (error instanceof WebApiError && error.status === 401) throw error;
-    return DEFAULT_LIVE_VIEW_CHOICE;
-  }
-}
 
 async function readTaskLivePage(
   { namespace, space, key }: TaskParams,
@@ -108,7 +70,15 @@ async function readTaskLivePage(
   const number = at ?? index.header?.latest_chapter?.toString();
   const chapter =
     number && CHAPTER.test(number)
-      ? await readChapter(scope, number, choice.twin_order)
+      ? await readLiveChapter((cursor) =>
+          call(readTaskOutline, {
+            ...scope,
+            chapter: number,
+            order: choice.twin_order,
+            limit: "100",
+            cursor,
+          }),
+        )
       : null;
   return {
     kind: "open",

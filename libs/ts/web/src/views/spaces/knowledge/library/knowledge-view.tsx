@@ -1178,15 +1178,28 @@ function KnowledgeLibrary(
                     )}
                     {entry.removed && (
                       <div className={styles.coverTools}>
-                        <IconButton
-                          className={styles.coverIcon}
-                          size={phone ? "touch" : "md"}
-                          icon={Link2}
-                          label={t("web.library.header.copyLink")}
-                          onClick={() => {
-                            handleEntryAction("/copy-link");
-                          }}
-                        />
+                        {props.entryActions?.length ? (
+                          <EntryMenu
+                            name={entry.name}
+                            showHistory={false}
+                            activity={false}
+                            canEdit={false}
+                            actions={props.entryActions}
+                            phone={phone}
+                            onAction={handleEntryAction}
+                            cover
+                          />
+                        ) : (
+                          <IconButton
+                            className={styles.coverIcon}
+                            size={phone ? "touch" : "md"}
+                            icon={Link2}
+                            label={t("web.library.header.copyLink")}
+                            onClick={() => {
+                              handleEntryAction("/copy-link");
+                            }}
+                          />
+                        )}
                         {hasPhoneSearch && (
                           <IconButton
                             data-cover-search=""

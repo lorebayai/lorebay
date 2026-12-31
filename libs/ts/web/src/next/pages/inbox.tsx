@@ -278,6 +278,7 @@ export default withAreas(
   [
     "web.catchUp",
     "web.connectAi",
+    "ui.spaces",
     "ui.diffView",
     "ui.files",
     "web.knowledge",

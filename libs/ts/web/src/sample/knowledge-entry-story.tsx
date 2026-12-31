@@ -2207,9 +2207,7 @@ function KnowledgeRecordStory({
       : []),
     ...(hasEraseAuthority
       ? [{ id: "/erase", label: "Erase for good", disabled: !canErase }]
-      : admin
-        ? [{ id: "/erase-rights", label: "Who can erase?" }]
-        : []),
+      : []),
   ];
   const canVoid = (version: EntryVersion) => Boolean(version.mayTakeBack);
 
@@ -2458,6 +2456,7 @@ function KnowledgeRecordStory({
         recordId={active.id}
         revision={versions[0]?.n ?? 1}
         canErase={canErase}
+        emailOffered
         key={dialog}
         dialog={dialog}
         spaceName={spaceName}
@@ -2636,7 +2635,7 @@ function KnowledgeRecordStory({
               completedAction={
                 state === "erase-proposal" && canErase ? (
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size={phone ? "touch" : "lg"}
                     onClick={() => {
                       setDialog("erase-proposal");
