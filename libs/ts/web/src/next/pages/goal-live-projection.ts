@@ -204,7 +204,7 @@ export function projectGoalLive(
                 who: history ? "" : record.by,
                 date: base.date,
                 key: history ? `${record.kind}:${entry.id}` : entry.id,
-                revision: entry.kind === "round" ? entry.record.number : 0,
+                revision: 0,
                 kind: entry.kind === "event" ? "history" : entry.kind,
               });
             if (entry.kind !== "round") return [];

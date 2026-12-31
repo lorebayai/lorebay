@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { WaitingRequestBar } from "@lorebay/ui/goal-live-road";
+import { WaitingRequestBar, type RoadActor } from "@lorebay/ui/goal-live-road";
 import { Notice } from "@lorebay/ui/notice";
 import { useEffect, useState } from "react";
 import type { GoalOutline, GoalReadCheck } from "../../api/goals";
@@ -57,9 +57,9 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
     canConfirm,
   );
   const { pursuer, latest_update: update } = goal;
-  const actors: Record<string, { name: string; harness: string }> = {};
-  function addActor(name: string, harness: string, sponsor?: string) {
-    const actor = { name, harness };
+  const actors: Record<string, RoadActor> = {};
+  function addActor(name: string, harness?: string, sponsor?: string) {
+    const actor: RoadActor = { name, harness, tint: 1 };
     if (sponsor) actors[`${sponsor}'s ${name}`] = actor;
     actors[name] ??= actor;
     return actor;
@@ -74,11 +74,11 @@ export function GoalLiveClient({ outline, choice, at, ...props }: Props) {
     vendor,
     sponsor,
   }: GoalReadCheck["findings"][number]["source"]) {
-    if (vendor) addActor(by.name, vendor, sponsor?.name);
+    if (sponsor) addActor(by.name, vendor ?? undefined, sponsor.name);
   }
   function addAsker({ asker }: (typeof requests)[number]) {
-    if (asker?.kind === "agent" && asker.vendor)
-      addActor(asker.name, asker.vendor.name, asker.sponsor.name);
+    if (asker?.kind === "agent")
+      addActor(asker.name, asker.vendor?.name, asker.sponsor.name);
   }
   for (const entry of outline.objects) {
     if (entry.kind === "finding") addFinding(entry.record.source);
