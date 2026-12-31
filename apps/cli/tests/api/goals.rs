@@ -968,16 +968,7 @@ async fn goal_proposal_can_be_approved_after_space_restore() {
             .await,
     );
     let approved = server
-        .run(&[
-            "goal",
-            "approve",
-            "G-2",
-            "--space",
-            &space,
-            "--due",
-            "2099-12-30",
-            "--json",
-        ])
+        .run(&["goal", "approve", "G-2", "--space", &space, "--json"])
         .await;
     assert_success(&approved);
     assert_eq!(body(&approved)["state"], "active");
