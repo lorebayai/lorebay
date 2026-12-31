@@ -431,7 +431,12 @@ async function readPublishedComparison(reader: Page, address: URL) {
   const picker = secondTab.getByRole("button", { name: "Compare with" });
   const toVersion = secondTab.getByRole("combobox", { name: "To version" });
   await expect(picker.or(toVersion)).toBeVisible();
-  if (await picker.isVisible()) await picker.click();
+  if (await picker.isVisible()) {
+    await expect(
+      secondTab.getByRole("button", { name: /^File v2\b.*To version/u }),
+    ).toBeVisible();
+    await picker.click();
+  }
   await expect(toVersion).toContainText("File v2");
   await secondTab.close();
   await reader.goto(`${address.href}?compare=1..3`);

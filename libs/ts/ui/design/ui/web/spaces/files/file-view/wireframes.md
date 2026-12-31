@@ -8,7 +8,9 @@ One bar sits above the full-width tray. It has the path back ("Files"), the
 28px title, comments and version counts, the menu, "Download", and a filled
 "Review" when the file waits on the reader. Versions and Details open on
 request in a 400px overlay on desktop and a full screen on phone. Versions
-show a date, face or agent mark, and "Now" on the latest copy. Details carry
+show a date, face or agent mark, and "Now" on the latest live copy. On a
+phone, choose an older version to reach "Use this version again" in its menu.
+Details carry
 the selected version's number, provenance, verdict, scan and work state,
 and the original description when corrected. Embedded files use disclosures
 within their existing panel.
@@ -77,8 +79,9 @@ Stories in Storybook
 ## Compare two versions
 
 The 280px Versions column stands beside the comparison on desktop.
-"Compare with" reveals the pair selectors. They are already visible on
-narrow screens. Markdown shows whole paragraphs with struck-through
+"Compare with" reveals the pair selectors. When the comparison ends at an
+older copy, its row is marked "To version". The selectors are already visible
+on narrow screens. Markdown shows whole paragraphs with struck-through
 removals and bold, underlined additions. Source is available when the
 versions can be rendered as Markdown. Matching pictures use a before/after
 slider and pictures of different sizes are side by side. Readers can use an

@@ -166,6 +166,9 @@
   flex: 1;
   align-items: stretch;
 }
+.root[data-media]:not([data-panel], [data-wide]) .layout[data-compare] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
 .tray[data-media] {
   display: grid;
   flex: 1;
@@ -252,7 +255,6 @@
   display: grid;
   align-content: start;
   gap: var(--space-sm);
-  --row-status-width: auto;
 }
 .compareVersions h2 {
   margin: 0;
@@ -261,10 +263,58 @@
 .filePanel {
   --side-panel-width: var(--side-panel-member-width);
 }
-.versionControls {
-  display: inline-flex;
+.versionRow {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-md);
+}
+.versionRow:not(:last-child) {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+.versionRow:not(:first-child) {
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+.versionRow[data-selected] {
+  background: var(--color-primary-subtle);
+}
+.versionOpen {
+  display: flex;
+  flex: 1;
   align-items: center;
   gap: var(--space-xs);
+  padding: var(--space-xs) var(--space-sm);
+  min-inline-size: 0;
+  min-block-size: var(--space-target-touch);
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .versionRow:not([data-selected]) .versionOpen:hover {
+    background: var(--color-surface-hover);
+  }
+}
+.versionOpen:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+.versionLabel {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.tombstoneReason {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
 }
 .versionDetails {
   display: grid;
@@ -275,20 +325,7 @@
   margin: 0;
 }
 .versions {
-  --row-status-width: 0px;
-
   margin-block-start: var(--space-sm);
-}
-.versionFacts,
-.versionCheck {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2xs);
-  white-space: normal;
-}
-.versionMeasurements {
-  white-space: nowrap;
 }
 .evidence {
   container: goal / inline-size;
@@ -414,11 +451,6 @@
   .note[data-in-header] {
     display: none;
   }
-}
-.mobileRail {
-  container: file-details / inline-size;
-  display: grid;
-  gap: var(--space-xs);
 }
 .comments {
   list-style: none;

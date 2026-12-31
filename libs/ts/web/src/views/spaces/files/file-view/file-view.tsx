@@ -56,7 +56,6 @@ import {
   Dot,
   Face,
   Modal,
-  Row,
   RowGroup,
   SpacePageLoading,
 } from "@lorebay/ui/space-list";
@@ -1430,32 +1429,7 @@ function FileRecordView({
     restoreOrigin.current = event.currentTarget;
   }
   function restoreControls(version: number) {
-    if (!canRestore(version)) return;
-    const restoreLabel = t("web.files.fileView.restoreRow");
-    const restore = () => {
-      offer({ kind: "restore", version });
-    };
-    if (phone) {
-      const label = t("web.files.fileView.versionActions", { version });
-      return (
-        <Menu presentation="sheet">
-          <MenuTrigger
-            render={
-              <IconButton
-                size="touch"
-                label={label}
-                icon={Ellipsis}
-                onFocus={rememberRestoreOrigin}
-                onClick={rememberRestoreOrigin}
-              />
-            }
-          />
-          <MenuContent aria-label={label}>
-            <MenuItem onSelect={restore}>{restoreLabel}</MenuItem>
-          </MenuContent>
-        </Menu>
-      );
-    }
+    if (phone || !canRestore(version)) return;
     return (
       <Button
         size="sm"
@@ -1463,7 +1437,7 @@ function FileRecordView({
         aria-label={t("web.files.fileView.restoreVersionLabel", { version })}
         onClick={(event) => {
           rememberRestoreOrigin(event);
-          restore();
+          offer({ kind: "restore", version });
         }}
       >
         {t("web.files.fileView.restoreRow")}
@@ -1528,75 +1502,91 @@ function FileRecordView({
         className={staged && !inCompare ? css.sheetVersions : undefined}
       >
         {choices.map((version) => {
-          const current = version.number === allVersions[0]?.number;
           const tombstone =
             version.tombstone ??
             (version.deleted && tombstoneText(t, version.deleted));
-          const selected = inCompare
-            ? first?.number === version.number
-            : currentNumber === version.number;
-          const comparesWithLatest = inCompare && newest && !current;
+          const current = !tombstone && version.number === newest?.number;
+          const selected =
+            version.number === (inCompare ? first?.number : currentNumber);
+          const compareTarget =
+            inCompare && !current && version.number === last?.number;
+          const href = inCompare ? undefined : routeHref(version.href, "file");
+          const open = () => {
+            change(
+              inCompare && newest && version.number !== newest.number
+                ? {
+                    record: subject.recordId,
+                    compare: [version.number, newest.number],
+                  }
+                : { record: subject.recordId, version: version.number },
+            );
+          };
           const warning = workState(t, version.state);
-          return (
-            <Row
-              key={version.number}
-              leading={null}
-              href={inCompare ? undefined : routeHref(version.href, "file")}
-              title={
-                tombstone ? (
-                  t("web.files.fileView.versionDeleted", {
+          const content = tombstone ? (
+            <span className={css.versionLabel}>
+              {t("web.files.fileView.versionDeleted", {
+                version: version.number,
+              })}
+              <span className={css.tombstoneReason}>{tombstone}</span>
+            </span>
+          ) : (
+            <>
+              <span className={css.versionLabel}>
+                <VisuallyHidden>
+                  {t("web.files.fileView.fileVersion", {
                     version: version.number,
-                  })
+                  })}{" "}
+                  ·{" "}
+                </VisuallyHidden>
+                <LtrValue>{keepTogether(version.date)}</LtrValue>
+              </span>
+              {!inCompare &&
+                (version.verdict === "to review" ? (
+                  <Dot
+                    word={t("web.files.fileView.verdictToReview")}
+                    tone="attention"
+                  />
                 ) : (
-                  <>
-                    <VisuallyHidden>
-                      {t("web.files.fileView.fileVersion", {
-                        version: version.number,
-                      })}{" "}
-                      ·{" "}
-                    </VisuallyHidden>
-                    <LtrValue>{keepTogether(version.date)}</LtrValue>
-                  </>
-                )
-              }
-              reason={tombstone || undefined}
-              controls={
-                <span className={css.versionControls}>
-                  {!inCompare &&
-                    !tombstone &&
-                    (version.verdict === "to review" ? (
-                      <Dot
-                        word={t("web.files.fileView.verdictToReview")}
-                        tone="attention"
-                      />
-                    ) : (
-                      warning && <Dot word={warning} tone="risk" />
-                    ))}
-                  {current && <span>{t("web.files.fileView.now")}</span>}
-                  {!tombstone && (
-                    <span title={version.author.name}>
-                      {version.author.agent || version.author.harness ? (
-                        <Agent {...version.author} tileSize="sm" />
-                      ) : (
-                        <Face name={version.author.name} size="sm" />
-                      )}
-                    </span>
-                  )}
-                  {!inCompare && restoreControls(version.number)}
-                </span>
-              }
-              selected={selected}
-              onOpen={() => {
-                change(
-                  comparesWithLatest
-                    ? {
-                        record: subject.recordId,
-                        compare: [version.number, newest.number],
-                      }
-                    : { record: subject.recordId, version: version.number },
-                );
-              }}
-            />
+                  warning && <Dot word={warning} tone="risk" />
+                ))}
+              {current && <span>{t("web.files.fileView.now")}</span>}
+              {compareTarget && (
+                <span>{t("web.files.fileView.compareTo")}</span>
+              )}
+              {version.author.agent || version.author.harness ? (
+                <Agent {...version.author} tileSize="sm" />
+              ) : (
+                <Face name={version.author.name} size="sm" />
+              )}
+            </>
+          );
+          const trigger = {
+            className: css.versionOpen,
+            "aria-current": selected || undefined,
+          };
+          return (
+            <div
+              key={version.number}
+              className={css.versionRow}
+              data-selected={selected || undefined}
+            >
+              {href ? (
+                <a
+                  {...trigger}
+                  href={href}
+                  onClick={(event) => {
+                    followRouteLink(event, href, open);
+                  }}
+                >
+                  {content}
+                </a>
+              ) : (
+                <button {...trigger} type="button" onClick={open}>
+                  {content}
+                </button>
+              )}
+              {!inCompare && restoreControls(version.number)}
+            </div>
           );
         })}
       </RowGroup>

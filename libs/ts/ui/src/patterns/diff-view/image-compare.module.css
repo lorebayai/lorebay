@@ -56,7 +56,11 @@
   z-index: 2;
   position: absolute;
   inset-block: 0;
-  inset-inline-start: var(--image-split);
+  inset-inline-start: clamp(
+    0px,
+    calc(var(--image-split) - var(--space-border)),
+    calc(100% - 2 * var(--space-border))
+  );
   inline-size: calc(2 * var(--space-border));
   background-color: var(--color-outline-strong);
   pointer-events: none;

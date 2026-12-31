@@ -200,23 +200,12 @@ export const RestoredVersionListPhone: Story = {
       "Versions",
       userEvent,
     );
-    const menu = within(versions).getByRole("button", {
-      name: "More actions for file v1",
-    });
-    // Safari can open the menu without focusing the tapped button.
-    menu.addEventListener(
-      "mousedown",
-      (event) => {
-        event.preventDefault();
-      },
-      { once: true },
-    );
-    await userEvent.click(menu);
-    await userEvent.click(
-      await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
-        name: "Use this version again",
+    await expect(
+      within(versions).queryByRole("button", {
+        name: /^Use this version again|More actions for file/u,
       }),
-    );
+    ).not.toBeInTheDocument();
+    await openPhoneRestore(canvas.getByRole("article"), versions, userEvent);
     const dialog = within(canvasElement.ownerDocument.body).getByRole(
       "alertdialog",
       { name: "Use this version again?" },
@@ -231,6 +220,26 @@ export const RestoredVersionListPhone: Story = {
     );
   },
 };
+
+async function openPhoneRestore(
+  article: HTMLElement,
+  versions: HTMLElement,
+  userEvent: Parameters<NonNullable<Story["play"]>>[0]["userEvent"],
+) {
+  const file = within(article);
+  const page = within(article.ownerDocument.body);
+  await userEvent.click(
+    within(versions).getByRole("link", { name: /^File v1\b/u }),
+  );
+  await waitFor(() => expect(versions).not.toBeInTheDocument());
+  await userEvent.click(
+    file.getByRole("button", { name: "More file actions" }),
+  );
+  await userEvent.click(
+    await page.findByText("Use this version again", { exact: true }),
+  );
+}
+
 export const RestoreWithDeletedLatest: Story = {
   ...story("restore-deleted-latest"),
   name: "Restore the newest live copy after the latest version was deleted",
@@ -240,8 +249,26 @@ export const RestoreWithDeletedLatest: Story = {
       "Versions",
       userEvent,
     );
+    await expect(
+      within(versions).getByRole("link", { name: /^File v2\b/u }),
+    ).toHaveTextContent("Now");
     await userEvent.click(
-      within(versions).getByRole("button", {
+      within(versions).getByRole("button", { name: /^Compare$/u }),
+    );
+    const comparison = await canvas.findByRole("complementary", {
+      name: "Versions",
+    });
+    await userEvent.click(
+      within(comparison).getByRole("button", { name: /^File v2\b/u }),
+    );
+    await waitFor(() => expect(comparison).not.toBeInTheDocument());
+    const reopened = await openFileSection(
+      canvas.getByRole("article"),
+      "Versions",
+      userEvent,
+    );
+    await userEvent.click(
+      within(reopened).getByRole("button", {
         name: "Use this version again, v2",
       }),
     );
@@ -261,21 +288,18 @@ export const RefusedRestore: Story = {
   ...story("restore-refused"),
   name: "Restore refused by a storage limit",
   play: async ({ args, canvas, canvasElement, userEvent }) => {
-    const versions = within(
-      await openFileSection(canvas.getByRole("article"), "Versions", userEvent),
+    const versions = await openFileSection(
+      canvas.getByRole("article"),
+      "Versions",
+      userEvent,
     );
     if (args.phone) {
-      await userEvent.click(
-        versions.getByRole("button", { name: "More actions for file v1" }),
-      );
-      await userEvent.click(
-        await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
-          name: "Use this version again",
-        }),
-      );
+      await openPhoneRestore(canvas.getByRole("article"), versions, userEvent);
     } else {
       await userEvent.click(
-        versions.getByRole("button", { name: "Use this version again, v1" }),
+        within(versions).getByRole("button", {
+          name: "Use this version again, v1",
+        }),
       );
     }
     const dialog = await within(canvasElement.ownerDocument.body).findByRole(

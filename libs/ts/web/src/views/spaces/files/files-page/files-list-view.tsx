@@ -213,7 +213,7 @@ function PhoneStatusMarks({
         ) : (
           <span className={css.phoneStatusShort} title={cantOpen.text}>
             <span className={css.dot} data-tone="warning" aria-hidden="true" />
-            {t("web.files.filesPage.cantOpen")}
+            {t("web.files.filesPage.cantOpen")}{" "}
             <VisuallyHidden>{cantOpen.text}</VisuallyHidden>
           </span>
         ))}
@@ -1098,17 +1098,20 @@ export function FilesListView(props: FilesListViewProps) {
                 </span>
                 <span className={css.tileMeta}>
                   <span className={css.tileTitle}>{item.title}</span>
-                  {item.toReview ? (
-                    <StatusMarks toReview warnings={[]} />
+                  {item.toReview || item.cantOpen ? (
+                    <StatusMarks
+                      toReview={item.toReview}
+                      cantOpen={item.toReview ? undefined : item.cantOpen}
+                      warnings={[]}
+                    />
                   ) : (
-                    !item.cantOpen && (
-                      <span className={css.statusLine}>{item.age}</span>
-                    )
+                    <span className={css.statusLine}>{item.age}</span>
                   )}
                 </span>
-                {(Boolean(item.cantOpen) || item.warnings.length > 0) && (
+                {((item.toReview && item.cantOpen) ||
+                  item.warnings.length > 0) && (
                   <StatusMarks
-                    cantOpen={item.cantOpen}
+                    cantOpen={item.toReview ? item.cantOpen : undefined}
                     warnings={item.warnings}
                   />
                 )}

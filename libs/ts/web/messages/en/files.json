@@ -46,7 +46,6 @@
     "removeConfirm": "Remove attachment",
     "restoreConfirm": "Use this version again",
     "restoreRow": "Use this version again",
-    "versionActions": "More actions for file v{version}",
     "restoreUnanswered": "No answer came back.",
     "restoreReadFailed": "Couldn’t check the version history.",
     "restoreStorageLimit": "Storage limit set by <v>{setter}</v>.",
