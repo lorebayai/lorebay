@@ -100,6 +100,5 @@ Matching migration names do not guarantee compatibility across releases.
 Check [configuration.md](configuration.md) for server and renderer settings,
 and the web's list sizes, waits and delays. Unknown keys refuse startup
 together; unknown `release.<surface>` keys log a warning and start. Update
-older `lorebay` CLI and skill plugin installs before relying on non-default
-server limits such as `capacity.request_timeout`, `tasks.claim_lease`, or
-`agents.advanced.hook.*`; see [Running well](configuration.md#running-well).
+older `lorebay` CLI and skill plugin installs before changing a limit they
+follow; see [Running well](configuration.md#running-well).
