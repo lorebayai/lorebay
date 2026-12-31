@@ -71,7 +71,6 @@ pub enum FoundLink {
     },
     Goal {
         tenant_id: String,
-        space_id: String,
         goal_id: String,
     },
     Knowledge {
@@ -214,7 +213,6 @@ async fn find_record_link<C: ConnectionTrait>(
             .await?
             .map(|goal| FoundLink::Goal {
                 tenant_id: goal.tenant_id.to_string(),
-                space_id: goal.space_id.to_string(),
                 goal_id: goal.id.to_string(),
             })),
         "r" => Ok(PersonRequestRepository::builder()
@@ -756,9 +754,9 @@ pub async fn resolve_short_link(
         {
             read_item_link(state, caller, item, token, version).await
         }
-        Some(FoundLink::Goal {
-            tenant_id, goal_id, ..
-        }) if expected_kind == "g" && tenant_id == &caller.tenant_id => {
+        Some(FoundLink::Goal { tenant_id, goal_id })
+            if expected_kind == "g" && tenant_id == &caller.tenant_id =>
+        {
             resolve_goal_short_link(state, caller, goal_id, version).await
         }
         Some(item @ FoundLink::Knowledge { tenant_id, .. })
@@ -982,12 +980,9 @@ pub async fn read_browser_link(
         return Err(LinkReadError::NotFound);
     }
     let outcome = match (expected, found) {
-        (
-            LinkKind::Goal,
-            FoundLink::Goal {
-                space_id, goal_id, ..
-            },
-        ) => read_goal_or_miss(state, reader, (space_id, goal_id), (token, version)).await?,
+        (LinkKind::Goal, FoundLink::Goal { goal_id, .. }) => {
+            read_goal_or_miss(state, reader, (goal_id, token), version).await?
+        }
         (LinkKind::Request, FoundLink::Request { request_id, .. }) => {
             read_request_or_miss(state, reader, (request_id, token)).await?
         }
@@ -1013,16 +1008,46 @@ pub async fn read_browser_link(
     }
 }
 
+async fn goal_space_or_not_found(
+    state: &LibraryState,
+    reader: &Caller,
+    goal_id: &str,
+) -> Result<ReadOutcome, LinkReadError> {
+    let target = CallTarget::Object(TargetKind::Goal, goal_id);
+    let result: Result<ReadOutcome, GoalError> = state
+        .run_read(reader, "get_goal", target, async |handle| {
+            let space = GoalRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .by_id(goal_id)
+                .await?
+                .filter(|goal| goal.tenant_id.to_string() == reader.tenant_id)
+                .map(|goal| goal.space_id.to_string());
+            Ok(match space {
+                Some(id) => ReadOutcome::NotMember(id),
+                None => ReadOutcome::NotFound,
+            })
+        })
+        .await;
+    match result {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => match goal_link_error(error) {
+            LinkReadError::Internal(error) => Err(LinkReadError::Internal(error)),
+            LinkReadError::NotFound => Ok(ReadOutcome::NotFound),
+        },
+    }
+}
+
 async fn read_goal_or_miss(
     state: &LibraryState,
     reader: &Caller,
-    (space_id, goal_id): (&str, &str),
-    (token, version): (&str, Option<i64>),
+    (goal_id, token): (&str, &str),
+    version: Option<i64>,
 ) -> Result<ReadOutcome, LinkReadError> {
     let link = match read_goal_link(state, reader, goal_id, version).await {
         Ok(link) => link,
         Err(GoalError::Access(SpaceAccessError::NotFound)) => {
-            return Ok(ReadOutcome::NotMember(space_id.to_owned()));
+            return goal_space_or_not_found(state, reader, goal_id).await;
         }
         Err(error) => {
             return match goal_link_error(error) {

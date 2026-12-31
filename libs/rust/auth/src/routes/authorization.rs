@@ -883,9 +883,7 @@ pub(crate) async fn get_link(
     match &found {
         FoundLink::ConsentHandOff => hand_off_link(&state, &caller, &token, &tenant.id).await,
         FoundLink::StepUpHandOff => step_up_link(&state, &caller, &token).await,
-        FoundLink::Goal {
-            tenant_id, goal_id, ..
-        } => {
+        FoundLink::Goal { tenant_id, goal_id } => {
             goal_link(
                 &state,
                 &caller,
