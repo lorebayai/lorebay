@@ -11,8 +11,8 @@ use crate::helpers::{
     assert_rollback_content, assert_rollback_refusals, assert_success, confirm_deletion, create,
     create_entry, create_person_request, done_body, knowledge_context, knowledge_json,
     knowledge_key, list_items, next_command, output_args, pages, person_request_json, piped_yes,
-    request_key, rollback_second_version, run_in_home, run_list_hint, save_agent_credentials,
-    show_entry, space_path, terminal, without_health_fields,
+    request_key, rollback_second_version, run_confirmed, run_in_home, run_list_hint,
+    save_agent_credentials, show_entry, space_path, terminal, without_health_fields,
 };
 use crate::network::{Proxy, assert_rule_continuation};
 use reqwest::Method;
@@ -252,8 +252,9 @@ async fn assert_contributor_and_viewer_rule(server: &Server, space: &str, refere
 
 async fn assert_viewer_rule_refusal(server: &Server, space: &str, reference: &str) {
     assert_success(
-        &server
-            .run(&[
+        &run_confirmed(
+            server,
+            &[
                 "member",
                 "change",
                 SECOND_USERNAME,
@@ -261,9 +262,9 @@ async fn assert_viewer_rule_refusal(server: &Server, space: &str, reference: &st
                 space,
                 "--role",
                 "viewer",
-                "--yes",
-            ])
-            .await,
+            ],
+        )
+        .await,
     );
     let viewer = server
         .run_as(

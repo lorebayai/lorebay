@@ -14,9 +14,9 @@ use crate::helpers::{
     create_contributor_request, create_entry, create_person_request, create_task, done_body,
     knowledge_context, knowledge_json, knowledge_key, list_items, output_args, parent_submission,
     person_request_json, propose_rollback, read_entry_version, request_key, request_proposal_id,
-    rule_request, rule_request_on, server_without_step_up, show_entry, show_person_request,
-    space_path, step_up_line, submit_agent_person_request, team, while_waiting,
-    without_health_fields,
+    rule_request, rule_request_on, run_confirmed, server_without_step_up, show_entry,
+    show_person_request, space_path, step_up_line, submit_agent_person_request, team,
+    while_waiting, without_health_fields,
 };
 use tokio::time::timeout;
 
@@ -677,8 +677,9 @@ async fn request_show_says_why_a_viewers_request_was_withdrawn() {
         .await;
     let key = pending["requests"][0]["key"].as_str().unwrap();
 
-    let changed = server
-        .run(&[
+    let changed = run_confirmed(
+        &server,
+        &[
             "member",
             "change",
             SECOND_USERNAME,
@@ -686,9 +687,9 @@ async fn request_show_says_why_a_viewers_request_was_withdrawn() {
             &space,
             "--role",
             "viewer",
-            "--yes",
-        ])
-        .await;
+        ],
+    )
+    .await;
     assert_success(&changed);
     let shown = server
         .run(&["request", "show", key, "--space", &space])
