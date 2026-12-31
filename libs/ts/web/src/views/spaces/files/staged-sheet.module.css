@@ -134,6 +134,10 @@
   align-items: center;
 }
 
+.detailPanel .facts[data-variant="sheet"] > div {
+  padding-block: var(--space-2xs);
+}
+
 .facts .byline {
   justify-content: end;
 }

@@ -182,9 +182,13 @@ export function StagedSheet({
               {!phone && details && (
                 <Disclosure open={expanded} onOpenChange={change}>
                   <DisclosureTrigger variant="detail">
-                    {t("web.files.stagedSheet.seeDetails")}
+                    {expanded
+                      ? t("web.files.stagedSheet.hideDetails")
+                      : t("web.files.stagedSheet.seeDetails")}
                   </DisclosureTrigger>
-                  <DisclosurePanel>{details}</DisclosurePanel>
+                  <DisclosurePanel className={css.detailPanel}>
+                    {details}
+                  </DisclosurePanel>
                 </Disclosure>
               )}
               {!phone && (secondary || primary) && (

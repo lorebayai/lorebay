@@ -295,6 +295,7 @@
   },
   "stagedSheet": {
     "seeDetails": "See details",
+    "hideDetails": "Hide details",
     "details": "Details",
     "noPreview": "No preview for this kind of file.",
     "storedBy": "Stored by",
