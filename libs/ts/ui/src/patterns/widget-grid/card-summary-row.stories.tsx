@@ -1,7 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Bot, FileCheck2, Target, Users } from "lucide-react";
 import { fn } from "storybook/test";
-import { people } from "../../story-data";
 import { CardSummaryList, CardSummaryRow } from "./card-summary-row";
 
 const meta = {
@@ -85,7 +84,7 @@ export const States: Story = {
       />
       <CardSummaryRow
         icon={Target}
-        label={`Goals assigned to ${people.long.name}`}
+        label="Goals covering quarterly regional handovers and launch checklists across all teams"
         fact="Off track"
         factTone="danger"
         onClick={args.onClick}

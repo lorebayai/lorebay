@@ -31,6 +31,7 @@ export interface WidgetGridFeedback {
 
 export interface WidgetGridGallery {
   value: WidgetGridValue;
+  addedKeys?: readonly string[];
   add: (item: WidgetGridItemInput) => string | undefined;
   remove: (key: string) => void;
   applyTemplate: (id: string) => void;

@@ -43,11 +43,7 @@ import {
 } from "../../primitives/toast";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { WidgetFrame, type WidgetFrameDesktopSize } from "../widget-frame";
-import {
-  CardGrid,
-  CardGridItem,
-  type WidgetGridValue,
-} from "../widget-grid";
+import { CardGrid, CardGridItem, type WidgetGridValue } from "../widget-grid";
 import {
   WidgetGallery,
   WidgetGallerySuggestion,

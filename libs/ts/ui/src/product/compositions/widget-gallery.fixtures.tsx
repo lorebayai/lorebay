@@ -31,7 +31,10 @@ import type {
   WidgetGridItemInput,
   WidgetGridValue,
 } from "../../patterns/widget-grid";
-import { WidgetFrame, type WidgetFrameProps } from "../../patterns/widget-frame";
+import {
+  WidgetFrame,
+  type WidgetFrameProps,
+} from "../../patterns/widget-frame";
 import { world } from "../story-data/world";
 import { AgentSpend } from "../widgets/agent-spend";
 import { storyAgentSpendInput } from "../widgets/agent-spend/agent-spend.fixtures";
@@ -98,7 +101,10 @@ export interface GalleryWidgetDefinition {
   icon: LucideIcon;
   render: (
     item: WidgetGridItem,
-    frameProps: Pick<WidgetFrameProps, "title" | "icon" | "size" | "headingLevel">,
+    frameProps: Pick<
+      WidgetFrameProps,
+      "title" | "icon" | "size" | "headingLevel"
+    >,
   ) => ReactNode;
 }
 
@@ -245,8 +251,9 @@ export const boardSpaces = world.spaces.map(({ id, name }) => ({
 }));
 const ops = world.spaces.find(({ id }) => id === "research");
 if (!ops) throw new Error("The widget gallery requires a sample space.");
-const opsRoot = `/${world.org.slug}/${ops.id}`;
-const opsScope = [ops.id];
+const opsId = ops.id;
+const opsRoot = `/${world.org.slug}/${opsId}`;
+const opsScope = [opsId];
 const homeSpaces = world.spaces.map(({ id, name }) => ({
   id,
   name,
@@ -389,14 +396,18 @@ export function useGalleryWidgets(context: BoardContext) {
             goals={boardGoals.filter(({ space }) =>
               home
                 ? !item.scope?.length || item.scope.includes(space)
-                : space === ops.id,
+                : space === opsId,
             )}
           />
         </WidgetFrame>
       )),
-      "done-lately": definition("Done lately", CheckCheck, (item, frameProps) => (
-        <DoneLately {...doneLately} {...frameProps} scopeIds={item.scope} />
-      )),
+      "done-lately": definition(
+        "Done lately",
+        CheckCheck,
+        (item, frameProps) => (
+          <DoneLately {...doneLately} {...frameProps} scopeIds={item.scope} />
+        ),
+      ),
       "latest-results": definition(
         "Latest results",
         FileText,

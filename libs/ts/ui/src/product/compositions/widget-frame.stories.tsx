@@ -1,5 +1,4 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { Activity, Calendar, History } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { Ellipsis } from "lucide-react";
 import { CardGrid, CardGridItem } from "../../patterns/widget-grid";
@@ -20,7 +19,7 @@ import {
 } from "../../primitives/toast";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { PhoneStoryShell } from "../story-data/phone-story-shell";
-import { space, world } from "../story-data/world";
+import { world } from "../story-data/world";
 import { AgentSpend } from "../widgets/agent-spend";
 import { storyAgentSpendInput } from "../widgets/agent-spend/agent-spend.fixtures";
 import { AskedByYou } from "../widgets/asked-by-you";
@@ -178,9 +177,6 @@ export const EmptyBesideReady: Story = {
   ),
 };
 
-const homeWidgets = {
-  "since-you-looked": {
-    title: "Since you looked",
 function HomeBoard() {
   return (
     <CardGrid className={styles.single} count={2}>
@@ -188,8 +184,6 @@ function HomeBoard() {
         <div data-widget-card="changes">
           <SinceYouLooked
             {...storySinceYouLookedHome}
-            title="Since you looked"
-            icon={History}
             size="S"
             headerActions={
               <Menu>
@@ -211,7 +205,7 @@ function HomeBoard() {
         </div>
       </CardGridItem>
       <CardGridItem>
-        <ThisWeek {...storyThisWeekHome} title="This week" icon={Calendar} size="S" />
+        <ThisWeek {...storyThisWeekHome} size="S" />
       </CardGridItem>
     </CardGrid>
   );
@@ -256,8 +250,6 @@ function OpsBoard() {
         <CardGridItem>
           <div data-widget-card="agents">
             <AtWorkNow
-              title="At work now"
-              icon={Activity}
               size="S"
               {...atWork}
               scopeIds={["research"]}

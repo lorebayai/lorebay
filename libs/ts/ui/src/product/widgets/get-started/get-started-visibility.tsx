@@ -142,9 +142,9 @@ export function useGetStartedVisibility({
     changeHidden(true);
   }
 
-  const renderToast: NonNullable<
-    NonNullable<WidgetGridProps["feedback"]>["renderToast"]
-  > = (notification) =>
+  const renderToast: NonNullable<WidgetGridFeedback["renderToast"]> = (
+    notification,
+  ) =>
     notification.data === getStartedHide ? (
       <Toast className={styles.undoToast} data-board-toast-center="">
         <ToastTitle />

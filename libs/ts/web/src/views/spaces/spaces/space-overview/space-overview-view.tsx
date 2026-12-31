@@ -21,11 +21,7 @@ import { AgentFace } from "@lorebay/ui/at-work-now";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
 import { useFormats } from "@lorebay/ui/format";
-import {
-  healthWords,
-  requestAddress,
-  Rows,
-} from "@lorebay/ui/widget-content";
+import { healthWords, requestAddress, Rows } from "@lorebay/ui/widget-content";
 import { Button } from "@lorebay/ui/button";
 import { Delayed } from "@lorebay/ui/delayed";
 import {
@@ -1009,7 +1005,10 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
               if (content.type === "rows" && content.seeAll) {
                 return content.seeAll.href
                   ? { kind: "href" as const, href: content.seeAll.href }
-                  : { kind: "action" as const, onClick: content.seeAll.onClick };
+                  : {
+                      kind: "action" as const,
+                      onClick: content.seeAll.onClick,
+                    };
               }
               if (
                 (content.type === "agents" ||

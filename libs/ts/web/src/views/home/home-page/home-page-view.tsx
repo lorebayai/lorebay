@@ -2865,7 +2865,8 @@ function HomePageContent({
                           !coveredAgentsRows.some((card) => {
                             const cardScopes = card.subjectSpaceId
                               ? [card.subjectSpaceId]
-                              : (card.scope ?? (card.space ? [card.space] : []));
+                              : (card.scope ??
+                                (card.space ? [card.space] : []));
                             return (
                               agentInSpace(
                                 agent,

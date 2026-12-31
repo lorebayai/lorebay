@@ -2,7 +2,6 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { Notice } from "../../primitives/notice";
-import { world } from "../../story-data";
 import {
   LayoutList,
   type LayoutListEntry,
@@ -10,7 +9,11 @@ import {
   type LayoutListSet,
 } from "./layout-list";
 
-const spaces = world.spaces.map(({ id, name }) => ({ id, name }));
+const spaces = [
+  { id: "crew", name: "Crew launch" },
+  { id: "ops", name: "Ops & support" },
+  { id: "research", name: "Customer research" },
+];
 
 const baseEntries: readonly LayoutListEntry[] = [
   {
@@ -252,9 +255,9 @@ export const ReadyMadeSetsPreview: Story = {
     await userEvent.click(
       await page.findByRole("button", { name: "Ready-made sets" }),
     );
-    await userEvent.click(
-      (await page.findAllByRole("button", { name: "Use" }))[0]!,
-    );
+    const useButtons = await page.findAllByRole("button", { name: "Use" });
+    if (!useButtons[0]) throw new Error("Expected a Use button");
+    await userEvent.click(useButtons[0]);
     await expect(await page.findByText("2 cards change.")).toBeVisible();
   },
 };

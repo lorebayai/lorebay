@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { ListChecks, Pin } from "lucide-react";
+import { Pin } from "lucide-react";
 import { useState } from "react";
 import { fn } from "storybook/test";
 import { WidgetFrame } from "../../../patterns/widget-frame";
@@ -143,13 +143,7 @@ function HomeBoard(args: GetStartedProps) {
       <CardGrid count={showSetup ? 2 : 1}>
         {showSetup && (
           <CardGridItem>
-            <GetStartedCopyExample
-              {...args}
-              title="Get started"
-              icon={ListChecks}
-              size="S"
-              visibility={visibility}
-            />
+            <GetStartedCopyExample {...args} size="S" visibility={visibility} />
           </CardGridItem>
         )}
         <CardGridItem>

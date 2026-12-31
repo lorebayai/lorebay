@@ -1,7 +1,12 @@
 "use client";
 
 import { ChevronRight, type LucideIcon } from "lucide-react";
-import { Children, isValidElement, type MouseEventHandler, type ReactNode } from "react";
+import {
+  Children,
+  isValidElement,
+  type MouseEventHandler,
+  type ReactNode,
+} from "react";
 import { Icon } from "../../icon";
 import { cx } from "../../styles/cx";
 import css from "./card-summary-row.module.css";
@@ -74,7 +79,6 @@ export function CardSummaryRow({
       <button
         type="button"
         disabled={disabled}
-        aria-disabled={disabled || undefined}
         onClick={onClick}
         className={cx(css.row, css.interactive, className)}
         data-slot="card-summary-row"
@@ -105,9 +109,7 @@ export function CardSummaryList({
   className?: string;
   "aria-label"?: string;
 }) {
-  const items = Children.toArray(children).filter(
-    (child) => child !== null && child !== undefined && typeof child !== "boolean",
-  );
+  const items = Children.toArray(children);
   if (items.length === 0) return null;
   return (
     <ul
@@ -117,9 +119,7 @@ export function CardSummaryList({
     >
       {items.map((child, index) => (
         <li
-          key={
-            isValidElement(child) && child.key != null ? child.key : index
-          }
+          key={isValidElement(child) && child.key != null ? child.key : index}
           className={css.item}
         >
           {child}

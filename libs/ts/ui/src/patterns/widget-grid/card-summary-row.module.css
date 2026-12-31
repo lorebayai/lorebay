@@ -40,7 +40,7 @@
   cursor: pointer;
   touch-action: manipulation;
   transition:
-    background var(--duration-settings-row-press),
+    background-color var(--duration-settings-row-press),
     opacity var(--duration-settings-row-press);
 }
 
@@ -109,7 +109,8 @@
 .fact {
   color: var(--color-on-surface-muted);
   font: var(--type-body-sm);
-  white-space: nowrap;
+  text-align: end;
+  overflow-wrap: anywhere;
 }
 
 .fact[data-tone="danger"] {
