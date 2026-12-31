@@ -2,6 +2,7 @@
 request-channel-form = [qaa] in a form in { $tool }
 
 core-feed-approval-decided = [qaa] { $verdict } “{ $prompt }”
+core-caller-step-up-page-only-request-click-refused = [qaa] { $request } { $change }, so only the step-up page takes it. Approve it there: { $link }
 core-feed-approval-decided-words = [qaa] { $verdict } “{ $prompt }” · { $words }
 core-feed-approval-decided-plain-words = [qaa] { $verdict } a request · { $words }
 
@@ -21,6 +22,7 @@ work-end-no-change = [qaa] No change was made. { $holds ->
     [out] [qaa] The agent is already out of this space.
     [role] [qaa] { $name } already has the { $role } role in { $place }.
     [settings] [qaa] { $name } already has these settings.
+    [token] [qaa] The token is already revoked, stopped or expired.
    *[sign-in] [qaa] The sign-in is already disconnected.
 }
 work-end-control-target-gone = [qaa] The target no longer exists.

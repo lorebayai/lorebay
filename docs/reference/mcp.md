@@ -4,7 +4,7 @@ Generated from the server's registered MCP tool definitions via
 `dump-reference`. Do not edit by hand; run `bash ci/docs/gen-mcp.sh`
 to regenerate.
 
-Total default tools: **85**.
+Total default tools: **86**.
 
 Every tool accepts two optional registry selectors (omitted from the
 per-tool tables below):
@@ -60,6 +60,7 @@ links, see [Rules](../rules.md).
 | [`get_goal_dead_ends`](#get_goal_dead_ends) | Read | `goal_id` | Read every dead end of the goal's rounds, newest first, in parts of at most 8,000 characters. |
 | [`get_goal_done_condition`](#get_goal_done_condition) | Read | `goal_id` | Read the goal's current done condition, under 4,000 characters. |
 | [`get_goal_history`](#get_goal_history) | Read | `goal_id` | Read a goal's history chapter by chapter, newest first, with dated events oldest first inside each chapter. |
+| [`get_goal_outline`](#get_goal_outline) | Read | `goal_id` | Read a goal's outline as text under 8,000 characters, with its header and last two chapters. |
 | [`get_knowledge`](#get_knowledge) | Read | — | Read the latest version of one Knowledge entry. |
 | [`get_link`](#get_link) | Read | `link` | Resolve a Lorebay short link or web address of this server pasted by your person, under your current read access. |
 | [`get_personal_context`](#get_personal_context) | Read | — | Read your sponsoring person's private Personal context in a space (leave out space_id if you have only one space, active or waiting) before writing, even when session start omitted it. |
@@ -384,18 +385,20 @@ Record your person's own approval of a Knowledge proposal in their name, with th
 
 **Annotations:** Write
 
-Ask a person for approval before an action, with the exact values it acts on. Pass goal_id and gate when the goal’s terms list an Ask before gate for the action; to may be omitted to ask that gate’s person. Outside a gate, leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. The disconnect operations and add_person take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry, optional version for one version, and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits. Pass a new UUID as idempotency_key: the same call with the same key writes once.
+Ask a person for approval before an action, with the exact values it acts on. Pass goal_id and gate when the goal’s terms list an Ask before gate for the action; to may be omitted to ask that gate’s person. Outside a gate, leave out to to ask your own person (waits_on and say in the answer name who was asked), or pass another member's person ID. Leave out space_id when passing task_id or when you have only one space (active or waiting). Only that person's click on Approve in their browser counts: give them the link in say. Ask once: while it waits, get_request gives the link again. A yes in chat doesn't approve it. Don't act until Lorebay says it was approved. On your held task, task_id keeps it Waiting until its holding Questions and Approvals resolve. To change a space's settings, make its new join code, add, change or remove its members, leave it, archive it, or delete a file version, which only a person does, pass operation and arguments in place of to, action and task_id: it asks your own person, and once they approve, Lorebay has made the change, so you do nothing more. For remove_agent pass agent and optionally sponsor in arguments, with space_id. For disconnect_agent pass agent and optionally sponsor; for disconnect_sign_in pass sign_in. To add a person to the organization, use add_person: pass name, with username for a new person or id when several people share the name. For create_token pass name and optional space, can and expires; for revoke_token pass token. The disconnect operations, add_person, create_token and revoke_token take no space_id. So do remove_person with person, and change_person with person and name or role. For erase_knowledge pass entry, optional version for one version, and name, the entry’s exact name, or proposal and name to erase a decided proposal’s text without an entry argument: only an Owner can approve erasing it for good. These operations take no values or meanwhile. Such an Approval doesn't hold a task: keep yours open or end it by the normal rules, and don't cancel it because the Approval waits. Pass a new UUID as idempotency_key: the same call with the same key writes once.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
 | `action` | `string` | No | max len 200. |
-| `arguments` | `object` | No | change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). delete_file takes file (file ID), version and reason, or superseded: true and reason to trim a space's older versions. remove_person takes person; change_person takes person and name, role (admin or member), or both. person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID. |
+| `arguments` | `object` | No | change_space takes the settings to change; about null clears it. rotate_join_code and archive_space take none; an agent can't ask for restore_space or delete_space. add_member takes person and, unless the space's joining role will do, role. change_member takes member and role, with sponsor when the member is someone's agent. remove_member takes member. leave_space takes optional goals (goal ID or key to recipient username or person ID) and requests (recipient username or person ID). delete_file takes file (file ID), version and reason, or superseded: true and reason to trim a space's older versions. remove_person takes person; change_person takes person and name, role (admin or member), or both. create_token takes name and optional space, can and expires; revoke_token takes token. person, member, sponsor and requests take a username or person ID; an agent member takes its name or ID. |
 | `arguments.about` | `string \| null` | No | max len 120. |
 | `arguments.adders` | `string` | No | Values: `leads`, `contributors`. |
 | `arguments.agent` | `string` | No |  |
 | `arguments.agent_ok` | `boolean` | No |  |
 | `arguments.agent_role` | `string` | No | Values: `contributor`, `viewer`. |
+| `arguments.can` | `string` | No | Values: `read`, `read-write`. |
 | `arguments.entry` | `string` | No |  |
+| `arguments.expires` | `string` | No | Values: `7d`, `30d`, `90d`, `365d`. |
 | `arguments.file` | `string` | No |  |
 | `arguments.goals` | `object` | No |  |
 | `arguments.id` | `string` | No |  |
@@ -409,8 +412,10 @@ Ask a person for approval before an action, with the exact values it acts on. Pa
 | `arguments.role` | `string` | No | Values: `owner`, `admin`, `member`, `contributor`, `viewer`. |
 | `arguments.sign_in` | `string` | No |  |
 | `arguments.slug` | `string` | No |  |
+| `arguments.space` | `string` | No |  |
 | `arguments.sponsor` | `string` | No |  |
 | `arguments.superseded` | `boolean` | No |  |
+| `arguments.token` | `string` | No |  |
 | `arguments.username` | `string` | No |  |
 | `arguments.version` | `integer` | No | min 1. |
 | `arguments.visibility` | `string` | No | Values: `open`, `private`. |
@@ -418,7 +423,7 @@ Ask a person for approval before an action, with the exact values it acts on. Pa
 | `goal_id` | `string` | No | The goal’s UUID. |
 | `idempotency_key` | `string (uuid)` | No |  |
 | `meanwhile` | `string` | No | max len 200. |
-| `operation` | `string` | No | Values: `erase_knowledge`, `change_space`, `rotate_join_code`, `add_member`, `change_member`, `remove_member`, `leave_space`, `archive_space`, `restore_space`, `delete_space`, `delete_file`, `remove_agent`, `disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person`, `change_person`. |
+| `operation` | `string` | No | Values: `erase_knowledge`, `change_space`, `rotate_join_code`, `add_member`, `change_member`, `remove_member`, `leave_space`, `archive_space`, `restore_space`, `delete_space`, `delete_file`, `remove_agent`, `disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person`, `change_person`, `create_token`, `revoke_token`. |
 | `space_id` | `string` | No | Optional space ID from list_spaces. Leave it out when the task, proposal, entry or goal names the space, or when you have only one space (active or waiting). |
 | `task_id` | `string` | No |  |
 | `to` | `string` | No | Omit or name the gate’s person under a gate. Otherwise defaults to your own person. |
@@ -803,6 +808,21 @@ Read a goal's history chapter by chapter, newest first, with dated events oldest
 | `cursor` | `string` | No | Opaque next_cursor from the preceding page. |
 | `goal_id` | `string` | Yes |  |
 | `limit` | `integer` | No | Default: `25`. min 1, max 100. |
+
+## `get_goal_outline`
+
+**Annotations:** Read
+
+Read a goal's outline as text under 8,000 characters, with its header and last two chapters. chapter or round reads one in full; order is oldest or newest. Waiting requests, large chapters and rounds come in revision-pinned parts. Read every part before acting; fetch chapters and rounds named by cuts. Text revision is not a typed since position.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `chapter` | `integer` | No | min 1. |
+| `goal_id` | `string` | Yes |  |
+| `order` | `string` | No | Values: `oldest`, `newest`. |
+| `part` | `integer` | No | min 1. |
+| `revision` | `string` | No |  |
+| `round` | `integer` | No | min 1. |
 
 ## `get_knowledge`
 

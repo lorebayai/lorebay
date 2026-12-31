@@ -1,5 +1,3 @@
-use crate::token_policy;
-use crate::{StorageOrigin, StorageTotals};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::mem::{replace, take};
@@ -25,7 +23,7 @@ use lorebay_messages::{AccountLanguage, Catalogs, Locale, TimeStyle, Value};
 use lorebay_renderer::PreviewKind;
 pub use lorebay_storage::ErasureRecord;
 use lorebay_storage::ErasureRegistry;
-use lorebay_types::{Clock, HashKey, Released, Surface, SystemClock};
+use lorebay_types::{Clock, HashKey, Released, Secret, Surface, SystemClock};
 
 use sea_orm::sea_query::SelectStatement;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
@@ -53,7 +51,9 @@ use crate::domain::{
 use crate::entity::{agent_arrival, space_task};
 use crate::rate_limit::{AGENT_WRITE_PREFIX, counts_toward_agent_write_limit};
 use crate::repository::{AgentArrivalRepository, PersonRequestRepository, TaskRepository};
+use crate::token_policy;
 use crate::{RequestKinds, ServerWords};
+use crate::{StorageOrigin, StorageTotals};
 
 use crate::{
     AccountCall, AllowAll, Allowance, CallContext, CallOperation, CallTarget, CallerError,
@@ -1757,6 +1757,23 @@ impl LibraryState {
         ))
     }
 
+    /// Asks the token and caller policies whether `caller` may create a personal token, preserving a Host hold.
+    pub async fn token_creation_allowance(
+        &self,
+        transaction: &DatabaseTransaction,
+        caller: &Caller,
+    ) -> InterfaceResult<Allowance> {
+        let call = CallContext::builder()
+            .caller(caller)
+            .operation(CallOperation::Write(WriteOperation::CreateToken))
+            .target(CallTarget::None)
+            .build();
+        if let Some(refusal) = token_policy::single(transaction, &call).await? {
+            return Ok(Allowance::Refused(refusal));
+        }
+        self.caller_policy.allow(transaction, &call).await
+    }
+
     /// Repeats Host policy within a read that already checked this caller's agent-space access.
     pub(crate) async fn allow_caller_policy(
         &self,
@@ -1919,6 +1936,14 @@ pub struct MembershipPage<'a> {
     pub visibility: Option<crate::SpaceVisibility>,
 }
 
+/// A created token secret and record yielded once on approval, never persisted on the request.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct YieldedSecret {
+    pub secret: Secret<String>,
+    pub token: serde_json::Value,
+}
+
 pub struct Write<'a> {
     pub(crate) keyed_write: Option<KeyedWrite>,
     rate_limit_reservation: Option<AgentWriteReservation>,
@@ -1961,6 +1986,7 @@ pub struct Write<'a> {
     pub(crate) archived_removal: Option<Uuid>,
     pending_arrival_moves: BTreeMap<(Uuid, Uuid, Uuid), (Uuid, String)>,
     pending_arrivals: Vec<(Uuid, NewArrival)>,
+    yielded_secret: Option<YieldedSecret>,
 }
 
 pub(crate) enum ArrivalRoute {
@@ -2159,6 +2185,7 @@ impl<'a> Write<'a> {
             archived_removal: None,
             pending_arrival_moves: BTreeMap::new(),
             pending_arrivals: Vec::new(),
+            yielded_secret: None,
         }
     }
 
@@ -2290,18 +2317,9 @@ impl<'a> Write<'a> {
             self.operations == 0 && self.caller_policy_asked.is_none(),
             "Token creation must begin before other operations"
         );
-        let call = CallContext::builder()
-            .caller(caller)
-            .operation(CallOperation::Write(WriteOperation::CreateToken))
-            .target(CallTarget::None)
-            .build();
-        if let Some(refusal) = token_policy::single(self.transaction, &call).await? {
-            return Ok(Allowance::Refused(refusal));
-        }
         let allowance = self
             .state
-            .caller_policy
-            .allow(self.transaction, &call)
+            .token_creation_allowance(self.transaction, caller)
             .await?;
         if matches!(allowance, Allowance::Allowed | Allowance::Hold(_)) {
             self.caller_policy_asked = Some(AskedCall {
@@ -3781,6 +3799,15 @@ impl<'a> Write<'a> {
         self.state
             .personal_context_erasure()
             .context("personal context erasure journal is not configured")
+    }
+
+    /// Records a secret yielded once by an approved change in this write.
+    pub fn yield_secret(&mut self, secret: YieldedSecret) {
+        self.yielded_secret = Some(secret);
+    }
+
+    pub(crate) fn yielded_secret(&self) -> Option<&YieldedSecret> {
+        self.yielded_secret.as_ref()
     }
 
     pub(crate) fn erasure_entry_id(&self) -> Option<Uuid> {

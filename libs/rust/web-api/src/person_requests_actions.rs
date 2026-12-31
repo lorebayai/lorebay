@@ -1,22 +1,23 @@
 use axum::{
     Json, Router,
     extract::State,
-    http::StatusCode,
+    http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
     routing::post,
 };
 use lorebay_core as core_messages;
 use lorebay_core::{
-    ApprovalValue, ApproveRequestOutcome, AskApproval, AskControlOperation, AskQuestion,
-    AskQuestionOption, AskedRequest, CallTarget, Caller, DecidedRequest, HandOff, IfNoAnswer,
-    NotMeRequestInput, OfferTask, PersonRequest, PersonRequestError, PersonRequestStatus,
-    PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline, RequestRead, StoredReason,
-    TargetKind, Write, WriteCall, WriteOperation, Written, answer_request,
-    answer_request_in_namespace, approve_request, approve_request_in_namespace,
-    ask_control_operation, ask_goal_sponsor, ask_question, ask_task_sponsor, check_archive_asker,
-    control_wait, decline_request, decline_request_in_namespace, hand_off_request, offer_task,
-    prepare_control_approval, present_person_request, read_person_request,
-    read_person_request_by_id, read_person_request_in_namespace, read_space, resent_approval_words,
+    ActorChannel, ApprovalValue, ApproveRequestOutcome, AskApproval, AskControlOperation,
+    AskQuestion, AskQuestionOption, AskedRequest, CallTarget, Caller, DecidedRequest, HandOff,
+    IfNoAnswer, NotMeRequestInput, OfferTask, PersonRequest, PersonRequestError,
+    PersonRequestStatus, PersonRequestTarget, RequestAnswer, RequestApproval, RequestDecline,
+    RequestRead, StoredReason, TargetKind, Write, WriteCall, WriteOperation, Written,
+    YieldedSecret, answer_request, answer_request_in_namespace, approve_request,
+    approve_request_in_namespace, ask_control_operation, ask_goal_sponsor, ask_question,
+    ask_task_sponsor, check_archive_asker, control_wait, decline_request,
+    decline_request_in_namespace, hand_off_request, offer_task, prepare_control_approval,
+    present_person_request, read_person_request, read_person_request_by_id,
+    read_person_request_in_namespace, read_space, record_step_up_opener, resent_approval_words,
     write_once_or_refuse,
 };
 use lorebay_http::{IdempotencyKey, RecordedOutcome, WriteOutcome, present};
@@ -36,7 +37,7 @@ use crate::{
     idempotency::{keep_refusal, keyed_write, recorded_refusal_status, resolve_write_space},
     person_requests::{
         ApproveExit, ControlWaitingResponse, PersonRequestResponse, WaitingApprovalResponse,
-        append_say,
+        append_say, is_step_up_channel,
     },
     problems::ApiProblem,
     tasks::{TaskPath, resolve_task_write},
@@ -76,6 +77,36 @@ pub(crate) enum ActionResponse {
         address: Option<String>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         removed: Vec<String>,
+    },
+    // The receipt's fixed field count keeps the OpenAPI forms disjoint.
+    #[schema(max_properties = 3)]
+    Notice {
+        outcome: WriteOutcome,
+        say: String,
+        address: String,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, ToSchema)]
+#[serde(untagged)]
+pub(crate) enum ApproveActionResponse {
+    Full {
+        outcome: WriteOutcome,
+        #[serde(flatten)]
+        request: Box<PersonRequestResponse>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        say: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        address: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        removed: Vec<String>,
+        /// Created token secret, returned once when approving a personal token creation.
+        #[schema(value_type = Option<String>)]
+        #[serde(skip_serializing_if = "Option::is_none")]
+        secret: Option<Secret<String>>,
+        /// Created personal token record, returned once alongside `secret`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token: Option<Value>,
     },
     // The receipt's fixed field count keeps the OpenAPI forms disjoint.
     #[schema(max_properties = 3)]
@@ -543,7 +574,7 @@ pub(crate) async fn answer_namespace<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve", operation_id = "approve_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("space" = String, Path), ("request" = String, Path)), request_body = ApproveBody, responses(
-        (status = 200, body = ActionResponse),
+        (status = 200, description = "Decided; includes `secret` and `token` once when approving a personal token creation", body = ApproveActionResponse),
         (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -557,10 +588,10 @@ pub(crate) async fn approve<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<ActionPath>,
-    key: Option<IdempotencyKey>,
+    (headers, key): (HeaderMap, Option<IdempotencyKey>),
     ApiJson(body): ApiJson<Value>,
 ) -> Result<Response, ApiProblem> {
-    perform(
+    perform_approve(
         &state,
         &caller,
         (
@@ -571,7 +602,7 @@ pub(crate) async fn approve<S: WebApiState>(
             key,
         ),
         (
-            WriteOperation::ApproveRequest,
+            &headers,
             "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}/approve",
         ),
         body,
@@ -581,7 +612,7 @@ pub(crate) async fn approve<S: WebApiState>(
 
 #[utoipa::path(post, path = "/v1/namespaces/{namespace}/requests/{request}/approve", operation_id = "approve_namespace_request",
     params(("namespace" = String, Path, description = "The namespace's slug or ID"), ("request" = String, Path)), request_body = ApproveBody, responses(
-        (status = 200, body = ActionResponse),
+        (status = 200, description = "Decided; includes `secret` and `token` once when approving a personal token creation", body = ApproveActionResponse),
         (status = 202, description = "Waiting, with nothing recorded: only a click in the person's browser approves an Approval", body = WaitingApprovalResponse),
         (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "auth.unauthorized", body = ProblemDocument, content_type = "application/problem+json"),
@@ -595,10 +626,10 @@ pub(crate) async fn approve_namespace<S: WebApiState>(
     State(state): State<S>,
     NamespaceCaller(caller): NamespaceCaller,
     ApiPath(path): ApiPath<NamespaceActionPath>,
-    key: Option<IdempotencyKey>,
+    (headers, key): (HeaderMap, Option<IdempotencyKey>),
     ApiJson(body): ApiJson<Value>,
 ) -> Result<Response, ApiProblem> {
-    perform(
+    perform_approve(
         &state,
         &caller,
         (
@@ -608,7 +639,7 @@ pub(crate) async fn approve_namespace<S: WebApiState>(
             key,
         ),
         (
-            WriteOperation::ApproveRequest,
+            &headers,
             "/v1/namespaces/{namespace}/requests/{request}/approve",
         ),
         body,
@@ -1036,8 +1067,9 @@ fn decided_action(decided: DecidedRequest) -> (ActionResult, Option<Uuid>) {
         request,
         removed,
         erasure_entry_id,
+        yielded,
     } = decided;
-    ((request, (None, None), removed), erasure_entry_id)
+    ((request, (None, None), removed, yielded), erasure_entry_id)
 }
 
 fn decided_exit(
@@ -1057,7 +1089,12 @@ fn asked(
         .map_err(ApiProblem::from)
         .map_err(ApproveExit::Problem)?;
     Ok((
-        (asked.request, (asked.say, asked.address), asked.removed),
+        (
+            asked.request,
+            (asked.say, asked.address),
+            asked.removed,
+            None,
+        ),
         None,
     ))
 }
@@ -1113,8 +1150,33 @@ pub async fn ask_for_change(
 /// An ask's sentence and the request's web address.
 type AskWords = (Option<String>, Option<String>);
 
-type ActionResult = (PersonRequest, AskWords, Vec<String>);
+type ActionResult = (PersonRequest, AskWords, Vec<String>, Option<YieldedSecret>);
 type ActionWriteResult = Result<lorebay_core::Written<ActionResult>, ApproveExit>;
+
+async fn perform_approve<S: WebApiState>(
+    state: &S,
+    caller: &Caller,
+    (path, key): (ActionTarget<'_>, Option<IdempotencyKey>),
+    (headers, route): (&HeaderMap, &str),
+    body: Value,
+) -> Result<Response, ApiProblem> {
+    let library = state.library();
+    let (space, request, mut action) =
+        prepare_action(library, caller, path, WriteOperation::ApproveRequest, &body).await?;
+    if let Action::Approve(input) = &mut action {
+        input.from_step_up_page =
+            caller.channel == Some(ActorChannel::Web) && is_step_up_channel(headers);
+    }
+    let ids = action_ids(space.as_deref(), &request, Vec::new())?;
+    perform_prepared(
+        library,
+        caller,
+        ((space, request, action), ids),
+        (WriteOperation::ApproveRequest, "POST", route, key),
+        &body,
+    )
+    .await
+}
 
 async fn perform<S: WebApiState>(
     state: &S,
@@ -1141,14 +1203,7 @@ async fn perform_with_route(
     body: Value,
 ) -> Result<Response, ApiProblem> {
     let (space, request, action) = prepare_action(state, caller, path, operation, &body).await?;
-    let mut ids = Vec::new();
-    if let Some(space) = &space {
-        ids.push(Uuid::parse_str(space).map_err(anyhow::Error::from)?);
-    }
-    if !request.is_empty() {
-        ids.push(Uuid::parse_str(&request).map_err(anyhow::Error::from)?);
-    }
-    ids.extend(extra_ids);
+    let ids = action_ids(space.as_deref(), &request, extra_ids)?;
     perform_prepared(
         state,
         caller,
@@ -1157,6 +1212,22 @@ async fn perform_with_route(
         &body,
     )
     .await
+}
+
+fn action_ids(
+    space: Option<&str>,
+    request: &str,
+    extra_ids: Vec<Uuid>,
+) -> Result<Vec<Uuid>, ApiProblem> {
+    let mut ids = Vec::new();
+    if let Some(space) = space {
+        ids.push(Uuid::parse_str(space).map_err(anyhow::Error::from)?);
+    }
+    if !request.is_empty() {
+        ids.push(Uuid::parse_str(request).map_err(anyhow::Error::from)?);
+    }
+    ids.extend(extra_ids);
+    Ok(ids)
 }
 
 async fn perform_prepared(
@@ -1279,23 +1350,17 @@ async fn finish_action(
     (status, operation): (StatusCode, WriteOperation),
     written: ActionWriteResult,
 ) -> Result<Response, ApiProblem> {
-    let (request, (say, address), removed) = match written {
-        Ok(Written::First((request, words, removed))) => {
-            (RequestRead::Full(request), words, removed)
+    let (request, (say, address), removed, yielded) = match written {
+        Ok(Written::First((request, words, removed, yielded))) => {
+            (RequestRead::Full(request), words, removed, yielded)
         }
         Ok(Written::Repeated(outcome)) => {
             let (request, say) =
                 repeated_action(state, caller, (status, operation), outcome).await?;
-            (request, (say, None), Vec::new())
+            (request, (say, None), Vec::new(), None)
         }
         Err(ApproveExit::Waiting(wait)) => {
-            return Ok((
-                StatusCode::ACCEPTED,
-                Json(ControlWaitingResponse::Full(WaitingApprovalResponse::from(
-                    *wait,
-                ))),
-            )
-                .into_response());
+            return waiting_exit_response(state, caller, *wait).await;
         }
         Err(ApproveExit::Problem(problem)) => return Err(problem),
     };
@@ -1305,6 +1370,13 @@ async fn finish_action(
             let notice = if status == StatusCode::ACCEPTED {
                 Json(ControlWaitingResponse::Notice {
                     outcome: WriteOutcome::Waiting,
+                    say,
+                    address,
+                })
+                .into_response()
+            } else if operation == WriteOperation::ApproveRequest {
+                Json(ApproveActionResponse::Notice {
+                    outcome: WriteOutcome::Done,
                     say,
                     address,
                 })
@@ -1324,9 +1396,31 @@ async fn finish_action(
         state,
         caller,
         (status, operation),
-        (request, (say, address), removed),
+        (request, (say, address), removed, yielded),
     )
     .await
+}
+
+async fn waiting_exit_response(
+    state: &lorebay_core::LibraryState,
+    caller: &Caller,
+    wait: lorebay_core::StepUpWait,
+) -> Result<Response, ApiProblem> {
+    if wait.step_up_page
+        && caller.channel == Some(ActorChannel::Cli)
+        && wait.destination.is_some()
+        && let Some(reference) = &wait.request_id
+        && let Ok(request_id) = Uuid::parse_str(reference)
+    {
+        record_step_up_opener(state, caller, request_id, None, None).await?;
+    }
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(ControlWaitingResponse::Full(WaitingApprovalResponse::from(
+            wait,
+        ))),
+    )
+        .into_response())
 }
 
 async fn repeated_action(
@@ -1356,7 +1450,12 @@ async fn finish_full_action(
     state: &lorebay_core::LibraryState,
     caller: &Caller,
     (status, operation): (StatusCode, WriteOperation),
-    (request, (mut say, address), removed): (PersonRequest, AskWords, Vec<String>),
+    (request, (mut say, address), removed, yielded): (
+        PersonRequest,
+        AskWords,
+        Vec<String>,
+        Option<YieldedSecret>,
+    ),
 ) -> Result<Response, ApiProblem> {
     say = append_say(
         say,
@@ -1376,11 +1475,36 @@ async fn finish_full_action(
         let waiting = WaitingApprovalResponse::raised(wait, request.try_into()?, removed);
         return Ok((status, Json(waiting)).into_response());
     }
+    let request = Box::new(request.try_into()?);
+    if operation == WriteOperation::ApproveRequest {
+        let has_yielded = yielded.is_some();
+        let (secret, token) = match yielded {
+            Some(yielded) => (Some(yielded.secret), Some(yielded.token)),
+            None => (None, None),
+        };
+        let body = ApproveActionResponse::Full {
+            outcome: WriteOutcome::Done,
+            request,
+            say,
+            address,
+            removed,
+            secret,
+            token,
+        };
+        if has_yielded {
+            let headers = [
+                (header::CACHE_CONTROL, "no-store"),
+                (header::PRAGMA, "no-cache"),
+            ];
+            return Ok((status, headers, Json(body)).into_response());
+        }
+        return Ok((status, Json(body)).into_response());
+    }
     Ok((
         status,
         Json(ActionResponse::Full {
             outcome: WriteOutcome::Done,
-            request: Box::new(request.try_into()?),
+            request,
             say,
             address,
             removed,

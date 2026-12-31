@@ -138,13 +138,23 @@ pub fn step_up_decisions(
     if !step_up_served(settings) || request.details.status != PersonRequestStatus::Pending {
         return Vec::new();
     }
+    let has_step_up_page = request
+        .details
+        .decisions
+        .iter()
+        .any(|decision| decision.channel_limit == "step_up_page");
     request
         .details
         .proposals
         .iter()
         .flat_map(|proposal| proposal.decisions.iter())
         .chain(request.details.decisions.iter())
-        .filter(|decision| decision.requires_step_up || decision.operation == "approve_goal")
+        .filter(|decision| {
+            decision.requires_step_up
+                || decision.operation == "approve_goal"
+                || decision.channel_limit == "step_up_page"
+                || (has_step_up_page && decision.operation == "decline_request")
+        })
         .cloned()
         .map(|decision| StepUpDecision {
             decision,
@@ -220,13 +230,33 @@ pub async fn read_request_step_up(
     }
     let request_id = require_stored_id(&request.details.id)?;
     let person_id = require_stored_id(caller.person_id())?;
-    let row = state
+    let needs_fresh = decisions
+        .iter()
+        .any(|decision| decision.decision.channel_limit == "step_up_page");
+    let (row, fresh_sign_in) = state
         .run_server_read(async |handle| {
-            Ok::<_, PersonRequestError>(
-                fresh_opener_in(handle.transaction(), request_id, person_id).await?,
-            )
+            let row = fresh_opener_in(handle.transaction(), request_id, person_id).await?;
+            let fresh_sign_in = if needs_fresh {
+                step_up_needs_fresh(
+                    state.settings(),
+                    handle.transaction(),
+                    caller,
+                    &request.details.id,
+                )
+                .await?
+            } else {
+                false
+            };
+            Ok::<_, PersonRequestError>((row, fresh_sign_in))
         })
         .await?;
+    if fresh_sign_in {
+        for decision in &mut decisions {
+            if decision.decision.channel_limit == "step_up_page" {
+                decision.fresh_sign_in = true;
+            }
+        }
+    }
     let edit = carried_edit(
         state,
         caller,
@@ -246,6 +276,24 @@ pub async fn read_request_step_up(
         opener,
         edit,
     }))
+}
+
+async fn step_up_needs_fresh(
+    settings: &LibrarySettings,
+    tx: &DatabaseTransaction,
+    caller: &Caller,
+    request_id: &str,
+) -> Result<bool, PersonRequestError> {
+    let Some(row) = PersonRequestRepository::builder()
+        .connection(tx)
+        .build()
+        .read_in_tenant(&caller.tenant_id, request_id)
+        .await?
+    else {
+        return Ok(false);
+    };
+    Ok(super::control_operations::of(settings, &row)?
+        .is_some_and(|control| control.needs_fresh_sign_in()))
 }
 
 pub async fn create_step_up(

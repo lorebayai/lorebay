@@ -1741,6 +1741,10 @@ impl ServerBuilder {
             .control_operations
             .0
             .push(lorebay_auth::add_person_control_operation(&self.parts)?);
+        settings
+            .control_operations
+            .0
+            .extend(lorebay_auth::token_control_operations(&self.parts)?);
         settings.core = self
             .parts
             .get::<lorebay_core::Settings>()

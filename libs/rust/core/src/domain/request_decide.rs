@@ -106,6 +106,9 @@ pub struct RequestAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[builder(default = None)]
     pub held: Option<String>,
+    #[serde(skip)]
+    #[builder(default = false)]
+    pub from_step_up_page: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -120,6 +123,9 @@ pub struct RequestApproval {
     /// The person's own words, from their agent relaying their decision.
     #[builder(default = None)]
     pub quote: Option<String>,
+    #[serde(skip)]
+    #[builder(default = false)]
+    pub from_step_up_page: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, TypedBuilder)]
@@ -166,6 +172,9 @@ pub struct DecidedRequest {
     #[serde(skip)]
     #[builder(default = None)]
     pub erasure_entry_id: Option<Uuid>,
+    #[serde(skip)]
+    #[builder(default = None)]
+    pub yielded: Option<crate::YieldedSecret>,
 }
 
 /// What a hold waits to do at its deadline.
@@ -295,6 +304,7 @@ pub async fn approve_request(
             version: input.version,
             quote: input.quote,
             preview: input.preview,
+            from_step_up_page: input.from_step_up_page,
             ..RequestAnswer::default()
         },
     )
@@ -321,6 +331,7 @@ pub async fn approve_request_in_namespace(
             version: input.version,
             quote: input.quote,
             preview: input.preview,
+            from_step_up_page: input.from_step_up_page,
             ..RequestAnswer::default()
         },
     )
@@ -602,6 +613,7 @@ async fn approve_join_request(
         request,
         removed: Vec::new(),
         erasure_entry_id: None,
+        yielded: None,
     })))
 }
 
@@ -626,6 +638,7 @@ async fn non_web_join_approve(
             detail: message!(messages, "core-caller-browser-only-join-ok"),
             destination: None,
             removed: Vec::new(),
+            step_up_page: false,
         }));
     }
     if parent.status == "resolved" && parent.resolution_decision.as_deref() == Some("ok_agent") {
@@ -635,6 +648,7 @@ async fn non_web_join_approve(
             request,
             removed: Vec::new(),
             erasure_entry_id: None,
+            yielded: None,
         })));
     }
     Err(PersonRequestError::AlreadyDecided(
@@ -713,6 +727,7 @@ async fn decline_join_request(
         request,
         removed: Vec::new(),
         erasure_entry_id: None,
+        yielded: None,
     })
 }
 
@@ -2350,12 +2365,8 @@ async fn decide_locked(
     if !form {
         open_request_spaces(write, &row, entry, Some(caller)).await?;
     }
-    // A shell agent can use its person's CLI sign-in, so only a browser session proves a click.
-    let clicked = !caller.is_agent() && caller.channel == Some(ActorChannel::Web);
     // Tested after the settle, which can reopen a decided request in this same call.
-    if approves(&row, operation) && row.status == "pending" && !clicked {
-        return Err(needs_click(write, caller, &row).await?);
-    }
+    require_approval_click(write, caller, &row, (operation, &input)).await?;
     let call = (operation, &mut input);
     let words = Box::pin(decision_words(write, caller, &row, call, source)).await;
     if form && settled && matches!(words, Err(PersonRequestError::RelayNotAllowed(_))) {
@@ -2520,6 +2531,7 @@ pub(super) async fn decided_response(
         request,
         removed,
         erasure_entry_id: write.erasure_entry_id(),
+        yielded: write.yielded_secret().cloned(),
     })
 }
 
@@ -3193,7 +3205,14 @@ async fn resolve_immediate(
     if let Some(refusal) = host_check(write, row, &decider, (operation, &input)).await? {
         return Err(CallerError::Refused(refusal).into());
     }
-    let (decided_channel, decided_device) = decided_channel_and_device(caller);
+    let (decided_channel, decided_device, decided_tool) =
+        super::person_request_apply::resolution_channel_and_tool(
+            write.transaction(),
+            caller,
+            row.id,
+            (relay.is_some(), input.from_step_up_page),
+        )
+        .await?;
     let decision = Uuid::now_v7();
     mark_beaten_hold(
         write,
@@ -3207,32 +3226,83 @@ async fn resolve_immediate(
     row.decided_at = Some(now.fixed_offset());
     row.decided_channel = Some(decided_channel.into());
     row.decided_device = decided_device;
+    row.decided_tool = decided_tool;
     row.decision_id = Some(decision);
     row.resolution_decision = Some(decision_operation(operation).into());
     row.resolution_option_id = input.option.as_deref().and_then(stored_id);
     row.resolution_text = input.text.clone();
     row.open_task_id = None;
+    apply_resolution_change(
+        (write, caller, row),
+        (change, relay, &decider),
+        (operation, &input),
+    )
+    .await?;
+    let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));
+    settle_attached_joins(write, by, row, operation, now).await?;
+    queue_answer_arrival(write, row, (now, None));
+    Ok(())
+}
+
+async fn require_approval_click(
+    write: &Write<'_>,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    (operation, input): (WriteOperation, &RequestAnswer),
+) -> Result<(), PersonRequestError> {
+    if approves(row, operation)
+        && row.status == "pending"
+        && !can_click_approval(write.state().settings(), caller, row, input)
+    {
+        return Err(needs_click(write, caller, row).await?);
+    }
+    Ok(())
+}
+
+fn can_click_approval(
+    settings: &crate::LibrarySettings,
+    caller: &Caller,
+    row: &space_person_request::Model,
+    input: &RequestAnswer,
+) -> bool {
+    // A shell agent can use its person's CLI sign-in, so only a browser session proves a click.
+    if caller.is_agent() || caller.channel != Some(ActorChannel::Web) {
+        return false;
+    }
+    if !super::request_ask::is_step_up_page_only(settings, row) {
+        return true;
+    }
+    input.from_step_up_page && super::step_ups::step_up_served(settings)
+}
+
+async fn apply_resolution_change(
+    (write, caller, row): (&mut Write<'_>, &Caller, &mut space_person_request::Model),
+    (change, relay, decider): (Prepared, Option<RelayContext>, &KindDecider),
+    (operation, input): (WriteOperation, &RequestAnswer),
+) -> Result<(), PersonRequestError> {
     if matches!(&change, Prepared::Change(..)) {
         keep_erase_receipt(write, row).await?;
     }
     save_request(write, row).await?;
     if let Some(relay) = relay {
         let mapped = row.resolution_option_id;
-        let recorded = (None, decision, relay_act(operation), None, mapped);
+        let recorded = (
+            None,
+            row.decision_id.unwrap_or_else(Uuid::now_v7),
+            relay_act(operation),
+            None,
+            mapped,
+        );
         relay
             .record(write, caller, RelayTarget::Request(row), recorded)
             .await?;
     }
-    host_effect(write, row, &decider, (operation, &input)).await?;
+    host_effect(write, row, decider, (operation, input)).await?;
     if let Prepared::Change(control, approver) = change {
         control_operations::make_change(write, (control.as_ref(), *approver), row).await?;
         reload_control_row(write, row).await?;
     }
-    request_event(write, caller, row, operation, Some("pending")).await?;
-    let by = (caller.tenant_id.as_str(), stored_id(caller.person_id()));
-    settle_attached_joins(write, by, row, operation, now).await?;
-    queue_answer_arrival(write, row, (now, None));
-    Ok(())
+    request_event(write, caller, row, operation, Some("pending")).await
 }
 
 // Control changes can store outcome words that the decision response must also carry.

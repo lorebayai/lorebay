@@ -6,8 +6,8 @@ use axum::{
 };
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_core::{
-    ActorChannel, Allowance, Caller, CallerError, TokenRequestState, resolve_caller_namespace,
-    token_requests_in,
+    ActorChannel, Allowance, Caller, CallerError, LibraryState, TokenRequestState,
+    resolve_caller_namespace, token_requests_in,
 };
 use lorebay_http::{
     ApiTime, IdempotencyKey, Page, PageQuery, ProblemResponse, WriteOutcome, WriteResult,
@@ -16,6 +16,7 @@ use lorebay_http::{
 use lorebay_messages::{Value as MessageValue, message};
 use lorebay_problem::{ErrorCode, Problem, ProblemDocument};
 use lorebay_types::{CursorBinding, KeysetPosition, Secret, SortKey, Surface};
+use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -98,7 +99,7 @@ impl From<Model> for PersonalTokenRecord {
     }
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens",operation_id="create_token",params(("namespace"=String,Path)),request_body=NewToken,responses((status=201,body=CreateTokenResponse),(status=202,body=CreateTokenResponse),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=409,body=ProblemDocument),(status=422,body=ProblemDocument),(status=501,body=ProblemDocument)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens",operation_id="create_token",params(("namespace"=String,Path)),request_body=NewToken,responses((status=201,body=CreateTokenResponse),(status=202,description="Waiting for an OK from a Host, or an agent asks its person to approve (returns the waiting Approval body)",body=CreateTokenResponse),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=409,body=ProblemDocument),(status=422,body=ProblemDocument),(status=501,body=ProblemDocument)))]
 pub(crate) async fn create(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
@@ -109,11 +110,23 @@ pub(crate) async fn create(
     require_released(&state)?;
     resolve_caller_namespace(&state.library, &caller.library_caller(), &namespace).await?;
     let input: NewToken = read_json(request, &state).await?;
+    if caller.library_caller().is_agent() {
+        let arguments = serde_json::to_value(&input).map_err(anyhow::Error::from)?;
+        return lorebay_web_api::ask_for_change(
+            &state.library,
+            &caller.library_caller(),
+            ("POST", None, key, "/v1/namespaces/{namespace}/tokens"),
+            Vec::new(),
+            ("create_token", arguments),
+        )
+        .await
+        .map_err(AuthProblem::from);
+    }
     let key =
         key.unwrap_or_else(|| IdempotencyKey::mint(state.library.settings().core.write_replay));
     let created = personal_tokens::create(&state, &caller, input, key)
         .await
-        .map_err(problem)?;
+        .map_err(token_problem)?;
     let token = token_records(&state, &caller.library_caller(), vec![created.row])
         .await
         .map_err(|e| internal_problem(e.as_ref(), "created token"))?
@@ -143,17 +156,34 @@ pub(crate) async fn create(
     Ok((status, no_store_headers(), Json(response)).into_response())
 }
 
-#[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens/{token}/revoke",operation_id="revoke_token",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=WriteResult<PersonalTokenRecord>),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=404,body=ProblemDocument),(status=501,body=ProblemDocument)))]
+#[utoipa::path(post,path="/v1/namespaces/{namespace}/tokens/{token}/revoke",operation_id="revoke_token",params(("namespace"=String,Path),("token"=String,Path)),responses((status=200,body=WriteResult<PersonalTokenRecord>),(status=202,description="An agent asks its person to approve; nothing changes yet"),(status=401,body=ProblemDocument),(status=403,body=ProblemDocument),(status=404,body=ProblemDocument),(status=501,body=ProblemDocument)))]
 pub(crate) async fn revoke(
     State(state): State<AuthState>,
     caller: VerifiedCaller,
     Path((namespace, token)): Path<(String, String)>,
+    key: Option<IdempotencyKey>,
 ) -> Result<Response, AuthProblem> {
     require_released(&state)?;
     resolve_caller_namespace(&state.library, &caller.library_caller(), &namespace).await?;
+    if caller.library_caller().is_agent() {
+        return lorebay_web_api::ask_for_change(
+            &state.library,
+            &caller.library_caller(),
+            (
+                "POST",
+                None,
+                key,
+                "/v1/namespaces/{namespace}/tokens/{token}/revoke",
+            ),
+            Vec::new(),
+            ("revoke_token", serde_json::json!({ "token": token })),
+        )
+        .await
+        .map_err(AuthProblem::from);
+    }
     let row = personal_tokens::revoke(&state, &caller, &token)
         .await
-        .map_err(problem)?;
+        .map_err(token_problem)?;
     Ok((
         no_store_headers(),
         Json(WriteResult::done(PersonalTokenRecord::from(row))),
@@ -258,7 +288,7 @@ fn require_released(state: &AuthState) -> Result<(), AuthProblem> {
     Ok(())
 }
 
-fn problem(error: PersonalTokenError) -> AuthProblem {
+pub(crate) fn token_problem(error: PersonalTokenError) -> AuthProblem {
     match error {
         PersonalTokenError::Caller(e) => e.into(),
         PersonalTokenError::Tenant(e) => e.into(),
@@ -357,43 +387,47 @@ async fn token_records(
     state
         .library
         .run_server_read(async |handle| {
-            let tx = handle.transaction();
-            let ids: Vec<_> = rows.iter().filter_map(|row| row.request_id).collect();
-            let requests = token_requests_in(tx, &caller.tenant_id, &ids).await?;
-            let callers: Vec<_> = rows
-                .iter()
-                .map(|row| {
-                    Ok(Caller {
-                        token: Some(personal_tokens::identity(row)?),
-                        person_sign_in_id: None,
-                        sign_in_device: None,
-                        channel: Some(ActorChannel::WebApi),
-                        ..caller.clone()
-                    })
-                })
-                .collect::<Result<_, sea_orm::DbErr>>()?;
-            let calls: Vec<_> = callers
-                .iter()
-                .map(personal_tokens::verification_call)
-                .collect();
-            let allowances = state
-                .library
-                .caller_policy()
-                .allow_batch(tx, &calls)
-                .await?;
-            anyhow::ensure!(
-                allowances.len() == rows.len(),
-                "Unexpected token policy batch size"
-            );
-            rows.into_iter()
-                .zip(allowances)
-                .map(|(row, allowance)| {
-                    let request = row.request_id.and_then(|id| requests.get(&id));
-                    present_token(row, allowance, request)
-                })
-                .collect()
+            token_records_in(handle.transaction(), &state.library, caller, rows).await
         })
         .await
+}
+
+pub(crate) async fn token_records_in(
+    tx: &DatabaseTransaction,
+    library: &LibraryState,
+    caller: &Caller,
+    rows: Vec<Model>,
+) -> anyhow::Result<Vec<PersonalTokenRecord>> {
+    let ids: Vec<_> = rows.iter().filter_map(|row| row.request_id).collect();
+    let requests = token_requests_in(tx, &caller.tenant_id, &ids).await?;
+    let callers: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            Ok(Caller {
+                token: Some(personal_tokens::identity(row)?),
+                person_sign_in_id: None,
+                sign_in_device: None,
+                channel: Some(ActorChannel::WebApi),
+                ..caller.clone()
+            })
+        })
+        .collect::<Result<_, sea_orm::DbErr>>()?;
+    let calls: Vec<_> = callers
+        .iter()
+        .map(personal_tokens::verification_call)
+        .collect();
+    let allowances = library.caller_policy().allow_batch(tx, &calls).await?;
+    anyhow::ensure!(
+        allowances.len() == rows.len(),
+        "Unexpected token policy batch size"
+    );
+    rows.into_iter()
+        .zip(allowances)
+        .map(|(row, allowance)| {
+            let request = row.request_id.and_then(|id| requests.get(&id));
+            present_token(row, allowance, request)
+        })
+        .collect()
 }
 
 fn present_token(

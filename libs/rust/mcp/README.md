@@ -50,13 +50,13 @@ and `list_goals` have separate space rules. With `view: "relayed"`,
 `list_requests` can omit `space_id` to cover admitted spaces and use `agent`
 to filter by the relaying agent's ID. With `operation`, `ask_approval`
 infers a sole space for in-space changes and needs `space_id` with multiple;
-`disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person` and
-`change_person` take none. Removing or changing a person takes `person`; a
-change also takes `name`, `role` (`admin` or `member`), or both. Targets are
-stored by ID; the person's browser approval makes the change. A Question with
-`task_id` and `wait: true`, or an Approval with `task_id`, holds its holder's
-task Waiting. Reads list `waiting_requests`; resolving its last blocking
-request resumes it. `change_task` cannot set or clear Waiting; `goal_id`
+`disconnect_agent`, `disconnect_sign_in`, `add_person`, `remove_person`,
+`change_person`, `create_token` and `revoke_token` take none (token asks use
+step-up alone and hide secrets). Person edits take `person` plus `name`, `role`
+(`admin`/`member`), or both; targets store IDs and browser approval acts. A
+Question (`task_id`, `wait: true`) or Approval (`task_id`) holds its holder's
+task Waiting; reads list `waiting_requests` and resolving the last blocker
+resumes it. `change_task` cannot set or clear Waiting; `goal_id`
 files, moves or unfiles its goal. `finish_task` and `cancel_task` end a task.
 Knowledge proposals take no `wait` and leave task state alone.
 

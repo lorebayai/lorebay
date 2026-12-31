@@ -82,7 +82,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/me/username/accept` | `accept_username` | Bearer | Internal | 200, 400, 401, 403, 404, 409, 413, 415, 422, 500, 501, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/step-ups` | `create_step_up` | Bearer | Internal | 201, 400, 401, 402, 403, 404, 409, 413, 415, 422, 429, 500, 501, 503 | `Idempotency-Key` required without password confirmation |
 | `GET` | `/v1/namespaces/{namespace}/tokens` | `list_tokens` | Bearer | Public | 200, 400, 401, 402, 403, 404, 409, 422, 500, 501, 503 | — |
-| `POST` | `/v1/namespaces/{namespace}/tokens` | `create_token` | Bearer | Public | 201, 401, 403, 409, 422, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/tokens` | `create_token` | Bearer | Public | 201, 202, 401, 403, 409, 422, 501 | — |
 | `DELETE` | `/v1/sign-in` | `log_out` | Bearer | Public | 200, 401, 422, 503 | — |
 
 ## People and namespace administration
@@ -406,5 +406,5 @@ called out in Notes. Errors return `application/problem+json`.
 
 | Method | Path | Operation | Auth | Scope | Statuses | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| `POST` | `/v1/namespaces/{namespace}/tokens/{token}/revoke` | `revoke_token` | Bearer | Public | 200, 401, 403, 404, 501 | — |
+| `POST` | `/v1/namespaces/{namespace}/tokens/{token}/revoke` | `revoke_token` | Bearer | Public | 200, 202, 401, 403, 404, 501 | — |
 | `POST` | `/v1/namespaces/{namespace}/write-keys/{write_key}/outcome` | `write_key_outcome` | Bearer | Public | 200, 401, 403, 404, 422, 500, 503 | — |
