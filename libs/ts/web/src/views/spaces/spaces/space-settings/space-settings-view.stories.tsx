@@ -1,6 +1,6 @@
 import { Button } from "@lorebay/ui/button";
 import { useContext, useState } from "react";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
 import { crewJoinPrompt } from "../../../../sample/crew-join-prompt";
 import { MembersStory } from "../../../../sample/members-story";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
@@ -176,6 +176,29 @@ export const EditingNamePhone: Story = {
   name: "Editing the space name on a phone",
   args: { initialPhoneSection: "identity", state: "editing-name", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ComposingAtNameLimit: Story = {
+  args: { state: "editing-name" },
+  async play({ canvas }) {
+    const name = canvas.getByRole("textbox", { name: "Space name" });
+    const prefix = "𠀀".repeat(99);
+    fireEvent.input(name, { target: { value: prefix + "望" } });
+    await expect(name).toHaveValue(prefix + "望");
+
+    fireEvent.compositionStart(name);
+    fireEvent.input(name, { target: { value: prefix + "望\u{E0100}" } });
+    fireEvent.compositionEnd(name);
+    await expect(name).toHaveValue(prefix + "望");
+
+    fireEvent.input(name, { target: { value: prefix } });
+    fireEvent.compositionStart(name);
+    fireEvent.input(name, { target: { value: prefix + "yanjiusuo" } });
+    await expect(name).toHaveValue(prefix + "yanjiusuo");
+    fireEvent.compositionEnd(name);
+    fireEvent.input(name, { target: { value: prefix + "研究" } });
+    await expect(name).toHaveValue(prefix + "研");
+  },
 };
 
 async function checkExportDialog(

@@ -8,10 +8,15 @@ export function useScalarLimit(
   commit: (value: string) => void,
 ) {
   const beforeComposition = useRef<string | null>(null);
+  const completedComposition = useRef<{ raw: string; clipped: string } | null>(
+    null,
+  );
   return {
+    compositionBaseline: () => beforeComposition.current,
     composition: {
       onCompositionStart() {
         beforeComposition.current = value;
+        completedComposition.current = null;
       },
       onCompositionEnd(
         event: CompositionEvent<HTMLInputElement | HTMLTextAreaElement>,
@@ -19,18 +24,20 @@ export function useScalarLimit(
         const previous = beforeComposition.current;
         beforeComposition.current = null;
         if (previous === null || limit === undefined) return;
-        const next = preserveEdgesWithinLimit(
-          previous,
-          event.currentTarget.value,
-          limit,
-        );
-        if (next !== value) commit(next);
+        const raw = event.currentTarget.value;
+        const clipped = preserveEdgesWithinLimit(previous, raw, limit);
+        completedComposition.current = { raw, clipped };
+        if (clipped !== raw || clipped !== value) commit(clipped);
       },
     },
     limitChange: (next: string) => {
-      return limit === undefined || beforeComposition.current !== null
-        ? next
-        : preserveEdgesWithinLimit(value, next, limit);
+      if (limit === undefined || beforeComposition.current !== null)
+        return next;
+      // Some browsers send the final input after compositionend.
+      const completed = completedComposition.current;
+      completedComposition.current = null;
+      if (completed?.raw === next) return completed.clipped;
+      return preserveEdgesWithinLimit(completed?.clipped ?? value, next, limit);
     },
   };
 }

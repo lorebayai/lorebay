@@ -22,7 +22,7 @@ import { Ellipsis } from "lucide-react";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { Input } from "@lorebay/ui/input";
+import { Input, useScalarLimit } from "@lorebay/ui/input";
 import { MarkdownEditor } from "@lorebay/ui/markdown-editor";
 import { DatePicker } from "@lorebay/ui/date-picker";
 import { DiffView, diffMarkdown } from "@lorebay/ui/diff-view";
@@ -419,8 +419,13 @@ export function EntryEditor({
   const [optionsOpen, setOptionsOpen] = useState(false);
   const newFolderInput = useRef<HTMLInputElement>(null);
   const focusNewFolder = useRef(false);
-  const composingSummary = useRef(false);
-  const beforeSummaryComposition = useRef("");
+  const summaryLimit = useScalarLimit(
+    draft.summary,
+    summaryMaxLength,
+    (summary) => {
+      update({ ...draft, summary });
+    },
+  );
   const folderInBody = !header || !phone || creating;
   const [secrets, setSecrets] = useState(removedSecrets);
   const [refusal, setRefusal] = useState<{ reason: string }>();
@@ -942,16 +947,17 @@ export function EntryEditor({
           update({ ...draft, name: name.value, summary: summary.value });
           return;
         }
+        const composingFrom = summaryLimit.compositionBaseline();
         if (
           scalarLength(draft.summary) > summaryMaxLength &&
-          (composingSummary.current ||
+          (composingFrom !== null ||
             (draft.summary !== initial.summary &&
               scalarLength(initial.summary) <= summaryMaxLength))
         ) {
           update({
             ...draft,
             summary: preserveEdgesWithinLimit(
-              composingSummary.current ? beforeSummaryComposition.current : "",
+              composingFrom ?? "",
               draft.summary,
               summaryMaxLength,
             ),
@@ -974,33 +980,12 @@ export function EntryEditor({
             aria-required
             value={draft.summary}
             placeholder={t("web.library.editor.summaryPlaceholder")}
-            onCompositionStart={() => {
-              composingSummary.current = true;
-              beforeSummaryComposition.current = draft.summary;
-            }}
-            onCompositionEnd={(event) => {
-              composingSummary.current = false;
-              const next = preserveEdgesWithinLimit(
-                beforeSummaryComposition.current,
-                event.currentTarget.value,
-                summaryMaxLength,
-              );
-              if (next !== draft.summary) update({ ...draft, summary: next });
-            }}
+            {...summaryLimit.composition}
             onChange={(event) => {
-              const raw = event.target.value;
-              const composing =
-                composingSummary.current ||
-                ("isComposing" in event.nativeEvent &&
-                  event.nativeEvent.isComposing);
-              const next = composing
-                ? raw
-                : preserveEdgesWithinLimit(
-                    draft.summary,
-                    raw,
-                    summaryMaxLength,
-                  );
-              update({ ...draft, summary: next });
+              update({
+                ...draft,
+                summary: summaryLimit.limitChange(event.currentTarget.value),
+              });
             }}
           />
         </label>

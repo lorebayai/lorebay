@@ -18,6 +18,7 @@ test("core/spaces/knowledge: Publish and find Chinese Knowledge in a new space",
       ...signInNeeds,
       "surface.web_api",
       "surface.namespace_page",
+      "surface.search_by_name",
       "surface.space_pages",
       "surface.space_settings",
     ))
@@ -62,9 +63,15 @@ test("core/spaces/knowledge: Publish and find Chinese Knowledge in a new space",
   const withinLimit = "𠀀".repeat(99);
   await name.fill(withinLimit + "望\u{E0100}");
   await expect(name).toHaveValue(withinLimit);
+  await name.fill(withinLimit + "望");
+  await name.press("End");
+  await writer.keyboard.insertText("\u{E0100}");
+  await expect(name).toHaveValue(withinLimit + "望");
   await name.fill("产品团队协作");
   await writer.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(writer.getByText("产品团队协作", { exact: true })).toBeVisible();
+  await expect(
+    writer.getByRole("main").getByText("产品团队协作", { exact: true }),
+  ).toBeVisible();
 
   const knowledge = new KnowledgePage(writer, web);
   await knowledge.openLanding(org.slug, slug);
@@ -78,4 +85,14 @@ test("core/spaces/knowledge: Publish and find Chinese Knowledge in a new space",
   await expect(
     search.getByRole("option", { name: new RegExp(title, "u") }),
   ).toBeVisible();
+
+  const longQuery = "𠀀".repeat(150);
+  const response = writer.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === "/web/search" && url.searchParams.get("q") === longQuery
+    );
+  });
+  await search.getByRole("combobox").fill(longQuery);
+  expect((await response).status()).toBe(200);
 });

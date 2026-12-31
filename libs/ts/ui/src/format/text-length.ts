@@ -41,8 +41,25 @@ export function preserveEdgesWithinLimit(
   }
   const prefix = after.slice(0, start).join("");
   const suffix = after.slice(after.length - end).join("");
-  const remaining = limit - scalarLength(prefix) - scalarLength(suffix);
+  let remaining = limit - scalarLength(prefix) - scalarLength(suffix);
   if (remaining < 0) return previous;
-  const inserted = after.slice(start, after.length - end).join("");
-  return prefix + clipToScalars(inserted, remaining) + suffix;
+  let edited = "";
+  for (let index = start; index < after.length - end; index++) {
+    const segment = after[index]!;
+    const length = scalarLength(segment);
+    if (length > remaining) {
+      const original = index < before.length - end ? before[index] : undefined;
+      if (
+        original &&
+        segment.startsWith(original) &&
+        scalarLength(original) <= remaining
+      ) {
+        edited += original;
+      }
+      break;
+    }
+    edited += segment;
+    remaining -= length;
+  }
+  return prefix + edited + suffix;
 }
