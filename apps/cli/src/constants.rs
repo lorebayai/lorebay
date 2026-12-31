@@ -110,7 +110,7 @@ pub(crate) const SETUP_LINK_VERB: &str = "setup-link";
 pub(crate) const SERVER_SETTINGS_SURFACE: &str = "server_settings";
 pub(crate) const SETUP_LINK_PERSON_ONLY: &str = "setup_link.person_only";
 // Help hides a command path, such as `pin` or `pin list`, when none of its surfaces is listed.
-pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 11] = [
+pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 12] = [
     (&[WEB_API_SURFACE], &WEB_API_GROUPS),
     (&[AUDIT_LOG_SURFACE], &[AUDIT_GROUP]),
     (&[FEED_SURFACE], &[FEED_GROUP]),
@@ -124,6 +124,7 @@ pub(crate) const GATED_COMMANDS: [(&[&str], &[&str]); 11] = [
         &[SEARCH_GROUP],
     ),
     (&[COMMENTS_SURFACE], &[COMMENT_GROUP]),
+    (&["tokens"], &["token"]),
     (&[FILE_SEARCH_SURFACE], &["file search"]),
 ];
 
@@ -140,7 +141,7 @@ pub(crate) const REQUEST_ALREADY_STALE: &str = "request.already_stale";
 pub(crate) const REQUEST_ALREADY_WITHDRAWN: &str = "request.already_withdrawn";
 pub(crate) const REQUEST_ID: &str = "request_id";
 
-const WEB_API_GROUPS: [&str; 22] = [
+const WEB_API_GROUPS: [&str; 23] = [
     ACCOUNT_GROUP,
     AGENT_GROUP,
     AUDIT_GROUP,
@@ -163,4 +164,5 @@ const WEB_API_GROUPS: [&str; 22] = [
     SEARCH_GROUP,
     COMMENT_GROUP,
     SERVER_GROUP,
+    "token",
 ];

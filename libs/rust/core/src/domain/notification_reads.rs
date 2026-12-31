@@ -220,7 +220,11 @@ pub async fn inbox_scope_in(
     if !person_ok || is_tombstoned(tx, Tenant, tenant_id).await? {
         return Err(TenantError::NotFound.into());
     }
-    let (spaces, retained_slugs) = readable_inbox_spaces(tx, tenant_id, person_id).await?;
+    let (mut spaces, mut retained_slugs) = readable_inbox_spaces(tx, tenant_id, person_id).await?;
+    if let Some(id) = caller.token_space() {
+        spaces.retain(|space, _| *space == id);
+        retained_slugs.retain(|_, space| *space == id);
+    }
     Ok(InboxScope {
         person_id,
         retained_slugs,
@@ -565,7 +569,7 @@ impl BatchState {
         }
         if matches!(
             c.type_key.as_str(),
-            "tenancy.removed_from_org" | "tenancy.org_deleted"
+            "tenancy.removed_from_org" | "tenancy.org_deleted" | "tokens.stopped"
         ) {
             return true;
         }

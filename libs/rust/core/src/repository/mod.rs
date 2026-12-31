@@ -90,6 +90,7 @@ pub use member::SpaceMemberCounts;
 pub(crate) use member::{
     GroupedPersonRecord, GroupedRosterAfter, GroupedRosterQuery, MemberRemovalActor,
     MemberRepository, agent_active_spaces, readable_spaces_subquery, reader_active_spaces,
+    reader_spaces_within,
 };
 pub(crate) use person::{PeopleAfter, PeopleQuery, PersonListRow, PersonRepository};
 pub(crate) use person_request::{

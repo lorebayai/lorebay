@@ -51,6 +51,7 @@ use crate::languages::messages;
 use crate::listeners::{configure, serve};
 
 mod approval_erasure;
+mod exports;
 mod person_requests;
 mod removal_freshness;
 mod request_departure;
@@ -250,17 +251,20 @@ async fn rebuild_accounts_server(
     closable_server(Server::builder(fixture.config.clone()).caller_policy(policy.clone())).await
 }
 
-async fn closable_server(builder: ServerBuilder) -> (Router, DatabaseConnection) {
-    let (send, receive) = oneshot::channel();
-    let router = builder
-        .initialize(move |state: &AppState| {
-            let _ = send.send(AuthState::from_ref(state).database.connection().clone());
-            Ok(())
-        })
-        .build()
-        .await
-        .unwrap();
-    (router, receive.await.unwrap())
+fn closable_server(builder: ServerBuilder) -> BoxFuture<'static, (Router, DatabaseConnection)> {
+    async move {
+        let (send, receive) = oneshot::channel();
+        let router = builder
+            .initialize(move |state: &AppState| {
+                let _ = send.send(AuthState::from_ref(state).database.connection().clone());
+                Ok(())
+            })
+            .build()
+            .await
+            .unwrap();
+        (router, receive.await.unwrap())
+    }
+    .boxed()
 }
 
 // A dropped router closes SQLite later, and an open meeting that close fails as "database is locked".
@@ -1732,6 +1736,7 @@ async fn web_api_internal_failures_return_sanitized_problems_without_committing(
         Root::new(&fixture.config.storage.root).unwrap(),
     );
     let caller = Caller {
+        token: None,
         sign_in_device: None,
         account_id: None,
         tenant_kind: TenantKind::Org,

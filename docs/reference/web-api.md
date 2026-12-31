@@ -9,7 +9,7 @@ Public endpoints are mounted under `bases.api` (which defaults to
 Internal endpoints (such as `POST /v1/me/sessions` and `/openapi.json`)
 are mounted directly at the Internal listener root.
 
-Default endpoints enabled in `lorebayd`: **255** (206 public, 49 internal).
+Default endpoints enabled in `lorebayd`: **256** (207 public, 49 internal).
 Conditional endpoints (disabled by default): **22** (labeled in Notes with their prerequisite surface or host-provided capability).
 
 Endpoints requiring `Bearer` expect `Authorization: Bearer <token>`.
@@ -23,7 +23,7 @@ called out in Notes. Errors return `application/problem+json`.
 - [Account and sign-in](#account-and-sign-in) (33)
 - [People and namespace administration](#people-and-namespace-administration) (6)
 - [Agents and sign-ins](#agents-and-sign-ins) (24)
-- [Namespaces and spaces](#namespaces-and-spaces) (41)
+- [Namespaces and spaces](#namespaces-and-spaces) (42)
 - [Goals](#goals) (36)
 - [Tasks](#tasks) (24)
 - [Files and previews](#files-and-previews) (19)
@@ -161,6 +161,7 @@ called out in Notes. Errors return `application/problem+json`.
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/restore` | `restore_space` | Bearer | Public | 200, 403, 404, 409, 422, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/rotate-join-code` | `rotate_join_code` | Bearer | Public | 200, 202, 409, 422, 503 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/setup-card/hide` | `hide_setup_card` | Bearer | Internal | 200, 403, 404, 409, 422, 501 | — |
+| `GET` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}` | `get_suggestion` | Bearer | Public | 200, 404, 501 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/address` | `address_suggestion` | Bearer | Public | 200, 403, 404, 409, 422, 501 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/correct` | `correct_suggestion` | Bearer | Public | 201, 403, 404, 409, 422, 429, 501 | — |
 | `POST` | `/v1/namespaces/{namespace}/spaces/{space}/suggestions/{suggestion}/decline` | `decline_suggestion` | Bearer | Public | 200, 403, 404, 409, 422, 501 | — |

@@ -8,10 +8,12 @@ use axum::http::header;
 use axum::response::IntoResponse;
 use axum::routing::get;
 use lorebay_auth::MCP_SURFACE;
+use lorebay_config::{format_duration, format_size};
 use lorebay_mcp::{McpTool, ToolOrigin};
 use lorebay_types::{Bases, Parts, Released, Surface};
 use serde_json::{Value, json};
 
+use crate::agents::HookLimits;
 use crate::capabilities;
 use crate::skill::{self, SkillDocument, get_skill};
 use crate::{AppState, HostExtension, HostRoute, ServerConfig};
@@ -48,6 +50,7 @@ pub(crate) fn build(
         },
         "surfaces":surfaces.iter().map(|surface| surface.0).collect::<Vec<_>>(),
         "capabilities":capabilities::read(parts, routes, &released)?,
+        "limits":limits(parts)?,
         "extensions":released_extensions,
         "commands":commands,
         "help_email":config.help_email,
@@ -58,6 +61,66 @@ pub(crate) fn build(
         .context("could not serialize discovery")?;
     let skill = SkillDocument(skill::build(&answer, &standalone_tools));
     Ok((discovery, skill))
+}
+
+fn limits(parts: &Parts) -> Result<Value> {
+    let auth = parts
+        .get::<lorebay_auth::Settings>()
+        .context("missing auth settings")?;
+    let core = parts
+        .get::<lorebay_core::Settings>()
+        .context("missing core settings")?;
+    let live = parts
+        .get::<lorebay_live::Settings>()
+        .context("missing live settings")?;
+    let http = parts
+        .get::<lorebay_http::HttpLimits>()
+        .context("missing HTTP limits")?;
+    let timers = parts
+        .get::<lorebay_auth::AgentSignInTimers>()
+        .context("missing agent timers")?;
+    let hook = parts.get::<HookLimits>().context("missing hook limits")?;
+    Ok(json!({
+        "password_min_length": auth.password.min_length,
+        "password_max_length": auth.password.max_length,
+        "step": format_duration(auth.step),
+        "claim_lease": format_duration(core.tasks.claim_lease),
+        "undo": format_duration(core.requests.undo),
+        "done_shown_for": format_duration(core.tasks.done_shown_for),
+        "catch_up": format_duration(core.catch_up),
+        "disconnect_unused_after": format_duration(timers.disconnect),
+        "home_widgets": core.spaces.home_widgets,
+        "home_pins": core.spaces.home_pins,
+        "largest_file": format_size(core.files.largest_file),
+        "largest_preview": format_size(core.files.largest_preview),
+        "inline_upload": format_size(core.files.inline_upload),
+        "part_size": format_size(core.files.part_size),
+        "scanned_text": format_size(core.files.scanned_text as u64),
+        "export_ready_for": format_duration(core.files.export_ready_for),
+        "write_replay": format_duration(core.write_replay),
+        "viewer_shown_for": format_duration(live.viewer_shown_for),
+        "spaces_followed": live.spaces_followed,
+        "request_timeout": format_duration(http.request_timeout),
+        "hook": {
+            "reminder_every": format_duration(hook.reminder_every),
+            "pause_after_failure": format_duration(hook.pause_after_failure),
+            "refresh_every": format_duration(hook.refresh_every),
+        },
+        "texts": text_limits(&core.texts),
+    }))
+}
+
+fn text_limits(texts: &lorebay_core::TextSettings) -> Value {
+    json!({
+        "title": texts.title, "note": texts.note, "knowledge_entry": texts.knowledge_entry,
+        "rules": texts.rules, "name": texts.name, "about": texts.about,
+        "summary": texts.summary, "suggestion": texts.suggestion, "reason": texts.reason,
+        "brief": texts.brief, "comment": texts.comment, "personal_context": texts.personal_context,
+        "knowledge_path": texts.knowledge_path,
+        "link": {"address": format_size(texts.link_address as u64), "detail": format_size(texts.link_detail as u64)},
+        "passage": texts.passage, "unit": texts.unit, "search": texts.search,
+        "cut": {"title": texts.cut_title, "label": texts.cut_label},
+    })
 }
 
 fn released_extension_tools<'a>(tools: &'a [McpTool], released: &Released) -> Vec<&'a McpTool> {
@@ -115,7 +178,7 @@ pub(crate) fn routes() -> Router<AppState> {
 }
 
 #[utoipa::path(get, path = "/v1/discovery", operation_id = "get_discovery", security(()), responses(
-    (status = 200, description = "The server's bases, released surfaces and capabilities", body = Object)
+    (status = 200, description = "The server's bases, released surfaces, capabilities and limits", body = Object)
 ))]
 pub(crate) async fn get_discovery(State(answer): State<Bytes>) -> impl IntoResponse {
     ([(header::CONTENT_TYPE, "application/json")], answer)

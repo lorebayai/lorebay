@@ -76,6 +76,10 @@ pub struct RecordedGoalUpdate {
     pub fired: Vec<GoalHealthReason>,
     /// When the next update falls due, or null without a pursuer.
     pub next_update_due: Option<ApiTime>,
+    /// The next step for the current pursuer, when a suggestion needs reading back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[builder(default = None)]
+    pub next: Option<String>,
 }
 
 /// A goal update as recorded, with its linked work and attribution.

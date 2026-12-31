@@ -1140,7 +1140,13 @@ fn request_resolution_columns(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::DecidedChannel))
         .check((
             "space_person_request_decided_channel_check",
-            Expr::col(SpacePersonRequest::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
+            Expr::col(SpacePersonRequest::DecidedChannel).is_in([
+                "web",
+                "cli",
+                "cli_token",
+                "relay",
+                "step_up",
+            ]),
         ))
         .col(text_null(SpacePersonRequest::ResolutionDecision))
         .check((
@@ -1170,38 +1176,40 @@ fn request_resolution_text(table: &mut TableCreateStatement) {
         .col(text_null(SpacePersonRequest::ResolutionText))
         .check((
             "space_person_request_resolution_text_check",
-            Cond::any()
-                .add(Expr::col(SpacePersonRequest::ResolutionText).is_null())
-                .add(
-                    Cond::all()
-                        .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision)
-                                .is_in(["decline_request", "decline_goal"]),
-                        )
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision)
-                                .is_in(["not_yet_goal", "answer_goal"]),
-                        )
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                )
-                .add(
-                    Cond::all()
-                        .add(
-                            Expr::col(SpacePersonRequest::ResolutionDecision).eq("approve_request"),
-                        )
-                        .add(Expr::col(SpacePersonRequest::DecidedBy).is_null())
-                        .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
-                ),
+            request_resolution_text_check(),
         ));
+}
+
+fn request_resolution_text_check() -> Cond {
+    Cond::any()
+        .add(Expr::col(SpacePersonRequest::ResolutionText).is_null())
+        .add(
+            Cond::all()
+                .add(
+                    Expr::col(SpacePersonRequest::ResolutionDecision)
+                        .is_in(["decline_request", "decline_goal"]),
+                )
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("answer_request"))
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(
+                    Expr::col(SpacePersonRequest::ResolutionDecision)
+                        .is_in(["not_yet_goal", "answer_goal"]),
+                )
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
+        .add(
+            Cond::all()
+                .add(Expr::col(SpacePersonRequest::ResolutionDecision).eq("approve_request"))
+                .add(Expr::col(SpacePersonRequest::DecidedBy).is_null())
+                .add(length(SpacePersonRequest::ResolutionText).between(1, TEXT_CEILING)),
+        )
 }
 
 fn request_hold() -> TableCreateStatement {
@@ -1234,7 +1242,7 @@ fn request_hold() -> TableCreateStatement {
         .col(text_null(SpaceRequestHold::BeatenChannel))
         .check((
             "space_request_hold_beaten_channel_check",
-            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli", "relay"]),
+            Expr::col(SpaceRequestHold::BeatenChannel).is_in(["web", "cli", "cli_token", "relay"]),
         ))
         .col(timestamp_with_time_zone_null(SpaceRequestHold::BeatenAt))
         .col(timestamp_with_time_zone(SpaceRequestHold::CreatedAt))
@@ -1916,7 +1924,13 @@ fn knowledge_proposal_decision_columns(table: &mut TableCreateStatement) {
         .col(text_null(Proposal::DecidedChannel))
         .check((
             "space_knowledge_proposal_decided_channel_check",
-            Expr::col(Proposal::DecidedChannel).is_in(["web", "cli", "relay", "step_up"]),
+            Expr::col(Proposal::DecidedChannel).is_in([
+                "web",
+                "cli",
+                "cli_token",
+                "relay",
+                "step_up",
+            ]),
         ))
         .col(text_null(Proposal::DecidedDevice))
         .check((

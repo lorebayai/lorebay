@@ -60,7 +60,11 @@ export const AddressTaken: Story = {
 
 export const AddressTakenPhone: Story = {
   name: "Address already taken on a phone",
-  args: { initialPhoneSection: "general", state: "address-taken", phone: true },
+  args: {
+    initialPhoneSection: "advanced",
+    state: "address-taken",
+    phone: true,
+  },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -68,7 +72,7 @@ export const Admin: Story = { name: "Space admin", args: { state: "admin" } };
 
 export const AdminPhone: Story = {
   name: "Space admin on a phone",
-  args: { initialPhoneSection: "general", state: "admin", phone: true },
+  args: { initialPhoneSection: "identity", state: "admin", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -105,7 +109,7 @@ export const Agents: Story = {
 
 export const AgentsPhone: Story = {
   name: "Connect a tool on a phone",
-  args: { initialPhoneSection: "agents", state: "agents", phone: true },
+  args: { initialPhoneSection: "advanced", state: "agents", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -113,7 +117,7 @@ export const Archive: Story = { name: "Archive", args: { state: "archive" } };
 
 export const ArchivePhone: Story = {
   name: "Archive on a phone",
-  args: { initialPhoneSection: "danger", state: "archive", phone: true },
+  args: { initialPhoneSection: "end-space", state: "archive", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -124,7 +128,7 @@ export const Archived: Story = {
 
 export const ArchivedPhone: Story = {
   name: "Archived on a phone",
-  args: { initialPhoneSection: "danger", state: "archived", phone: true },
+  args: { initialPhoneSection: "end-space", state: "archived", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -135,7 +139,7 @@ export const Contributor: Story = {
 
 export const ContributorPhone: Story = {
   name: "Contributor on a phone",
-  args: { initialPhoneSection: "general", state: "contributor", phone: true },
+  args: { initialPhoneSection: "identity", state: "contributor", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -143,7 +147,7 @@ export const Default: Story = { name: "General", args: { state: "default" } };
 
 export const DefaultPhone: Story = {
   name: "General on a phone",
-  args: { initialPhoneSection: "general", state: "default", phone: true },
+  args: { initialPhoneSection: "identity", state: "default", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -151,7 +155,7 @@ export const Delete: Story = { name: "Delete", args: { state: "delete" } };
 
 export const DeletePhone: Story = {
   name: "Delete on a phone",
-  args: { initialPhoneSection: "danger", state: "delete", phone: true },
+  args: { initialPhoneSection: "end-space", state: "delete", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -159,7 +163,7 @@ export const Deleted: Story = { name: "Deleted", args: { state: "deleted" } };
 
 export const DeletedPhone: Story = {
   name: "Deleted on a phone",
-  args: { initialPhoneSection: "general", state: "deleted", phone: true },
+  args: { initialPhoneSection: "identity", state: "deleted", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -170,7 +174,7 @@ export const EditingName: Story = {
 
 export const EditingNamePhone: Story = {
   name: "Editing the space name on a phone",
-  args: { initialPhoneSection: "general", state: "editing-name", phone: true },
+  args: { initialPhoneSection: "identity", state: "editing-name", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -179,6 +183,9 @@ async function checkExportDialog(
   target: { button: string } | { text: string },
 ) {
   const page = within(canvas.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole("button", { name: "Open Advanced" }),
+  );
   await userEvent.click(await page.findByRole("button", { name: "Export…" }));
   const dialog = await page.findByRole("dialog", {
     name: "Export \u2068Crew launch\u2069?",
@@ -204,7 +211,7 @@ export const ExportIdle: Story = {
 
 export const ExportIdlePhone: Story = {
   name: "Export · none running on a phone",
-  args: { initialPhoneSection: "danger", state: "export-idle", phone: true },
+  args: { initialPhoneSection: "advanced", state: "export-idle", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -215,7 +222,11 @@ export const ExportRunning: Story = {
 
 export const ExportRunningPhone: Story = {
   name: "Export · running on a phone",
-  args: { initialPhoneSection: "danger", state: "export-running", phone: true },
+  args: {
+    initialPhoneSection: "advanced",
+    state: "export-running",
+    phone: true,
+  },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -230,7 +241,7 @@ export const ExportReady: Story = {
 
 export const ExportReadyPhone: Story = {
   name: "Export · ready on a phone",
-  args: { initialPhoneSection: "danger", state: "export-ready", phone: true },
+  args: { initialPhoneSection: "advanced", state: "export-ready", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -241,7 +252,7 @@ export const ExportOther: Story = {
 
 export const ExportOtherPhone: Story = {
   name: "Export · started by someone else on a phone",
-  args: { initialPhoneSection: "danger", state: "export-other", phone: true },
+  args: { initialPhoneSection: "advanced", state: "export-other", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -249,7 +260,7 @@ export const Loading: Story = { name: "Loading", args: { state: "loading" } };
 
 export const LoadingPhone: Story = {
   name: "Loading on a phone",
-  args: { initialPhoneSection: "general", state: "loading", phone: true },
+  args: { initialPhoneSection: "identity", state: "loading", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -260,7 +271,7 @@ export const NewAgent: Story = {
 
 export const NewAgentPhone: Story = {
   name: "New agent waits for an OK on a phone",
-  args: { initialPhoneSection: "agents", state: "new-agent", phone: true },
+  args: { initialPhoneSection: "access", state: "new-agent", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -301,7 +312,7 @@ export const Offline: Story = { name: "Offline", args: { state: "offline" } };
 
 export const OfflinePhone: Story = {
   name: "Offline on a phone",
-  args: { initialPhoneSection: "general", state: "offline", phone: true },
+  args: { initialPhoneSection: "identity", state: "offline", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -343,7 +354,7 @@ export const ReadOnly: Story = {
 
 export const ReadOnlyPhone: Story = {
   name: "Read-only hold on a phone",
-  args: { initialPhoneSection: "general", state: "read-only", phone: true },
+  args: { initialPhoneSection: "identity", state: "read-only", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -351,7 +362,7 @@ export const Viewer: Story = { name: "Viewer", args: { state: "viewer" } };
 
 export const ViewerPhone: Story = {
   name: "Viewer on a phone",
-  args: { initialPhoneSection: "general", state: "viewer", phone: true },
+  args: { initialPhoneSection: "identity", state: "viewer", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -362,7 +373,7 @@ export const WorstCase: Story = {
 
 export const WorstCasePhone: Story = {
   name: "Worst case on a phone",
-  args: { initialPhoneSection: "general", state: "worst-case", phone: true },
+  args: { initialPhoneSection: "identity", state: "worst-case", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -378,7 +389,7 @@ export const AsServed: Story = {
 
 export const AsServedPhone: Story = {
   name: "Space settings, as served on a phone",
-  args: { initialPhoneSection: "general", state: "as-served", phone: true },
+  args: { initialPhoneSection: "identity", state: "as-served", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -399,7 +410,7 @@ export const PersonalNamespace: Story = {
 
 export const PersonalNamespacePhone: Story = {
   name: "Space settings in a personal namespace on a phone",
-  args: { initialPhoneSection: "general", state: "personal", phone: true },
+  args: { initialPhoneSection: "identity", state: "personal", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
@@ -466,7 +477,7 @@ export const RoutedNamespace: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("heading", { name: "Space settings" }),
+      await page.findByRole("heading", { name: "Settings" }),
     ).toBeVisible();
     const areas = within(page.getByRole("navigation", { name: "Areas" }));
     await expect(
@@ -481,6 +492,9 @@ export const RoutedNamespace: Story = {
 
 async function archiveCrew(canvas: HTMLElement) {
   const page = within(canvas.ownerDocument.body);
+  await userEvent.click(
+    await page.findByRole("button", { name: "Open End this space" }),
+  );
   await userEvent.click(await page.findByRole("button", { name: "Archive…" }));
   await userEvent.click(
     await page.findByRole("button", { name: "Archive the space" }),
@@ -541,7 +555,9 @@ export const JoinPromptCopyRefused: Story = {
   beforeEach: refuseClipboard,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    await userEvent.click(await page.findByRole("button", { name: "Copy" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy prompt" }),
+    );
     await expect(await page.findByLabelText("Text to copy")).toHaveTextContent(
       `Please join my Lorebay space crew-launch in ${world.org.slug}`,
     );
@@ -579,7 +595,7 @@ export const RotateJoinPrompt: Story = {
   beforeEach: holdJoinClipboard,
   async play({ canvasElement, userEvent }) {
     const page = within(canvasElement.ownerDocument.body);
-    const copy = await page.findByRole("button", { name: /^Copy$/u });
+    const copy = await page.findByRole("button", { name: /^Copy prompt$/u });
     await userEvent.click(copy);
     await userEvent.click(copy);
     await waitFor(async () => expect(writes).toHaveLength(2));
@@ -587,7 +603,9 @@ export const RotateJoinPrompt: Story = {
       crewJoinPrompt(),
       crewJoinPrompt(),
     ]);
-    await userEvent.click(page.getByRole("button", { name: "Advanced" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Open Advanced" }),
+    );
     await userEvent.click(
       await page.findByRole("button", { name: "Make a new join code" }),
     );
@@ -604,14 +622,16 @@ export const RotateJoinPrompt: Story = {
     requiredFixture(writes[1], "Old Settings clipboard refusal").reject(
       new Error("Clipboard refused"),
     );
-    await expect(page.getByRole("button", { name: /^Copy$/u })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Copy prompt$/u }),
+    ).toBeVisible();
     await expect(
       page.queryByRole("button", { name: /^Copied$/u }),
     ).not.toBeInTheDocument();
     await expect(page.queryByLabelText("Text to copy")).not.toBeInTheDocument();
 
     const currentPrompt = crewJoinPrompt({ name: "Crew launch", code: 1 });
-    await userEvent.click(page.getByRole("button", { name: /^Copy$/u }));
+    await userEvent.click(page.getByRole("button", { name: /^Copy prompt$/u }));
     await waitFor(async () => expect(writes).toHaveLength(3));
     const current = requiredFixture(
       writes[2],

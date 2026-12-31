@@ -29,6 +29,7 @@ use crate::domain::request_arrivals::NewArrival;
 use crate::domain::request_decide::live_database_now;
 use crate::domain::short_links::{LinkKind, short_link};
 use crate::domain::stored::{require_stored_id, stored_id};
+use crate::domain::suggestions::next_unread_back_suggestion;
 use crate::domain::suggestions::{
     address_goal_suggestion_in_plan, check_goal_suggestion_addressable,
 };
@@ -1009,6 +1010,7 @@ async fn build_recorded_plan_revision(
         None => format!("Plan rev {} recorded · no round cap stated.", plan.number),
     };
     Ok(RecordedPlanRevision {
+        next: next_unread_back_suggestion(reader.1, tx, reader.2, goal).await?,
         plan: built.plan,
         created,
         canceled,

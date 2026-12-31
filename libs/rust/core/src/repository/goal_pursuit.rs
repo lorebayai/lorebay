@@ -10,7 +10,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::{
-    DepartureSpaces, RESULT_BATCH, agent_active_spaces, reader_active_spaces, unique_uuids,
+    DepartureSpaces, RESULT_BATCH, agent_active_spaces, reader_spaces_within, unique_uuids,
 };
 use crate::StoredReason;
 use crate::entity::space_goal_pursuit::{ActiveModel, Column, Entity, Model};
@@ -18,6 +18,8 @@ use crate::entity::space_goal_pursuit::{ActiveModel, Column, Entity, Model};
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct GoalPursuitRepository<'a, C> {
+    #[builder(default = None)]
+    pub token_space: Option<Uuid>,
     pub connection: &'a C,
 }
 
@@ -139,7 +141,7 @@ impl<C: ConnectionTrait> GoalPursuitRepository<'_, C> {
             .filter(Column::TenantId.eq(tenant))
             .filter(Column::AgentId.eq(agent))
             .filter(Column::EndedAt.is_null())
-            .filter(Column::SpaceId.in_subquery(reader_active_spaces(person)))
+            .filter(Column::SpaceId.in_subquery(reader_spaces_within(person, self.token_space)))
             .filter(Column::SpaceId.in_subquery(agent_active_spaces(tenant, person, agent)))
             .into_tuple()
             .all(self.connection)

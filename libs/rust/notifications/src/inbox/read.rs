@@ -8,7 +8,7 @@ use lorebay_core::{
     InboxScope, LibraryState, NotMe, NotMeRead, ProposalFacts, SpaceAccessError, SpaceError, Write,
     WriteCall, WriteOperation, Written, inbox_scope_in, inbox_task_record,
     read_authorized_inbox_record, read_inbox_record_links, read_inbox_records_in,
-    read_not_me_states, write_once,
+    read_not_me_states_within, write_once,
 };
 use lorebay_database::{begin_read, cursor_timestamp};
 use lorebay_http::{IdempotencyError, KeyedWrite, RecordedOutcome};
@@ -78,6 +78,8 @@ pub(crate) struct InboxListOptions {
 
 #[derive(Debug, Error)]
 pub(crate) enum InboxReadError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
     #[error("invalid after cursor")]
     InvalidAfter,
     #[error("invalid update code")]
@@ -218,7 +220,7 @@ pub(crate) async fn list_inbox_page(
 }
 
 pub(crate) async fn show_inbox_update(
-    state: &NotificationsState,
+    (state, library): (&NotificationsState, &LibraryState),
     scope: &InboxScope,
     account_id: Uuid,
     (raw_code, locale): (&str, Locale),
@@ -227,6 +229,14 @@ pub(crate) async fn show_inbox_update(
     let canonical = parse_inbox_code(raw_code).ok_or(InboxReadError::InvalidCode)?;
     let reader = InboxReader::new(state, scope, account_id, caller)?;
     let base = render_context_for(state, account_id).await?;
+    if caller.token_space().is_some() {
+        check_token_update_space(
+            (&reader, library, scope, caller),
+            (account_id, &canonical, raw_code),
+        )
+        .await?;
+    }
+
     let resolved = reader
         .visible_code(&canonical, &base)
         .await?
@@ -258,13 +268,47 @@ pub(crate) async fn show_inbox_update(
         update: &resolved.update,
     };
     let mut detail = build_update_detail(scope, &item, records, state.web_base.as_ref(), &locale);
-    (detail.not_me, detail.not_me_command) = inbox_not_me(state, scope, &resolved.fields).await?;
+    (detail.not_me, detail.not_me_command) =
+        inbox_not_me(state, scope, caller.token_space(), &resolved.fields).await?;
     Ok(detail)
+}
+
+async fn check_token_update_space(
+    (reader, library, scope, caller): (&InboxReader<'_>, &LibraryState, &InboxScope, &Caller),
+    (account_id, canonical, raw_code): (Uuid, &str, &str),
+) -> Result<(), InboxReadError> {
+    let Some(update) = reader
+        .db
+        .find_code(account_id, canonical)
+        .await
+        .map_err(anyhow::Error::from)?
+    else {
+        return Ok(());
+    };
+    if update.row.tenant_id.is_some_and(|id| id != scope.tenant_id) {
+        return Ok(());
+    }
+    reader.check_token_security(&update)?;
+    if let Some(space) = update.row.space_id {
+        lorebay_core::read_space(library, caller, &space.to_string())
+            .await
+            .map_err(|error| match error {
+                SpaceError::Caller(error) | SpaceError::Access(SpaceAccessError::Caller(error)) => {
+                    InboxReadError::Caller(error)
+                }
+                SpaceError::Access(SpaceAccessError::NotFound) | SpaceError::Tenant(_) => {
+                    InboxReadError::NotFound(raw_code.into())
+                }
+                error => InboxReadError::Unavailable(error.into()),
+            })?;
+    }
+    Ok(())
 }
 
 async fn attach_held_not_me(
     state: &NotificationsState,
     scope: &InboxScope,
+    token_space: Option<Uuid>,
     items: &mut [(Place, InboxListItemResponse)],
     targets: Vec<(usize, DecisionTarget)>,
 ) -> Result<(), InboxReadError> {
@@ -280,10 +324,9 @@ async fn attach_held_not_me(
     let tx = begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
-    let states = read_not_me_states(
+    let states = read_not_me_states_within(
         &tx,
-        scope.tenant_id,
-        scope.person_id,
+        (scope.tenant_id, scope.person_id, token_space),
         &unique,
         state.library.settings(),
     )
@@ -304,6 +347,7 @@ async fn attach_held_not_me(
 async fn inbox_not_me(
     state: &NotificationsState,
     scope: &InboxScope,
+    token_space: Option<Uuid>,
     fields: &Fields,
 ) -> Result<(Option<Value>, Option<String>), InboxReadError> {
     let Some(target) = decision_target(fields) else {
@@ -312,10 +356,9 @@ async fn inbox_not_me(
     let tx = begin_read(state.database.connection())
         .await
         .map_err(anyhow::Error::from)?;
-    let mut states = read_not_me_states(
+    let mut states = read_not_me_states_within(
         &tx,
-        scope.tenant_id,
-        scope.person_id,
+        (scope.tenant_id, scope.person_id, token_space),
         &[target],
         state.library.settings(),
     )
@@ -708,9 +751,15 @@ impl<'a> InboxReader<'a> {
             .filter(|n| n.surface.is_none_or(|s| self.state.released.contains(s)))
             .filter(|n| {
                 n.all_policies().any(|p| {
-                    p.update_kind
-                        .as_ref()
-                        .is_some_and(|k| kind.is_none_or(|g| k.group() == g))
+                    p.update_kind.as_ref().is_some_and(|k| {
+                        (self
+                            .reader
+                            .caller
+                            .as_ref()
+                            .is_none_or(|c| c.token.is_none())
+                            || !matches!(k, UpdateKind::Security))
+                            && kind.is_none_or(|g| k.group() == g)
+                    })
                 })
             })
             .map(|n| n.key.clone())
@@ -783,7 +832,14 @@ impl<'a> InboxReader<'a> {
                 }),
             })
             .await?;
-        attach_held_not_me(self.state, self.scope, &mut page.items, page.targets).await?;
+        attach_held_not_me(
+            self.state,
+            self.scope,
+            self.reader.caller.as_ref().and_then(Caller::token_space),
+            &mut page.items,
+            page.targets,
+        )
+        .await?;
         let total = if request.after.is_none() {
             page.total
         } else {
@@ -1078,6 +1134,30 @@ impl<'a> InboxReader<'a> {
         }
     }
 
+    fn check_token_security(&self, update: &StoredUpdate) -> Result<(), InboxReadError> {
+        let Some(token) = self
+            .reader
+            .caller
+            .as_ref()
+            .and_then(|caller| caller.token.as_ref())
+        else {
+            return Ok(());
+        };
+        let fields: Fields =
+            serde_json::from_value(update.row.fields.clone()).map_err(anyhow::Error::from)?;
+        if self
+            .state
+            .registry
+            .get(&update.row.type_key)
+            .and_then(|notice| notice.policy_for(&fields))
+            .and_then(|policy| policy.update_kind)
+            .is_some_and(|kind| matches!(kind, UpdateKind::Security))
+        {
+            return Err(CallerError::Refused(token.security()).into());
+        }
+        Ok(())
+    }
+
     async fn visible_code(
         &self,
         code: &str,
@@ -1094,6 +1174,7 @@ impl<'a> InboxReader<'a> {
         if u.row.tenant_id.is_some_and(|t| t != self.scope.tenant_id) {
             return Ok(None);
         }
+        self.check_token_security(&u)?;
         let Some(resolved) = self.evaluate_batch(vec![u], None).await?.pop() else {
             return Ok(None);
         };
@@ -1192,6 +1273,15 @@ impl<'a> InboxReader<'a> {
         kind_filter: Option<KindGroup>,
     ) -> Option<(Fields, UpdateKind, NotificationCandidate)> {
         let row = &u.row;
+        if self
+            .reader
+            .caller
+            .as_ref()
+            .and_then(Caller::token_space)
+            .is_some_and(|id| row.space_id != Some(id))
+        {
+            return None;
+        }
         if row.occurred_at.to_utc() < self.cutoff {
             return None;
         }
@@ -1204,6 +1294,15 @@ impl<'a> InboxReader<'a> {
         }
         let fields: Fields = serde_json::from_value(row.fields.clone()).ok()?;
         let kind = notice.policy_for(&fields)?.update_kind?;
+        if self
+            .reader
+            .caller
+            .as_ref()
+            .is_some_and(|c| c.token.is_some())
+            && matches!(kind, UpdateKind::Security)
+        {
+            return None;
+        }
         if kind_filter.is_some_and(|g| kind.group() != g) {
             return None;
         }

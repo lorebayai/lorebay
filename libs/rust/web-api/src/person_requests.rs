@@ -582,6 +582,9 @@ pub(crate) struct PersonRequestResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ReadRequestResponse {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interval: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     say: Option<String>,
     #[builder(default = None)]
@@ -606,6 +609,9 @@ pub(crate) enum ControlWaitingResponse {
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct WaitingApprovalResponse {
+    #[builder(default = None)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    interval: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     review: Option<Box<lorebay_core::EditReview>>,
     outcome: WriteOutcome,
@@ -656,6 +662,10 @@ impl WaitingApprovalResponse {
 impl From<StepUpWait> for WaitingApprovalResponse {
     fn from(wait: StepUpWait) -> Self {
         Self {
+            interval: wait
+                .destination
+                .is_some()
+                .then_some(lorebay_core::APPROVAL_POLL_INTERVAL_SECONDS),
             outcome: WriteOutcome::Waiting,
             review: wait.review,
             waiting_on: wait.waiting_on,
@@ -1622,8 +1632,11 @@ async fn read_answer(
         .await?
         .or_else(|| rule_words(state.settings(), &request).map(str::to_owned));
     let step_up = read_request_step_up(state, caller, &request).await?;
+    let interval = matches!(request.details.status, PersonRequestStatus::Pending)
+        .then_some(lorebay_core::APPROVAL_POLL_INTERVAL_SECONDS);
     let request = PersonRequestResponse::from_read(request, view)?;
     Ok(Json(RequestRead::Full(ReadRequestResponse {
+        interval,
         say,
         step_up,
         request,

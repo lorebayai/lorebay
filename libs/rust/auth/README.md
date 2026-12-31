@@ -21,6 +21,8 @@ uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
 | `consent_request_routes()` | Internal browser-only. |
 | `link_routes()` | Both Web API listeners under `short_links`. |
 | `consent_decision_route()` | Browser-only at `/namespaces/{namespace}/sign-ins`, separately gated. |
+| `token_verifier(&Parts)` | `Database`, `DatabaseConnection`, `Arc<Identity>` and `Arc<dyn Clock>`, plus `AgentSignInTimers` and `Released`. It checks local token kinds, audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, subject and session ID to a linked account and live recorded session. |
+| Personal tokens | Personal tokens use `POST /namespaces/{namespace}/tokens`, the combined tokens and CLI-sign-ins list, and `POST /namespaces/{namespace}/tokens/{token}/revoke`. Creation needs a fresh person sign-in; secrets are shown once and only their hash is stored. The verifier takes the tenant from the stored row, and pauses tokens while `tokens` is unreleased. Hosts register `personal_token_consumer` to stop scoped tokens on membership departure or space deletion in the same write. |
 | `cli_sign_in_routes()` | Internal `GET`/`POST` device approval at `/me/device-requests/{user_code}`. |
 | `cli_step_routes()` | `/me/cli-steps` for CLI bearers under `cli_sign_in`. Step decisions use web freshness; polling records confirmation once without issuing credentials. |
 | `oauth_routes(state)` | Root OAuth/metadata; reads apps' client metadata documents unless `identity.client_metadata_documents` is off. |
@@ -34,9 +36,6 @@ uses `identity.sign_up`. `change_allowlist_in` stores keyed address hashes.
 | `invite_org_person` | Checks admin/policy under lock; adds existing accounts in all modes and provisions new ones without setup links (`closed` refuses). Provider calls run outside transactions. |
 | `person_control_operations(&Parts)` | People change/removal approvals. |
 
-`token_verifier(&Parts)` needs `Database`, `DatabaseConnection`, `Arc<Identity>`
-and `Arc<dyn Clock>`, plus `AgentSignInTimers`. It checks local token kinds,
-audiences and bound tenant. `Identity` matches `identity.issuers` token issuer, subject and session ID to a linked account and live recorded session.
 `caller_resolver(&Parts, Surface)` needs `TokenVerifier`, `Bases`, `AgentSignInTimers`,
 `DatabaseConnection`, `Arc<dyn Clock>` and `Identity`; `verify_web_api_bearer` checks Web API tokens without a tenant. Tokens need the API base for `WEB_API_SURFACE` or MCP base for `MCP_SURFACE` (agents only).
 Browser tokens are Internal-only; where the store offers `second_step`, an unpassed one reaches only `SecondStepRoute` routes.
@@ -92,6 +91,7 @@ device requests, history and unused clients via `LibraryState::finish_write`.
 `change_profile` writes name, username and time zone. The `account_changes` job syncs active people's names and usernames. `delete_account` refuses sign-ins at commit and, when configured, confirms its start in the erasure journal before returning success. If confirmation fails, a retry of the helper while the local account row exists confirms the same entry; HTTP calls after commit are refused as a deleted account. The purge job retries outstanding appends. Register `account_purge_functions(event_log)` with the server's event consumers and `tenant_purge_functions()` before erasure journal replay. Replay resumes cleanup of restored accounts. `preview_delete_tenant` gives counts and host rules. `delete_org_tenant_in_write` deletes an org inside a Host write and returns its erasure record for journaling after commit.
 `previous_account_addresses_in` batch-reads redacted verified predecessors; `notification_accounts_in`, `notification_tenant_links_in`, `deleting_accounts_in`, `account_time_zones_in`, `account_languages_in`, `personal_namespaces_in` and `account_email_states_in` batch-read notification recipients, zones, languages, namespaces and redacted email verification states (`account_ids_page_in` and `lock_live_accounts_key_share_in` support keyset backfill); `account_identities_in` reads linked issuer and subject pairs in the supplied snapshot; `agent_names_in` and `sign_in_names_in` batch-read agent, agent sign-in tool and person sign-in device names.
 Notification retention removes fully applied previous addresses; deletion erases them. First assignments set `had_previous_address: false`. Credential checks precede tenant refusals, mapped to 404 `not_found.generic`.
+
 
 ## Usage
 

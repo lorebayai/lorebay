@@ -172,7 +172,7 @@ pub async fn agent_rename_space<C: ConnectionTrait>(
     let spaces = MemberRepository::builder()
         .connection(connection)
         .build()
-        .latest_agent_spaces(tenant, sponsor, agent, 2)
+        .latest_agent_spaces((tenant, sponsor), agent, 2)
         .await?;
     let Some(first) = spaces.first() else {
         return Ok(None);

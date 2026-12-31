@@ -42,14 +42,7 @@ import {
 } from "@lorebay/ui/disclosure";
 import { Tile } from "@lorebay/ui/tile";
 import { world } from "@lorebay/ui/story-data";
-import {
-  Archive,
-  ArrowUpRight,
-  Bot,
-  Copy,
-  Lock,
-  Settings2,
-} from "lucide-react";
+import { Archive, ArrowUpRight, Bot, Lock, Settings2 } from "lucide-react";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import {
   activeCrewAgents,
@@ -268,7 +261,13 @@ function SpaceSettingsScenario({
   spaceBanner?: ReactNode;
   spaceAdvancedSettings?: ReactNode;
   visibilityConfirmNotice?: ReactNode;
-  initialPhoneSection?: "general" | "access" | "agents" | "danger" | "advanced";
+  initialPhoneSection?:
+    | "identity"
+    | "access"
+    | "join-prompt"
+    | "goal-limits"
+    | "advanced"
+    | "end-space";
 }) {
   const t = useTranslations();
   const archiveWords = archiveEffect(t);
@@ -577,44 +576,6 @@ function SpaceSettingsScenario({
     };
   }
 
-  function choice(
-    key: "personRole" | "invites" | "agentRole" | "approval",
-    label: string,
-    values: readonly string[],
-    hint?: string,
-    defaultValue?: string,
-  ): SpaceSetting {
-    return {
-      id: key,
-      label,
-      value: space[key],
-      defaultValue,
-      reset:
-        writable && defaultValue
-          ? () => {
-              reset(key, defaultValue);
-            }
-          : undefined,
-      hint,
-      saved: saved === key,
-      edit: writable
-        ? {
-            label: "Edit " + label,
-            field: {
-              kind: defaultValue ? "select" : "radio",
-              label,
-              initial: space[key],
-              choices: choices(values),
-            },
-            onSave: (value) => {
-              save(key, value);
-              return undefined;
-            },
-          }
-        : undefined,
-    };
-  }
-
   function link(label: string, target: string, icon = ArrowUpRight) {
     return (
       <Button
@@ -676,7 +637,7 @@ function SpaceSettingsScenario({
         text("about", "About", "About", "One line, up to 120 characters."),
         {
           id: "color",
-          label: "Icon and color",
+          label: "Look",
           value: (
             <span className={css.actor}>
               <Tile
@@ -690,10 +651,10 @@ function SpaceSettingsScenario({
           saved: saved === "color",
           edit: writable
             ? {
-                label: "Edit icon and color",
+                label: "Edit look",
                 field: {
                   kind: "select",
-                  label: "Icon and color",
+                  label: "Look",
                   initial: `${space.icon} · ${space.color}`,
                   choices: choices(
                     Object.keys(glyphs).flatMap((icon) =>
@@ -719,19 +680,80 @@ function SpaceSettingsScenario({
       title: "Access",
       icon: Lock,
       rows: [
-        choice(
-          "personRole",
-          "People who join",
-          ["Contributor", "Viewer"],
-          "Space roles set what people can do here.",
-        ),
-        choice(
-          "invites",
-          "Who adds people",
-          ["Owners and Admins", "Contributors too"],
-          "Contributors add people as Contributor or Viewer.",
-          "Owners and Admins",
-        ),
+        {
+          id: "invites",
+          label: "Who adds people",
+          value: space.invites,
+          defaultValue: "Owners and Admins",
+          saved: saved === "invites",
+          edit: writable
+            ? {
+                label: "Edit who adds people",
+                title: `Who adds people to ${space.name}?`,
+                field: {
+                  kind: "radio",
+                  label: "Who adds people",
+                  initial: space.invites,
+                  choices: [
+                    {
+                      value: "Owners and Admins",
+                      label: "Owners and Admins",
+                      description: "Only Owners and Admins can add people here",
+                    },
+                    {
+                      value: "Contributors too",
+                      label: "Contributors too",
+                      description: "Everybody who can change things here",
+                    },
+                  ],
+                  hint: "Contributors add people as Contributor or Viewer.",
+                },
+                onSave: (value) => {
+                  update({ invites: value });
+                  finish("invites");
+                  return undefined;
+                },
+              }
+            : undefined,
+        },
+        {
+          id: "personRole",
+          label: "New people can",
+          value:
+            space.personRole === "Viewer"
+              ? "Only read"
+              : "Add and change things",
+          defaultValue: "Add and change things",
+          saved: saved === "personRole",
+          edit: writable
+            ? {
+                label: "Edit what new people can do",
+                field: {
+                  kind: "radio",
+                  label: "New people can",
+                  initial: space.personRole,
+                  choices: [
+                    {
+                      value: "Contributor",
+                      label: "Add and change things",
+                      description: "Contributor",
+                    },
+                    {
+                      value: "Viewer",
+                      label: "Only read",
+                      description: "Viewer",
+                    },
+                  ],
+                  hint: "Space roles set what people can do here.",
+                },
+                onSave: (value) => {
+                  update({ personRole: value });
+                  finish("personRole");
+                  return undefined;
+                },
+              }
+            : undefined,
+        },
       ],
     },
     {
@@ -743,7 +765,9 @@ function SpaceSettingsScenario({
           label: "Join prompt",
           value: mayCopyJoin ? (
             <Disclosure>
-              <DisclosureTrigger>Show join prompt</DisclosureTrigger>
+              <DisclosureTrigger variant="inline">
+                Show join prompt
+              </DisclosureTrigger>
               <DisclosurePanel>{joinText}</DisclosurePanel>
             </Disclosure>
           ) : (
@@ -752,7 +776,6 @@ function SpaceSettingsScenario({
           action: mayCopyJoin ? (
             <Button
               variant="ghost"
-              leadingIcon={Copy}
               onClick={() =>
                 void clipboard.copy(joinText).then((copied) => {
                   if (copied)
@@ -762,7 +785,7 @@ function SpaceSettingsScenario({
             >
               {copyReceipt.copied && copyReceipt.scope === copyScope
                 ? "Copied"
-                : "Copy"}
+                : "Copy prompt"}
             </Button>
           ) : undefined,
         },
@@ -1298,7 +1321,7 @@ function SpaceSettingsScenario({
           available
             ? {
                 ancestors: [{ label: space.name, href }],
-                current: "Space settings",
+                current: "Settings",
               }
             : undefined
         }

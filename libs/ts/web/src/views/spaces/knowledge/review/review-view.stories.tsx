@@ -43,6 +43,14 @@ async function openComments(canvasElement: HTMLElement) {
 
 async function decide(canvasElement: HTMLElement, decline: boolean) {
   const page = inPage(canvasElement);
+  const close = page.queryByRole("button", { name: "Close comments" });
+  if (close) {
+    await userEvent.click(close);
+    await waitFor(() => {
+      if (canvasElement.ownerDocument.querySelector("[data-comments-panel]"))
+        throw new Error("Comments did not close");
+    });
+  }
   if (decline) {
     await userEvent.click(await page.findByRole("button", { name: "Decline" }));
     await userEvent.click(
