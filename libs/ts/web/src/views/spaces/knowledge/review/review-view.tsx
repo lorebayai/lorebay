@@ -44,6 +44,7 @@ import {
   proposalRevision,
   reviewChangeKey,
   type Decisions,
+  type ReviewChange,
   type ReviewContext,
   type ReviewEntryIntent,
   type ReviewOpening,
@@ -77,6 +78,8 @@ export interface ReviewViewProps extends SceneNavigation {
   onTakeBack?: TakeBackChange;
   onNotMe?: StartReviewNotMe;
   completedAction?: ReactNode;
+  proposalActions?: (proposal: ReviewProposal) => ReactNode;
+  renderChangeAction?: (change: ReviewChange) => ReactNode;
   /** Rendered while `proposal` is the one on screen. */
   signal?: (proposal: ReviewProposal) => ReactNode;
   paneRef?: Ref<HTMLElement>;
@@ -174,6 +177,8 @@ function KnowledgeReview({
   onTakeBack,
   onNotMe,
   completedAction,
+  proposalActions,
+  renderChangeAction,
   signal,
   paneRef,
   commentsFor,
@@ -603,7 +608,10 @@ function KnowledgeReview({
         });
       }}
       decisions={decisions}
-      completedAction={completedAction}
+      completedAction={
+        proposalActions ? proposalActions(current) : completedAction
+      }
+      renderChangeAction={renderChangeAction}
       paneRef={paneRef}
       comments={currentComments}
       phone={phone}

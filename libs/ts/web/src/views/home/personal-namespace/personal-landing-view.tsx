@@ -91,9 +91,16 @@ function PersonalContent(props: PersonalLandingProps) {
   const offline = props.state === "offline-cached";
   const personalSpaces = isReleased("personal_spaces", navigation.released);
   // Anything beside the message, such as a banner or a Host's offer, keeps the normal layout.
-  const emptyPage =
+  const noSurroundingContent =
     !(props.hasBanner ?? Boolean(props.inboxBanner)) &&
-    !filled(location === "home" ? props.homeEmpty : props.spacesTabEmpty) &&
+    !filled(location === "home" ? props.homeEmpty : props.spacesTabEmpty);
+  const soloSetup =
+    personalSpaces &&
+    noSurroundingContent &&
+    !props.updates?.length &&
+    filled(props.firstSteps);
+  const emptyPage =
+    noSurroundingContent &&
     (personalSpaces ? !filled(props.emptyCard) : !props.updates?.length);
   return (
     <section
@@ -102,7 +109,7 @@ function PersonalContent(props: PersonalLandingProps) {
       data-empty={emptyPage || undefined}
       data-phone={phone || undefined}
     >
-      {personalSpaces ? (
+      {soloSetup ? null : personalSpaces ? (
         <PageHeader
           className={css.header}
           title={
@@ -122,7 +129,9 @@ function PersonalContent(props: PersonalLandingProps) {
         <FrameOfflineNotice />
       )}
       {props.inboxBanner}
-      {personalSpaces ? (
+      {soloSetup ? (
+        <div className={css.firstSteps}>{props.firstSteps}</div>
+      ) : personalSpaces ? (
         filled(props.emptyCard) ? (
           props.emptyCard
         ) : (

@@ -1,6 +1,12 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
-import { listStories, openStory, test } from "./storybooks";
+import {
+  computerFrame,
+  listStories,
+  openStory,
+  phoneFrame,
+  test,
+} from "./storybooks";
 
 type Part = {
   name: string;
@@ -101,11 +107,7 @@ async function setLanguage(page: Page, language: "en" | "ar") {
 const stories = listStories();
 for (const part of parts) {
   test.describe(part.name, () => {
-    test.use(
-      part.phone
-        ? { viewport: { width: 375, height: 812 }, hasTouch: true }
-        : { viewport: { width: 1280, height: 800 } },
-    );
+    test.use(part.phone ? phoneFrame : computerFrame);
 
     test("faces the dir direction whatever lang says", async ({
       page,

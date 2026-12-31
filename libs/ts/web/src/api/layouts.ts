@@ -27,7 +27,7 @@ const layout = z.object({
   template: z.string().nullable(),
   revision: z.number().int().nonnegative(),
   widgets: z.array(widget),
-  /** The reader's Get started card; null where they have none. */
+  /** The reader's First steps card; null where they have none. */
   setup_card: setupCard.nullable(),
 });
 

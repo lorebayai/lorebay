@@ -6,7 +6,9 @@ The Create a space screen's text wireframes, one state per heading. [Spaces scre
 
 In Rowanfield, a 460px dialog (bottom sheet with a handle and no × on
 phones) asks for `Name` and `Who can find it` (`Open` or `Private`), with
-the address shown behind `Change address`. When the server refuses an address
+the address shown behind `Change address`. When the name has no Latin letters
+or numbers, the address field opens with a free suggestion and explains why.
+When the server refuses an address
 and returns a suggestion, a button lets the person try it and moves focus to
 the address field. A server's own limit shows its line in the form. Footer
 buttons (`Cancel` and `Create space`) share equal full width on desktop and

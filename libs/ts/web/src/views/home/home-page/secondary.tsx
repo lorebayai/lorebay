@@ -711,7 +711,6 @@ function GetStarted({
   readOnly,
   offline,
   onOpen,
-  onHide,
   agentsHref,
   namespaceHref,
   setupCardLine,
@@ -735,7 +734,6 @@ function GetStarted({
           namespaceHref,
         );
       }}
-      onHide={onHide}
       setupCardLine={setupCardLine}
     />
   );

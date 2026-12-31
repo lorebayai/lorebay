@@ -74,7 +74,6 @@ export async function readOverview(
         ? (space.hold?.sentence ?? t("web.pageServer.overview.readOnly"))
         : undefined,
     today: formats(locale, timeZone).isoDay(asOf),
-    asOf,
     spaceBanner: host.slots.spaceBanner?.(context),
   };
 }

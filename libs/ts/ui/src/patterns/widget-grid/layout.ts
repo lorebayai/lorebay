@@ -1,5 +1,4 @@
 import type { ReactNode, RefObject } from "react";
-import type { ToastRegionProps } from "../../primitives/toast";
 import type { WidgetFrameDesktopSize } from "../widget-frame";
 
 export interface WidgetGridItem {
@@ -22,11 +21,6 @@ export interface WidgetGridValue {
   templateId?: string;
   /** Caller-owned version of the saved layout. */
   revision?: number | string;
-}
-
-export interface WidgetGridFeedback {
-  toaster: NonNullable<ToastRegionProps["toaster"]>;
-  renderToast?: ToastRegionProps["children"];
 }
 
 export interface WidgetGridGallery {

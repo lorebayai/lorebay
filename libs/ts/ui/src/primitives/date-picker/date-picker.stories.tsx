@@ -1,5 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, fireEvent, userEvent, within } from "storybook/test";
 import { Button } from "../button";
 import { Card } from "../card";
 import { DatePicker, DateRangePicker } from "./";
@@ -26,6 +26,16 @@ type Story = StoryObj<typeof meta>;
 export const Date: Story = { render: () => <DeadlineExample /> };
 export const Word: Story = {
   render: () => <DeadlineExample defaultValue="2026-11-22" />,
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    const input = await body.findByRole("textbox");
+    await userEvent.clear(input);
+    await userEvent.paste("Sat, Dec 15");
+    await userEvent.keyboard("{Enter}");
+    await expect(
+      body.getByRole("button", { name: "Due Dec 15" }),
+    ).toBeVisible();
+  },
 };
 export const Empty: Story = {
   render: () => <DeadlineExample defaultValue={null} />,
@@ -47,6 +57,28 @@ export const Invalid: Story = {
 export const Chinese: Story = {
   globals: { locale: "zh-CN" },
   render: () => <DeadlineExample defaultValue="2026-11-28" />,
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    const input = await body.findByRole("textbox");
+    await expect(input).toHaveValue("11月28日周六");
+    await userEvent.clear(input);
+    await userEvent.paste("11月29日周六");
+    const popup = await body.findByRole("dialog", { name: "Deadline" });
+    await expect(popup).toHaveAttribute("data-previewing");
+    await fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+    await expect(
+      body.getByRole("button", { name: "Due 11月28日" }),
+    ).toHaveAttribute("aria-expanded", "true");
+    await userEvent.clear(input);
+    await userEvent.paste("2026年12月5日");
+    await expect(popup).toHaveAttribute("data-previewing");
+    await userEvent.clear(input);
+    await userEvent.paste("明天");
+    await userEvent.keyboard("{Enter}");
+    await expect(
+      body.getByRole("button", { name: "Due tomorrow" }),
+    ).toBeVisible();
+  },
 };
 export const WorstCase: Story = {
   render: () => (

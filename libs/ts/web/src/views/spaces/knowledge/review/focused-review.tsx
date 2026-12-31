@@ -245,6 +245,7 @@ export function FocusedReview({
   focusOnOpen,
   ruleSnapshot,
   completedAction,
+  renderChangeAction,
   paneRef,
   comments: recordComments,
   editOnApprove = true,
@@ -275,6 +276,7 @@ export function FocusedReview({
   focusOnOpen: boolean;
   ruleSnapshot?: Omit<RuleConfirmationSnapshot, "proposal" | "agent">;
   completedAction?: ReactNode;
+  renderChangeAction?: (change: Change) => ReactNode;
   paneRef?: Ref<HTMLElement>;
   comments?: RecordComments;
   editOnApprove?: boolean;
@@ -1104,8 +1106,10 @@ export function FocusedReview({
   ) {
     const completed =
       !proposal.erasure &&
+      !proposal.erasedAt &&
+      !proposal.changes.every((change) => change.erasure) &&
       pending.length === 0 &&
-      stale.length === 0 &&
+      stale.every((change) => change.staleReason === "removed") &&
       completedAction;
     const pinned = (held || foot || completed) && (
       <>
@@ -1131,7 +1135,7 @@ export function FocusedReview({
           </Notice>
         )}
         {foot}
-        {completed}
+        {completed && <div className={css.completedAction}>{completed}</div>}
       </>
     );
     const atFoot = phone && !commentsSheet && (pinned || below);
@@ -1783,6 +1787,7 @@ export function FocusedReview({
     const beforeTag = (value: ReactNode) => <del dir="auto">{value}</del>;
     const afterTag = (value: ReactNode) => <ins dir="auto">{value}</ins>;
     const recorded = decisions[current.id];
+    const changeAction = !single ? renderChangeAction?.(current) : undefined;
     return renderPane(
       entryLink(entryTitle),
       <>
@@ -1857,6 +1862,9 @@ export function FocusedReview({
           </p>
         ) : null}
         {quoted(why)}
+        {changeAction && (
+          <div className={css.changeEraseAction}>{changeAction}</div>
+        )}
       </>,
       readOnlyDecline && formChange && (
         <ReviewChangeActions change={formChange} {...actions} />
@@ -1952,6 +1960,7 @@ export function FocusedReview({
       why={phone ? quoted(why) : undefined}
     />
   );
+  const changeAction = !single ? renderChangeAction?.(current) : undefined;
   return renderPane(
     entryLink(entryTitle),
     <>
@@ -1987,6 +1996,9 @@ export function FocusedReview({
     </>,
     <>
       {changeFoot(current)}
+      {changeAction && (
+        <div className={css.changeEraseAction}>{changeAction}</div>
+      )}
       {!phone &&
         batchSlot &&
         approveAll &&

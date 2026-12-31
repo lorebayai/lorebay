@@ -328,6 +328,11 @@ async fn record_change(
     if !has_live_claim(&account, claim, state.clock.now())? {
         return Err(IdempotencyError::InProgress.into());
     }
+    SessionRepository::builder()
+        .connection(transaction)
+        .build()
+        .clear_proof(input.account_id, input.session_id)
+        .await?;
     if input.reason == PasswordChangeReason::Recovery {
         spend_proof(transaction, input.session_id).await?;
     }
