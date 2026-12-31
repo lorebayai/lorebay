@@ -1,0 +1,31 @@
+.refusal {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.organizations {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.organization {
+  display: grid;
+  gap: var(--space-3xs);
+  justify-items: start;
+}
+
+.instruction {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+@media (pointer: coarse) {
+  .organization > a {
+    --link-target-size: var(--space-target-touch);
+    --link-target-alignment: center;
+  }
+}

@@ -14,6 +14,7 @@ import {
   type DeleteAccount,
   type DeletionRefusalOrg,
 } from "./model";
+import styles from "./deletion-content.module.css";
 
 export function deletionAlwaysVisible(
   t: Translate,
@@ -46,12 +47,12 @@ export function deletionAlwaysVisible(
   return (
     <>
       {refusal && (
-        <div>
+        <div className={styles.refusal}>
           <Notice role="alert" tone="danger">
             {refusal}
           </Notice>
           {refusalOrgs && refusalOrgs.length > 0 && (
-            <ul>
+            <ul className={styles.organizations} role="list">
               {refusalOrgs.map((org) => {
                 const route = org.only_member
                   ? "namespace_settings"
@@ -61,7 +62,7 @@ export function deletionAlwaysVisible(
                   basedRouteHref(webBase, route, params) ??
                   routePath(route, params);
                 return (
-                  <li key={org.id}>
+                  <li key={org.id} className={styles.organization}>
                     <Link
                       href={href}
                       onClick={(event) => {
@@ -76,7 +77,9 @@ export function deletionAlwaysVisible(
                       )}
                     </Link>
                     {org.only_member && (
-                      <p>{t("web.account.profile.delete.deleteOrgFirst")}</p>
+                      <p className={styles.instruction}>
+                        {t("web.account.profile.delete.deleteOrgFirst")}
+                      </p>
                     )}
                   </li>
                 );
