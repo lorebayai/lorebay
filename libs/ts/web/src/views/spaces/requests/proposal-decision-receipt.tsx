@@ -100,7 +100,7 @@ export function ProposalDecisionReceipt({
           className={phone ? css.phoneAction : undefined}
           data-not-me-proposal={proposalId}
           size={phone ? "touch" : "sm"}
-          variant="ghost"
+          variant="secondary"
           disabled={offline}
           loading={pending}
           onClick={async () => {

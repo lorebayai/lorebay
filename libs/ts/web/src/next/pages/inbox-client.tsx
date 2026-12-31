@@ -568,13 +568,21 @@ function decidedOn(item: InboxItem) {
     resolution?.not_me?.state,
     inboxKnowledgeProposals
       .safeParse(proposals)
-      .data?.map(({ id, status, erased, taken_back_by, relayed }) => [
-        id,
-        status,
-        erased?.at,
-        taken_back_by,
-        relayed?.not_me,
-      ]),
+      .data?.map(({ id, status, erased, taken_back_by, relayed }) => {
+        const target = relayed?.not_me;
+        const hold = heldNotMe(target)?.hold;
+        return [
+          id,
+          status,
+          erased?.at,
+          taken_back_by,
+          target?.state,
+          target ? reversalBinding(target) : undefined,
+          target?.operation === "not_me_request" ? target.mode : undefined,
+          hold?.id,
+          hold?.deadline,
+        ];
+      }),
   ];
 }
 
@@ -3066,6 +3074,7 @@ export function InboxClient({
           intent.kind === "not-me" &&
           intent.phase === "confirm" &&
           row === preview.row &&
+          intent.proposalId === preview.proposalId &&
           sameReversal(intent.target, preview.target) &&
           samePayload(intent.preview, preview.items),
       )
@@ -3181,6 +3190,9 @@ export function InboxClient({
               effects={preview.items.filter((item) => typeof item === "string")}
               phone={phone}
               pending={sendingPreview}
+              confirmDisabled={
+                errorRows[preview.row]?.intent === "not-me" && !failedReversal
+              }
               finalFocus={
                 preview.proposalId
                   ? () =>
