@@ -256,6 +256,7 @@ type EditorSession = {
   >;
   pendingRemoved?: { who?: string; date?: string };
   proposal?: ProposalEdit;
+  cancelHref?: string;
 };
 
 type ProposalEdit = {
@@ -1081,20 +1082,28 @@ function KnowledgeWorkspace({
     });
   }
 
-  function openProposalEditor(changeId: string) {
+  const signInHref = (href?: string) =>
+    allowedRouteHref(webBase, scene.navigation, href, [
+      "request_link",
+      "goal_link",
+      "step_up_link",
+    ]);
+
+  function openProposalEditor(changeId: string, byAddress?: boolean) {
     const change = proposedChanges.find((item) => item.id === changeId);
     const session = change && canWrite && proposalSession(change);
     if (!session) return false;
     setDialog(undefined);
     setPublishOutcome(undefined);
     setReceipt(undefined);
-    setEditor(session);
+    const stepUp = byAddress ? session.proposal?.stepUpHref : undefined;
+    setEditor({ ...session, cancelHref: signInHref(stepUp) });
     return true;
   }
 
   const openedByAddressRef = useRef<string>(undefined);
   const openByAddress = useEffectEvent((changeId: string) => {
-    if (!openProposalEditor(changeId)) {
+    if (!openProposalEditor(changeId, true)) {
       setReceipt({
         tone: "warning",
         title: t("web.library.confirm.editsUnavailable"),
@@ -1344,7 +1353,8 @@ function KnowledgeWorkspace({
     removed: Boolean(removedEntry),
     onClose: (dirty: boolean) => {
       if (sendingPublish) return;
-      if (dirty) setDialog("discard");
+      if (editor.cancelHref) leaveWithConfirm(editor.cancelHref);
+      else if (dirty) setDialog("discard");
       else {
         setEditor(undefined);
       }
@@ -2060,21 +2070,10 @@ function KnowledgeWorkspace({
     attemptRef.current = undefined;
     const answer = outcome.value;
     if (answer.kind === "waiting") {
-      const confirmHref = allowedRouteHref(
-        webBase,
-        scene.navigation,
-        stepUpHref,
-        ["request_link", "goal_link", "step_up_link"],
-      );
+      const confirmHref = signInHref(stepUpHref);
       if (!confirmHref) {
         router.refresh();
-        return {
-          kind: "pending",
-          message: refusalText(t, {
-            detail: answer.detail,
-            messageKey: answer.messageKey,
-          }),
-        };
+        return { kind: "pending", message: refusalText(t, answer) };
       }
       releaseLeaveGuard();
       skipUnloadRef.current = true;
