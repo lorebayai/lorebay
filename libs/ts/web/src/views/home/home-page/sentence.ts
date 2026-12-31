@@ -45,15 +45,20 @@ type HomeReading = {
   links: Partial<Record<"waiting" | "changes" | "goals", string>>;
 };
 
-function shortName(t: Translate, name: string) {
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+function shortName(name: string) {
   const limit = 26;
-  const characters = Array.from(name);
-  if (characters.length <= limit) return name;
-  const prefix = characters.slice(0, limit + 1).join("");
+  const graphemes = Array.from(
+    graphemeSegmenter.segment(name),
+    ({ segment }) => segment,
+  );
+  if (graphemes.length <= limit) return name;
+  const prefix = graphemes.slice(0, limit + 1).join("");
   const boundary = prefix.search(/\s+\S*$/u);
-  return boundary > 0
-    ? `${prefix.slice(0, boundary)}…`
-    : t("web.home.sentence.thisGoal");
+  return `${(boundary > 0 ? prefix.slice(0, boundary) : graphemes.slice(0, limit).join("")).trimEnd()}…`;
 }
 
 export function homeSentence(
@@ -95,7 +100,7 @@ export function homeSentence(
           kind: "goal",
           goal,
           status,
-          text: shortName(t, goal.name),
+          text: shortName(goal.name),
           href: goal.href,
         });
       } else {

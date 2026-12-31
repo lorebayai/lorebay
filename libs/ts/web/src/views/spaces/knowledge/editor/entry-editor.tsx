@@ -67,6 +67,28 @@ import {
 import css from "./entry-editor.module.css";
 
 const optionKey = (path: readonly string[]) => `path:${path.join("/")}`;
+const summaryMaxLength = 120;
+const summaryWarnLength = 100;
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+function scalarLength(value: string) {
+  return Array.from(value).length;
+}
+
+function clipToScalars(text: string, limit: number) {
+  if (limit <= 0) return "";
+  let used = 0;
+  let clipped = "";
+  for (const { segment } of graphemeSegmenter.segment(text)) {
+    const size = scalarLength(segment);
+    if (used + size > limit) break;
+    clipped += segment;
+    used += size;
+  }
+  return clipped;
+}
 
 function normalizeTitle(value: string) {
   return value.replace(/[\r\n]+/g, " ");
@@ -827,13 +849,22 @@ export function EntryEditor({
             ? normalizeTitle(cleaned.value)
             : cleaned.value.replace(/\r\n?/g, "\n");
         const { selectionStart, selectionEnd, maxLength, value } = target;
-        const available =
-          maxLength - (value.length - (selectionEnd - selectionStart));
-        const clipped =
-          maxLength < 0 ? text : text.slice(0, Math.max(0, available));
-        const insertion = clipped.isWellFormed()
-          ? clipped
-          : clipped.slice(0, -1).toWellFormed();
+        let insertion: string;
+        if (field === "summary") {
+          const remaining =
+            summaryMaxLength -
+            scalarLength(value.slice(0, selectionStart)) -
+            scalarLength(value.slice(selectionEnd));
+          insertion = clipToScalars(text, remaining);
+        } else {
+          const available =
+            maxLength - (value.length - (selectionEnd - selectionStart));
+          const clipped =
+            maxLength < 0 ? text : text.slice(0, Math.max(0, available));
+          insertion = clipped.isWellFormed()
+            ? clipped
+            : clipped.slice(0, -1).toWellFormed();
+        }
         target.setRangeText(insertion, selectionStart, selectionEnd, "end");
         update({ ...draft, [field]: target.value });
       }}
@@ -929,18 +960,22 @@ export function EntryEditor({
             rows={1}
             maxRows={5}
             required
-            maxLength={120}
             value={draft.summary}
             placeholder={t("web.library.editor.summaryPlaceholder")}
             onChange={(event) => {
-              update({ ...draft, summary: event.target.value });
+              const next = clipToScalars(event.target.value, summaryMaxLength);
+              update({ ...draft, summary: next });
             }}
           />
         </label>
-        <small data-hidden={draft.summary.length < 100 || undefined}>
+        <small
+          data-hidden={
+            scalarLength(draft.summary) < summaryWarnLength || undefined
+          }
+        >
           {t("web.library.editor.summaryCount", {
-            count: format.number(draft.summary.length),
-            max: format.number(120),
+            count: format.number(scalarLength(draft.summary)),
+            max: format.number(summaryMaxLength),
           })}
         </small>
         {folderInBody && folderChoice}

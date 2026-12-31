@@ -14,7 +14,12 @@ import { routePath } from "../../../../routes";
 import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
 import { slugFromName } from "@lorebay/ui/format";
 import { Button } from "@lorebay/ui/button";
-import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldLabel,
+} from "@lorebay/ui/field";
 import { Input } from "@lorebay/ui/input";
 import { Link } from "@lorebay/ui/link";
 import { OutcomeLine } from "@lorebay/ui/outcome-line";
@@ -109,6 +114,8 @@ export function CreateASpaceView({
   const fallbackSlug = takenSlugs.has("space")
     ? suggestSpaceSlug("space", takenSlugs)
     : "space";
+  const needsManualSlug =
+    Boolean(name.trim()) && slugFromName(name) === undefined;
   const slug =
     edited ?? (name.trim() ? (slugFromName(name) ?? fallbackSlug) : "");
   const validSlug = isValidSpaceSlug(slug);
@@ -218,13 +225,14 @@ export function CreateASpaceView({
           </label>
           <Input
             id={form + "-name"}
+            dir="auto"
             value={name}
             aria-required="true"
             onValueChange={setName}
           />
           {nameMessage && <FieldError>{nameMessage}</FieldError>}
         </Field>
-        {edited === undefined && !addressMessage ? (
+        {edited === undefined && !addressMessage && !needsManualSlug ? (
           <div className={css.address}>
             <p>
               {address.split(/(?<=\/)/u).map((part, index) => (
@@ -250,7 +258,17 @@ export function CreateASpaceView({
             <FieldLabel className={css.label}>
               {t("web.spaces.createSpace.addressLabel")}
             </FieldLabel>
-            <Input ref={addressInput} value={slug} onValueChange={setEdited} />
+            <Input
+              ref={addressInput}
+              dir="ltr"
+              value={slug}
+              onValueChange={setEdited}
+            />
+            {needsManualSlug && !addressMessage && (
+              <FieldDescription>
+                {t("web.spaces.createSpace.nonLatinAddress")}
+              </FieldDescription>
+            )}
             {addressMessage && (
               <FieldError>
                 {addressMessage

@@ -1455,7 +1455,9 @@ here.
   `Join or create a space`, and trailing chevron (a two-choice bottom sheet
   when both apply, direct action when only one applies, omitted when neither
   applies). Create a space uses a 460px dialog (`--confirm-dialog-width`) with
-  `Name`, `Who can find it`, and the address behind `Change address`, with
+  `Name`, `Who can find it`, and the address behind `Change address` (opening
+  automatically with a free suggestion and explanation when the name has no
+  Latin letters or numbers), with
   equal full-width footer buttons that stack when narrow or at 200% text size
   and no × button on its phone sheet.
 - **File shelf.** Result and file covers keep their 5:3 aspect ratio (four per
