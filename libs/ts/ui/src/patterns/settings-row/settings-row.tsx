@@ -4,7 +4,7 @@ import {
   type PartProps,
 } from "@ui-sdk/react/primitive";
 import { Check, ChevronRight, Lock } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslations } from "#translator";
 import { Icon } from "../../icon";
 import { Spinner } from "../../primitives/spinner";
@@ -23,7 +23,6 @@ export type SettingsRowProps = Omit<PartProps<"div">, "children"> & {
   /** Turns the entire row into a single link (with trailing chevron). */
   href?: string;
   /** Optional ref-less data attributes/props forwarded to the interactive trigger when `onActivate`/`href` is set. */
-  activateLabel?: string;
   activateDisabled?: boolean;
   activateId?: string;
 } & (
@@ -64,7 +63,6 @@ export function SettingsRow({
   hint,
   onActivate,
   href,
-  activateLabel,
   activateDisabled,
   activateId,
   action,
@@ -77,14 +75,11 @@ export function SettingsRow({
   ...props
 }: SettingsRowProps) {
   const t = useTranslations();
-  const valueId = useId();
   const interactive = Boolean(onActivate || href);
   const statusText =
     saveState === "saved"
       ? t("ui.patterns.settingsRow.saved")
       : t("ui.patterns.settingsRow.saving");
-  const hasValue = value != null && value !== "";
-  const describedByValue = interactive && (hasValue || hint != null);
   const inner = (
     <>
       {!empty && (
@@ -115,10 +110,7 @@ export function SettingsRow({
         </div>
       )}
       {interactive ? (
-        <div
-          id={describedByValue ? valueId : undefined}
-          className={styles.value}
-        >
+        <div className={styles.value}>
           {typeof value === "string" || typeof value === "number" ? (
             <bdi>{value}</bdi>
           ) : (
@@ -190,8 +182,6 @@ export function SettingsRow({
               className={styles.activate}
               data-slot="settings-row-content"
               data-profile-edit={activateId}
-              aria-label={activateLabel}
-              aria-describedby={describedByValue ? valueId : undefined}
               onClick={
                 onActivate
                   ? (event) => {
@@ -218,8 +208,6 @@ export function SettingsRow({
               className={styles.activate}
               data-slot="settings-row-content"
               data-profile-edit={activateId}
-              aria-label={activateLabel}
-              aria-describedby={describedByValue ? valueId : undefined}
               aria-disabled={activateDisabled || undefined}
               onClick={() => {
                 if (!activateDisabled) onActivate?.();

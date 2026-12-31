@@ -137,6 +137,7 @@ function JoinOffer({
   return (
     <AccountFocused
       bare
+      pinPhoneActions
       trust={
         <Tile
           letter={personInitials(offer.organization, 1)}
@@ -189,6 +190,7 @@ function JoinOffer({
         {controls.hidden}
         <AccountAlert notice={notice} offline={offline} ref={noticeRef} />
         <FocusedPageFacts
+          variant="rows"
           rows={[
             [
               t("web.account.setupLink.role"),

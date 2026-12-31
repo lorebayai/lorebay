@@ -30,14 +30,7 @@ impl MigrationTrait for Migration {
         manager.create_table(account_identity()).await?;
         manager.create_table(account_person()).await?;
         manager.create_table(person_sign_in()).await?;
-        manager.create_table(personal_token()).await?;
-        manager
-            .create_index(index(
-                "personal_token_expires_at_idx",
-                PersonalToken::Table,
-                [PersonalToken::ExpiresAt],
-            ))
-            .await?;
+        create_personal_token_table(manager).await?;
         manager
             .create_index(index(
                 "person_sign_in_tenant_id_idx",
@@ -805,6 +798,25 @@ fn add_account_link_checks(table: &mut TableCreateStatement) {
         ));
 }
 
+async fn create_personal_token_table(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    manager.create_table(personal_token()).await?;
+    manager
+        .create_index(index(
+            "personal_token_tenant_id_request_id_idx",
+            PersonalToken::Table,
+            [PersonalToken::TenantId, PersonalToken::RequestId],
+        ))
+        .await?;
+    manager
+        .create_index(index(
+            "personal_token_expires_at_idx",
+            PersonalToken::Table,
+            [PersonalToken::ExpiresAt],
+        ))
+        .await?;
+    Ok(())
+}
+
 fn personal_token() -> TableCreateStatement {
     use PersonalToken::*;
     let mut table = TableBuilder::create()
@@ -823,6 +835,7 @@ fn personal_token() -> TableCreateStatement {
         .col(text_null(EndState))
         .col(text_null(ReasonCode))
         .col(text_null(ReasonName))
+        .col(uuid_null(RequestId))
         .col(timestamp_with_time_zone(CreatedAt))
         .col(timestamp_with_time_zone(UpdatedAt))
         .index(

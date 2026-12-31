@@ -12,3 +12,7 @@
   margin: 0 0 var(--space-xs);
   min-inline-size: 0;
 }
+
+.settingsLink.settingsLink {
+  display: inline;
+}

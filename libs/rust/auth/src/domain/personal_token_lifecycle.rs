@@ -4,7 +4,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use lorebay_core::{
     ChangeConsumer, Event, EventLog, FactName, OperationWriteRecord, RecordRef, Refs,
-    TOKEN_STOPPED, WriteOperation, WriteScope,
+    TOKEN_STOPPED, TokenRequestState, WriteOperation, WriteScope, token_requests_in,
 };
 use lorebay_types::{Clock, unix_millis};
 use sea_orm::{
@@ -40,6 +40,13 @@ impl ChangeConsumer for TokenLifecycle {
             let now = unix_millis(self.clock.now())?;
             let now_time = stored_time(now)?;
             for event in events {
+                if matches!(
+                    event.kind.as_str(),
+                    "request.resolved" | "request.withdrawn"
+                ) {
+                    resolve_token_request(&self.log, tx, event, now).await?;
+                    continue;
+                }
                 let Some(space) = event.refs.space_id else {
                     continue;
                 };
@@ -78,7 +85,7 @@ impl ChangeConsumer for TokenLifecycle {
                 } else {
                     format!("you left {name}")
                 };
-                stop(&self.log, tx, rows, (reason, &line), now).await?;
+                stop(&self.log, tx, rows, (reason, &line, reason), now).await?;
             }
             Ok(())
         })
@@ -89,7 +96,7 @@ pub(crate) async fn stop(
     log: &EventLog,
     tx: &DatabaseTransaction,
     rows: Vec<Model>,
-    reason: (&str, &str),
+    (code, line, event_code): (&str, &str, &str),
     now: i64,
 ) -> Result<(), DbErr> {
     if rows.is_empty() {
@@ -99,7 +106,7 @@ pub(crate) async fn stop(
     let changed = PersonalTokenRepository::builder()
         .connection(tx)
         .build()
-        .end(&ids, stored_time(now)?, "stopped", Some(reason))
+        .end(&ids, stored_time(now)?, "stopped", Some((code, line)))
         .await?;
     if changed.is_empty() {
         return Ok(());
@@ -120,7 +127,7 @@ pub(crate) async fn stop(
                         .build(),
                 ])
                 .metadata(BTreeMap::from([
-                    ("reason".into(), json!(reason.0)),
+                    ("reason".into(), json!(event_code)),
                     ("person_id".into(), json!(row.person_id)),
                 ]))
                 .fact_names(BTreeMap::from([(
@@ -136,6 +143,54 @@ pub(crate) async fn stop(
     log.append_write_events(tx, &records)
         .await
         .map_err(|e| DbErr::Custom(e.to_string()))
+}
+
+async fn resolve_token_request(
+    log: &EventLog,
+    tx: &DatabaseTransaction,
+    event: &Event,
+    now: i64,
+) -> anyhow::Result<()> {
+    let Some(tenant) = event.tenant_id else {
+        return Ok(());
+    };
+    let Some(request) = event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == "request")
+    else {
+        return Ok(());
+    };
+    let repo = PersonalTokenRepository::builder().connection(tx).build();
+    let Some(row) = repo
+        .waiting_for_request(tenant, request.id, stored_time(now)?)
+        .await?
+    else {
+        return Ok(());
+    };
+    let requests = token_requests_in(tx, &tenant.to_string(), &[request.id]).await?;
+    match requests.get(&request.id) {
+        Some(TokenRequestState::Approved) => {
+            repo.release_request(row.id, stored_time(now)?).await?
+        }
+        Some(TokenRequestState::Stopped) => {
+            let reason = (
+                row.reason_code.clone().unwrap_or_default(),
+                row.reason_name.clone().unwrap_or_default(),
+            );
+            stop(
+                log,
+                tx,
+                vec![row],
+                (&reason.0, &reason.1, "server_rule"),
+                now,
+            )
+            .await?;
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 async fn space_name(tx: &DatabaseTransaction, space: Uuid) -> Result<String, DbErr> {

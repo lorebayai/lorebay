@@ -1,4 +1,5 @@
 import { EnlargedText } from "@lorebay/ui/story-data";
+import { SidePanel } from "@lorebay/ui/side-panel";
 import { formats } from "@lorebay/ui/format";
 import { refuseClipboard } from "../../../sample/story-clipboard";
 import {
@@ -8,6 +9,8 @@ import {
   registryDisconnectRecords,
   registryFailedAndBlocked,
   registryItems,
+  registryFull,
+  registryFullDetails,
   registryLargeItems,
   registryStatusDetails,
   registryNamespace as namespace,
@@ -23,6 +26,7 @@ import { blockingAgentTask } from "../../../sample/agent-status";
 import { settingsStoryFrame } from "../../../sample/settings";
 import { storyFrameNamespaceSettings } from "../../../sample/story-frame";
 import { useSpaceStorySession } from "../../../sample/story-session";
+import { AgentView } from "../agent-view/agent-view";
 import { SettingsFrame } from "../../../shell/settings-frame";
 import {
   AgentsRegistryView,
@@ -31,7 +35,7 @@ import {
 import {
   matchingRegistryAgents,
   registryChoices,
-  registryCounts,
+  agentRegistryStatusLabel,
   type RegistryAgentRecord,
   type RegistryFilters,
 } from "./model";
@@ -39,6 +43,8 @@ import {
 type StoryProps = Pick<
   AgentsRegistryViewProps,
   | "agentRegistryTop"
+  | "membersAction"
+  | "membersWaiting"
   | "agentRegistryRowEnd"
   | "availability"
   | "initialSelection"
@@ -61,10 +67,6 @@ const registryPages = (
   return {
     total: live.length,
     choices: registryChoices(items, formats("en").compare),
-    counts: {
-      ...registryCounts(live, registryStatusDetails),
-      disconnected: undefined,
-    },
     continuation: { kind, onLoadMore: () => undefined },
   };
 };
@@ -82,6 +84,7 @@ function RegistryStory({
   const [query, setQuery] = useState(search);
   const [filters, setFilters] = useState<RegistryFilters>(initialFilters ?? {});
   const [settings, showSettings] = useState(false);
+  const [opened, setOpened] = useState<string>();
   const [shortcuts, setShortcuts] = useState(false);
   const frame = {
     ...settingsStoryFrame(undefined, {
@@ -107,21 +110,47 @@ function RegistryStory({
     },
     confirm: (targets) => Promise.resolve(registryDisconnectRecords(targets)),
   };
+  const navigation = sampleNavigation(sharedFrame, frame.onNavigate);
+  const record = items.find(({ id }) => id === opened);
+  const role = "Contributor";
+  const status = record && agentRegistryStatusLabel(record.status);
+  const signIns =
+    record?.sign_ins.flatMap(({ last_used_at }) =>
+      last_used_at
+        ? [
+            {
+              id: last_used_at,
+              name: record.vendor.name,
+              summary: formats("en").monthDay(Date.parse(last_used_at)),
+              detail: formats("en").time(Date.parse(last_used_at)),
+            },
+          ]
+        : [],
+    ) ?? [];
   return (
-    <SettingsFrame
-      {...frame}
-      settingsNamespace={storyFrameNamespaceSettings(
-        { ...sharedFrame, viewer: jordan },
-        { session },
-      )}
-      composition="organization"
-      title={settings ? "Rowanfield settings" : "Agents"}
-      screen="agents"
-      initialIndex={settings ? "namespace" : undefined}
-      key={String(settings)}
-    >
-      {!settings && (
+    <>
+      {!settings ? (
         <AgentsRegistryView
+          renderFrame={(body, headerAction) => (
+            <SettingsFrame
+              {...frame}
+              settingsNamespace={storyFrameNamespaceSettings(
+                { ...sharedFrame, viewer: jordan },
+                { session },
+              )}
+              composition="organization"
+              title="Members"
+              screen="agents"
+              width="list"
+              headerAction={headerAction}
+            >
+              {body}
+            </SettingsFrame>
+          )}
+          onOpenAgent={setOpened}
+          activePeopleCount={
+            new Set(items.map(({ sponsor }) => sponsor.id)).size
+          }
           namespace={namespace}
           viewerId={jordan.id}
           phone={phone}
@@ -145,14 +174,53 @@ function RegistryStory({
           onFiltersChange={setFilters}
           disconnect={disconnect}
           bringInHref={routePath("my_agents")}
-          navigation={sampleNavigation(sharedFrame, frame.onNavigate)}
-          onBack={() => {
-            showSettings(true);
-          }}
+          navigation={navigation}
           {...states}
         />
+      ) : null}
+      {record && status && (
+        <SidePanel
+          variant="record"
+          open
+          label={record.name}
+          closeLabel="Close agent"
+          onOpenChange={(open) => {
+            if (!open) setOpened(undefined);
+          }}
+        >
+          <AgentView
+            phone={phone}
+            layout="panel"
+            released={sharedFrame.released}
+            navigation={navigation}
+            state="ready"
+            record={{
+              identity: {
+                id: record.id,
+                name: record.name,
+                vendor: record.vendor.name,
+                harness:
+                  record.vendor.harness ?? record.vendor.code ?? undefined,
+                sponsor: record.sponsor.name,
+                spaces: record.spaces.map((space) => ({ ...space, role })),
+                connection: "live",
+                status,
+                line: record.work ?? "",
+                signsIn: [],
+                blockingTask: states.statusDetails?.[record.id]?.blockingTask,
+              },
+              disconnected: Boolean(record.disconnected),
+              workWord: status,
+              spaces: record.spaces.map((space) => ({ ...space, role })),
+              privateSpacesCount: record.private_spaces,
+              spaceCount: String(record.spaces.length + record.private_spaces),
+              signIns,
+              signInCount: String(signIns.length),
+            }}
+          />
+        </SidePanel>
       )}
-    </SettingsFrame>
+    </>
   );
 }
 
@@ -166,28 +234,19 @@ type Story = StoryObj<typeof meta>;
 
 export const Registry: Story = {
   name: "Agents registry",
+};
+
+export const RegistryWithSlots: Story = {
+  name: "Agents registry with organization controls",
   args: {
     agentRegistryTop: (
       <SlotPlaceholder name="agentRegistryTop" layout="block" />
     ),
+    membersAction: <SlotPlaceholder name="membersAction" />,
+    membersWaiting: <SlotPlaceholder name="membersWaiting" layout="block" />,
     agentRegistryRowEnd: {
       quill: <SlotPlaceholder name="agentRegistryRowEnd" />,
     },
-  },
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.type(
-      canvas.getByRole("searchbox", { name: "Search agents" }),
-      "Quill",
-    );
-    await expect(
-      canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
-    ).toBeVisible();
-    await expect(
-      canvas.queryByRole("checkbox", { name: "Select \u2068Scout\u2069" }),
-    ).toBeNull();
-    await userEvent.clear(
-      canvas.getByRole("searchbox", { name: "Search agents" }),
-    );
   },
 };
 
@@ -200,7 +259,7 @@ export const RegistryOnAPhone: Story = {
 
 export const LargeTextOnAPhone: Story = {
   name: "Large text on a phone",
-  args: { phone: true },
+  args: { phone: true, items: registryLargeItems },
   globals: { viewport: { value: "phone", isRotated: false } },
   render: (args) => (
     <EnlargedText>
@@ -241,13 +300,13 @@ export const FailedAndBlockedPhone: Story = {
     ).toBeNull();
     await userEvent.click(
       canvas.getByRole("button", {
-        name: "Quill· Codex· Priya Nair Blocked by a task",
+        name: /Quill.*Blocked by a task/u,
       }),
     );
     const page = within(canvasElement.ownerDocument.body);
     await expect(
-      await page.findByRole("link", { name: blockingAgentTask.key }),
-    ).toHaveAttribute("href", blockingAgentTask.href);
+      await page.findByRole("dialog", { name: /Quill/u }),
+    ).toBeVisible();
   },
 };
 
@@ -259,14 +318,13 @@ export const RegistryNarrowedOnAPhone: Story = {
 
 export const RegistryFiltersOnAPhone: Story = {
   name: "Agents registry filters on a phone",
-  args: { phone: true },
+  args: { phone: true, items: registryFull },
   globals: { viewport: { value: "phone", isRotated: false } },
   play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
+    await userEvent.click(canvas.getByRole("button", { name: /^Filter$/u }));
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByText("Search and filter agents"),
-    ).toBeVisible();
+    const sheet = await page.findByRole("dialog", { name: "Filters" });
+    await waitFor(() => expect(sheet).toBeVisible());
   },
 };
 
@@ -338,11 +396,153 @@ export const MoreAgentsFailed: Story = {
   args: { items: registryLargeItems, more: "failed" },
 };
 
-const openDisconnect: NonNullable<Story["play"]> = async ({
+const startSelection: NonNullable<Story["play"]> = async ({
   canvas,
   canvasElement,
   userEvent,
 }) => {
+  await userEvent.click(
+    canvas.getByRole("button", { name: "More agent actions" }),
+  );
+  await userEvent.click(
+    await within(canvasElement.ownerDocument.body).findByRole("menuitem", {
+      name: "Select",
+    }),
+  );
+};
+
+export const SelectionMode: Story = {
+  name: "Selection mode with no picks",
+  play: async (context) => {
+    await startSelection(context);
+    const cancel = context.canvas.getByRole("button", { name: "Cancel" });
+    await expect(cancel).toBeVisible();
+    await context.userEvent.click(cancel);
+    await expect(
+      context.canvas.queryByRole("checkbox", { name: /Select.*Quill/u }),
+    ).toBeNull();
+  },
+};
+
+export const OneAgent: Story = {
+  name: "One agent",
+  args: { items: registryItems.slice(0, 1) },
+};
+
+export const DisplayOpen: Story = {
+  name: "Display open",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Display" }));
+    const menu = await within(canvasElement.ownerDocument.body).findByRole(
+      "menu",
+      {
+        name: "Display",
+      },
+    );
+    await waitFor(() => expect(menu).toBeVisible());
+  },
+};
+
+export const DisplayOpenOnPhone: Story = {
+  name: "Display open on a phone",
+  args: { phone: true },
+  globals: RegistryOnAPhone.globals,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "More agent actions" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Display" }),
+    );
+    const display = await page.findByRole("dialog", { name: "Display" });
+    await waitFor(() => expect(display).toBeVisible());
+  },
+};
+
+export const AgentPanelOpen: Story = {
+  name: "Agent panel open",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: /Quill.*Working/u }),
+    );
+    await expect(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog", {
+        name: "Quill",
+      }),
+    ).toBeVisible();
+  },
+};
+
+export const FullRegistry: Story = {
+  name: "Full registry",
+  args: { items: registryFull, statusDetails: registryFullDetails },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Display" }));
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("menuitemcheckbox", { name: "Disconnected" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect(
+      canvas.getByRole("heading", { name: "Disconnected" }),
+    ).toBeVisible();
+  },
+};
+
+export const FullRegistryOnAPhone: Story = {
+  name: "Full registry on a phone",
+  args: { ...FullRegistry.args, phone: true },
+  globals: RegistryOnAPhone.globals,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "More agent actions" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Display" }),
+    );
+    const sheet = within(await page.findByRole("dialog", { name: "Display" }));
+    await userEvent.click(sheet.getByRole("switch", { name: "Disconnected" }));
+    await userEvent.click(sheet.getByRole("button", { name: "Done" }));
+
+    const heading = await canvas.findByRole("heading", {
+      name: "Disconnected",
+    });
+    const group = heading.closest("section");
+    if (!group) throw new Error("Disconnected agents have no section.");
+    const list = within(group).getByRole("list");
+    await waitFor(async () => {
+      await expect(list.scrollWidth).toBeLessThanOrEqual(list.clientWidth);
+      await expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(
+        canvasElement.ownerDocument.documentElement.clientWidth,
+      );
+    });
+  },
+};
+
+export const FilterOpen: Story = {
+  name: "Filter open",
+  args: {
+    items: registryFull
+      .filter(({ disconnected }) => !disconnected)
+      .slice(0, 20),
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: /^Filter$/u }));
+    const menu = await within(canvasElement.ownerDocument.body).findByRole(
+      "menu",
+      {
+        name: "Filters",
+      },
+    );
+    await waitFor(() => expect(menu).toBeVisible());
+  },
+};
+
+const openDisconnect: NonNullable<Story["play"]> = async (context) => {
+  const { canvas, canvasElement, userEvent } = context;
+  await startSelection(context);
   await userEvent.click(
     canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
   );
@@ -381,8 +581,10 @@ export const ConfirmSelectedDisconnection: Story = {
     );
     await waitFor(async () => {
       await expect(
-        context.canvas.getAllByText(/disconnected by you/i),
-      ).toHaveLength(2);
+        within(context.canvas.getByRole("toolbar")).getByText(
+          /2 agents disconnected/i,
+        ),
+      ).toBeVisible();
     });
   },
 };
@@ -390,7 +592,9 @@ export const ConfirmSelectedDisconnection: Story = {
 export const StaleSelection: Story = {
   name: "Disconnect preview refused",
   args: { refuse: true },
-  play: async ({ canvas, userEvent }) => {
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    await startSelection(context);
     await userEvent.click(
       canvas.getByRole("checkbox", { name: "Select \u2068Quill\u2069" }),
     );

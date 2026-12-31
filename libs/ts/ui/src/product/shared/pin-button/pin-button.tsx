@@ -588,14 +588,14 @@ export function PinnedList({
 
   return (
     <Tray
-      aria-labelledby={id}
+      render={<div />}
       className={className}
       data-phone={phone || undefined}
     >
       <TrayHeader
         icon={Pin}
         heading={
-          <h2 id={id} ref={heading} tabIndex={-1}>
+          <h2 ref={heading} tabIndex={-1}>
             {t("ui.shared.pinnedList.heading")}
           </h2>
         }

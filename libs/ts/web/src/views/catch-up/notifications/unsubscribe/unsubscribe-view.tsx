@@ -221,6 +221,7 @@ export function UnsubscribeView(props: UnsubscribeViewProps) {
       return (
         <FocusedPage
           fullScreen
+          className={styles.confirm}
           brand={<Logo size="lg" />}
           titleSize="section"
           title={<h1>{words.question}</h1>}
