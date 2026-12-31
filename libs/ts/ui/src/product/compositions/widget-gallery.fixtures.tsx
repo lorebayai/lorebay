@@ -488,11 +488,11 @@ export function useGalleryWidgets(context: BoardContext) {
       "knowledge-health": definition(
         "Knowledge health",
         Flag,
-        (_, frameProps) => (
+        (_, { headingLevel }) => (
           <KnowledgeHealth
             {...storyKnowledgeHealthInput}
-            {...frameProps}
-            seeAll={{ href: `${opsRoot}/knowledge?view=health` }}
+            headingLevel={headingLevel}
+            seeAll={{ href: `${opsRoot}/knowledge/health` }}
           />
         ),
       ),

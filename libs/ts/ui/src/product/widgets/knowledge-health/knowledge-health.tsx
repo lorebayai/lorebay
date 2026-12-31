@@ -3,27 +3,16 @@
 import { useTranslations } from "#translator";
 import { useFormats } from "../../../format";
 import { BookOpen, Flag } from "lucide-react";
-import { useState } from "react";
+import type { MouseEvent } from "react";
 import { Icon } from "../../../icon";
-import {
-  AgeHistogram,
-  ageHistogramTable,
-  ageHistogramWords,
-  type AgeHistogramCounts,
-} from "../../../patterns/age-histogram";
-import {
-  BarList,
-  barListTable,
-  type BarListRow,
-} from "../../../patterns/bar-list";
 import { BarSeries, type BarSeriesPoint } from "../../../patterns/bar-series";
 import { CountStrip } from "../../../patterns/count-strip";
-import { Figure } from "../../../patterns/figure";
 import {
   WidgetFrame,
   type WidgetFrameProps,
   type WidgetFrameSeeAll,
 } from "../../../patterns/widget-frame";
+import { Link } from "../../../primitives/link";
 import { cx } from "../../../styles/cx";
 import { StatusLabel } from "../../shared/status-label";
 import styles from "./knowledge-health.module.css";
@@ -74,27 +63,21 @@ export function KnowledgeOverviewSummary({
   );
 }
 
-const orderValues = ["most-flags", "alphabetical"] as const;
 const coreFlags = [
   {
     id: "changesWaiting",
-    nameKey: "ui.spaceOverview.knowledgeHealth.flagChangesWaiting",
     wordKey: "ui.spaceOverview.knowledgeHealth.flagChangesWaitingWord",
-    columnKey: "ui.spaceOverview.knowledgeHealth.flagChangesWaitingColumn",
   },
   {
     id: "brokenLinks",
-    nameKey: "ui.spaceOverview.knowledgeHealth.flagBrokenLinks",
     wordKey: "ui.spaceOverview.knowledgeHealth.flagBrokenLinksWord",
-    columnKey: "ui.spaceOverview.knowledgeHealth.flagBrokenLinksColumn",
   },
   {
     id: "reviewDatesPassed",
-    nameKey: "ui.spaceOverview.knowledgeHealth.flagReviewDatesPassed",
     wordKey: "ui.spaceOverview.knowledgeHealth.flagReviewDatesPassedWord",
-    columnKey: "ui.spaceOverview.knowledgeHealth.flagReviewDatesPassedColumn",
   },
 ] as const;
+
 const driftFlags = [
   {
     id: "changedSinceMarkedUpToDate",
@@ -104,217 +87,177 @@ const driftFlags = [
     id: "orphaned",
     labelKey: "ui.spaceOverview.knowledgeHealth.driftOrphaned",
   },
-  { id: "unused", labelKey: "ui.spaceOverview.knowledgeHealth.driftUnused" },
+  {
+    id: "unused",
+    labelKey: "ui.spaceOverview.knowledgeHealth.driftUnused",
+  },
 ] as const;
 
 type Destination =
   | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
   | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
 
-export type KnowledgeHealthOrder = (typeof orderValues)[number];
-
 export type KnowledgeHealthCoreCounts = Readonly<
   Record<(typeof coreFlags)[number]["id"], number>
 >;
 
-export type KnowledgeHealthDriftCounts = Readonly<
-  Record<(typeof driftFlags)[number]["id"], number>
+export type KnowledgeHealthDriftCounts = Partial<
+  Readonly<Record<(typeof driftFlags)[number]["id"], number>>
 >;
-
-export type KnowledgeHealthFolder = {
-  id: string;
-  name: string;
-  counts: KnowledgeHealthCoreCounts;
-};
 
 export type KnowledgeHealthEntry = {
   id: string;
   path: string;
   reads: number;
+  href?: string;
 } & (
   | { flag: "change" }
   | { flag: "broken"; linkCount: number }
-  | { flag: "review-passed"; reviewSince?: string }
+  | { flag: "review-passed"; reviewSince?: string; reviewDate?: string }
 );
 
 export type KnowledgeHealthProps = Omit<
   WidgetFrameProps,
-  "title" | "icon" | "children" | "footer" | "seeAll" | "loadingPlaceholder"
+  | "title"
+  | "icon"
+  | "children"
+  | "footer"
+  | "seeAll"
+  | "loadingPlaceholder"
+  | "size"
 > & {
   space: { id: string; name: string };
   counts: KnowledgeHealthCoreCounts;
   /** Supply drift counts only when the reader can see them. */
   driftCounts?: KnowledgeHealthDriftCounts;
-  folders?: readonly KnowledgeHealthFolder[];
-  waits?: Readonly<AgeHistogramCounts>;
-  oldest?: string;
   entries?: readonly KnowledgeHealthEntry[];
+  totalFlagged?: number;
   viewer?: boolean;
   /** Saved Space IDs for the data. The frame's scope controls are independent. */
   scopeIds?: readonly string[];
-  order?: KnowledgeHealthOrder;
-  defaultOrder?: KnowledgeHealthOrder;
-  onOrderChange?: (order: KnowledgeHealthOrder) => void;
   seeAll?: Destination;
+  onNavigateEntry?: (
+    href: string,
+    event: MouseEvent<HTMLAnchorElement>,
+  ) => void;
 };
+
+const flagRank = {
+  broken: 0,
+  "review-passed": 1,
+  change: 2,
+} as const;
+
+const maxEntries = 3;
+
+function compareEntries(a: KnowledgeHealthEntry, b: KnowledgeHealthEntry) {
+  const rank = flagRank[a.flag] - flagRank[b.flag];
+  if (rank !== 0) return rank;
+  if (a.flag === "review-passed" && b.flag === "review-passed") {
+    if (a.reviewDate && b.reviewDate) {
+      if (a.reviewDate < b.reviewDate) return -1;
+      if (a.reviewDate > b.reviewDate) return 1;
+    } else if (a.reviewDate) return -1;
+    else if (b.reviewDate) return 1;
+  }
+  if (a.reads !== b.reads) return b.reads - a.reads;
+  if (a.id < b.id) return -1;
+  if (a.id > b.id) return 1;
+  return 0;
+}
 
 function FlagCounts({
   counts,
   driftCounts,
-  space,
-  phone,
-}: Pick<KnowledgeHealthProps, "counts" | "driftCounts" | "space"> & {
-  phone: boolean;
-}) {
+}: Pick<KnowledgeHealthProps, "counts" | "driftCounts">) {
   const t = useTranslations();
-  const core = coreFlags.map((flag) => ({
-    id: flag.id,
-    label: t(flag.nameKey),
-    value: counts[flag.id],
-  }));
-  return (
-    <div className={cx(styles.flags, phone && styles.phone)}>
-      {phone ? (
-        <CountStrip
-          className={styles.countWords}
-          variant="words"
-          name={t("ui.spaceOverview.knowledgeHealth.knowledgeFlags")}
-          items={coreFlags.map((flag) => ({
-            id: flag.id,
-            label: t(flag.wordKey, { count: counts[flag.id] }),
-            count: counts[flag.id],
-          }))}
-        />
-      ) : (
-        <BarList
-          name={t("ui.spaceOverview.knowledgeHealth.knowledgeFlagsInSpace", {
-            space: `\u2068${space.name}\u2069`,
-          })}
-          rows={core}
-        />
-      )}
-      {driftCounts && (
-        <CountStrip
-          className={styles.countWords}
-          variant="words"
-          name={t("ui.spaceOverview.knowledgeHealth.driftFlags")}
-          items={driftFlags.map(({ id, labelKey }) => ({
-            id,
-            label: t(labelKey),
-            count: driftCounts[id],
-          }))}
-        />
-      )}
-    </div>
-  );
-}
-
-function FolderFlags({
-  folders,
-  order,
-  changesWaiting,
-  oldest,
-}: {
-  folders: readonly KnowledgeHealthFolder[];
-  order: KnowledgeHealthOrder;
-  changesWaiting: number;
-  oldest?: string;
-}) {
-  const t = useTranslations();
-  const format = useFormats();
-  const name = t("ui.spaceOverview.knowledgeHealth.flagsByFolder");
-  const rows = folders
-    .map(
-      ({ id, name, counts }) =>
-        ({
-          id,
-          label: name,
-          value: coreFlags.reduce((sum, flag) => sum + counts[flag.id], 0),
-          segments: coreFlags.map((flag) => ({
-            id: flag.id,
-            label: t(flag.wordKey, { count: counts[flag.id] }),
-            value: counts[flag.id],
-          })),
-        }) satisfies BarListRow,
-    )
-    .filter(({ value }) => value > 0)
-    .sort((a, b) =>
-      order === "alphabetical"
-        ? format.compare(a.label, b.label)
-        : b.value - a.value,
-    );
-
-  const table = barListTable(t, rows, {
-    caption: name,
-    rowColumn: t("ui.spaceOverview.knowledgeHealth.folderColumn"),
-    valueColumn: t("ui.spaceOverview.knowledgeHealth.flagsColumn"),
-  });
-  const columnKeys = new Map<string, (typeof coreFlags)[number]["columnKey"]>(
-    coreFlags.map((flag) => [`segment:${flag.id}`, flag.columnKey]),
-  );
-  const columns = table.columns.map((column) => {
-    const key = columnKeys.get(column.id);
-    return key ? { ...column, label: t(key) } : column;
-  });
+  const items = [
+    ...coreFlags.flatMap((flag) => {
+      const count = counts[flag.id];
+      return count > 0
+        ? [
+            {
+              id: flag.id,
+              label: t(flag.wordKey, { count }),
+              count,
+            },
+          ]
+        : [];
+    }),
+    ...(driftCounts
+      ? driftFlags.flatMap(({ id, labelKey }) => {
+          const count = driftCounts[id];
+          return count !== undefined && count > 0
+            ? [{ id, label: t(labelKey), count }]
+            : [];
+        })
+      : []),
+  ];
 
   return (
-    <Figure
-      name={name}
-      takeaway={
-        changesWaiting > 0
-          ? t("ui.spaceOverview.knowledgeHealth.changesWaitingCount", {
-              count: changesWaiting,
-            })
-          : t("ui.spaceOverview.knowledgeHealth.noChangesWaiting")
-      }
-      continuation={
-        changesWaiting > 0 && oldest
-          ? t("ui.spaceOverview.knowledgeHealth.oldest", { oldest })
-          : undefined
-      }
-      table={rows.length > 0 ? { ...table, columns } : undefined}
-    >
-      {rows.length > 0 && <BarList name={name} rows={rows} />}
-    </Figure>
+    <CountStrip
+      className={styles.countWords}
+      variant="words"
+      cap={Number.MAX_SAFE_INTEGER}
+      name={t("ui.spaceOverview.knowledgeHealth.knowledgeFlags")}
+      items={items}
+    />
   );
 }
 
 function FlaggedEntries({
   entries,
+  onNavigateEntry,
 }: {
   entries: readonly KnowledgeHealthEntry[];
+  onNavigateEntry?: KnowledgeHealthProps["onNavigateEntry"];
 }) {
   const t = useTranslations();
   const format = useFormats();
-  const ranked = entries.toSorted((a, b) => b.reads - a.reads).slice(0, 8);
+  const ranked = entries.toSorted(compareEntries).slice(0, maxEntries);
   return (
-    <div className={styles.entries}>
-      <p className={styles.takeaway}>
-        {t.rich("ui.spaceOverview.knowledgeHealth.flaggedEntriesTakeaway", {
-          muted: (chunks) => <span>{chunks}</span>,
-        })}
-      </p>
-      <ul
-        role="list"
-        aria-label={t("ui.spaceOverview.knowledgeHealth.flaggedEntriesLabel")}
-        className={styles.rows}
-      >
-        {ranked.map((entry) => (
+    <ul
+      role="list"
+      aria-label={t("ui.spaceOverview.knowledgeHealth.flaggedEntriesLabel")}
+      className={styles.rows}
+    >
+      {ranked.map((entry) => {
+        const href = entry.href;
+        return (
           <li key={entry.id} className={styles.row}>
             <span className={styles.book} aria-hidden="true">
               <Icon icon={BookOpen} size="sm" />
             </span>
             <div className={styles.rowContent}>
-              <p className={styles.path} title={entry.path}>
-                {entry.path}
-              </p>
+              {href ? (
+                <Link
+                  href={href}
+                  variant="ink"
+                  className={styles.pathLink}
+                  onClick={
+                    onNavigateEntry
+                      ? (event) => {
+                          onNavigateEntry(href, event);
+                        }
+                      : undefined
+                  }
+                >
+                  <span className={styles.path} title={entry.path}>
+                    {entry.path}
+                  </span>
+                </Link>
+              ) : (
+                <span className={styles.path} title={entry.path}>
+                  {entry.path}
+                </span>
+              )}
               <span className={styles.facts}>
                 <StatusLabel
                   className={styles.status}
                   object="flag"
                   state={entry.flag}
                   count={
-                    entry.flag === "broken"
+                    entry.flag === "broken" && entry.linkCount > 0
                       ? format.number(entry.linkCount)
                       : undefined
                   }
@@ -324,17 +267,19 @@ function FlaggedEntries({
                       : undefined
                   }
                 />
-                <span className={styles.reads}>
-                  {t("ui.spaceOverview.knowledgeHealth.readCount", {
-                    count: entry.reads,
-                  })}
-                </span>
+                {entry.reads > 0 && (
+                  <span className={styles.reads}>
+                    {t("ui.spaceOverview.knowledgeHealth.readCount", {
+                      count: entry.reads,
+                    })}
+                  </span>
+                )}
               </span>
             </div>
           </li>
-        ))}
-      </ul>
-    </div>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -342,36 +287,18 @@ export function KnowledgeHealth({
   space,
   counts,
   driftCounts,
-  folders = [],
-  waits,
-  oldest,
   entries = [],
+  totalFlagged,
   viewer,
   scopeIds,
-  size = "M",
   state,
-  order,
-  defaultOrder = "most-flags",
-  onOrderChange,
   seeAll,
   menu,
+  onNavigateEntry,
   cardClassName,
   ...frameProps
 }: KnowledgeHealthProps) {
   const t = useTranslations();
-  const [localOrder, setLocalOrder] = useState(defaultOrder);
-  const orders = [
-    {
-      value: "most-flags",
-      label: t("ui.spaceOverview.knowledgeHealth.orderMostFlags"),
-    },
-    {
-      value: "alphabetical",
-      label: t("ui.spaceOverview.knowledgeHealth.orderAlphabetical"),
-    },
-  ] as const;
-  const boardOrder = orderValues.find((value) => value === menu?.order?.value);
-  const activeOrder = boardOrder ?? order ?? localOrder;
   const visibleDrift = viewer ? undefined : driftCounts;
   const inScope = !scopeIds?.length || scopeIds.includes(space.id);
   const hasFlags =
@@ -393,85 +320,37 @@ export function KnowledgeHealth({
             !hasFlags
           ? empty
           : state;
-  const flags = (
-    <FlagCounts
-      counts={counts}
-      driftCounts={visibleDrift}
-      space={space}
-      phone={size === "phone"}
-    />
-  );
-  const showDetails = size === "M" || size === "L";
+  const flaggedTotal = totalFlagged ?? entries.length;
+  const seeAllLabel =
+    flaggedTotal > maxEntries
+      ? t("ui.spaceOverview.knowledgeHealth.seeAllCount", {
+          count: flaggedTotal,
+        })
+      : t("ui.spaceOverview.knowledgeHealth.seeAll");
 
   return (
     <WidgetFrame
       {...frameProps}
       className={cx(styles.frame, frameProps.className)}
-      cardClassName={cx(styles.card, cardClassName)}
-      size={size}
+      cardClassName={cardClassName}
       title={t("ui.spaceOverview.knowledgeHealth.title")}
       icon={Flag}
       state={frameState}
-      menu={{
-        ...menu,
-        order: {
-          value: activeOrder,
-          options: orders,
-          onChange: (value) => {
-            const next = orderValues.find((item) => item === value);
-            if (!next) return;
-            setLocalOrder(next);
-            onOrderChange?.(next);
-            menu?.order?.onChange(next);
-          },
-        },
-      }}
+      menu={menu}
       seeAll={
-        seeAll && hasFlags
-          ? { ...seeAll, label: t("ui.spaceOverview.knowledgeHealth.seeAll") }
-          : undefined
+        seeAll && hasFlags ? { ...seeAll, label: seeAllLabel } : undefined
       }
     >
       {(frameState?.kind === "ready" ||
         frameState?.kind === "stale" ||
         frameState === undefined) && (
         <>
-          {showDetails ? (
-            <div className={styles.columns}>
-              {flags}
-              <FolderFlags
-                folders={folders}
-                order={activeOrder}
-                changesWaiting={counts.changesWaiting}
-                oldest={oldest}
-              />
-              {size === "L" && waits && (
-                <Figure
-                  className={styles.waits}
-                  name={t(
-                    "ui.spaceOverview.knowledgeHealth.changesWaitingByWait",
-                  )}
-                  takeaway={ageHistogramWords(t, waits, oldest)}
-                  table={ageHistogramTable(
-                    t,
-                    waits,
-                    t("ui.spaceOverview.sinceYouLooked.valueColumn"),
-                  )}
-                >
-                  <AgeHistogram
-                    name={t(
-                      "ui.spaceOverview.knowledgeHealth.changesWaitingChart",
-                    )}
-                    counts={waits}
-                  />
-                </Figure>
-              )}
-            </div>
-          ) : (
-            flags
-          )}
-          {size === "L" && entries.length > 0 && (
-            <FlaggedEntries entries={entries} />
+          <FlagCounts counts={counts} driftCounts={visibleDrift} />
+          {entries.length > 0 && (
+            <FlaggedEntries
+              entries={entries}
+              onNavigateEntry={onNavigateEntry}
+            />
           )}
         </>
       )}

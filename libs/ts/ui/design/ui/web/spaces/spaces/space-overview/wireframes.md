@@ -48,7 +48,8 @@ forcing an off or empty At work now row). Otherwise At work now shows "N
 failed" with a red dot, or "N working" with a green dot when tasks are running
 (including below a leading `Failed tasks` row when nothing waits). Waiting on
 people shows its muted total count,
-opening the panel. Latest results omits any count the page does not read.
+opening the panel. Knowledge health shows the count of flags visible to the
+reader (omitted when zero or empty), opening the Health view. Latest results omits any count the page does not read.
 Tapping a row retries a failed card or opens the card's panel or destination
 route.
 

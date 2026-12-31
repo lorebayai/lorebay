@@ -30,18 +30,21 @@ export const researchKnowledgeFlags = [
   {
     id: "refund-response-checklist",
     path: "Support › Refund response checklist",
+    href: "/team/research/knowledge/support/refund-response-checklist",
     flag: "change",
     reads: 41,
   },
   {
     id: "interviewer-checklist",
     path: `Partners › ${knowledgeTitle("Interviewer checklist")}`,
+    href: "/team/research/knowledge/partners/interviewer-checklist",
     flag: "change",
     reads: 27,
   },
   {
     id: "interview-board",
     path: "Partners › Interview loop board",
+    href: "/team/research/knowledge/partners/interview-loop-board",
     flag: "broken",
     reads: 22,
     linkCount: 2,
@@ -49,6 +52,7 @@ export const researchKnowledgeFlags = [
   {
     id: "macros-index",
     path: "Support › Macros index",
+    href: "/team/research/knowledge/support/macros-index",
     flag: "broken",
     reads: 18,
     linkCount: 1,
@@ -56,13 +60,16 @@ export const researchKnowledgeFlags = [
   {
     id: "partner-pricing",
     path: "Partners › Partner pricing",
+    href: "/team/research/knowledge/partners/partner-pricing",
     flag: "review-passed",
     reads: 15,
+    reviewDate: "2026-11-01",
     reviewSince: "Nov 1",
   },
   {
     id: "return-exceptions",
     path: "Support › Return exceptions",
+    href: "/team/research/knowledge/support/return-exceptions",
     flag: "change",
     reads: 12,
   },
