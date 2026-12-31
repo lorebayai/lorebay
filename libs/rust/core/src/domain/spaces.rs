@@ -2401,20 +2401,19 @@ fn repeat_roles(
         DeleteReadyExports, DeleteReplacedRefreshTokens, DeleteSession, DeleteSpace, DeleteTask,
         DeleteTenant, DeleteUnusedClients, DisconnectAgent, DisconnectSignIn, DismissKnowledge,
         DismissSetupCard, EditComment, EndAbandonedStores, EraseKnowledge, EraseRecordField,
-        FinishTask,
-        HandOffRequest, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace, JoinSpaceAsOwner,
-        LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen, MarkUnusedAgentSignIn,
-        MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent, PassPersonRequest,
-        ProposePersonalContext, PursueGoal, ReadBackSuggestion, ReassignRequest, RecordKeyOutcome,
-        RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery, RecordStepUpOpener,
-        RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile, RejectPersonRequest,
-        ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember, RemoveMute,
-        RemovePerson, RemovePin, ReportFile, RestoreFile, RestoreHomeLayout, RestoreSpace,
-        RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask, RevisePersonRequest,
-        RevokeExports, RevokeToken, RollBackKnowledgeEntry, RotateJoinCode, RuleKnowledge, SetGoal,
-        SetPersonalContext, StartTask, SubmitPersonRequest, SuggestGoal, SuggestTask,
-        UpToDateKnowledge, VerifyTask, ViewKnowledge, WithdrawPersonRequest, WithdrawReport,
-        WithdrawRequest, WithdrawSuggestion,
+        FinishTask, HandOffRequest, HideHomeSuggestion, HideSetupCard, JoinOrg, JoinSpace,
+        JoinSpaceAsOwner, LeaveSpace, LinkFile, MarkInboxRead, MarkRequestOpened, MarkSeen,
+        MarkUnusedAgentSignIn, MovePin, NotMeKnowledge, NotMeRequest, NotMeTask, OkAgent,
+        PassPersonRequest, ProposePersonalContext, PursueGoal, ReadBackSuggestion, ReassignRequest,
+        RecordKeyOutcome, RecordKnowledgeReads, RecordRequestPickup, RecordSpaceContextDelivery,
+        RecordStepUpOpener, RecordSuggestionPickup, RefuseAgentFile, RegisterAgentFile,
+        RejectPersonRequest, ReleaseGoal, RemoveAgent, RemoveComment, RemoveFile, RemoveMember,
+        RemoveMute, RemovePerson, RemovePin, ReportFile, RestoreFile, RestoreHomeLayout,
+        RestoreSpace, RestoreSpaceLayout, ReturnTask, ReviewDateKnowledge, ReviewTask,
+        RevisePersonRequest, RevokeExports, RevokeToken, RollBackKnowledgeEntry, RotateJoinCode,
+        RuleKnowledge, SetGoal, SetPersonalContext, StartTask, SubmitPersonRequest, SuggestGoal,
+        SuggestTask, UpToDateKnowledge, VerifyTask, ViewKnowledge, WithdrawPersonRequest,
+        WithdrawReport, WithdrawRequest, WithdrawSuggestion,
     };
     match operation {
         WriteOperation::MakeGoalStanding
@@ -2507,10 +2506,9 @@ fn repeat_roles(
         }
         MarkInboxRead | MarkSeen | EraseKnowledge | EraseRecordField | RemoveComment | SetGoal
         | AddHomeOpen | AddMute | RemoveMute | ChangeHomeLayout | ChangeHomePins
-        | ChangeHomeTemplate
-        | ChangeViewChoice | ChangeConnectTool | CreateHomeLayout | HideHomeSuggestion
-        | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate | RestoreSpaceLayout
-        | HideSetupCard | DismissSetupCard | ReportFile | WithdrawReport => {
+        | ChangeHomeTemplate | ChangeViewChoice | ChangeConnectTool | CreateHomeLayout
+        | HideHomeSuggestion | RestoreHomeLayout | ChangeSpaceLayout | ChangeSpaceTemplate
+        | RestoreSpaceLayout | HideSetupCard | DismissSetupCard | ReportFile | WithdrawReport => {
             caller.person()?;
             Ok(RepeatAccess::Roles(READ_ROLES))
         }
