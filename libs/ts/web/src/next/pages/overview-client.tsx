@@ -25,6 +25,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -63,13 +64,21 @@ import { usePhone } from "./use-phone";
 import { useSetupCard } from "./use-setup-card";
 import { useSources } from "./use-sources";
 
+const requestSources = [
+  "waiting",
+  "tasks",
+  "results",
+  "returned",
+  "pins",
+] as const;
+
 const overviewHintSources: Partial<
   Record<HintKind, readonly OverviewSource[]>
 > = {
   pins: ["pins"],
   goals: ["goals", "waiting", "returned", "spend"],
   tasks: ["tasks", "waiting", "results", "returned", "pins"],
-  requests: ["waiting", "tasks", "results", "returned", "pins"],
+  requests: requestSources,
   knowledge: ["pins"],
   files: ["results", "pins"],
   agents: ["members", "tasks", "waiting", "results", "feed", "pins", "spend"],
@@ -126,6 +135,7 @@ export type OverviewClientProps = {
   readOnly?: boolean;
   /** A request stands beside the Overview, so no See all panel does. */
   requestOpen?: boolean;
+  requestReadAt?: number;
 };
 
 type Panel = "waiting" | "deadlines" | "pinned" | "spend" | "returned";
@@ -381,6 +391,21 @@ export function OverviewClient(props: OverviewClientProps) {
   );
   const { answers, unanswered, reread, rereadAll } =
     useSources<OverviewAnswers>(addresses, `${locale} ${timeZone ?? "UTC"}`);
+  const requestReadAt = props.requestReadAt;
+  const lastRequestReadAt = useRef(requestReadAt);
+  const rereadRequest = useEffectEvent(() => {
+    reread(requestSources);
+  });
+  useLayoutEffect(() => {
+    const previous = lastRequestReadAt.current;
+    lastRequestReadAt.current = requestReadAt;
+    if (
+      previous !== undefined &&
+      requestReadAt !== undefined &&
+      requestReadAt !== previous
+    )
+      rereadRequest();
+  }, [requestReadAt]);
   const onHint = useEffectEvent(({ kind, scopes }: PageHint) => {
     if (scopes.every(({ scope }) => scope === "switcher")) return false;
     if (kind === "spaces") rereadAll();
