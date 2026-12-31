@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test";
 
 import { test } from "../fixtures";
+import { FocusedRequestPage } from "../pages/request";
 import { setupHeldAnswerInbox } from "./held-answer-setup";
 
 test("web/requests: a lost decision reply asks by key and shows the receipt", async ({
@@ -25,9 +26,12 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
   const { org, tab, space, web, asked } = ctx;
   const request = asked[0];
   if (!request) throw new Error("The request was not created");
-  await tab.goto(
-    new URL(`/${org.slug}/${space.slug}/requests/${request.key}`, web).href,
+  await new FocusedRequestPage(tab, web).openSpaceRequest(
+    org.slug,
+    space.slug,
+    request.key,
   );
+  const record = tab.getByRole("region", { name: "Selected record" });
 
   const release = Promise.withResolvers<undefined>();
   let key: string | undefined;
@@ -51,19 +55,23 @@ test("web/requests: a lost decision reply asks by key and shows the receipt", as
     }
     await route.fallback();
   });
-  await tab.getByRole("button", { name: /Ship it/u }).click();
+  await record.getByRole("button", { name: /Ship it/u }).click();
   try {
     await expect(
-      tab.getByText(/Checking whether your decision reached/u),
+      record.getByText(/Checking whether your decision reached/u),
     ).toBeVisible();
-    await expect(tab.getByRole("button", { name: /Hold it/u })).toBeDisabled();
+    await expect(
+      record.getByRole("button", { name: /Hold it/u }),
+    ).toBeDisabled();
   } finally {
     release.resolve(undefined);
   }
   await expect(
-    tab.getByRole("button", { name: "Undo", exact: true }),
+    record.getByRole("button", { name: "Undo", exact: true }),
   ).toBeVisible();
-  await expect(tab.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(record.getByRole("button", { name: "Try again" })).toHaveCount(
+    0,
+  );
   expect(sends).toBe(1);
   expect(outcomeChecks).toBe(1);
 });
