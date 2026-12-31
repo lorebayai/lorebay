@@ -1008,6 +1008,22 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   fact = format.number(content.waitCount);
                   factTone = "muted";
                 }
+              } else if (content.type === "knowledgeHealth") {
+                const core =
+                  content.data.counts.changesWaiting +
+                  content.data.counts.brokenLinks +
+                  content.data.counts.reviewDatesPassed;
+                const drift = content.data.viewer
+                  ? 0
+                  : (content.data.driftCounts?.changedSinceMarkedUpToDate ??
+                      0) +
+                    (content.data.driftCounts?.orphaned ?? 0) +
+                    (content.data.driftCounts?.unused ?? 0);
+                const total = core + drift;
+                if (total > 0) {
+                  fact = format.number(total);
+                  factTone = "muted";
+                }
               }
             }
 
@@ -1040,7 +1056,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   content.type === "live" ||
                   content.type === "returned" ||
                   content.type === "spend" ||
-                  content.type === "pinned") &&
+                  content.type === "pinned" ||
+                  content.type === "knowledgeHealth") &&
                 content.data.seeAll
               ) {
                 return content.data.seeAll.href

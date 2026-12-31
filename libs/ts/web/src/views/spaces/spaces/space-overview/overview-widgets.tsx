@@ -11,7 +11,11 @@ import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
 import { Button } from "@lorebay/ui/button";
 import { Deadlines, type DeadlineRecord } from "@lorebay/ui/deadlines";
 import { HomeGoals } from "@lorebay/ui/goals";
-import { KnowledgeOverviewSummary } from "@lorebay/ui/knowledge-health";
+import {
+  KnowledgeHealth,
+  KnowledgeOverviewSummary,
+  type KnowledgeHealthProps,
+} from "@lorebay/ui/knowledge-health";
 import {
   LatestResults,
   type LatestResultsProps,
@@ -175,6 +179,13 @@ export type OverviewBody =
   | {
       type: "knowledge";
       summary?: ComponentProps<typeof KnowledgeOverviewSummary>;
+    }
+  | {
+      type: "knowledgeHealth";
+      data: Omit<
+        KnowledgeHealthProps,
+        "state" | "menu" | "headingLevel" | "onTitleOpen"
+      >;
     }
   | {
       type: "deadlines";
@@ -581,6 +592,22 @@ export function scopeOverviewWidget(
           : undefined;
       case "knowledge":
         return isReleased("space_pages", released) ? body : undefined;
+      case "knowledgeHealth":
+        if (!isReleased("space_pages", released)) return;
+        if (body.data.space.id !== spaceId) return;
+        return {
+          ...body,
+          data: {
+            ...body.data,
+            entries: body.data.entries?.map((entry) => ({
+              ...entry,
+              href: entry.href
+                ? destination(entry.href, "knowledge")
+                : undefined,
+            })),
+            seeAll: seeAll(body.data.seeAll, "knowledge"),
+          },
+        };
     }
   }
 }
@@ -867,6 +894,16 @@ export function OverviewWidgetBody({
       ) : (
         <p>{t("web.spaceOverview.overview.noKnowledge")}</p>
       );
+    case "knowledgeHealth":
+      return (
+        <KnowledgeHealth
+          {...data.data}
+          headingLevel={2}
+          onNavigateEntry={(href, event) => {
+            followRouteLink(event, href, navigation.onNavigate);
+          }}
+        />
+      );
     case "rows":
       return data.rows.length || data.count !== undefined ? (
         <>
@@ -1069,6 +1106,32 @@ export function OverviewWidgetFrame({
         state={pending}
         menu={preview ? { disabled: true } : menu}
         seeAll={preview ? undefined : data.data.seeAll}
+      />
+    );
+  if (data.type === "knowledgeHealth")
+    return (
+      <KnowledgeHealth
+        headingLevel={frame.headingLevel}
+        {...data.data}
+        entries={
+          preview
+            ? data.data.entries?.map((entry) => ({
+                ...entry,
+                href: undefined,
+              }))
+            : data.data.entries
+        }
+        onTitleOpen={title}
+        state={pending}
+        menu={preview ? { disabled: true } : menu}
+        seeAll={preview ? undefined : data.data.seeAll}
+        onNavigateEntry={
+          preview
+            ? undefined
+            : (href, event) => {
+                followRouteLink(event, href, navigation.onNavigate);
+              }
+        }
       />
     );
   const body = (

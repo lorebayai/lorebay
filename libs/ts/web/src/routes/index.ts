@@ -475,6 +475,7 @@ const sharedRoutes = {
       "figures",
       "pins",
       "feed",
+      "knowledge",
       "display",
     ],
   },

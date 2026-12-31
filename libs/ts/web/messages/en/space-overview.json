@@ -70,6 +70,7 @@
     "nothingHappenedYet": "Nothing happened yet",
     "deadlines": "Deadlines",
     "pinned": "Pinned",
+    "knowledgeHealth": "Knowledge health",
     "spaceCounts": "<members>{people, plural, one {# person} other {# people}}, {agents, plural, one {# agent} other {# agents}}</members>",
     "spaceCountsPlain": "{people, plural, one {# person} other {# people}}, {agents, plural, one {# agent} other {# agents}}",
     "you": "You"
@@ -95,6 +96,7 @@
     "galleryChangesDescription": "Changes you have yet to see in this space.",
     "galleryFeedDescription": "The newest changes in this space.",
     "galleryPinnedDescription": "Places the leads want this space to find.",
+    "galleryKnowledgeHealthDescription": "Flags that need a look in this space’s Knowledge.",
     "groupAttentionTitle": "Attention",
     "groupAttentionQuestion": "What is waiting on me?",
     "groupAgentsTitle": "Agents",
@@ -103,6 +105,8 @@
     "groupOutcomesQuestion": "Are my goals getting done?",
     "groupCatchUpTitle": "Catch-up",
     "groupCatchUpQuestion": "What changed while I was away?",
+    "groupKnowledgeTitle": "Knowledge",
+    "groupKnowledgeQuestion": "What should people rely on?",
     "groupShortcutsTitle": "Shortcuts",
     "groupShortcutsQuestion": "Where do I go next?"
   },
