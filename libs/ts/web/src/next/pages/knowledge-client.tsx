@@ -3731,7 +3731,9 @@ function KnowledgeWorkspace({
                           {receipt.detail ? ` · ${receipt.detail}` : ""}
                         </Notice>
                       )}
-                      <OutcomeLine outcome={focusOutcome} />
+                      {!focusDecisionOutcome && (
+                        <OutcomeLine outcome={focusOutcome} />
+                      )}
                     </div>
                     {focusNode}
                   </div>
