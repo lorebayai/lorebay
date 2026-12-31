@@ -694,6 +694,9 @@ function KnowledgeWorkspace({
   const [settledProposals, setSettledProposals] = useState<
     Record<string, ReviewProposal>
   >({});
+  const [settledRoots, setSettledRoots] = useState<
+    Readonly<Record<string, Folder>>
+  >({});
   const [focusOutcome, setFocusOutcome] = useState<WriteOutcome | undefined>();
   const [takenBack, setTakenBack] = useState<ReadonlySet<string>>(
     () => new Set(),
@@ -2134,11 +2137,16 @@ function KnowledgeWorkspace({
                   t(fallbackKey, { brand: t("brand") }),
                   true,
                 );
-                if (unconfirmed) attemptRef.current = attempt;
+                if (unconfirmed) {
+                  attemptRef.current = attempt;
+                  setEraseWrite("unknown");
+                  return {
+                    kind: "unknown",
+                    message: failure?.message,
+                  };
+                }
                 setEraseWrite(
-                  unconfirmed || failure?.kind === "unknown"
-                    ? "unknown"
-                    : undefined,
+                  failure?.kind === "unknown" ? "unknown" : undefined,
                 );
                 return failure;
               }
@@ -2209,13 +2217,18 @@ function KnowledgeWorkspace({
               return undefined;
             } catch (error) {
               const failure = thrownWrite(error);
-              setEraseWrite(
-                unconfirmed || failure.kind === "unknown"
-                  ? "unknown"
-                  : undefined,
-              );
-              if (!unconfirmed && failure.kind === "refused")
-                attemptRef.current = undefined;
+              if (unconfirmed) {
+                setEraseWrite("unknown");
+                return {
+                  kind: "unknown",
+                  message:
+                    "messageKey" in failure
+                      ? (refusalText(t, failure) ?? failure.message)
+                      : undefined,
+                };
+              }
+              setEraseWrite(failure.kind === "unknown" ? "unknown" : undefined);
+              if (failure.kind === "refused") attemptRef.current = undefined;
               throw error;
             } finally {
               erasingRef.current = false;
@@ -2841,6 +2854,9 @@ function KnowledgeWorkspace({
   const mergedProposals = useMemo(() => {
     if (!review) return [];
     const live = new Set(review.proposals.map((p) => p.id));
+    const entryNameById = new Map(
+      allEntries.map((item) => [item.id, item.name]),
+    );
     return [
       ...review.proposals.map((p) =>
         revisedProposals.has(p.id) && !p.condition
@@ -2855,15 +2871,32 @@ function KnowledgeWorkspace({
           !p.withdrawal && localDecisions[change.id]
             ? { ...change, takenBackBy: undefined }
             : change;
+        const localSettlement =
+          settledLocally ||
+          Boolean(localDecisions[updated.id]) ||
+          takenBack.has(updated.id);
         const canEraseSettled =
           !updated.erasure &&
           !p.erasure &&
           !p.erasedAt &&
-          (settledLocally ||
-            Boolean(localDecisions[updated.id]) ||
-            Boolean(updated.withdrawn) ||
-            takenBack.has(updated.id));
-        return canEraseSettled ? { ...updated, erasable: true } : updated;
+          (localSettlement || Boolean(updated.withdrawn));
+        if (!canEraseSettled) return updated;
+        if (!localSettlement || updated.kind === "new") {
+          return { ...updated, erasable: true };
+        }
+        const refreshed = settledRoots[p.id] !== resolved.root;
+        const approvedName =
+          localDecisions[updated.id]?.kind === "approved"
+            ? updated.name
+            : undefined;
+        const eraseTargetName =
+          !refreshed && approvedName
+            ? approvedName
+            : (entryNameById.get(updated.entryId) ??
+              (settledLocally
+                ? (approvedName ?? updated.eraseTargetName)
+                : updated.eraseTargetName));
+        return { ...updated, erasable: true, eraseTargetName };
       });
       return withTakenBack({ ...p, changes }, takenBack, viewer.name);
     });
@@ -2871,6 +2904,9 @@ function KnowledgeWorkspace({
     review,
     revisedProposals,
     settledProposals,
+    settledRoots,
+    resolved.root,
+    allEntries,
     takenBack,
     viewer.name,
     localDecisions,
@@ -3022,6 +3058,7 @@ function KnowledgeWorkspace({
       // The refreshed list carries no bodies; keep the ones loaded before the decision so the settled preview still shows them.
       setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
       setSettledProposals((prev) => ({ ...prev, [proposal.id]: proposal }));
+      setSettledRoots((prev) => ({ ...prev, [proposal.id]: resolved.root }));
       setLocalDecisions((previous) => ({
         ...previous,
         [changeId]: {
@@ -3057,6 +3094,7 @@ function KnowledgeWorkspace({
     attemptRef.current = undefined;
     setSettledBodies((prev) => rememberBodies(resolved.root, new Map(prev)));
     setSettledProposals((prev) => ({ ...prev, [proposal.id]: proposal }));
+    setSettledRoots((prev) => ({ ...prev, [proposal.id]: resolved.root }));
     setTakenBack((previous) => new Set(previous).add(changeId));
     router.refresh();
     return undefined;
