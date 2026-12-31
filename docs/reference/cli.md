@@ -41,6 +41,7 @@ Pass these flags with any `lorebay` command.
 | [`lorebay space`](#lorebay-space) | Manage your spaces |
 | [`lorebay status`](#lorebay-status) | Show the server and whom the CLI acts as |
 | [`lorebay task`](#lorebay-task) | Read and manage a space's tasks |
+| [`lorebay token`](#lorebay-token) | Create, list and revoke your personal tokens |
 
 ## `lorebay account`
 
@@ -532,6 +533,20 @@ Usage: `lorebay goal accept [OPTIONS] <GOAL>`
 | `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the goal |
 | `--request <REQUEST>` | No |  |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
+### `lorebay goal ack`
+
+Acknowledge a block and promise a future answer time
+
+Usage: `lorebay goal ack [OPTIONS] --by <BY> <GOAL>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<GOAL>` | Yes | Goal key, ID, text reference, address or short link |
+| `--space <SPACE>` | No | Space containing the goal |
+| `--request <REQUEST>` | No |  |
+| `--by <BY>` | Yes | Future RFC 3339 answer time |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
 ### `lorebay goal address`
@@ -1557,6 +1572,19 @@ Usage: `lorebay request accept [OPTIONS] <REQUEST>`
 | `--space <SPACE>` | No | Space containing the request |
 | `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
 
+### `lorebay request ack`
+
+Acknowledge a Blocked goal request and promise an answer time
+
+Usage: `lorebay request ack [OPTIONS] --by <BY> <REQUEST>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<REQUEST>` | Yes |  |
+| `--space <SPACE>` | No |  |
+| `--by <BY>` | Yes | Future RFC 3339 answer time |
+| `--quote <QUOTE>` | No | Exact words of the person you work for (required for agents; not accepted from people) |
+
 ### `lorebay request answer`
 
 Answer a Question
@@ -2392,6 +2420,43 @@ Usage: `lorebay task withdraw [OPTIONS] <SUGGESTION>`
 | --- | --- | --- |
 | `<SUGGESTION>` | Yes | Suggestion key, ID, text reference, address or short link |
 | `--space <SPACE>` | No | Space containing the suggestion |
+
+## `lorebay token`
+
+Create, list and revoke your personal tokens
+
+### `lorebay token create`
+
+Create a named personal token and show its secret once
+
+Usage: `lorebay token create [OPTIONS] <NAME>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<NAME>` | Yes |  |
+| `--space <SPACE>` | No |  |
+| `--can <CAN>` | No | [default: read] [possible values: read, read-write] |
+| `--expires <EXPIRES>` | No | [default: 30d] [possible values: 7d, 30d, 90d, 365d] |
+
+### `lorebay token list`
+
+List your tokens and CLI sign-ins in this namespace
+
+Usage: `lorebay token list [OPTIONS]`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `--after <AFTER>` | No | Continue after the cursor from a previous part |
+
+### `lorebay token revoke`
+
+Revoke a personal token by ID or name
+
+Usage: `lorebay token revoke [OPTIONS] <TOKEN>`
+
+| Argument or flag | Required | Description |
+| --- | --- | --- |
+| `<TOKEN>` | Yes |  |
 
 ## Server executable (`lorebayd`)
 
