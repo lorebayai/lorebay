@@ -2060,7 +2060,10 @@ async fn org_delete_finish_refused_early_and_after_admin_sign_in() -> Result<()>
         .unwrap_err();
     assert!(format!("{early:#}").contains("wait"), "{early:#}");
     let _bob = browser_session(internal, "bob@example.com").await;
-    clock.advance(Duration::from_secs(7 * 86_400 + 60));
+    let lag = SystemTime::now()
+        .duration_since(clock.now())
+        .unwrap_or_default();
+    clock.advance(lag + Duration::from_secs(7 * 86_400 + 60));
     let used = run_cmd_clock(cfg.clone(), finish_cmd(act, "ops", "elapsed"), &clock)
         .await
         .unwrap_err();
