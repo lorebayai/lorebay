@@ -1620,6 +1620,7 @@ fn test_erasure_registry() -> ErasureRegistry {
             ),
             record_deletion_purge_functions(Arc::new(AllowAll)),
             lorebay_core::knowledge_erasure_purge_functions(
+                Arc::new(AllowAll),
                 lorebay_core::TextSettings::default().rules as u64,
             ),
             lorebay_core::trim_purge_functions(),

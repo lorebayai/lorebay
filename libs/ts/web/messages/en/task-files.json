@@ -11,5 +11,7 @@
   "notAllowed": "Not allowed",
   "sendAgain": "Send again",
   "sendFailed": "Couldn’t send this file.",
+  "reportUnknown": "Not clear yet whether this was added.",
+  "tryAgain": "Try again",
   "refusedFallback": "{brand} couldn’t add this file."
 }

@@ -1,9 +1,14 @@
-use lorebay_messages::{Value as MessageValue, message};
+use std::collections::BTreeMap;
+use std::mem::take;
+
+use lorebay_http::SERVER_INTERNAL;
+use lorebay_messages::{Message, Value as MessageValue, message};
+use lorebay_types::sha256_hex;
 use typed_builder::TypedBuilder;
 
-use super::control_operations::{self, ControlRequest, Verdict};
+use super::control_operations::{self, ControlOperation, ControlRequest, Verdict};
 use super::person_request_input::PersonRequestError;
-use super::person_request_list::{ApprovalWords, RequestWords};
+use super::person_request_list::{DecisionBound, PersonRequestListItem, RequestWords};
 use super::person_request_withdraw::apply_withdrawal;
 use super::person_requests::PersonRequest;
 use super::request_ask::{ApprovalValue, clean_control_words};
@@ -18,31 +23,111 @@ use crate::{
     Write, WriteOperation,
 };
 
+/// Hex digits of each claim's digest; a value read under another length matches nothing.
+const CLAIM_DIGEST_DIGITS: usize = 16;
+
 /// A pending control Approval as approving it now would word it for its parties.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ChangeReading {
-    pub action: String,
-    /// Each replaces the line of its name stored at the ask, or follows those.
-    pub lines: Vec<ApprovalValue>,
+    /// The card's action, in place of the one stored at the ask; `None` keeps the card's own.
+    #[builder(default = None, setter(strip_option))]
+    pub action: Option<String>,
+    /// The card's lines, in place of those stored at the ask.
+    pub lines: Vec<ReadingLine>,
+    /// A line the card does not draw, named in a refusal when what it claims was not read.
+    #[builder(default = None)]
+    pub unseen: Option<ReadingLine>,
 }
 
-/// Words a pending change as approving it now would make it, over the words stored at the ask.
-/// Returns why instead, when there is no change left to approve.
+/// One line of a change's card, and what approving it agrees to.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ReadingLine {
+    pub value: ApprovalValue,
+    /// Each thing the line says the change does, and how much of it. Approving is refused when the
+    /// change now does one that was not read, or more of it.
+    pub claims: Vec<(String, u64)>,
+}
+
+impl ChangeReading {
+    /// What a reader saw: a digest of each thing the change does, and how much of it.
+    fn confirmation(&self) -> Result<String, PersonRequestError> {
+        let action = self.action.iter().map(|action| (claim("", action), 1));
+        let lines = self.every_line().flat_map(ReadingLine::claimed);
+        let claims: BTreeMap<_, _> = action.chain(lines).collect();
+        Ok(serde_json::to_string(&claims).map_err(anyhow::Error::from)?)
+    }
+
+    /// What says the change does something, or more of it, than `read` stands for.
+    fn grown(&self, read: &str) -> Vec<String> {
+        let read: BTreeMap<String, u64> = serde_json::from_str(read).unwrap_or_default();
+        let more = |(key, amount): (String, u64)| amount > read.get(&key).copied().unwrap_or(0);
+        let action = self.action.clone();
+        let action = action.filter(|action| more((claim("", action), 1)));
+        let lines = self
+            .every_line()
+            .filter(|line| line.claimed().any(more))
+            .map(|line| format!("{}: {}", line.value.name, line.value.value));
+        action.into_iter().chain(lines).collect()
+    }
+
+    fn every_line(&self) -> impl Iterator<Item = &ReadingLine> {
+        self.lines.iter().chain(&self.unseen)
+    }
+}
+
+impl ReadingLine {
+    /// A line that must still read as it did.
+    pub fn stated(name: impl Into<String>, value: impl Into<String>) -> Self {
+        let value = ApprovalValue::builder().name(name).value(value).build();
+        let claims = vec![(value.value.clone(), 1)];
+        Self { value, claims }
+    }
+
+    /// A line whose things may be fewer than read, but not more or others.
+    pub fn counted<What: Into<String>>(
+        name: impl Into<String>,
+        value: impl Into<String>,
+        claims: impl IntoIterator<Item = (What, u64)>,
+    ) -> Self {
+        let value = ApprovalValue::builder().name(name).value(value).build();
+        let claims = claims
+            .into_iter()
+            .map(|(what, amount)| (what.into(), amount));
+        Self {
+            value,
+            claims: claims.collect(),
+        }
+    }
+
+    fn claimed(&self) -> impl Iterator<Item = (String, u64)> + '_ {
+        let name = &self.value.name;
+        self.claims
+            .iter()
+            .map(move |(what, amount)| (claim(name, what), *amount))
+    }
+}
+
+/// Words a pending change on `item` as approving it now would make it, and marks its approval
+/// with what was read. One with no change left to make offers none, and says why instead.
 pub(super) async fn read_change(
     (handle, state): (OperationHandle<'_>, &LibraryState),
     reader: &Caller,
     row: &space_person_request::Model,
-    words: &mut ApprovalWords,
-) -> Result<Option<String>, PersonRequestError> {
+    item: &mut PersonRequestListItem,
+) -> Result<(), PersonRequestError> {
+    let Some(RequestWords::Approval(words)) = &mut item.words else {
+        return Ok(());
+    };
     let Some(control) = control_operations::of(state.settings(), row)? else {
-        return Ok(None);
+        return Ok(());
     };
     let request = ControlRequest::from(row);
     let transaction = handle.transaction();
     let why = match control.check(transaction, &request).await? {
         Verdict::Ready(_) => None,
-        Verdict::Refused(_) => return Ok(None),
+        Verdict::Refused(_) => return Ok(()),
         Verdict::AlreadyHolds(words) | Verdict::Gone { words, .. } => {
             Some(words.message(&state.settings().catalogs).english())
         }
@@ -50,11 +135,14 @@ pub(super) async fn read_change(
     if why.is_some() {
         // Stored effects would read as what is still to come.
         words.values.clear();
-        return Ok(why);
+        item.already_holds = why;
+        item.decisions
+            .retain(|decision| decision.operation != "approve_request");
+        return Ok(());
     }
     let write = Write::preview(state, transaction);
     let Some(approver) = approver(&write, reader, row).await? else {
-        return Ok(None);
+        return Ok(());
     };
     // Work in many spaces is named to a person as their memberships stand at this read.
     let spaceless = row.space_id.is_none();
@@ -63,28 +151,59 @@ pub(super) async fn read_change(
     } else {
         &approver
     };
-    if let Some(reading) = control.reading(&write, viewer, &request).await? {
-        words.action = reading.action;
-        for line in reading.lines {
-            match words
-                .values
-                .iter_mut()
-                .find(|value| value.name == line.name)
-            {
-                Some(value) => *value = line,
-                None => words.values.push(line),
-            }
+    let reading = match control.reading(&write, viewer, &request).await {
+        // A change that refuses itself, as the last Owner's removal does, says so on approval.
+        Err(PersonRequestError::Member(error)) if error.code() != SERVER_INTERNAL.code => None,
+        reading => reading?,
+    };
+    let Some(reading) = reading else {
+        return Ok(());
+    };
+    let preview = reading.confirmation()?;
+    for decision in &mut item.decisions {
+        if let DecisionBound::Version { version } = decision.bound
+            && decision.operation == "approve_request"
+        {
+            let preview = preview.clone();
+            decision.bound = DecisionBound::Reading { preview, version };
         }
-        // An agent's inactive membership refuses its work reads, so it gets the counts alone.
-        if spaceless && reader.is_agent() {
-            drop_work_lines(&mut words.values);
-        }
-        // Names read now never passed the cleaning the ask's words did.
-        let mut removed = TextSanitizer::new();
-        let (action, values) = (&mut words.action, &mut words.values);
-        clean_control_words(&mut removed, action, values, "the approval");
     }
-    Ok(None)
+    words.action = reading.action.unwrap_or_else(|| take(&mut words.action));
+    words.values = reading.lines.into_iter().map(|line| line.value).collect();
+    // An agent's inactive membership refuses its work reads, so it gets the counts alone.
+    if spaceless && reader.is_agent() {
+        drop_work_lines(&mut words.values);
+    }
+    // Names read now never passed the cleaning the ask's words did.
+    let mut removed = TextSanitizer::new();
+    let (action, values) = (&mut words.action, &mut words.values);
+    clean_control_words(&mut removed, action, values, "the approval");
+    Ok(())
+}
+
+/// Refuses approving a change that does more than `read` stands for, in the write that makes it.
+pub(super) async fn check_read(
+    (control, write): (&dyn ControlOperation, &Write<'_>),
+    approver: &Caller,
+    row: &ControlRequest,
+    read: Option<&str>,
+) -> Result<(), PersonRequestError> {
+    let Some(reading) = control.reading(write, approver, row).await? else {
+        return Ok(());
+    };
+    let Some(read) = read else {
+        return Err(PersonRequestError::Validation {
+            field: "preview",
+            detail: message!(messages, "core-validation-failed-request-approve-preview"),
+        });
+    };
+    let grown = reading.grown(read);
+    if grown.is_empty() {
+        return Ok(());
+    }
+    let lines = MessageValue::Text(grown.join("; "));
+    let detail = message!(messages, "request-change-grew", lines = lines);
+    Err(changed(detail, grown))
 }
 
 /// Drops the lines of a change with no space that name work, and with it spaces.
@@ -191,4 +310,20 @@ async fn approver(
         .state()
         .read_caller(write.transaction(), &person)
         .await?)
+}
+
+fn changed(detail: Message, preview: impl IntoIterator<Item = String>) -> PersonRequestError {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "The lines repeat the card's own words, which it shows as they are"
+    )]
+    let preview = preview.into_iter().map(Message::verbatim).collect();
+    PersonRequestError::LeavePreviewChanged { detail, preview }
+}
+
+// A digest keeps the confirmation value short, however long a title or a list of keys is.
+fn claim(name: &str, what: &str) -> String {
+    let mut digest = sha256_hex(&format!("{name}\n{what}"));
+    digest.truncate(CLAIM_DIGEST_DIGITS);
+    digest
 }

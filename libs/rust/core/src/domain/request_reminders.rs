@@ -68,7 +68,7 @@ pub async fn add_request_reminders(
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
         .build();
-    let candidates = repo.reminder_candidates(after, cutoff).await?;
+    let candidates = repo.reminder_candidates(after, (cutoff, now)).await?;
     let mut candidates = candidates.into_iter();
     let Some(candidate) = candidates.next() else {
         write.finish_without_record();
@@ -120,7 +120,7 @@ async fn try_emit_reminder(
     let eligible = row.status == "pending"
         && row.reminded_at.is_none()
         && row.waits_on.is_some()
-        && row.opened_by != row.waits_on;
+        && (row.acknowledged_for.is_some() || row.opened_by != row.waits_on);
     let db_now = write.pick_now().await?;
     let repo = PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -168,6 +168,20 @@ async fn reminder_status(
     row: &space_person_request::Model,
     now: DateTime<Utc>,
 ) -> Result<(bool, bool), DbErr> {
+    if let Some(by) = row.acknowledged_for {
+        let by = by.with_timezone(&Utc);
+        if by > now {
+            return Ok((false, false));
+        }
+        let due_before_release =
+            restore_released_at(write.transaction())
+                .await?
+                .is_some_and(|released_at| {
+                    let released_at = released_at.to_utc();
+                    released_at >= row.created_at.with_timezone(&Utc) && by <= released_at
+                });
+        return Ok((true, due_before_release));
+    }
     let settings = write.request_settings();
     let since = now - settings.typical_wait_history;
     let typical_wait_ms = repo

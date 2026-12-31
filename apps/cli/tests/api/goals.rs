@@ -1,12 +1,15 @@
-use reqwest::Method;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use std::fs::{self};
 use std::process::Output;
+use std::time::Duration;
+use tokio::time::timeout;
+use uuid::Uuid;
 
 use crate::agent_shell::{agent_shell, find_agent_id, run_shell};
 use crate::helpers::{
-    SECOND_USERNAME, Server, assert_json_error, assert_success, body, create, knowledge_context,
-    list_items, next_command, space_path, task_context,
+    PASSWORD, SECOND_USERNAME, Server, assert_json_error, assert_success, body, create,
+    knowledge_context, list_items, next_command, space_path, task_context,
 };
 
 #[tokio::test]
@@ -1730,6 +1733,66 @@ async fn relayed_goal_change(
 }
 
 #[tokio::test]
+async fn goal_and_request_acknowledge_block_from_the_terminal() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Ops").await;
+    assert_success(&set(&server, &space, &["--check", "The export opens"]).await);
+    let token = server.agent("Quill").await;
+    let id = find_agent_id(&server, "Quill").await;
+    let env = agent_shell(&server, Some(&token), (Some(&id), Some(&space)), "ack").await;
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+    let path = format!("{}/goals/G-1", space_path(&space));
+    let goal = get(&server, &path).await;
+    let owner = goal["owner"]["id"].as_str().unwrap();
+    assert_success(
+        &run_shell(
+            &server,
+            &env,
+            &[
+                "goal",
+                "block",
+                "G-1",
+                "--on",
+                owner,
+                "--needs",
+                "Vendor login",
+            ],
+        )
+        .await,
+    );
+    let blocked = get(&server, &path).await;
+    let key = blocked["waiting"][0]["request"]["key"].as_str().unwrap();
+    let by = "2099-12-30T12:00:00Z";
+    let output = server
+        .run(&[
+            "request", "ack", key, "--space", &space, "--by", by, "--json",
+        ])
+        .await;
+    assert_success(&output);
+    assert_eq!(
+        body(&output)["waiting"][0]["seen"],
+        "Seen · by Dec 30, 12:00 PM UTC"
+    );
+    assert_success(
+        &server
+            .run(&[
+                "goal",
+                "ack",
+                "G-1",
+                "--space",
+                &space,
+                "--by",
+                "2099-12-31T12:00:00Z",
+            ])
+            .await,
+    );
+    assert_eq!(
+        get(&server, &path).await["waiting"][0]["seen"],
+        "Seen · by Dec 31, 12:00 PM UTC"
+    );
+}
+
+#[tokio::test]
 async fn goal_set_offer_to_and_request_accept_or_decline() {
     let (server, space) = knowledge_context().await;
     assert_success(
@@ -1837,4 +1900,304 @@ async fn goal_decline_infers_change_version_while_offer_waits_on_another_member(
     assert_success(&declined);
     assert!(body(&declined)["changes_waiting"].is_null());
     assert_eq!(body(&declined)["waiting"][0]["kind"], "ownership");
+}
+
+#[tokio::test]
+async fn goal_suggestions_withdraw_read_back_correct_address_and_decline_work_from_cli() {
+    let (server, space, agent_id, env, agent) = setup_cli_goal_suggestions().await;
+    let s1 = server
+        .run(&[
+            "goal",
+            "suggest",
+            "G-1",
+            "--space",
+            &space,
+            "--on",
+            "G-1",
+            "--words",
+            "Withdraw me",
+            "--json",
+        ])
+        .await;
+    assert_success(&s1);
+    let withdrawn = server
+        .run(&[
+            "goal",
+            "withdraw",
+            body(&s1)["short_link"].as_str().unwrap(),
+        ])
+        .await;
+    assert_success(&withdrawn);
+    assert!(String::from_utf8_lossy(&withdrawn.stdout).contains("withdrawn"));
+
+    for words in ["Check readiness", "Include docs", "Keep plan"] {
+        assert_success(
+            &server
+                .run(&[
+                    "goal", "suggest", "G-1", "--space", &space, "--on", "D-1", "--words", words,
+                ])
+                .await,
+        );
+    }
+
+    let arrivals = server
+        .json(
+            Method::GET,
+            &format!("/v1/namespaces/team/agents/{agent_id}/arrivals"),
+            Value::Null,
+            agent["access_token"].as_str(),
+        )
+        .await;
+    let keys: Vec<_> = arrivals["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["kind"] == "suggestion")
+        .map(|item| item["key"].as_str().unwrap())
+        .collect();
+    assert_eq!(keys, ["S-2", "S-3", "S-4"]);
+    assert_cli_goal_suggestion_responses(&server, &space, &env).await;
+}
+
+async fn setup_cli_goal_suggestions() -> (Server, String, String, Vec<(String, String)>, Value) {
+    let (server, space) = knowledge_context().await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let agent = server.agent("Harbor").await;
+    let agent_id = find_agent_id(&server, "Harbor").await;
+    let env = agent_shell(
+        &server,
+        Some(&agent),
+        (Some(&agent_id), Some(&space)),
+        "goal-suggest",
+    )
+    .await;
+    assert_success(&run_shell(&server, &env, &["goal", "pursue", "G-1"]).await);
+
+    let round_body = json!({"decisions": [{"choice": "Keep scope"}]}).to_string();
+    let round_file = server.directory.path().join("goal-round.json");
+    assert!(fs::write(&round_file, round_body).is_ok());
+    let round_out = run_shell(
+        &server,
+        &env,
+        &[
+            "goal",
+            "round",
+            "G-1",
+            "--headline",
+            "First round",
+            "--body-file",
+            round_file.to_string_lossy().as_ref(),
+        ],
+    )
+    .await;
+    assert_success(&round_out);
+    (server, space, agent_id, env, agent)
+}
+
+async fn assert_cli_goal_suggestion_responses(
+    server: &Server,
+    space: &str,
+    env: &[(String, String)],
+) {
+    let read_back = run_shell(
+        server,
+        env,
+        &[
+            "goal",
+            "read-back",
+            "S-2",
+            "--as",
+            "Restated readiness check",
+        ],
+    )
+    .await;
+    assert_success(&read_back);
+    let corrected = server
+        .run(&[
+            "goal",
+            "correct",
+            "S-2",
+            "--space",
+            space,
+            "--words",
+            "Also include smoke",
+        ])
+        .await;
+    assert_success(&corrected);
+    let corrected_out = String::from_utf8_lossy(&corrected.stdout);
+    assert!(corrected_out.contains("corrects S-2"), "{corrected_out}");
+
+    let addressed = run_shell(server, env, &["goal", "address", "S-2", "--by", "D-1"]).await;
+    assert_success(&addressed);
+    let declined = run_shell(
+        server,
+        env,
+        &[
+            "goal",
+            "decline-suggestion",
+            "S-3",
+            "--reason",
+            "Out of scope",
+        ],
+    )
+    .await;
+    assert_success(&declined);
+
+    let not_restated = run_shell(server, env, &["goal", "address", "S-4", "--by", "D-1"]).await;
+    assert_success(&not_restated);
+    let addressed_text = String::from_utf8_lossy(&not_restated.stdout);
+    assert!(
+        addressed_text.contains("didn't restate it first"),
+        "{addressed_text}"
+    );
+
+    let shown = server.run(&["goal", "show", "G-1", "--space", space]).await;
+    assert_success(&shown);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        text.contains("restated: Restated readiness check"),
+        "{text}"
+    );
+    assert!(text.contains("corrects S-2"), "{text}");
+    assert!(text.contains("didn't restate it first"), "{text}");
+}
+
+async fn complete_goal_approve_step_up(
+    server: &Server,
+    space: &str,
+    req_id: &str,
+) -> Result<(), reqwest::Error> {
+    let session = server.web_session(&server.username).await;
+    server
+        .internal_json(
+            Method::POST,
+            "/v1/namespaces/team/step-ups",
+            json!({
+                "request": req_id,
+                "decision": "approve",
+                "version": 1,
+                "password": PASSWORD,
+            }),
+            Some(&session),
+        )
+        .await;
+    let approve_req = server
+        .client
+        .post(format!(
+            "{}{}/goals/G-1/approve",
+            server.internal_url,
+            space_path(space)
+        ))
+        .bearer_auth(&session)
+        .header("Lorebay-Client-Address", "127.0.0.1")
+        .header("Lorebay-Channel", "step-up")
+        .header("Idempotency-Key", Uuid::now_v7().to_string())
+        .json(&json!({"version": 1, "request": req_id}))
+        .send()
+        .await?;
+    let status = approve_req.status();
+    let body = approve_req.text().await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goal_approve_hands_off_to_step_up_and_prints_receipt() {
+    let server = Server::signed_in().await;
+    let space = create(&server, "Goal approve step-up").await;
+    assert_success(&set(&server, &space, &["--check", "Ready"]).await);
+    let proposed = propose_goal_change(
+        &server,
+        &space,
+        "approve-step-up",
+        &[
+            "--edit-check",
+            "C-1",
+            "--wording",
+            "Ready and verified",
+            "--rationale",
+            "Clarify completion wording",
+        ],
+    )
+    .await;
+    let req_id = proposed["waiting"][0]["request"]["id"].as_str().unwrap();
+    let req_key = proposed["waiting"][0]["request"]["key"].as_str().unwrap();
+    let req = get(
+        &server,
+        &format!("{}/requests/{req_id}", space_path(&space)),
+    )
+    .await;
+    let short_link = req["short_link"].as_str().unwrap();
+    let (opener, marker) = server.browser_opener();
+    let no_wait = server
+        .cli(&["goal", "approve", "G-1", "--space", &space, "--no-wait"])
+        .env("BROWSER", &opener)
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(no_wait.status.code(), Some(5));
+    assert!(String::from_utf8_lossy(&no_wait.stderr).contains(short_link));
+    assert!(!marker.exists());
+    let child = server
+        .cli(&["goal", "approve", "G-1", "--space", &space])
+        .env("BROWSER", &opener)
+        .spawn()
+        .unwrap();
+    assert_eq!(server.wait_for_browser_url(&marker).await, short_link);
+    complete_goal_approve_step_up(&server, &space, req_id)
+        .await
+        .unwrap();
+    let output = timeout(Duration::from_secs(15), child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_success(&output);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let expected = format!(
+        "{req_key} approved by {} on the step-up page",
+        server.username
+    );
+    assert!(stdout.contains(&expected), "{stdout}");
+}
+
+#[tokio::test]
+async fn goal_decide_after_not_me_exits_without_opening_browser() {
+    let (server, space, key) = relayed_goal_change("approve", &[]).await.unwrap();
+    let undone = server
+        .run(&["request", "not-me", &key, "--space", &space, "--yes"])
+        .await;
+    assert_success(&undone);
+    let (opener, marker) = server.browser_opener();
+    let approve = server
+        .cli(&["goal", "approve", "G-1", "--space", &space, "--json"])
+        .env("BROWSER", &opener)
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(approve.status.code(), Some(5));
+    assert_eq!(body(&approve)["needs_click"], true);
+    assert!(
+        body(&approve)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("took this answer back")
+    );
+    assert!(!marker.exists());
+    let decline = server
+        .cli(&[
+            "goal", "decline", "G-1", "--space", &space, "--reason", "Not now", "--json",
+        ])
+        .env("BROWSER", &opener)
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(decline.status.code(), Some(5));
+    assert_eq!(body(&decline)["needs_click"], true);
+    assert!(
+        body(&decline)["detail"]
+            .as_str()
+            .unwrap()
+            .contains("took this answer back")
+    );
+    assert!(!marker.exists());
 }

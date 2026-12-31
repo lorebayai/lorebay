@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::super::agent_file_stores::version_scopes;
+use super::super::agent_files::version_record_id;
 use super::super::space_access::{READ_ROLES, check_caller_namespace, readable_space_roles};
 use super::super::stored::{require_stored_id, stored_id};
 use super::kinds::{takes_frame, takes_media, takes_rendition};
@@ -13,11 +14,11 @@ use super::read::{FilePreview, PreviewError, file_preview, require_preview_brows
 use crate::entity::space_agent_file_version as version;
 use crate::repository::{
     AgentFileRepository, AgentFileVersionRepository, RESULT_BATCH, RenderJobRepository,
-    unique_uuids,
+    published_attachment_condition, readable_attachment_condition, unique_uuids,
 };
 use crate::{
     AgentFileError, Allowance, CallContext, CallOperation, CallTarget, Caller, LibraryState,
-    OperationHandle, TaskAccessError,
+    OperationHandle, SpaceRole, TaskAccessError,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -93,35 +94,44 @@ pub(super) async fn readable_versions(
         return Ok(Vec::new());
     }
     let file_ids: Vec<_> = versions.iter().map(|row| row.file_id).collect();
+    let space_ids = unique_uuids(&versions.iter().map(|row| row.space_id).collect::<Vec<_>>());
+    let allowed_spaces =
+        allowed_readable_spaces((tx, state), caller, operation, &space_ids).await?;
+    let access = if caller.is_agent() {
+        published_attachment_condition()
+    } else {
+        let leads = allowed_spaces
+            .iter()
+            .filter_map(|(id, role)| {
+                matches!(role, SpaceRole::Admin | SpaceRole::Owner).then_some(*id)
+            })
+            .collect::<Vec<_>>();
+        let contributors = allowed_spaces
+            .iter()
+            .filter_map(|(id, role)| (*role == SpaceRole::Contributor).then_some(*id))
+            .collect::<Vec<_>>();
+        readable_attachment_condition(
+            require_stored_id(caller.person_id())?,
+            (&leads, &contributors),
+        )
+    };
     let files: HashMap<_, _> = AgentFileRepository::builder()
         .connection(tx)
         .build()
-        .in_tenant(tenant, &file_ids)
+        .in_tenant_with(tenant, &file_ids, access)
         .await?
         .into_iter()
-        .filter_map(|file| file.file_name.map(|name| (file.id, (file.space_id, name))))
+        .filter(|file| allowed_spaces.contains_key(&file.space_id))
+        .filter_map(|file| file.file_name.map(|name| (file.id, name)))
         .collect();
-    let space_ids = unique_uuids(
-        &files
-            .values()
-            .map(|(space_id, _)| *space_id)
-            .collect::<Vec<_>>(),
-    );
-    let allowed_spaces =
-        allowed_readable_spaces((tx, state), caller, operation, &space_ids).await?;
     let candidates: Vec<_> = versions
         .into_iter()
-        .filter(|row| {
-            row.tombstone_code.is_none()
-                && files
-                    .get(&row.file_id)
-                    .is_some_and(|(space_id, _)| allowed_spaces.contains(space_id))
-        })
+        .filter(|row| row.tombstone_code.is_none() && files.contains_key(&row.file_id))
         .collect();
     let surviving = unerased_versions(tx, candidates).await?;
     Ok(surviving
         .into_iter()
-        .filter_map(|row| files.get(&row.file_id).map(|(_, name)| (row, name.clone())))
+        .filter_map(|row| files.get(&row.file_id).map(|name| (row, name.clone())))
         .collect())
 }
 
@@ -130,7 +140,7 @@ async fn allowed_readable_spaces(
     caller: &Caller,
     operation: &'static str,
     space_ids: &[Uuid],
-) -> Result<HashSet<Uuid>, PreviewError> {
+) -> Result<HashMap<Uuid, SpaceRole>, PreviewError> {
     let mut readable = Vec::new();
     for chunk in space_ids.chunks(RESULT_BATCH) {
         let roles = readable_space_roles(tx, caller, chunk)
@@ -140,14 +150,14 @@ async fn allowed_readable_spaces(
             roles
                 .into_iter()
                 .filter(|(_, role)| READ_ROLES.contains(role))
-                .map(|(space_id, _)| (space_id, space_id.to_string())),
+                .map(|(space_id, role)| (space_id, role, space_id.to_string())),
         );
     }
-    let mut allowed = HashSet::new();
+    let mut allowed = HashMap::new();
     for chunk in readable.chunks(RESULT_BATCH) {
         let calls: Vec<_> = chunk
             .iter()
-            .map(|(_, space)| {
+            .map(|(_, _, space)| {
                 CallContext::builder()
                     .caller(caller)
                     .operation(CallOperation::Read(operation))
@@ -156,9 +166,9 @@ async fn allowed_readable_spaces(
             })
             .collect();
         let decisions = state.allow_caller_policy_batch(tx, &calls).await?;
-        for ((space_id, _), decision) in chunk.iter().zip(decisions) {
+        for ((space_id, role, _), decision) in chunk.iter().zip(decisions) {
             if matches!(decision, Allowance::Allowed) {
-                allowed.insert(*space_id);
+                allowed.insert(*space_id, *role);
             }
         }
     }
@@ -222,10 +232,7 @@ async fn build_results(
             PreviewVersion {
                 tenant_id: row.tenant_id,
                 space_id: row.space_id,
-                record_id: row
-                    .task_id
-                    .or(row.goal_id)
-                    .ok_or_else(|| sea_orm::DbErr::Type("Missing version parent record".into()))?,
+                record_id: version_record_id(&row)?,
                 file_id: row.file_id,
                 version_id: row.id,
                 takes_frame: takes_frame(&name, renderer),

@@ -146,6 +146,9 @@ async fn insert(
             finish_state: Set(None),
             finished_by_person_id: Set(None),
             finish_reason: Set(None),
+            tasks_done: Set(None),
+            tasks_failed: Set(None),
+            tasks_open: Set(None),
             health: Set(None),
             health_reason: Set(None),
             created_at: Set(health::now(write)?.fixed_offset()),
@@ -282,6 +285,18 @@ pub(super) async fn settle(
     let mut active = period.clone().into_active_model();
     active.outcome = Set(Some(outcome.to_owned()));
     active.ended_at = Set(Some(now.fixed_offset()));
+    if outcome != "skipped" {
+        let counts = super::outline::work_counts_at(
+            write.transaction(),
+            period.tenant_id,
+            period.goal_id,
+            now,
+        )
+        .await?;
+        active.tasks_done = Set(Some(counts.done));
+        active.tasks_failed = Set(Some(counts.failed));
+        active.tasks_open = Set(Some(counts.open));
+    }
     GoalPeriodRepository::builder()
         .connection(write.transaction())
         .build()
@@ -413,6 +428,9 @@ pub(super) async fn restore(write: &Write<'_>, row: &space_goal::Model) -> Resul
             finish_state: Set(None),
             finished_by_person_id: Set(None),
             finish_reason: Set(None),
+            tasks_done: Set(None),
+            tasks_failed: Set(None),
+            tasks_open: Set(None),
             health: Set(None),
             health_reason: Set(None),
             ..Default::default()

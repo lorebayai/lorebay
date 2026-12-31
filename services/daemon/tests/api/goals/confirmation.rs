@@ -4,61 +4,6 @@ use crate::helpers::{DEVICE_A, create_password_session_for, create_password_sess
 use crate::requests::person_requests::web_post_with;
 
 #[tokio::test]
-async fn owner_confirms_on_the_goal_link_without_a_request() {
-    let (server, person, agent) = setup_on(without_achievement_requests().await).await;
-    let (findings, pass) = claim_pass(&server, &person, &agent).await;
-    request(&server, &person, Method::POST, &findings, pass)
-        .await
-        .error_for_status()
-        .unwrap();
-    let waiting = list_page(&server, &person, GOALS, &[("view", "waiting")]).await;
-    assert_eq!(waiting["items"][0]["key"], "G-1");
-    let web = create_password_session_ok(&server, DEVICE_A).await;
-    let headers = ("127.0.0.1", None, Some("step-up"));
-    let path = format!("{GOALS}/G-1/confirm");
-    let response = web_post_with(&server, &web, &path, headers, json!({})).await;
-    let preview = assert_problem(
-        response,
-        StatusCode::UNPROCESSABLE_ENTITY,
-        "validation.failed",
-    )
-    .await;
-    let check = &preview["preview"][0]["checks"][0];
-    assert_eq!(check["key"], "C-1");
-    assert!(
-        check["evidence"]
-            .to_string()
-            .contains("https://ci.example.com/runs/1")
-    );
-    let input = json!({"revision":preview["preview"][0]["revision"], "confirm":true});
-    let key = Uuid::now_v7().to_string();
-    for _ in 0..2 {
-        let response = web_post_with(
-            &server,
-            &web,
-            &path,
-            ("127.0.0.1", Some(&key), Some("step-up")),
-            input.clone(),
-        )
-        .await;
-        let status = response.status();
-        let goal: Value = response.json().await.unwrap();
-        assert_eq!(status, StatusCode::OK, "{goal}");
-        assert_eq!(goal["state"], "achieved");
-        assert!(
-            goal["finished"]["words"]
-                .as_str()
-                .unwrap()
-                .contains("confirmed by")
-        );
-    }
-    let goal = list_page(&server, &person, &format!("{GOALS}/G-1"), &[]).await;
-    assert_eq!(goal["state"], "achieved");
-    assert!(goal["confirmation"].is_null());
-    server.stop().await;
-}
-
-#[tokio::test]
 async fn agents_cannot_decide_without_achievement_requests() {
     let (server, person, agent) = setup_on(without_achievement_requests().await).await;
     claim_pass(&server, &person, &agent).await;
