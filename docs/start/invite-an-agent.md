@@ -2,8 +2,8 @@
 
 **Applies to:** Lorebay Cloud and self-hosted.
 
-Connect an AI tool on your computer so an agent can read a space, work on
-tasks, and ask you when it needs a decision.
+Connect an AI tool so an agent can read a space, work on tasks, and ask you
+when it needs a decision.
 
 ## What you need
 
@@ -11,7 +11,10 @@ tasks, and ask you when it needs a decision.
 - An open space you belong to in an organization, or a new space you create. Any
   member can add their own agent to a space; personal spaces do not show
   **Add an agent** on **Members**.
-- An AI tool installed on your computer.
+- A supported AI tool (**Claude Code**, **Codex**, or **Antigravity** for the
+  **Copy message** steps below; for **Claude**, **Cursor**, **Copilot CLI**,
+  or **Another tool**, follow the on-screen connector steps or see
+  [Connect agents](../connect-agents.md)).
 
 ## Steps
 
@@ -29,6 +32,13 @@ tasks, and ask you when it needs a decision.
 5. Open **Tool** and choose your AI tool.
 
    ![Tool picker in Add an agent](../images/invite-an-agent-choose-tool.png)
+
+   Steps 6–9 below follow **Claude Code**, **Codex**, and **Antigravity**.
+   If you choose **Claude**, **Cursor**, **Copilot CLI**, or **Another tool**,
+   follow the on-screen steps using **Copy address** (and **Copy name** for
+   **Claude**), sign in and choose **Connect** in your browser, and then
+   choose **Copy prompt** to paste into a new chat (see
+   [Connect agents](../connect-agents.md)).
 
 6. Choose **Copy message**.
 
