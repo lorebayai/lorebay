@@ -10,7 +10,7 @@ use lorebay_http::{
     Claim, IdempotencyCaller, IdempotencyKey, KeyedWrite, RecordedOutcome, RequestDigest,
     RouteCall, claim_write,
 };
-use sea_orm::{DatabaseTransaction, DbErr, Set};
+use sea_orm::{DatabaseTransaction, Set};
 use serde_json::{Map, Value, json};
 use typed_builder::TypedBuilder;
 use uuid::{Builder, Uuid};
