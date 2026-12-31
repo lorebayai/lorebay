@@ -991,8 +991,10 @@ async fn request_answer_replaces_the_observed_browser_hold() {
             .run(&["request", "answer", key, "Next release", "--space", &space])
             .await,
     );
-    let shown = show_person_request(&server, &space, key).await;
+    let shown = person_request_json(&server, &["show", key, "--space", &space]).await;
     assert_eq!(shown["resolution"]["outcome"], "Next release");
+    assert_eq!(shown["hold"]["id"], held["hold"]["id"]);
+    assert_eq!(shown["hold"]["state"], "beaten");
 }
 
 #[cfg_attr(
