@@ -43,10 +43,6 @@ pub async fn run_confirmed_with_preview(server: &Server, args: &[&str]) -> (Outp
     (preview, confirmed)
 }
 
-pub async fn run_confirmed(server: &Server, args: &[&str]) -> Output {
-    run_confirmed_with_preview(server, args).await.1
-}
-
 pub async fn create(server: &Server, name: &str) -> String {
     let output = server.run(&["space", "create", name, "--json"]).await;
     assert_success(&output);
