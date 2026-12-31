@@ -23,7 +23,7 @@ import {
   DisclosureTrigger,
 } from "@lorebay/ui/disclosure";
 import { Plus } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { GoalGate, GoalListCheck } from "../goals-list/goals-list-model";
 import type { GoalCheck } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
@@ -99,6 +99,7 @@ export type GoalSetupDraft = {
   constraints: string;
   cadence?: string;
   budget?: number;
+  budgetUnit?: string;
   gate?: GoalGateDraft;
   offer?: string;
 };
@@ -198,15 +199,24 @@ export function GoalGateFields({
   value,
   approvers,
   optional,
+  error,
+  approverError,
   onChange,
 }: {
   value: GoalGateDraft;
-  approvers: readonly string[];
+  approvers: readonly (string | { id: string; name: string })[];
   optional?: boolean;
+  error?: string;
+  approverError?: string;
   onChange: (value: GoalGateDraft) => void;
 }) {
   const t = useTranslations();
   const id = useId();
+  const approverOptions = approvers.map((entry) =>
+    typeof entry === "string"
+      ? { value: entry, label: entry }
+      : { value: entry.id, label: entry.name },
+  );
   return (
     <>
       <div className={css.field}>
@@ -226,7 +236,14 @@ export function GoalGateFields({
             onChange({ ...value, action });
           }}
           placeholder={t("web.goals.setup.actionPlaceholder")}
+          aria-invalid={Boolean(error) || undefined}
+          aria-describedby={error ? `${id}-error` : undefined}
         />
+        {error && (
+          <p className={css.error} id={`${id}-error`} role="alert">
+            {error}
+          </p>
+        )}
       </div>
       {value.action.trim() && (
         <div className={css.field}>
@@ -237,34 +254,70 @@ export function GoalGateFields({
             set={(approver) => {
               onChange({ ...value, approver });
             }}
-            options={options(approvers)}
+            options={approverOptions}
           />
+          {approverError && (
+            <p className={css.error} role="alert">
+              {approverError}
+            </p>
+          )}
         </div>
       )}
     </>
   );
 }
 
-type Errors = {
+export type GoalSetupServerErrors = {
   name?: string;
   outcome?: string;
   due?: string;
   check?: string;
+  checksGroup?: string;
+  constraints?: string;
+  cadence?: string;
   budget?: string;
+  budgetUnit?: string;
+  gate?: string;
+  gateApprover?: string;
+  offer?: string;
   targets?: Partial<Record<number, string>>;
 };
+
+type Errors = GoalSetupServerErrors;
+
+const settingsErrorKeys: readonly (keyof GoalSetupServerErrors)[] = [
+  "constraints",
+  "cadence",
+  "budget",
+  "budgetUnit",
+  "gate",
+  "gateApprover",
+  "offer",
+];
+
+function hasSettingsError(errors?: GoalSetupServerErrors) {
+  return Boolean(errors && settingsErrorKeys.some((key) => errors[key]));
+}
 
 export function GoalSetupView({
   space,
   owner,
+  ownerId,
   released,
   today,
   members,
   initialKind = "pass-fail",
   repeats,
+  allowRepeating = true,
+  showBudgetUnit = false,
   showSettings,
   initial,
   initialErrors,
+  serverErrors,
+  serverErrorsVersion = 0,
+  submitError,
+  pending = false,
+  onClearServerError,
   context,
   requireFutureDue,
   phone,
@@ -273,14 +326,22 @@ export function GoalSetupView({
 }: {
   space: string;
   owner: string;
+  ownerId?: string;
   released: ReadonlySet<string>;
   today: string;
   members: readonly { id: string; name: string }[];
   initialKind?: CheckKind;
   repeats?: boolean;
+  allowRepeating?: boolean;
+  showBudgetUnit?: boolean;
   showSettings?: boolean;
   initial?: InitialGoalTerms;
   initialErrors?: Errors;
+  serverErrors?: GoalSetupServerErrors;
+  serverErrorsVersion?: number;
+  submitError?: string;
+  pending?: boolean;
+  onClearServerError?: (field: keyof GoalSetupServerErrors) => void;
   context?: string;
   requireFutureDue?: boolean;
   phone: boolean;
@@ -296,6 +357,18 @@ export function GoalSetupView({
   const t = useTranslations();
   const format = useFormats();
   const id = useId();
+  const ownerKey = ownerId ?? owner;
+  const memberOptions = ownerId
+    ? [
+        { value: ownerId, label: owner },
+        ...members
+          .filter((member) => member.id !== ownerId)
+          .map((member) => ({ value: member.id, label: member.name })),
+      ]
+    : options([
+        owner,
+        ...members.map(({ name }) => name).filter((name) => name !== owner),
+      ]);
   const checkKinds =
     !requireFutureDue && isReleased("goal_check_forms", released);
   const errorsRef = useRef<HTMLDivElement>(null);
@@ -306,17 +379,20 @@ export function GoalSetupView({
   const [draft, setDraft] = useState<CheckDraft[]>(() =>
     initial?.checks.length
       ? initial.checks.map((check, index) => ({
-          ...blankCheck(index + 1, owner),
+          ...blankCheck(index + 1, ownerKey),
           ...check,
         }))
       : [
           {
-            ...blankCheck(1, owner),
+            ...blankCheck(1, ownerKey),
             kind: checkKinds ? initialKind : "pass-fail",
           },
         ],
   );
-  const [repeating, setRepeating] = useState(!!repeats && !requireFutureDue);
+  const [repeatingState, setRepeating] = useState(
+    allowRepeating && !!repeats && !requireFutureDue,
+  );
+  const repeating = allowRepeating && repeatingState;
   const [period, setPeriod] = useState<Period>(
     (Object.keys(periods) as Period[]).find(
       (value) => periods[value] === initial?.cadence,
@@ -324,17 +400,46 @@ export function GoalSetupView({
   );
   const [gate, setGate] = useState<GoalGateDraft>({
     action: "",
-    approver: owner,
+    approver: ownerKey,
   });
   const [offer, setOffer] = useState(noOffer);
   const [constraints, setConstraints] = useState(initial?.constraints ?? "");
   const [cadence, setCadence] = useState(initial?.cadence ?? "Weekly");
   const [budget, setBudget] = useState(initial?.budget?.toString() ?? "");
+  const [budgetUnit, setBudgetUnit] = useState("");
   const [invalidCheck, setInvalidCheck] = useState(0);
   const [errors, setErrors] = useState<Errors>(initialErrors ?? {});
   const [settingsOpen, setSettingsOpen] = useState(
-    Boolean(showSettings || initialErrors?.budget),
+    Boolean(showSettings) ||
+      hasSettingsError(initialErrors) ||
+      hasSettingsError(serverErrors),
   );
+  const [lastErrorsVersion, setLastErrorsVersion] =
+    useState(serverErrorsVersion);
+  if (serverErrorsVersion !== lastErrorsVersion) {
+    setLastErrorsVersion(serverErrorsVersion);
+    if (hasSettingsError(serverErrors)) setSettingsOpen(true);
+  }
+  useEffect(() => {
+    if (!serverErrorsVersion) return;
+    const frame = requestAnimationFrame(() =>
+      errorsRef.current
+        ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+        ?.focus(),
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [serverErrorsVersion]);
+
+  function shownError<K extends Exclude<keyof Errors, "targets">>(field: K) {
+    return errors[field] ?? serverErrors?.[field];
+  }
+
+  function clearField(field: keyof Errors) {
+    setErrors((previous) => ({ ...previous, [field]: undefined }));
+    onClearServerError?.(field);
+  }
 
   function updateCheck<K extends keyof CheckDraft>(
     key: number,
@@ -349,8 +454,11 @@ export function GoalSetupView({
     setErrors((previous) => ({
       ...previous,
       check: field === "wording" ? undefined : previous.check,
+      checksGroup: undefined,
       targets: { ...previous.targets, [key]: undefined },
     }));
+    if (field === "wording") onClearServerError?.("check");
+    onClearServerError?.("checksGroup");
   }
 
   function save() {
@@ -397,13 +505,21 @@ export function GoalSetupView({
       budget:
         budget.trim() &&
         (!Number.isFinite(Number(budget)) || Number(budget) < 0)
-          ? t("web.goals.setup.budgetError")
+          ? t(
+              showBudgetUnit
+                ? "web.goals.setup.budgetNeutralError"
+                : "web.goals.setup.budgetError",
+            )
+          : undefined,
+      budgetUnit:
+        showBudgetUnit && budget.trim() && !budgetUnit.trim()
+          ? t("web.goals.setup.budgetUnitError")
           : undefined,
     };
     setErrors(nextErrors);
     setInvalidCheck(Math.max(0, incompleteCheck));
     if (Object.values(nextErrors).some(Boolean)) {
-      if (nextErrors.budget) setSettingsOpen(true);
+      if (nextErrors.budget || nextErrors.budgetUnit) setSettingsOpen(true);
       requestAnimationFrame(() =>
         errorsRef.current
           ?.querySelector<HTMLElement>('[aria-invalid="true"]')
@@ -444,6 +560,10 @@ export function GoalSetupView({
         constraints: constraints.trim(),
         cadence: repeating ? undefined : cadence,
         budget: budget.trim() ? Number(budget) : undefined,
+        budgetUnit:
+          showBudgetUnit && budget.trim() && budgetUnit.trim()
+            ? budgetUnit.trim()
+            : undefined,
         gate: gate.action.trim()
           ? { action: gate.action.trim(), approver: gate.approver }
           : undefined,
@@ -460,17 +580,19 @@ export function GoalSetupView({
   }
 
   function error(field: Exclude<keyof Errors, "targets">) {
-    return errors[field] ? (
+    const message = shownError(field);
+    return message ? (
       <p className={css.error} id={`${id}-${field}-error`} role="alert">
-        {errors[field]}
+        {message}
       </p>
     ) : undefined;
   }
 
   function errorProps(field: Exclude<keyof Errors, "targets">) {
+    const message = shownError(field);
     return {
-      "aria-invalid": Boolean(errors[field]) || undefined,
-      "aria-describedby": errors[field] ? `${id}-${field}-error` : undefined,
+      "aria-invalid": Boolean(message) || undefined,
+      "aria-describedby": message ? `${id}-${field}-error` : undefined,
     };
   }
 
@@ -488,7 +610,13 @@ export function GoalSetupView({
       action={
         <>
           <Cancel onClick={onClose} />
-          <Button variant="primary" type="submit" form={id}>
+          <Button
+            variant="primary"
+            type="submit"
+            form={id}
+            loading={pending}
+            disabled={pending}
+          >
             {initial
               ? t("web.goals.setup.saveChanges")
               : t("web.goals.setup.createGoal")}
@@ -502,10 +630,15 @@ export function GoalSetupView({
           className={css.form}
           onSubmit={(event) => {
             event.preventDefault();
-            save();
+            if (!pending) save();
           }}
           noValidate
         >
+          {submitError && (
+            <p className={css.error} role="alert">
+              {submitError}
+            </p>
+          )}
           <div className={css.field}>
             <label className={css.label} htmlFor={`${id}-name`}>
               {t("web.goals.setup.titleLabel")}
@@ -515,7 +648,7 @@ export function GoalSetupView({
               value={name}
               onValueChange={(value) => {
                 setName(value);
-                setErrors((previous) => ({ ...previous, name: undefined }));
+                clearField("name");
               }}
               required
               {...errorProps("name")}
@@ -532,7 +665,7 @@ export function GoalSetupView({
               value={outcome}
               onValueChange={(value) => {
                 setOutcome(value);
-                setErrors((previous) => ({ ...previous, outcome: undefined }));
+                clearField("outcome");
               }}
               required
               {...errorProps("outcome")}
@@ -561,7 +694,7 @@ export function GoalSetupView({
                   value={due}
                   onValueChange={(value) => {
                     setDue(value);
-                    setErrors((previous) => ({ ...previous, due: undefined }));
+                    clearField("due");
                   }}
                   triggerLabel={(value) =>
                     value
@@ -575,7 +708,7 @@ export function GoalSetupView({
                 {error("due")}
               </div>
             )}
-            {!requireFutureDue && (
+            {allowRepeating && !requireFutureDue && (
               <label className={layout.repeats}>
                 <Checkbox
                   checked={repeating}
@@ -675,12 +808,7 @@ export function GoalSetupView({
                           set={(value) => {
                             updateCheck(check.key, "decider", value);
                           }}
-                          options={options([
-                            owner,
-                            ...members
-                              .map(({ name }) => name)
-                              .filter((name) => name !== owner),
-                          ])}
+                          options={memberOptions}
                         />
                       </div>
                     )}
@@ -763,13 +891,14 @@ export function GoalSetupView({
                 onClick={() => {
                   setDraft((current) => [
                     ...current,
-                    blankCheck(checkCounter.current++, owner),
+                    blankCheck(checkCounter.current++, ownerKey),
                   ]);
                 }}
               >
                 {t("web.goals.setup.addCheck")}
               </Button>
             </div>
+            {error("checksGroup")}
           </fieldset>
           <Disclosure open={settingsOpen} onOpenChange={setSettingsOpen}>
             <DisclosureTrigger>
@@ -788,8 +917,13 @@ export function GoalSetupView({
                   id={`${id}-constraints`}
                   rows={2}
                   value={constraints}
-                  onValueChange={setConstraints}
+                  onValueChange={(value) => {
+                    setConstraints(value);
+                    clearField("constraints");
+                  }}
+                  {...errorProps("constraints")}
                 />
+                {error("constraints")}
               </div>
               {!repeating && (
                 <div className={css.field}>
@@ -799,11 +933,15 @@ export function GoalSetupView({
                   <Select
                     value={cadence}
                     onValueChange={(value) => {
-                      if (typeof value === "string") setCadence(value);
+                      if (typeof value === "string") {
+                        setCadence(value);
+                        clearField("cadence");
+                      }
                     }}
                   >
                     <SelectTrigger
                       aria-label={t("web.goals.setup.updatesLabel")}
+                      {...errorProps("cadence")}
                     >
                       <SelectValue />
                     </SelectTrigger>
@@ -817,45 +955,73 @@ export function GoalSetupView({
                       </SelectList>
                     </SelectContent>
                   </Select>
+                  {error("cadence")}
                 </div>
               )}
-              <div className={css.field}>
-                <label className={css.label} htmlFor={`${id}-budget`}>
-                  {t.rich("web.goals.setup.budgetLabel", {
-                    repeating: repeating ? "yes" : "no",
-                    period,
-                    opt: (chunks) => (
-                      <span className={layout.optional}>{chunks}</span>
-                    ),
-                  })}
-                </label>
-                <Input
-                  id={`${id}-budget`}
-                  inputMode="decimal"
-                  value={budget}
-                  onValueChange={(value) => {
-                    setBudget(value);
-                    setErrors((previous) => ({
-                      ...previous,
-                      budget: undefined,
-                    }));
-                  }}
-                  {...errorProps("budget")}
-                />
-                {error("budget")}
+              <div className={showBudgetUnit ? layout.checkFields : undefined}>
+                <div className={css.field}>
+                  <label className={css.label} htmlFor={`${id}-budget`}>
+                    {t.rich(
+                      showBudgetUnit
+                        ? "web.goals.setup.budgetNeutralLabel"
+                        : "web.goals.setup.budgetLabel",
+                      {
+                        repeating: repeating ? "yes" : "no",
+                        period,
+                        opt: (chunks) => (
+                          <span className={layout.optional}>{chunks}</span>
+                        ),
+                      },
+                    )}
+                  </label>
+                  <Input
+                    id={`${id}-budget`}
+                    inputMode="decimal"
+                    value={budget}
+                    onValueChange={(value) => {
+                      setBudget(value);
+                      clearField("budget");
+                      if (!value.trim()) clearField("budgetUnit");
+                    }}
+                    {...errorProps("budget")}
+                  />
+                  {error("budget")}
+                </div>
+                {showBudgetUnit && (
+                  <div className={css.field}>
+                    <label className={css.label} htmlFor={`${id}-budget-unit`}>
+                      {t("web.goals.setup.budgetUnitLabel")}
+                    </label>
+                    <Input
+                      id={`${id}-budget-unit`}
+                      value={budgetUnit}
+                      placeholder={t("web.goals.setup.budgetUnitPlaceholder")}
+                      onValueChange={(value) => {
+                        setBudgetUnit(value);
+                        clearField("budgetUnit");
+                      }}
+                      {...errorProps("budgetUnit")}
+                    />
+                    {error("budgetUnit")}
+                  </div>
+                )}
               </div>
               {!requireFutureDue && (
                 <>
                   <GoalGateFields
                     value={gate}
-                    onChange={setGate}
+                    onChange={(next) => {
+                      setGate(next);
+                      clearField("gate");
+                      clearField("gateApprover");
+                    }}
                     optional
-                    approvers={[
-                      owner,
-                      ...members
-                        .map(({ name }) => name)
-                        .filter((name) => name !== owner),
-                    ]}
+                    error={shownError("gate")}
+                    approverError={shownError("gateApprover")}
+                    approvers={memberOptions.map((option) => ({
+                      id: option.value,
+                      name: option.label,
+                    }))}
                   />
                   <div className={css.field}>
                     <span className={css.label}>
@@ -864,14 +1030,25 @@ export function GoalSetupView({
                     <Picker
                       label={t("web.goals.setup.offerToMember")}
                       value={offer}
-                      set={setOffer}
+                      set={(value) => {
+                        setOffer(value);
+                        clearField("offer");
+                      }}
                       options={[
                         { value: noOffer, label: t("web.goals.setup.noOne") },
                         ...members
-                          .filter(({ name }) => name !== owner)
-                          .map(({ id, name }) => ({ value: id, label: name })),
+                          .filter(({ id: memberId, name: memberName }) =>
+                            ownerId
+                              ? memberId !== ownerId
+                              : memberName !== owner,
+                          )
+                          .map(({ id: memberId, name: memberName }) => ({
+                            value: memberId,
+                            label: memberName,
+                          })),
                       ]}
                     />
+                    {error("offer")}
                   </div>
                 </>
               )}
