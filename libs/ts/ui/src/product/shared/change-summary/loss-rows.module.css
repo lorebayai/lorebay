@@ -93,4 +93,9 @@
   .rows:not([data-compact]) :is(.count, .face) {
     margin-inline-end: var(--space-sm);
   }
+
+  .face > [data-slot="avatar"] {
+    font-size: min(1rem, var(--space-md));
+    white-space: nowrap;
+  }
 }

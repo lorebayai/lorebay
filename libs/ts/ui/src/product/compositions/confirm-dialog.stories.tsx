@@ -259,7 +259,7 @@ function Removal({
       : [jordan]
   ).map(({ id, name }) => ({
     id,
-    face: narrow ? <Face name={name} /> : undefined,
+    face: <Face name={name} />,
     text: rtl
       ? `${rtlRecipient} يتولى هدفين`
       : `${firstName(name)} takes over 2 goals`,
@@ -292,7 +292,7 @@ function Removal({
         {
           id: subject.id,
           heading: `${first} leaves`,
-          face: <Face name={name} />,
+          face: narrow ? <Face name={name} /> : undefined,
           items: [
             counted("spaces", long ? 14 : 3, "spaces closed"),
             counted("tools", 1, "terminal signed out"),
