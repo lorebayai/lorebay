@@ -342,6 +342,10 @@ async fn assert_declined_file_history(fixture: &Fixture) {
     let Some(RequestWords::Proposal(words)) = request.details.words else {
         panic!("expected proposal history");
     };
+    let listed = &request.details.proposals[0].attached;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, attachment.file.as_ref().unwrap().id);
+    assert_eq!(listed[0].short_link, None);
     let lines = &words.proposals[0].difference;
     assert_eq!(lines.len(), 1);
     assert!(lines[0].contains(&attachment.file.as_ref().unwrap().name));

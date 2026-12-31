@@ -264,15 +264,17 @@ fn kept_files<'a>(entry: &'a Value, removed: &[String]) -> Result<Vec<&'a str>> 
         .collect::<Result<Vec<_>>>()?;
     for token in removed {
         let is_id = Uuid::parse_str(token).is_ok();
-        let mut named = files.iter().filter(|file| {
-            file["id"] == token.as_str()
-                || file["name"] == token.as_str()
-                || !is_id && file["key"] == token.as_str()
-        });
         // An ID is never tried as a name, and a token naming two files removes neither.
+        let mut named = files.iter().filter(|file| {
+            if is_id {
+                file["id"] == token.as_str()
+            } else {
+                file["name"] == token.as_str() || file["key"] == token.as_str()
+            }
+        });
         let found = match (named.next(), named.next()) {
-            (Some(file), None) if !is_id || file["id"] == token.as_str() => &file["id"],
-            (None, _) | (Some(_), None) => {
+            (Some(file), None) => &file["id"],
+            (None, _) => {
                 return Err(Failure::local(
                     CLI_USAGE,
                     format!("This version of the entry has no file '{token}'."),

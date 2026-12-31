@@ -1,4 +1,4 @@
-use lorebay_types::encoded_record_url;
+use lorebay_types::{Reference, encoded_record_url};
 use sea_orm::DatabaseTransaction;
 use uuid::Uuid;
 
@@ -47,7 +47,9 @@ impl<'a> AttachedAddress<'a> {
                 Some(Self::Check { goal, check, name })
             }
             ["knowledge", path @ .., "proposals", request, "files", name]
-                if !path.is_empty() && parse_key(KeyKind::Request, request).is_some() =>
+                if !path.is_empty()
+                    && (matches!(Reference::parse(request), Reference::Id(_))
+                        || parse_key(KeyKind::Request, request).is_some()) =>
             {
                 Some(Self::Proposal {
                     path: path.join("/"),
@@ -141,15 +143,17 @@ async fn check_file(
         .await?)
 }
 
-async fn entry_at(space: &Space<'_>, path: String) -> Result<entry::Model, AgentFileError> {
+async fn entry_at(space: &Space<'_>, reference: String) -> Result<entry::Model, AgentFileError> {
     let repository = KnowledgeRepository::builder().connection(space.tx).build();
     let id = space.id.to_string();
     let target =
-        KnowledgeTarget::new(Some(path.clone()), None).map_err(|_| AgentFileError::NotFound)?;
+        KnowledgeTarget::from_reference(reference.clone()).map_err(|_| AgentFileError::NotFound)?;
     let current = repository.target(&id, &target, false).await?;
     if let Some(entry) = current.filter(|entry| entry.latest_version.is_some()) {
         return Ok(entry);
     }
+    // An ID or a key that finds nothing is never tried as a path.
+    let path = target.path.ok_or(AgentFileError::NotFound)?;
     repository
         .left_path(space.tenant, &id, &path)
         .await?

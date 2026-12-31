@@ -1031,6 +1031,48 @@ async fn knowledge_attach_shows_file_and_edit_removes_it_by_name() {
 }
 
 #[tokio::test]
+async fn knowledge_edit_removes_file_by_id_when_another_file_is_named_like_it() {
+    let (server, space) = knowledge_context().await;
+    let entry = create_entry(&server, &space, "Guide", "Summary", "Text").await;
+    let key = entry["key"].as_str().unwrap();
+    let attach = async |name: &str| {
+        let path = server.directory.path().join(name);
+        fs::write(&path, b"hello").unwrap();
+        let file = path.to_str().unwrap();
+        assert_success(
+            &server
+                .run(&["knowledge", "attach", key, file, "--space", &space])
+                .await,
+        );
+    };
+    attach("evidence.txt").await;
+    let id = show_entry(&server, &space, key).await["files"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    attach(&id).await;
+
+    let removed = server
+        .run(&[
+            "knowledge",
+            "edit",
+            key,
+            "--space",
+            &space,
+            "--version",
+            "3",
+            "--remove-file",
+            &id,
+        ])
+        .await;
+
+    assert_success(&removed);
+    let kept = show_entry(&server, &space, key).await["files"].clone();
+    assert_eq!(kept.as_array().unwrap().len(), 1);
+    assert_eq!(kept[0]["name"], id.as_str());
+}
+
+#[tokio::test]
 async fn knowledge_edit_refuses_removal_of_file_entry_does_not_have() {
     let (server, space) = knowledge_context().await;
     let entry = create_entry(&server, &space, "Guide", "Summary", "Text").await;

@@ -52,7 +52,7 @@ export function FileLink({
 }: ReviewNavigation & { file: ChangedFile }) {
   return (
     <ReviewLink {...context} url={file.short_link}>
-      <bdi>{file.name}</bdi>
+      <bdi dir="ltr">{file.name}</bdi>
     </ReviewLink>
   );
 }

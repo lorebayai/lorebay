@@ -105,7 +105,9 @@ const entryAfter = z.object({
   rule: z.boolean(),
   files: z.array(linked.extend({ name: z.string() })),
 });
-const changedFiles = z.array(linked.extend({ name: z.string() })).optional();
+export const changedFiles = z
+  .array(linked.extend({ name: z.string() }))
+  .optional();
 const knowledgeChange = z.object({
   hash: z.string(),
   entry: entryAfter.nullable(),

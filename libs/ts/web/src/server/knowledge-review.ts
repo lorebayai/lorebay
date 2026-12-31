@@ -17,7 +17,6 @@ import { formats } from "@lorebay/ui/format";
 
 import {
   getKnowledgeRequest,
-  listKnowledgeProposals,
   listKnowledgeRequests,
   listKnowledgeRules,
   readKnowledge,
@@ -737,23 +736,6 @@ export async function readKnowledgeReviewData({
   );
   const focusedKey = focus ? (focus.key ?? focus.id) : undefined;
 
-  // Only the proposals list names a change's files, and only those this reader may see.
-  const groups = detailed.length
-    ? await collectPages((cursor) =>
-        call(listKnowledgeProposals, {
-          namespace,
-          space,
-          limit: 100,
-          cursor,
-        }),
-      )
-    : [];
-  const changedFiles = new Map(
-    groups
-      .flatMap((group) => group.proposals)
-      .map(({ id, change }) => [id, change]),
-  );
-
   const entryReads = new Map<string, Promise<KnowledgeEntry | undefined>>();
   const readEntry = (entry: string, r?: number) => {
     const key = `${entry}:${String(r ?? "")}`;
@@ -989,8 +971,8 @@ export async function readKnowledgeReviewData({
         ...(item.target.key ? { key: item.target.key } : {}),
         ...(item.target.path ? { path: item.target.path } : {}),
         ...(item.base_version ? { writtenFor: item.base_version } : {}),
-        attached: changedFiles.get(item.id)?.attached,
-        removed: changedFiles.get(item.id)?.removed,
+        attached: item.attached,
+        removed: item.removed,
         ...(item.action !== "delete" && item.new_content !== undefined
           ? { body: item.new_content }
           : {}),

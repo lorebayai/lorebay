@@ -1,7 +1,11 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
-import { knowledgeProposalReview, vendor } from "./decision-review";
+import {
+  changedFiles,
+  knowledgeProposalReview,
+  vendor,
+} from "./decision-review";
 import { fileAdderSchema, uploadStoreAnswerSchema } from "./files";
 import { targetWrites } from "./inbox-decisions";
 import {
@@ -434,6 +438,8 @@ const knowledgeProposal = z.object({
     .optional(),
   decisions: opList,
   created_at: time,
+  attached: changedFiles,
+  removed: changedFiles,
 });
 
 const spaceRequest = z.object({

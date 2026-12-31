@@ -108,6 +108,7 @@ import { useSpacePanelKept } from "../layouts/space-panel";
 import {
   customFolderPathSegments,
   draftChanges,
+  ontoSavedFiles,
   hasDraftChanges,
   rebaseDraft,
   removeInterruption,
@@ -2883,7 +2884,17 @@ function KnowledgeWorkspace({
                       creating: false,
                       recordId: saved.id,
                       version: saved.version,
-                      base: { ...submitted.draft, path: saved.path },
+                      draft: ontoSavedFiles(
+                        active.draft,
+                        submitted.draft,
+                        saved.attachments,
+                      ),
+                      base: {
+                        ...submitted.draft,
+                        path: saved.path,
+                        attachments: saved.attachments,
+                        attachmentFile: undefined,
+                      },
                       pendingConflict: undefined,
                       pendingRemoved: undefined,
                     }

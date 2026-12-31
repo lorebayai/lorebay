@@ -102,6 +102,32 @@ async fn hides_proposal_address(fixture: &Fixture) {
     assert!(matches!(refused, Err(AgentFileError::NotFound)));
 }
 
+#[tokio::test]
+async fn read_space_file_detail_follows_attached_file_address_written_with_ids() {
+    with_sqlite(async |fixture, _| follows_id_addresses(fixture).await).await;
+    with_postgres(follows_id_addresses).await;
+}
+
+async fn follows_id_addresses(fixture: &Fixture) {
+    let entry = guide(fixture).await;
+    let editor = contributor(fixture).await;
+    let kept = attach(fixture, fixture.person.clone(), (&entry.id, 1)).await;
+    let waiting = attach(fixture, editor, (&entry.id, 2)).await;
+    let KnowledgeWriteOutcome::Proposed(request) = waiting.outcome else {
+        panic!("expected a proposal");
+    };
+    let by_id = format!("knowledge/{}/files/evidence.txt", entry.id);
+    let read = read_address(fixture, &fixture.person, &by_id).await;
+    assert_eq!(read.unwrap(), kept.file.unwrap().id);
+    let request = request.person_request.details.id;
+    let by_request = format!(
+        "knowledge/{}/proposals/{request}/files/evidence.txt",
+        entry.path
+    );
+    let read = read_address(fixture, &fixture.person, &by_request).await;
+    assert_eq!(read.unwrap(), waiting.file.unwrap().id);
+}
+
 async fn guide(fixture: &Fixture) -> KnowledgeEntry {
     fixture.space().await;
     create(

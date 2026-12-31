@@ -739,34 +739,33 @@ const saidRow =
 
 type EntryFiles = NonNullable<Proposal["change"]["entry"]>["files"];
 
-/** The files the entry will hold or lose, as links, then the server's other rows. */
-function Attached({
+/** File links, the files a change attaches and removes, then the server's other rows. */
+function FileRows({
   rows = [],
-  files,
+  files = [],
   attached = [],
   removed = [],
   ...context
 }: ReviewNavigation & {
   rows?: readonly string[];
-  files: EntryFiles;
+  files?: EntryFiles;
   attached?: EntryFiles;
   removed?: EntryFiles;
 }) {
-  if (!files.length && !removed.length && !rows.length) return null;
-  const added = new Set(attached.map(({ id }) => id));
+  if (!files.length && !attached.length && !removed.length && !rows.length)
+    return null;
   return (
     <ul className={css.lines} role="list">
-      {files.map((file) =>
-        added.has(file.id) ? (
-          <li key={file.id} dir="auto">
-            <FileChange {...context} change="attaches" file={file} />
-          </li>
-        ) : (
-          <li key={file.id} dir="auto">
-            <FileLink {...context} file={file} />
-          </li>
-        ),
-      )}
+      {files.map((file) => (
+        <li key={file.id} dir="auto">
+          <FileLink {...context} file={file} />
+        </li>
+      ))}
+      {attached.map((file) => (
+        <li key={file.id} dir="auto">
+          <FileChange {...context} change="attaches" file={file} />
+        </li>
+      ))}
       {removed.map((file) => (
         <li key={file.id} dir="auto">
           <FileChange {...context} change="removes" file={file} />
@@ -1031,6 +1030,9 @@ export function KnowledgeProposal({
   const serverRows = (change.text_changed ? rows.slice(0, -1) : rows).filter(
     (row) => !markedRevision(row).marked && !saidRow.test(row),
   );
+  const keptFiles = (entry?.files ?? []).filter(
+    ({ id }) => !change.attached?.some((file) => file.id === id),
+  );
   const eligibleRuleSheet = Boolean(sheet && ruleSheet?.eligible);
   const listedRuleSheet = Boolean(
     sheet && (ruleSheet?.eligible || ruleSheet?.listed),
@@ -1269,10 +1271,9 @@ export function KnowledgeProposal({
             : undefined
         }
         attachments={
-          <Attached
+          <FileRows
             {...context}
             rows={serverRows}
-            files={entry?.files ?? []}
             attached={change.attached}
             removed={change.removed}
           />
@@ -1344,7 +1345,11 @@ export function KnowledgeProposal({
             : facts
         }
         details={
-          listedRuleSheet && wholeTextOnCard ? undefined : (
+          listedRuleSheet && wholeTextOnCard ? (
+            keptFiles.length ? (
+              <FileRows {...context} files={keptFiles} />
+            ) : undefined
+          ) : (
             <>
               {!listedRuleSheet && (
                 <>
@@ -1415,7 +1420,7 @@ export function KnowledgeProposal({
                     ) : (
                       <LargeText which="text" {...entry.body.too_large} />
                     )}
-                    <Attached {...context} files={entry.files} />
+                    <FileRows {...context} files={entry.files} />
                   </>
                 ) : (
                   <p>{t("web.requestReview.evidence.removesEntry")}</p>

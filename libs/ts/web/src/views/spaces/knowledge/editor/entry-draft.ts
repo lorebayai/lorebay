@@ -164,6 +164,26 @@ function keptFiles(draft: Draft, base: Draft, latest: Entry["attachments"]) {
   return latest?.filter(({ href }) => !removed.has(href));
 }
 
+/** A draft changed while its save was on the way, moved onto the files that save left. */
+export function ontoSavedFiles(
+  draft: Draft,
+  sent: Draft,
+  saved: Entry["attachments"],
+): Draft {
+  const removed = sent.attachments?.some(
+    ({ href }) => !draft.attachments?.some((kept) => kept.href === href),
+  );
+  return {
+    ...draft,
+    // Unchanged files keep the same array, which `hasDraftChanges` compares.
+    attachments: removed ? keptFiles(draft, sent, saved) : saved,
+    attachmentFile:
+      draft.attachmentFile === sent.attachmentFile
+        ? undefined
+        : draft.attachmentFile,
+  };
+}
+
 export function draftChanges(draft: Draft, base: Draft) {
   return {
     name: draft.name.trim() !== base.name.trim(),

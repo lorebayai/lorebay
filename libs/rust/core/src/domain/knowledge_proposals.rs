@@ -7,7 +7,6 @@ use lorebay_types::{CursorBinding, Reference, SortKey, sha256_hex};
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{DatabaseTransaction, DbErr};
 use serde::{Serialize, Serializer};
-use serde_json::Value;
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 use utoipa::ToSchema;
@@ -1709,19 +1708,11 @@ fn build_change(
         hash,
         entry: entry_after,
         difference: diff.rows,
-        attached: listed_files(child.attached_file_ids.as_ref(), files),
-        removed: listed_files(child.removed_file_ids.as_ref(), files),
+        attached: diff.attached,
+        removed: diff.removed,
         folder,
         text_changed: diff.text_changed,
     }
-}
-
-fn listed_files(ids: Option<&Value>, files: &ReviewFiles) -> Vec<KnowledgeProposalEntryFile> {
-    file_ids(ids)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|id| files.get(&id).map(|file| file.file.clone()))
-        .collect()
 }
 
 fn files_after(

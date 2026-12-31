@@ -1,7 +1,7 @@
 "use client";
 
 import { useTranslations } from "#translator";
-import { ChevronRight, Ellipsis, ImageIcon, Link2, Unlink } from "lucide-react";
+import { ChevronRight, Ellipsis, Link2, Unlink } from "lucide-react";
 import {
   useLayoutEffect,
   useRef,
@@ -25,13 +25,7 @@ import {
   MenuTrigger,
 } from "../../../primitives/menu";
 import { cx } from "../../../styles/cx";
-import {
-  AttachmentRow,
-  Agent,
-  Face,
-  Group,
-  Row,
-} from "../../spaces/space-list/rows";
+import { Agent, Face, Group, Row } from "../../spaces/space-list/rows";
 import {
   PinIconButton,
   PinMoreSheet,
@@ -42,6 +36,7 @@ import { ProvenanceDetails, ReadCount } from "../byline/byline";
 import type { CoverHue } from "../cover/cover";
 import { coverColors } from "../cover/cover-colors";
 import { Contents, ReadingFold } from "./contents";
+import { EntryAttachments } from "./attachments";
 import styles from "./reading.module.css";
 
 export function EntryMenu({
@@ -506,43 +501,7 @@ export function Reading({
         {text}
         {!hasLinks && trailingMenu}
         {!!attachments?.length && (
-          <Group title={t("ui.knowledge.reading.attachments")}>
-            {attachments.map(({ name, by, date, onOpen }, index) => (
-              <AttachmentRow
-                key={`${name}:${String(index)}`}
-                leading={<Icon icon={ImageIcon} />}
-                title={name}
-                reason={
-                  <span className={styles.attachmentByline}>
-                    {t.rich("ui.knowledge.reading.attachedByLine", {
-                      by,
-                      date,
-                      label: (chunks) => (
-                        <span className={styles.attachmentLabel}>{chunks}</span>
-                      ),
-                      author: (chunks) => (
-                        <span className={styles.attachmentAuthor}>
-                          {chunks}
-                        </span>
-                      ),
-                      face: () => (
-                        <span className={styles.attachmentFace}>
-                          <Face name={by} />
-                        </span>
-                      ),
-                      name: (chunks) => (
-                        <bdi className={styles.attachmentName}>{chunks}</bdi>
-                      ),
-                      when: (chunks) => (
-                        <span className={styles.attachmentDate}>{chunks}</span>
-                      ),
-                    })}
-                  </span>
-                }
-                onOpen={onOpen}
-              />
-            ))}
-          </Group>
+          <EntryAttachments attachments={attachments} />
         )}
       </div>
       <aside className={styles.sideSections}>

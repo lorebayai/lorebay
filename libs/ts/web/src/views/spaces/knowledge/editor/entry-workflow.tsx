@@ -982,13 +982,15 @@ export function EntryEditorPage({
         {spaceBanner}
         {/* A scrolling sheet body is a region, where a bare cover header reads as a page banner. */}
         <section>{editor}</section>
-        <EntryEditorNotes
-          spaceName={spaceName}
-          base={base}
-          draft={draft}
-          contributor={contributor}
-          restriction={blocked ?? impact.restriction}
-        />
+        <div className={css.editorNotes}>
+          <EntryEditorNotes
+            spaceName={spaceName}
+            base={base}
+            draft={draft}
+            contributor={contributor}
+            restriction={blocked ?? impact.restriction}
+          />
+        </div>
         {overlay}
       </FullScreenView>
     );
@@ -1553,10 +1555,10 @@ export function EntryConfirmation({
       : t("web.library.confirm.restore");
   }
 
-  const size = phone ? "touch" : "lg";
+  const size = phone ? "touch" : "answer";
   const cancel = (
     <Button
-      variant="ghost"
+      variant={phone ? "ghost" : "secondary"}
       size={size}
       disabled={sendingPublish}
       onClick={onClose}
@@ -1584,15 +1586,10 @@ export function EntryConfirmation({
       {verb}
     </Button>
   );
-  const action = phone ? (
+  const action = (
     <>
       {cancel}
       {decide}
-    </>
-  ) : (
-    <>
-      {decide}
-      {cancel}
     </>
   );
   const details = (
@@ -1681,7 +1678,7 @@ export function EntryConfirmation({
         <p>
           {t.rich("web.library.confirm.attaches", {
             name: target.attachmentFile.name,
-            file: (chunks) => <bdi>{chunks}</bdi>,
+            file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
           })}
         </p>
       )}
@@ -1693,7 +1690,7 @@ export function EntryConfirmation({
           <p key={href}>
             {t.rich("web.library.confirm.removes", {
               name,
-              file: (chunks) => <bdi>{chunks}</bdi>,
+              file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
             })}
           </p>
         ))}

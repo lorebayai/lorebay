@@ -105,6 +105,7 @@ export function GoalClient({
     setTab(defaultGoalTab(goal));
   }
   const checks = projectGoalChecks(t, goal, clock.locale, clock.timeZone, {
+    namespace: scene.namespace,
     canCheck: canWrite,
     reader,
   });

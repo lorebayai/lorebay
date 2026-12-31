@@ -296,7 +296,7 @@ async fn call_get_link_opens_and_reopens_slash_file() {
 async fn call_get_link_opens_attached_file_and_hides_it_from_another_org() {
     let (server, alice, agent, _space, web, ns) = team_setup().await;
     create_knowledge(&server, &alice, "Guide", "Summary", "Body").await;
-    let path = namespace_space_path(&format!("{SPACE}/knowledge/Guide/attach"));
+    let path = namespace_space_path(format!("{SPACE}/knowledge/Guide/attach"));
     let note = json!({"version":1,"name":"note.txt","encoding":"utf-8","content":"Note"});
     let attached = request(&server, &alice, Method::POST, &path, note).await;
     assert_eq!(attached.status(), StatusCode::CREATED);

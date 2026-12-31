@@ -33,7 +33,7 @@ use super::key::{ItemRef, KeyKind, format_key};
 use super::knowledge::{policy_readable_entries, readable_entries, readable_entries_by_policy};
 use super::knowledge_diff::{ProposalDifference, find_content_version, proposal_difference};
 use super::knowledge_held_edit as held_edit;
-use super::knowledge_proposals::review_entry_links;
+use super::knowledge_proposals::{KnowledgeProposalEntryFile, review_entry_links};
 use super::live::{ReadRecord, allowed_records, readable_live_goals, readable_live_tasks};
 use super::pagination::{cursor_binding, decode_keyset, encode_keyset};
 use super::people::names_and_former;
@@ -655,6 +655,13 @@ pub struct KnowledgeProposal {
     pub decline_duplicate_of: Option<DuplicateEntryRef>,
     pub decisions: Vec<RequestDecision>,
     pub created_at: i64,
+    /// The files the change attaches and removes, as this reader may see them.
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub attached: Vec<KnowledgeProposalEntryFile>,
+    #[builder(default)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<KnowledgeProposalEntryFile>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, ToSchema)]
@@ -3671,6 +3678,7 @@ impl RequestProjection<'_> {
             |id: Option<Uuid>| id.and_then(|id| self.agents.get(Some(child.space_id), id).cloned());
         let (decided_by, decided_by_former) = self.proposal_decider(child, row)?;
         let approval_mark = proposal_approval_mark(child, decided_by.as_deref(), reverses);
+        let difference = self.differences.get(&child.id);
         Ok(KnowledgeProposal {
             relayed: None,
             channel: None,
@@ -3721,6 +3729,8 @@ impl RequestProjection<'_> {
             decline_duplicate_of: None,
             decisions: self.decisions(child, entry, hash, reverses),
             created_at: wire_time(child.created_at),
+            attached: difference.map_or_else(Vec::new, |found| found.attached.clone()),
+            removed: difference.map_or_else(Vec::new, |found| found.removed.clone()),
         })
     }
 

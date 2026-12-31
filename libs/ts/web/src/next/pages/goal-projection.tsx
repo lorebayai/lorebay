@@ -296,9 +296,27 @@ function checkState(
   return check.state === "claimed_pass" ? "claimed" : "unchecked";
 }
 
-function historyNode(f: GoalReadCheck["findings"][number]): ReactNode {
+type FindingEvidence = GoalReadCheck["findings"][number]["evidence"];
+
+/** A finding's file while it can be opened, at its short link or its page. */
+function findingFile(
+  evidence: FindingEvidence | undefined,
+  space: { namespace: string; space: string },
+) {
+  const file = evidence?.file;
+  if (!file || file.removed) return undefined;
+  return {
+    href: file.short_link ?? routePath("file", { ...space, path: file.id }),
+    label: file.name,
+  };
+}
+
+function historyNode(
+  f: GoalReadCheck["findings"][number],
+  space: { namespace: string; space: string },
+): ReactNode {
   const ev = f.evidence;
-  const liveFile = ev?.file && !ev.file.removed ? ev.file : null;
+  const file = findingFile(ev, space);
   const parts: ReactNode[] = [f.words];
   if (ev?.link) {
     parts.push(
@@ -308,11 +326,11 @@ function historyNode(f: GoalReadCheck["findings"][number]): ReactNode {
       </Link>,
     );
   }
-  if (liveFile?.short_link) {
+  if (file) {
     parts.push(
       " · ",
-      <Link key="file" href={liveFile.short_link}>
-        {liveFile.name}
+      <Link key="file" href={file.href}>
+        {file.label}
       </Link>,
     );
   }
@@ -326,23 +344,17 @@ export function projectGoalChecks(
   goal: GoalRead,
   locale: string,
   timeZone: string,
-  access: { canCheck?: boolean; reader?: string } = {},
+  access: { namespace: string; canCheck?: boolean; reader?: string },
 ): GoalCheck[] {
   const fmt = formats(locale, timeZone);
+  const space = { namespace: access.namespace, space: goal.space.slug };
   return goal.checks.map((check) => {
     const setter = check.findings.find((f) => f.id === check.state_finding);
     const others = check.findings.filter((f) => f !== setter);
     const ev = setter?.evidence;
-    const liveFile = ev?.file && !ev.file.removed ? ev.file : null;
-    const proof = ev?.link
-      ? { href: ev.link, label: ev.link }
-      : liveFile?.short_link
-        ? { href: liveFile.short_link, label: liveFile.name }
-        : undefined;
-    const proofLinks =
-      ev?.link && liveFile?.short_link
-        ? [{ href: liveFile.short_link, label: liveFile.name }]
-        : undefined;
+    const file = findingFile(ev, space);
+    const proof = ev?.link ? { href: ev.link, label: ev.link } : file;
+    const proofLinks = ev?.link && file ? [file] : undefined;
     const extra = [ev?.note, ev?.file?.removed].filter((v): v is string =>
       Boolean(v),
     );
@@ -406,7 +418,10 @@ export function projectGoalChecks(
         </>
       ) : undefined,
       evidence: extra.length > 0 ? extra : undefined,
-      history: others.length > 0 ? others.map(historyNode) : undefined,
+      history:
+        others.length > 0
+          ? others.map((finding) => historyNode(finding, space))
+          : undefined,
       target,
       decider: check.decider?.in_place?.by.name ?? check.decider?.name,
       canCheck: access.canCheck === true && goal.state === "active",

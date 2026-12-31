@@ -205,6 +205,7 @@ function ScopedCheckThis({
       title={check.title}
       context={goal}
       phone={phone}
+      answer
       onClose={onClose}
       actions={
         <>

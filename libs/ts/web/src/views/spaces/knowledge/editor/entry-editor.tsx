@@ -12,7 +12,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@lorebay/ui/popover";
-import { Ellipsis } from "lucide-react";
+import { Ellipsis, X } from "lucide-react";
 import { Notice } from "@lorebay/ui/notice";
 import { Textarea } from "@lorebay/ui/textarea";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -36,10 +36,12 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { Face } from "@lorebay/ui/space-list";
+import { EntryAttachments, type EntryAttachment } from "@lorebay/ui/reading";
 import {
   useId,
   useLayoutEffect,
   useRef,
+  type MouseEvent,
   useState,
   type ReactNode,
 } from "react";
@@ -513,6 +515,7 @@ export function EntryEditor({
       : (folderOptions.find((option) => option.label === draft.folder)?.key ??
         draft.folder);
   const attachmentInput = useRef<HTMLInputElement>(null);
+  const optionsTrigger = useRef<HTMLButtonElement>(null);
   const similarId = useId();
   const placementId = useId();
   const size = phone ? "touch" : "lg";
@@ -708,38 +711,39 @@ export function EntryEditor({
       </Select>
     </div>
   );
-  const removeFileButton = (
-    name: string,
+  const removeFile = (
+    event: MouseEvent<HTMLElement>,
+    index: number,
     remove: Partial<Draft>,
-    key?: string,
-  ) => (
-    <Button
-      key={key}
-      type="button"
-      size={size}
-      className={css.flushGhost}
-      variant="ghost"
-      onClick={(event) => {
-        const extras = event.currentTarget.parentElement;
-        flushSync(() => {
-          update({ ...draft, ...remove });
-        });
-        // The pressed button is gone; keep the keyboard among the file controls.
-        extras
-          ?.querySelector<HTMLElement>(":scope > button:last-of-type")
-          ?.focus();
-      }}
-    >
-      {t.rich("web.library.editor.removeAttachment", {
-        name,
-        file: (chunks) => <bdi dir="ltr">{chunks}</bdi>,
-      })}
-    </Button>
-  );
-  const extraControls = (canSetReviewDate ||
-    Boolean(draft.attachments?.length) ||
-    draft.attachmentFile ||
-    canAttach) && (
+  ) => {
+    const list = event.currentTarget.closest("section")?.parentElement;
+    flushSync(() => {
+      update({ ...draft, ...remove });
+    });
+    // The pressed button is gone; keep the keyboard among the files.
+    // A list that emptied is detached, with its old buttons still inside.
+    const left = list?.isConnected ? list.querySelectorAll("button") : [];
+    const next = left[Math.min(index, left.length - 1)];
+    (next ?? optionsTrigger.current)?.focus();
+  };
+  const savedFiles = draft.attachments ?? [];
+  const files: (Omit<EntryAttachment, "control"> & {
+    remove: Partial<Draft>;
+  })[] = savedFiles.map((file) => ({
+    id: file.href,
+    name: file.name,
+    by: file.by,
+    date: file.date,
+    remove: { attachments: savedFiles.filter((kept) => kept !== file) },
+  }));
+  if (draft.attachmentFile)
+    files.push({
+      id: "new",
+      name: draft.attachmentFile.name,
+      remove: { attachmentFile: undefined },
+    });
+  const attachesFile = canAttach && !draft.attachmentFile;
+  const extraControls = (canSetReviewDate || attachesFile) && (
     <div className={css.editorExtras}>
       {canSetReviewDate && (
         <DatePicker
@@ -769,18 +773,7 @@ export function EntryEditor({
           }}
         />
       )}
-      {draft.attachments?.map((file) =>
-        removeFileButton(
-          file.name,
-          { attachments: draft.attachments?.filter((kept) => kept !== file) },
-          file.href,
-        ),
-      )}
-      {draft.attachmentFile ? (
-        removeFileButton(draft.attachmentFile.name, {
-          attachmentFile: undefined,
-        })
-      ) : canAttach ? (
+      {attachesFile && (
         <>
           <input
             ref={attachmentInput}
@@ -802,7 +795,7 @@ export function EntryEditor({
             {t("web.library.editor.attachFile")}
           </Button>
         </>
-      ) : null}
+      )}
     </div>
   );
   const editorOptions = (
@@ -820,6 +813,7 @@ export function EntryEditor({
       <PopoverTrigger
         render={
           <IconButton
+            ref={optionsTrigger}
             className={css.editorMore}
             icon={Ellipsis}
             label={t("web.library.editor.more")}
@@ -828,7 +822,13 @@ export function EntryEditor({
         }
       />
       <PopoverContent align="end" className={css.optionsPanel}>
-        <PopoverTitle>{t("web.library.editor.more")}</PopoverTitle>
+        {phone ? (
+          <PopoverTitle>{t("web.library.editor.more")}</PopoverTitle>
+        ) : (
+          <VisuallyHidden>
+            <PopoverTitle>{t("web.library.editor.more")}</PopoverTitle>
+          </VisuallyHidden>
+        )}
         {!folderInBody && folderChoice}
         {kindChoice}
         <PopoverClose
@@ -1240,6 +1240,28 @@ export function EntryEditor({
         className={css.editorBody}
         required
       />
+      {files.length > 0 && (
+        <div>
+          <EntryAttachments
+            attachments={files.map(({ remove, ...file }, index) => ({
+              ...file,
+              control: (
+                <IconButton
+                  type="button"
+                  icon={X}
+                  size={phone ? "touch" : "md"}
+                  label={t("web.library.editor.removeAttachment", {
+                    name: file.name,
+                  })}
+                  onClick={(event) => {
+                    removeFile(event, index, remove);
+                  }}
+                />
+              ),
+            }))}
+          />
+        </div>
+      )}
       {/* Notes that come and go as a person types sit below every field. */}
       <div className={css.notes}>
         {creating &&

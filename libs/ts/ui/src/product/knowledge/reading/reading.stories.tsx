@@ -15,6 +15,9 @@ import {
   sharedFrame,
   writtenBy,
 } from "../library.story-harness";
+import { X } from "lucide-react";
+import { IconButton } from "../../../primitives/icon-button";
+import { EntryAttachments } from "./attachments";
 import { EntryMenu, Reading, type ReadingProps } from "./reading";
 
 const meta = {
@@ -198,6 +201,25 @@ export const WithAttachment: Story = {
       },
     ],
   },
+};
+
+export const AttachmentsWithRemove: Story = {
+  ...Reference,
+  render: () => (
+    <EntryAttachments
+      attachments={[
+        "Rowanfield logo",
+        "rowanfield-weekend-crew-rota-and-on-call-cover-november-final-v3.csv",
+      ].map((name, index) => ({
+        name,
+        ...(index === 0 && { by: "Alex Novak", date: "Nov 2" }),
+        control: <IconButton icon={X} size="touch" label={`Remove ${name}`} />,
+      }))}
+    />
+  ),
+  parameters: narrowOptions,
+  globals: narrowViewport,
+  decorators: [narrowFrame],
 };
 
 export const WorstCase: Story = {

@@ -26,6 +26,7 @@ import {
   writeKnowledge,
   type KnowledgeWriteResult,
 } from "../../api/knowledge";
+import type { Surface } from "../../api/discovery";
 import { isReleased } from "../../capabilities";
 import { liveSlug } from "../../live/scope";
 import { requestAddress } from "../../server/address";
@@ -222,6 +223,8 @@ export type KnowledgeActionAnswer =
       path: string;
       version: number;
       removed: readonly string[];
+      /** The files the saved entry holds. */
+      attachments?: Entry["attachments"];
     }
   | {
       kind: "proposed";
@@ -279,6 +282,35 @@ function summarizeWrite(
   };
 }
 
+async function summarizeSaved(
+  written: KnowledgeWriteResult,
+  scope: { namespace: string; space: string },
+): Promise<Extract<KnowledgeActionAnswer, { kind: "proposed" | "entry" }>> {
+  const answer = summarizeWrite(written);
+  if (answer.kind !== "entry" || "requests" in written) return answer;
+  return { ...answer, attachments: await savedFiles(written.files, scope) };
+}
+
+async function savedFiles(
+  files: Parameters<typeof entryFiles>[1],
+  scope: { namespace: string; space: string },
+) {
+  const [timeZone, locale] = await Promise.all([
+    readFrameTimeZone(),
+    getLocale(),
+  ]);
+  return entryFiles(locale, files, timeZone, scope);
+}
+
+/** Whether the change attaches a new file or reports the bytes of one. */
+function sendsFile(data: { files?: unknown; store?: unknown }) {
+  return (
+    data.store !== undefined ||
+    (Array.isArray(data.files) &&
+      data.files.some((file) => typeof file !== "string"))
+  );
+}
+
 async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   schema: Schema,
   input: z.input<Schema>,
@@ -289,7 +321,11 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
   if (!checked.success) return { ok: false, code: "rejected" };
   let localKey: WebMessageKey | undefined;
   const result = await answerAction(async () => {
-    const { reader: sentBy, ...data } = checked.data as { reader?: string };
+    const { reader: sentBy, ...data } = checked.data as {
+      reader?: string;
+      files?: unknown;
+      store?: unknown;
+    };
     const viewer = await requireViewer(await requestAddress());
     if (sentBy !== undefined && sentBy !== viewer.userId) {
       localKey = "web.knowledge.refusal.viewerChanged";
@@ -300,7 +336,11 @@ async function runWritableAction<Schema extends z.ZodType<object>, Output>(
         "Your signed-in account changed. Reload the page to continue.",
       );
     }
-    if (!isReleased("space_pages", await readReleasedSurfaces())) {
+    const released = await readReleasedSurfaces();
+    const needed: Surface[] = sendsFile(data)
+      ? ["space_pages", "web_uploads", "uploads"]
+      : ["space_pages"];
+    if (!needed.every((surface) => isReleased(surface, released))) {
       localKey = "web.knowledge.refusal.unavailable";
       throw new WebApiError(
         403,
@@ -444,7 +484,7 @@ export async function writeEntryAction(input: z.input<typeof writeSchema>) {
       );
       return "stores" in written
         ? stagedUpload(written)
-        : withProposedEntry(summarizeWrite(written), body);
+        : withProposedEntry(await summarizeSaved(written, body), body);
     },
   );
 }
@@ -495,7 +535,7 @@ export async function editEntryAction(input: z.input<typeof editSchema>) {
         );
         return "stores" in edited
           ? stagedUpload(edited)
-          : summarizeWrite(edited);
+          : await summarizeSaved(edited, body);
       } catch (error) {
         if (isEntryUnavailable(error)) {
           const removed = await readRemovedEntry(
@@ -604,7 +644,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
         );
       }
       if ("requests" in moved || Object.keys(edits).length === 0)
-        return summarizeWrite(moved);
+        return summarizeSaved(moved, { namespace, space });
       const movedVersion = positive.parse(moved.version);
       try {
         const edited = await call(
@@ -631,6 +671,7 @@ export async function moveEntryAction(input: z.input<typeof moveSchema>) {
           path: edited.path,
           version: edited.version ?? movedVersion,
           removed: [...moved.removed_text, ...edited.removed_text],
+          attachments: await savedFiles(edited.files, { namespace, space }),
         };
       } catch (error) {
         if (isEntryUnavailable(error)) {
@@ -697,11 +738,12 @@ export async function reportEntryFileAction(
       ...target
     }): Promise<SettledAnswer> => {
       try {
-        const result = summarizeWrite(
+        const result = await summarizeSaved(
           await call(reportKnowledgeUpload, target, {
             idempotencyKey,
             timeoutMs: getConfig().api.uploadReportTimeoutMs,
           }),
+          target,
         );
         return entry === undefined
           ? await withProposedEntry(result, target)

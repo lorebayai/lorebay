@@ -161,7 +161,7 @@
     "reviewBy": "Review by",
     "reviewByDate": "Review by {date}",
     "reviewByPlaceholder": "Review by…",
-    "removeAttachment": "Remove <file>{name}</file>",
+    "removeAttachment": "Remove {name}",
     "attachFile": "Attach a file"
   },
   "history": {
