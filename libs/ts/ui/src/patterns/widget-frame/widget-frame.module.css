@@ -60,7 +60,7 @@
 
 @media (hover: hover) {
   .plainTitleAction:hover {
-    color: var(--color-link);
+    color: var(--color-primary);
   }
 }
 
