@@ -571,7 +571,13 @@ async fn writer(
         T::Verdict => Ok((row.try_get("", "decided_by")?, None)),
         T::Outcome | T::Result => Ok((row.try_get("", "person_id")?, row.try_get("", "agent_id")?)),
         T::Task => {
-            if !matches!(column, FieldColumn::Title | FieldColumn::Brief) {
+            if matches!(column, FieldColumn::Brief) {
+                let agent: Option<Uuid> = row.try_get("", "planner_agent_id")?;
+                let person: Option<Uuid> = row.try_get("", "planner_person_id")?;
+                if agent.is_some() || person.is_some() {
+                    return Ok((person, agent));
+                }
+            } else if !matches!(column, FieldColumn::Title) {
                 let agent: Option<Uuid> = row.try_get("", "state_changed_agent_id")?;
                 let person: Option<Uuid> = row.try_get("", "state_changed_by")?;
                 if agent.is_some() || person.is_some() {
