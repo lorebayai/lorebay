@@ -23,6 +23,7 @@ use lorebay_storage::{
 use lorebay_types::{Clock, Secret, Sha256, TextHiddenRun};
 use sea_orm::sea_query::{Alias, Expr, LockType, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use serde::de::Error as DeserializeError;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -43,6 +44,9 @@ use super::file_gone::{
 use super::file_scan::{self, PlainTextBuffer};
 use super::id::encode_task_id;
 use super::key::{ItemRef, KeyKind, format_key};
+use super::knowledge_file_calls::{
+    call_operation, end_knowledge_call_stores, is_staged, lock_call_rows,
+};
 use super::knowledge_files::{KnowledgeUpload, complete_knowledge_file, replay_knowledge_upload};
 use super::people::people_names;
 use super::pins::purge_file_version_pins;
@@ -214,6 +218,7 @@ pub enum StartedAgentFile {
     Finding(Box<crate::RecordedFinding>),
     Knowledge(Box<KnowledgeUpload>),
     Open(AgentFileStore),
+    Staged(AgentFileStore),
 }
 
 /// What committing a report answers: a task file or a check finding.
@@ -225,6 +230,7 @@ pub enum StartedAgentFile {
 pub enum CompletedUpload {
     Finding(Box<crate::RecordedFinding>),
     Knowledge(Box<KnowledgeUpload>),
+    Staged(AgentFileStore),
     Task(AgentFileCompleted),
 }
 
@@ -614,7 +620,7 @@ pub async fn prepare_agent_file_report<'a>(
     let reported_at = now_millis()?;
     let (parent, row) = check_report_with_refusals(state, caller, &report).await?;
     report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
-    if row.completed_at.is_some() {
+    if row.completed_at.is_some() || is_staged(&row) {
         return Ok(PreparedReport {
             report,
             reported_at,
@@ -719,6 +725,7 @@ async fn settle_knowledge_report_refusal(
         write.finish_without_record();
         return Ok(None);
     }
+    lock_call_rows(tx, &candidate).await?;
     let parent = file_parent(tx, (candidate.tenant_id, candidate.file_id), None).await?;
     if let Some(at) = &report.at {
         check_store_path(tx, caller, at, &parent).await?;
@@ -839,9 +846,7 @@ pub async fn complete_upload_in_write(
             prepared.content,
             prepared.attempt_id.map(ExtractFence::Attempt),
         );
-        return Ok(complete_knowledge_file(write, caller, row, input)
-            .await?
-            .map(|outcome| CompletedUpload::Knowledge(Box::new(outcome))));
+        return complete_knowledge_file(write, caller, row, input).await;
     }
     let file = complete_agent_file(write, caller, prepared).await?;
     Ok(Ok(CompletedUpload::Task(file)))
@@ -898,10 +903,18 @@ pub(super) async fn complete_office_extract(
     let fence = prepared.attempt_id.map(ExtractFence::Attempt);
     let target_store = prepared.report.store.to_owned();
     if knowledge_id.is_some() {
+        let row = state
+            .run_read(
+                caller,
+                WriteOperation::CompleteAgentFile,
+                store_target(prepared.report.at.as_ref(), &target_store),
+                async |handle| store_row(handle.transaction(), caller, &target_store).await,
+            )
+            .await?;
         let outcome = run_fenced_person_write(
             state,
             caller,
-            WriteOperation::AttachKnowledge,
+            call_operation(&row),
             store_target(prepared.report.at.as_ref(), &target_store),
             &FencedPersonStep::Knowledge(prepared.clone(), fence),
         )
@@ -1210,7 +1223,7 @@ async fn prepare_office_extract_report<'a>(
             }
             let (_, row) = read_report_store(state, caller, &report).await?;
             report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
-            if row.completed_at.is_some() {
+            if row.completed_at.is_some() || is_staged(&row) {
                 Ok(PreparedReport {
                     report,
                     reported_at,
@@ -1265,7 +1278,7 @@ async fn insert_extract_job(
                 &write.state().settings().catalogs,
                 report.sent,
             )?;
-            if row.completed_at.is_some() {
+            if row.completed_at.is_some() || is_staged(&row) {
                 write.finish_without_record();
                 return Ok::<_, AgentFileError>(false);
             }
@@ -1380,7 +1393,7 @@ async fn poll_office_extract_once(
                 )
                 .await?;
                 report_ready(&row, caller, &state.settings().catalogs, report.sent)?;
-                if row.completed_at.is_some() {
+                if row.completed_at.is_some() || is_staged(&row) {
                     return Ok::<_, AgentFileError>(OfficePoll::Committed);
                 }
                 check_open_report_store((state, handle), caller, (task.as_ref(), &parent, &row))
@@ -1573,7 +1586,7 @@ async fn finish_completed_file(
     .await
 }
 
-fn record_file_uploaded(
+pub(super) fn record_file_uploaded(
     write: &mut Write<'_>,
     caller: &Caller,
     parent: &file::Model,
@@ -3163,6 +3176,10 @@ async fn check_goal_store(
     if caller.is_agent() {
         return Err(AgentFileError::NotFound);
     }
+    check_store_owner(caller, &candidate)?;
+    if matches!(access, OperationAccess::Write(_)) {
+        lock_call_rows(access.handle().transaction(), &candidate).await?;
+    }
     check_space(access, caller, &candidate.space_id.to_string(), WRITE_ROLES)
         .await
         .map_err(|error| match at {
@@ -3891,6 +3908,27 @@ pub(in crate::domain) async fn end_store(
     refusal: (&str, Option<Value>),
     operation: WriteOperation,
 ) -> Result<(), AgentFileError> {
+    if !end_knowledge_call_stores(
+        write,
+        row,
+        tenant,
+        (refusal.0, refusal.1.clone()),
+        operation,
+    )
+    .await?
+    {
+        end_store_single(write, row, tenant, refusal, operation).await?;
+    }
+    Ok(())
+}
+
+pub(in crate::domain) async fn end_store_single(
+    write: &mut Write<'_>,
+    row: &version::Model,
+    tenant: &str,
+    refusal: (&str, Option<Value>),
+    operation: WriteOperation,
+) -> Result<(), AgentFileError> {
     let mut model = row.clone().into_active_model();
     model.refused_at = Set(Some(stored_time(now_millis()?)?));
     model.end_code = Set(Some(refusal.0.to_owned()));
@@ -3938,9 +3976,13 @@ async fn end_abandoned_store(
         write.finish_without_record();
         return Ok(None);
     };
-    let row = if lock_live_job_tenant(tx, tenant)
+    let live_tenant = lock_live_job_tenant(tx, tenant)
         .await
-        .map_err(SpaceAccessError::from)?
+        .map_err(SpaceAccessError::from)?;
+    if live_tenant && let Some(candidate) = repo.by_id(id, false).await? {
+        lock_call_rows(tx, &candidate).await?;
+    }
+    let row = if live_tenant
         && AgentFileRepository::builder()
             .connection(tx)
             .build()
@@ -3976,8 +4018,12 @@ async fn end_abandoned_store(
     Ok(Some(id))
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct PreparedText {
+    #[serde(
+        serialize_with = "serialize_text_location",
+        deserialize_with = "deserialize_text_location"
+    )]
     pub(super) location: Location,
     pub(super) plain_size: u64,
     pub(super) hidden_runs: u64,
@@ -4093,7 +4139,7 @@ pub(super) fn object_location(
     Ok((location.as_str() == value).then_some(location))
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(in crate::domain) struct PreparedVersion {
     hash: String,
     scanned: bool,
@@ -4790,7 +4836,7 @@ pub(in crate::domain) async fn create_attachment_store(
     streams: &FileStreams,
     caller: &Caller,
     (space_id, parent, store_id): (Uuid, AttachmentParent, Uuid),
-    (file_name, size, attach_call): (crate::AgentFileName, u64, Value),
+    (file_name, size, attach_call, expires): (crate::AgentFileName, u64, Value, Option<SystemTime>),
 ) -> Result<(file::Model, version::Model), AgentFileError> {
     let tenant_id = require_stored_id(&caller.tenant_id)?;
     let location = Location::new(
@@ -4802,7 +4848,9 @@ pub(in crate::domain) async fn create_attachment_store(
         ObjectKind::Versions,
         Uuid::now_v7(),
     )?;
-    let expires = SystemTime::now() + write.state().settings().core.files.unfinished_upload;
+    let expires = expires.unwrap_or_else(|| {
+        SystemTime::now() + write.state().settings().core.files.unfinished_upload
+    });
     let store = version::ActiveModel {
         id: Set(store_id),
         person_sign_in_id: Set(Some(person_store_sign_in(caller)?)),
@@ -4907,6 +4955,11 @@ async fn read_started_knowledge_file(
             .await
             .map_err(super::knowledge_files::upload_file_error)?;
         return Ok(StartedAgentFile::Knowledge(Box::new(result)));
+    }
+    if is_staged(&row) {
+        return Ok(StartedAgentFile::Staged(
+            goal_store_answer(handle, caller, state, (&parent, &row)).await?,
+        ));
     }
     preflight_store_hold(handle, &row).await?;
     part_open(&row, received(&row)?)?;
@@ -5429,4 +5482,62 @@ pub(super) async fn erase_person_file_version(
             .await
             .map_err(anyhow::Error::from)?;
     Ok((Some(at), Some(person_id), Some(record)))
+}
+
+fn serialize_text_location<S: serde::Serializer>(
+    location: &Location,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(location.as_str())
+}
+
+fn deserialize_text_location<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Location, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    text_location(&value)
+        .map_err(DeserializeError::custom)?
+        .ok_or_else(|| DeserializeError::custom("Invalid prepared text location"))
+}
+
+pub(super) fn staged_content(
+    row: &version::Model,
+) -> Result<Option<(i64, PreparedVersion)>, AgentFileError> {
+    let Some(staged) = row.attach_call.as_ref().and_then(|call| call.get("staged")) else {
+        return Ok(None);
+    };
+    let at = staged
+        .get("reported_at")
+        .and_then(Value::as_i64)
+        .ok_or(StorageError::Corrupt)?;
+    let content =
+        serde_json::from_value(staged.get("content").ok_or(StorageError::Corrupt)?.clone())
+            .map_err(|error| DbErr::Json(error.to_string()))?;
+    Ok(Some((at, content)))
+}
+
+pub(super) fn prepared_text_location(content: &PreparedVersion) -> Option<Location> {
+    content.extracted.as_ref().map(|text| text.location.clone())
+}
+
+pub(super) async fn keep_staged_text(
+    tx: &DatabaseTransaction,
+    row: &version::Model,
+    content: &PreparedVersion,
+) -> Result<(), AgentFileError> {
+    if let Some(location) = prepared_text_location(content) {
+        lock_scope_for_publish(tx, &scope_chain(row)?).await?;
+        if !take_bytes(tx, &location).await? {
+            return Err(AgentFileError::StoreEnded);
+        }
+        record_bytes_many(
+            tx,
+            from_ref(&location),
+            PurgeClass::Hour,
+            row.expires_at.ok_or(AgentFileError::StoreEnded)?.into(),
+            purge_time(tx).await?,
+        )
+        .await?;
+    }
+    Ok(())
 }

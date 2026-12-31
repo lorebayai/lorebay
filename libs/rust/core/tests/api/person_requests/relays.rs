@@ -1843,7 +1843,7 @@ async fn propose_attachment(
         KnowledgeWriteOutcome::Direct(_) => None,
     }
     .unwrap();
-    (attachment.file, pending)
+    (attachment.file.unwrap(), pending)
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 use icu_casemap::CaseMapper;
 use lorebay_messages::{Message, Value, message};
 use lorebay_types::{INDEXED_LINE_CEILING, Reference, is_id_shaped};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -41,6 +42,8 @@ pub enum KnowledgeInputError {
         actual: usize,
         limit: usize,
     },
+    #[error("{}", self.message().english())]
+    TooManyFiles,
     #[error("{}", self.message().english())]
     Version,
 }
@@ -89,6 +92,7 @@ impl KnowledgeInputError {
                 actual = number(*actual),
                 limit = number(*limit),
             ),
+            Self::TooManyFiles => message!(messages, "core-validation-failed-knowledge-file-count"),
             Self::Version => message!(messages, "core-validation-failed-knowledge-version"),
         }
     }
@@ -102,7 +106,7 @@ impl KnowledgeInputError {
             | Self::NulByte(field)
             | Self::TooManyCharacters { field, .. } => field,
             Self::InvalidTarget => "target",
-            Self::InvalidFiles => "files",
+            Self::InvalidFiles | Self::TooManyFiles => "files",
             Self::KeyShapedName | Self::Name | Self::PathChange | Self::ReservedName => "path",
             Self::NoChanges => "body",
             Self::RollbackVersion | Self::Version => "version",
@@ -192,7 +196,7 @@ impl NewKnowledgeEntry {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize)]
 pub struct KnowledgeChanges {
     pub(crate) path: Option<String>,
     pub(crate) display_name: DisplayNameChange,
@@ -202,7 +206,7 @@ pub struct KnowledgeChanges {
     pub(crate) files: KnowledgeFileChanges,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub(crate) struct KnowledgeFileChanges {
     pub keep: Option<Vec<Uuid>>,
     pub attach: Vec<Uuid>,
@@ -406,7 +410,7 @@ fn validate_content(content: &str) -> Result<(), KnowledgeInputError> {
     reject_nul_byte("content", content)
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
 pub enum DisplayNameChange {
     Clear,
     #[default]
