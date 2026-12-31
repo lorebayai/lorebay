@@ -23,6 +23,7 @@ import {
   knowledgeBacklinks,
   knowledgeFolderOptions,
 } from "../library/model";
+import { SheetDetails } from "../../../../shell/sheet-details";
 import {
   decisionFor,
   folderLabel,
@@ -305,6 +306,11 @@ export function ChangeEffects({
     (folderLabel(context.folders, location.path) ??
       folderLabel(knowledgeFolderOptions(root, format.compare), location.path));
   const renamed = change.nameBefore ? (edits?.name ?? change.name) : undefined;
+  const leaf = change.address?.split("/").at(-1);
+  const address =
+    leaf && edits?.destinationPath
+      ? [...edits.destinationPath, leaf].join("/")
+      : change.address;
   const folderHueOf =
     change.kind === "new" && change.destinationFolder
       ? folderHue(
@@ -345,6 +351,14 @@ export function ChangeEffects({
           to: renamed,
           source: bdi,
           target: bdi,
+        })}
+      </Effect>
+    ),
+    part !== "behind" && address && (
+      <Effect key="address" icon={arrow}>
+        {t.rich("web.knowledgeReview.change.address", {
+          path: address,
+          value: (chunks) => <LtrValue>{chunks}</LtrValue>,
         })}
       </Effect>
     ),
@@ -423,9 +437,11 @@ function ResultPreview({
       !change.stale &&
       decisionFor(change, approved)?.kind === "approved");
   const value = (name: ReactNode) => <bdi>{name}</bdi>;
+  const name = entry?.name ?? proposal.title;
+  const renamed = name !== change.title;
   return (
     <section className={css.preview}>
-      <h3 dir="auto">{entry?.name ?? proposal.title}</h3>
+      {renamed && <h3 dir="auto">{name}</h3>}
       <p className={css.meta}>
         {t.rich("web.knowledgeReview.reviewEvidence.folderLabel", {
           folder,
@@ -445,7 +461,7 @@ function ResultPreview({
           <MarkdownView
             markdown={entry.body}
             entries={links}
-            headingLevel={4}
+            headingLevel={renamed ? 4 : 3}
             topDepth="first"
             variant="review"
           />
@@ -462,14 +478,46 @@ function ResultPreview({
   );
 }
 
+/** A phone opens its own sheet, so the pinned foot never cuts a second scroll area. */
+function Behind({
+  label,
+  phone,
+  defaultOpen,
+  children,
+}: {
+  label: ReactNode;
+  phone: boolean;
+  defaultOpen?: boolean;
+  children: ReactNode;
+}) {
+  const t = useTranslations();
+  if (phone) {
+    return (
+      <SheetDetails phone label={label} backLabel={t("web.knowledge.back")}>
+        {children}
+      </SheetDetails>
+    );
+  }
+  return (
+    <Disclosure className={css.wholeEntry} defaultOpen={defaultOpen}>
+      <DisclosureTrigger variant="detail">{label}</DisclosureTrigger>
+      <DisclosurePanel className={css.wholeEntryPanel}>
+        {children}
+      </DisclosurePanel>
+    </Disclosure>
+  );
+}
+
 export function WholeEntry({
   label,
+  phone,
   defaultOpen,
   why,
   effects,
   ...rest
 }: EvidenceProps & {
   label: string;
+  phone: boolean;
   defaultOpen?: boolean;
   why?: ReactNode;
   effects?: ReactNode;
@@ -479,19 +527,16 @@ export function WholeEntry({
   const entry = change.kind !== "new" && change.kind !== "remove";
   if (!entry && !why) return null;
   return (
-    <Disclosure className={css.wholeEntry} defaultOpen={defaultOpen}>
-      <DisclosureTrigger variant="detail">{label}</DisclosureTrigger>
-      <DisclosurePanel className={css.wholeEntryPanel}>
-        {why}
-        {effects}
-        {change.writtenFor && (
-          <p className={css.meta} dir="auto">
-            {t("web.knowledge.writtenFor", { version: change.writtenFor })}
-          </p>
-        )}
-        {entry && <ResultPreview {...rest} />}
-      </DisclosurePanel>
-    </Disclosure>
+    <Behind label={label} phone={phone} defaultOpen={defaultOpen}>
+      {why}
+      {effects}
+      {change.writtenFor && (
+        <p className={css.meta} dir="auto">
+          {t("web.knowledge.writtenFor", { version: change.writtenFor })}
+        </p>
+      )}
+      {entry && <ResultPreview {...rest} />}
+    </Behind>
   );
 }
 
@@ -527,31 +572,35 @@ export function StaleNotice({
 export function StaleWritten({
   person,
   agent,
+  phone,
   why,
   ...rest
-}: EvidenceProps & { person: boolean; agent: string; why?: ReactNode }) {
+}: EvidenceProps & {
+  person: boolean;
+  agent: string;
+  phone: boolean;
+  why?: ReactNode;
+}) {
   const t = useTranslations();
   const { change } = rest;
   return (
-    <Disclosure className={css.wholeEntry}>
-      <DisclosureTrigger variant="detail">
-        {t.rich("web.knowledgeReview.change.whatWritten", {
-          mine: person ? "person" : "other",
-          name: agent,
-          value: (name) => <bdi>{name}</bdi>,
-        })}
-      </DisclosureTrigger>
-      <DisclosurePanel className={css.wholeEntryPanel}>
-        {why}
-        {change.writtenFor && (
-          <p className={css.meta} dir="auto">
-            {t("web.knowledge.writtenFor", { version: change.writtenFor })}
-          </p>
-        )}
-        <div className={css.band}>
-          <ChangeText {...rest} />
-        </div>
-      </DisclosurePanel>
-    </Disclosure>
+    <Behind
+      phone={phone}
+      label={t.rich("web.knowledgeReview.change.whatWritten", {
+        mine: person ? "person" : "other",
+        name: agent,
+        value: (name) => <bdi>{name}</bdi>,
+      })}
+    >
+      {why}
+      {change.writtenFor && (
+        <p className={css.meta} dir="auto">
+          {t("web.knowledge.writtenFor", { version: change.writtenFor })}
+        </p>
+      )}
+      <div className={css.band}>
+        <ChangeText {...rest} />
+      </div>
+    </Behind>
   );
 }

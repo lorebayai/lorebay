@@ -5,7 +5,7 @@
 }
 
 .review {
-  --pane-gutter: var(--knowledge-pane-gutter, var(--space-xl));
+  --pane-gutter: var(--space-xl);
 
   display: flex;
   min-inline-size: 0;
@@ -91,6 +91,12 @@
 .more {
   --button-ghost-text-color: var(--cover-ink);
   --icon-button-text-color: var(--cover-ink);
+  --icon-button-hover-text-color: var(--cover-ink);
+  --icon-button-hover-background-color: color-mix(
+    in srgb,
+    var(--cover-ink) 14%,
+    transparent
+  );
 }
 
 .coverActions {
@@ -358,6 +364,7 @@
 .stale h3 {
   margin: 0;
   font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
 }
 
 .stale p {
@@ -450,6 +457,7 @@
     env(safe-area-inset-left),
     env(safe-area-inset-right)
   );
+  --pane-gutter: var(--knowledge-pane-gutter);
 
   min-block-size: 0;
   block-size: 100%;
@@ -496,16 +504,8 @@
   padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
 }
 
-.review[data-phone] .wholeEntry {
-  border: 0;
-}
-
-.review[data-phone] .wholeEntry > button {
-  justify-content: center;
-}
-
-.review[data-phone] .wholeEntry > button > span {
-  flex: none;
+.review[data-phone] .footScroll > button {
+  justify-self: center;
 }
 
 .review[data-phone] .who strong {
@@ -517,13 +517,6 @@
   margin-inline: calc(-1 * var(--pane-gutter));
   border-radius: 0;
   padding-inline: var(--pane-gutter);
-}
-
-/* The disclosure panel clips, so a band inside it cannot reach past the gutter. */
-.review[data-phone] .wholeEntryPanel .band {
-  margin-inline: 0;
-  border-radius: var(--radius-md);
-  padding-inline: var(--space-md);
 }
 
 .phonePane[data-presentation="dialog"],
@@ -621,6 +614,12 @@
 
 .declineDialog {
   --dialog-width: var(--confirm-dialog-width);
+}
+
+/* The body scrolls, so a focus ring at its edge needs room inside the scroll box. */
+.declineDialog > [data-slot="dialog-body"] {
+  margin: calc(-1 * var(--space-2xs));
+  padding: var(--space-2xs);
 }
 
 .ruleSnapshot,

@@ -30,9 +30,9 @@ export function SheetDetails({
   defaultOpen,
   children,
 }: {
-  label: string;
+  label: ReactNode;
   phone?: boolean;
-  phoneLabel?: string;
+  phoneLabel?: ReactNode;
   backLabel: string;
   defaultOpen?: boolean;
   children?: ReactNode;

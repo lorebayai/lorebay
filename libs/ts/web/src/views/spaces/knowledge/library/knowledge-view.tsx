@@ -931,7 +931,8 @@ function KnowledgeLibrary(
     />
   );
   const header =
-    (coverShown || (phone && props.review)) && !phoneSearchOpen ? (
+    (coverShown || (props.review && (phone || props.empty))) &&
+    !phoneSearchOpen ? (
       <VisuallyHidden render={<h1 />}>
         {t("web.library.header.title")}
       </VisuallyHidden>

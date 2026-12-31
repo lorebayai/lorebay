@@ -895,11 +895,12 @@ export function FocusedReview({
 
   function goNext() {
     if (after) revealChange(after.id);
-    else if (batchReady) {
+    else if (firstUnread) revealChange(firstUnread.id);
+    else if (phone) {
       leaveComments();
       focusNext.current = true;
       setPhoneEnd(true);
-    } else if (firstUnread) revealChange(firstUnread.id);
+    }
   }
 
   const editable =
@@ -920,7 +921,7 @@ export function FocusedReview({
     });
   const atEnd = phone && phoneEnd;
   const more = !atEnd && (editable || (comments && !proposal.erasure)) && (
-    <Menu>
+    <Menu presentation={phone ? "sheet" : "auto"}>
       <MenuTrigger
         render={
           <IconButton
@@ -964,7 +965,7 @@ export function FocusedReview({
       </MenuContent>
     </Menu>
   );
-  const switcher = !confirmation && changes.length > 1 && !phoneEnd && (
+  const switcher = !confirmation && changes.length > 1 && !atEnd && (
     <>
       {!phone && !queued && (
         <>
@@ -990,7 +991,7 @@ export function FocusedReview({
           size="page-action"
           icon={ChevronRight}
           label={t("web.knowledgeReview.queue.next")}
-          disabled={!after && !batchReady && !firstUnread}
+          disabled={!phone && !after && !firstUnread}
           focusableWhenDisabled
           onClick={goNext}
         />
@@ -1674,6 +1675,7 @@ export function FocusedReview({
   const wholeEntry = (
     <WholeEntry
       {...evidence}
+      phone={phone}
       label={
         !phone
           ? t("web.knowledgeReview.change.wholeEntry")
@@ -1820,7 +1822,7 @@ export function FocusedReview({
       </>,
       viewer ? (
         viewerFoot
-      ) : pending.length > 0 ? (
+      ) : !ownParty && pending.length > 0 ? (
         <div className={css.phoneStack}>
           {approveAll && (
             <>
@@ -1866,6 +1868,7 @@ export function FocusedReview({
       {...evidence}
       person={proposal.mine === "person"}
       agent={proposal.agent}
+      phone={phone}
       why={phone ? quoted(why) : undefined}
     />
   );
@@ -1882,21 +1885,18 @@ export function FocusedReview({
       {!phone && quoted(why)}
       {notices}
       {staleHere ? (
-        <>
-          <StaleNotice
-            change={current}
-            person={proposal.mine === "person"}
-            agent={proposal.agent}
-          />
-          {!phone && written}
-        </>
+        <StaleNotice
+          change={current}
+          person={proposal.mine === "person"}
+          agent={proposal.agent}
+        />
       ) : (
         <>
           {changeEvidence}
           {phone && hasWholeEntry ? (
             <ChangeEffects {...effectProps} part="sight" />
           ) : (
-            effects
+            (phone || hasWholeEntry) && effects
           )}
         </>
       )}
@@ -1939,11 +1939,11 @@ export function FocusedReview({
     staleHere
       ? phone
         ? { below: written }
-        : {}
-      : !hasWholeEntry
-        ? {}
-        : phone
+        : { aside: written }
+      : phone
+        ? hasWholeEntry
           ? { below: wholeEntry }
-          : { aside: wholeEntry },
+          : {}
+        : { aside: hasWholeEntry ? wholeEntry : effects },
   );
 }

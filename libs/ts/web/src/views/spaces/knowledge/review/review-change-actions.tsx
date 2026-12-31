@@ -269,6 +269,7 @@ export function ReviewChangeActions({
   const declineDialog = form === "decline" && (
     <Dialog
       open
+      presentation={phone ? "sheet" : "dialog"}
       onOpenChange={(open) => {
         if (!open) onCancelForm();
       }}

@@ -530,6 +530,7 @@ function KnowledgeReview({
   );
   const alsoCount = also.length + otherWaits.length;
   const bare = empty && !alsoCount && !hiddenRules;
+  const noQueue = erasedOnly || (!rows.length && !alsoCount && !hiddenRules);
   const list = (
     <div className={css.queue}>
       {you.length > 0 && (
@@ -561,7 +562,16 @@ function KnowledgeReview({
               count: alsoCount,
             })}
           </DisclosureTrigger>
-          <DisclosurePanel>{section(also)}</DisclosurePanel>
+          <DisclosurePanel>
+            {section(also)}
+            {otherWaits.length > 0 && (
+              <p className={css.note}>
+                {t("web.knowledgeReview.queue.moreWaitingOnOthers", {
+                  count: otherWaits.length,
+                })}
+              </p>
+            )}
+          </DisclosurePanel>
         </Disclosure>
       ) : (
         alsoCount > 0 && (
@@ -714,7 +724,7 @@ function KnowledgeReview({
               onOpen={onBack}
             />
           )}
-          {!erasedOnly && list}
+          {!noQueue && list}
           {pane && <div className={css.pane}>{pane}</div>}
         </div>
       )}
