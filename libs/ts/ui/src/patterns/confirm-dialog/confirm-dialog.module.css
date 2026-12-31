@@ -148,7 +148,6 @@
 .content[data-changes] .facts > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr) fit-content(45%);
-  align-items: start;
 }
 
 .facts dt {

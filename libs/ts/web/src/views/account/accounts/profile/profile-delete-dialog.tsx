@@ -110,11 +110,7 @@ export function ProfileDeleteDialog({
     });
   const belowPhoneSheet = useMedia(PHONE_SHEET_MEDIA);
   const useSheet = belowPhoneSheet && compact;
-  const timing = t(
-    useSheet && !refusal
-      ? "web.account.profile.delete.phoneTiming"
-      : "web.account.profile.delete.timingSentence",
-  );
+  const timing = t("web.account.profile.delete.timingSentence");
   const phoneEffects = [phoneWarning, closedStops.phone]
     .filter(Boolean)
     .join(" ");

@@ -23,25 +23,16 @@ export function visiblePrivateAccess(
 export function changeSummaryFacts(
   access: { label: string; value: string } | undefined,
   passes: { label: string; value: string },
-  stops: { label: string; value: string; detail?: string },
+  stops: { label: string; value: string },
 ): ConfirmDialogRow[] {
   const facts: ConfirmDialogRow[] = [];
-  function add(
-    icon: LucideIcon,
-    label: string,
-    value: string,
-    id: string,
-    detail?: string,
-  ) {
+  function add(icon: LucideIcon, label: string, value: string, id: string) {
     if (!label) return;
     const warning = id === "private-access" ? styles.warning : undefined;
     facts.push([
-      <span className={styles.label} data-detail={detail ? "" : undefined}>
+      <span className={styles.label}>
         <Icon icon={icon} className={warning} />
-        <span className={styles.labelText}>
-          <bdi className={warning}>{label}</bdi>
-          {detail && <bdi>{detail}</bdi>}
-        </span>
+        <bdi className={warning}>{label}</bdi>
       </span>,
       value && <bdi className={warning}>{value}</bdi>,
       id,
@@ -49,7 +40,7 @@ export function changeSummaryFacts(
   }
   if (access) add(Lock, access.label, access.value, "private-access");
   add(ArrowRight, passes.label, passes.value, "passes");
-  add(Ban, stops.label, stops.value, "stops", stops.detail);
+  add(Ban, stops.label, stops.value, "stops");
   return facts;
 }
 
@@ -175,22 +166,24 @@ export function closedChangeStops(
   ].filter((item): item is string => Boolean(item));
   const stoppedCount = agents.length + tasksCanceled + requestsWithdrawn;
   const needsAgent = plannedTasksReturned + goalsReleased;
-  const work = format.list(
-    [
-      plannedTasksReturned > 0 &&
-        t("web.changeSummary.count", {
-          kind: "plannedTasks",
-          count: plannedTasksReturned,
-        }),
-      goalsReleased > 0 &&
-        t("web.changeSummary.count", { kind: "goals", count: goalsReleased }),
-    ].filter((item): item is string => Boolean(item)),
-    "and",
-  );
   const reassignment =
-    needsAgent > 0
+    stoppedCount === 0 && needsAgent > 0
       ? t("web.changeSummary.needsAgentShort", {
-          items: work,
+          items: format.list(
+            [
+              plannedTasksReturned > 0 &&
+                t("web.changeSummary.count", {
+                  kind: "plannedTasks",
+                  count: plannedTasksReturned,
+                }),
+              goalsReleased > 0 &&
+                t("web.changeSummary.count", {
+                  kind: "goals",
+                  count: goalsReleased,
+                }),
+            ].filter((item): item is string => Boolean(item)),
+            "and",
+          ),
           count: needsAgent,
         })
       : "";
@@ -221,7 +214,6 @@ export function closedChangeStops(
         ? {
             label: format.list(stopped, "comma"),
             value: t("web.changeSummary.stop"),
-            detail: remaining,
           }
         : { label: remaining, value: "" },
     phone: clauses

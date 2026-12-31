@@ -214,9 +214,6 @@ export const RemoveAMemberOnAPhone: Story = {
     await expect(
       dialog.getByText(/1 task,? and 1 request stop/u),
     ).toBeVisible();
-    await expect(
-      dialog.getByText(/1 planned task and 1 goal need an agent/u),
-    ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),
     );
@@ -290,9 +287,6 @@ export const RemoveMember: Story = {
     ).toBeVisible();
     await expect(
       dialog.getByText("Quill, 1 task, 1 request", { normalizer: visibleText }),
-    ).toBeVisible();
-    await expect(
-      dialog.getByText(/1 planned task and 1 goal need an agent/u),
     ).toBeVisible();
     await context.userEvent.click(
       dialog.getByRole("button", { name: "See what changes" }),

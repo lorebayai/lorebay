@@ -4,15 +4,6 @@
   gap: var(--space-xs);
 }
 
-.label[data-detail] {
-  align-items: start;
-}
-
-.labelText {
-  display: grid;
-  min-inline-size: 0;
-}
-
 .warning {
   color: var(--color-warning);
 }
