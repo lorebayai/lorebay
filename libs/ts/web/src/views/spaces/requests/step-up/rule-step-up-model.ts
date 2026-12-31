@@ -2,6 +2,8 @@ import type { Translate } from "@lorebay/ui/messages";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type {
   DecisionReview,
+  GoalEditMember,
+  GoalEditSource,
   GoalEdits,
   KnowledgeReview,
 } from "../../../../api/decision-review";
@@ -126,12 +128,18 @@ export type GoalDecisionStepUpModel = StepUpShared & {
   isDrop: boolean;
   isReversal: boolean;
   requiresStepUp: boolean;
+  baseRequiresStepUp?: boolean;
+  hasCarriedEdit?: boolean;
   canApprove: boolean;
   canDecline: boolean;
   readOnly: boolean;
   edit?: GoalEdits;
   editHash?: string;
+  editSource?: GoalEditSource;
+  baseEditSource?: GoalEditSource;
+  members?: GoalEditMember[];
   review?: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
+  baseReview?: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   resolution: PersonRequestDetail["resolution"];
   decidedAt: string | null;
   time: string;

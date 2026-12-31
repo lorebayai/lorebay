@@ -705,6 +705,7 @@ async fn owner_edits_then_approves() {
         let target_edit: lorebay_core::GoalEditReviewInput = serde_json::from_value(json!({"request":key,"version":1,"checks":[{"check":"C-1","evidence_needed":"Attach benchmark","kind":"target","target":{"name":"Latency","unit":"ms","direction":"at_most","baseline":200,"target":100}}]})).unwrap();
         let review = lorebay_core::review_goal_edits(&f.state, &f.person, SPACE, &goal.key, target_edit).await.unwrap();
         assert!(review.edit_hash.is_some());
+        assert!(review.terms.is_some());
         for expected in ["C-1 evidence: Attach benchmark", "C-1 kind: target", "C-1 target: Latency: 200 → 100 ms (at_most)"] {
             assert!(review.difference.iter().any(|l| l == expected), "missing {expected}: {:?}", review.difference);
         }
@@ -735,6 +736,7 @@ async fn owner_edits_then_approves() {
         let lorebay_core::ConfirmGoalOutcome::Done(saved) = saved else { panic!("unexpected wait") };
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
         assert!(saved.terms.made.edited.as_ref().unwrap().contains("before approving"));
+        assert_eq!(read_person_request(&f.state, &f.person, SPACE, key).await.unwrap().details.resolution.unwrap().edited, Some(true));
         assert!(matches!(f.state.run_write(async |w| lorebay_core::approve_goal(w, &f.person, at(&goal.key), approval.clone()).await).await.unwrap(), lorebay_core::ConfirmGoalOutcome::Done(_)));
         approval.edit.due = Some("2099-12-29".into());
         for edit in [approval.edit.clone(), Default::default()] {

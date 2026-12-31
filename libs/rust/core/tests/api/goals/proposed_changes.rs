@@ -1458,18 +1458,23 @@ async fn owner_sees_review_before_approving_without_changing_proposal() {
             assert!(edit_review(&state, &f.person, unedited).await.unwrap().edit_hash.is_none());
         }
         assert!(review.difference.iter().any(|line| line.contains("2099-12-30")));
+        assert!(review.title.is_some());
+        assert!(review.terms.as_ref().is_some_and(|t| t.checks.iter().all(|c| !c.state.is_empty())));
         assert_unapplied(&state, &f.person, &goal, &key).await;
         let denied = edit_review(&state, &f.agent, input.clone()).await.unwrap_err();
         assert_eq!(denied.problem().unwrap().code.code, "caller.person_only");
-        let approval = GoalApproval { from_step_up_page: false, request: Some(key), version: 1, quote: None, edit: input.edit };
+        let approval = GoalApproval { from_step_up_page: false, request: Some(key.clone()), version: 1, quote: None, edit: input.edit };
         let ConfirmGoalOutcome::Done(saved) =
             assert_repeated_goal_edit(&state, &f.person, approval).await
         else { panic!("unexpected wait") };
         assert_eq!(saved.terms.deadline.as_deref(), Some("2099-12-30"));
         assert!(saved.terms.made.edited.is_some());
+        assert_eq!(read_person_request(&state, &f.person, SPACE, &key).await.unwrap().details.resolution.unwrap().edited, Some(true));
         let next = propose(&state, &f.agent, change(saved.terms.version, json!({"title":"Follow-up launch"}))).await;
-        let ConfirmGoalOutcome::Done(saved) = approve(&state, &f.person, &request(&next), 1, None).await.unwrap() else { panic!("unexpected wait") };
+        let next_key = request(&next);
+        let ConfirmGoalOutcome::Done(saved) = approve(&state, &f.person, &next_key, 1, None).await.unwrap() else { panic!("unexpected wait") };
         assert!(saved.terms.made.edited.is_none());
+        assert!(read_person_request(&state, &f.person, SPACE, &next_key).await.unwrap().details.resolution.unwrap().edited.is_none());
         assert_post_midnight_due_retry(&state, &clock, &f.person, &f.agent, saved.terms.version).await;
     })
     .await;
@@ -1516,6 +1521,28 @@ async fn edited_rewording_waits_for_exact_review_and_keeps_proposal() {
         assert!(saved.terms.made.edited.is_some());
         change_space_member_role(&state, &f.person, SPACE, "dana", SpaceRole::Viewer).await.unwrap();
         assert!(matches!(approve_edit(&state, &browser, approval).await.unwrap(), ConfirmGoalOutcome::Done(_)));
+    }).await;
+}
+
+#[tokio::test]
+async fn carried_edit_clearing_rewording_drops_step_up_requirement() {
+    databases(async |f| {
+        f.space().await;
+        let state = f.state_with(Gates { decision_pages: DecisionPages { step_up: true, ..Default::default() }, ..Default::default() });
+        let initial = state.run_write(async |w| set_goal(w, &f.person, SPACE, input()).await).await.unwrap();
+        let original_wording: String = initial.terms.checks[0].wording.parts.iter().map(|p| match p { lorebay_core::GoalTextPart::Quoted { quoted, .. } => quoted.as_str(), lorebay_core::GoalTextPart::Inferred { inferred } => inferred.as_str() }).collect();
+        let goal = propose(&state, &f.agent, change(1, json!({"checks":[{"check":"C-1","wording":{"parts":[{"inferred":"Partners test the launch"}]}}]}))).await;
+        let key = request(&goal);
+        let approval: GoalApproval = serde_json::from_value(json!({"request":key,"version":1,"checks":[{"check":"C-1","wording":original_wording}]})).unwrap();
+        let id = goal.waiting[0].expect_full().request.id;
+        lorebay_core::record_step_up_opener(&state, &f.person, id, None, Some(&approval)).await.unwrap();
+        let browser = Caller { channel: Some(ActorChannel::Web), person_sign_in_id: Some(Uuid::now_v7().to_string()), ..f.person.clone() };
+        let req = read_person_request(&state, &browser, SPACE, &key).await.unwrap();
+        let page = lorebay_core::read_request_step_up(&state, &browser, &req).await.unwrap().unwrap();
+        assert!(!page.edit.unwrap().review.requires_step_up);
+        let approve_step = page.decisions.iter().find(|d| d.decision.operation == "approve_goal").unwrap();
+        assert!(!approve_step.decision.requires_step_up);
+        assert!(!approve_step.fresh_sign_in);
     }).await;
 }
 

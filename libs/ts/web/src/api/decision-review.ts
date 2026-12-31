@@ -178,6 +178,13 @@ export const goalText = z.object({
 });
 export type GoalText = z.output<typeof goalText>;
 const period = z.enum(["day", "week", "two_weeks", "month"]);
+const goalCheckState = z.enum([
+  "passed",
+  "failed",
+  "claimed_pass",
+  "not_checked",
+]);
+const goalCheckKind = z.enum(["judgment", "pass_fail", "target"]);
 export const goalTerms = z.object({
   version: positive,
   outcome: goalText,
@@ -189,6 +196,7 @@ export const goalTerms = z.object({
         key: z.string(),
         wording: goalText,
         evidence_needed: goalText.nullable(),
+        kind: goalCheckKind.optional(),
         target: z
           .object({
             name: z.string(),
@@ -200,6 +208,7 @@ export const goalTerms = z.object({
           .nullable(),
         decider: z
           .object({
+            id: id.optional(),
             name: z.string(),
             in_place: z.object({ words: z.string() }).nullable(),
           })
@@ -227,6 +236,105 @@ export const goalTerms = z.object({
     .nullable(),
   gates: z.array(z.object({ id, wording: goalText, person: named })),
 });
+
+export const goalChangeTerms = goalTerms.extend({
+  checks: z
+    .array(
+      goalTerms.shape.checks.element.extend({
+        state: goalCheckState,
+      }),
+    )
+    .min(1),
+});
+
+export type GoalEditMember = { id: string; name: string };
+
+export type GoalEditCheckSource = {
+  id: string;
+  key: string;
+  wording: string;
+  evidenceNeeded: string;
+  kind: "judgment" | "pass_fail" | "target";
+  target: {
+    name: string;
+    unit: string;
+    direction: "at_least" | "at_most";
+    baseline: number;
+    target: number;
+  } | null;
+  deciderId: string | null;
+};
+
+export type GoalEditGateSource = {
+  id: string;
+  wording: string;
+  personId: string;
+};
+
+export type GoalEditSource = {
+  title: string;
+  outcome: string;
+  constraints: string;
+  deadline: string;
+  period: string | null;
+  cadence: string;
+  budget: { amount: number; unit: string; words: string } | null;
+  checks: GoalEditCheckSource[];
+  gates: GoalEditGateSource[];
+};
+
+export function goalTextPlain(text: GoalText | null | undefined): string {
+  if (!text) return "";
+  return text.parts
+    .map((part) => ("quoted" in part ? part.quoted : part.inferred).trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function goalEditSourceFromTerms(
+  title: string,
+  terms: z.output<typeof goalTerms>,
+): GoalEditSource {
+  return {
+    title,
+    outcome: goalTextPlain(terms.outcome),
+    constraints: goalTextPlain(terms.constraints),
+    deadline: terms.deadline ?? "",
+    period: terms.period ?? null,
+    cadence: terms.cadence,
+    budget: terms.budget
+      ? {
+          amount: terms.budget.amount,
+          unit: terms.budget.unit,
+          words: goalTextPlain(terms.budget.words),
+        }
+      : null,
+    checks: terms.checks.map((check) => ({
+      id: check.id,
+      key: check.key,
+      wording: goalTextPlain(check.wording),
+      evidenceNeeded: goalTextPlain(check.evidence_needed),
+      kind:
+        check.kind ??
+        (check.target ? "target" : check.decider ? "judgment" : "pass_fail"),
+      target: check.target
+        ? {
+            name: check.target.name,
+            unit: check.target.unit,
+            direction: check.target.direction,
+            baseline: check.target.baseline,
+            target: check.target.target,
+          }
+        : null,
+      deciderId: check.decider?.id ?? null,
+    })),
+    gates: terms.gates.map((gate) => ({
+      id: gate.id,
+      wording: goalTextPlain(gate.wording),
+      personId: gate.person.id,
+    })),
+  };
+}
 
 const termValue = z.union([goalText, z.string(), z.null()]);
 const selectedGoalChange = z.object({
@@ -281,11 +389,8 @@ export const requestGoalChange = z.object({
   goal: z
     .object({
       id,
-      terms: z.object({
-        checks: z.array(
-          selectedGoalChange.shape.preview.shape.checks.element.extend({ id }),
-        ),
-      }),
+      title: z.string().optional(),
+      terms: goalChangeTerms,
     })
     .optional(),
 });
@@ -301,11 +406,8 @@ export const requestClosedGoalChange = z.object({
   goal: z
     .object({
       id,
-      terms: z.object({
-        checks: z.array(
-          selectedGoalChange.shape.preview.shape.checks.element.extend({ id }),
-        ),
-      }),
+      title: z.string().optional(),
+      terms: goalChangeTerms,
     })
     .optional(),
 });
@@ -316,6 +418,7 @@ export const requestGoalProposal = z.object({
   difference: lines.default([]),
   goal: z.object({
     id,
+    title: z.string().optional(),
     owner: named,
     terms: goalTerms,
   }),
@@ -372,6 +475,7 @@ export const goalEdits = z.strictObject({
 export type GoalEdits = z.output<typeof goalEdits>;
 
 export const stepUpEditReview = z.object({
+  title: z.string().optional(),
   difference: lines,
   effects: lines,
   preview: selectedGoalChange.shape.preview
@@ -382,9 +486,12 @@ export const stepUpEditReview = z.object({
       history: z.array(z.unknown()).optional(),
     })
     .nullable(),
+  terms: goalChangeTerms.optional(),
   requires_step_up: z.boolean(),
   edit_hash: z.string().min(1).nullable(),
 });
+
+export type StepUpEditReview = z.output<typeof stepUpEditReview>;
 
 export const stepUpEdit = goalEdits
   .extend({
