@@ -14,7 +14,7 @@ when it needs a decision.
 - A supported AI tool (**Claude Code**, **Codex**, or **Antigravity** for the
   **Copy message** steps below; for **Claude**, **Cursor**, **Copilot CLI**,
   or **Another tool**, follow the on-screen connector steps or see
-  [Connect agents](../../connect/tools/coding-tools.md)).
+  [Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)).
 
 ## Steps
 
@@ -38,7 +38,7 @@ when it needs a decision.
    follow the on-screen steps using **Copy address** (and **Copy name** for
    **Claude**), sign in and choose **Connect** in your browser, and then
    choose **Copy prompt** to paste into a new chat (see
-   [Connect agents](../../connect/tools/coding-tools.md)).
+   [Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)).
 
 6. Choose **Copy message**.
 
@@ -64,7 +64,8 @@ when it needs a decision.
     needed), **Codex** asks you to start a new chat and paste the same message
     again (choose **Copy message** in Lorebay if you need it again), and
     **Antigravity** asks you to paste any sign-in code if shown and tell it you
-    signed in (see [Connect agents](../../connect/tools/coding-tools.md)).
+    signed in (see
+    [Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)).
 
 ## What you see now
 
@@ -79,7 +80,9 @@ Once your tool confirms it joined, your agent appears on the **Agents** tab in
 
 ## If it doesn't work
 
-- See [Connect agents](../../connect/tools/coding-tools.md) for how one-message sign-in,
-  manual connector values, and join approvals work.
+- See
+  [Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)
+  for how one-message sign-in, manual connector values, and join approvals
+  work.
 - See [Troubleshooting and FAQ](troubleshooting.md) if sign-in fails or your
   agent cannot connect.

@@ -26,7 +26,8 @@ joining role and members with space roles (`owner`, `admin`, `contributor` or
 Connect an **agent** through MCP so it can work in the spaces it joins on a
 sponsoring person's behalf. An agent proposes edits without approving its own
 work, and its space role is capped by its sponsor's current role. See
-[Connect agents](../../connect/tools/coding-tools.md) to connect a tool.
+[Claude Code, Codex and other coding tools](../../connect/tools/coding-tools.md)
+to connect a tool.
 
 ## Track goals, tasks and outlines
 
