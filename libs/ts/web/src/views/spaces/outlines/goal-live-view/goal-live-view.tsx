@@ -255,6 +255,21 @@ export function GoalLiveView(props: GoalLiveViewProps) {
               thing.key !== readable.key
             )
               return [];
+            if (thing.kind === "checked" && readable.kind === "checked") {
+              const href =
+                thing.href === readable.href
+                  ? allowedSourceHref(
+                      base,
+                      navigation,
+                      readable.href,
+                      undefined,
+                      {
+                        spaceId,
+                      },
+                    )
+                  : undefined;
+              return [{ ...thing, href }];
+            }
             const href =
               thing.key &&
               ["working", "waiting", "stopped", "made", "dead-end"].includes(
