@@ -223,6 +223,31 @@ export const WorstCasePhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
+export const ManyOwners: Story = {
+  name: "Owner search in a large space",
+  tags: ["rtl"],
+  args: { state: "many-owners" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Owner", exact: true }),
+    );
+    await page.findByRole("combobox", { name: "Find an owner" });
+  },
+};
+
+export const ManyOwnersPhone: Story = {
+  name: "Owner search in a large space on a phone",
+  tags: ["rtl"],
+  args: { state: "many-owners", phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Filters" }));
+    await page.findByRole("searchbox", { name: "Find an owner" });
+  },
+};
+
 export const LargeTextPhone: Story = {
   name: "Large text on a phone",
   args: { state: "default", phone: true },
